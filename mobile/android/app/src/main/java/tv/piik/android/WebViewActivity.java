@@ -137,6 +137,7 @@ public final class WebViewActivity extends Activity {
       runtime.startupHandled();
     } catch (RuntimeException error) {
       android.util.Log.e("PiikWebView", "WebView unavailable", error);
+      NativeRuntime.nativeWebViewExited("workspace", "webview_unavailable");
       webViewFailed();
     }
   }

@@ -255,8 +255,10 @@ final class AppWebView implements AutoCloseable {
     public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
       handler.cancel();
       String url = error.getUrl();
+      boolean mainFrame = url != null && url.equals(page.loadingUrl);
+      if (!closed) NativeRuntime.nativeWebViewSslError(error.getPrimaryError(), mainFrame);
       Uri target = url == null ? null : Uri.parse(url);
-      if (page != active() || !webAddress(target) || !url.equals(page.loadingUrl) || tlsError != null) return;
+      if (page != active() || !webAddress(target) || !mainFrame || tlsError != null) return;
       tlsError = new AlertDialog.Builder(activity)
           .setMessage(R.string.webview_certificate_error)
           .setNegativeButton(android.R.string.cancel, null)
@@ -277,7 +279,11 @@ final class AppWebView implements AutoCloseable {
 
     @Override
     public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-      if (!closed) rendererFailed.run();
+      if (!closed) {
+        NativeRuntime.nativeWebViewExited("workspace",
+            detail != null && detail.didCrash() ? "render_process_crashed" : "render_process_killed");
+        rendererFailed.run();
+      }
       return true;
     }
   }

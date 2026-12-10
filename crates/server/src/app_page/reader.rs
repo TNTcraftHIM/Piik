@@ -156,7 +156,7 @@ impl OriginReader {
         url: &url::Url,
         offset: u64,
         length: Option<usize>,
-    ) -> Result<reqwest::Response> {
+    ) -> Result<(reqwest::Response, usize)> {
         let observed = self
             .context
             .request
@@ -209,8 +209,15 @@ impl OriginReader {
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 break response;
             }
-            ensure!(redirects < 10, "watch_media_unavailable");
-            let next = response
+            if redirects >= 10 {
+                log::warn!(
+                    target: "piik.app",
+                    "Watch media rejected: reason=redirect_limit status={} redirects={redirects}",
+                    response.status().as_u16()
+                );
+                bail!("watch_media_unavailable");
+            }
+            let Some(next) = response
                 .headers()
                 .get(reqwest::header::LOCATION)
                 .and_then(|location| location.to_str().ok())
@@ -220,21 +227,39 @@ impl OriginReader {
                         && url.username().is_empty()
                         && url.password().is_none()
                 })
-                .ok_or_else(|| anyhow!("watch_media_unavailable"))?;
+            else {
+                log::warn!(
+                    target: "piik.app",
+                    "Watch media rejected: reason=invalid_redirect_location status={} redirects={redirects}",
+                    response.status().as_u16()
+                );
+                bail!("watch_media_unavailable");
+            };
             if next.origin() != target.origin() {
-                ensure!(observed.is_none(), "watch_media_unavailable");
+                if observed.is_some() {
+                    log::warn!(
+                        target: "piik.app",
+                        "Watch media rejected: reason=cross_origin_redirect status={} redirects={redirects}",
+                        response.status().as_u16()
+                    );
+                    bail!("watch_media_unavailable");
+                }
                 // Once a redirect leaves the source origin, page cookies stay detached.
                 page_cookies = false;
             }
             target = next;
             redirects += 1;
         };
-        ensure!(
-            response.status().is_success() || response.status().as_u16() == 416,
-            "watch_media_unavailable"
-        );
-        if response.status().as_u16() == 416 {
-            return Ok(response);
+        let status = response.status().as_u16();
+        if !response.status().is_success() && status != 416 {
+            log::warn!(
+                target: "piik.app",
+                "Watch media rejected: reason=http_status status={status} redirects={redirects}"
+            );
+            bail!("watch_media_unavailable");
+        }
+        if status == 416 {
+            return Ok((response, redirects));
         }
         ensure!(
             response
@@ -243,7 +268,7 @@ impl OriginReader {
                 .is_none_or(|v| v == "identity"),
             "watch_media_encoding_unsupported"
         );
-        Ok(response)
+        Ok((response, redirects))
     }
     async fn window(&self, id: Uuid, offset: u64, length: Option<usize>) -> Result<ReadResult> {
         ensure!(length.map_or(offset == 0, |n| n > 0 && offset.checked_add(n as u64).is_some()), "invalid_watch_range");
@@ -297,7 +322,7 @@ impl OriginReader {
                         });
                     }
                 }
-                let mut response = self.response(&url, offset, Some(length)).await?;
+                let (mut response, redirects) = self.response(&url, offset, Some(length)).await?;
                 let status = response.status().as_u16();
                 let range = response
                     .headers()
@@ -319,7 +344,13 @@ impl OriginReader {
                         eof: true,
                     });
                 }
-                ensure!(matches!(status, 200 | 206), "watch_media_unavailable");
+                if !matches!(status, 200 | 206) {
+                    log::warn!(
+                        target: "piik.app",
+                        "Watch media rejected: reason=unexpected_file_status status={status} redirects={redirects}"
+                    );
+                    bail!("watch_media_unavailable");
+                }
                 let (available, total) = if status == 206 {
                     let (start, end, total) =
                         parse_range(range.ok_or_else(|| anyhow!("invalid_watch_range_response"))?)?;
@@ -397,12 +428,16 @@ impl OriginReader {
                         })
                     });
                     if let Some((owner, tag)) = validator {
-                        ensure!(
-                            owner[..url::Position::AfterQuery]
-                                == response.url()[..url::Position::AfterQuery]
-                                && strong_tag == Some(tag),
-                            "watch_media_unavailable"
-                        );
+                        let url_changed = owner[..url::Position::AfterQuery]
+                            != response.url()[..url::Position::AfterQuery];
+                        let etag_changed = strong_tag != Some(tag);
+                        if url_changed || etag_changed {
+                            log::warn!(
+                                target: "piik.app",
+                                "Watch media rejected: reason=etag_mismatch status={status} redirects={redirects} url_changed={url_changed} etag_changed={etag_changed}"
+                            );
+                            bail!("watch_media_unavailable");
+                        }
                     }
                 }
                 if !retention.grace.is_zero() {
@@ -426,8 +461,15 @@ impl OriginReader {
         }
     }
     async fn read_manifest(&self, url: &url::Url) -> Result<(url::Url, Vec<u8>)> {
-        let mut response = self.response(url, 0, None).await?;
-        ensure!(response.status().is_success(), "watch_media_unavailable");
+        let (mut response, redirects) = self.response(url, 0, None).await?;
+        if !response.status().is_success() {
+            log::warn!(
+                target: "piik.app",
+                "Watch media rejected: reason=manifest_http_status status={} redirects={redirects}",
+                response.status().as_u16()
+            );
+            bail!("watch_media_unavailable");
+        }
         ensure!(
             self.context.format != Format::Dash || response.content_length().is_none_or(|size| size <= MAX_MPD as u64),
             "watch_manifest_limit"
@@ -1811,5 +1853,40 @@ mod tests {
         assert!(String::from_utf8(output.bytes)
             .unwrap()
             .contains("#EXT-CUSTOM:harmless"));
+    }
+
+    #[tokio::test]
+    async fn watch_http_rejections_log_reason_and_status_without_leaking_url_or_cookies() {
+        piik_native::diagnostics::install().unwrap();
+        let baseline = piik_native::diagnostics::current_sequence();
+        let (base, server) = fixture().await;
+
+        let (mut denied_ctx, _page, _) =
+            context(format!("{base}/denied?secret=watch-url-secret"), Format::File, Some(128));
+        let (_stop1, stopped1) = watch::channel(false);
+        denied_ctx.cookies = Arc::new(|_| Box::pin(async { Ok(Some("session=watch-cookie-secret".into())) }));
+        let denied = OriginReader::new(denied_ctx, stopped1).unwrap();
+        let err = denied.read(denied.root, 0, Some(4)).await.unwrap_err();
+        assert_eq!(err.to_string(), "watch_media_unavailable");
+
+        let (replace_ctx, _page2, _) =
+            context(format!("{base}/replace?secret=watch-url-secret"), Format::File, Some(128));
+        let (_stop2, stopped2) = watch::channel(false);
+        let replace = OriginReader::new(replace_ctx, stopped2).unwrap();
+        replace.read(replace.root, 0, Some(2)).await.unwrap();
+        let err = replace.read(replace.root, 2, Some(2)).await.unwrap_err();
+        assert_eq!(err.to_string(), "watch_media_unavailable");
+
+        server.abort();
+        let _ = server.await;
+
+        let tail = piik_native::diagnostics::session_tail_after(baseline, baseline)
+            .expect("watch rejections recorded in diagnostics");
+        let joined = serde_json::to_string(&tail).unwrap();
+        assert!(joined.contains("reason=http_status status=403 redirects=0"), "missing 403 rejection log: {joined}");
+        assert!(joined.contains("reason=etag_mismatch status=206 redirects=0"), "missing etag mismatch log: {joined}");
+        for secret in ["watch-url-secret", "watch-cookie-secret", "/denied", "/replace"] {
+            assert!(!joined.contains(secret), "leaked {secret} in {joined}");
+        }
     }
 }

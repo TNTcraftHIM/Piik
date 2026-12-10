@@ -2,7 +2,11 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{
+    collections::BTreeSet,
+    net::{Ipv6Addr, SocketAddr, SocketAddrV4},
+    sync::LazyLock,
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -50,9 +54,32 @@ static SECRETS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| [
     (r#"(?i)\b(?:[a-z0-9_-]*token|[a-z0-9_-]*grant|password|passwd|secret|authorization|cookie|ice-pwd|ice-ufrag|credential)["']?\s*[=:]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)"#, "[redacted credential]"),
     (r#"(?i)\b(?:(?:blob|data|file):|content://)[^\s<>"')]+"#, "[redacted resource]"),
 ].into_iter().map(|(pattern, replacement)| (Regex::new(pattern).unwrap(), replacement)).collect());
+static BRACKETED_IPV6: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[([0-9A-Fa-f:.]+)(?:%[A-Za-z0-9_.-]+)?\](?::(\d+))?").unwrap()
+});
+static SOCKET_V4: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\d+\.\d+\.\d+\.\d+:\d+").unwrap()
+});
+static UNBRACKETED_IPV6: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9_.-]+)?").unwrap()
+});
+
+fn parse_url(text: &str) -> Option<url::Url> {
+    let prepared = text
+        .split_once(':')
+        .map(|(scheme, rest)| {
+            if rest.starts_with("//") {
+                text.to_owned()
+            } else {
+                format!("{scheme}://{rest}")
+            }
+        })
+        .unwrap_or_else(|| text.to_owned());
+    url::Url::parse(&prepared).ok()
+}
+
 fn endpoint_url(text: &str, include_address: bool) -> String {
-    let prepared = text.split_once(':').map(|(scheme, rest)| if rest.starts_with("//") { text.to_owned() } else { format!("{scheme}://{rest}") }).unwrap_or_else(|| text.to_owned());
-    let Ok(mut url) = url::Url::parse(&prepared) else { return "[redacted URL]".into(); };
+    let Some(mut url) = parse_url(text) else { return "[redacted URL]".into(); };
     let ice = matches!(url.scheme(), "stun" | "stuns" | "turn" | "turns");
     let transport = ice.then(|| url.query_pairs().find(|(name, _)| name == "transport").map(|(_, value)| value.into_owned())).flatten();
     let suffix = match transport.as_deref() { Some("udp") => "?transport=udp", Some("tcp") => "?transport=tcp", _ => "" };
@@ -80,31 +107,202 @@ fn remove_private(value: &mut Value) {
         _ => {}
     }
 }
+fn insert_observed_endpoint(address: &str, known: &mut BTreeSet<String>) {
+    if address.is_empty() || matches!(address, "[endpoint]" | "[redacted URL]") {
+        return;
+    }
+    if let Ok(socket) = address.parse::<SocketAddr>() {
+        known.insert(address.to_owned());
+        known.insert(socket.ip().to_string());
+        return;
+    }
+    let bare = address
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(address);
+    if !bare.is_empty() {
+        known.insert(bare.to_owned());
+    }
+}
+
 fn observed_endpoints(value: &Value, known: &mut BTreeSet<String>) {
     match value {
         Value::Object(fields) => for (name, value) in fields {
-            if endpoint_value(name, value, fields) && !key(name).ends_with("port") { if let Some(address) = value.as_str().filter(|value| !value.is_empty()) { known.insert(address.to_owned()); } }
+            if endpoint_value(name, value, fields) && !key(name).ends_with("port") {
+                if let Some(address) = value.as_str() {
+                    insert_observed_endpoint(address, known);
+                }
+            }
             observed_endpoints(value, known);
         },
         Value::Array(values) => for value in values { observed_endpoints(value, known); },
         Value::String(text) => {
             if let Some(value) = structured(text) { observed_endpoints(&value, known); }
-            for url in URL.find_iter(text) { if let Ok(parsed) = url::Url::parse(url.as_str()) { if let Some(host) = parsed.host_str() { known.insert(host.to_owned()); } } }
+            for url in URL.find_iter(text) {
+                if let Some(parsed) = parse_url(url.as_str()) {
+                    if let Some(host) = parsed.host_str() {
+                        insert_observed_endpoint(host, known);
+                    }
+                }
+            }
         }
         _ => {}
     }
 }
+
+fn trailing_endpoint_boundary_ok(after: &str) -> bool {
+    let next = after.chars().next();
+    if next.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_')) {
+        return false;
+    }
+    if next == Some(':')
+        && after[1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+    {
+        return false;
+    }
+    true
+}
+
+fn optional_port_len(rest: &str) -> usize {
+    let Some(after_colon) = rest.strip_prefix(':') else { return 0; };
+    let digits_len = after_colon.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_len == 0 {
+        return 0;
+    }
+    if !after_colon[..digits_len].parse::<u16>().is_ok_and(|port| port >= 1) {
+        return 0;
+    }
+    let after = &after_colon[digits_len..];
+    if !trailing_endpoint_boundary_ok(after) || after.starts_with('-') {
+        return 0;
+    }
+    1 + digits_len
+}
+
 fn replace_endpoint(text: &str, address: &str) -> String {
     let continuation = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let is_ipv6 = address.contains(':') && !address.starts_with('[') && address.parse::<Ipv6Addr>().is_ok();
     let mut output = String::new();
     let mut from = 0;
     for (at, _) in text.match_indices(address) {
-        if text[..at].chars().next_back().is_some_and(continuation)
-            || text[at + address.len()..].chars().next().is_some_and(continuation) { continue; }
-        output.push_str(&text[from..at]); output.push_str("[endpoint]"); from = at + address.len();
+        let mut start = at;
+        let mut end = at + address.len();
+        let bracketed = is_ipv6 && text[..start].ends_with('[') && text[end..].starts_with(']');
+        if bracketed {
+            start -= 1;
+            end += 1;
+            end += optional_port_len(&text[end..]);
+        } else {
+            if text[..start].chars().next_back().is_some_and(|c| continuation(c) || (is_ipv6 && c == ':')) {
+                continue;
+            }
+            if text[end..].chars().next().is_some_and(continuation) {
+                continue;
+            }
+            if is_ipv6 {
+                if text[end..].starts_with(':')
+                    && text[end + 1..].chars().next().is_some_and(|c| c.is_ascii_hexdigit() || c == ':')
+                {
+                    continue;
+                }
+            } else {
+                end += optional_port_len(&text[end..]);
+            }
+        }
+        if start < from {
+            continue;
+        }
+        output.push_str(&text[from..start]);
+        output.push_str("[endpoint]");
+        from = end;
     }
-    output.push_str(&text[from..]); output
+    output.push_str(&text[from..]);
+    output
 }
+
+fn redact_unobserved_endpoints(text: &str) -> String {
+    // 1. Validated [IPv6(%zone)?]:port (and bracketed [IPv6] with at least one digit).
+    let mut pass = String::with_capacity(text.len());
+    let mut from = 0;
+    for captures in BRACKETED_IPV6.captures_iter(text) {
+        let m = captures.get(0).unwrap();
+        let addr = captures.get(1).unwrap().as_str();
+        let port = captures.get(2).map(|p| p.as_str());
+        let valid_addr = addr.parse::<Ipv6Addr>().is_ok();
+        let valid = if let Some(port) = port {
+            valid_addr
+                && port.parse::<u16>().is_ok_and(|p| p >= 1)
+                && trailing_endpoint_boundary_ok(&text[m.end()..])
+        } else {
+            valid_addr && addr.bytes().any(|b| b.is_ascii_digit())
+        };
+        if valid {
+            pass.push_str(&text[from..m.start()]);
+            pass.push_str("[endpoint]");
+            from = m.end();
+        }
+    }
+    pass.push_str(&text[from..]);
+
+    // 2. Validated IPv4:port with port >= 1 and token boundaries.
+    let mut pass2 = String::with_capacity(pass.len());
+    from = 0;
+    for m in SOCKET_V4.find_iter(&pass) {
+        let leading_ok = !pass[..m.start()]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':'));
+        if leading_ok
+            && trailing_endpoint_boundary_ok(&pass[m.end()..])
+            && m.as_str().parse::<SocketAddrV4>().is_ok_and(|addr| addr.port() >= 1)
+        {
+            pass2.push_str(&pass[from..m.start()]);
+            pass2.push_str("[endpoint]");
+            from = m.end();
+        }
+    }
+    pass2.push_str(&pass[from..]);
+
+    // 3. Validated unbracketed IPv6 requiring >= 1 ASCII digit and non-alnum/non-_/non-: boundaries.
+    let mut pass3 = String::with_capacity(pass2.len());
+    from = 0;
+    for m in UNBRACKETED_IPV6.find_iter(&pass2) {
+        let leading_ok = !pass2[..m.start()]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'));
+        let trailing_ok = !pass2[m.end()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'));
+        if !leading_ok || !trailing_ok {
+            continue;
+        }
+        let raw = m.as_str();
+        let (body, suffix) = if let Some(zone_idx) = raw.find('%') {
+            let suffix = if raw.ends_with('.') { "." } else { "" };
+            (&raw[..zone_idx], suffix)
+        } else if let Some(stripped) = raw.strip_suffix('.') {
+            (stripped, ".")
+        } else if raw.ends_with(':') && !raw.ends_with("::") {
+            (&raw[..raw.len() - 1], ":")
+        } else {
+            (raw, "")
+        };
+        if body.bytes().any(|b| b.is_ascii_digit()) && body.parse::<Ipv6Addr>().is_ok() {
+            pass3.push_str(&pass2[from..m.start()]);
+            pass3.push_str("[endpoint]");
+            pass3.push_str(suffix);
+            from = m.end();
+        }
+    }
+    pass3.push_str(&pass2[from..]);
+    pass3
+}
+
 fn hide_network(value: &mut Value, field: &str, observed: &BTreeSet<String>) {
     match value {
         Value::Object(fields) => {
@@ -120,12 +318,13 @@ fn hide_network(value: &mut Value, field: &str, observed: &BTreeSet<String>) {
             *text = URL.replace_all(text, |captures: &regex::Captures<'_>| endpoint_url(&captures[0], false)).into_owned();
             if matches!(key(field).as_str(), "message" | "error" | "detail" | "cause" | "causes" | "stack") {
                 for address in observed.iter().rev() { *text = replace_endpoint(text, address); }
+                *text = redact_unobserved_endpoints(text);
             }
         }
         _ => {}
     }
 }
-/// This export's fields establish endpoints; names and numeric shapes never do.
+/// Export fields establish hostnames; text fields also redact validated socket and IPv6 endpoints.
 pub fn project_report(mut value: Value, options: ExportOptions) -> Value {
     remove_private(&mut value);
     if !options.include_network_addresses { let mut observed = BTreeSet::new(); observed_endpoints(&value, &mut observed); hide_network(&mut value, "", &observed); }
@@ -192,5 +391,48 @@ mod tests {
     fn legitimate_many_peer_snapshots_have_no_item_or_nesting_cutoff() {
         let rows: Vec<_> = (0..400).map(|n| json!({"pairId":n,"metrics":{"video":{"source":{"encoded":{"received":{"frames":n}}}}}})).collect();
         assert_eq!(project_report(json!({"pairs":rows}), ExportOptions::default())["pairs"].as_array().unwrap().len(), 400);
+    }
+
+    #[test]
+    fn opaque_ice_hosts_and_unobserved_endpoints_are_redacted_without_false_positives() {
+        let report = json!({
+            "ice": { "urls": ["stun:relay.example:3478"] },
+            "peer": { "localAddress": "198.51.100.4:5000", "remoteAddress": "[2001:db8::9]:8443" },
+            "events": [
+                { "message": "ICE check failed on relay.example:3478 and relay.example; alt port 198.51.100.4:9999 and 2001:db8::9" },
+                { "error": "unobserved 192.0.2.8:4567: refused; v6 [2001:db8::1]:443 and [fe80::2%eth0]:5353; link fe80::1 and fe80::3%wlan0." },
+                { "detail": "keep version 157.0.0.0 and 3.0.0.1 at NativeRuntime.java:60 std::io dead::beef time 12:34:56 errno=-19" },
+            ]
+        });
+        let redacted = project_report(report.clone(), ExportOptions { include_network_addresses: false });
+        let text = redacted.to_string();
+        for leaked in [
+            "relay.example", "3478", "198.51.100.4", "9999", "2001:db8::9",
+            "192.0.2.8", "4567", "2001:db8::1", "443", "fe80::2", "eth0", "5353", "fe80::1", "fe80::3", "wlan0",
+        ] {
+            assert!(!text.contains(leaked), "leaked {leaked} in {text}");
+        }
+        assert_eq!(redacted["ice"]["urls"][0], "stun:");
+        assert_eq!(
+            redacted["events"][0]["message"],
+            "ICE check failed on [endpoint] and [endpoint]; alt port [endpoint] and [endpoint]"
+        );
+        assert_eq!(
+            redacted["events"][1]["error"],
+            "unobserved [endpoint]: refused; v6 [endpoint] and [endpoint]; link [endpoint] and [endpoint]."
+        );
+        assert_eq!(
+            redacted["events"][2]["detail"],
+            "keep version 157.0.0.0 and 3.0.0.1 at NativeRuntime.java:60 std::io dead::beef time 12:34:56 errno=-19"
+        );
+        // Idempotent under repeated projection.
+        assert_eq!(project_report(redacted.clone(), ExportOptions::default()), redacted);
+
+        // Detailed mode retains the network endpoints.
+        let detailed = project_report(report, ExportOptions { include_network_addresses: true });
+        let detailed_text = detailed.to_string();
+        for kept in ["relay.example:3478", "192.0.2.8:4567", "[2001:db8::1]:443", "fe80::1"] {
+            assert!(detailed_text.contains(kept), "lost {kept} in detailed export");
+        }
     }
 }

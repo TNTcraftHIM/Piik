@@ -1239,6 +1239,7 @@ impl Session {
             self.forwarding_limit = tokio::task::spawn_blocking(move || Hosting::forwarding_limit(&directory)).await??;
         }
         let mut signaling = crate::proxy::Signaling::new(&self.config.url, routing).await?;
+        let mut last_connect_failure: Option<String> = None;
         loop {
             #[cfg(feature = "capture")]
             self.retained.reap(false).await;
@@ -1255,50 +1256,86 @@ impl Session {
                 signaling.connect(request, limits),
             );
             let Some(connection) = self.wait_unadmitted(Box::pin(connecting), stop).await? else { return Ok(()) };
-            if let Ok(Ok(mut socket)) = connection {
-                let join = Command::Join {
-                    snapshot_form: Default::default(),
-                    version: PRODUCT_VERSION,
-                    can_use_peer_transport: true,
-                    can_prepare_udp: self.config.server_udp.is_none(),
-                    can_receive_video_layers: true,
-                    app_forwarding_limit: self.hosting.as_ref().filter(|_| self.service_admission.is_none()).map(|_| self.forwarding_limit),
-                    app_forwarding_seq: if self.hosting.is_some() && self.service_admission.is_none() { self.forwarding_seq } else { 0 },
-                    name: self.config.name.clone(),
-                    avatar: None,
-                    credential: self.config.credential.clone(),
-                    owner_key: self.config.owner_key.clone(),
-                    session_id: self.live.as_ref().map(|live| live.session.to_string()),
-                };
-                let result = Box::pin(self.connected(&mut socket, join, stop)).await;
-                self.admit(None);
-                if let Some(l) = self.live.as_mut() {
-                    l.room.rooms.disconnected();
+            match connection {
+                Ok(Ok(mut socket)) => {
+                    last_connect_failure = None;
+                    let join = Command::Join {
+                        snapshot_form: Default::default(),
+                        version: PRODUCT_VERSION,
+                        can_use_peer_transport: true,
+                        can_prepare_udp: self.config.server_udp.is_none(),
+                        can_receive_video_layers: true,
+                        app_forwarding_limit: self.hosting.as_ref().filter(|_| self.service_admission.is_none()).map(|_| self.forwarding_limit),
+                        app_forwarding_seq: if self.hosting.is_some() && self.service_admission.is_none() { self.forwarding_seq } else { 0 },
+                        name: self.config.name.clone(),
+                        avatar: None,
+                        credential: self.config.credential.clone(),
+                        owner_key: self.config.owner_key.clone(),
+                        session_id: self.live.as_ref().map(|live| live.session.to_string()),
+                    };
+                    let result = Box::pin(self.connected(&mut socket, join, stop)).await;
+                    self.admit(None);
+                    if let Some(l) = self.live.as_mut() {
+                        l.room.rooms.disconnected();
+                    }
+                    self.disconnect_openings();
+                    self.hosting_unready();
+                    self.fail_pending_requests("disconnected");
+                    if let Some(live) = &mut self.live {
+                        live.screen_copy = None;
+                        live.room.disconnected();
+                    }
+                    let result = if matches!(result, Ok(false))
+                        && self
+                            .opening
+                            .values()
+                            .any(|opening| matches!(opening.work, OpeningWork::Create(_)))
+                    {
+                        Err(anyhow!("room_creation_interrupted: the channel did not confirm room creation; restart explicitly to try again"))
+                    } else {
+                        result
+                    };
+                    if !matches!(result, Ok(false)) {
+                        let released = self.release().await;
+                        leave(&mut socket).await;
+                        return result.map(|_| ()).and(released);
+                    }
                 }
-                self.disconnect_openings();
-                self.hosting_unready();
-                self.fail_pending_requests("disconnected");
-                if let Some(live) = &mut self.live {
-                    live.screen_copy = None;
-                    live.room.disconnected();
+                Ok(Err(error)) => {
+                    let tls = crate::diagnostics::tls_name_failure(error.as_ref());
+                    let detail = format!("{error:#}");
+                    let signature = format!("error:{detail}:{tls:?}");
+                    if last_connect_failure.as_deref() != Some(signature.as_str()) {
+                        let mut fact = serde_json::json!({
+                            "event": "signaling_connect_failed",
+                            "kind": "error",
+                            "error": detail,
+                        });
+                        if let Some(tls) = tls {
+                            fact["tls"] = tls;
+                        }
+                        log::warn!(target: "piik.app", "{fact}");
+                        last_connect_failure = Some(signature);
+                    }
+                    if let Some(hosting) = &self.hosting {
+                        hosting.ready.send_replace(Some(Err("hosting_unavailable".into())));
+                    }
                 }
-                let result = if matches!(result, Ok(false))
-                    && self
-                        .opening
-                        .values()
-                        .any(|opening| matches!(opening.work, OpeningWork::Create(_)))
-                {
-                    Err(anyhow!("room_creation_interrupted: the channel did not confirm room creation; restart explicitly to try again"))
-                } else {
-                    result
-                };
-                if !matches!(result, Ok(false)) {
-                    let released = self.release().await;
-                    leave(&mut socket).await;
-                    return result.map(|_| ()).and(released);
+                Err(_) => {
+                    const TIMEOUT: &str = "timeout";
+                    if last_connect_failure.as_deref() != Some(TIMEOUT) {
+                        let fact = serde_json::json!({
+                            "event": "signaling_connect_failed",
+                            "kind": "timeout",
+                            "timeoutMs": SIGNALING_CONNECT_TIMEOUT.as_millis(),
+                        });
+                        log::warn!(target: "piik.app", "{fact}");
+                        last_connect_failure = Some(TIMEOUT.into());
+                    }
+                    if let Some(hosting) = &self.hosting {
+                        hosting.ready.send_replace(Some(Err("hosting_unavailable".into())));
+                    }
                 }
-            } else if let Some(hosting) = &self.hosting {
-                hosting.ready.send_replace(Some(Err("hosting_unavailable".into())));
             }
             if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
                 return Ok(());

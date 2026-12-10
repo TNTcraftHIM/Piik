@@ -7,10 +7,13 @@ use anyhow::{anyhow, Result};
 use log::{LevelFilter, Log, Metadata, Record};
 use serde::Serialize;
 use std::{
+    any::Any,
+    cell::Cell,
     collections::VecDeque,
     fmt::{self, Write as _},
     io::Write,
-    sync::{Mutex, OnceLock},
+    panic::PanicHookInfo,
+    sync::{Mutex, OnceLock, TryLockError},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
@@ -327,10 +330,23 @@ fn record_capture_fact(fact: serde_json::Value) {
 }
 
 /// Record the affected view without its title, address or document identifiers.
-#[cfg(windows)]
 pub fn webview_process_exited(role: &'static str, kind: &'static str) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+    if let Some(buffer) = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner()).buffer.as_mut() {
         let fact = serde_json::json!({"event": "webview_process_exited", "role": role, "kind": kind});
+        buffer.note_session(fact.clone());
+        buffer.push(&Record::builder().level(log::Level::Warn)
+            .args(format_args!("{fact}")).build(), "piik.app");
+    }
+}
+
+/// Record an Android WebView TLS rejection without URL, host or certificate identifiers.
+pub fn webview_ssl_error(primary_error: i32, main_frame: bool) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner()).buffer.as_mut() {
+        let fact = serde_json::json!({
+            "event": "webview_ssl_error",
+            "primaryError": primary_error,
+            "mainFrame": main_frame,
+        });
         buffer.note_session(fact.clone());
         buffer.push(&Record::builder().level(log::Level::Warn)
             .args(format_args!("{fact}")).build(), "piik.app");
@@ -414,7 +430,7 @@ pub(crate) fn retired_rtc_sample(mut fact: serde_json::Value) {
 }
 
 fn retained_media_fact(target: &str, fact: serde_json::Value) {
-    let mut state = RECORDER.0.lock().unwrap();
+    let mut state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(buffer) = state.buffer.as_mut() {
         let message = fact.to_string();
         buffer.note_session(fact);
@@ -482,6 +498,41 @@ pub(crate) fn system_audio_source(process: Option<(u32, bool)>) {
     RECORDER.system_audio_source(process);
 }
 
+thread_local! {
+    static IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
+}
+
+struct PanicHookGuard;
+impl Drop for PanicHookGuard {
+    fn drop(&mut self) {
+        IN_PANIC_HOOK.with(|active| active.set(false));
+    }
+}
+
+fn panic_payload(payload: &(dyn Any + Send)) -> &str {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        text
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.as_str()
+    } else {
+        "non-string panic payload"
+    }
+}
+
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let reentrant = IN_PANIC_HOOK.with(|active| active.replace(true));
+        if !reentrant {
+            let _guard = PanicHookGuard;
+            RECORDER.record_panic(info);
+            previous(info);
+        } else {
+            previous(info);
+        }
+    }));
+}
+
 /// Starts this process's history and installs its logger. The App calls it before anything can
 /// log; a later call changes nothing, so it survives Android runtime restarts in one PID.
 pub fn install() -> Result<()> {
@@ -489,11 +540,12 @@ pub fn install() -> Result<()> {
         .get_or_init(|| {
             log::set_logger(&RECORDER)?;
             log::set_max_level(LevelFilter::Info);
+            install_panic_hook();
             Ok(())
         })
         .as_ref()
         .map_err(|error| anyhow!("App diagnostics could not start: {error}"))?;
-    let mut state = RECORDER.0.lock().unwrap();
+    let mut state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
     state.buffer.get_or_insert_with(Buffer::new);
     Ok(())
 }
@@ -537,6 +589,9 @@ impl SessionEvent {
     pub fn is_webview_exit(&self) -> bool {
         self.detail["event"] == "webview_process_exited"
     }
+    pub fn is_error(&self) -> bool {
+        self.detail["level"].as_str() == Some("ERROR")
+    }
     pub fn is_failure(&self) -> bool {
         matches!(self.detail["level"].as_str(), Some("WARN" | "ERROR"))
     }
@@ -553,18 +608,48 @@ impl SessionEvent {
     pub fn message_truncated(&self) -> bool { self.detail["truncated"] == true }
 }
 
-/// Keep the view loss and latest failure. Prefer evicting routine lifecycle chatter over media outcomes.
+/// Both session limits retain the latest view-loss fact, latest ERROR, and latest WARN/ERROR.
+/// Evict routine non-failure/non-media entries first, then non-failure media outcomes,
+/// then older unprotected failures.
 pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
-    let view = events.iter().position(SessionEvent::is_webview_exit);
+    let view = events.iter().rposition(SessionEvent::is_webview_exit);
+    let error = events.iter().rposition(SessionEvent::is_error);
     let failure = events.iter().rposition(SessionEvent::is_failure);
-    let eligible = (0..events.len()).filter(|index| Some(*index) != view && Some(*index) != failure);
-    eligible.clone().find(|&i| !events[i].is_media_outcome()).or_else(|| eligible.into_iter().next())
+    let protected = |index: usize| {
+        Some(index) == view || Some(index) == error || Some(index) == failure
+    };
+    let eligible = (0..events.len()).filter(|&index| !protected(index));
+    eligible
+        .clone()
+        .find(|&i| !events[i].is_failure() && !events[i].is_media_outcome())
+        .or_else(|| eligible.clone().find(|&i| !events[i].is_failure() && events[i].is_media_outcome()))
+        .or_else(|| eligible.into_iter().next())
+}
+
+pub fn current_sequence() -> u64 {
+    let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    state.buffer.as_ref().map_or(0, |buffer| {
+        buffer
+            .sequence
+            .max(buffer.session.back().map_or(0, |event| event.sequence))
+    })
+}
+
+pub fn session_tail_after(baseline: u64, after: u64) -> Option<Vec<SessionEvent>> {
+    let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    let events = &state.buffer.as_ref()?.session;
+    let threshold = after.max(baseline);
+    (events.back()?.sequence > threshold).then(|| {
+        events
+            .iter()
+            .filter(|event| event.sequence > baseline)
+            .cloned()
+            .collect()
+    })
 }
 
 pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
-    let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
-    let events = &state.buffer.as_ref()?.session;
-    (events.back()?.sequence > after).then(|| events.iter().cloned().collect())
+    session_tail_after(0, after)
 }
 
 struct Buffer {
@@ -594,9 +679,11 @@ impl Buffer {
     }
     fn note_session(&mut self, detail: serde_json::Value) {
         if self.session.len() == SESSION_EVENTS {
-            let oldest = session_tail_removal_index(self.session.make_contiguous())
-                .expect("the bounded session tail has unprotected events");
-            self.session.remove(oldest);
+            if let Some(oldest) = session_tail_removal_index(self.session.make_contiguous()) {
+                self.session.remove(oldest);
+            } else {
+                self.session.pop_front();
+            }
         }
         self.session.push_back(SessionEvent { sequence: self.sequence + 1, at_ms: now_ms(), detail });
     }
@@ -622,8 +709,11 @@ impl Buffer {
             });
             let upcoming = self.sequence + 1;
             if let Some(current) = self.session.back_mut().filter(|event| event.sequence == upcoming) {
-                let serde_json::Value::Object(fields) = detail else { unreachable!() };
-                current.detail.as_object_mut().expect("session facts are objects").extend(fields);
+                if let (serde_json::Value::Object(fields), Some(object)) = (detail, current.detail.as_object_mut()) {
+                    for (name, value) in fields {
+                        object.entry(name).or_insert(value);
+                    }
+                }
             } else { self.note_session(detail); }
         }
         self.sequence += 1;
@@ -641,7 +731,8 @@ impl Buffer {
         self.bytes += event_bytes(&event);
         self.events.push_back(event);
         while self.events.len() > MAX_RECORDS || self.bytes > MAX_BYTES {
-            self.bytes -= event_bytes(&self.events.pop_front().unwrap());
+            let Some(removed) = self.events.pop_front() else { break };
+            self.bytes = self.bytes.saturating_sub(event_bytes(&removed));
             self.evicted += 1;
         }
     }
@@ -665,12 +756,19 @@ fn target(value: &str) -> Option<&str> {
 fn enabled_target(value: &str, level: log::Level) -> bool {
     target(value).is_some() && level <= if own_target(value) { log::Level::Info } else { log::Level::Warn }
 }
+#[derive(Clone, Copy, Serialize)]
+struct PairFact {
+    at_ms: u64,
+    #[serde(flatten)]
+    event: RtcPairEvent,
+}
+
 /// The last fact of each stage for each pair this process has known, newest pairs kept. It is
 /// the answer to "how does this connection stand, and how did it get there": whether a
 /// preparation ran, what it observed and how it ended, which path was selected, how it closed.
 struct Pairs {
     order: VecDeque<Uuid>,
-    facts: std::collections::BTreeMap<Uuid, Vec<RtcPairEvent>>,
+    facts: std::collections::BTreeMap<Uuid, Vec<PairFact>>,
 }
 impl Pairs {
     const fn new() -> Self {
@@ -691,10 +789,10 @@ impl Pairs {
         // disconnected and connected again ends on connected.
         let facts = self.facts.entry(pair).or_default();
         let stage = std::mem::discriminant(&event);
-        facts.retain(|known| std::mem::discriminant(known) != stage);
-        facts.push(event);
+        facts.retain(|known| std::mem::discriminant(&known.event) != stage);
+        facts.push(PairFact { at_ms: now_ms(), event });
     }
-    fn snapshot(&self) -> Vec<(Uuid, Vec<RtcPairEvent>)> {
+    fn snapshot(&self) -> Vec<(Uuid, Vec<PairFact>)> {
         self.order
             .iter()
             .filter_map(|pair| Some((*pair, self.facts.get(pair)?.clone())))
@@ -723,6 +821,66 @@ impl Recorder {
             buffer.push(&Record::builder().level(log::Level::Info)
                 .args(format_args!("{fact}")).build(), "piik.app");
         }
+    }
+
+    fn record_panic(&self, info: &PanicHookInfo<'_>) {
+        let thread = std::thread::current();
+        let location = info.location();
+        self.record_panic_detail(
+            thread.name(),
+            location.map(std::panic::Location::file),
+            location.map(std::panic::Location::line),
+            location.map(std::panic::Location::column),
+            panic_payload(info.payload()),
+        );
+    }
+
+    fn record_panic_detail(
+        &self,
+        thread: Option<&str>,
+        file: Option<&str>,
+        line: Option<u32>,
+        column: Option<u32>,
+        raw_message: &str,
+    ) {
+        let mut state = match self.0.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let Some(buffer) = state.buffer.as_mut() else {
+            return;
+        };
+        let mut raw = LimitedText::default();
+        let _ = raw.write_str(raw_message);
+        let mut clean = LimitedText::default();
+        let _ = clean.write_str(&technical_text(&raw.text));
+        let file = file.and_then(|name| std::path::Path::new(name).file_name()?.to_str());
+        let thread = thread.map(technical_text);
+        let fact = serde_json::json!({
+            "event": "panic",
+            "thread": thread,
+            "file": file,
+            "line": line,
+            "column": column,
+            "message": clean.text,
+        });
+        let mut session_fact = fact.clone();
+        if raw.truncated || clean.truncated {
+            if let Some(object) = session_fact.as_object_mut() {
+                object.insert("truncated".into(), serde_json::Value::Bool(true));
+            }
+        }
+        buffer.note_session(session_fact);
+        buffer.push(
+            &Record::builder()
+                .level(log::Level::Error)
+                .file(file)
+                .line(line)
+                .args(format_args!("{fact}"))
+                .build(),
+            "piik.app",
+        );
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -820,10 +978,6 @@ impl Log for Recorder {
             let mut state = self.0.lock().unwrap();
             let console = state.console_echo;
             state.buffer.as_mut().and_then(|buffer| {
-                let file = record.file_static().and_then(|name| std::path::Path::new(name).file_name()?.to_str());
-                buffer.note_session(serde_json::json!({
-                    "component": target, "level": record.level().as_str(), "file": file, "line": record.line()
-                }));
                 buffer.push(record, target);
                 if console { buffer.events.back().map(|event| event.message.clone()) } else { None }
             })
@@ -864,7 +1018,7 @@ pub struct Snapshot {
     retained_bytes: usize,
     events: Vec<Event>,
     video_samples: VecDeque<(u64, VideoAdmission)>,
-    pairs: Vec<(Uuid, Vec<RtcPairEvent>)>,
+    pairs: Vec<(Uuid, Vec<PairFact>)>,
 }
 impl Snapshot {
     pub fn with_previous_session(mut self, previous: Option<Vec<u8>>) -> Self {
@@ -1018,12 +1172,174 @@ mod tests {
                 .args(format_args!("normal lifecycle information {}", "i".repeat(MAX_RECORD_BYTES))).build());
         }
         let state = recorder.0.lock().unwrap();
-        let events = &state.buffer.as_ref().unwrap().session;
-        assert_eq!(events.len(), SESSION_EVENTS);
-        let failure = events.iter().find(|event| event.is_failure()).unwrap();
+        let buffer = state.buffer.as_ref().unwrap();
+        assert_eq!(buffer.events.len(), SESSION_EVENTS + 11);
+        assert_eq!(buffer.session.len(), 1);
+        let failure = &buffer.session[0];
+        assert!(failure.is_error() && failure.is_failure());
         assert!(failure.detail["message"].as_str().unwrap().contains("safeErrorCause errno=5"));
         assert!(!failure.detail.to_string().contains("session-private-value"));
-        assert!(events.iter().filter(|event| !event.is_failure()).all(|event| event.detail.get("message").is_none()));
+    }
+
+    #[test]
+    fn session_tail_protects_latest_error_and_warn_across_info_flood_and_eviction() {
+        let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.log(&Record::builder().target("piik.app").level(log::Level::Error)
+            .args(format_args!("earlier fatal cause errno=42")).build());
+        for _ in 0..SESSION_EVENTS + 20 {
+            recorder.log(&Record::builder().target("piik.storage").level(log::Level::Info)
+                .args(format_args!("sqlite timing ms=3")).build());
+        }
+        recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
+            .args(format_args!("later transient warning errno=10051")).build());
+        for _ in 0..SESSION_EVENTS + 20 {
+            let mut state = recorder.0.lock().unwrap();
+            let buffer = state.buffer.as_mut().unwrap();
+            buffer.note_session(serde_json::json!({"event": "page_retired", "reason": "closed"}));
+            buffer.push(&Record::builder().level(log::Level::Info).args(format_args!("retired")).build(), "piik.app");
+        }
+        {
+            let state = recorder.0.lock().unwrap();
+            let session = &state.buffer.as_ref().unwrap().session;
+            assert_eq!(session.len(), SESSION_EVENTS);
+            assert!(session.iter().any(|e| e.is_error() && e.detail["message"].as_str().unwrap().contains("earlier fatal cause errno=42")));
+            assert!(session.iter().any(|e| e.is_failure() && !e.is_error() && e.detail["message"].as_str().unwrap().contains("later transient warning errno=10051")));
+        }
+        // Filling the entire tail with warnings evicts non-failures first, then older warnings,
+        // while keeping both the earlier ERROR and the latest WARN.
+        for index in 0..SESSION_EVENTS + 10 {
+            recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
+                .args(format_args!("warning burst {index}")).build());
+        }
+        let state = recorder.0.lock().unwrap();
+        let session = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(session.len(), SESSION_EVENTS);
+        assert!(session.iter().all(SessionEvent::is_failure));
+        assert!(session.iter().any(|e| e.is_error() && e.detail["message"].as_str().unwrap().contains("earlier fatal cause errno=42")));
+        assert!(session.back().unwrap().detail["message"].as_str().unwrap().contains(&format!("warning burst {}", SESSION_EVENTS + 9)));
+    }
+
+    #[test]
+    fn session_tail_evicts_info_media_outcomes_before_older_failures() {
+        let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        let owner = Uuid::from_u128(1);
+        let pair = Uuid::from_u128(2);
+        let flow = Uuid::from_u128(3);
+        recorder.log(&Record::builder().target("piik.app").level(log::Level::Error)
+            .args(format_args!("root error errno=7")).build());
+        recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
+            .args(format_args!("earlier warning errno=8")).build());
+        recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
+            .args(format_args!("latest warning errno=9")).build());
+        // Flood with Info-level page_receiver_observed events past SESSION_EVENTS.
+        for index in 0..SESSION_EVENTS + 20 {
+            let mut state = recorder.0.lock().unwrap();
+            let buffer = state.buffer.as_mut().unwrap();
+            let fact = serde_json::json!({
+                "event": "page_receiver_observed",
+                "ownerId": owner,
+                "pairId": pair,
+                "flowId": flow,
+                "observation": PageReceiverObservation::LastDecodeSample {
+                    frames_decoded: index as u64,
+                    observed_at_ms: index as u64,
+                },
+            });
+            let message = fact.to_string();
+            buffer.note_session(fact);
+            buffer.push(
+                &Record::builder().level(log::Level::Info).args(format_args!("{message}")).build(),
+                "piik.page",
+            );
+        }
+        let state = recorder.0.lock().unwrap();
+        let session = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(session.len(), SESSION_EVENTS);
+        // Every earlier WARN/ERROR must survive ahead of Info page_receiver_observed events.
+        for marker in ["root error errno=7", "earlier warning errno=8", "latest warning errno=9"] {
+            assert!(
+                session.iter().any(|e| e.is_failure() && e.detail["message"].as_str().is_some_and(|m| m.contains(marker))),
+                "failure evicted before info media outcomes: {marker}"
+            );
+        }
+        // Check explicit trimming choice directly via session_tail_removal_index as well.
+        let events: Vec<_> = session.iter().cloned().collect();
+        let removed = session_tail_removal_index(&events).expect("removable info media outcome");
+        assert!(!events[removed].is_failure() && events[removed].is_media_outcome());
+    }
+
+    #[test]
+    fn panic_hook_records_sanitized_structured_error_with_basename_path() -> Result<()> {
+        const CHILD: &str = "PIIK_TEST_DIAGNOSTIC_PANIC_HOOK";
+        if std::env::var_os(CHILD).is_some() {
+            install()?;
+            let _ = std::panic::catch_unwind(|| {
+                panic!("synthetic panic token=panic-hook-secret https://private.invalid/secret?a=1");
+            });
+            let tail = session_tail(0).expect("panic recorded in session tail");
+            let session_panic = tail.iter().find(|event| event.detail["event"] == "panic").expect("session panic entry");
+            assert!(session_panic.is_error());
+            assert_eq!(session_panic.detail["file"], "diagnostics.rs");
+            assert!(session_panic.detail["line"].as_u64().is_some_and(|line| line > 0));
+            assert!(session_panic.detail["column"].as_u64().is_some_and(|col| col > 0));
+            let session_msg = session_panic.detail["message"].as_str().unwrap();
+            assert!(session_msg.contains("synthetic panic"));
+            assert!(!session_msg.contains("panic-hook-secret") && !session_msg.contains("/secret"));
+
+            let mut bytes = Vec::new();
+            snapshot().write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())?;
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let events = std::io::read_to_string(zip.by_name("events.ndjson")?)?;
+            let record = events
+                .lines()
+                .map(serde_json::from_str::<serde_json::Value>)
+                .collect::<std::result::Result<Vec<_>, _>>()?
+                .into_iter()
+                .find(|entry| entry["level"] == "ERROR" && entry["message"].as_str().is_some_and(|m| m.contains("\"event\":\"panic\"")))
+                .expect("panic event in events.ndjson");
+            let detail: serde_json::Value = serde_json::from_str(record["message"].as_str().unwrap())?;
+            assert_eq!(detail["event"], "panic");
+            assert_eq!(detail["file"], "diagnostics.rs");
+            assert!(!events.contains("panic-hook-secret") && !events.contains("private.invalid"));
+            return Ok(());
+        }
+
+        // Direct helper check for path basename stripping and poisoned-mutex recovery.
+        let recorder = Recorder::new();
+        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = recorder.0.lock().unwrap();
+            panic!("poison recorder lock");
+        }));
+        recorder.record_panic_detail(
+            Some("piik-worker"),
+            Some("C:\\Users\\alice\\src\\secret_dir\\worker.rs"),
+            Some(99),
+            Some(12),
+            "boom access_token=inline-panic-secret",
+        );
+        let state = recorder.0.lock().unwrap_or_else(|error| error.into_inner());
+        let buffer = state.buffer.as_ref().unwrap();
+        assert_eq!(buffer.events.len(), 1);
+        assert_eq!(buffer.session.len(), 1);
+        assert_eq!(buffer.session[0].detail["event"], "panic");
+        assert_eq!(buffer.session[0].detail["thread"], "piik-worker");
+        assert_eq!(buffer.session[0].detail["file"], "worker.rs");
+        assert_eq!(buffer.session[0].detail["line"], 99);
+        assert_eq!(buffer.session[0].detail["column"], 12);
+        assert_eq!(buffer.session[0].detail["level"], "ERROR");
+        assert!(!buffer.session[0].detail.to_string().contains("inline-panic-secret"));
+        assert!(!buffer.session[0].detail.to_string().contains("secret_dir"));
+        drop(state);
+
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "diagnostics::tests::panic_hook_records_sanitized_structured_error_with_basename_path", "--nocapture"])
+            .env(CHILD, "1")
+            .output()?;
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        Ok(())
     }
 
     #[test]
@@ -1055,6 +1371,23 @@ mod tests {
             assert!(!String::from_utf8_lossy(&output.stdout).contains(MESSAGE));
         }
         Ok(())
+    }
+
+    fn assert_monotonic_fact_timestamps(mut facts: serde_json::Value) -> serde_json::Value {
+        let items = facts.as_array_mut().expect("facts array");
+        let mut timestamps = Vec::with_capacity(items.len());
+        for item in items.iter_mut() {
+            let at_ms = item
+                .as_object_mut()
+                .expect("fact object")
+                .remove("at_ms")
+                .and_then(|value| value.as_u64())
+                .expect("fact has at_ms timestamp");
+            assert!(at_ms > 0);
+            timestamps.push(at_ms);
+        }
+        assert!(timestamps.windows(2).all(|pair| pair[0] <= pair[1]), "timestamps not monotonic: {timestamps:?}");
+        facts
     }
 
     #[test]
@@ -1091,7 +1424,7 @@ mod tests {
         );
         pairs.note(first, RtcPairEvent::SelectedPair { ipv6: false });
         pairs.note(first, RtcPairEvent::PreparedPathSelected { connection_id: first, selected: true });
-        let state = serde_json::to_value(&pairs.snapshot()[0].1).unwrap();
+        let state = assert_monotonic_fact_timestamps(serde_json::to_value(&pairs.snapshot()[0].1).unwrap());
         assert_eq!(
             state,
             serde_json::json!([
@@ -1126,7 +1459,7 @@ mod tests {
             pairs.note(pair, event);
         }
         assert_eq!(
-            serde_json::to_value(&pairs.snapshot()[0].1).unwrap(),
+            assert_monotonic_fact_timestamps(serde_json::to_value(&pairs.snapshot()[0].1).unwrap()),
             serde_json::json!([{"stage":"ice_disconnected"},{"stage":"ice_connected"}])
         );
     }
@@ -1173,7 +1506,7 @@ mod tests {
             .find(|entry| entry["pairId"] == pair.to_string())
             .expect("the pair by its UUID");
         assert_eq!(
-            mine["facts"],
+            assert_monotonic_fact_timestamps(mine["facts"].clone()),
             serde_json::json!([
                 {"stage":"mappings","connection_id":pair,"grant_id":pair,"local":"observed","remote":"named"},
                 {"stage":"ice_connected"},
