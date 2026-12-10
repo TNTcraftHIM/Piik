@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, test, vi } from "vitest";
 import { HTMLVideoMedia, createResourceWatchMedia, waitForWatchMedia, type WatchMediaEvent } from "../src/client/channel/watch-media";
 import { openWatchResource } from "../src/client/channel/watch-resource";
-import { read_window } from "../crates/browser/pkg/piik_browser";
+import { range_bytes, read_window } from "../crates/browser/pkg/piik_browser";
 
 const rootId = "11111111-1111-4111-8111-111111111111";
 const leaseId = "22222222-2222-4222-8222-222222222222";
@@ -64,7 +64,7 @@ test("registration failure rejects and successful registration waits for its mat
   } finally { cancel.abort(); vi.unstubAllGlobals(); }
 });
 
-function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(), pageMessage?: (value: unknown, ports: MessagePort[]) => void, window = read_window()) {
+function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(), pageMessage?: (value: unknown, ports: MessagePort[]) => void, window = read_window(), chunkSize = range_bytes()) {
   const listeners = new Map<string, (event: unknown) => void>();
   const reads: unknown[] = [];
   const opened = vi.fn();
@@ -80,10 +80,11 @@ function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(
         if (pageMessage) { pageMessage(_value, ports); return; }
         const port = ports[0];
         port.onmessage = ({ data }) => {
-          if (data.type === "stat") port.postMessage({ id: data.id, size, mimeType: "video/mp4", window });
+          if (data.type === "stat") port.postMessage({ id: data.id, size, mimeType: "video/mp4", window, chunkSize });
           if (data.type === "read") {
-            const { id, ...range } = data; reads.push(range);
-            const reply = () => { const bytes = new Uint8Array(Math.max(0, Math.min(data.length, size - data.offset))).fill(Math.floor(data.offset / 65536) + 1).buffer; port.postMessage({ id, bytes, size, mimeType: "video/mp4", window }, [bytes]); };
+            const effectiveLength = data.length === undefined ? chunkSize : Math.min(chunkSize, data.length);
+            reads.push({ type: "read", offset: data.offset, length: effectiveLength });
+            const reply = () => { const bytes = new Uint8Array(Math.max(0, Math.min(effectiveLength, size - data.offset))).fill(Math.floor(data.offset / chunkSize) + 1).buffer; port.postMessage({ id: data.id, bytes, size, mimeType: "video/mp4", window, chunkSize }, [bytes]); };
             if (holdReads) replies.push(reply); else reply();
           }
           if (data.type === "cancel") { cancelled = true; port.close(); }
@@ -214,6 +215,44 @@ describe("page-owned virtual media HTTP", () => {
     for (const index of [3, 1, 2]) w.replies[index]();
     for (const value of [2, 3, 4]) expect((await reader.read()).value).toEqual(new Uint8Array(65536).fill(value));
     expect((await reader.read()).done).toBe(true);
+  });
+  test("initial GET adopts the page-reported chunkSize in one round trip and honors shorter explicit ranges", async () => {
+    const customChunk = 16384;
+    const w = worker(false, 40000, Promise.resolve(), undefined, read_window(), customChunk);
+    const full = await w.fetch()!;
+    expect(full.status).toBe(200);
+    expect((await full.arrayBuffer()).byteLength).toBe(40000);
+    expect(w.reads).toEqual([
+      { type: "read", offset: 0, length: customChunk },
+      { type: "read", offset: customChunk, length: customChunk },
+      { type: "read", offset: customChunk * 2, length: 40000 - customChunk * 2 },
+    ]);
+
+    const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
+    const serviceWorker = Object.assign(new EventTarget(), { controller, register: async () => {} });
+    vi.stubGlobal("navigator", { serviceWorker });
+    vi.stubGlobal("location", { origin: "https://piik.test" });
+    vi.stubGlobal("isSecureContext", true);
+    const lifetime = new AbortController();
+    const pageReads: [number, number][] = [];
+    try {
+      const lease = await openWatchResource(rootId, async (_id, offset, length) => {
+        pageReads.push([offset, length]);
+        const size = range_bytes() + 50;
+        const count = Math.max(0, Math.min(length, size - offset));
+        return { mimeType: "video/mp4", totalSize: size, bytes: new Uint8Array(count), eof: offset + count >= size };
+      }, "player", lifetime.signal);
+      const bridge = worker(false, range_bytes() + 50, Promise.resolve(), (data, ports) => {
+        serviceWorker.dispatchEvent(Object.assign(new Event("message"), { source: controller, data, ports }));
+      });
+      const short = await bridge.fetch("bytes=10-25", "GET", "owner-page", lease.url)!;
+      expect(short.status).toBe(206);
+      expect((await short.arrayBuffer()).byteLength).toBe(16);
+      const openEnded = await bridge.fetch(undefined, "GET", "owner-page", lease.url)!;
+      expect(openEnded.status).toBe(200);
+      expect((await openEnded.arrayBuffer()).byteLength).toBe(range_bytes() + 50);
+      expect(pageReads).toEqual([[10, 16], [0, range_bytes()], [range_bytes(), 50]]);
+    } finally { lifetime.abort(); vi.unstubAllGlobals(); }
   });
 });
 

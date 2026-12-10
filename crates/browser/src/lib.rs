@@ -402,7 +402,6 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "PROFILE_PAGE_SIZE": PROFILE_PAGE_SIZE,
         "CHANNEL_EVENT_BYTES": wire::CHANNEL_MESSAGE_BYTES,
         "CONVERSATION_FRAME_BYTES": conversation::CONVERSATION_FRAME_BYTES,
-        "MAX_ID_BYTES": wire::ID_BYTES,
         "MAX_NAME_UNITS": wire::NAME_UTF16_LIMIT,
         "MAX_SHORT_KEY_BYTES": wire::SHORT_KEY_BYTES,
         "IDENTITY_IMAGE_URL_BYTES": wire::IDENTITY_IMAGE_URL_BYTES,
@@ -424,7 +423,14 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "INPUT_FRAME_BYTES": input::INPUT_FRAME_BYTES,
         "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,
         "REMOTE_TEXT_BYTES": input::INPUT_TEXT_BYTES,
+        "INTERACTION_REACTIONS": conversation::INTERACTION_REACTIONS,
+        "HISTORY_INLINE_IMAGES": conversation::HISTORY_INLINE_IMAGES,
     }))
+}
+
+#[wasm_bindgen]
+pub fn range_bytes() -> usize {
+    byte_delivery::RANGE_BYTES
 }
 
 #[wasm_bindgen]

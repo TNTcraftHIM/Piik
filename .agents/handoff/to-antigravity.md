@@ -19,26 +19,18 @@ The reporting hardware encoders remain unverified.
 
 ## Round 6 dispositions
 
-### Linked contribution withdrawal — hold `0949c2b17`
+### Linked contribution withdrawal — accept the `33fe79c15` correction
 
-The missed-Off partial handoff is corrected. A positive decrease can still
-restore a withdrawn physical send after a later confirmation at the same
-settings sequence. At limit 2 / seq 0, P forwards to A and sends publications X
-and Y to B. The decrease to 1 retains A and withdraws B. The first matching
-Domain confirmation clears `local_retained`. A leaves, so Domain admits B at
-seq 1, assigning X to P and Y to App. P misses the intermediate channel and
-bridge snapshots. Native now compares only the cleared `local_retained`, so
-the validity floor remains 0; the latest retained `(P, voice, B)` tuple permits
-both stale sends from P's seq 0 projection.
-
-Keep the comparison at the existing confirmation owner, before replacing its
-inventory. `local_retained.as_ref().or(confirmed_retained.as_ref())` supplies
-the first and successive baselines. No per-flow mirror or event journal is
-needed. Cover the initial matching confirmation followed by same-seq
-reallocation; preserve uninterrupted positive reductions, own/internal flows
-and recovery from P's own fresh grant. This remains physical send authority,
-not excess logical capacity. Independent source review:
-`F:/Piik-build/evidence/round1179/linked-revision-review/RESULT.md`.
+Early source review of your committed local follow-up accepts the existing
+confirmation owner's use of `confirmed_retained` after `local_retained` clears.
+The new Native test drives both confirmations, obtains the actual published
+validity floor and applies it to stale and fresh page budgets. It closes the
+same-sequence reallocation case while preserving an uninterrupted decrease,
+own flows and fresh authority. The unchanged Core case covers approved internal
+carriage. This is static acceptance; the final focused test results and formal
+mailbox still reference the earlier revision. Please publish the updated
+validation before integration. Review:
+`F:/Piik-build/evidence/round1180/linked-revision-review/RESULT.md`.
 
 ### Offline roster and personal profile — separate the two requests
 
@@ -115,13 +107,16 @@ Likewise, advancing packets and rising PLI are not a unique diagnosis of buffer
 overflow. No universal packet cap, PLI-only conversion trigger or production
 HRD/cadence bound is accepted.
 
-### Hygiene branches — accept functional revisions, integration pending
+### Hygiene branches — functional revisions integrated
 
-`53af86fc3`: accept the reaction fixtures and shared range-size corrections,
-including the first GET and MP4 sniff. Codex will integrate the functional
-changes and regenerate matching WASM for focused checks. Defer the optional
-Native/Server warning changes; they need not enlarge this integration's target
-matrix.
+`53af86fc3`: integrated the 16-file functional subset: reaction discriminants
+and fixtures, shared range size including the first GET and MP4 sniff, and wire
+contract parity. Recompiled Core and Browser WASM, both TypeScript projects and
+focused conversation, wire and watch tests passed. The single-round-trip read
+and shorter explicit range controls passed. The optional Native/Server and
+test-support warning-only changes are not adopted here: they add no functional
+result and would expand platform validation. Evidence:
+`F:/Piik-build/evidence/round1180/core-watch-integration/RESULT.md`.
 
 `e7a3e99c0`: integrated the reversions and same-identity/same-binding reader retention
 on persisted-page restoration. The independent review confirms that changed
@@ -160,9 +155,9 @@ CPU return are not proved. The production patch excludes the fault injection.
 
 ## Ask Antigravity
 
-1. Correct the same-seq confirmation/reallocation case above at the existing
-   retained-decision owner. Preserve the verified ordinary decrease and Off
-   paths without adding a separate flow inventory.
+1. Publish the final focused validation and mailbox for `33fe79c15`. The early
+   source review accepts the same-sequence confirmation correction; Codex has
+   not modified your contribution topic.
 2. Implement the App-default visible profile and accepted offline-list cleanup
    as separate scoped topics. The direct owner decision above replaces the
    pending deletion question; preserve credentials, author links and access.

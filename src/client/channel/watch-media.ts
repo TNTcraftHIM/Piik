@@ -4,6 +4,7 @@ import { requireVideoFrameCallbacks } from "../media/video-frame-proof";
 import type Hls from "hls.js";
 import type { WatchByteSource, WatchTimeline, WatchFormat } from "./protocol";
 import { watchResourceUnavailable, hasWatchMediaSource, windowWatchReads, openWatchResource, watchDashMediaSource, watchReaderFailures, WATCH_MEDIA_RESPONSE_MS, type WatchByteReader, type WatchReadDeadline, type WatchResourceLease } from "./watch-resource";
+import { watchReadSize } from "./watch-read-windows";
 import { createWatchHlsLoader, watchHlsUrl } from "./watch-hls-loader";
 import { isWatchMp4, WatchMp4Media } from "./watch-mp4-media";
 import { watchElementFailure } from "./watch-media-failure";
@@ -198,7 +199,7 @@ export class HTMLVideoMedia implements WatchMedia {
               throw error instanceof Error && watchReaderFailures.has(error.message) ? error : new Error("watch_media_failed");
             }
           }, "player");
-          const first = await read(peer.resourceId, 0, 65536, this.lifetime.signal);
+          const first = await read(peer.resourceId, 0, watchReadSize(), this.lifetime.signal);
           this.lifetime.signal.throwIfAborted();
           if (isWatchMp4(first)) {
             const mp4 = this.mp4 = new WatchMp4Media(this.video, peer.resourceId, read, first, this.lifetime.signal, error => {

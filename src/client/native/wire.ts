@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { MAX_WATCH_RATE, MAX_WATCH_URL_BYTES, U32_MAX } from "../../shared/core-limits";
 import { watchFormatSchema } from "../../shared/watch-format";
+
+const utf8Bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 
 const voiceShortcutStatusSchema = z.enum(["registered", "unavailable", "unbound"]);
 export const nativeVoiceShortcutsReportSchema = z.object({
@@ -23,11 +26,11 @@ export const unsupportedVideoFormatSchema = unsupportedH264FormatSchema.or(
 
 export const nativePageStateSchema = z.object({
   volume: z.number().min(0).max(1).optional(), muted: z.boolean().optional(),
-  position: z.number().finite().nonnegative(), paused: z.boolean(), rate: z.number().positive().max(16),
+  position: z.number().finite().nonnegative(), paused: z.boolean(), rate: z.number().positive().max(MAX_WATCH_RATE),
   duration: z.number().finite().nonnegative().nullable(), readyState: z.number().int().min(0).max(4), ended: z.boolean(),
   buffered: z.array(z.tuple([z.number().finite().nonnegative(), z.number().finite().nonnegative()]).refine(([start, end]) => end >= start)),
 });
-const nativePageURLSchema = z.string().url().max(4096).refine(value => /^https?:\/\//.test(value));
+const nativePageURLSchema = z.string().url().refine(value => utf8Bytes(value) <= MAX_WATCH_URL_BYTES && /^https?:\/\//.test(value));
 export const nativePageCandidateSchema = z.object({ id: z.uuid(), pageURL: nativePageURLSchema.nullable(), title: z.string().max(512).refine(value => [...value].length <= 256), url: nativePageURLSchema.nullable(), duration: z.number().finite().nonnegative().nullable() });
 export type NativePageCandidate = z.infer<typeof nativePageCandidateSchema>;
 export const nativePageMediaChoiceSchema = z.object({ id: z.uuid(), order: z.uint32(), displayURL: nativePageURLSchema, name: z.string().max(512).refine(value => [...value].length <= 256), format: watchFormatSchema });
@@ -82,10 +85,10 @@ export const nativePageResourceResultSchema = z.object({
 export const nativePageIndexedTrackRecipeSchema = z.object({
   choiceId: z.uuid(), totalSize: z.number().int().positive().safe(),
   codec: z.string().min(1).max(128).regex(/^[!#$%&'*+\-.^_`{|}~0-9A-Za-z]+$/),
-  timescale: z.number().int().positive().max(0xffffffff), mediaOffset: z.number().int().nonnegative().safe(),
+  timescale: z.number().int().positive().max(U32_MAX), mediaOffset: z.number().int().nonnegative().safe(),
   initBase64: nativePageBase64Schema.min(4).max(4 * Math.ceil(NATIVE_PAGE_METADATA_PREFIX_BYTES / 3)),
   // SIDX uses u16 reference_count, u31 referenced_size and u32 subsegment_duration.
-  segments: z.array(z.tuple([z.number().int().positive().max(0x7fffffff), z.number().int().positive().max(0xffffffff)])).min(1).max(0xffff),
+  segments: z.array(z.tuple([z.number().int().positive().max(0x7fffffff), z.number().int().positive().max(U32_MAX)])).min(1).max(0xffff),
 }).strict().refine(value => {
   let end = value.mediaOffset, ticks = 0;
   for (const [length, duration] of value.segments) {
@@ -123,7 +126,7 @@ const nativeWindowTargetSchema = z
   .object({
     kind: z.literal("window"),
     sourceId: decimalIdentifierSchema,
-    pid: z.number().int().positive().max(0xffff_ffff),
+    pid: z.number().int().positive().max(U32_MAX),
     creationTime: decimalIdentifierSchema,
     audioGroup: z.string().regex(/^[0-9]+:[0-9]+$/).optional(),
     title: z.string().min(1).max(4096),
