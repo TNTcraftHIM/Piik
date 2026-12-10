@@ -144,6 +144,7 @@ fn native_reader_accepts_every_known_domain_event() {
                         address: "203.0.113.5".parse().unwrap(),
                         port: 42000,
                     },
+                    profile: None,
                 }),
                 resync: None,
                 exchange_id: Some(Uuid::from_u128(6)),

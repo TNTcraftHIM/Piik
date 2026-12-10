@@ -786,8 +786,10 @@ impl Signal {
                 && self.candidate.is_none()
                 && self.tracks.is_none()
                 && match udp {
-                    UdpSignal::Offer { observation, .. } | UdpSignal::Answer { observation } => {
-                        matches!(observation, UdpObservation::Unknown) || observation.valid()
+                    UdpSignal::Offer { observation, profile, .. }
+                    | UdpSignal::Answer { observation, profile } => {
+                        (matches!(observation, UdpObservation::Unknown) || observation.valid())
+                            && profile.as_ref().is_none_or(UdpNatProfile::valid)
                     }
                     UdpSignal::Begin {} | UdpSignal::Ready {} | UdpSignal::Unavailable {} | UdpSignal::Complete | UdpSignal::Unknown => true,
                 };
@@ -839,9 +841,13 @@ pub enum UdpSignal {
     Offer {
         secret: [u8; 32],
         observation: UdpObservation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<UdpNatProfile>,
     },
     Answer {
         observation: UdpObservation,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<UdpNatProfile>,
     },
     Ready {},
     Unavailable {},
@@ -854,11 +860,78 @@ impl UdpSignal {
     pub fn unsupported(&self) -> bool {
         match self {
             Self::Unknown => true,
-            Self::Offer { observation, .. } | Self::Answer { observation } => {
+            Self::Offer { observation, .. } | Self::Answer { observation, .. } => {
                 matches!(observation, UdpObservation::Unknown)
             }
             Self::Begin {} | Self::Ready {} | Self::Unavailable {} | Self::Complete => false,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UdpGranularity {
+    EndpointIndependent,
+    AddressDependent,
+    AddressAndPortDependent,
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UdpFiltering {
+    EndpointIndependent,
+    AddressDependent,
+    AddressAndPortDependent,
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct UdpPortBlock {
+    pub observed_low: u16,
+    pub observed_high: u16,
+    pub low: u16,
+    pub high: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct UdpCursor {
+    pub last: u16,
+    pub at_ms: u32,
+    pub step: i16,
+    pub landings: u16,
+    pub foreign: u16,
+    pub watched_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct UdpNatProfile {
+    pub granularity: UdpGranularity,
+    pub filtering: UdpFiltering,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<UdpPortBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cursors: Vec<UdpCursor>,
+    #[serde(default)]
+    pub lead_ms: u32,
+}
+
+impl UdpNatProfile {
+    pub fn valid(&self) -> bool {
+        let block_ok = self.block.is_none_or(|b| {
+            b.low >= 1024
+                && b.low <= b.observed_low
+                && b.observed_low <= b.observed_high
+                && b.observed_high <= b.high
+                && u32::from(b.high - b.low) < 2048
+        });
+        let cursors_ok = self.cursors.len() <= UdpObservation::NAMED_WINDOWS
+            && self.cursors.iter().all(|c| {
+                c.last >= 1024 && c.step != 0 && (-16..=16).contains(&c.step) && c.landings > 0
+            });
+        block_ok && cursors_ok
     }
 }
 
@@ -982,6 +1055,147 @@ impl UdpObservation {
             Self::MultipleAddresses { .. } | Self::Irregular { .. } | Self::Unknown => return None,
         };
         Some(std::net::SocketAddrV4::new(self.address()?, port))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn udp_nat_profile_is_additive_and_validates_bounds() {
+    let wrap = |udp| Signal {
+        picture: None,
+        udp: Some(udp),
+        resync: None,
+        exchange_id: Some(Uuid::from_u128(1)),
+        description: None,
+        candidate: None,
+        tracks: None,
+    };
+    let legacy = serde_json::json!({
+        "type": "answer",
+        "observation": { "kind": "stable", "address": "203.0.113.5", "port": 42000 }
+    });
+    let decoded: UdpSignal = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(matches!(&decoded, UdpSignal::Answer { profile: None, .. }));
+    assert!(!decoded.unsupported());
+    assert!(wrap(decoded.clone()).valid());
+    assert_eq!(serde_json::to_value(decoded).unwrap(), legacy);
+
+    let profile = UdpNatProfile {
+        granularity: UdpGranularity::AddressDependent,
+        filtering: UdpFiltering::AddressDependent,
+        block: Some(UdpPortBlock {
+            observed_low: 20_010,
+            observed_high: 20_240,
+            low: 20_000,
+            high: 20_255,
+        }),
+        cursors: vec![UdpCursor {
+            last: 40_000,
+            at_ms: 480,
+            step: 2,
+            landings: 8,
+            foreign: 1,
+            watched_ms: 480,
+        }],
+        lead_ms: 780,
+    };
+    let offer = UdpSignal::Offer {
+        secret: [7; 32],
+        observation: UdpObservation::Irregular {
+            address: "203.0.113.5".parse().unwrap(),
+            observed_ports: vec![20_010, 20_240],
+        },
+        profile: Some(profile.clone()),
+    };
+    let encoded = serde_json::to_value(&offer).unwrap();
+    let round_trip: UdpSignal = serde_json::from_value(encoded.clone()).unwrap();
+    assert!(matches!(&round_trip, UdpSignal::Offer { profile: Some(p), .. } if p == &profile));
+    assert_eq!(serde_json::to_value(&round_trip).unwrap(), encoded);
+    assert!(wrap(round_trip).valid());
+
+    let future: UdpSignal = serde_json::from_value(serde_json::json!({
+        "type": "answer",
+        "observation": { "kind": "stable", "address": "203.0.113.5", "port": 42000 },
+        "profile": { "granularity": "future_map", "filtering": "future_filter" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        &future,
+        UdpSignal::Answer {
+            profile: Some(UdpNatProfile {
+                granularity: UdpGranularity::Unknown,
+                filtering: UdpFiltering::Unknown,
+                ..
+            }),
+            ..
+        }
+    ));
+    assert!(!future.unsupported());
+    assert!(wrap(future).valid());
+
+    let valid_cursor = profile.cursors[0];
+    let invalid_profiles = [
+        UdpNatProfile {
+            block: Some(UdpPortBlock { observed_low: 1024, observed_high: 1100, low: 1023, high: 1100 }),
+            cursors: vec![],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: Some(UdpPortBlock { observed_low: 20_000, observed_high: 20_100, low: 20_001, high: 20_100 }),
+            cursors: vec![],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: Some(UdpPortBlock { observed_low: 20_100, observed_high: 20_050, low: 20_000, high: 20_200 }),
+            cursors: vec![],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: Some(UdpPortBlock { observed_low: 20_010, observed_high: 22_058, low: 20_000, high: 22_048 }),
+            cursors: vec![],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: Some(UdpPortBlock { observed_low: 20_010, observed_high: 22_040, low: 20_000, high: 22_048 }),
+            cursors: vec![],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: None,
+            cursors: vec![valid_cursor; UdpObservation::NAMED_WINDOWS + 1],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: None,
+            cursors: vec![UdpCursor { last: 1023, ..valid_cursor }],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: None,
+            cursors: vec![UdpCursor { step: 0, ..valid_cursor }],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: None,
+            cursors: vec![UdpCursor { step: 17, ..valid_cursor }],
+            ..profile.clone()
+        },
+        UdpNatProfile {
+            block: None,
+            cursors: vec![UdpCursor { landings: 0, ..valid_cursor }],
+            ..profile
+        },
+    ];
+    for bad in invalid_profiles {
+        assert!(!bad.valid());
+        assert!(!wrap(UdpSignal::Answer {
+            observation: UdpObservation::Stable {
+                address: "203.0.113.5".parse().unwrap(),
+                port: 42000,
+            },
+            profile: Some(bad),
+        })
+        .valid());
     }
 }
 
