@@ -1029,7 +1029,7 @@ export const zh = {
   "client.launcher.headlineLast": "好康的。",
   "client.launcher.description": "开个房间，叫朋友来一起看。",
   "client.launcher.defaultProfile": "默认个人资料",
-  "client.launcher.defaultProfileHint": "首次进入已批准的新频道时自动使用，不影响已有频道的独立资料。",
+  "client.launcher.defaultProfileHint": "加入新频道时自动使用，已有频道中的个人资料不变。",
   "client.launcher.defaultProfileSaveFailed": "无法保存默认个人资料。",
   "client.launcher.hostHint": "启动后开个房间，把链接发给朋友，他们用浏览器就能进。",
   "client.launcher.siteReady": "你的频道已就绪",

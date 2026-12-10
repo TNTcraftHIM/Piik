@@ -1015,7 +1015,7 @@ export const ja = {
   "client.launcher.headlineLast": "一緒に見よう。",
   "client.launcher.description": "画面を共有して、友だちを招待しよう。",
   "client.launcher.defaultProfile": "デフォルトプロフィール",
-  "client.launcher.defaultProfileHint": "承認済みの新しいチャンネルに初めて参加するときに使用します。既存のチャンネルごとのプロフィールは変更されません。",
+  "client.launcher.defaultProfileHint": "新しいチャンネルに参加するときに使用します。参加済みのチャンネルのプロフィールは変更されません。",
   "client.launcher.defaultProfileSaveFailed": "デフォルトプロフィールを保存できませんでした。",
   "client.launcher.hostHint": "起動してルームを作り、リンクを友だちに送りましょう。友だちはブラウザーだけで参加できます。",
   "client.launcher.siteReady": "チャンネルの準備ができました",

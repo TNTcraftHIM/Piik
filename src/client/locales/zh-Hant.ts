@@ -1015,7 +1015,7 @@ export const zhHant = {
   "client.launcher.headlineLast": "好康的。",
   "client.launcher.description": "開個房間，叫朋友來一起看。",
   "client.launcher.defaultProfile": "預設個人資料",
-  "client.launcher.defaultProfileHint": "首次進入已核准的新頻道時自動使用，不影響既有頻道的獨立資料。",
+  "client.launcher.defaultProfileHint": "加入新頻道時自動使用，既有頻道中的個人資料不變。",
   "client.launcher.defaultProfileSaveFailed": "無法儲存預設個人資料。",
   "client.launcher.hostHint": "啟動後開個房間，把連結傳給朋友，他們用瀏覽器就能進來。",
   "client.launcher.siteReady": "你的頻道已就緒",
