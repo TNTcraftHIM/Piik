@@ -2,11 +2,17 @@
 set -Eeuo pipefail
 umask 022
 
+local_port="${PIIK_CHANNEL_PORT:-8787}"
+if ! [[ "$local_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$local_port < 1 || 10#$local_port > 65535 )); then
+  printf 'PIIK_CHANNEL_PORT must be a TCP port between 1 and 65535\n' >&2
+  exit 2
+fi
+local_origin="http://127.0.0.1:$local_port"
 proxy_service=nginx
 old_asset_origin="${PIIK_PUBLIC_ORIGIN:-}"
 if [ "${1:-}" = '--demo-caddy' ]; then
   proxy_service=caddy
-  old_asset_origin=http://127.0.0.1:8787
+  old_asset_origin="$local_origin"
   shift
 fi
 
@@ -110,7 +116,7 @@ cleanup_release() {
 wait_for_health() {
   local body=''
   for _ in $(seq 1 120); do
-    body="$(curl -fsS --max-time 2 http://127.0.0.1:8787/healthz 2>/dev/null || true)"
+    body="$(curl -fsS --max-time 2 "$local_origin/healthz" 2>/dev/null || true)"
     if [ "$body" = 'piik-channel-prototype' ]; then
       return 0
     fi
@@ -233,7 +239,7 @@ fi
 printf 'release_inode_intersection=0 new_regular_files=%s\n' \
   "$(find "$stage" -type f -printf '%D:%i\n' | sort -u | wc -l)"
 
-old_asset="$(curl -fsS --max-time 5 http://127.0.0.1:8787/ | grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' | sed -n 1p)"
+old_asset="$(curl -fsS --max-time 5 "$local_origin/" | grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' | sed -n 1p)"
 
 release_owned=1
 mv -- "$stage" "$release"
@@ -269,9 +275,9 @@ test "$(readlink -f -- "$current")" = "$release"
 pid="$(systemctl show piik3.service -p MainPID --value)"
 test "$pid" -gt 1
 test "$(readlink -f "/proc/${pid}/cwd")" = "$release"
-test "$(curl -fsS --max-time 5 http://127.0.0.1:8787/healthz)" = 'piik-channel-prototype'
+test "$(curl -fsS --max-time 5 "$local_origin/healthz")" = 'piik-channel-prototype'
 test "$(curl -fsS --max-time 8 "$public_origin/healthz")" = 'piik-channel-prototype'
-curl -fsS --max-time 5 http://127.0.0.1:8787/ | grep -Fq "$main_asset"
+curl -fsS --max-time 5 "$local_origin/" | grep -Fq "$main_asset"
 curl -fsS --max-time 8 "$public_origin/" | grep -Fq "$main_asset"
 test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$public_origin/$main_asset")" = '200'
 if [ "$old_asset" != "$main_asset" ]; then
