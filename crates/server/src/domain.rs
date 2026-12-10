@@ -141,10 +141,10 @@ impl Invitation {
 
 struct Hub {
     authority: Authority,
+    generation: u64,
     launch_tickets: BTreeMap<String, Instant>,
     clients: BTreeMap<Uuid, Client>,
     storage: storage::DomainStorage,
-    // A background room operation can retain the Hub after the listener closes.
     _directory_owner: Option<std::fs::File>,
     invitation: Invitation,
     room_commands: Option<mpsc::Sender<piik_native::session::HostCommand>>,
@@ -269,10 +269,15 @@ pub struct Domain {
     hub: Arc<Mutex<Hub>>,
     room_restore: Arc<Semaphore>,
     closing: watch::Sender<bool>,
+    tasks: tokio_util::task::TaskTracker,
     origin: String,
     restores: Option<mpsc::Sender<RestoreDomain>>,
     ice_servers: Vec<serde_json::Value>,
     created: bool,
+}
+
+async fn wait_closing(closing: &mut watch::Receiver<bool>) {
+    let _ = closing.wait_for(|closed| *closed).await;
 }
 
 async fn upgrade(
@@ -286,10 +291,11 @@ async fn upgrade(
         return StatusCode::FORBIDDEN.into_response();
     }
     let local_entry = origin == Some(state.origin());
+    let tasks = state.tasks.clone();
     socket
         .max_message_size(piik_core::wire::CHANNEL_MESSAGE_BYTES)
         .max_frame_size(piik_core::wire::CHANNEL_MESSAGE_BYTES)
-        .on_upgrade(move |socket| session(socket, state, local_entry))
+        .on_upgrade(move |socket| tasks.track_future(session(socket, state, local_entry)))
 }
 
 async fn identify(State(domain): State<Domain>, headers: HeaderMap) -> crate::backup::ApiResult {
@@ -396,12 +402,13 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
         (Some((
             room,
             hub.authority.session_for_connection(connection).expect("room creator session"),
+            hub.generation,
             password,
             picture,
             allow_service_relay,
         )), delivery)
     })();
-    let Some((room, session, password, picture, allow_service_relay)) = start else { initial_delivery.wait().await; return };
+    let Some((room, session, generation, password, picture, allow_service_relay)) = start else { initial_delivery.wait().await; return };
     let id = room.id.clone();
     let response = slot.map(|slot| {
         let creator_id = room.creator_id;
@@ -410,16 +417,24 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     });
     let state = state.clone();
     // The writer settles the reservation even if the requesting socket closes.
-    tokio::spawn(async move {
+    state.tasks.spawn(async move {
+        let mut domain_closing = state.closing.subscribe();
         let result = match response {
-            Some(response) => match response.await {
-                Ok(result) => result.map_err(|error| error.to_string()),
-                Err(_) => Err("room_creation_unconfirmed".into()),
+            Some(response) => tokio::select! {
+                biased;
+                _ = wait_closing(&mut domain_closing) => return,
+                result = response => match result {
+                    Ok(result) => result.map_err(|error| error.to_string()),
+                    Err(_) => Err("room_creation_unconfirmed".into()),
+                },
             },
             None => Err("hosting_unavailable".into()),
         };
         let delivery = {
             let mut hub = state.hub.lock().unwrap();
+            if hub.generation != generation {
+                return;
+            }
             let mut effects = Effects::default();
             let result = match result {
                 Ok(room) => ReplyResult::RoomCreated { room },
@@ -448,38 +463,50 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
         };
         // Only the durable, authorized directory removal may retire this room's data.
         let (reply, delivery) = hub.handle_request(connection, request, true, None);
-        (matches!(reply, Some(ReplyResult::Deleted { .. })).then(|| (creator, hub.room_commands.clone())), delivery)
+        (matches!(reply, Some(ReplyResult::Deleted { .. })).then(|| (creator, hub.generation, hub.room_commands.clone())), delivery)
     })();
-    let Some((creator, commands)) = start else { initial_delivery.wait().await; return };
+    let Some((creator, generation, commands)) = start else { initial_delivery.wait().await; return };
     let state = state.clone();
     // The directory removal has committed. Finish deleting its data if the socket closes.
-    tokio::spawn(async move {
+    state.tasks.spawn(async move {
+        let mut domain_closing = state.closing.subscribe();
         let removed = if let Some(commands) = commands {
-            session::request(commands.reserve().await, |result| {
-                HostCommand::DeleteRetired { id: id.clone(), creator, result }
-            })
-            .await
-            .unwrap_or(false)
+            tokio::select! {
+                biased;
+                _ = wait_closing(&mut domain_closing) => return,
+                removed = async {
+                    session::request(commands.reserve().await, |result| {
+                        HostCommand::DeleteRetired { id: id.clone(), creator, result }
+                    })
+                    .await
+                    .unwrap_or(false)
+                } => removed,
+            }
         } else {
             false
         };
-        let delivery = (|| {
+        let Some(delivery) = (|| {
             let mut hub = state.hub.lock().unwrap();
+            if hub.generation != generation {
+                return None;
+            }
             if removed {
                 let before = hub.authority.clone();
                 let mut effects = hub.authority.finish_hosted_deletion(&id);
                 let saved = hub.storage.save_header(&hub.authority).is_ok();
                 if saved {
                     effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
-                    return hub.apply_for(effects, Some(connection), None);
+                    return Some(hub.apply_for(effects, Some(connection), None));
                 }
                 hub.authority = before;
             }
-            hub.send(
+            Some(hub.send(
                 connection,
                 Event::completion(request_id, Some(id), ReplyResult::Error { code: "storage_failed".into() }),
-            )
-        })();
+            ))
+        })() else {
+            return;
+        };
         initial_delivery.wait().await;
         delivery.wait().await;
     }).await.expect("hosted deletion settlement");
@@ -507,7 +534,8 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     }
     let mut images = piik_core::wire_images::StateImageEncoder::default();
     let first = tokio::select! {
-        _ = domain_closing.changed() => return,
+        biased;
+        _ = wait_closing(&mut domain_closing) => return,
         first = tokio::time::timeout(Duration::from_secs(10), socket.recv()) => first,
     };
     let text = match first {
@@ -527,7 +555,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let close_writer = close.clone();
     let client = Client::new(events, close);
     let budget = client.budget.clone();
-    let welcome = {
+    let (welcome, generation) = {
         let mut hub = state.hub.lock().unwrap();
         if *domain_closing.borrow() {
             return;
@@ -535,8 +563,9 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         if local_entry {
             hub.redeem_launch(&mut request);
         }
+        let generation = hub.generation;
         hub.clients.insert(connection, client);
-        hub.request(connection, request)
+        (hub.request(connection, request), generation)
     };
     let (mut writer, mut reader) = socket.split();
     {
@@ -599,6 +628,9 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     }
     let delivery = {
         let mut hub = state.hub.lock().unwrap();
+        if hub.generation != generation {
+            return;
+        }
         hub.clients.remove(&connection);
         let effects = hub.authority.disconnect(connection, now());
         hub.apply(effects)
@@ -696,6 +728,7 @@ impl Domain {
         Ok(Domain {
             hub: Arc::new(Mutex::new(Hub {
                 authority,
+                generation: 0,
                 launch_tickets: BTreeMap::new(),
                 clients: BTreeMap::new(),
                 storage,
@@ -705,6 +738,7 @@ impl Domain {
             })),
             room_restore: Arc::new(Semaphore::new(1)),
             closing: watch::channel(false).0,
+            tasks: tokio_util::task::TaskTracker::new(),
             origin,
             restores: None,
             ice_servers,
@@ -794,6 +828,7 @@ impl Domain {
             .replace(metadata)
             .map_err(anyhow::Error::from_boxed)?;
         authority.set_transit_policy(hub.authority.transit_policy());
+        hub.generation = hub.generation.wrapping_add(1);
         hub.authority = authority;
         hub.launch_tickets.clear();
         for client in std::mem::take(&mut hub.clients).into_values() {
@@ -934,6 +969,8 @@ impl Domain {
                 result = closed;
             }
         }
+        self.tasks.close();
+        self.tasks.wait().await;
         Ok(result?)
     }
 
@@ -1024,6 +1061,7 @@ mod tests {
         let mut hub = Hub {
             _directory_owner: None,
             authority,
+            generation: 0,
             launch_tickets: BTreeMap::new(),
             clients: [(
                 connection,

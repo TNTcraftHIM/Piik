@@ -8,6 +8,7 @@ struct Endpoint {
     id: Uuid,
     user: Uuid,
     session: Uuid,
+    credential: String,
     events: mpsc::UnboundedReceiver<EventBatch>,
 }
 
@@ -22,6 +23,7 @@ impl Endpoint {
             id,
             user: Uuid::nil(),
             session: Uuid::nil(),
+            credential: String::new(),
             events: queue,
         }
     }
@@ -49,6 +51,7 @@ impl Endpoint {
         )
         .unwrap();
         endpoint.session = Uuid::parse_str(welcome["sessionId"].as_str().unwrap()).unwrap();
+        endpoint.credential = welcome["credential"].as_str().unwrap().to_owned();
         endpoint
     }
 
@@ -277,6 +280,7 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
 fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let path = std::env::temp_dir().join(format!("piik-domain-metadata-{}.sqlite", Uuid::new_v4()));
     let mut hub = Hub {
+        generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
@@ -360,6 +364,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
 #[test]
 fn retired_or_closing_connections_cannot_execute_queued_requests() {
     let mut hub = Hub {
+        generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
@@ -467,6 +472,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     let directory_store = storage::DomainStorage::open(&directory_path).unwrap();
     let mut room_store = storage::Storage::open(&room_path).unwrap();
     let mut hub = Hub {
+        generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
@@ -4453,4 +4459,202 @@ fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
     drop(hub);
     drop(site);
     dir.close().unwrap();
+}
+
+#[tokio::test]
+async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pending_deletion_across_reopen() {
+    use piik_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let room_id = "offline-delete";
+    let policy = RoomState::new(
+        room_id.into(), "Offline".into(), Default::default(), owner.user,
+        piik_core::wire::RoomAccess::Public, false, None,
+    ).unwrap();
+    owner.request(&mut domain.hub.lock().unwrap(), json!({
+        "type": "admit_room", "room": piik_core::host::RoomSummary::from_policy(&policy)
+    }));
+    owner.drain();
+
+    let request = Request::parse(&json!({
+        "type": "delete_room", "roomId": room_id, "deleteData": true, "requestId": "delete-stale"
+    }).to_string()).unwrap();
+    let deleting = {
+        let domain = domain.clone();
+        tokio::spawn(async move { delete_room(&domain, owner.id, request, room_id.into()).await })
+    };
+    let HostCommand::DeleteRetired { id, creator, result } = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.recv(),
+    ).await.unwrap().expect("expected DeleteRetired command") else {
+        panic!("expected HostCommand::DeleteRetired");
+    };
+    assert_eq!((id.as_str(), creator), (room_id, owner.user));
+
+    // Export the backup carrying the same owner key and the same pending hosted deletion,
+    // then restore it while the pre-restore deletion settlement is still in flight.
+    let backup = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&backup).unwrap()["state"]["pendingRoomDeletions"][room_id],
+        json!(owner.user),
+    );
+    domain.restore(backup, &owner.credential).unwrap();
+
+    // Completing the stale pre-restore writer reply must not clear the restored backup's pending deletion.
+    result.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), deleting).await.unwrap().unwrap();
+    assert_eq!(
+        domain.hub.lock().unwrap().authority.offline_hosted_creator(room_id),
+        Some(owner.user),
+        "stale finish_hosted_deletion cleared restored pending deletion in memory",
+    );
+    let stored = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored).unwrap()["state"]["pendingRoomDeletions"][room_id],
+        json!(owner.user),
+        "stale finish_hosted_deletion cleared restored pending deletion in sqlite",
+    );
+    let owner_user = owner.user;
+    drop((owner, commands, domain));
+
+    let reopened = Domain::open_with_options(
+        folder.path(), None, "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    assert_eq!(
+        reopened.hub.lock().unwrap().authority.offline_hosted_creator(room_id),
+        Some(owner_user),
+        "restored pending deletion must survive reopening from disk",
+    );
+    let persisted = reopened.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&persisted).unwrap()["state"]["pendingRoomDeletions"][room_id],
+        json!(owner_user),
+    );
+}
+
+#[tokio::test]
+async fn stale_hosted_creation_settlement_after_restore_does_not_mutate_restored_authority() {
+    use piik_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let preserved_room = "preserved-after-restore";
+    let policy = RoomState::new(
+        preserved_room.into(), "Preserved".into(), Default::default(), owner.user,
+        piik_core::wire::RoomAccess::Public, false, None,
+    ).unwrap();
+    owner.request(&mut domain.hub.lock().unwrap(), json!({
+        "type": "admit_room", "room": piik_core::host::RoomSummary::from_policy(&policy)
+    }));
+    owner.drain();
+    let backup = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+
+    let request = Request::parse(&json!({
+        "type": "create_room", "requestId": "create-stale", "room": {
+            "name": "Stale room", "icon": "couch", "access": "public", "hidden": false
+        }
+    }).to_string()).unwrap();
+    let creating = {
+        let domain = domain.clone();
+        tokio::spawn(async move { create_room(&domain, owner.id, request).await })
+    };
+    let HostCommand::Open(open) = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.recv(),
+    ).await.unwrap().expect("expected Open command") else {
+        panic!("expected HostCommand::Open");
+    };
+
+    domain.restore(backup, &owner.credential).unwrap();
+    assert_eq!(domain.hub.lock().unwrap().generation, 1);
+
+    let _ = open.result.send(Err("room_busy".into()));
+    tokio::time::timeout(Duration::from_secs(5), creating).await.unwrap().unwrap();
+    assert_eq!(domain.hub.lock().unwrap().generation, 1);
+    assert_eq!(
+        domain.hub.lock().unwrap().authority.offline_hosted_creator(preserved_room),
+        Some(owner.user),
+    );
+}
+
+#[tokio::test]
+async fn serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_directory_lock() {
+    use piik_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let service = tokio::spawn(domain.serve(listener, Router::new(), async {
+        let _ = stopped.await;
+    }));
+
+    let (mut socket, _session, state) = connect(address, "owner", "Owner").await;
+    let owner_user = state.channel.owner_id.unwrap();
+    let room_id = "drain-room";
+    let policy = RoomState::new(
+        room_id.into(), "Drain".into(), Default::default(), owner_user,
+        piik_core::wire::RoomAccess::Public, false, None,
+    ).unwrap();
+    socket.send(Message::Text(json!({
+        "type": "admit_room",
+        "room": piik_core::host::RoomSummary::from_policy(&policy)
+    }).to_string().into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if matches!(event(&mut socket).await, Event::State { state }
+                if state.channel.rooms.iter().any(|room| room.id == room_id))
+            {
+                break;
+            }
+        }
+    }).await.unwrap();
+
+    socket.send(Message::Text(json!({
+        "type": "delete_room", "roomId": room_id, "deleteData": true, "requestId": "delete-drain"
+    }).to_string().into())).await.unwrap();
+    let HostCommand::DeleteRetired { id, creator, result: _held_result } = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.recv(),
+    ).await.unwrap().expect("expected DeleteRetired") else {
+        panic!("expected HostCommand::DeleteRetired");
+    };
+    assert_eq!((id.as_str(), creator), (room_id, owner_user));
+
+    // Close the requesting socket so the hosted deletion settlement is detached from the session,
+    // then stop the server while the writer command is still held open.
+    let _ = socket.close(None).await;
+    drop(socket);
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(5), service).await.unwrap().unwrap().unwrap();
+
+    // Directory lock must already be released once serve returns, and the uncommitted deletion stays pending.
+    let reopened = Domain::open_with_options(
+        folder.path(), None, "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    assert_eq!(
+        reopened.hub.lock().unwrap().authority.offline_hosted_creator(room_id),
+        Some(owner_user),
+    );
 }
