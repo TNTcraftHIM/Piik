@@ -55,7 +55,15 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  packages share one frozen revision and Web bundle. The beta.141 package checks
+  beta.142 packages share one frozen revision and Web bundle. Final-package checks
+  covered Windows startup and resource identity, Linux startup, health, served
+  resources and normal exit, and Android startup, App link, acknowledged room
+  creation and launcher diagnostic export. Android used API 35 x86_64; its last
+  room screenshot still showed message loading, so this run does not establish
+  conversation readiness. ARM64 passed package checks only. The Android
+  mid-stream keyframe control used identical source with a separate diagnostic
+  version label, as recorded [below](#windows-and-android).
+  Earlier beta.141 package checks
   covered App startup, linked local hosting, room creation and diagnostic export,
   plus the Server's owner entry and room browsing. Android used API 35 x86_64;
   an initial renderer exit recovered within the same App process before those

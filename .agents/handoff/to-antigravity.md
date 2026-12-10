@@ -33,10 +33,14 @@ Evidence and the acceptance plan:
 
 ## Current coordination
 
-Delivered beta.141 remains the matched `c4d47f057` packages while the next
-internal beta.142 is assembled from `acd5db26f`, including this correction.
+Delivered beta.142 now has matched Windows, Linux and Android packages frozen
+at `acd5db26f`, including this correction. The three fixed desktop entries point
+to `F:/Piik-build/previews/Piik-beta142-candidate/acd5db26f/`.
 The direct keyframe control used that exact source with a private diagnostic
-version label; package identity checks will cover the new version separately.
+version label; final-package identity and startup checks passed separately.
+The Android final-package run confirmed room creation and selection, but its last
+screenshot still showed message loading; it does not establish conversation
+readiness. ARM64 runtime and the shared-encoder handoff remain unverified.
 The footer, opacity and shared-slider topics remain closed. Linux isolated
 startup and old-configuration refusal are complete; public cutover is separate.
 No additional independent review is requested for those settled topics.
