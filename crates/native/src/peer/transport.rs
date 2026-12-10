@@ -357,6 +357,28 @@ struct VideoOutputState {
     dimensions: Option<(u32, u32)>,
     codec: Option<RtpCodec>,
     feed: Option<crate::media::video::WeakVideo>,
+    reader: Option<std::sync::Weak<crate::media::video::Input>>,
+    last_blocked: Option<crate::diagnostics::VideoBlockSample>,
+    last_submitted: Option<crate::diagnostics::VideoWriteSample>,
+}
+
+impl Outgoing {
+    fn sample_video(&self, pair: Uuid, output: Uuid, rid: Option<Rid>, retired: bool) {
+        let video = self.video_outputs.get(rid.as_deref().unwrap_or(""));
+        crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
+            pair,
+            output,
+            rid,
+            output_elapsed_ms: crate::diagnostics::output_elapsed_ms(self.since, Instant::now()),
+            admitted_video_aus: video.map_or(0, |video| video.frames),
+            reader: video.and_then(|video| video.reader.as_ref())
+                .and_then(std::sync::Weak::upgrade)
+                .map(|reader| reader.admission_snapshot(self.since)),
+            last_blocked: video.and_then(|video| video.last_blocked),
+            last_submitted: video.and_then(|video| video.last_submitted),
+            retired,
+        });
+    }
 }
 // Memory available to the reliable receive handoff on one physical peer.
 // Permits are returned as the application drains individual events.
@@ -2133,6 +2155,22 @@ impl Transport {
             Ok((receiver, out.writable.clone(), out.stream.clone()))
         }).await
     }
+    pub async fn observe_video_readers(
+        &self,
+        id: Uuid,
+        readers: Vec<(String, std::sync::Weak<crate::media::video::Input>)>,
+    ) {
+        let _ = self.call(move |e| {
+            if let Some(out) = e.outputs.get_mut(&id) {
+                for (rid, reader) in readers {
+                    let video = out.video_outputs.entry(rid).or_default();
+                    video.reader = Some(reader);
+                }
+            }
+            Ok(())
+        }).await;
+    }
+
     pub async fn picture_output(
         &self,
         id: Uuid,
@@ -2194,6 +2232,7 @@ impl Transport {
                 if !out.retired && out.kind == MediaKind::Video {
                     for rid in &out.rids {
                         let count = out.video_outputs.get(rid).map_or(0, |video| video.frames);
+                        out.sample_video(e.handle.pair, id, (!rid.is_empty()).then(|| Rid::from(rid.as_str())), true);
                         crate::diagnostics::video_output_retired(e.handle.pair, id, rid, count, out.since.elapsed());
                     }
                 }
@@ -2307,12 +2346,33 @@ impl Transport {
                 .context("missing RTP writer")?;
             // Padding has no media enqueue time and must yield to fresh video.
             // Keep backpressure for unsent media and actual retransmissions.
-            if !can_send || stream.queue_info().is_none_or(|q| q.first_unsent().is_some()) {
+            use crate::diagnostics::{output_elapsed_ms, VideoBlockReason, VideoBlockSample, VideoWriteSample};
+            let video_timestamp = (out.kind == MediaKind::Video)
+                .then(|| packets.iter().find(|packet| !packet.payload.is_empty()))
+                .flatten()
+                .map(|packet| packet.header.timestamp);
+            let blocked = if !can_send {
+                Some(VideoBlockReason::TransportUnavailable)
+            } else {
+                match stream.queue_info() {
+                    None => Some(VideoBlockReason::MissingQueueInfo),
+                    Some(queue) if queue.first_unsent().is_some() => Some(VideoBlockReason::UnsentRtp),
+                    Some(_) => None,
+                }
+            };
+            if let Some(reason) = blocked {
+                if let Some(rtp_timestamp) = video_timestamp {
+                    out.video_outputs.entry(rid.clone()).or_default().last_blocked = Some(VideoBlockSample {
+                        write: VideoWriteSample {
+                            elapsed_ms: output_elapsed_ms(out.since, Instant::now()),
+                            rtp_timestamp,
+                        },
+                        reason,
+                    });
+                }
                 out.waiting.insert(rid);
                 return Ok((false, Some(packets)));
             }
-            let count_video = out.kind == MediaKind::Video
-                && packets.iter().any(|packet| !packet.payload.is_empty());
             for packet in packets {
                 let seq = out
                     .seq
@@ -2332,13 +2392,17 @@ impl Transport {
                     .nackable(out.kind == MediaKind::Video),
                 );
             }
-            if count_video {
+            if let Some(rtp_timestamp) = video_timestamp {
                 if let Some((input, feed)) = scope.filter(|_| trial) {
                     input.sent_trial_packet(feed, selected.rtp_codec);
                 }
                 let video = out.video_outputs.entry(rid).or_default();
                 video.codec = Some(actual_codec);
                 video.frames += 1;
+                video.last_submitted = Some(VideoWriteSample {
+                    elapsed_ms: output_elapsed_ms(out.since, Instant::now()),
+                    rtp_timestamp,
+                });
                 video.dimensions = dimensions;
                 match &feed {
                     Some(feed)
@@ -3073,13 +3137,7 @@ impl Engine {
                                     .and_then(|feed| feed.implementation()),
                             })
                             .unwrap_or_default();
-                        crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
-                            pair: self.handle.pair,
-                            output: *id,
-                            rid: stats.rid,
-                            output_elapsed_ms: out.since.elapsed().as_millis() as u64,
-                            admitted_video_aus: video.frames,
-                        });
+                        out.sample_video(self.handle.pair, *id, stats.rid, false);
                         video
                     });
                     let key = (stats.mid, stats.rid);

@@ -148,7 +148,14 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     samplePreview.current?.media.close();
     samplePreview.current = undefined;
   };
-  const [pageSample, setPageSample] = useState<ReturnType<ChannelController["watchPage"]>>();
+  type PageSample = ReturnType<ChannelController["watchPage"]>;
+  const [pageSample, renderPageSample] = useState<PageSample>();
+  /** Read by `watchPage` as the Session reads its selection: a finished action sees it before the next render. */
+  const currentPageSample = useRef<PageSample>(undefined);
+  const setPageSample = (next: PageSample | ((current: PageSample) => PageSample)) => {
+    currentPageSample.current = typeof next === "function" ? next(currentPageSample.current) : next;
+    renderPageSample(currentPageSample.current);
+  };
   const [capturePendingSample, setCapturePendingSample] = useState(() => query.has("share-pending"));
   const [browserSourcePending, setBrowserSourcePending] = useState<{ roomId: string; target: SourceTarget } | null>(null);
   const sampleCaptureTarget = { kind: "add", id: "sample-pending-screen" } as const;
@@ -524,8 +531,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ...(query.has("many-choices") ? [{ id: "sample-hls", order: 1, name: "Evening playlist", displayURL: "https://media.example/master.m3u8", format: "hls" as const }] : [])], indexed: [], mpd: [] },
     setWatchByteSource: async (_id, choiceId) => setForwarding(choiceId !== null),
     pagePlayer: query.has("page-player"),
-    watchPage: (_roomId, target) => pageSample && pageSample.activityId === (typeof target === "string" ? target : undefined)
-      ? { ...pageSample, sharesVideoLink: !!samplePreview.current?.mediaUrl } : undefined,
+    watchPage: (_roomId, target) => {
+      const page = currentPageSample.current;
+      return page && page.activityId === (typeof target === "string" ? target : undefined)
+        ? { ...page, sharesVideoLink: !!samplePreview.current?.mediaUrl } : undefined;
+    },
     watchPreview: roomId => samplePreview.current?.roomId === roomId ? samplePreview.current.media : undefined,
     confirmWatchPreview: async (roomId, target, media) => {
       const pending = samplePreview.current;

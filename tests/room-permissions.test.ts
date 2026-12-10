@@ -10,7 +10,7 @@ import { setCopy, t } from "../src/client/ui/copy";
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children, footer }: { children: ReactNode; footer?: ReactNode }) => createElement("div", null, children, footer) };
+  return { ...actual, ChannelSettingsDialog: ({ children }: { children: ReactNode }) => createElement("div", null, children) };
 });
 
 /** Another member's private room that is listed: the site lets this viewer remove it, and its writer lets them do nothing. */

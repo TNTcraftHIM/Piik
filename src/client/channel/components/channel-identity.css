@@ -26,4 +26,3 @@
 .c3-identity-crop-zoom { display: grid; gap: 4px; }
 .c3-identity-crop-zoom label { display: flex; justify-content: space-between; gap: 8px; font-size: var(--type-label-size); font-weight: var(--type-weight-strong); }
 .c3-identity-crop-zoom input { width: 100%; }
-.c3-identity-crop > .c3-form-actions { flex-wrap: wrap; margin-block-start: 0; }

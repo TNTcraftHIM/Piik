@@ -2,6 +2,7 @@ import { useId, useRef, useState, type CSSProperties, type PointerEvent, type Re
 import { useCopy } from "../../ui/copy";
 import { encodeIdentityImage, type IdentityCrop } from "../identity-image";
 import { ChannelAction } from "./ChannelAction";
+import { ChannelSettingsActions } from "./ChannelSettingsDialog";
 
 const directions = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
@@ -121,7 +122,7 @@ export function ChannelIdentityCrop({ image, round, disabled, message, actions, 
       </div>}
       {failedSource === source && <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
     </> : message}
-    <div className="c3-form-actions">
+    <ChannelSettingsActions>
       {actions}
       {image && <ChannelAction icon="check" primary disabled={disabled} label={t("channel.identity.cropApply")} onClick={() => {
         let picture: string;
@@ -129,6 +130,6 @@ export function ChannelIdentityCrop({ image, round, disabled, message, actions, 
         catch { setFailedSource(source); return; }
         onApply(picture);
       }} />}
-    </div>
+    </ChannelSettingsActions>
   </>;
 }

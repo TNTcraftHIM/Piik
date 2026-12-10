@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Cap } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
@@ -16,14 +16,29 @@ import { reloadFromRoomLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-settings-dialog.css";
 
+/** The footer of the dialog a step renders in: `undefined` outside a dialog, `null` until that footer exists. */
+const ActionsSlot = createContext<HTMLElement | null | undefined>(undefined);
+
+/**
+ * A step's action row. In a dialog it renders in the footer, outside the scrolling area: it stays in reach and
+ * covers no content, and the step keeps the state its actions read. Outside a dialog the row stays in place.
+ * A submit action names its form with `form`.
+ */
+export function ChannelSettingsActions({ className, children }: { className?: string; children: ReactNode }) {
+  const slot = useContext(ActionsSlot);
+  const row = <div className={className ? `c3-form-actions ${className}` : "c3-form-actions"}>{children}</div>;
+  return slot === undefined ? row : slot && createPortal(row, slot);
+}
+
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children, footer }: {
+export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children }: {
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
-  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode; footer?: ReactNode;
+  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [actions, setActions] = useState<HTMLElement | null>(null);
   const backdropPointer = useRef<number | null>(null);
   const titleId = useId();
   const { t } = useCopy();
@@ -71,8 +86,8 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
       {!alert && <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
         onClick={() => dialog.current?.close()} />}
     </header>
-    <div className="c3-settings-content">{children}</div>
-    {footer && <footer className="c3-settings-footer"><div className="c3-form-actions">{footer}</div></footer>}
+    <ActionsSlot.Provider value={actions}><div className="c3-settings-content">{children}</div></ActionsSlot.Provider>
+    <footer ref={setActions} className="c3-settings-footer" />
     {connection && connection !== "connected" && <p className="c3-settings-status" role="status">
       {t(connection === "reconnecting" ? "channel.previewPage.reconnecting" : connection === "closed" ? "channel.previewPage.disconnected" : "channel.previewPage.connecting")}
     </p>}
@@ -91,15 +106,15 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
   return <ChannelSettingsDialog title={title} compact alert describedBy={questionId} error={error} closeDisabled={busy} onClose={onClose}>
     <div className="c3-settings-panels c3-confirm-dialog">
       <p id={questionId}>{question}</p>
-      <div className="c3-form-actions">
-        <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={busy} onClick={onClose} />
-        <ChannelAction icon={icon} danger={danger} primary={!danger} label={label} disabled={disabled} busy={busy}
-          onClick={() => {
-            setBusy(true);
-            void run(async () => { await onConfirm(); }, onClose).finally(() => setBusy(false));
-          }} />
-      </div>
     </div>
+    <ChannelSettingsActions>
+      <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={busy} onClick={onClose} />
+      <ChannelAction icon={icon} danger={danger} primary={!danger} label={label} disabled={disabled} busy={busy}
+        onClick={() => {
+          setBusy(true);
+          void run(async () => { await onConfirm(); }, onClose).finally(() => setBusy(false));
+        }} />
+    </ChannelSettingsActions>
   </ChannelSettingsDialog>;
 }
 

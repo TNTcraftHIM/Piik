@@ -55,7 +55,7 @@ enum Reader {
     Video(Arc<video::Input>, VideoPackets),
 }
 impl Reader {
-    async fn recv(&mut self) -> Option<Result<(Option<video::Video>, RtpCodec, Vec<rtp::Packet>, Option<(u32, u32)>)>> {
+    async fn recv(&mut self) -> Option<Result<(Option<(video::Video, bool)>, RtpCodec, Vec<rtp::Packet>, Option<(u32, u32)>)>> {
         match self {
             Self::Rtp(codec, rx) => rx
                 .recv()
@@ -80,7 +80,7 @@ impl Reader {
                     input.discarded_picture(&video);
                     continue;
                 }
-                return Some(result.map(|(codec, packets, dimensions)| (Some(video), codec, packets, dimensions)));
+                return Some(result.map(|(codec, packets, dimensions)| (Some((video, frame.keyframe)), codec, packets, dimensions)));
             },
         }
     }
@@ -140,11 +140,18 @@ async fn write(
                 })
                 .unwrap_or_else(std::time::Instant::now)
         };
+        let first_media = packets.iter().find(|packet| !packet.payload.is_empty());
+        if let (Reader::Video(input, _), Some((_, keyframe)), Some(first)) =
+            (&reader.2, &feed, first_media)
+        {
+            input.note_ready(wallclock, first.header.timestamp, *keyframe);
+        }
+        let has_media = first_media.is_some();
+        let feed = feed.map(|(video, _)| video);
         let queued = std::time::Instant::now();
         if wallclock > queued {
             tokio::time::sleep_until(wallclock.into()).await;
         }
-        let has_media = packets.iter().any(|packet| !packet.payload.is_empty());
         let mut pending = packets;
         loop {
             let changed = writable.notified();
@@ -344,6 +351,16 @@ impl Output {
                 input,
             });
             readers.push((ssrc, rid, reader));
+        }
+        let video_readers = encodings
+            .iter()
+            .filter_map(|encoding| match &encoding.input {
+                Input::Video(input) => Some((encoding.rid.clone(), Arc::downgrade(input))),
+                Input::Rtp(_) => None,
+            })
+            .collect::<Vec<_>>();
+        if !video_readers.is_empty() {
+            pc.observe_video_readers(id, video_readers).await;
         }
         let (negotiated, mut format) = watch::channel(formats);
         let source_id = source.id;
