@@ -463,3 +463,352 @@ fn p9_network_replaced_under_a_working_pair() {
     }
     lab.report("p9 errors");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The regrant boundary: what each side's snapshot says about a pair's preparation across a
+// signaling drop and return. Native starts a preparation only with the first snapshot that
+// shows it the pair (`crates/native/src/peer.rs`, `update`), and ends one when a later snapshot
+// withdraws the grant; `sight` prints exactly those three facts for each side.
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Sights {
+    known: BTreeMap<usize, BTreeSet<Uuid>>,
+}
+
+impl Lab {
+    /// A channel with three STUN authorities, so the authority may grant preparations.
+    fn with_stun() -> Self {
+        let mut lab = Self::new();
+        lab.net.authority = piik_core::Authority::new("owner".into(),
+            vec![json!({"urls":["stun:one.example", "stun:two.example", "stun:three.example"]})]).unwrap();
+        lab
+    }
+    fn native(&mut self, name: &'static str) -> (usize, String) {
+        let socket = Uuid::new_v4();
+        let effects = self.net.command_at(socket, json!({"type":"join","name":name,"canPrepareUdp":true}), self.now);
+        let (session, credential) = effects.events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, credential, .. } => Some((session_id, credential)), _ => None }).unwrap();
+        self.sockets.push(socket);
+        self.sessions.push(session);
+        self.names.push(name);
+        (self.sockets.len() - 1, credential)
+    }
+    /// What an online side would do with its present snapshot: FIRST SIGHT starts a preparation
+    /// when granted, a known pair only ever ends one.
+    fn sight(&self, sights: &mut Sights, label: &str, online: &[usize]) {
+        let mut line = vec![];
+        for &i in online {
+            let known = sights.known.entry(i).or_default();
+            let pairs = &self.net.state(self.sockets[i]).pairs;
+            let present: BTreeSet<Uuid> = pairs.iter().map(|pair| pair.id).collect();
+            known.retain(|id| present.contains(id));
+            let mut shown = vec![];
+            for pair in pairs {
+                let first = known.insert(pair.id);
+                shown.push(format!("{}:{} {}{}", self.names[self.index(pair.peer_id)], &pair.id.to_string()[..4],
+                    if pair.udp_preparation.is_some() { "granted" } else { "not granted" },
+                    if first { ", FIRST SIGHT" } else { "" }));
+            }
+            line.push(format!("{} sees {:?}", self.names[i], shown));
+        }
+        println!("  s {:>3} {label}: {}", self.now / 1000, line.join(" | "));
+    }
+    fn voice(&mut self, i: usize, room: &str) -> Uuid {
+        self.send(i, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}));
+        let id = Uuid::new_v4();
+        self.send(i, json!({"type":"publish","publication":{"id":id,"roomId":room,"kind":"voice"}}));
+        id
+    }
+    fn prove_all(&mut self, ends: &[usize]) {
+        for &a in ends {
+            let pairs = self.net.state(self.sockets[a]).pairs.clone();
+            for pair in pairs {
+                self.send(a, json!({"type":"link_state","pairId":pair.id,"state":"connected"}));
+            }
+        }
+        for &a in ends {
+            let state = self.net.state(self.sockets[a]);
+            let (pairs, subscriptions) = (state.pairs.clone(), state.subscriptions.clone());
+            for pair in pairs {
+                for flow in pair.incoming {
+                    let proof = if subscriptions.contains(&flow.publication_id) { "decoded" } else { "forwardable" };
+                    self.send(a, json!({"type":"flow_state","pairId":pair.id,"flowId":flow.id,"state":proof}));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn r1_a_proved_pair_through_one_sides_signaling_drop() {
+    let mut lab = Lab::with_stun();
+    let (s, v, credential, _) = lab.watching();
+    let mut sights = Sights::default();
+    println!("PROBE r1 a proved pair, the viewer's signaling away for 3 s");
+    lab.sight(&mut sights, "granted", &[s, v]);
+    let id = lab.pair_with(v, s).unwrap();
+    for end in [s, v] { lab.link(end, id, "connected"); }
+    lab.decoded(v);
+    lab.tick(10_000);
+    lab.drop_socket(v);
+    lab.sight(&mut sights, "viewer's signaling gone", &[s]);
+    lab.tick(13_000);
+    lab.resume(v, &credential);
+    lab.sight(&mut sights, "viewer back", &[s, v]);
+    lab.report("r1 errors");
+}
+
+#[test]
+fn r2_the_sharer_is_away_when_a_viewer_asks_for_its_picture() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (s, credential) = lab.native("S");
+    let (v, _) = lab.native("V");
+    let room = lab.net.create(lab.sockets[h], RoomAccess::Public, false);
+    for end in [s, v] { lab.send(end, json!({"type":"browse","roomId":room,"active":true})); }
+    let screen = lab.screen(s, &room);
+    let mut sights = Sights::default();
+    println!("PROBE r2 the sharer's signaling is away when a viewer subscribes; back after 3 s");
+    lab.sight(&mut sights, "sharing, nobody watches", &[h, s, v]);
+    lab.tick(10_000);
+    lab.drop_socket(s);
+    lab.sight(&mut sights, "sharer's signaling gone", &[h, v]);
+    lab.send(v, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
+    lab.sight(&mut sights, "viewer subscribed", &[h, v]);
+    lab.tick(13_000);
+    lab.resume(s, &credential);
+    lab.sight(&mut sights, "sharer back", &[h, s, v]);
+    lab.tick(40_000);
+    lab.sight(&mut sights, "27 s later, nobody has reported", &[h, s, v]);
+    lab.report("r2 errors");
+}
+
+#[test]
+fn r3_a_member_joins_voice_while_another_is_away() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (a, _) = lab.native("A");
+    let (b, credential) = lab.native("B");
+    let (c, _) = lab.native("C");
+    let room = lab.net.create(lab.sockets[h], RoomAccess::Public, false);
+    for end in [a, b, c] { lab.send(end, json!({"type":"browse","roomId":room,"active":true})); }
+    lab.voice(a, &room);
+    lab.voice(b, &room);
+    lab.prove_all(&[h, a, b, c]);
+    lab.prove_all(&[h, a, b, c]);
+    let mut sights = Sights::default();
+    println!("PROBE r3 A and B talk; B's signaling goes, C joins the voice, B returns after 3 s");
+    lab.sight(&mut sights, "A and B talking", &[h, a, b, c]);
+    lab.tick(10_000);
+    lab.drop_socket(b);
+    lab.sight(&mut sights, "B's signaling gone", &[h, a, c]);
+    lab.voice(c, &room);
+    lab.sight(&mut sights, "C joined the voice", &[h, a, c]);
+    lab.tick(13_000);
+    lab.resume(b, &credential);
+    lab.sight(&mut sights, "B back", &[h, a, b, c]);
+    lab.tick(40_000);
+    lab.sight(&mut sights, "27 s later, nobody has reported the new pairs", &[h, a, b, c]);
+    lab.report("r3 errors");
+}
+
+#[test]
+fn r4_voice_pairs_not_yet_proved_when_one_side_drops() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (a, _) = lab.native("A");
+    let (b, credential) = lab.native("B");
+    let room = lab.net.create(lab.sockets[h], RoomAccess::Public, false);
+    for end in [a, b] { lab.send(end, json!({"type":"browse","roomId":room,"active":true})); }
+    lab.voice(a, &room);
+    lab.voice(b, &room);
+    let mut sights = Sights::default();
+    println!("PROBE r4 A and B join voice, nothing proved yet; B's signaling goes for 3 s");
+    lab.sight(&mut sights, "granted", &[h, a, b]);
+    lab.tick(10_000);
+    lab.drop_socket(b);
+    lab.sight(&mut sights, "B's signaling gone", &[h, a]);
+    lab.tick(13_000);
+    lab.resume(b, &credential);
+    lab.sight(&mut sights, "B back", &[h, a, b]);
+    lab.report("r4 errors");
+}
+
+#[test]
+fn r5_both_sides_signaling_drops_under_a_proved_pair() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (a, credential_a) = lab.native("A");
+    let (b, credential_b) = lab.native("B");
+    let room = lab.net.create(lab.sockets[h], RoomAccess::Public, false);
+    for end in [a, b] { lab.send(end, json!({"type":"browse","roomId":room,"active":true})); }
+    lab.voice(a, &room);
+    lab.voice(b, &room);
+    lab.prove_all(&[h, a, b]);
+    lab.prove_all(&[h, a, b]);
+    let mut sights = Sights::default();
+    println!("PROBE r5 A and B talk on a proved pair; both lose signaling, A returns at 12 s, B at 14 s");
+    lab.sight(&mut sights, "talking", &[h, a, b]);
+    lab.tick(10_000);
+    lab.drop_socket(a);
+    lab.drop_socket(b);
+    lab.tick(12_000);
+    lab.resume(a, &credential_a);
+    lab.sight(&mut sights, "A back", &[h, a]);
+    lab.tick(14_000);
+    lab.resume(b, &credential_b);
+    lab.sight(&mut sights, "B back", &[h, a, b]);
+    lab.report("r5 errors");
+}
+
+// A network change as the endpoint lives it: its old socket is dead to it at once, the site
+// keeps that socket until the endpoint returns on a new one. Nothing the site writes in between
+// reaches the endpoint, so `sight` is not taken for it during the blackout.
+
+#[test]
+fn r6_a_pair_with_demand_is_granted_during_the_other_sides_blackout() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (b, credential) = lab.native("B");
+    let room = lab.net.create(lab.sockets[h], RoomAccess::Public, false);
+    lab.send(b, json!({"type":"browse","roomId":room,"active":true}));
+    let screen = lab.screen(b, &room);
+    lab.prove_all(&[h, b]);
+    let mut sights = Sights::default();
+    println!("PROBE r6 B shares; B's socket dies unnoticed at 10 s; N joins and watches B at 11 s; B returns on a new socket at 13 s");
+    lab.sight(&mut sights, "B sharing", &[h, b]);
+    lab.tick(11_000);
+    let (n, _) = lab.native("N");
+    lab.send(n, json!({"type":"browse","roomId":room,"active":true}));
+    lab.send(n, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
+    lab.sight(&mut sights, "N joined and subscribed (B hears nothing)", &[h, n]);
+    lab.tick(13_000);
+    lab.resume(b, &credential);
+    lab.sight(&mut sights, "B back on a new socket", &[h, b, n]);
+    lab.tick(40_000);
+    lab.sight(&mut sights, "27 s later, nobody has reported", &[h, b, n]);
+    lab.report("r6 errors");
+}
+
+#[test]
+fn r7_an_idle_pair_is_granted_during_the_other_sides_blackout() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (b, credential) = lab.native("B");
+    lab.prove_all(&[h, b]);
+    let mut sights = Sights::default();
+    println!("PROBE r7 nobody shares; B's socket dies unnoticed at 10 s; N joins at 11 s; B returns on a new socket at 13 s");
+    lab.sight(&mut sights, "H and B", &[h, b]);
+    lab.tick(11_000);
+    let (n, _) = lab.native("N");
+    lab.sight(&mut sights, "N joined (B hears nothing)", &[h, n]);
+    lab.tick(13_000);
+    lab.resume(b, &credential);
+    lab.sight(&mut sights, "B back on a new socket", &[h, b, n]);
+    lab.report("r7 errors");
+}
+
+#[test]
+fn r8_a_proved_pair_when_one_side_returns_on_a_new_socket_with_no_drop_seen() {
+    let mut lab = Lab::with_stun();
+    let (s, v, credential, _) = lab.watching();
+    let mut sights = Sights::default();
+    println!("PROBE r8 a proved pair; the viewer returns on a new socket at 13 s, the site saw no drop");
+    lab.sight(&mut sights, "granted", &[s, v]);
+    let id = lab.pair_with(v, s).unwrap();
+    for end in [s, v] { lab.link(end, id, "connected"); }
+    lab.decoded(v);
+    lab.tick(13_000);
+    lab.resume(v, &credential);
+    lab.sight(&mut sights, "viewer back on a new socket", &[s, v]);
+    lab.report("r8 errors");
+}
+
+// The staying side loses the pair's path with the other side's network and says so while the
+// other side is still away.
+
+#[test]
+fn r9_the_staying_side_reports_the_pair_failed_while_the_other_is_known_away() {
+    let mut lab = Lab::with_stun();
+    let (s, v, credential, _) = lab.watching();
+    let mut sights = Sights::default();
+    println!("PROBE r9 watching; the viewer's signaling is seen gone at 10 s; the sharer reports the pair failed at 11 s; the viewer returns at 13 s");
+    lab.sight(&mut sights, "granted", &[s, v]);
+    let id = lab.pair_with(v, s).unwrap();
+    for end in [s, v] { lab.link(end, id, "connected"); }
+    lab.decoded(v);
+    lab.tick(10_000);
+    lab.drop_socket(v);
+    lab.sight(&mut sights, "viewer's signaling gone", &[s]);
+    lab.tick(11_000);
+    lab.link(s, id, "failed");
+    lab.sight(&mut sights, "sharer reported the pair failed", &[s]);
+    lab.tick(12_000);
+    lab.sight(&mut sights, "one tick later", &[s]);
+    lab.tick(13_000);
+    lab.resume(v, &credential);
+    lab.sight(&mut sights, "viewer back", &[s, v]);
+    lab.tick(20_000);
+    lab.sight(&mut sights, "7 s later, nobody has reported", &[s, v]);
+    lab.report("r9 errors");
+}
+
+#[test]
+fn r10_the_staying_side_reports_the_pair_failed_during_the_others_unseen_blackout() {
+    let mut lab = Lab::with_stun();
+    let (s, v, credential, _) = lab.watching();
+    let mut sights = Sights::default();
+    println!("PROBE r10 watching; the viewer's socket dies unnoticed at 10 s; the sharer reports the pair failed at 11 s; the viewer returns on a new socket at 13 s");
+    lab.sight(&mut sights, "granted", &[s, v]);
+    let id = lab.pair_with(v, s).unwrap();
+    for end in [s, v] { lab.link(end, id, "connected"); }
+    lab.decoded(v);
+    lab.tick(11_000);
+    lab.link(s, id, "failed");
+    lab.sight(&mut sights, "sharer reported the pair failed (viewer hears nothing)", &[s]);
+    for at in [12_000, 13_000] {
+        lab.tick(at);
+        lab.sight(&mut sights, "tick", &[s]);
+    }
+    lab.resume(v, &credential);
+    lab.sight(&mut sights, "viewer back on a new socket", &[s, v]);
+    for at in [14_000, 16_000, 18_000, 19_000, 25_000] {
+        lab.tick(at);
+        lab.sight(&mut sights, "later, nobody has reported", &[s, v]);
+    }
+    lab.report("r10 errors");
+}
+
+#[test]
+fn r11_as_r10_with_voice_between_three() {
+    let mut lab = Lab::with_stun();
+    let (h, _) = lab.native("H");
+    let (a, _) = lab.native("A");
+    let (b, credential) = lab.native("B");
+    let room = lab.net.create(lab.sockets[h], RoomAccess::Public, false);
+    for end in [a, b] { lab.send(end, json!({"type":"browse","roomId":room,"active":true})); }
+    lab.voice(a, &room);
+    lab.voice(b, &room);
+    lab.prove_all(&[h, a, b]);
+    lab.prove_all(&[h, a, b]);
+    let mut sights = Sights::default();
+    println!("PROBE r11 A and B talk; B's socket dies unnoticed at 10 s; A and H report their pairs with B failed at 11 s; B returns on a new socket at 13 s");
+    lab.sight(&mut sights, "talking", &[h, a, b]);
+    lab.tick(11_000);
+    for end in [a, h] {
+        if let Some(id) = lab.pair_with(end, b) { lab.link(end, id, "failed"); }
+    }
+    lab.sight(&mut sights, "A and H reported (B hears nothing)", &[h, a]);
+    for at in [12_000, 13_000] {
+        lab.tick(at);
+        lab.sight(&mut sights, "tick", &[h, a]);
+    }
+    lab.resume(b, &credential);
+    lab.sight(&mut sights, "B back on a new socket", &[h, a, b]);
+    for at in [16_000, 18_000, 19_000, 25_000] {
+        lab.tick(at);
+        lab.sight(&mut sights, "later, nobody has reported", &[h, a, b]);
+    }
+    lab.report("r11 errors");
+}
