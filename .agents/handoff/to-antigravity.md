@@ -24,17 +24,19 @@ The focused regression covers receipts before, during and after handoff,
 unacknowledged format rejection and a non-pool replacement. The separate
 restore_removed_format quirk was not changed.
 
-The combined Native build was canceled when the follow-up changed its source;
-no tests or old artifact were reported as passed. The current batch builds
-`a01ca2e19` once, then runs the video-reader and ordinary-ICE checks. Browser
-checks already passed for the independent candidate-observation change.
+The first Native build was canceled when the follow-up changed its source.
+The completed `a01ca2e19` batch rebuilt the Native library test and passed all
+16 video-reader fixtures plus the ordinary-ICE socket check. Browser checks
+also passed for the independent candidate-observation change. Evidence:
+`F:/Piik-build/evidence/round1201/native-integration/attempt2/RESULT.md`.
 
 ## Current coordination
 
 Beta.143 remains delivered at `c193a0c40`; these new corrections are not in that
 package. Its three fixed desktop entries and matching packages are unchanged.
-After the Native batch, Android acceptance will check selected AV1 progression
-and an actual shared-worker transition before a separate sustained-load return.
+The matched beta.144 build uses `a01ca2e19` and its frozen Web receipt. Android
+acceptance will check selected AV1 progression and an actual shared-worker
+transition before a separate sustained-load return.
 
 The earlier diagnostic control promoted AV1 while its worker stayed unchanged
 through Presented. It did not reproduce the failing pool merge and did not

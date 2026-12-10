@@ -70,7 +70,12 @@ Delivery readiness and published 2.x verification have separate records.
   and the same message and history after page reload. Android used API 35 x86_64
   and WebView 124; ARM64 passed package checks only. A direct guest Browser
   received H264 and briefly decoded a presented AV1 trial before Native retired
-  that trial. The run did not reach shared AV1 handoff or CPU return.
+  it after a shared-worker handoff. Pending proof still identified the prior
+  encoder. The source correction preserves proof and acknowledgment across
+  the authorized handoff; reader regressions cover receipts before, during and
+  after it, plus distinct optional-trial failure and promoted-reader recovery.
+  Continued Android playback through that transition and CPU return remain
+  unverified in the corrected package.
   The earlier beta.142 package also passed launcher diagnostic export and
   independent Browser history reading. Its mid-stream keyframe control used
   that package's source with a diagnostic version label, as recorded

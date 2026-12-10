@@ -10,15 +10,16 @@ Windows, Linux and universal Android packages share the same frozen Web bundle.
 
 Neon traced the Android AV1 retirement to pending proof not following the
 same-format shared encoder. The correction and its in-flight receipt handling
-are integrated through `a01ca2e19`, with focused Native execution pending the
-current combined build. An incompatible replacement ends an unpromoted trial;
+are integrated through `a01ca2e19`. Its rebuilt Native library test passed the
+16 video-reader fixtures. An incompatible replacement ends an unpromoted trial;
 an already-promoted reader can return to its compatible floor in place.
 No new receipt queue, timer or codec policy has been introduced.
 The independent diagnostics-only run promoted AV1 without replacing its worker;
 it did not exercise the earlier failing interleaving or sustained playback.
 
 Candidate-shape and Native ordinary-candidate parse/submission observations are
-also in the current build (`8b711384d`). No ICE behavior changes are involved.
+also included (`8b711384d`); 92 Browser tests, type-check and the Native socket
+regression passed. No ICE behavior changes are involved.
 Neon remains the primary media/design reviewer. No broad audit is requested.
 
 ## Ask Claude
