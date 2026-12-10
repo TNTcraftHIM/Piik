@@ -18,6 +18,8 @@ export function WrappingSegmentedControl({ children, className = "", ...props }:
       element.style.setProperty("--lr-selection-y", `${y}px`);
       element.style.setProperty("--lr-selection-width", `${selected.offsetWidth}px`);
       element.style.setProperty("--lr-selection-height", `${selected.offsetHeight}px`);
+      // The surface is drawn only once it has a place, so it never travels there from the corner.
+      element.dataset.placed = "";
     };
     measure();
     const observer = new ResizeObserver(measure);
