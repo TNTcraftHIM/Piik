@@ -45,7 +45,8 @@ pub use product_version::{ProductVersion, PRODUCT_VERSION};
 pub use identity::{
     Endpoint, Member, User, MEMBER_NAME_UTF16_LIMIT, PROFILE_PAGE_SIZE, RECOVERY_MS,
 };
-pub use room::{RoomRecipient, RoomRuntime, RoomSnapshot};
+pub use host::{RoomRecipient, RoomSnapshot};
+pub use room::RoomRuntime;
 #[cfg(feature = "sqlite")]
 pub use stored_room::{RoomBackup, StoredRoomHost};
 

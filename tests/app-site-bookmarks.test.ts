@@ -117,3 +117,49 @@ test("canceling Open leaves a newer attempt in charge of Browser navigation", as
     expect(assign.mock.calls).toEqual([[target]]);
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
+
+test("bookmark writes wait for the invitation request to release its certificate prompt", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const events = new EventTarget();
+  Object.assign(window, { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
+  vi.stubGlobal("location", new URL("https://launcher.example/client"));
+  const bookmark = { id: "1", name: "Friday", origin: "https://saved.example" };
+  const fetchLauncher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bookmarks: [] }))
+    .mockImplementationOnce((_url, { signal }: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+    }))
+    .mockResolvedValueOnce(Response.json({ bookmarks: [bookmark] }));
+  vi.stubGlobal("fetch", fetchLauncher);
+  const change = async () => {};
+  const form = (className: string) => Array.from(container.getElementsByTagName("form"))
+    .find(node => node.getAttribute("class") === className)!;
+  const save = () => form("lr-site-form").getElementsByTagName("button")[0];
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: false, entryURL: target => target, sites: [], startupSite: "", ownedSites: [], busy: false,
+      onApprove: change, onRevoke: change, onStartup: change,
+    })));
+    const add = Array.from(container.getElementsByTagName("button"))
+      .find(button => button.getAttribute("aria-label") === "Save a channel");
+    await act(() => dispatch("click", add));
+    const bookmarkForm = form("lr-site-form"), invitation = form("lr-site-bookmark-open");
+    await act(() => dispatch("change", Object.assign(bookmarkForm.getElementsByTagName("input")[1], { type: "text", value: bookmark.origin })));
+    await act(() => dispatch("change", Object.assign(invitation.getElementsByTagName("input")[0], { type: "text", value: "https://invite.example" })));
+    await act(() => dispatch("submit", invitation));
+    expect(container.textContent).toContain("Checking the channel address");
+    expect(fetchLauncher.mock.calls[1][0]).toBe("/api/client-launcher/open");
+    const saveBlocked = save().hasAttribute("disabled");
+    await act(() => dispatch("submit", bookmarkForm));
+    expect(fetchLauncher).toHaveBeenCalledTimes(2);
+    expect(saveBlocked).toBe(true);
+
+    await act(() => dispatch("click", invitation.getElementsByTagName("button")[0]));
+    expect(fetchLauncher.mock.calls[1][1].signal.aborted).toBe(true);
+    expect(save().hasAttribute("disabled")).toBe(false);
+    await act(async () => dispatch("submit", bookmarkForm));
+    expect(fetchLauncher.mock.calls[2][0]).toBe("/api/client-launcher/bookmarks");
+    expect(container.textContent).toContain(bookmark.name);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

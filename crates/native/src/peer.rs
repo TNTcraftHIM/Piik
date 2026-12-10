@@ -3362,7 +3362,7 @@ impl Driver {
                                 continue;
                             }
                             if let Ok(control) =
-                                piik_core::conversation::decode_control(message.as_slice())
+                                piik_core::byte_delivery::decode_control(message.as_slice())
                             {
                                 bytes.control(peer, token, control).await;
                             }

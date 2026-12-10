@@ -41,6 +41,30 @@
 }
 [data-layout="living"] .c3-monitor-layout .lr-toggle::before { box-shadow: none; }
 .lr-lang::before { width: var(--selection-item-size); }
+.lr-toggle.is-stacked {
+  --lr-segments: 3;
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 1fr;
+  border-radius: var(--control-radius);
+}
+.lr-toggle.is-stacked::before {
+  height: calc((100% - 8px) / var(--lr-segments));
+  bottom: auto;
+  width: calc(100% - 8px);
+  border-radius: var(--c3-inset-radius);
+  transform: translateY(calc(var(--lr-selected-index) * 100%));
+}
+.lr-toggle.is-stacked > label > span {
+  justify-content: flex-start;
+  min-width: 0;
+  padding-block: 4px;
+  border-radius: var(--c3-inset-radius);
+  text-align: start;
+}
+@media (forced-colors: active) {
+  .lr-toggle.is-stacked input:checked + span { border: 1px solid ButtonText; }
+}
 .lr-toggle.is-wrapping {
   display: grid;
   grid-auto-flow: row;

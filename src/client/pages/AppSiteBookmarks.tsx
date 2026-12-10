@@ -126,7 +126,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     setCertificatePrompt(undefined);
   }
   async function change(method: "POST" | "DELETE", body?: { id?: string; origin: string; name: string }, id?: string): Promise<void> {
-    if (busy) throw new Error("save_pending");
+    if (busy || openRequest.current) throw new Error("save_pending");
     setBookmarkBusy(true);
     try {
       const response = method === "POST"
@@ -186,7 +186,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   }
   const editor = <>
     {loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
-    {bookmarks ? <SiteManagement {...access} busy={busy} bookmarks={bookmarks} initialOrigin={management?.origin} adding={management?.adding}
+    {bookmarks ? <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks} initialOrigin={management?.origin} adding={management?.adding}
       addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; } } : undefined}
       currentOrigin={entry.site ? siteEntryURL(entry.site)?.origin : undefined}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />

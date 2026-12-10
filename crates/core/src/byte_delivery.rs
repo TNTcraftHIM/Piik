@@ -6,7 +6,6 @@
 //!
 //! The engine has no clock. A read waits while its plan has no supplier or its supplier
 //! has its fill of requests, and the reader that asked decides how long.
-use crate::conversation::{ControlFrame, ControlRole, UnknownControl};
 use crate::file_room::{FileKey, FilePlan};
 use crate::wire::{WatchBytePlan, WatchByteSource, WatchKey};
 use serde::{Deserialize, Serialize};
@@ -32,6 +31,9 @@ pub const READ_WINDOW: usize = 16;
 /// At the ordinary extent size this is 20 MiB of payload credit; retained reader bytes
 /// and transport buffers are additional memory.
 pub const MAX_RANGES: usize = 320;
+/// Pending messages on the reliable control lane. Bulk writers keep reply cursors.
+pub const CONTROL_QUEUE: usize = MAX_RANGES * 4;
+pub const CONTROL_FRAME_BYTES: usize = 32768;
 /// The codes a read can end with, on the wire and at a local reader. Any other code a
 /// peer or an adapter gives is reported as `source_failed`, so nothing private to a
 /// source crosses a relay.
@@ -161,6 +163,42 @@ impl BytePlan {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlRole {
+    Request,
+    Reply,
+    Notice,
+}
+
+fn known_role(operation: &str) -> Option<ControlRole> {
+    match operation {
+        "pull" => Some(ControlRole::Request),
+        "error" => Some(ControlRole::Reply),
+        "cancel" => Some(ControlRole::Notice),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnknownControl<K> {
+    #[serde(rename = "type", deserialize_with = "unknown_operation")]
+    operation: String,
+    pub role: ControlRole,
+    pub key: K,
+    pub request_id: Uuid,
+}
+
+// The untagged fallback must never accept a malformed known operation.
+fn unknown_operation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let name = String::deserialize(input)?;
+    if known_role(&name).is_some() {
+        return Err(serde::de::Error::custom("malformed known control"));
+    }
+    Ok(name)
+}
+
 /// The one request and reply form for both kinds, carried in `ControlFrame::File` and
 /// `ControlFrame::Watch`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -188,6 +226,48 @@ pub enum ByteControl<K> {
     },
     #[serde(untagged)]
     Unknown(UnknownControl<K>),
+}
+
+/// The envelope's `kind` says which key the body carries.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", content = "body", rename_all = "snake_case")]
+pub enum ControlFrame {
+    File(ByteControl<FileKey>),
+    Watch(ByteControl<WatchKey>),
+}
+
+pub fn encode_control(frame: &ControlFrame) -> Result<Vec<u8>, &'static str> {
+    let mut frame = serde_json::to_value(frame).map_err(|_| "invalid_control_frame")?;
+    let body = &mut frame["body"];
+    if let Some(role) = body["type"].as_str().and_then(known_role) {
+        body["role"] = serde_json::json!(role);
+    }
+    let bytes = serde_json::to_vec(&frame).map_err(|_| "invalid_control_frame")?;
+    if bytes.len() > CONTROL_FRAME_BYTES {
+        return Err("control_frame_too_large");
+    }
+    Ok(bytes)
+}
+
+pub fn decode_control(bytes: &[u8]) -> Result<ControlFrame, &'static str> {
+    if bytes.len() > CONTROL_FRAME_BYTES {
+        return Err("control_frame_too_large");
+    }
+    #[derive(Deserialize)]
+    struct Envelope {
+        body: Header,
+    }
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(rename = "type")]
+        operation: String,
+        role: ControlRole,
+    }
+    let Envelope { body } = serde_json::from_slice(bytes).map_err(|_| "invalid_control_frame")?;
+    if known_role(&body.operation).is_some_and(|expected| expected != body.role) {
+        return Err("invalid_control_frame");
+    }
+    serde_json::from_slice(bytes).map_err(|_| "invalid_control_frame")
 }
 
 /// A whole reply: what a local read returns to the engine and what a reader receives.

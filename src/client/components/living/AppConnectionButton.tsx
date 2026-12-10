@@ -13,7 +13,6 @@ import type { AppDiscovery } from "../../native/discovery";
 import type { AppReleaseIdentity } from "../../lib/release-update";
 import { useReleaseUpdate } from "../../lib/use-release-update";
 import { AppReleaseNotice } from "./AppReleaseNotice";
-import { channelAppDiscovery } from "../../channel/app-link";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
 import { currentTheme, subscribeTheme } from "../../ui/theme";
 import type {} from "../../ui/native-window";
@@ -22,7 +21,7 @@ import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
 
 interface AppConnectionProps {
   onConnected?: (health: NonNullable<Awaited<ReturnType<AppDiscovery["health"]>>>, signal: AbortSignal) => void | Promise<void>;
-  discovery?: AppDiscovery;
+  discovery: AppDiscovery;
   /** Native features are available for the owning session. */
   connected?: boolean;
   controlConnected?: boolean;
@@ -43,7 +42,7 @@ interface ConnectionAttempt {
   cancel?: () => void;
 }
 
-export function AppConnectionButton({ onConnected, discovery = channelAppDiscovery, connected, controlConnected, connectedPort, available = true, targetURL, wakeURL: launchTarget }: AppConnectionProps) {
+export function AppConnectionButton({ onConnected, discovery, connected, controlConnected, connectedPort, available = true, targetURL, wakeURL: launchTarget }: AppConnectionProps) {
   const { lang, t } = useCopy();
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, currentTheme);
   const [attemptState, setState] = useState<AppConnectionState>("idle");
@@ -339,7 +338,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   </Tooltip>
     {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
       target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
-      <Glyph name="star" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
+      <Glyph name="folder" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
     </a>}
     <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
       className="lr-anchored-card lr-app-connect-help" onToggle={event => {

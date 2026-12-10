@@ -2,7 +2,6 @@
 use crate::{
     host::*,
     identity::{Endpoint, Member},
-    room::RoomSnapshot,
     transport::pair,
     wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
 };
@@ -251,7 +250,7 @@ pub(crate) struct RemoteRoom {
 }
 
 enum DirectoryView<'a> {
-    Projected(&'a RoomProjection, &'a crate::room::RoomRecipient),
+    Projected(&'a RoomProjection, &'a RoomRecipient),
     Summary {
         summary: &'a RoomSummary,
         authorized: bool,
@@ -274,7 +273,7 @@ struct ByteRoute<'a> {
 }
 
 fn byte_routes(
-    view: &mut crate::room::RoomRecipient,
+    view: &mut RoomRecipient,
 ) -> impl Iterator<Item = (ByteActivity, ByteRoute<'_>)> {
     let files = view.files.iter_mut().map(|p| {
         (

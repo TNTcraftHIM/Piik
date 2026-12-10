@@ -1,6 +1,7 @@
 //! Select room-authorized connections and retain in-progress paths until delivery takes over.
 use super::Channel;
-use crate::host::{ConfirmedTails, DeliveryFrontier, PairDemand, RoomProjection, TransitMode, TransitPolicy};
+use crate::host::{RoomProjection, TransitPolicy};
+use crate::routes::{ConfirmedTails, DeliveryFrontier, PairDemand, TransitMode};
 use crate::identity::{Endpoint, Identity};
 use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;

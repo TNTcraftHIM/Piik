@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { useState } from "react";
 import { rememberRoom, selectedRoom } from "../src/client/channel/navigation";
 import { useChannel } from "../src/client/channel/use-channel";
-import { reloadFromRoomLayer, useRoomPane } from "../src/client/channel/use-room-pane";
-import { useLayer, useLayerHistory } from "../src/client/ui/layer-history";
+import { useRoomPane } from "../src/client/channel/use-room-pane";
+import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../src/client/ui/layer-history";
 
 const { session, cleanups } = vi.hoisted(() => ({
   session: { start: vi.fn(), close: vi.fn(), acceptInvitation: vi.fn(), getSnapshot: () => ({}), subscribe: vi.fn(), refreshReadMarkers: vi.fn() },

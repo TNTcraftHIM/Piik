@@ -1,8 +1,6 @@
 //! Live room conversation routed by the authenticated site session.
 use crate::{
     attachment::AttachmentDescriptor,
-    byte_delivery::ByteControl,
-    file_room::FileKey,
     history::{HistoryRequest, HistoryResult, MessageReactionSnapshot, MessageReactions, StoredMessage},
     wire::ChatMessage,
 };
@@ -10,10 +8,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-/// Pending messages on the reliable control lane. Bulk writers keep reply cursors.
-pub const CONTROL_QUEUE: usize = crate::byte_delivery::MAX_RANGES * 4;
-
-pub const CONTROL_FRAME_BYTES: usize = 32768;
 pub const CONVERSATION_FRAME_BYTES: usize = 1024 * 1024;
 pub const INTERACTION_INTERVAL_MS: u64 = 800;
 pub const INTERACTION_REACTIONS: &[&str] = &[
@@ -49,82 +43,6 @@ impl ConversationPacket {
             .and_then(serde_json::from_value)
             .map_err(|_| "invalid_conversation")
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ControlRole {
-    Request,
-    Reply,
-    Notice,
-}
-
-fn known_role(operation: &str) -> Option<ControlRole> {
-    match operation {
-        "pull" => Some(ControlRole::Request),
-        "error" => Some(ControlRole::Reply),
-        "cancel" => Some(ControlRole::Notice),
-        _ => None,
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UnknownControl<K> {
-    #[serde(rename = "type", deserialize_with = "unknown_operation")]
-    operation: String,
-    pub role: ControlRole,
-    pub key: K,
-    pub request_id: Uuid,
-}
-
-// The untagged fallback must never accept a malformed known operation.
-fn unknown_operation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
-    let name = String::deserialize(input)?;
-    if known_role(&name).is_some() {
-        return Err(serde::de::Error::custom("malformed known control"));
-    }
-    Ok(name)
-}
-
-/// The envelope's `kind` says which key the body carries.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", content = "body", rename_all = "snake_case")]
-pub enum ControlFrame {
-    File(ByteControl<FileKey>),
-    Watch(ByteControl<crate::wire::WatchKey>),
-}
-pub fn encode_control(frame: &ControlFrame) -> Result<Vec<u8>, &'static str> {
-    let mut frame = serde_json::to_value(frame).map_err(|_| "invalid_control_frame")?;
-    let body = &mut frame["body"];
-    if let Some(role) = body["type"].as_str().and_then(known_role) {
-        body["role"] = serde_json::json!(role);
-    }
-    let bytes = serde_json::to_vec(&frame).map_err(|_| "invalid_control_frame")?;
-    if bytes.len() > CONTROL_FRAME_BYTES {
-        return Err("control_frame_too_large");
-    }
-    Ok(bytes)
-}
-pub fn decode_control(bytes: &[u8]) -> Result<ControlFrame, &'static str> {
-    if bytes.len() > CONTROL_FRAME_BYTES {
-        return Err("control_frame_too_large");
-    }
-    #[derive(Deserialize)]
-    struct Envelope {
-        body: Header,
-    }
-    #[derive(Deserialize)]
-    struct Header {
-        #[serde(rename = "type")]
-        operation: String,
-        role: ControlRole,
-    }
-    let Envelope { body } = serde_json::from_slice(bytes).map_err(|_| "invalid_control_frame")?;
-    if known_role(&body.operation).is_some_and(|expected| expected != body.role) {
-        return Err("invalid_control_frame");
-    }
-    serde_json::from_slice(bytes).map_err(|_| "invalid_control_frame")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -711,7 +629,6 @@ mod tests {
             serde_json::from_slice::<crate::wire::Command>(&bytes).unwrap(),
             crate::wire::Command::Conversation { .. }
         ));
-        assert!(decode_control(&vec![0; CONTROL_FRAME_BYTES + 1]).is_err());
     }
     #[test]
     fn attachment_request_that_fits_must_still_allow_history_after_edits() {
