@@ -368,6 +368,7 @@ fn processing_uses_the_requested_degradation_preference() {
     assert_eq!(detail.restrictions(), Restrictions::default());
 }
 
+#[cfg(feature = "capture")]
 #[test]
 fn limitation_durations_count_a_fifth_of_a_seconds_frames_dropped_as_bandwidth() {
     // AV1 supplies no QP, so only the dropper can claim bandwidth.

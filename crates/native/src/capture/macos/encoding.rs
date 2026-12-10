@@ -114,7 +114,7 @@ struct Codec {
 impl Codec {
     fn new(settings: Settings, format: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         match Self::start(settings, format, execution) {
-            Err(error) if execution == EncodingExecution::Hardware && format == VideoCodec::H264 => {
+            Err(error) if execution != EncodingExecution::Software && format == VideoCodec::H264 => {
                 log::info!(target: "piik.encoder", "{format:?} VideoToolbox startup failed: {error:#}; trying software");
                 Self::start(settings, format, EncodingExecution::Software)
             }
