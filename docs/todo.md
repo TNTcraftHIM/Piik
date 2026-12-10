@@ -134,6 +134,13 @@ independent networks continue under [Next](#next).
   attributing the failure to a NAT mapping class or changing the probe budget.
 ### Reports awaiting field reproduction or retest
 
+- [ ] **Room writer replacement during sharing.** Identify what replaces the
+  host's room binding when the reported Windows session loses its picture.
+  Viewer reports show the same room recovering with a new writer binding;
+  they do not establish whether pressing the Windows key or stopping capture
+  triggers that replacement. Correlate the host's connection and room-host
+  lifecycle with publication retirement. Verify continued room selection after
+  recovery separately from continued sharing.
 - [ ] **Required-server H264 freezes.** Reproduce the beta.129 hosted-channel
   report of periodic freezes with 1080p60 H264 through required server transit.
   Correlate incoming pictures, forwarding waits, keyframe requests and receiver
@@ -463,15 +470,17 @@ independent networks continue under [Next](#next).
 
 ### Planned implementation and acceptance
 
-- [ ] **Reusable personal profile.** Design a saved nickname/avatar in the
-  launcher or personal settings for first entry to new channels. Reuse the
-  existing profile editor and preserve already-saved channel profiles. Cover
-  App-opened invitations and the Browser's origin boundary; establish whether
-  any cross-device identity requirement exists before adding account machinery.
-- [ ] **Offline member list cleanup.** Provide a clear way to organize retained
-  offline members. Establish directory visibility, who may remove an entry,
-  what happens on return, and how history and room access remain coherent;
-  removal from a list is not yet an accepted ban or credential-deletion policy.
+- [ ] **Reusable personal profile.** Implement an App-default nickname/avatar
+  in the launcher's shared identity strip for first entry to approved new
+  channels. Reuse the existing profile editor and preserve already-saved
+  channel profiles and independent credentials. Browser-only reuse remains
+  within the origin; no cross-device account machinery is requested.
+- [ ] **Offline member list cleanup.** Implement the accepted directory cleanup
+  through the existing channel-management authority. Retain identities,
+  credentials, room grants and historical author links; restore the entry on
+  authenticated return. Keep profile lookup available for history and mentions.
+  [Identity semantics and rationale](./research/channel-storage-and-identity.md#identity-and-profile-reading)
+  own the decision; permanent identity deletion is outside this work.
 
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,

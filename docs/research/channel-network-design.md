@@ -814,9 +814,9 @@ held-out observer addresses before naming port windows and a meeting port.
 Insufficient predictive evidence stays irregular. When either survey observes
 different mapped IPv4 addresses, both peers retain their original survey sockets
 and exchange the complete usable endpoints measured on those sockets. Each side
-cycles through its peer's measured endpoints until a request sent to a target
-receives an authenticated response from it. This mode excludes mappings from
-closed survey sockets. Filtering and reachability still require actual checks.
+cycles through its peer's measured endpoints while checking for an authenticated
+return path. This mode excludes mappings from closed survey sockets. Filtering
+and reachability still require actual checks.
 
 The same plan selects each side's work: retained endpoints send to each other;
 a retained endpoint searches a varying peer's named windows first, then the
@@ -850,10 +850,11 @@ after priming; a named pool can signal after its initial sockets and continue
 opening the remainder. The active search clock starts when the search receives Ready.
 Queue waiting and the pool's socket ownership follow the pair and its
 counterpart's outcome.
-An unfinished pool can learn a new peer address from a Binding request
-authenticated with the current pair secret. A fresh transaction on the receiving
-socket must prove the return path to that address before it replaces the observed
-target. Ordinary checks remain eligible until a path wins. This uses the
+Before a path wins, a preparation socket can learn a new peer address from a
+Binding request authenticated with the current pair secret and admitted in the
+current check phase. A fresh transaction on the receiving socket must prove the
+return path before the new address can be selected. Ordinary checks remain
+eligible until a path wins. This uses the
 [peer-reflexive check model](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.3);
 mutual completion and current-instance admission still govern RTC adoption.
 Session resume retires old preparations before applying the new Welcome.

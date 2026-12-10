@@ -859,12 +859,14 @@ impl Survey {
         let mut probe = if early && is_search { plan.early_targets.len() } else { 0 };
         let mut replies_left = if random { RANDOM_REPLY_BUDGET } else { CHECK_PACKET_BUDGET };
         let mut triggered_left = if random { RANDOM_TRIGGERED } else { CHECK_PACKET_BUDGET };
-        let mut outgoing: VecDeque<(usize, SocketAddrV4, Vec<u8>, bool)> = VecDeque::new();
-        // Search retains one peer transaction per planned port until it knows which socket to answer.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum SendKind { Check, Reply, Challenge }
+        let mut outgoing: VecDeque<(usize, SocketAddrV4, Vec<u8>, SendKind)> = VecDeque::new();
+        // Search retains peer transactions until it knows which socket to answer.
         let mut pending_replies = HashMap::new();
-        // An authenticated off-plan pool request may trigger one fresh return-path check.
+        // An authenticated off-plan request may trigger one fresh return-path check per socket.
         // Preserve the original target until its challenger proves the same socket and address.
-        let mut challengers = vec![None::<(SocketAddrV4, TransactionId, bool)>; if is_pool { sockets.len() } else { 0 }];
+        let mut challengers = vec![None::<(SocketAddrV4, TransactionId, bool)>; sockets.len()];
         // Multi-target directed checks may receive a request on a path that cannot return our response.
         let directed = !random && plan.targets.len() > 1;
         let multiple_targets = directed || (is_search && plan.targets.len() > 1);
@@ -979,14 +981,14 @@ impl Survey {
                     _ = sleep_until((start + Duration::from_millis(round * 100)).into()),
                         if early_target.is_some() && requests_left > 0 => {
                         let target = early_target.unwrap();
-                        outgoing.push_back((0, target, requests[0].raw.clone(), true));
+                        outgoing.push_back((0, target, requests[0].raw.clone(), SendKind::Check));
                         requests_left -= 1;
                         round += 1;
                     },
                     _ = sleep_until((start + Duration::from_millis(round * 100)).into()), if !random && round < CHECK_ROUNDS && requests_left > 0 => {
                         let target = selected.unwrap_or(plan.targets[round as usize % plan.targets.len()]);
                         for (index, request) in requests.iter().enumerate().take(requests_left) {
-                            outgoing.push_back((index, target, request.raw.clone(), true));
+                            outgoing.push_back((index, target, request.raw.clone(), SendKind::Check));
                             requests_left -= 1;
                         }
                         round += 1;
@@ -994,37 +996,39 @@ impl Survey {
                     sent = async {
                         sleep_until(next_send.into()).await;
                         let scheduled_probe = outgoing.is_empty();
-                        let (index, target, bytes, is_check) = if let Some((index, target, bytes, is_check)) = outgoing.front() {
-                            (*index, *target, bytes.as_slice(), *is_check)
+                        let (index, target, bytes, kind) = if let Some((index, target, bytes, kind)) = outgoing.front() {
+                            (*index, *target, bytes.as_slice(), *kind)
                         } else {
                             let index = if is_pool { probe } else { 0 };
                             let target = plan.targets[probe % plan.targets.len()];
-                            (index, target, requests[index].raw.as_slice(), true)
+                            (index, target, requests[index].raw.as_slice(), SendKind::Check)
                         };
-                        // Retransmissions reuse only the transaction sent to this destination.
-                        let previous = if multiple_targets && is_check {
+                        // Ordinary retransmissions reuse the transaction for this target.
+                        // Each challenge already owns its distinct transaction.
+                        let targeted_check = multiple_targets && kind == SendKind::Check;
+                        let previous = if targeted_check {
                             sent_to_target.get(&(index, target))
                         } else {
                             None
                         };
-                        let request = if multiple_targets && is_check && previous.is_none() {
+                        let request = if targeted_check && previous.is_none() {
                             Some(make_request()?)
                         } else { None };
                         let bytes = previous.or(request.as_ref()).map_or(bytes, |request| request.raw.as_slice());
                         let result = sockets[index].send_to(bytes, target).await;
-                        Ok::<_, anyhow::Error>((index, target, is_check, scheduled_probe, request, result))
+                        Ok::<_, anyhow::Error>((index, target, kind, scheduled_probe, request, result))
                     }, if !outgoing.is_empty() || random_probe => {
-                        let (index, target, is_check, scheduled_probe, request, sent) = sent?;
+                        let (index, target, kind, scheduled_probe, request, sent) = sent?;
                         if !scheduled_probe { outgoing.pop_front(); }
                         check_io!(sent, Some(index));
                         if scheduled_probe { probe += 1; requests_left -= 1; }
                         if let Some(request) = request { sent_to_target.insert((index, target), request); }
-                        if is_pool && is_check {
+                        if kind == SendKind::Challenge {
                             if let Some((peer, _, sent)) = challengers[index].as_mut() {
                                 if *peer == target { *sent = true; }
                             }
                         }
-                        checks.checks_sent += usize::from(is_check);
+                        checks.checks_sent += usize::from(kind != SendKind::Reply);
                         checks.search_targets_sent += usize::from(is_search && scheduled_probe);
                         next_send += if random { RANDOM_PACKET_INTERVAL } else { Duration::ZERO };
                     },
@@ -1042,7 +1046,7 @@ impl Survey {
                         let exact_path = early && plan.observed_on_retained(index, peer);
                         if (exact_path && !exact_active) || (early && !optional_ready && !exact_path) { continue; }
                         let off_plan = selected.map_or_else(|| !plan.targets.contains(&peer), |target| peer != target);
-                        if off_plan && (!is_pool || winner.is_some() ||
+                        if off_plan && (winner.is_some() ||
                             !(Observation::Observed { address: *peer.ip(), port: peer.port() }).valid() ||
                             challengers[index].as_ref().is_some_and(|(addr, _, _)| *addr != peer)) {
                             continue;
@@ -1053,11 +1057,11 @@ impl Survey {
                         if off_plan && !return_proven &&
                             (message.typ != BINDING_REQUEST || challengers[index].is_some() ||
                              replies_left == 0 || requests_left == 0 || triggered_left == 0) { continue; }
-                        if return_proven { selected = Some(peer); }
                         let sent = if multiple_targets { sent_to_target.get(&(index, peer)) } else { Some(&requests[index]) };
                         let valid_response = return_proven || (!off_plan && message.typ == BINDING_SUCCESS &&
                             sent.is_some_and(|request| message.transaction_id == request.transaction_id));
-                        if selected.is_none() && (valid_response || !directed && !is_search && message.typ == BINDING_REQUEST) {
+                        if return_proven || (selected.is_none() &&
+                            (valid_response || !off_plan && !directed && !is_search && message.typ == BINDING_REQUEST)) {
                             selected = Some(peer);
                             outgoing.retain(|(_, target, _, _)| *target == peer);
                         }
@@ -1076,19 +1080,17 @@ impl Survey {
                             response.build(&[Box::new(BINDING_SUCCESS), Box::new(transaction),
                                 Box::new(XorMappedAddress { ip: (*peer.ip()).into(), port: peer.port() })])?;
                             integrity.add_to(&mut response)?; FINGERPRINT.add_to(&mut response)?;
-                            outgoing.push_back((index, peer, response.raw, false));
+                            outgoing.push_back((index, peer, response.raw, SendKind::Reply));
                         }
                         if request && winner.is_none() && requests_left > 0 && triggered_left > 0 {
                             requests_left -= 1; triggered_left -= 1;
-                            let probe = if off_plan {
-                                let mut probe = Message::new();
-                                probe.build(&[Box::new(BINDING_REQUEST), Box::new(TransactionId::new())])?;
-                                integrity.add_to(&mut probe)?; FINGERPRINT.add_to(&mut probe)?;
+                            let (probe, kind) = if off_plan {
+                                let probe = make_request()?;
                                 challengers[index] = Some((peer, probe.transaction_id, false));
-                                probe.raw
-                            } else { requests[index].raw.clone() };
-                            if is_search { outgoing.push_front((index, peer, probe, true)); }
-                            else { outgoing.push_back((index, peer, probe, true)); }
+                                (probe.raw, SendKind::Challenge)
+                            } else { (requests[index].raw.clone(), SendKind::Check) };
+                            if is_search { outgoing.push_front((index, peer, probe, kind)); }
+                            else { outgoing.push_back((index, peer, probe, kind)); }
                         } else if valid_response && winner.is_none() {
                             checks.authenticated_reply = true;
                             winner = Some(index);

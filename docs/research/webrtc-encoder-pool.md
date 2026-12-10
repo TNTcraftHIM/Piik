@@ -123,25 +123,24 @@ admission, so removing that byte limit cannot repair this observed Browser
 failure. Production handling must work without requiring viewers to change
 their Browser's packet-buffer setting.
 
-Isolated Windows controls reuse `derived::Producer` and `Encodings` per output.
-With default Chrome 156, a 1,200,000-byte HRD setting reduced oversized derived
-access units from 55 to four, but did not prevent them. Cadence compensation
-could request an MFT mean far above the useful encoding grant. Combining HRD
-with an experimental compensated-mean bound kept all 494 measured derived
-access units below the packet threshold and presented 441 matched 4K frames,
-at about 4.9 and 5.5 fps. This is one encoder and synthetic workload, not a
-portable per-frame guarantee or an accepted production policy.
+Windows controls reuse `derived::Producer` and `Encodings` per output.
+Genuine High-profile WHIP input and Constrained-Baseline-only negotiation
+selected hardware derivation without a test override. Stock MF and a 1.2 MB
+HRD experiment each received 162 source IDRs above 2048 packets; all target
+frames fit Chrome 156's default packet buffer. HRD reduced the largest target
+from 1380 to 762 packets, but presentation stayed near 7.3 fps and the longest
+active-source gap near 4.43 seconds. Both resumed on the same worker and
+output. An experimental compensated-mean bound was never reached, so this
+control establishes neither a benefit from that bound nor improved cadence.
 
-Multi-second gaps remained. One coincided with missing source input; another
-also delivered oversized original frames after input resumed, while received
-packets and PLIs rose without a decoded picture. A low-rate recovery control
-replaced its recipient flow and encoder without a recorded encoder failure;
-it establishes throughput recovery after replacement, not continued recovery
-in that worker. Both stock and experimental recovery ended at reduced raster.
-Allocation exceeded the startup estimate, so a permanent 300 kbps ceiling does
-not explain these controls. The remaining work concerns representation
-selection, delivery lifetime and useful rate as well as encoder burst size;
-these results do not establish an automatic conversion trigger from PLI.
+HRD alone still produced oversized output in earlier forced-derivation
+controls; it is not a portable per-frame guarantee. Allocation exceeded the
+SDK startup estimate, so a permanent 300 kbps ceiling does not explain these
+controls. During the natural-negotiation gaps, completed frames reached parent
+IPC but many had no target packetizer record. Existing traces do not identify
+their disposition between encoder output and reader consumption. Same-profile
+selection and sustained delivery remain open. PLI alone does not establish a
+conversion trigger, and no experimental rate or buffer setting is adopted.
 
 ### Codec Interoperability Boundary
 

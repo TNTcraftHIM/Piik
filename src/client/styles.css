@@ -1158,6 +1158,16 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-page-status > p { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .lr-page-status > :is(a:not(.lr-btn), details) { color: var(--muted); font-size: var(--type-caption-size); }
 
+.lr-diagnostic-handoff { padding: 16px; }
+.lr-diagnostic-handoff .lr-page-status {
+  justify-items: start;
+  width: min(100%, 360px);
+  text-align: start;
+}
+.lr-diagnostic-handoff header { display: flex; align-items: center; gap: 8px; }
+.lr-diagnostic-handoff header svg { flex: none; }
+.lr-diagnostic-handoff footer { justify-self: end; }
+
 .lr-loading {
   display: inline-flex;
   flex-direction: column;

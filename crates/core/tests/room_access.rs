@@ -378,6 +378,146 @@ fn public_discovery_ends_with_host_presence_while_known_sessions_keep_scoped_sta
 }
 
 #[test]
+fn writer_rebind_keeps_known_rows_without_authority_until_the_new_projection() {
+    use piik_core::host::RoomSummary;
+    use piik_core::wire::{Request, RoomCreationPolicy};
+
+    for access in ["public", "private"] {
+        let mut network = RoomNetwork::new();
+        let [writer, reader, visitor] = [(); 3].map(|_| Uuid::new_v4());
+        admit(&mut network, writer, json!({"type":"join","name":"Writer"}));
+        let (reader_session, _, reader_state) =
+            admit(&mut network, reader, json!({"type":"join","name":"Reader"}));
+        admit(
+            &mut network,
+            visitor,
+            json!({"type":"join","name":"Visitor"}),
+        );
+        let id = room(&mut network, writer, access, access == "private");
+        let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+        let host_input = |effects: &Effects| {
+            effects
+                .events
+                .iter()
+                .find_map(|(_, event)| match event {
+                    Event::HostInput { room_id, input } if *room_id == id => Some(input.clone()),
+                    _ => None,
+                })
+                .expect("host input for this room")
+        };
+        if access == "private" {
+            let key = invite(&mut network, writer, &id);
+            command(
+                &mut network,
+                reader,
+                json!({"type":"enter_room","roomId":id,"inviteKey":key}),
+            );
+        }
+        command(
+            &mut network,
+            reader,
+            json!({"type":"browse","roomId":id,"active":true}),
+        );
+        let before = &network.state(reader).channel.rooms[0];
+        assert!(before.reads() && before.available && before.reading);
+        let old_binding = before.delivery.as_ref().unwrap().binding_id;
+
+        if access == "private" {
+            let user = reader_state
+                .sessions
+                .iter()
+                .find(|session| session.id == reader_session)
+                .unwrap()
+                .user_id;
+            let effects = network.authority.handle(
+                writer,
+                request(json!({
+                    "type":"revoke_room_access","roomId":id,"userId":user,"requestId":"revoke"
+                })),
+                100,
+            );
+            // The old writer saves the revocation, but its output has not reached the channel.
+            network.host_turn(&id, host_input(&effects));
+        }
+
+        let installation = network.installation(&id);
+        let summary = RoomSummary::from_policy(&network.policy(&id));
+        let register = || {
+            request(json!({
+                "type":"host_register","installation":installation,"room":summary
+            }))
+        };
+        let registration = network.authority.handle(writer, register(), 101);
+        let snapshot = |connection| {
+            registration
+                .events
+                .iter()
+                .find_map(|(to, event)| match event {
+                    Event::State { state } if *to == connection => Some(state),
+                    _ => None,
+                })
+                .expect("immediate directory broadcast")
+        };
+        let pending = snapshot(reader);
+        let row = pending
+            .channel
+            .rooms
+            .iter()
+            .find(|room| room.id == id)
+            .unwrap();
+        assert_eq!(row.name, summary.name);
+        assert!(!row.available && !row.reading && row.can.is_empty());
+        assert!(row.delivery.is_none() && row.history_lineage.is_none() && row.members.is_none());
+        assert!(row.participant_session_ids.is_empty() && !row.capabilities.attachments);
+        assert!(pending.publications.is_empty() && pending.subscriptions.is_empty());
+        assert!(snapshot(visitor).channel.rooms.is_empty());
+        rejected(command(
+            &mut network,
+            reader,
+            json!({"type":"room_topology","roomId":id,"requestId":"pending"}),
+        ));
+        let stale = command(
+            &mut network,
+            writer,
+            json!({
+                "type":"host_stop","roomId":id,"bindingId":old_binding,"requestId":"stale"
+            }),
+        );
+        assert!(stale.events.iter().any(|(to, event)| *to == writer
+            && matches!(event, Event::Reply { result: ReplyResult::Error { code }, .. } if code == "stale_room_host")));
+
+        let output = network.host_turn(&id, host_input(&registration));
+        command(
+            &mut network,
+            writer,
+            json!({"type":"host_output","roomId":id,"output":output}),
+        );
+        let after = &network.state(reader).channel.rooms;
+        if access == "public" {
+            let row = after.iter().find(|room| room.id == id).unwrap();
+            assert!(row.available && row.reads());
+            assert_ne!(row.delivery.as_ref().unwrap().binding_id, old_binding);
+            command(
+                &mut network,
+                reader,
+                json!({"type":"browse","roomId":id,"active":true}),
+            );
+            network
+                .authority
+                .set_room_creation_policy(RoomCreationPolicy::OwnerOnly);
+            rejected(network.authority.handle(writer, register(), 102));
+            network
+                .authority
+                .set_room_creation_policy(RoomCreationPolicy::Ordinary);
+        } else {
+            assert!(after.iter().all(|room| room.id != id));
+        }
+        let reopened = network.authority.handle(writer, register(), 103);
+        assert!(state(reopened, reader).channel.rooms.is_empty());
+    }
+}
+
+#[test]
 fn room_picture_only_reaches_an_admitted_reader_while_the_room_is_online() {
     let mut network = RoomNetwork::new();
     let owner = Uuid::new_v4();
