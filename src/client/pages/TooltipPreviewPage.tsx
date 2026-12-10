@@ -18,6 +18,7 @@ import { ChannelRoomPreview } from "./ChannelRoomPreview";
 import { ChannelIntegrationPreview } from "./ChannelIntegrationPreview";
 import { GlyphMotionPreview } from "./GlyphMotionPreview";
 import { LauncherDesignPreview } from "./LauncherDesignPreview";
+import "./tooltip-preview.css";
 
 const EXAMPLES: { label: string; kind: HintKind | ComicKind; tone: ComicTone; motion: ComicMotion; text: CopyKey }[] = [
   { label: "说明 / Neutral", kind: "hint-volume", tone: "off", motion: "demo", text: "playback.volume" },

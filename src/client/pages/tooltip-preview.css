@@ -1,0 +1,14 @@
+.lr-tooltip-preview { max-width: 1440px; }
+.lr-tooltip-preview-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 16px; margin: 8px 0 20px; }
+.lr-tooltip-preview-head h1 { margin: 0; font-size: 1.1rem; }
+.lr-tooltip-preview-head p { margin: 0; opacity: .7; }
+.lr-tooltip-preview-head label { display: flex; align-items: center; gap: 6px; }
+.lr-tooltip-preview h2 { margin: 24px 0 12px; font-size: 1rem; }
+.lr-tooltip-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 18px; }
+.lr-tooltip-preview-card { min-width: 0; padding: 10px; border: 1px solid var(--wall-2); border-radius: 8px; background: var(--paper); }
+.lr-tooltip-preview-card > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.lr-tooltip-preview-card code, .lr-tooltip-preview-card small { font-size: .75rem; overflow-wrap: anywhere; opacity: .7; }
+.lr-tooltip-preview-actions { display: flex; gap: 4px; }
+.lr-tooltip-preview-trigger { width: 36px; height: 36px; padding: 0; border: 1px solid var(--wall-2); border-radius: 999px; background: transparent; color: var(--ink); }
+.lr-tooltip-preview-art { min-height: 106px; display: grid; place-items: center; overflow: hidden; }
+.lr-tooltip-preview-art svg { max-width: 100%; height: auto; }
