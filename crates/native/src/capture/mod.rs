@@ -135,7 +135,7 @@ pub use process::{Encoding, EncodingControl};
 #[cfg(feature = "capture")]
 pub(crate) use adaptation::LimitationReading;
 #[cfg(all(feature = "capture", test))]
-pub(crate) use adaptation::LimitationDurations;
+pub(crate) use adaptation::{LimitationDurations, LimitationObservation};
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub use windows::targets;
 #[cfg(all(feature = "capture", target_os = "windows"))]
@@ -542,7 +542,7 @@ impl VideoCodecMode {
             if let Ok(available) = available {
                 candidates.extend(available.into_iter().filter(|c| *c != baseline && (!c.is_picture_candidate() || self.allows_picture(*c))));
             }
-            if execution != EncodingExecution::Software && (self != Self::Auto || execution == EncodingExecution::Hardware) {
+            if execution != EncodingExecution::Software && self != Self::Auto {
                 if let Ok(software) = software_video_codecs() {
                     candidates.extend(software.into_iter().filter(|c| self.allows_picture(*c)));
                 }
@@ -816,6 +816,21 @@ mod tests {
             windows_software_codecs(Err(anyhow::anyhow!("MFT enumeration failed"))),
             vec![VideoCodec::Vp8, VideoCodec::Av1]
         );
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[test]
+    fn windows_software_av1_candidates_follow_explicit_preferences() {
+        use super::{EncodingExecution, VideoCodec, VideoCodecMode};
+        for (mode, execution, expects_av1) in [
+            (VideoCodecMode::Auto, EncodingExecution::Auto, false),
+            (VideoCodecMode::Auto, EncodingExecution::Hardware, false),
+            (VideoCodecMode::Auto, EncodingExecution::Software, true),
+            (VideoCodecMode::Av1, EncodingExecution::Hardware, true),
+        ] {
+            let candidates = mode.candidates(VideoCodec::Vp8, execution);
+            assert_eq!(candidates.contains(&VideoCodec::Av1), expects_av1, "{mode:?}/{execution:?}");
+        }
     }
 
     #[test]

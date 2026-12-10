@@ -166,10 +166,9 @@ Piik does not automatically mute either microphone or switch between them.
   Applied settings change only after the replacement is ready and installed;
   required-output failure preserves the previous capture and profile. Failed lower
   outputs stay unavailable across preparation and installation without rejecting
-  a healthy original output. Platform quality preference uses the hardware
-  encoder's standard quality-versus-speed hint.
-  Windows VP8 uses libvpx's realtime mode; it does not claim the same hardware
-  quality-versus-speed control or per-edge Browser adaptation.
+  a healthy original output. The shared Native quality policy applies the
+  preference when reducing frame rate or resolution. Windows VP8 uses
+  libvpx's realtime mode with that policy.
 
 ## Video Profiles
 
@@ -394,10 +393,15 @@ On Windows, macOS, Linux and Android, Auto format can return a presented AV1 out
 is software to its negotiated H264 floor after sustained encoder-reported CPU
 limitation, using the Browser policy's observation interval. This includes Auto
 or Hardware execution that fell back to software. The execution preference stays
-unchanged. The selected reader switches on a fresh independent frame; other
+unchanged. The selected reader switches on a fresh independent frame. Other
 outputs and audio keep their own delivery. Source, settings, encoder or connection
 changes invalidate the old observation. Hardware or unknown AV1 implementations
 do not accumulate a software CPU-return decision.
+
+The processing restriction can remain in force while the encoder reports bandwidth
+as its primary limitation. Such an interval counts toward return only when both
+observations show the full source bitrate grant. Withdrawing that grant cancels
+a return that relied on such an interval.
 
 Android feeds the processing-usage estimator with elapsed time from Surface
 submission to the matching complete encoded picture when the actual MediaCodec

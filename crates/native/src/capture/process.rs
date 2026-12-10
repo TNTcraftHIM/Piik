@@ -34,7 +34,7 @@ struct State {
     last_qpc: Option<i64>,
     /// The current child's identity and record as of its last reply.
     child: u64,
-    limitation: Option<super::adaptation::LimitationDurations>,
+    limitation: Option<super::adaptation::LimitationObservation>,
     implementation: Option<EncoderImplementation>,
 }
 impl State {
@@ -165,7 +165,7 @@ impl EncodingControl {
             let worker = worker.upgrade()?;
             if worker.stopped() { return None; }
             let state = worker.state.lock().ok()?;
-            Some(super::adaptation::LimitationReading { encoder: state.child, durations: state.limitation? })
+            Some(super::adaptation::LimitationReading { encoder: state.child, observation: state.limitation? })
         }
     }
     pub fn is_stopped(&self) -> bool {
@@ -747,7 +747,11 @@ mod tests {
     fn a_child_that_replaces_another_is_read_as_another_encoder() {
         let encoding = proxy();
         let read = encoding.control().limitation_reader();
-        let record = super::super::adaptation::LimitationDurations { none: 0, bandwidth: 900, cpu: 0 };
+        use super::super::adaptation::{LimitationDurations, LimitationObservation};
+        let record = LimitationObservation {
+            durations: LimitationDurations { none: 0, bandwidth: 900, cpu: 0 },
+            processing_since: Some(100),
+        };
         let state = || encoding.shared.state.lock().unwrap();
         state().begin_child();
         state().limitation = Some(record);
@@ -757,7 +761,7 @@ mod tests {
         assert_eq!(read(), None);
         state().limitation = Some(record);
         let next = read().unwrap();
-        assert_eq!((first.durations, next.durations), (record, record));
+        assert_eq!((first.observation, next.observation), (record, record));
         assert_ne!(first.encoder, next.encoder);
     }
     #[test]
