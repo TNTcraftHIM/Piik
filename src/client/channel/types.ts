@@ -91,6 +91,8 @@ export interface ChannelView {
   pagePlayer: boolean;
   canManageSiteAddress?: boolean;
   externalScreenInputAvailable: boolean;
+  /** The connected App offers the system's picker in place of windows and screens. */
+  captureSystemPicker?: boolean;
   screenBufferTargetMs: number | null;
   screenBufferStatus: ScreenBufferStatus;
   feedbackSound: RoomPreferences["feedbackSound"];

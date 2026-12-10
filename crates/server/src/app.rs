@@ -1129,6 +1129,9 @@ async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> 
     if piik_native::peer::supports_external_input() {
         state["externalScreenInputAvailable"] = json!(true);
     }
+    if piik_native::capture::system_picker() {
+        state["captureSystemPicker"] = json!(true);
+    }
     Json(state)
 }
 
