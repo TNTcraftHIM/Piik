@@ -398,7 +398,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     </span>
     {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
       label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
-      quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
+      iconOnly={row && compact} textTooltip={row && compact} quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
     </span>
     {committing ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
       : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>

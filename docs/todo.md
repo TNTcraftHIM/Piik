@@ -205,6 +205,9 @@ independent networks continue under [Next](#next).
   presents the first IDR despite the same payload-type and profile change.
   Locate the startup delay between transport admission and decoder scheduling,
   then distinguish decoder failure from callback timestamp-map invalidation.
+  Measure the derived encoder's effective frame-rate and bitrate settings and
+  its output over source time; a controlled receiver interval exceeded the
+  granted bitrate, but does not identify production rate or the applied target.
   Neither a payload-type policy change nor matched-profile derived encoding
   has a demonstrated remedy yet. Retest the reporting setup in a matched package.
   Distinguish freezes from

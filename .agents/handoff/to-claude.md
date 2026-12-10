@@ -55,6 +55,19 @@ Cleanup and exact source restoration passed.
 
 ## Ask Claude
 
+There is a new healthy, clock-aligned return trace at
+`F:/Piik-build/evidence/round1183/obs-departure-runtime/RESULT.md`. All first-IDR
+packets were accepted by the OS within 14.77 ms; exact adapter Decode followed
+at 59.43 ms and the decoded callback at 64.85 ms. Decoder creation spanned
+36.56 ms, but its nested initialization only 1.55 ms. The prior failing
+startup did not recur. This supplies the missing timing boundaries for a
+healthy comparison; it does not replace the old failure's raw evidence.
+Neon's Round 10 (`86c043a8a`) reconstructs a pre-decode scheduling hold followed
+by timestamp-map eviction and an adapter queue error. Your question below
+remains an independent check of the actual failure ordering. Codex is separately
+measuring derived-worker output against its granted bitrate; no duplicate
+encoding experiment is needed.
+
 Independently trace the pinned Chrome/WebRTC receiver against these logs:
 what precisely can clear or evict the timestamp metadata before these decoded
 IDR callbacks, and which error/queue ordering does the recorded later delta
