@@ -36,6 +36,18 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Android AVC profile compatibility.** Configure and select an encoder
+  for the H264 profile the Native output requests. Two beta.135 handset reports
+  produce High-profile keyframes which the compatible Constrained Baseline
+  output rejects before delivery. Verify the actual SPS and local preview after
+  the correction, then retest those handsets; retain the first-frame format check.
+- [ ] **Linked contribution reductions during channel loss.** Apply the App's
+  saved decrease to the participant's combined Browser/App forwarding while
+  channel signaling is unavailable. A reproduced Browser path retains third-party
+  voice, file and watch-byte grants after the linked App acknowledges Off.
+  Use one retained admission decision for a positive decrease too; independently
+  clipping each endpoint can exceed the shared limit. Preserve own sources,
+  approved internal carriage and fresh authority for increases.
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first

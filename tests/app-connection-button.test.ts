@@ -230,6 +230,78 @@ describe("sharing and release controls", () => {
     expect(html).toContain("https://atomgit.com/TNTcraftHIM/Piik/releases");
   });
 
+  it("loads release notes asynchronously inside the dialog while keeping the release link", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const body = document.createElement("body");
+    container.appendChild(body);
+    Object.assign(document, { body });
+    const releaseURL = "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0";
+    try {
+      await act(() => root.render(createElement(AppReleaseNotice, {
+        update: { kind: "update-available", version: "v3.1.0", revision: "b".repeat(40),
+          url: releaseURL, releaseURL, body: "## Highlights\n\n- **Faster** sharing" },
+      })));
+      const notesButton = Array.from(container.getElementsByTagName("button"))
+        .find(button => button.textContent?.includes(t("en", "client.update.notes")))!;
+      await act(async () => {
+        dispatch("click", notesButton);
+        await import("../src/client/lib/release-notes");
+        await Promise.resolve();
+      });
+      const article = Array.from(body.getElementsByTagName("article")).find(node => node.getAttribute("class") === "lr-release-notes")!;
+      expect(article).toBeDefined();
+      expect((article as unknown as { innerHTML?: string }).innerHTML).toContain("Highlights");
+      expect((article as unknown as { innerHTML?: string }).innerHTML).toContain("<strong>Faster</strong>");
+      const link = Array.from(body.getElementsByTagName("a")).find(node => node.getAttribute("href") === releaseURL);
+      expect(link).toBeDefined();
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
+  it("preserves the selected SharingSettings tab across popover dismiss and reopen", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    const toggles = new Map<Element, EventListener>();
+    vi.mocked(document.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      return Object.assign(node, { hidePopover() {},
+        querySelector(selector: string) {
+          const match = selector.match(/^input\[name="([^"]+)"\]$/);
+          return match ? Array.from(node.getElementsByTagName("input")).find(input =>
+            (input.getAttribute("name") || (input as unknown as { name?: string }).name) === match[1]) ?? null : null;
+        },
+        addEventListener(type: string, listener: EventListener) { if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener); },
+      });
+    });
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(),
+      browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
+      nativeCaptureSelection: () => undefined, externalInput: () => undefined, sourceSelectionCommitting: () => false,
+    } as unknown as ChannelController;
+    const toggleSettings = (newState: "open" | "closed") => {
+      const [panel, toggle] = [...toggles].find(([node]) => node.getAttribute("class")?.includes("c3-quality-picker"))!;
+      return act(async () => toggle({ type: "toggle", target: panel, newState } as unknown as Event));
+    };
+    const tab = (label: string) => Array.from(container.getElementsByTagName("button"))
+      .find(button => button.getAttribute("role") === "tab" && button.getAttribute("aria-label") === label);
+    try {
+      await act(() => root.render(createElement(ChannelShareControl, {
+        startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false,
+      })));
+      expect(tab(t("en", "host.settings.sound"))).toBeUndefined();
+      await toggleSettings("open");
+      expect(tab(t("en", "host.settings.picture"))?.getAttribute("aria-selected")).toBe("true");
+      expect(tab(t("en", "host.settings.sound"))?.getAttribute("aria-selected")).toBe("false");
+      await act(() => dispatch("click", tab(t("en", "host.settings.sound"))!));
+      expect(tab(t("en", "host.settings.sound"))?.getAttribute("aria-selected")).toBe("true");
+      await toggleSettings("closed");
+      expect(tab(t("en", "host.settings.sound"))).toBeUndefined();
+      await toggleSettings("open");
+      expect(tab(t("en", "host.settings.sound"))?.getAttribute("aria-selected")).toBe("true");
+      expect(tab(t("en", "host.settings.picture"))?.getAttribute("aria-selected")).toBe("false");
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it.each([
     { camera: true, display: false },
     { camera: true, display: true },

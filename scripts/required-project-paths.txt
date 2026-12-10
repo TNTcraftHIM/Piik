@@ -1,4 +1,5 @@
 AGENTS.md
+CLAUDE.md
 CONTRIBUTING.md
 LICENSE
 README.md
@@ -7,6 +8,7 @@ README.md
 .env.example
 .node-version
 .go-version
+rust-toolchain.toml
 package.json
 package-lock.json
 tsconfig.json
@@ -25,6 +27,7 @@ tsconfig.json
 .github/pull_request_template.md
 .github/workflows/repository-hygiene.yml
 docs/README.md
+docs/canon.md
 docs/status.md
 docs/todo.md
 docs/verification-status.md
@@ -56,8 +59,10 @@ native/third_party/webrtc-frame-dropper/README.md
 native/third_party/webrtc-frame-dropper/LICENSE
 native/third_party/webrtc-frame-dropper/PATENTS
 scripts/required-project-paths.txt
+scripts/check-project-state.mjs
 scripts/check-project-state.sh
 scripts/check-project-state.ps1
 scripts/check-docs.mjs
+scripts/markdown-slug.mjs
 scripts/install-hooks.sh
 scripts/install-hooks.ps1

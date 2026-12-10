@@ -441,12 +441,12 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
     setFileError(oversized.length || longNames.length ? { oversized, longNames, maxFileBytes: limits.maxFileBytes } : undefined);
     if (selected.length) updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
   }
-  function beginEdit(message: ChannelMessage) {
-    if (edit?.saving || composing.current) return;
-    setEdit({ message, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
+  const beginEdit = useCallback((message: ChannelMessage) => {
+    if (composing.current) return;
+    setEdit(current => current?.saving ? current : { message, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
     setSelection(null);
     input.current?.focus({ preventScroll: true });
-  }
+  }, []);
   function cancelReply() {
     updateDraft(value => ({ ...value, reply: undefined }));
     input.current?.focus({ preventScroll: true });

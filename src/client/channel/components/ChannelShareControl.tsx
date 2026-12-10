@@ -424,10 +424,10 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
         : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
-        presets={<QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
-          onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} />}
-        pictureSummary={<PictureSettingsSummary value={screenQuality?.applied ?? quality} />}
-        picture={<>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
+        presets={settingsOpen ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
+          onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
+        pictureSummary={settingsOpen ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
+        picture={settingsOpen ? <>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
           onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
           <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
           onChange={resolution => setQuality({ ...quality, resolution })} />
@@ -443,8 +443,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             lockedReason={sharing ? executionUnavailable ?? (channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked) : undefined}
             manualUnavailableReason={executionUnavailable} softwareAvailable={softwareAvailable}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
-            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</>}
-        audio={sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) && <>
+            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</> : undefined}
+        audio={settingsOpen && sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) ? <>
           {actionTarget && selectedNative && canAdjustComputerSound && sources.kind === "ready" &&
             <div className="lr-door-group lr-source-audio-settings">
               {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
@@ -470,14 +470,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
             onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
           <ChannelSettingsError error={microphoneAction.error} />
-        </>}
-        audioQualitySummary={<span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span>}
-        audioQuality={<AudioBitrateControl value={audioBitrate}
+        </> : undefined}
+        audioQualitySummary={settingsOpen ? <span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span> : undefined}
+        audioQuality={settingsOpen ? <AudioBitrateControl value={audioBitrate}
           disabled={disabled || busy || qualityPending}
           onChange={bitrate => {
             if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
             else setQuality({ ...quality, maxAudioBitrate: bitrate });
-          }} />} />}</>}
+          }} /> : undefined} />}</>}
       </div>
       </div>
     </div>

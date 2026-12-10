@@ -381,16 +381,20 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       const footer = Math.max(...[...tiles.querySelectorAll<HTMLElement>("article:not([hidden]) > footer")].map(node => node.offsetHeight));
       const ratios = [...tiles.children].filter(tile => !(tile as HTMLElement).hidden).map(stagePictureRatio);
       const minimumHeight = parseFloat(layout.getPropertyValue("--c3-stage-picture-min"));
+      const updateTileSizes = (next: StageTile[]) => setTileSizes(previous =>
+        previous && previous.length === next.length && previous.every((tile, index) =>
+          tile.width === next[index].width && tile.height === next[index].height)
+          ? previous : next);
       // Keep the phone's scrolling picture column. A lone picture in a capped
       // stage can fit as a complete tile with its measured footer.
       if (parent.closest('[data-sidebars="phone"]') && !(capped && ratios.length === 1)) {
         setColumns(1);
-        setTileSizes(ratios.map(ratio => ({ width, height: width / ratio })));
+        updateTileSizes(ratios.map(ratio => ({ width, height: width / ratio })));
         return;
       }
       const fitted = fittedStage(width, height, ratios, tileGap, footer, minimumWidth, minimumHeight);
       setColumns(fitted.columns);
-      setTileSizes(fitted.tiles);
+      updateTileSizes(fitted.tiles);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(parent);

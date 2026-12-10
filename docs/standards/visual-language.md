@@ -157,7 +157,7 @@ minimum size or use bounded scrolling instead of deleting the functionality.
 Do not move action targets when a count, label or hover state changes; within
 the same viewport and task, the grid/focus toggle stays anchored while titles,
 counts and status change. Responsive reflow may reorganize groups. This follows
-[WCAG 3.2.3's relative-order and spatial-memory rationale](https://www.w3.org/WAI/WCAG21/Understanding/consistent-navigation)
+[WCAG 3.2.3's relative-order and spatial-memory rationale](https://www.w3.org/WAI/WCAG22/Understanding/consistent-navigation)
 and [web.dev's guidance on unexpected movement and misclicks](https://web.dev/articles/cls).
 
 Room layout follows the available container width and height. Pictures, messages

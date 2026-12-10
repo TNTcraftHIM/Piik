@@ -402,7 +402,7 @@ During the next 30 seconds under that limit, independent Chrome 124 presented
 sample energy, retaining both streams and the video element. This establishes
 continued live picture and audio beyond buffered data. The H264 allocation
 briefly reached zero and the longest presentation gap was 2.001 seconds; later
-trials remained possible. This revision is outside delivered beta.134. An
+trials remained possible. This revision is included in delivered beta.135. An
 earlier post-promotion control stalled AV1 under 240 kbit/s after H264 retired;
 that recovery and physical-device performance remain unverified.
 
