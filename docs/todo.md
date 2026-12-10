@@ -70,10 +70,6 @@ independent networks continue under [Next](#next).
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Verify the revised trial allocation on Android after its Native Driver
-  regression established compatible-picture reservation and immediate
-  restoration. The earlier falling-feedback device control established continued
-  live picture and audio with the preceding experimental allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
   [Android evidence](./verification-status.md#windows-and-android)
@@ -130,10 +126,11 @@ independent networks continue under [Next](#next).
   Correlate incoming pictures, forwarding waits, keyframe requests and receiver
   presentation on the same video layer. The supplied timing aggregates do not
   establish whether the SRTCP warning causes a freeze or accompanies recovery.
-- [ ] **Android local room commands time out.** A matched beta.129 App and Web
-  report records repeated `create_room` timeouts before Native room registration,
-  while channel state and the App helper remain connected. Correlate the
-  Browser's send, Domain receipt and actual reply on the reporting handset.
+- [ ] **Android local room commands time out.** The beta.129 Browser report
+  records two `create_room` timeouts; its later snapshot shows the channel and
+  App helper ready. It lacks the hosting mode and command send/receipt/reply
+  timing. Correlate those stages on the reporting handset before attributing
+  the wait to Native registration or Domain handling.
   Compare process restart with preserving data before attributing the reported
   recovery after clearing App data to storage. Earlier beta.120 browsing and
   voice commands also timed out; these commands use the channel WebSocket,
@@ -575,7 +572,8 @@ independent networks continue under [Next](#next).
 
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
-  physical phones. Keep these refinements separate from the functional candidate.
+  physical phones.
+  Keep these refinements separate from the functional candidate.
 
 ## Held By Owner
 

@@ -131,4 +131,4 @@
   82%, 100% { opacity: 0; transform: translate(11px, 11px) scale(.18) rotate(-42deg); }
 }
 .lr-brand-sparkles { stroke: #d08a22; }
-html[data-theme="dark"] .lr-brand-sparkles { stroke: #f4c14d; }
+:root:is([data-theme="dark"], .dark) .lr-brand-sparkles { stroke: #f4c14d; }

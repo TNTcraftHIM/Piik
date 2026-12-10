@@ -85,7 +85,6 @@
 .c3-room-toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; flex: none; max-width: 100%; }
 .c3-room-tools .lr-cap:where(:not([popover] .lr-cap)) { display: none; }
 .c3-room-tools { gap: 4px; }
-.c3-room-heading .c3-share-actions > .c3-share-control:nth-child(2) .lr-cap { display: none; }
 .c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }
 /* Stable content slots also move into the room tool without recreating players. */
 .c3-main-body { grid-column: 2 / 3; grid-row: 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: channel-room / size; }
@@ -164,26 +163,8 @@
     min-height: var(--control-compact-size);
   }
 }
-@media (min-width: 701px) and (max-height: 700px) {
-  .c3-shell { grid-template-rows: auto minmax(var(--c3-heading-height), auto) minmax(auto, 1fr) auto auto; }
-  .c3-sidebar { grid-row: 2 / 5; }
-}
-@media (max-height: 700px) {
-  .c3-personal .c3-voice-entry { flex: 0 1 min(240px, 25%); }
-}
 @media (max-width: 1100px) {
   .c3-app { --c3-content-width: calc(100% - 24px); }
-}
-@media (max-width: 700px) {
-  .c3-app { --c3-content-width: calc(100% - 16px); --c3-heading-height: 60px; padding-top: 8px; }
-  .c3-site-bar { padding-inline: 12px; column-gap: 4px; }
-  .c3-shell > .c3-room-presence { grid-row: 4; }
-  .c3-shell > .c3-personal { grid-row: 5; }
-  .c3-room-presence { padding: 4px 12px 8px; }
-  .c3-personal .c3-identity:not(:focus-within, :has(.c3-name-popover:popover-open)) { display: none; }
-  .c3-shell[data-pane="rooms"] .c3-personal .c3-identity { display: flex; }
-  .c3-room-heading .c3-share-control:nth-child(1) .lr-cap { display: inline; }
-  .c3-main-body > .lr-notice { margin: 8px 12px; }
 }
 /* The television's screen is dark in both themes, so a control on it takes the dark surface's colours. */
 .c3-quick-start { --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); --control-edge: var(--piik-dark-control-edge); --control-hover: var(--piik-dark-hover); display: grid; place-items: center; padding: 24px; }
@@ -271,7 +252,7 @@
   padding-block: 0;
   padding-inline: 8px 0;
 }
-[data-layout="living"] .c3-room-name { flex: 1 0 calc(5ch + var(--control-compact-size)); gap: 8px; }
+[data-layout="living"] .c3-room-name { flex: 1 1 auto; max-inline-size: 100%; gap: 8px; }
 [data-layout="living"] .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
 [data-layout="living"] .c3-room-toolbar,
 [data-layout="living"] .c3-room-tools { max-width: 100%; gap: 0; }
@@ -317,7 +298,7 @@
   overflow-x: clip;
 }
 [data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-sidebar { flex: 1; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--workspace-rail) - 9px); }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--workspace-rail) - 9px); max-width: 100%; }
 /* The open rail casts a shadow along the drawer edge below the site cell. */
 [data-layout="living"][data-sidebars="rail"][data-room-list-open]:not([data-minimal]) > .c3-room-sidebar,
 [data-layout="living"][data-sidebars="rail"][data-room-list-open][data-minimal] .c3-sidebar {
@@ -367,10 +348,6 @@
 }
 
 [data-layout="living"] .c3-identity { min-width: 0; gap: 8px; padding: 4px 0 0 4px; }
-/* The retired layouts hid my name in a narrow window and capped joining voice in a short one. Neither is this
-   layout's rule: a phone's bar decides for itself below. */
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-personal .c3-identity { display: flex; }
-[data-layout="living"] .c3-personal .c3-voice-entry { flex: none; }
 [data-layout="living"] .c3-room-tool-entry > small,
 [data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }
 .c3-living-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
@@ -401,15 +378,16 @@
   max-width: 100%;
   > .c3-settings-error { order: 1; overflow-wrap: anywhere; }
 }
-/* Keep the heading and one available room visible above the stacked rail controls. */
+/* The room list keeps one row and the personal dock scrolls in the remaining rail space. */
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal {
-  max-height: calc(100cqh - var(--heading-line) - var(--rail-room-space, 0px) - var(--room-list-padding-end));
+  max-height: none;
   padding-inline: 4px;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]):has(.c3-sidebar .c3-room-list-item) {
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]):has(.c3-sidebar .c3-room-list-item) {
   --rail-room-space: calc(var(--room-list-gap) + var(--rail-room-max-height));
 }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-sidebar { min-height: calc(var(--workspace-rail-heading-height) + var(--rail-room-space, 0px) + var(--room-list-padding-end)); }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar-browse { scrollbar-width: none; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { justify-content: center; padding-inline: 0; }
@@ -429,6 +407,8 @@
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; gap: 4px; }
 [data-layout="living"][data-sidebars="rail"]:not([data-minimal]) .c3-voice-room-row[data-direct] { width: calc(var(--workspace-rail) - 9px); }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-layout[data-density="rail"] { grid-template-columns: minmax(0, 1fr); }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-row[data-direct] { width: 100%; }
 [data-layout="living"] .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
 [data-layout="living"] .c3-message.is-continuation { margin-top: 0; }
 [data-layout="living"] .c3-message-date + .c3-message { margin-top: 10px; }
@@ -448,6 +428,7 @@
 /* The width that chooses a sidebar stays independent of the sidebar it selects. */
 @media (max-width: 640px) {
   .c3-living-app-frame { --c3-content-width: 100%; padding: 0; }
+  .c3-living-app-frame > .c3-shell { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"] {
   --room-inset: 12px;
@@ -488,6 +469,7 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect) .lr-cap { display: none; }
+[data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px 12px; }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
 [data-layout="living"][data-sidebars="phone"] > .c3-chat-panel { border-block-start: 1px solid var(--line); }

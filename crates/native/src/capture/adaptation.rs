@@ -310,12 +310,12 @@ impl Limitation {
 }
 
 /// One policy belongs to one encoding with trusted codec QP when present.
-/// MaintainResolution disables this quality resource, as in the upstream manager;
+/// The QP resource requires supported thresholds and resolution scaling;
 /// detail keeps its existing FrameDropper. In every mode the policy also says what holds
 /// the picture down, as upstream's sender statistics do. Retire the policy with its worker.
 /// Calls are serialized by the worker; all timestamps share a monotonic epoch.
 pub(super) struct QualityPolicy {
-    codec: Codec,
+    qp_thresholds: Option<(i32, i32)>,
     mode: Mode,
     qp_high: QpSmoother,
     qp_low: QpSmoother,
@@ -331,8 +331,18 @@ pub(super) struct QualityPolicy {
 
 impl QualityPolicy {
     pub fn new(codec: Codec, mode: Mode, start_ms: u64) -> Self {
+        let qp_thresholds = if mode == Mode::MaintainResolution {
+            None
+        } else {
+            match codec {
+                Codec::Vp8 => Some((29, 95)),
+                Codec::H264 => Some((24, 37)),
+                #[cfg(feature = "capture")]
+                Codec::Av1 | Codec::Hevc { .. } => None,
+            }
+        };
         Self {
-            codec,
+            qp_thresholds,
             mode,
             qp_high: QpSmoother::new(0.9995),
             qp_low: QpSmoother::new(0.9999),
@@ -354,7 +364,7 @@ impl QualityPolicy {
         let Some(qp) = qp.filter(|qp| *qp >= 0) else {
             return;
         };
-        if self.mode == Mode::MaintainResolution {
+        if self.qp_thresholds.is_none() {
             return;
         }
         self.drops.add(0);
@@ -369,7 +379,7 @@ impl QualityPolicy {
 
     /// An empty encoder result still supplies the scaler with its usual drop sample.
     pub fn report_unconfirmed_drop(&mut self) {
-        if self.mode == Mode::MaintainResolution {
+        if self.qp_thresholds.is_none() {
             return;
         }
         // The pinned non-iOS default sets use_all_drop_reasons=true.
@@ -442,10 +452,13 @@ impl QualityPolicy {
                 .as_ref()
                 .is_some_and(|processing| processing.adaptation.reduced()),
         );
-        if self.mode == Mode::MaintainResolution || now_ms < self.next_check_ms {
+        let Some(thresholds) = self.qp_thresholds else {
+            return;
+        };
+        if now_ms < self.next_check_ms {
             return;
         }
-        let usage = self.check_qp();
+        let usage = self.check_qp(thresholds);
         match usage {
             QpUsage::High | QpUsage::Low => {
                 if usage == QpUsage::High {
@@ -475,7 +488,7 @@ impl QualityPolicy {
         self.next_check_ms = now_ms + delay;
     }
 
-    fn check_qp(&self) -> QpUsage {
+    fn check_qp(&self, (low_threshold, high_threshold): (i32, i32)) -> QpUsage {
         if self.drops.count < MIN_SAMPLES {
             return QpUsage::InsufficientSamples;
         }
@@ -483,12 +496,6 @@ impl QualityPolicy {
             return QpUsage::High;
         }
         if let (Some(high), Some(low)) = (self.qp_high.average(), self.qp_low.average()) {
-            let (low_threshold, high_threshold) = match self.codec {
-                #[cfg(feature = "capture")]
-                Codec::Av1 | Codec::Hevc { .. } => return QpUsage::InsufficientSamples,
-                Codec::Vp8 => (29, 95),
-                Codec::H264 => (24, 37),
-            };
             if high > high_threshold {
                 return QpUsage::High;
             }
