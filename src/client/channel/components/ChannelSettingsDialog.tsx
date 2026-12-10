@@ -22,11 +22,13 @@ const ActionsSlot = createContext<HTMLElement | null | undefined>(undefined);
 /**
  * A step's action row. In a dialog it renders in the footer, outside the scrolling area: it stays in reach and
  * covers no content, and the step keeps the state its actions read. Outside a dialog the row stays in place.
- * A submit action names its form with `form`.
+ * A submit action names its form with `form`. The way back to an earlier step is the row's `lead`: it keeps the
+ * row's start in every step, and the actions that leave or finish the step keep its end and wrap as one group.
  */
-export function ChannelSettingsActions({ className, children }: { className?: string; children: ReactNode }) {
+export function ChannelSettingsActions({ lead, children }: { lead?: ReactNode; children: ReactNode }) {
   const slot = useContext(ActionsSlot);
-  const row = <div className={className ? `c3-form-actions ${className}` : "c3-form-actions"}>{children}</div>;
+  const row = <div className="c3-form-actions">{lead
+    ? <><span className="c3-form-actions-lead">{lead}</span><span className="c3-form-actions">{children}</span></> : children}</div>;
   return slot === undefined ? row : slot && createPortal(row, slot);
 }
 
