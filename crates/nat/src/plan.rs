@@ -5,7 +5,7 @@
 //! its peer, and the peer has to find a port one of them took. Where the survey shows that those
 //! ports can be named, the side says where: a peer with one port searches there first, and a peer
 //! that has no one port either is given a single port to meet on. Where they cannot be named,
-//! only a peer with one port can search for them, across the whole range.
+//! this plan searches for them from a peer with one port, across the whole range.
 //!
 //! Whether ports can be named toward a destination never sent to is read from the survey itself:
 //! each of its mappings is judged by the aim read from the mappings made before it toward other
@@ -82,9 +82,9 @@ pub enum Part {
     Meet { port: u16 },
 }
 
-/// The part of the side that told `local` toward the peer that told `remote`, or `None` when
-/// nothing the two can do brings a socket of each together: one of them cannot name its ports,
-/// and the other has no one port to search from.
+/// The predictive part of the side that told `local` toward the peer that told `remote`.
+/// `None` leaves the adapter to check retained measured endpoints: these mapping samples
+/// do not establish filtering behavior or prove that a direct path is impossible.
 pub fn part(local: &Told, remote: &Told) -> Option<Part> {
     Some(match (local, remote) {
         (Told::Point(_), Told::Point(port)) => Part::Send { port: *port },

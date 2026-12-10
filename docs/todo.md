@@ -40,6 +40,11 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Domain replacement and shutdown settlements.** Bind pending hosted-room
+  operations to the authority they started under and drain owned tasks on shutdown.
+  A completed Native deletion must not clear a restored authority's pending
+  deletion with the same room ID. Verify the stored result after reopening,
+  keeping backup authorization and App permission publication atomic with storage.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -110,10 +115,8 @@ independent networks continue under [Next](#next).
   before choosing an automatic response; current promotion checks presentation,
   not sustained decoding cost.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
-  from measured process resources and validate the five-second active deadlines.
-  Preserve pending initial STUN transactions when the short classification
-  window ends without a mapping; align both endpoints' exchange lifetime so
-  one cannot cancel the other's still-valid observation work.
+  from measured process resources and validate the DNS, classification and
+  active-check windows, including late-starting wider-survey sockets.
   Extend the Linux resource controls to other supported runtimes and independent
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
@@ -139,6 +142,13 @@ independent networks continue under [Next](#next).
   computer's Native preparation attempt, applied answer and subsequent ICE
   failure. The computer's working local preview and terminal
   candidate statistics do not establish the remote failure's cause.
+  Field-test retained-endpoint checks for Named/Irregular and
+  Irregular/Irregular with both peers updated. Separate prepared IPv4 success
+  and receiver presentation from ordinary IPv6 recovery. The beta.136 export
+  does not identify the network-switch instant or the remote filtering rule.
+  Exercise physical network handoff, including Android, with signaling alive:
+  positively removed source addresses should retire their preparation while
+  valid delayed work continues, using the existing retry owner.
 ### Reports awaiting field reproduction or retest
 
 - [ ] **Room writer replacement during sharing.** Identify what replaces the
