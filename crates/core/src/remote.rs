@@ -698,7 +698,6 @@ impl RemoteRoom {
                 failed_pairs: BTreeMap::new(),
             });
             self.projection = None;
-            self.known_sessions.clear();
         }
         self.summary = summary;
         self.reservation = None;
@@ -725,6 +724,7 @@ impl RemoteRoom {
     /// room by its summary alone. The creation policy uses it for a room it no longer permits.
     pub(crate) fn pause_and_drop_projection(&mut self) -> Vec<RetiredRoomReply> {
         self.projection = None;
+        self.known_sessions.clear();
         self.pause()
     }
 
@@ -929,13 +929,17 @@ impl RemoteRoom {
         }
         let manager = member.user_id == self.summary.creator_id;
         let summary = self.listed_summary();
-        let discoverable = available && self.projection.is_some() && !summary.hidden;
-        if !manager && !discoverable && !(known && self.projection.is_some()) {
+        let projected = self.projection.is_some();
+        let discoverable = available && projected && !summary.hidden;
+        // Keep the directory row through a writer rebind. Read authority comes
+        // from the new projection, even for a previously public room.
+        let known_visible = known && (projected || self.binding.is_some());
+        if !manager && !discoverable && !known_visible {
             return None;
         }
         Some(DirectoryView::Summary {
             summary,
-            authorized: manager || known || summary.access == RoomAccess::Public,
+            authorized: manager || (projected && (known || summary.access == RoomAccess::Public)),
             can_manage: manager,
             available: discoverable,
         })

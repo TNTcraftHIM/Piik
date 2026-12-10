@@ -134,6 +134,13 @@ independent networks continue under [Next](#next).
   attributing the failure to a NAT mapping class or changing the probe budget.
 ### Reports awaiting field reproduction or retest
 
+- [ ] **Room writer replacement during sharing.** Identify what replaces the
+  host's room binding when the reported Windows session loses its picture.
+  Viewer reports show the same room recovering with a new writer binding;
+  they do not establish whether pressing the Windows key or stopping capture
+  triggers that replacement. Correlate the host's connection and room-host
+  lifecycle with publication retirement. Verify continued room selection after
+  recovery separately from continued sharing.
 - [ ] **Required-server H264 freezes.** Reproduce the beta.129 hosted-channel
   report of periodic freezes with 1080p60 H264 through required server transit.
   Correlate incoming pictures, forwarding waits, keyframe requests and receiver
