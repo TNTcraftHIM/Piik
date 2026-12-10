@@ -10,6 +10,8 @@ import type { ChannelView } from "../types";
 import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSettingsAction } from "../../ui/use-settings-action";
+import { layerHistoryChange } from "../../ui/layer-history";
+import { useSurfaceDocument } from "../../ui/panel-window";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
@@ -20,7 +22,7 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
   onSave(profile: ProfileUpdate): Promise<void>;
 }) {
   const { t } = useCopy();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const owner = useSurfaceDocument();
   const dismissed = useRef(false);
   const [open, setOpen] = useState<"edit" | "prompt" | null>(null);
   const disabled = connection !== "connected";
@@ -28,11 +30,15 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
   const identityKey = siteId ? JSON.stringify([siteId, userId]) : null;
   const canPrompt = askUnnamedMemberName && editable && !name;
   useEffect(() => {
-    if (!canPrompt || !identityKey || dismissed.current || readRoomPreferences("nicknamePromptDismissedByIdentity")[identityKey]) return;
+    if (!owner || open || !canPrompt || !identityKey || dismissed.current || readRoomPreferences("nicknamePromptDismissedByIdentity")[identityKey]) return;
     // The question waits behind a task that already holds the page.
-    if (trigger.current?.ownerDocument.querySelector("dialog:modal")) return;
-    setOpen(current => current ?? "prompt");
-  }, [canPrompt, identityKey]);
+    const promptWhenAvailable = () => {
+      if (!owner.querySelector("dialog:modal")) setOpen(current => current ?? "prompt");
+    };
+    owner.addEventListener(layerHistoryChange, promptWhenAvailable);
+    promptWhenAvailable();
+    return () => owner.removeEventListener(layerHistoryChange, promptWhenAvailable);
+  }, [owner, open, canPrompt, identityKey]);
   const dismissPrompt = () => {
     if (!identityKey || dismissed.current) return;
     dismissed.current = true;
@@ -50,7 +56,7 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
     <span className="c3-profile-editor">
       <Tooltip kind="hint-rename" text={editLabel}
         overflow={profileName ? { text: profileName, selector: "strong" } : undefined} disabled={!!open}>
-        <button ref={trigger} type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
+        <button type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
           aria-label={profileName ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
           {triggerStyle === "pawn"
