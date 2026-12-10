@@ -176,7 +176,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const executionUnavailable = canChooseExecution ? undefined
     : t(!appConnected ? "channel.error.appDisconnected" : sources.kind === "loading"
       ? "host.sourcePicker.loading" : "channel.error.captureEncodingUnsupported");
-  const pickerSources: NativeSourceList = !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
+  // A connected App whose sources have not been asked for yet is already loading, so the picker opens with the App's kinds.
+  const pickerSources: NativeSourceList = appConnected && sources.kind === "browser" ? { kind: "loading", appDetected: true }
+    : !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
     (!(codecMode === "auto" ? sources.codecs.length > 0 : sources.codecs.includes(codecMode)) || (encodingExecution === "software" && !softwareAvailable))
     ? { kind: "unsupported" } : sources;
   const screenQuality = sharing ? channel.screenQuality(sharing.id) : undefined;
@@ -227,8 +229,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const refresh = useCallback(() => {
     request.current?.abort();
     const current = request.current = new AbortController();
-    setSources(previous => ({ kind: "loading", appDetected: true,
-      sources: "sources" in previous ? previous.sources : undefined }));
+    setSources({ kind: "loading", appDetected: true });
     void nativeSources(current.signal).then(result => {
       if (!current.signal.aborted) setSources({ kind: "ready", ...result });
     }, error => {
@@ -238,9 +239,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         return;
       }
       const code = error instanceof Error ? error.message : "";
-      setSources(previous => code === "app_disconnected" || code === "app_context_changed"
-        ? { kind: "unavailable" }
-        : { kind: "failed", error: code, sources: "sources" in previous ? previous.sources : undefined });
+      setSources(code === "app_disconnected" || code === "app_context_changed" ? { kind: "unavailable" } : { kind: "failed", error: code });
     }).finally(() => {
       if (request.current === current) request.current = null;
     });
@@ -483,7 +482,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     </div>
     <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
-      {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} browserSupported={browserSupported} cameraSupported={cameraSupported}
+      {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
         initialAudio={pickerOptions.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio}

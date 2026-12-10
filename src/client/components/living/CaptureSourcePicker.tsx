@@ -32,11 +32,11 @@ const SOURCE_ICONS = {
 
 export type NativeSourceList =
   | { kind: "browser" }
-  | { kind: "loading"; appDetected?: boolean; sources?: NativeCaptureTarget[] }
+  | { kind: "loading"; appDetected?: boolean }
   | { kind: "unavailable" }
   | { kind: "incompatible" }
   | { kind: "unsupported" }
-  | { kind: "failed"; error?: string; sources?: NativeCaptureTarget[] }
+  | { kind: "failed"; error?: string }
   | {
       kind: "ready";
       sources: NativeCaptureTarget[];
@@ -64,6 +64,7 @@ export function nativeAppDetected(sources: NativeSourceList | null): boolean {
 
 export function CaptureSourcePicker({
   nativeSources,
+  systemPicker = false,
   roomName,
   onBrowser,
   onWatch,
@@ -89,6 +90,8 @@ export function CaptureSourcePicker({
   soundCarrier,
 }: {
   nativeSources: NativeSourceList;
+  /** The App offers the system's picker in place of windows and screens. Known before any source is listed. */
+  systemPicker?: boolean;
   roomName?: string;
   onBrowser: () => void;
   onWatch?: () => void;
@@ -128,16 +131,12 @@ export function CaptureSourcePicker({
   const [renderEndpointId, setRenderEndpointId] = useState(initialRenderEndpointId);
   const [excludeAudio, setExcludeAudio] = useState(initialExcludeAudio);
   const appDetected = nativeAppDetected(nativeSources);
-  // Retained targets classify tabs during refresh and failure. Only ready targets are selectable.
-  const targets = "sources" in nativeSources ? nativeSources.sources : undefined;
-  const pickerOnly = !!targets?.length && targets.every(target => target.kind === "picker");
   const tabs = SOURCE_TABS.filter(value => value === "browser" ? browserSupported || !!onWatch
     : value === "external" ? !!onExternalInput
     : value === "camera" ? cameraSupported
-    : value === "picker" ? pickerOnly
-    : !pickerOnly && (appDetected || nativeSources.kind === "loading"));
+    : (appDetected || nativeSources.kind === "loading") && (value === "picker") === systemPicker);
   const requestedTab = tab ?? initialTab;
-  const preferredTab = pickerOnly && (requestedTab === "window" || requestedTab === "display") ? "picker" : requestedTab;
+  const preferredTab = systemPicker && (requestedTab === "window" || requestedTab === "display") ? "picker" : requestedTab;
   const activeTab = tabs.includes(preferredTab) ? preferredTab : tabs[0];
   const nativeTab = activeTab === "window" || activeTab === "display" || activeTab === "picker";
   const retryNativeTab = nativeSources.kind === "unavailable" &&

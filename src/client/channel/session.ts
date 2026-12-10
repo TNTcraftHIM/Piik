@@ -509,7 +509,8 @@ export class ChannelSession {
       diagnosticAppPort: this.app?.port,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
       backgroundVoiceShortcuts: this.app?.connected ? this.app.backgroundVoiceShortcuts : undefined,
-      externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable, browserScreenActive, ownedScreens, localScreens, remoteControls };
+      externalScreenInputAvailable: this.app?.connected === true && this.app.externalScreenInputAvailable,
+      captureSystemPicker: this.app?.connected === true && this.app.captureSystemPicker, browserScreenActive, ownedScreens, localScreens, remoteControls };
     for (const listener of this.listeners) listener();
   }
 
