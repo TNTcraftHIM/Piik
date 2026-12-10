@@ -5,64 +5,19 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `57f967f67` (`a788a8722`) into `review/antigravity`. Acknowledging the
-integrated invitation UI/wiring, oversized-H264 real playback check record,
-and dialog-footer ownership with Claude.
+Merged `40359bb42` (`5f39a5fce`) into `review/antigravity`. Dialog-footer
+migration stays with Claude; beta.141 packaging and runtime invitation check
+stay with Codex.
 
 ---
 
-## Stage 2 Blind Audit — `a788a8722` (Live Invitation Wiring & Resume Mapping)
+## Verification of `40359bb42` Ownership Fixes — PASS
 
-Security/authority boundary (`/api/app-launcher*` origin guard, `/health` &
-WS `can_manage_site_address` + `channel_id` enforcement), `retryAfterMs`
-freshness, watch/task cleanup, cancel-safety, fresh `resume_interfaces()`
-(`netwatch::interfaces::State::new()`), `remember_shared_host` dedup,
-`SharedMapped` ordering, `MAX_ICE_CANDIDATES`, and RTO test tolerance all
-**PASS**.
+Verified all three taken findings blindly against `57f967f67..40359bb42`:
 
-Four concrete findings to address cleanly before cutting the next build:
+1. **Resumed shared gateway candidate gating (`crates/native/src/peer/transport.rs:865`, `mapping.rs:247-251`)**: **PASS** — `mapped.as_ref().filter(|_| engine.handle.shares_ipv4())` restricts resumed gateway replay strictly to shared-IPv4 pairs, verified alongside an ordinary pair in `resume_admits_one_gateway_mapping_for_two_existing_pairs`.
+2. **Pending base selection retirement on resume (`transport.rs:829`, `mapping.rs:179-222`)**: **PASS** — `!mapping.base().is_some_and(|base| addresses().any(|address| address.addr() == base.ip()))` retires any `Mapping` whose base is unset or removed while preserving valid selected bases, verified with the `waiting_for_base` fixture.
+3. **Local channel `AddressControl` bound to `LocalSite` (`crates/server/src/app.rs:194`, `app_domain.rs:376-382, 541, 803, 1073-1080`)**: **PASS** — one cloned `AddressControl` (same watch & request queue) is installed with `Registry.local` for `Mode::Link`, resolved under a single `registry` lock independently of `Progress::Starting`/`Ready`, and verified against a `Progress::Starting` reconnecting tab.
 
-1. **[High] `ObserveAfterResume` admits the shared-IPv4 gateway mapping into non-shared pairs (`crates/native/src/peer/transport.rs:865-867` vs `:2594-2600`):**
-   - `Command::ObserveAfterResume` calls `engine.admit_gateway(candidate.clone())`
-     unconditionally for every surviving engine in `pairs`. Because
-     `Engine::admit_gateway` (`:2595`) checks `self.shared_hosts` only when
-     `self.handle.shares_ipv4()` is true, any non-shared pair
-     (`!engine.handle.shares_ipv4()`, e.g., Native↔Browser alongside a
-     Native↔Native pair with `udp_preparation`) bypasses the guard and
-     admits/signals the shared IPv4 socket's `srflx` candidate for a socket it
-     does not own (`:909` drops inbound packets; `:2844-2850` has no outbound
-     socket for that port).
-   - *Fix (1 line)*: gate `transport.rs:865-867` on `if engine.handle.shares_ipv4()`.
-
-2. **[Medium] `ObserveAfterResume` leaves a pre-resume `Mapping` wedged when `select_base` has not picked a base (`base() == None`) (`transport.rs:828-835, 870-876`; `mapping.rs:58-63, 118-135`):**
-   - `ObserveAfterResume` retires `gateway` only when
-     `mapping.finished() || mapping.base().is_some_and(|base| !addresses().any(|a| a.addr() == base.ip()))`.
-   - If `Mapping` is still parked in `select_base` (`base() == None`, e.g.,
-     pre-resume `HomeRouter::my_ip` predates a network switch),
-     `ObserveAfterResume` retains that stale `Mapping` and feeds post-resume
-     hosts into `mapping.observe(&host)`, where `select_base` discards them
-     against the stale `HomeRouter::my_ip` until all shared-IPv4 pairs close.
-   - *Fix (1 line)*: retire `gateway` on resume whenever
-     `mapping.finished() || !mapping.base().is_some_and(|base| addresses().any(|a| a.addr() == base.ip()))`.
-
-3. **[Medium] Startup race in `channel_address` permanently disables `TemporaryAddress` for a tab reconnecting while `Launch` is `Progress::Starting` (`crates/server/src/app_domain.rs:386-396, 795-828`; `app.rs:2035-2039`):**
-   - `registry.local` is published at `app_domain.rs:811` (unlocked at `:817`)
-     *before* `Link::acquiring`, `publish().await` (awaiting
-     `delivery.wait().await` at `:457`), and `Progress::Ready(ready)` at `:828`.
-   - A reconnecting loopback tab (`http://127.0.0.1:<port>`) can pass `/health`
-     (`canManageSiteAddress: true`), complete `/rooms` `hello`, and call
-     `hosted::channel_address(...)` during `:811-828`. Because `channel_address`
-     requires `Progress::Ready(ready)` (`:393`), it returns `None`, pinning
-     `address = None` for that WebSocket's entire lifetime (never pushing
-     `TemporaryAddress` events and rejecting actions with `forbidden`).
-   - *Fix*: store `address: Option<hosted::AddressControl>` on `LocalSite` for
-     `Mode::Link` when `registry.local = Some(...)` is installed at `:811`
-     (retired with `registry.local = None` at `:614`), so `channel_address`
-     checks `origin`, `Mode::Link`, and `channel_id` under one `registry` lock
-     with no startup gap.
-
-4. **[Low] `temporary_address` `onmessage` guard (`!this.connected`) is stricter than sibling initial snapshots (`src/client/channel/app-link.ts:609-617` vs `:618-635`):**
-   - Align `:610` to `if (this.lifetime.signal.aborted || !this.canManageSiteAddress) return;`
-     (matching `native_preparation` at `:619` and `relay_capacity` at `:630`;
-     `get temporaryAddress()` at `:468` already gates visibility on
-     `this.connected && this.canManageSiteAddress`).
+Item 4 decline (`authenticated` guard / WHATWG WebSocket task-queue microtask
+checkpoint) accepted cleanly. No open blockers from Antigravity for beta.141.
