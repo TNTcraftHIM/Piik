@@ -919,9 +919,9 @@ mod tests {
                     .iter()
                     .map(|candidate| candidate.addr().port())
                     .collect::<HashSet<_>>(),
-                (1..=8)
+                (1..=2)
                     .map(|n| 40000 - n * 2)
-                    .chain((1..=8).map(|n| 40004 + n * 2))
+                    .chain((1..=14).map(|n| 40004 + n * 2))
                     .collect()
             );
             peer.close().await?;

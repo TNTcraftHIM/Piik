@@ -94,6 +94,8 @@ mod discovery;
 mod local_input_udp;
 #[path = "nat64.rs"]
 mod nat64;
+#[path = "remote_punch.rs"]
+mod remote_punch;
 #[cfg(test)]
 #[path = "tests/transport.rs"]
 mod tests;
@@ -575,6 +577,12 @@ pub(crate) struct Engine {
     #[cfg(not(target_os = "android"))]
     host_refresh: Option<HostRefresh>,
     nat64: Option<nat64::Bootstrap>,
+    ipv4_bases: Vec<discovery::Base>,
+    remote_ice: Option<str0m::IceCreds>,
+    ice_controlling: Option<bool>,
+    remote_punch: remote_punch::State,
+    remote_punch_routes: HashMap<rtc_stun::message::TransactionId, remote_punch::Route>,
+    mdns: remote_punch::MdnsState,
     shared_hosts: Vec<SocketAddr>,
     discovery_routes: HashMap<rtc_stun::message::TransactionId, discovery::Route>,
     turn: HashMap<turn::Key, turn::Endpoint>,
@@ -957,6 +965,7 @@ impl Runtime {
                         }
                         if relayed {continue;}
                         if discovery::route(&mut engines, resume.as_ref(), &packet){continue;}
+                        if remote_punch::route(&mut engines, &packet){continue;}
                         let owner=packet.owner;
                         for (id,engine) in &mut engines {
                             let admitted = match owner {
@@ -1329,6 +1338,7 @@ impl Runtime {
                 .refresh_host_candidates(monitor, socket, seen)
         });
         let shared_hosts = bases.iter().filter(|b| handle.shares(&b.socket)).map(|b| b.local).collect();
+        let ipv4_bases = bases.iter().filter(|b| b.local.is_ipv4()).take(2).cloned().collect();
         let generation = rtc.direct_api().local_ice_credentials().ufrag;
         #[cfg(not(target_os = "android"))]
         let watch_bases = refresh.is_some() && urls.iter().any(|url| !url.is_turn);
@@ -1367,6 +1377,12 @@ impl Runtime {
             host_refresh: None,
             nat64: (!local_input && (has_ipv6 || can_refresh_ipv6))
                 .then(|| nat64::Bootstrap::new(has_ipv6)),
+            ipv4_bases,
+            remote_ice: None,
+            ice_controlling: None,
+            remote_punch: remote_punch::State::new(),
+            remote_punch_routes: HashMap::new(),
+            mdns: remote_punch::MdnsState::new(),
             discovery_routes: HashMap::new(),
             turn: HashMap::new(),
             turn_setup,
@@ -1849,15 +1865,20 @@ impl Transport {
                 None
             };
             if !e.events.local() {
+                e.update_remote_ice(&kind, &sdp);
                 for line in sdp
                     .lines()
                     .filter_map(|line| line.strip_prefix("a=candidate:"))
                 {
-                    if let Ok(candidate) = Candidate::from_sdp_string(&format!("candidate:{line}"))
-                    {
-                        e.nat64_candidate(candidate);
+                    let raw = format!("candidate:{line}");
+                    if let Ok(candidate) = Candidate::from_sdp_string(&raw) {
+                        e.nat64_candidate(candidate.clone());
+                        e.observe_remote_srflx(&candidate);
+                    } else if let Some(mdns) = remote_punch::parse_mdns_candidate(&raw) {
+                        e.spawn_mdns_resolution(mdns, false);
                     }
                 }
+                e.maybe_schedule_remote_punch();
             }
             remote_media.retain(|mid, _| e.rtc.media(*mid).is_some_and(|media| !media.stopped()));
             let replaced = e
@@ -2011,13 +2032,24 @@ impl Transport {
                 connection_id: e.handle.instance,
                 outcome,
             });
-            let candidate = Candidate::from_sdp_string(&candidate).map_err(|error| {
-                record(e, OrdinaryRemoteCandidateOutcome::ParseRejected);
-                error
-            })?;
+            let candidate = match Candidate::from_sdp_string(&candidate) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    if !e.events.local() {
+                        if let Some(mdns) = remote_punch::parse_mdns_candidate(&candidate) {
+                            e.spawn_mdns_resolution(mdns, true);
+                            return Ok(());
+                        }
+                    }
+                    record(e, OrdinaryRemoteCandidateOutcome::ParseRejected);
+                    return Err(error.into());
+                }
+            };
             e.rtc.add_remote_candidate(candidate.clone());
             record(e, OrdinaryRemoteCandidateOutcome::SubmittedToRtc);
-            e.nat64_candidate(candidate);
+            e.nat64_candidate(candidate.clone());
+            e.observe_remote_srflx(&candidate);
+            e.maybe_schedule_remote_punch();
             Ok(())
         })
         .await
@@ -2592,10 +2624,18 @@ impl Engine {
             if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
                 let local = candidate.addr();
                 if local.is_ipv4() {
-                    if let Some(updates) = &self.refreshed_bases {
-                        let wildcard = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port());
-                        if let Some(socket) = self.sockets.iter().find(|s| s.local_addr().ok() == Some(wildcard)) {
-                            let base = discovery::Base { socket: socket.clone(), local };
+                    let wildcard = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port());
+                    if let Some(socket) = self.sockets[..self.base_socket_count]
+                        .iter()
+                        .find(|s| s.local_addr().ok() == Some(wildcard))
+                    {
+                        let base = discovery::Base { socket: socket.clone(), local };
+                        if self.ipv4_bases.len() < 2
+                            && !self.ipv4_bases.iter().any(|existing| existing.local == local)
+                        {
+                            self.ipv4_bases.push(base.clone());
+                        }
+                        if let Some(updates) = &self.refreshed_bases {
                             let _ = updates.try_send((base, self.initial_candidates.clone()));
                         }
                     }
@@ -2635,6 +2675,113 @@ impl Engine {
         }
         bootstrap.start_if_ready(&self.handle);
     }
+
+    fn update_remote_ice(&mut self, kind: &str, sdp: &str) {
+        let Some((creds, remote_ice_lite)) = remote_punch::parse_remote_ice(sdp) else {
+            return;
+        };
+        if !self.remote {
+            self.ice_controlling = Some(if kind == "offer" { remote_ice_lite } else { true });
+        }
+        self.remote_punch
+            .reset_for_ufrag(&creds.ufrag, &mut self.remote_punch_routes);
+        self.remote_ice = Some(creds);
+    }
+
+    fn observe_remote_srflx(&mut self, candidate: &Candidate) {
+        if !self.linear_enabled {
+            return;
+        }
+        self.remote_punch.observe_srflx(candidate);
+    }
+
+    fn begin_remote_punch_for_ip(
+        &mut self,
+        ufrag: &str,
+        ip: std::net::Ipv4Addr,
+    ) -> Option<remote_punch::SweepPlan> {
+        if !self.linear_enabled || !self.rtc.is_alive() {
+            return None;
+        }
+        let remote_creds = self.remote_ice.as_ref()?.clone();
+        if remote_creds.ufrag != ufrag {
+            return None;
+        }
+        let controlling = self.ice_controlling?;
+        let local_ufrag = self.rtc.direct_api().local_ice_credentials().ufrag;
+        self.remote_punch.prepare_sweep_for_ip(
+            ip,
+            &self.ipv4_bases,
+            &local_ufrag,
+            &remote_creds,
+            controlling,
+            &mut self.remote_punch_routes,
+        )
+    }
+
+    fn maybe_schedule_remote_punch(&mut self) {
+        if !self.linear_enabled || !self.rtc.is_alive() {
+            return;
+        }
+        let Some(ufrag) = self.remote_ice.as_ref().map(|c| c.ufrag.clone()) else {
+            return;
+        };
+        if self.ice_controlling.is_none() || self.ipv4_bases.is_empty() {
+            return;
+        }
+        while self.connectivity_tasks.try_join_next().is_some() {}
+        match self.remote_punch.next_trigger() {
+            Some(remote_punch::Trigger::Immediate(ip)) => {
+                if let Some(plan) = self.begin_remote_punch_for_ip(&ufrag, ip) {
+                    let source = self.handle.candidate_source();
+                    let task = self
+                        .connectivity_tasks
+                        .spawn(remote_punch::run_sweep(self.handle.clone(), plan, source));
+                    self.remote_punch.set_active_task(task);
+                } else {
+                    self.remote_punch.cancel(&mut self.remote_punch_routes);
+                }
+            }
+            Some(remote_punch::Trigger::Debounce(ip)) => {
+                let source = self.handle.candidate_source();
+                let task = self.connectivity_tasks.spawn(remote_punch::debounce_and_sweep(
+                    self.handle.clone(),
+                    ufrag,
+                    ip,
+                    source,
+                ));
+                self.remote_punch.set_active_task(task);
+            }
+            None => {}
+        }
+    }
+
+    fn spawn_mdns_resolution(
+        &mut self,
+        candidate: remote_punch::MdnsCandidate,
+        record_outcome: bool,
+    ) {
+        if !self.rtc.is_alive() || !self.mdns.admit(&candidate.host, candidate.port) {
+            return;
+        }
+        while self.connectivity_tasks.try_join_next().is_some() {}
+        let source = self.handle.candidate_source();
+        let task = self
+            .connectivity_tasks
+            .spawn(remote_punch::resolve_and_deliver_mdns(
+                self.handle.clone(),
+                candidate,
+                record_outcome,
+                source,
+            ));
+        self.mdns.track(task);
+    }
+
+    fn retire_remote_assistance(&mut self) {
+        self.remote_punch.retire(&mut self.remote_punch_routes);
+        self.mdns.retire();
+    }
+
     async fn close(&mut self) {
         #[cfg(not(target_os = "android"))]
         if let Some(mut watcher) = self.host_refresh.take() {
@@ -2642,6 +2789,7 @@ impl Engine {
             let _ = watcher.task.await;
         }
         self.nat64.take();
+        self.retire_remote_assistance();
         self.connectivity_tasks.shutdown().await;
         self.turn_setup.close();
         while self.turn_setup.try_recv().is_ok() {}
@@ -2767,6 +2915,7 @@ impl Engine {
 
     fn fail(&mut self, reason: TransportFailure) {
         self.nat64.take();
+        self.retire_remote_assistance();
         if matches!(self.state.load(Ordering::Acquire), state if state == PeerState::Failed as u8 || state == PeerState::Closed as u8)
         {
             return;
@@ -2969,6 +3118,7 @@ impl Engine {
                 if state.is_connected() {
                     self.linear_enabled = false;
                     self.nat64.take();
+                    self.retire_remote_assistance();
                     #[cfg(not(target_os = "android"))]
                     self.stop_host_refresh();
                     self.trace_pair(RtcPairEvent::IceConnected);
@@ -2993,6 +3143,7 @@ impl Engine {
             RtcEvent::Closed => {
                 self.trace_pair(RtcPairEvent::TransportClosed);
                 self.nat64.take();
+                self.retire_remote_assistance();
                 self.state.store(PeerState::Closed as u8, Ordering::Release);
                 self.emit(Event::State(self.handle.pair, PeerState::Closed));
             }
