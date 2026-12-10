@@ -8,6 +8,8 @@ pub mod app_macos;
 pub mod app_windows;
 mod backup;
 pub mod domain;
+pub mod tls_mux;
+pub mod turn;
 pub mod web;
 #[doc(hidden)]
 pub mod outbound;
@@ -159,12 +161,40 @@ pub async fn serve_server(
     transit: TransitPolicy,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
+    serve_server_with_tls(listener, None, domain, directory, routes, udp, transit, stop).await
+}
+
+/// Server owns its Native rooms and optionally serves HTTPS/WSS/TURNS on the primary listener.
+pub async fn serve_server_with_tls(
+    listener: tokio::net::TcpListener,
+    tls_config: Option<Arc<rustls::ServerConfig>>,
+    domain: Domain,
+    directory: PathBuf,
+    routes: axum::Router,
+    udp: Arc<ServerUdp>,
+    transit: TransitPolicy,
+    stop: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(directory.join("rooms"))?;
     for entry in std::fs::read_dir(directory.join("rooms"))? {
         anyhow::ensure!(entry?.path().extension().and_then(|value| value.to_str()) != Some("sqlite"),
             "unsupported_room_storage_layout: found a database directly under rooms/. Keep the data directory and use the build that created it to export room backups, or start an empty channel with a separate PIIK_DATA_DIR");
     }
-    let address = listener.local_addr()?;
+    let (http_listener, tls_endpoint) = match tls_config {
+        Some(config) => {
+            // NativeService connects internally on loopback HTTP while the external port runs TLS mux.
+            let internal = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+            (
+                internal,
+                Some(tls_mux::TlsEndpoint {
+                    listener,
+                    config: axum_server::tls_rustls::RustlsConfig::from_config(config),
+                }),
+            )
+        }
+        None => (listener, None),
+    };
+    let address = http_listener.local_addr()?;
     let (commands, mut restores) = mpsc::channel::<domain::RestoreDomain>(1);
     let domain = domain.with_restores(commands);
     domain.set_transit_policy(transit);
@@ -176,9 +206,14 @@ pub async fn serve_server(
         domain.was_created(),
     )?;
     let (stop_domain, mut domain_stopped) = watch::channel(false);
-    let mut service = tokio::spawn(domain.clone().serve(listener, routes, async move {
-        let _ = domain_stopped.changed().await;
-    }));
+    let mut service = tokio::spawn(domain.clone().serve_with_tls(
+        http_listener,
+        tls_endpoint,
+        routes,
+        async move {
+            let _ = domain_stopped.changed().await;
+        },
+    ));
     tokio::pin!(stop);
     let (result, finished_domain) = loop {
         tokio::select! {

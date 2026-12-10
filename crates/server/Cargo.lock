@@ -3902,6 +3902,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "piik-nat"
+version = "0.5.5"
+
+[[package]]
 name = "piik-native"
 version = "0.1.0"
 dependencies = [
@@ -4006,7 +4010,10 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
+ "rtc-crypto",
+ "rtc-shared",
  "rtc-stun",
+ "rtc-turn",
  "rusqlite",
  "rustls",
  "rustls-platform-verifier",
@@ -4032,10 +4039,6 @@ dependencies = [
  "wry",
  "zip",
 ]
-
-[[package]]
-name = "piik-nat"
-version = "0.5.5"
 
 [[package]]
 name = "pin-project"
