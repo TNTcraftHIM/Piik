@@ -40,6 +40,15 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Diagnostic retirement and restart coverage.** Preserve existing attempt
+  identities through Native preparation transitions and retain terminal
+  statistics on ordinary leave and shutdown. Carry receiver association and
+  observed presentation outcomes into the existing bounded App session record.
+  Verify a failed attempt, a presented receiver and clean restart/export;
+  distinguish unavailable measurement from zero and transport from presentation.
+  Network-path history does not identify an OS network switch: the existing
+  interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
+  remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
 - [ ] **Domain replacement and shutdown settlements.** Bind pending hosted-room
   operations to the authority they started under and drain owned tasks on shutdown.
   A completed Native deletion must not clear a restored authority's pending
@@ -121,7 +130,11 @@ independent networks continue under [Next](#next).
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
-- [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
+- [ ] **Current candidate priority: NAT connectivity.** Repair preparation regrant
+  on a retained pair across signaling recovery.
+  Old terminal messages must not cancel a fresh grant or leave either role
+  waiting without its peer; preserve the working RTC and current demand.
+  Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand. Field-test initial ICE retirement with finite candidate work,
   including results queued for the original RTC. Identify proxies and
