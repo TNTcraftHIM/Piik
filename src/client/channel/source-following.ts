@@ -41,6 +41,7 @@ export function canFollowInRoom(state: ChannelSnapshot, roomId: string): boolean
 
 export class SourceFollowing {
   private readonly intents = new Map<string, Intent>();
+  private cachedWaitingIds: ReadonlySet<string> = new Set();
 
   constructor(
     private readonly isWatching: (id: string) => boolean,
@@ -55,7 +56,16 @@ export class SourceFollowing {
     return new Map([...this.intents].flatMap(([id, intent]) => intent.confirmed?.recovering
         ? [[id, { roomId: intent.roomId, kind: intent.confirmed.kind }] as const] : []));
   }
-  waitingIds() { return new Set([...this.waitingSources()].map(([id]) => id)); }
+  waitingIds(): ReadonlySet<string> {
+    const next = new Set([...this.waitingSources()].map(([id]) => id));
+    if (next.size === this.cachedWaitingIds.size) {
+      let same = true;
+      for (const id of next) if (!this.cachedWaitingIds.has(id)) { same = false; break; }
+      if (same) return this.cachedWaitingIds;
+    }
+    this.cachedWaitingIds = next;
+    return next;
+  }
 
   /** Asked for a source nothing plays here. Once it is gone: a followed record ends, and one the page left stays until the room names neither it nor a successor, taking no routes further. */
   retireIfGone(id: string, state: ChannelSnapshot): void {

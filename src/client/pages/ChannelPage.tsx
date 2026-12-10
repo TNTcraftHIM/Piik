@@ -226,7 +226,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     waitingWatches: ChannelController["waitingWatchPages"];
     waiting: Array<Omit<WaitingStageSource, "onClose" | "hidden"> & { roomId: string }>;
   }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
-  if (sourceView.focus && sourceView.focus.roomId !== selected) setView({ ...sourceView, focus: null });
+  const activeFocus = sourceView.focus && sourceView.focus.roomId !== selected ? null : sourceView.focus;
   function setSourceView(focus: typeof sourceView.focus) { setView(previous => ({ ...previous, focus })); }
   function closeWaiting(id: string) {
     const recovering = channel.recoveringViews?.get(id);
@@ -275,9 +275,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           avatar: userProfile(old, channel.profiles, source.userId)?.avatar ?? undefined });
       }
     }
-    const focus = sourceView.focus;
-    const successor = focus?.focusedId && successorOf(focus.roomId, focus.focusedId);
-    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : sourceView.focus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
+    const successor = activeFocus?.focusedId && successorOf(activeFocus.roomId, activeFocus.focusedId);
+    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : activeFocus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
+  } else if (activeFocus !== sourceView.focus) {
+    setView({ ...sourceView, focus: activeFocus });
   }
   const previousOwnedScreens = useRef<ReadonlySet<string>>(new Set(channel.ownedScreens));
   const [voiceFocus, setVoiceFocus] = useState("");
