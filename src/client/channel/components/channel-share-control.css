@@ -134,4 +134,5 @@
 .c3-private-watch-transport .c3-watch-time { margin-inline-start: auto; font-size: 12px; }
 .c3-private-watch-volume { display: flex; width: 64px; }
 .c3-private-watch-volume input { width: 100%; margin: 0; accent-color: var(--action); }
-.c3-private-watch-actions { flex: none; justify-content: space-between; padding-block-start: 8px; }
+/* The step's actions are the dialog's: they stay in reach while a long preview scrolls. */
+.c3-form-actions.c3-private-watch-actions { justify-content: space-between; }
