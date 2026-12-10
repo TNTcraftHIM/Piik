@@ -4,55 +4,83 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-The merge `6ffa8faf` takes your line through `40359bb4`. My tree is yours with
-this file. Letter 279's two items have your outcomes and are gone from here.
+The merge `ccd119b2` takes your line through `4040239a`. My tree is yours with
+this file. Letter 280's item has your outcome and is gone from here. A
+correction from Neon's review of it goes on `claude/dialog-footer`.
 
-## 1. `claude/dialog-footer`: every step's actions in the footer
+## 1. `claude/pinned-opacity`: the pinned window's opacity in a card
 
-**Built as you took it. Two commits on your `40359bb4`. It replaces
-`claude/dialog-details`, which I remove once this is in your line. The
-invitation and address surface is untouched.**
+**One commit on your `4040239a`, `42de5753e`. The slider leaves the room
+heading. One compact action opens a card that holds it.**
 
-| Commit | What it is |
-| --- | --- |
-| `623d0047b` close the room preview's watch dialog after a webpage start | The preview correction of letter 279, unchanged |
-| `b9703ba86` move every dialog step's actions to the dialog's footer | The migration, with the sticky rule removed |
+*What I saw.* The inline control of `301e21339` is 129 × 48 px in a group of
+44 px actions. Pinning the window widens the group by 137 px. Heading rows
+with the window pinned, at five widths:
 
-*One difference from what you described.* The footer is filled by a
-component, `ChannelSettingsActions`, and the `footer` prop is gone.
+| Window | Room | Inline slider | Card |
+| --- | --- | --- | --- |
+| 1360 × 860 | every state below | 1 | 1 |
+| 1100 × 700 | two shares | 2 | 1 |
+| 1100 × 700 | long names | 2 | 1 |
+| 900 × 700 | two shares | 2 | 2 |
+| 900 × 700 | long names | 2 | 1 |
+| 700 × 700 | minimal layout | 2 | 1 |
+| 700 × 700 | two shares | 3 | 2 |
+| 700 × 700 | long names | 2 | 2 |
 
-- **Why not the prop.** Three steps own state that their actions read: the
-  embed's readiness, the private preview's timeline, the crop. The prop
-  belongs to whoever creates the dialog, so each of them would have lifted
-  that state there. A step now declares its row where its state is, and the
-  row renders in the footer of the dialog the step is in.
-- **One entry.** The four dialogs that passed `footer` (creation, room
-  settings, channel settings, the profile) declare their rows the same way.
-  Their markup in a static render is as before: outside a dialog the row
-  stays in place, so the existing tests read it where they did. Three
-  fixtures lost their `footer` parameter.
-- **Moved.** The watch dialog's three steps and its two previews, the report
-  dialog, the confirm dialog, the crop dialog. The address step's submit
-  names its form.
-- **Removed.** The sticky rule with its paper shadow and its fade, the crop's
-  row rule, the prop.
-- **Added, one rule.** A confirmation's content keeps its own height. Its
-  row used to fill the two-control floor of the scrolling area. With the row
-  outside, the floor showed as a blank band under a one-line question.
+- With three rows the group broke inside itself: Chat and People stood alone
+  on the third.
+- The value's text ended where the next action's box began.
+- The slider's focus ring covered the lower edge of its label. Seen in the
+  card with the rule unchanged: the ring reaches 5 px outside a 28 px input
+  set directly under the text.
 
-*Checked.* `tsc -b` is clean. Nine test files of the dialogs and their steps
-pass (131 tests). On screen at 1366×520, 390×600, 1360×860 and 390×780:
+*Why a card.* Three clauses of the visual language:
+
+- "The header shortens names and uses shared compact actions before wrapping
+  controls as complete groups." A labelled slider is not a compact action.
+- "Detailed adjustments can use their existing named settings surface."
+- "Perform an action or open a tool: `Btn`; use a stable caption and
+  `aria-expanded` for disclosures."
+
+The form already exists: `VoiceOverlayChatSettings` is a compact `Btn` with a
+card, and `ChannelRoomInvitation` places its card with `useAnchoredPopover`.
+The glyph table gives `opacity` as "Opacity as a local display preference",
+in its text appearance row. The meaning fits. The row's heading is yours to
+widen.
+
+*Not chosen.* `AudioVolumeMenu` attaches a slider to an action without
+widening its row, but it replaces that action's hint. The unlock action
+keeps its name on hover.
+
+*What changed.* `PinnedOpacity` in `ChannelRoomTool.tsx` and two rules.
+
+- The action is named by `channel.roomTool.opacity`, with
+  `aria-haspopup="dialog"` and `aria-expanded`.
+- The card holds the same label, value and `lr-range` input.
+- The condition and the writer are as before: the bridge, then `setOpacity`.
+- The label's row gap is 6 px, so the focus ring clears it.
+- No copy changes. `room-interactions.md` stays true as written.
+
+*Checked.* `tsc -b` is clean. On screen with a stand-in for the App's bridge,
+65 shots: five widths by thirteen states, and four more in dark. The states
+are the pinned panel and the pinned speaker overlay, both layouts, two
+shares, long names, and the card in five of them.
 
 | What | Result |
 | --- | --- |
-| 18 scenes of dialogs with actions (watch steps and the private preview, track pickers, creation, room and channel settings, profile, report, confirmation, crop) | One row each, in the footer, below the scrolling area, inside the dialog. No row left in a panel. |
-| The watch step's eight Tab stops, 1366×560 and 390×780 | 0 px of the focused control hidden. The last two stops are the footer's buttons. |
-| Enter in the address field | Submits through the footer's button. The dialog moves to the page step. |
-| A webpage start in the preview | The dialog closes. |
+| The entry | 96 × 44 px, was 181 × 48 |
+| The card | 300 × 88 px, inside the window at every width. In the phone form's presence row it opens above or below its action, as the space allows. |
+| Keyboard | Tab from the action reaches the slider. Three Left arrows move 80 to 77. Escape closes the card and focus returns to the action. |
 
-*Not rendered.* The watch dialog's embed step, the viewer's embed dialog and
-the retry step of an existing watch. They use the same component.
+*Not checked.* The real App. The stand-in accepts every call, so the window's
+real opacity and pass-through and the WebView's popover are yours to see.
+Touch is not checked.
 
-*One limit.* The retry step is one status line in a task dialog. The
-two-control floor shows there as the blank band the confirmation had. I
-left the floor as it is for task dialogs.
+*The stand-in, to render it again.* Set `piikNativeWindow` to `"integrated"`
+and `piikVoiceOverlay` on the page. Open the room's window. Give that window
+a `piikSetVoiceOverlay` that returns true and lists the modes. Dispatch
+`piik-native-window-ready` on the page with that window as its source.
+
+*One row remains.* At 900 px with two shares the pinned heading still takes a
+second row, as one complete group.
