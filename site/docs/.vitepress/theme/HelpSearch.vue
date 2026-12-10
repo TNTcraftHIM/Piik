@@ -12,6 +12,6 @@ function openSearch() {
   <button class="help-search" type="button" @click="openSearch">
     <span class="vp-icon DocSearch-Search-Icon" aria-hidden="true" />
     {{ lang === 'zh-CN' ? '搜索 Piik 文档中心' : 'Search Piik Documentation' }}
-    <kbd aria-hidden="true">/</kbd>
+    <kbd aria-hidden="true" />
   </button>
 </template>

@@ -181,13 +181,13 @@ impl Hub {
         let mut effects = self.authority.handle(connection, request, now());
         if let Some(checkpoint) = effects.checkpoint.take() {
             let saved = match &checkpoint {
-                Checkpoint::User(_) => self.storage.save_user(&self.authority, connection),
+                Checkpoint::User(user_id, _) => self.storage.save_user(&self.authority, *user_id),
                 Checkpoint::Header(_) | Checkpoint::HostedSummary => self.storage.save_header(&self.authority),
             };
             if let Err(error) = saved {
                 storage::report_storage_error("save-checkpoint", "domain-store", error.as_ref());
                 match checkpoint {
-                    Checkpoint::User(rollback) | Checkpoint::Header(rollback) => {
+                    Checkpoint::User(_, rollback) | Checkpoint::Header(rollback) => {
                         rollback.restore(&mut self.authority, &mut effects, now());
                     }
                     Checkpoint::HostedSummary => effects.events.push((connection, Event::Error {

@@ -25,6 +25,8 @@ import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
 import { launcherPost } from "../lib/launcher-request";
 import { debugSample, registerDebugCollector } from "../lib/debug";
+import { appDefaultProfileSchema } from "../channel/app-link";
+import type { ProfileUpdate } from "../channel/protocol";
 
 const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
 const addressFailureSchema = z.object({
@@ -68,6 +70,7 @@ const launcherStateSchema = z.object({
   windowNavigation: z.boolean().default(false),
   websitePermissionReset: z.boolean().default(false),
   quitPreference: quitChoiceSchema.optional(),
+  defaultProfile: appDefaultProfileSchema.default({ name: "", avatar: null }),
   lan: z.object({
     addresses: z.array(z.object({ address: z.string(), name: z.string() })),
     selected: z.string(),
@@ -110,6 +113,7 @@ export function AppLauncherPage() {
   usePageTitle(composeDocumentTitle(bookmarksOnly ? t("client.sites.title") : null));
   const { update } = useReleaseUpdate(bookmarksOnly ? undefined : build);
   const [siteBusy, setSiteBusy] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
   const siteRequest = useRef<AbortController | null>(null);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch" | "settings">();
@@ -333,6 +337,24 @@ export function AppLauncherPage() {
     }
   }
 
+  async function saveDefaultProfile(update: ProfileUpdate): Promise<void> {
+    const finish = beginStateChange();
+    setProfileBusy(true);
+    try {
+      const response = await launcherPost("profile", update);
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        const reason = body && typeof body === "object" && "reason" in body && typeof body.reason === "string" ? body.reason : "";
+        throw new Error(reason || "default_profile_save_failed");
+      }
+      const parsed = z.object({ profile: appDefaultProfileSchema }).parse(body);
+      setServerState(previous => previous && { ...previous, defaultProfile: parsed.profile });
+    } finally {
+      setProfileBusy(false);
+      finish();
+    }
+  }
+
   // One press starts the site as it last started. The record is the App's, so the App builds that
   // start and this page names nothing. A start that fails returns to the form, where its reason
   // and every remedy are.
@@ -486,6 +508,13 @@ export function AppLauncherPage() {
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
           bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} onRetryBookmarks={navigation.retry}
           onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
+          profile={{
+            name: serverState?.defaultProfile.name ?? "",
+            avatar: serverState?.defaultProfile.avatar ?? null,
+            ready: serverState !== undefined,
+            busy: profileBusy,
+            onSave: saveDefaultProfile,
+          }}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>

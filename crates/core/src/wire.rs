@@ -30,6 +30,8 @@ pub enum Command {
         #[serde(flatten)]
         version: ProductVersion,
         name: String,
+        #[serde(default, deserialize_with = "avatar", skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
         credential: Option<String>,
         owner_key: Option<String>,
         session_id: Option<String>,
@@ -63,6 +65,9 @@ pub enum Command {
         ids: Option<Vec<Uuid>>,
         after: Option<Uuid>,
         query: Option<String>,
+    },
+    HideOfflineMember {
+        user_id: Uuid,
     },
     UpdateDomain {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -426,6 +431,14 @@ pub(crate) fn title(value: &str) -> Option<String> {
 }
 
 pub const IDENTITY_IMAGE_URL_BYTES: usize = 24 * 1024;
+
+pub fn valid_identity_image(value: &str) -> bool {
+    identity_image(value)
+}
+
+pub fn valid_member_name(name: &str) -> bool {
+    crate::identity::valid_member_name(name)
+}
 
 pub(crate) fn identity_image(value: &str) -> bool {
     value.len() <= IDENTITY_IMAGE_URL_BYTES && raster_image(value)
@@ -1442,6 +1455,8 @@ pub struct UserSummary {
     pub id: Uuid,
     pub name: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1460,6 +1475,8 @@ pub struct ChannelInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removable_rooms: Vec<RemovableRoom>,
     pub user_count: usize,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub directory_version: u64,
     pub history_window: usize,
     pub id: Uuid,
     pub name: String,

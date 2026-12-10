@@ -747,6 +747,7 @@ pub(crate) async fn serve_owned(
         .layer(middleware::map_request(web::static_range))
         .route("/connect-discovery", get(discovery))
         .route("/health", get(health))
+        .route("/profile", get(app_profile))
         .route("/rooms", get(upgrade))
         .merge(whip::routes())
         .route("/rooms/{domain}/{user}/{room}/backup", get(backup::export))
@@ -761,6 +762,10 @@ pub(crate) async fn serve_owned(
         .route(
             "/api/client-launcher/bookmarks/{id}",
             axum::routing::delete(delete_bookmark),
+        )
+        .route(
+            "/api/client-launcher/profile",
+            get(launcher_profile).post(save_launcher_profile),
         )
         .route(LAUNCHER_OPEN_PATH, post(open_window))
         .route("/api/client-launcher/website-permissions", post(reset_website_permissions))
@@ -974,6 +979,7 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
     let path = request.uri().path();
     let discovery = path == "/connect-discovery";
     let health = path == "/health";
+    let profile = path == "/profile";
     let backup = path.starts_with("/rooms/");
     let whip_methods = request
         .extensions()
@@ -1008,12 +1014,12 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
             return StatusCode::FORBIDDEN.into_response();
         }
     }
-    if ((health || backup) || (whip_methods.is_some() && origin.is_some())) && !allowed {
-        log::warn!(target: "piik.app", "{}", json!({"event":"site_access_denied","operation":if health {"health"} else if backup {"rooms"} else {"whip"},"status":403}));
+    if ((health || backup || profile) || (whip_methods.is_some() && origin.is_some())) && !allowed {
+        log::warn!(target: "piik.app", "{}", json!({"event":"site_access_denied","operation":if health {"health"} else if profile {"profile"} else if backup {"rooms"} else {"whip"},"status":403}));
         return StatusCode::FORBIDDEN.into_response();
     }
     let cors =
-        origin.filter(|_| discovery || ((health || backup || whip_methods.is_some()) && allowed));
+        origin.filter(|_| discovery || ((health || backup || profile || whip_methods.is_some()) && allowed));
     let private_network = headers
         .get("access-control-request-private-network")
         .is_some_and(|value| value == "true");
@@ -1027,7 +1033,7 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
                 .insert("accept-post", "application/sdp".parse().unwrap());
         }
         response
-    } else if request.method() == axum::http::Method::OPTIONS && (discovery || health || backup) {
+    } else if request.method() == axum::http::Method::OPTIONS && (discovery || health || backup || profile) {
         StatusCode::NO_CONTENT.into_response()
     } else {
         next.run(request).await
@@ -1042,15 +1048,23 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
         response.headers_mut().insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
             whip_methods
-                .unwrap_or(if backup { "GET, PUT, POST, OPTIONS" } else { "GET" })
+                .unwrap_or(if backup {
+                    "GET, PUT, POST, OPTIONS"
+                } else if profile {
+                    "GET, OPTIONS"
+                } else {
+                    "GET"
+                })
                 .parse()
                 .unwrap(),
         );
-        if backup || whip_methods.is_some() {
+        if backup || profile || whip_methods.is_some() {
             response.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
                 if backup {
                     "Authorization, Content-Type, X-Piik-Credential"
+                } else if profile {
+                    "Authorization"
                 } else {
                     "Authorization, Content-Type"
                 }
@@ -1144,9 +1158,11 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
             .and_then(|record| record.public_origin.as_deref()),
         _ => None,
     };
+    let default_profile = registry.sites.default_profile()?;
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
         "ownedSites":registry.local.as_ref().map(|local| std::iter::once(local.origin.as_str())
             .chain(invitation.as_deref()).collect::<Vec<_>>()).unwrap_or_default(),
+        "defaultProfile": default_profile,
         "version":BUILD_VERSION,"revision":BUILD_REVISION,
         "packageTarget":PACKAGE_TARGET,"controlPort":port});
     if let Some(origin) = public_origin {
@@ -1190,6 +1206,76 @@ async fn set_quit_preference(State(app): State<Arc<App>>, Json(choice): Json<Qui
     }
     app.registry.lock().await.sites.set_quit_preference(choice).map_err(operation_failure(SAVE_SETTINGS))?;
     Ok(Json(json!(choice)))
+}
+fn optional_nullable<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+#[derive(Deserialize)]
+struct SaveDefaultProfile {
+    name: Option<String>,
+    #[serde(default, deserialize_with = "optional_nullable")]
+    avatar: Option<Option<String>>,
+}
+async fn app_profile(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult {
+    if crate::backup::bearer(&headers) != Some(app.token.as_str()) {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"detail":"forbidden"}))));
+    }
+    let profile = app
+        .registry
+        .lock()
+        .await
+        .sites
+        .default_profile()
+        .map_err(operation_failure(READ_LAUNCHER))?;
+    Ok(Json(serde_json::to_value(profile).map_err(anyhow::Error::from).map_err(operation_failure(READ_LAUNCHER))?))
+}
+async fn launcher_profile(State(app): State<Arc<App>>) -> ApiResult {
+    let profile = app
+        .registry
+        .lock()
+        .await
+        .sites
+        .default_profile()
+        .map_err(operation_failure(READ_LAUNCHER))?;
+    Ok(Json(json!({"profile": profile})))
+}
+async fn save_launcher_profile(
+    State(app): State<Arc<App>>,
+    Json(request): Json<SaveDefaultProfile>,
+) -> ApiResult {
+    let name = match request.name {
+        Some(value) => {
+            let trimmed = value.trim().to_owned();
+            if !piik_core::wire::valid_member_name(&trimmed) {
+                return Err((StatusCode::BAD_REQUEST, Json(json!({"reason":"invalid_name","detail":"Invalid nickname"}))));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    if let Some(Some(image)) = &request.avatar {
+        if !piik_core::wire::valid_identity_image(image) {
+            return Err((StatusCode::BAD_REQUEST, Json(json!({"reason":"invalid_identity_image","detail":"Invalid identity image"}))));
+        }
+    }
+    let registry = app.registry.lock().await;
+    let mut current = registry
+        .sites
+        .default_profile()
+        .map_err(operation_failure(READ_LAUNCHER))?;
+    if let Some(next_name) = name {
+        current.name = next_name;
+    }
+    if let Some(next_avatar) = request.avatar {
+        current.avatar = next_avatar;
+    }
+    registry
+        .sites
+        .set_default_profile(&current)
+        .map_err(operation_failure(SAVE_SETTINGS))?;
+    Ok(Json(json!({"profile": current})))
 }
 async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
     launcher_view(&app).await.map(Json).map_err(operation_failure(READ_LAUNCHER))
@@ -5095,6 +5181,158 @@ mod lifecycle_tests {
         tab_b.close(None).await.unwrap();
         stop.send_replace(true);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn default_profile_persists_in_launcher_and_requires_approved_bearer_on_loopback() {
+        let directory = tempfile::tempdir().unwrap();
+        let assets = directory.path().join("web");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("index.html"), "launcher").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (ready, entry) = oneshot::channel();
+        let (stop, stopped) = oneshot::channel();
+        let service = tokio::spawn(serve(
+            listener,
+            Config {
+                data_root: directory.path().into(),
+                assets,
+                open_browser: false,
+                terminal_notice: None,
+                page_player: None,
+                website_permission_reset: None,
+                window_navigation: None,
+                cloudflared: PathBuf::new(),
+                ice_servers: vec![],
+            },
+            async { let _ = stopped.await; },
+            Some(ready),
+        ));
+        timeout(IO_TIMEOUT, entry).await.unwrap().unwrap();
+        let client = reqwest::Client::builder().timeout(IO_TIMEOUT).build().unwrap();
+        let remote = "https://friends.example";
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+        let json_body = |response: reqwest::Response| async move {
+            serde_json::from_str::<Value>(&response.text().await.unwrap()).unwrap()
+        };
+
+        // Initial default profile is empty in launcher state.
+        let initial = json_body(client.get(format!("{origin}/api/client-launcher")).send().await.unwrap()).await;
+        assert_eq!(initial["defaultProfile"], json!({"name": "", "avatar": null}));
+
+        // Foreign origins cannot read or write launcher profile management.
+        assert_eq!(
+            client.post(format!("{origin}/api/client-launcher/profile"))
+                .header("Origin", remote)
+                .header("Content-Type", "application/json")
+                .body(json!({"name": "Mallory"}).to_string())
+                .send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Invalid name / image rejected with 400.
+        assert_eq!(
+            client.post(format!("{origin}/api/client-launcher/profile"))
+                .header("Origin", &origin)
+                .header("Content-Type", "application/json")
+                .body(json!({"name": "a".repeat(piik_core::MEMBER_NAME_UTF16_LIMIT + 1)}).to_string())
+                .send().await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            client.post(format!("{origin}/api/client-launcher/profile"))
+                .header("Origin", &origin)
+                .header("Content-Type", "application/json")
+                .body(json!({"avatar": "https://evil.example/a.png"}).to_string())
+                .send().await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        // Launcher saves name + avatar; partial update preserves untouched field; null clears avatar.
+        let saved = json_body(
+            client.post(format!("{origin}/api/client-launcher/profile"))
+                .header("Origin", &origin)
+                .header("Content-Type", "application/json")
+                .body(json!({"name": "  Ada  ", "avatar": png}).to_string())
+                .send().await.unwrap(),
+        ).await;
+        assert_eq!(saved, json!({"profile": {"name": "Ada", "avatar": png}}));
+        let renamed = json_body(
+            client.post(format!("{origin}/api/client-launcher/profile"))
+                .header("Origin", &origin)
+                .header("Content-Type", "application/json")
+                .body(json!({"name": "Ada Lovelace"}).to_string())
+                .send().await.unwrap(),
+        ).await;
+        assert_eq!(renamed, json!({"profile": {"name": "Ada Lovelace", "avatar": png}}));
+
+        // Discovery and health never expose profile data.
+        let disc = json_body(client.get(format!("{origin}/connect-discovery")).header("Origin", remote).send().await.unwrap()).await;
+        assert!(disc.get("defaultProfile").is_none() && disc.get("profile").is_none());
+
+        // Unapproved origin gets 403 on /profile.
+        assert_eq!(
+            client.get(format!("{origin}/profile")).header("Origin", remote).send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Approve remote origin via launcher; /health returns token without profile data.
+        assert_eq!(
+            client.post(format!("{origin}/api/client-launcher/site"))
+                .header("Origin", &origin)
+                .header("Content-Type", "application/json")
+                .body(json!({"site": remote, "allowed": true}).to_string())
+                .send().await.unwrap().status(),
+            StatusCode::OK
+        );
+        let health_body = json_body(client.get(format!("{origin}/health")).header("Origin", remote).send().await.unwrap()).await;
+        assert!(health_body.get("defaultProfile").is_none() && health_body.get("profile").is_none());
+        let token = health_body["token"].as_str().unwrap().to_owned();
+
+        // Preflight OPTIONS for approved origin advertises Authorization header.
+        let preflight = client.request(reqwest::Method::OPTIONS, format!("{origin}/profile"))
+            .header("Origin", remote)
+            .send().await.unwrap();
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        assert_eq!(preflight.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], remote);
+        assert_eq!(preflight.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS], "Authorization");
+
+        // Approved origin without Bearer or with wrong Bearer gets 403; with valid Bearer gets 200.
+        assert_eq!(
+            client.get(format!("{origin}/profile")).header("Origin", remote).send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            client.get(format!("{origin}/profile"))
+                .header("Origin", remote)
+                .header("Authorization", "Bearer wrong-token")
+                .send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let fetched = json_body(
+            client.get(format!("{origin}/profile"))
+                .header("Origin", remote)
+                .header("Authorization", format!("Bearer {token}"))
+                .send().await.unwrap(),
+        ).await;
+        assert_eq!(fetched, json!({"name": "Ada Lovelace", "avatar": png}));
+
+        // Clearing avatar persists null in app.sqlite.
+        let cleared = json_body(
+            client.post(format!("{origin}/api/client-launcher/profile"))
+                .header("Origin", &origin)
+                .header("Content-Type", "application/json")
+                .body(json!({"avatar": null}).to_string())
+                .send().await.unwrap(),
+        ).await;
+        assert_eq!(cleared, json!({"profile": {"name": "Ada Lovelace", "avatar": null}}));
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        assert_eq!(sites.default_profile().unwrap(), sites::DefaultProfile { name: "Ada Lovelace".into(), avatar: None });
+
+        let _ = stop.send(());
+        timeout(IO_TIMEOUT, service).await.unwrap().unwrap().unwrap();
     }
 }
 

@@ -253,6 +253,7 @@ export interface ChannelActions {
   loadLatestHistory(roomId: string): Promise<void>;
   attachments: ChannelAttachments;
   updateProfile(profile: ProfileUpdate): Promise<void>;
+  hideOfflineMember(userId: string): Promise<void>;
   updateDomain(settings: Partial<DomainSettings>): Promise<void>;
   setRoomCreationPolicy(policy: RoomCreationPolicy): Promise<void>;
   hostMediaTargets(signal?: AbortSignal): Promise<HostMediaTarget[]>;

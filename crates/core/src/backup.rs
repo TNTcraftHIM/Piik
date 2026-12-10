@@ -166,6 +166,7 @@ impl DomainMetadata {
 
 /// Streaming archive validation retains identity keys, never profile contents.
 pub struct DomainArchiveCheck {
+    owner_id: Uuid,
     seen: BTreeSet<Uuid>,
     required: BTreeSet<Uuid>,
 }
@@ -174,6 +175,7 @@ impl DomainArchiveCheck {
     pub fn new(metadata: &DomainArchiveMetadata) -> Result<Self, &'static str> {
         metadata.validate()?;
         Ok(Self {
+            owner_id: metadata.state.owner_id,
             seen: BTreeSet::new(),
             required: std::iter::once(metadata.state.owner_id)
                 .chain(metadata.state.restorable_rooms.values().copied())
@@ -190,6 +192,9 @@ impl DomainArchiveCheck {
     }
     pub fn accept(&mut self, user: &StoredUser) -> Result<(), &'static str> {
         user.validate()?;
+        if user.id == self.owner_id && user.unlisted {
+            return Err("invalid_state");
+        }
         if !self.seen.insert(user.id) {
             return Err("invalid_state");
         }

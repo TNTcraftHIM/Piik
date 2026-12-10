@@ -59,6 +59,7 @@ export function LauncherDesignPreview() {
   const [publicEntry, setPublicEntry] = useState({ existing: false, origin: "https://piik.example" });
   const [publicError, setPublicError] = useState<string>();
   const [notice, setNotice] = useState("");
+  const [defaultProfile, setDefaultProfile] = useState<{ name: string; avatar: string | null }>({ name: "", avatar: null });
   function openSite(_site: PreviewDestination) {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
@@ -66,7 +67,20 @@ export function LauncherDesignPreview() {
     <main><LauncherWorkspace header={{ appVersion: "3.0", appControl: app, diagnosticControl: null }}
       bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
       onAddBookmark={() => { setManagedOrigin(undefined); setDialog("add"); }}
-      onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }} ready={ready}
+      onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }}
+      profile={{
+        name: defaultProfile.name,
+        avatar: defaultProfile.avatar,
+        ready: true,
+        busy: false,
+        onSave: async update => {
+          setDefaultProfile(previous => ({
+            name: update.name !== undefined ? update.name : previous.name,
+            avatar: update.avatar !== undefined ? update.avatar : previous.avatar,
+          }));
+        },
+      }}
+      ready={ready}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>

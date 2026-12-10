@@ -704,7 +704,7 @@ fn failed_profile_save_preserves_expiry_and_discards_the_unconfirmed_change() {
 
     let mut effects = apply(&mut core, owner,
         json!({"type":"set_profile","name":"Unconfirmed","requestId":"edit"}), 20_000);
-    let Some(piik_core::Checkpoint::User(rollback)) = effects.checkpoint.take() else {
+    let Some(piik_core::Checkpoint::User(_, rollback)) = effects.checkpoint.take() else {
         panic!("a profile change must be saved")
     };
     rollback.restore(&mut core, &mut effects, 20_000);
@@ -887,4 +887,149 @@ fn profile_update_and_clear_follow_the_user_across_live_endpoints() {
         .find(|user| user["id"] == user_id.to_string())
         .unwrap()["avatar"]
         .is_null());
+}
+
+#[test]
+fn offline_member_cleanup_hides_from_directory_retains_identity_and_relists_on_return() {
+    use piik_core::backup::{DomainArchiveCheck, DomainMetadata};
+
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    let owner_conn = Uuid::new_v4();
+    let guest_conn = Uuid::new_v4();
+    let (owner_session, _, owner_snap) = join(&mut core, owner_conn, true, 0);
+    let owner_id = owner_snap.sessions.iter().find(|s| s.id == owner_session).unwrap().user_id;
+    let (guest_session, guest_cred, guest_snap) = join(&mut core, guest_conn, false, 0);
+    let guest_id = guest_snap.sessions.iter().find(|s| s.id == guest_session).unwrap().user_id;
+    apply(
+        &mut core,
+        guest_conn,
+        json!({"type":"set_profile","name":"ReturningFriend","requestId":"name"}),
+        1,
+    );
+
+    let profile_query = |core: &mut Authority, conn: Uuid, query: Option<&str>, now: u64| {
+        apply(
+            core,
+            conn,
+            json!({"type":"profiles","requestId":"q","query":query}),
+            now,
+        )
+        .events
+        .into_iter()
+        .find_map(|(_, event)| match event {
+            Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor }, .. } => {
+                Some((profiles, total, next_cursor))
+            }
+            _ => None,
+        })
+        .unwrap()
+    };
+
+    let reply_error = |effects: &piik_core::Effects, conn: Uuid, req: &str| -> Option<String> {
+        effects.events.iter().find_map(|(to, event)| match event {
+            Event::Reply { request_id, result: ReplyResult::Error { code }, .. }
+                if *to == conn && request_id == req => Some(code.clone()),
+            _ => None,
+        })
+    };
+
+    // Non-manager cannot hide anyone.
+    let denied = apply(&mut core, guest_conn, json!({"type":"hide_offline_member","userId":owner_id,"requestId":"deny"}), 2);
+    assert_eq!(reply_error(&denied, guest_conn, "deny").as_deref(), Some("forbidden"));
+    // Owner cannot hide self or unknown user.
+    let self_hide = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":owner_id,"requestId":"self"}), 2);
+    assert_eq!(reply_error(&self_hide, owner_conn, "self").as_deref(), Some("forbidden"));
+    let unknown = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":Uuid::new_v4(),"requestId":"missing"}), 2);
+    assert_eq!(reply_error(&unknown, owner_conn, "missing").as_deref(), Some("unknown_user"));
+    // Online user, linked Native helper session, and recovering user (within 20 s) cannot be hidden.
+    let helper_conn = Uuid::new_v4();
+    let (helper_session, _, _) = welcome(
+        apply(
+            &mut core,
+            helper_conn,
+            json!({"type":"join","canUsePeerTransport":true,"credential":guest_cred,"name":"","appForwardingLimit":null}),
+            2,
+        ),
+        helper_conn,
+    );
+    apply(&mut core, guest_conn, json!({"type":"set_helper","helperSessionId":helper_session}), 2);
+    let online = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"online"}), 2);
+    assert_eq!(reply_error(&online, owner_conn, "online").as_deref(), Some("user_online"));
+    core.disconnect(guest_conn, 100);
+    let recovering = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"recovering"}), 10_000);
+    assert_eq!(reply_error(&recovering, owner_conn, "recovering").as_deref(), Some("user_online"));
+    // Even after the Browser session expires at 25_000, the surviving linked Native session still blocks hide.
+    let linked_alive = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"linked"}), 25_000);
+    assert_eq!(reply_error(&linked_alive, owner_conn, "linked").as_deref(), Some("user_online"));
+    core.disconnect(helper_conn, 25_000);
+    let helper_recovering = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"helper_rec"}), 35_000);
+    assert_eq!(reply_error(&helper_recovering, owner_conn, "helper_rec").as_deref(), Some("user_online"));
+
+    // After all sessions expire (50_000), owner hides the offline member; verify rollback first.
+    let mut rolled = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"rollback"}), 50_000);
+    let Some(piik_core::Checkpoint::User(saved_id, rollback)) = rolled.checkpoint.take() else {
+        panic!("hide_offline_member must checkpoint the target user");
+    };
+    assert_eq!(saved_id, guest_id);
+    rollback.restore(&mut core, &mut rolled, 50_000);
+    assert_eq!(reply_error(&rolled, owner_conn, "rollback").as_deref(), Some("storage_failed"));
+    assert_eq!(profile_query(&mut core, owner_conn, None, 50_000).1, 2);
+
+    // Commit hide_offline_member for real.
+    let mut hidden = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"hide"}), 50_001);
+    let Some(piik_core::Checkpoint::User(saved_id, _)) = hidden.checkpoint.take() else {
+        panic!("hide_offline_member must checkpoint the target user");
+    };
+    assert_eq!(saved_id, guest_id);
+    let snap = state(&hidden, owner_conn);
+    assert_eq!(snap.channel.user_count, 1);
+    assert_eq!(snap.channel.directory_version, 1);
+
+    // Repeat hide is an idempotent no-op without extra checkpoint.
+    let repeat = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"repeat"}), 50_002);
+    assert!(repeat.checkpoint.is_none());
+
+    // Directory listing omits hidden member, while ID lookup and mention search keep retained identity.
+    let (listed, listed_total, _) = profile_query(&mut core, owner_conn, None, 50_003);
+    assert_eq!(listed_total, 1);
+    assert!(listed.iter().all(|user| user.id != guest_id));
+    let by_id = profiles(&mut core, owner_conn, vec![guest_id], 50_003);
+    assert_eq!(by_id.len(), 1);
+    assert_eq!(by_id[0].name, "ReturningFriend");
+    let (mentions, mention_total, _) = profile_query(&mut core, owner_conn, Some("returning"), 50_003);
+    assert_eq!(mention_total, 1);
+    assert_eq!(mentions[0].id, guest_id);
+
+    // Backup archive preserves unlisted state and refuses unlisted channel owner.
+    let metadata = DomainMetadata { version: 3, state: core.export_state(), owner_key: "owner".into() };
+    let archive = metadata.archive_metadata().unwrap();
+    let restored = archive.clone().into_metadata(metadata.users().to_vec()).unwrap().into_authority(vec![]).unwrap();
+    let restored_meta = DomainMetadata { version: 3, state: restored.export_state(), owner_key: "owner".into() };
+    assert!(restored_meta.users().iter().find(|u| u.id == guest_id).unwrap().unlisted);
+    let mut bad_owner = metadata.users().to_vec();
+    bad_owner.iter_mut().find(|u| u.id == owner_id).unwrap().unlisted = true;
+    let mut check = DomainArchiveCheck::new(&archive).unwrap();
+    assert_eq!(bad_owner.iter().try_for_each(|u| check.accept(u)), Err("invalid_state"));
+
+    // Fresh credential with the same nickname creates a distinct member.
+    let impostor_conn = Uuid::new_v4();
+    let impostor = apply(&mut core, impostor_conn, json!({"type":"join","name":"ReturningFriend"}), 50_004);
+    let impostor_id = impostor.events.iter().find_map(|(to, event)| match event {
+        Event::Welcome { self_profile, .. } if *to == impostor_conn => Some(self_profile.id),
+        _ => None,
+    }).unwrap();
+    assert_ne!(impostor_id, guest_id);
+
+    // Authenticated return with the original credential relists and checkpoints the returning user.
+    let returning_conn = Uuid::new_v4();
+    let mut returned = apply(&mut core, returning_conn, json!({"type":"join","name":"Ignored","credential":guest_cred}), 50_005);
+    let Some(piik_core::Checkpoint::User(relisted_id, _)) = returned.checkpoint.take() else {
+        panic!("returning unlisted member must checkpoint relisting");
+    };
+    assert_eq!(relisted_id, guest_id);
+    let returned_snap = state(&returned, owner_conn);
+    assert_eq!(returned_snap.channel.user_count, 3);
+    let (after_return, total_after_return, _) = profile_query(&mut core, owner_conn, None, 50_006);
+    assert_eq!(total_after_return, 3);
+    assert!(after_return.iter().any(|u| u.id == guest_id && u.name == "ReturningFriend"));
 }

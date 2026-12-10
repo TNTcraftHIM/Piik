@@ -70,7 +70,7 @@ pub struct Effects {
 }
 
 pub enum Checkpoint {
-    User(Rollback),
+    User(Uuid, Rollback),
     Header(Rollback),
     /// The host already committed its policy. Its directory projection follows it.
     HostedSummary,
@@ -732,6 +732,7 @@ impl Authority {
             version,
             snapshot_form,
             name,
+            avatar,
             credential,
             owner_key,
             session_id,
@@ -766,6 +767,7 @@ impl Authority {
                 version,
                 snapshot_form,
                 name: &name,
+                avatar: avatar.as_deref(),
                 credential: credential.as_deref(),
                 owner_key: owner_key.as_deref(),
                 resume: session_id.as_deref(),
@@ -779,12 +781,12 @@ impl Authority {
             now,
         ) {
             Ok(admitted) => {
-                effects.checkpoint = before.map(Checkpoint::User);
                 if let Some(old) = admitted.replaced_connection {
                     effects.close.push(old);
                 }
                 let session_id = admitted.session_id;
                 let user_id = self.channel.identity.sessions[&session_id].user_id;
+                effects.checkpoint = before.map(|rollback| Checkpoint::User(user_id, rollback));
                 let welcome = match snapshot_form {
                     SnapshotForm::Full => Event::Welcome {
                         version: PRODUCT_VERSION,

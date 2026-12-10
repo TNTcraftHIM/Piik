@@ -414,6 +414,7 @@ pub(super) mod tests {
                 can: vec![],
                 removable_rooms: vec![],
                 user_count: 0,
+                directory_version: 0,
                 history_window: 100,
                 id: id(10),
                 name: "input".into(),

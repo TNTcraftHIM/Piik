@@ -138,7 +138,8 @@
   scrollbar-width: thin;
 }
 .c3-workspace-notices:empty { display: none; }
-.c3-people-panel { grid-column: 3; grid-row: 3 / 5; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-inline: 12px; background: var(--paper); }
+/* The room gives People its size: a long list scrolls inside and never sizes the room's rows. */
+.c3-people-panel { grid-column: 3; grid-row: 3 / 5; display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; padding-inline: 12px; background: var(--paper); }
 .c3-people-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; min-height: 52px; }
 .c3-people-panel h2 { display: flex; align-items: baseline; gap: 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-people-panel h2 > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
@@ -162,6 +163,10 @@
 .c3-person-actions .lr-btn,
 .c3-identity .c3-profile-pawn,
 .c3-identity > .lr-comic-tip-wrap > .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
+/* A hide that fails says why on a line of its own under the name. */
+.c3-person:has(.c3-person-hide-control > .c3-settings-error) .c3-person-actions { flex-basis: 100%; margin-inline-start: 0; }
+.c3-person-hide-control { display: grid; gap: 4px; justify-items: end; min-width: 0; }
+.c3-person-hide-control:has(> .c3-settings-error) { width: 100%; }
 .c3-person strong { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
 .c3-people-panel .c3-person strong { flex-wrap: nowrap; }
 .c3-room-people .c3-person strong { row-gap: 0; }
