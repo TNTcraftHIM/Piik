@@ -11,6 +11,10 @@ maintenance line.
 
 ## First public 3.0 release
 
+The owner targets 12–13 December 2026. Work toward a matched release candidate
+on 11 December, prioritizing the remaining first-release media work and
+reproducible failures of the supported core flows.
+
 The release waits for the public contract, the major-version cutover, the
 accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 and the [codec and adaptation contract](./standards/media-quality.md),
@@ -125,6 +129,10 @@ independent networks continue under [Next](#next).
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
+  For the beta.136 campus Windows-to-cellular App failure, correlate the phone's
+  candidate collection and signaling with the computer's applied answer and
+  subsequent ICE failure. The computer's working local preview and terminal
+  candidate statistics do not establish the remote failure's cause.
 ### Reports awaiting field reproduction or retest
 
 - [ ] **Room writer replacement during sharing.** Identify what replaces the
@@ -203,12 +211,12 @@ independent networks continue under [Next](#next).
   reaches the Browser decoder path but its callback is discarded; playback
   resumes on the next IDR. A later return with measured pacing headroom
   presents the first IDR despite the same payload-type and profile change.
-  Locate the startup delay between transport admission and decoder scheduling,
-  then distinguish decoder failure from callback timestamp-map invalidation.
-  Determine whether initial cadence compensation removes the startup
-  backlog. A controlled source-time measurement confirms the existing bitrate
-  compensation reaches its grant in steady state; the higher Browser receive
-  counter also includes RTX payload and is not encoded production.
+  Correlate complete-AU arrival and frame-buffer release with decoder scheduling
+  during a failed startup; aggregate emitted/decoded counters do not identify
+  each queued frame. Retest the corrected initial cadence compensation under
+  startup contention. It reaches the grant earlier in the controlled source-time
+  comparison, which did not reproduce the old pause. The higher Browser receive
+  counter includes RTX payload and is not encoded production.
   Neither a payload-type policy change nor matched-profile derived encoding
   has a demonstrated remedy yet. Retest the reporting setup in a matched package.
   Distinguish freezes from
