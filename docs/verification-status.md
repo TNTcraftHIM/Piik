@@ -381,15 +381,17 @@ visible frame callback on the same track. Auto format, Auto execution and the
 and guest remained visible in split screen, and the captured output was
 320×314. This establishes the software presentation path on that emulator.
 
-A subsequent stock beta.134 control applied 150 seconds of pressure to both
-vCPUs while the App and Chrome shared the emulator. Software AV1 kept presenting;
-both observed encoder lifetimes reported zero CPU restriction and rising
-bandwidth restriction. Dimensions changed and the encoder identity was replaced.
-The receiver added 688 decoded frames and 619 presentation callbacks. This
-control did not reach the continuous CPU-return condition; shared-device load
-and low presentation cadence cannot establish it. Sustained software-overload
-return remains open. Opus samples continued with zero measured energy, so this
-control does not verify audible source sound.
+A stock beta.136 control promoted software AV1 with Auto format, Auto execution
+and a 0.75 Mbps ceiling. The same-flow acceptance and presentation receipts,
+active Native output and Chrome callbacks established the switch. It then
+applied 150 seconds of pressure to both vCPUs while App and Chrome shared the
+emulator. AV1 kept presenting through mixed CPU and bandwidth limitation and
+encoder replacement. The highest sampled CPU total in one encoder lifetime was
+9.831 seconds; the continuous 40-second CPU-return condition was not established.
+Shared-device load and low presentation cadence cannot establish that condition.
+The selected output remained AV1 and its allocation recovered after pressure.
+Sustained software-overload return remains open. Opus samples continued with zero
+measured energy, so this control does not verify audible source sound.
 
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated
