@@ -1,4 +1,5 @@
-import { debugError, debugEvent } from "../lib/debug";
+import type { ReceiverHistory } from "./media";
+import { boundedDiagnosticSample, debugError, debugEvent } from "../lib/debug";
 import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-codec";
 import type { LaneData } from "./byte-delivery";
 import { control_queue_frames, data_frame_bytes } from "../../../crates/browser/pkg/piik_browser";
@@ -137,6 +138,7 @@ interface PictureTrial {
 
 interface TransportOptions {
   identity?: { sessionId: string; pairId: string; peerId: string };
+  receiverHistory?(): ReceiverHistory | undefined;
   polite: boolean;
   iceServers: RTCIceServer[];
   canReceiveVideoLayers?: boolean;
@@ -256,13 +258,27 @@ export class ChannelTransport {
   constructor(private options: TransportOptions) {
     this.pc = new RTCPeerConnection({ iceServers: options.iceServers, bundlePolicy: "max-bundle" });
     const transport = this;
-    this.releaseDebug = observeDebugConnection(this.pc, { role: "channel-peer", ...options.identity,
+    const identity = { role: "channel-peer", ...options.identity,
       get outgoing() { return [...transport.sending].map(([flowId, output]) => ({ flowId,
         trackIds: output.senders.flatMap(({ sender }) => sender.track ? [sender.track.id] : []) })); },
       get incoming() { return [...transport.receiving].flatMap(([streamId, stream]) => {
         const flowId = transport.remoteIds.get(streamId);
         return flowId ? [{ flowId, trackIds: stream.getTracks().map(track => track.id) }] : [];
       }); },
+    };
+    this.releaseDebug = observeDebugConnection(this.pc, identity, sample => {
+      const incoming = identity.incoming, pairId = options.identity?.pairId, history = options.receiverHistory?.();
+      if (!pairId || !incoming.length || !history) return;
+      history.retainReceiverStats(boundedDiagnosticSample(sample).then(async report => {
+        const recorded: (Promise<void> | void)[] = [];
+        report.forEach(row => {
+          if (row.type !== "inbound-rtp" || (row.kind !== "audio" && row.kind !== "video")) return;
+          const input = incoming.find(input => input.trackIds.includes(row.trackIdentifier));
+          if (input) recorded.push(history.recordReceiver(pairId, input.flowId, { stage: "inbound_stats", kind: row.kind,
+            bytesReceived: row.bytesReceived, packetsReceived: row.packetsReceived, framesDecoded: row.framesDecoded }));
+        });
+        await Promise.all(recorded);
+      }));
     });
     this.pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return;

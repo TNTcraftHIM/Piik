@@ -626,7 +626,7 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
         can_receive_video_layers: false,
         id: Uuid::new_v4(),
         peer_id: Uuid::new_v4(),
-        udp_preparation: Some(piik_core::wire::UdpPreparation::Available),
+        udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())),
         rooms: vec!["initial".into()],
         incoming: vec![],
         outgoing: vec![],
@@ -650,7 +650,7 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
     d.update(vec![plan.clone()], vec![], vec![], vec![]).await;
     assert_eq!(d.preparings[&plan.id].task.id(), task);
     assert_eq!(d.pairs[&plan.id].plan.rooms, vec!["latest"]);
-    assert_eq!(d.preparings[&plan.id].instance, d.pairs[&plan.id].pc.instance);
+    assert_eq!(d.preparings[&plan.id].exchange.connection_id, d.pairs[&plan.id].pc.instance);
     d.update(vec![], vec![], vec![], vec![]).await;
     assert!(d.preparings.is_empty() && d.pairs.is_empty() && retired.is_finished());
     while let Ok(event) = commands.try_recv() {

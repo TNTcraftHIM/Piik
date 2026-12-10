@@ -40,6 +40,14 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Diagnostic field coverage.** Exercise the matched App/page package with
+  a failed attempt, a presented receiver, ordinary leave and restart/export.
+  Correlate retained grant, flow and publication identities with terminal
+  statistics and observed presentation, including Browser-owned receive paths.
+  Distinguish unavailable measurement from zero and transport from presentation.
+  Network-path history does not identify an OS network switch: the existing
+  interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
+  remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
 - [ ] **Domain replacement and shutdown settlements.** Bind pending hosted-room
   operations to the authority they started under and drain owned tasks on shutdown.
   A completed Native deletion must not clear a restored authority's pending
@@ -121,7 +129,14 @@ independent networks continue under [Next](#next).
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
-- [ ] **Current candidate priority: NAT connectivity.** Verify relay discovery
+- [ ] **Current candidate priority: NAT connectivity.** Field-test scoped preparation
+  regrant on retained pairs across signaling recovery and the first attempt
+  after a network change, preserving the working RTC and current demand.
+  Correct usable STUN reply admission and give later-starting survey sockets
+  their own existing observation lifetime; count admitted destinations rather
+  than unusable resolved addresses. Keep prediction-age policy with preparation
+  resource research, without adding an outer connection deadline.
+  Verify relay discovery
   and early relay preparation on independent networks and during concurrent
   activity demand. Field-test initial ICE retirement with finite candidate work,
   including results queued for the original RTC. Identify proxies and
@@ -149,6 +164,12 @@ independent networks continue under [Next](#next).
   Exercise physical network handoff, including Android, with signaling alive:
   positively removed source addresses should retire their preparation while
   valid delayed work continues, using the existing retry owner.
+- [ ] **Linked App path recovery.** Resolve the differing retry intent of
+  source-to-App and App-to-page legs when the page already receives directly.
+  The first keeps retrying while the App lacks a flow; the second currently
+  stops retrying once the page has any selected flow. Preserve working page
+  playback and evaluate recovery of the approved local helper through the
+  existing activity demand and pair retry owner, without a separate loop.
 ### Reports awaiting field reproduction or retest
 
 - [ ] **Room writer replacement during sharing.** Identify what replaces the

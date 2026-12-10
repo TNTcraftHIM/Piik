@@ -1,3 +1,4 @@
+import type { ReceiverObservation } from "./media";
 import { anySignal } from "../lib/abort-signal";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
@@ -19,7 +20,7 @@ import { activateNativePicker, androidAppIntent, hasAndroidPickerHandoff } from 
 import { NativeRoomHosting } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
 import { pagePicksFloor, type BrowserVideoCodecMode, type SenderVideoCodec } from "../webrtc/video-codec";
-import { debugError, debugEvent, debugOperation } from "../lib/debug";
+import { boundedDiagnosticSample, debugError, debugEvent, debugOperation } from "../lib/debug";
 import { nativeVoiceShortcutEventSchema, nativeVoiceShortcutsReportSchema, type NativeVoiceShortcutsReport } from "../native/wire";
 import type { VoiceToggleAction, VoiceToggleShortcuts } from "./voice-shortcut-binding";
 
@@ -127,6 +128,10 @@ const externalInputStateSchema = knownExternalInputStateSchema.or(z.object({
 }).transform(({ type, publicationId }) => ({ type, publicationId, state: "error" as const, error: "unknown_outcome" })));
 
 export type NativeExternalInput = z.infer<typeof externalInputSchema> & { state: NativeExternalInputState["state"]; captureId?: string; error?: string; unsupportedVideoFormat?: UnsupportedVideoFormat };
+/** The code of what went wrong with an OBS input, or null while nothing has. */
+export function externalInputError(input: Pick<NativeExternalInput, "state" | "error">): string | null {
+  return input.error ?? (input.state === "error" ? "external_input_failed" : null);
+}
 const previewSchema = z.string().max(23 + 4 * Math.ceil(64 * 1024 / 3))
   .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/).nullable();
 const captureAudioFailureSchema = z.object({ type: z.literal("capture_audio_failed"), publicationId: z.uuid() });
@@ -156,7 +161,7 @@ function checkAppVersion(major: number): void {
 type AppCommand = { type: string; publicationId?: string; roomId?: string; [key: string]: unknown };
 
 const nullResultCommands = new Set([
-  "page_share_usage", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
+  "receiver_observation", "page_share_usage", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
   "capture_audio_settings", "capture_video_settings", "capture_paused", "capture_direct_limit", "capture_title",
   "commit_prepared_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "stop_selected_capture", "input_policy", "input_decide",
 ]);
@@ -456,6 +461,7 @@ type ChannelAppHandlers = {
 /** Hosting survives this link; captures selected through it belong to this page. */
 export class ChannelApp {
   private preparation: NativePreparation[] = [];
+  private receiverStats = new Set<Promise<void>>();
   get nativePreparation(): readonly NativePreparation[] {
     return this.connected ? this.preparation : [];
   }
@@ -551,7 +557,7 @@ export class ChannelApp {
       debugEvent("native", "control-closed", {
         reason, ...(close && { code: close.code, wasClean: close.wasClean }),
       });
-      this.close(); handlers.onClose();
+      this.close(new Error("app_disconnected")); handlers.onClose();
     };
     this.ready = new Promise((resolve, reject) => {
       this.rejectReady = reject;
@@ -755,6 +761,18 @@ export class ChannelApp {
       return page;
     } catch (error) { page.close(); throw error; }
     finally { signal.removeEventListener("abort", cancel); }
+  }
+
+  retainReceiverStats(reading: Promise<void>): void {
+    this.receiverStats.add(reading);
+    void reading.catch(() => {}).finally(() => this.receiverStats.delete(reading));
+  }
+
+  recordReceiver(pairId: string, flowId: string, observation: ReceiverObservation): Promise<void> | undefined {
+    if (!this.connected) return;
+    const recorded = this.request<void>({ type: "receiver_observation", pairId, flowId, observation }).catch(() => {});
+    this.retainReceiverStats(recorded);
+    return recorded;
   }
 
   async connectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<NativeConnectionMetrics> {
@@ -1142,9 +1160,15 @@ export class ChannelApp {
     }
   }
 
-  close(error = new Error("app_disconnected")): void {
+  close(error?: Error): void {
+    const reason = error ?? new Error("app_disconnected");
+    if (!error && this.connected && this.receiverStats.size) {
+      // The App retires queued commands on socket close. Its reply confirms the checkpoint fact was recorded.
+      void boundedDiagnosticSample(Promise.allSettled(this.receiverStats)).catch(() => {}).finally(() => this.close(reason));
+      return;
+    }
     this.preparation = [];
-    this.lifetime.abort(error);
+    this.lifetime.abort(reason);
     this.authenticated = false;
     this.captures.clear();
     this.externalInputs.clear();
@@ -1153,8 +1177,8 @@ export class ChannelApp {
     this.socket.onclose = null;
     this.socket.close();
     for (const page of this.pages.values()) page.retire();
-    this.rejectReady(error);
-    for (const request of this.requests.values()) request.reject(error);
+    this.rejectReady(reason);
+    for (const request of this.requests.values()) request.reject(reason);
     this.requests.clear();
   }
 }

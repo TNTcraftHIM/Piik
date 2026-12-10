@@ -860,7 +860,7 @@ mod tests {
             let spare = pair(helper, relay);
             let direct = pair(source, viewer);
             let required = pair(helper, display);
-            let row = |ch: &Channel, (left, right)| ch.transports.snapshot(left, |_| false, |_| false)
+            let row = |ch: &Channel, (left, right)| ch.transports.snapshot(left, |_, _| None, |_| false)
                 .into_iter().find(|p| p.peer_id == right).map(|p| p.id);
             // Leave only the three contested pairs unconfirmed.
             let mut interests = BTreeMap::new();
@@ -946,7 +946,7 @@ mod tests {
         for id in peers { room.browse(ep[&id].member, id, true).unwrap(); }
         for id in [source, reader, viewer] { room.set_voice(ep[&id].member, id, true, id != source, false).unwrap(); }
         room.publish(ep[&source].member, source, Uuid::new_v4(), Kind::Voice, None, None, None).unwrap();
-        let row = |ch: &Channel, (a,b)| ch.transports.snapshot(a, |_| false, |_| false)
+        let row = |ch: &Channel, (a,b)| ch.transports.snapshot(a, |_, _| None, |_| false)
             .into_iter().find(|p| p.peer_id == b).map(|p| p.id);
         let supply = pair(source, host);
         let edge = DiscoveryEdge::current(supply, &ch.identity).unwrap();
@@ -1061,7 +1061,7 @@ mod tests {
             let edge = DiscoveryEdge::current(key, &identity).unwrap();
             transports.reconcile_with_standby([], [], &[(edge, Interest::Activity)].into(),
                 &[], &BTreeSet::new(), &BTreeSet::new(), 0);
-            let attempt = transports.snapshot(key.0, |_| false, |_| false)[0].id;
+            let attempt = transports.snapshot(key.0, |_, _| None, |_| false)[0].id;
             transports.retire(attempt, &identity, 0);
         }
         let discovery = Discovery {
@@ -1081,7 +1081,7 @@ mod tests {
         let request = [(middle.clone(), Interest::Activity)].into();
         transports.reconcile_with_standby([], [], &request, &[], &BTreeSet::new(),
             &BTreeSet::new(), 1);
-        let middle_id = transports.snapshot(writer, |_| false, |_| false)[0].id;
+        let middle_id = transports.snapshot(writer, |_, _| None, |_| false)[0].id;
         let (a, b) = middle.endpoints;
         let (left, right) = middle.sockets;
         transports.connected(a, left, Some(right), middle_id);
@@ -1113,7 +1113,7 @@ mod tests {
         let request = [(last.clone(), Interest::Activity)].into();
         transports.reconcile_with_standby([], [], &request, &[], &BTreeSet::new(),
             &BTreeSet::new(), 50_002);
-        let original = transports.snapshot(relay, |_| false, |_| false)[0].id;
+        let original = transports.snapshot(relay, |_, _| None, |_| false)[0].id;
         let (a, b) = last.endpoints;
         let (left, right) = last.sockets;
         transports.connected(a, left, Some(right), original);
@@ -1123,7 +1123,7 @@ mod tests {
         transports.reconcile_with_standby([], [], &request, &[], &retries,
             &BTreeSet::new(), 55_003);
         assert!(transports.pending(&last));
-        let attempt = transports.snapshot(relay, |_| false, |_| false)[0].id;
+        let attempt = transports.snapshot(relay, |_, _| None, |_| false)[0].id;
         transports.retire(attempt, &identity, 75_003);
 
         // Once the writer–relay leg returns, the old viewer leg can finish
@@ -1204,7 +1204,7 @@ mod tests {
                 0,
             );
             let id = book
-                .snapshot(key.0, |_| false, |_| false)
+                .snapshot(key.0, |_, _| None, |_| false)
                 .into_iter()
                 .find(|p| p.peer_id == key.1)
                 .unwrap()
@@ -1302,7 +1302,7 @@ mod tests {
                 3 + step,
             );
             let id = book
-                .snapshot(a, |_| false, |_| false)
+                .snapshot(a, |_, _| None, |_| false)
                 .into_iter()
                 .find(|p| p.peer_id == b)
                 .unwrap()
@@ -1372,7 +1372,7 @@ mod tests {
         );
         for (i, &(key, _)) in protected.iter().enumerate() {
             let row = book
-                .snapshot(key.0, |_| false, |_| false)
+                .snapshot(key.0, |_, _| None, |_| false)
                 .into_iter()
                 .find(|p| p.peer_id == key.1)
                 .unwrap();
@@ -1423,7 +1423,7 @@ mod tests {
         }
         let chosen = edge(pair(first, dst));
         let stable_ids = |book: &TransportBook| {
-            book.snapshot(first, |_| false, |_| false)
+            book.snapshot(first, |_, _| None, |_| false)
                 .into_iter()
                 .map(|pair| (pair.peer_id, pair.id))
                 .collect::<BTreeMap<_, _>>()
@@ -1438,7 +1438,7 @@ mod tests {
             assert!(repair.segments == [edge(pair(src, first))].into());
             let id = channel
                 .transports
-                .snapshot(dst, |_| false, |_| false)
+                .snapshot(dst, |_, _| None, |_| false)
                 .into_iter()
                 .find(|p| p.peer_id == first)
                 .unwrap()
@@ -1529,7 +1529,7 @@ mod tests {
             &BTreeSet::new(),
             0,
         );
-        let attempt = book.snapshot(direct.0, |_| false, |_| false)[0].id;
+        let attempt = book.snapshot(direct.0, |_, _| None, |_| false)[0].id;
         book.retire(attempt, &identity, 1);
         let discovery = Discovery {
             identity: &identity,
@@ -1622,7 +1622,7 @@ mod tests {
             &BTreeSet::new(),
             0,
         );
-        let id = book.snapshot(key.0, |_| false, |_| false)[0].id;
+        let id = book.snapshot(key.0, |_, _| None, |_| false)[0].id;
         book.retire(id, &identity, 1);
         let discovery = Discovery {
             identity: &identity,

@@ -1048,7 +1048,7 @@ impl Runtime {
                     continue;
                 }
                 if bind == "0.0.0.0:0"
-                    && preparation == Some(piik_core::wire::UdpPreparation::Available)
+                    && preparation.is_some()
                 {
                     let mut current = self.shared_v4.lock().await;
                     let socket = match current.upgrade() {
