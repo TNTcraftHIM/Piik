@@ -507,7 +507,7 @@ impl Lab {
             for pair in pairs {
                 let first = known.insert(pair.id);
                 shown.push(format!("{}:{} {}{}", self.names[self.index(pair.peer_id)], &pair.id.to_string()[..4],
-                    if pair.udp_preparation.is_some() { "granted" } else { "not granted" },
+                    pair.udp_preparation.map_or("not granted".into(), |grant| format!("grant {}", &grant.0.to_string()[..4])),
                     if first { ", FIRST SIGHT" } else { "" }));
             }
             line.push(format!("{} sees {:?}", self.names[i], shown));
