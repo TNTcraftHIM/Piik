@@ -634,7 +634,7 @@ async fn carrier_selection_preserves_sender_order_and_an_active_supply() -> Resu
             remote.add_carrier_output(Uuid::new_v4(), RtpCodec {
                 mime_type: mime.into(), clock_rate: 90_000, ..Default::default()
             }, stream.clone()).await?;
-            tracks.insert(1, WireTrack { flow_id: input, stream_id: stream, family: Some(family) });
+            tracks.insert(1, WireTrack { flow_id: input, stream_id: stream, family: Some(family.as_str().into()) });
         }
         let offer = remote.offer().await?.context("missing publisher declaration")?;
         fixture.driver.signal(upstream, Signal {
