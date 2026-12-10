@@ -408,13 +408,15 @@ describe("current App discovery", () => {
 });
 
 describe("Native capture and input schemas", () => {
-  it("requires the controlled App platform in remote-control state", () => {
+  it("requires a non-empty controlled App platform in remote-control state while allowing future platforms", () => {
     const state = { mode: "off", requests: [] };
     expect(remoteControlStateSchema.safeParse(state).success).toBe(false);
-    for (const platform of ["windows", "darwin", "linux"]) {
+    for (const platform of ["windows", "darwin", "linux", "android"]) {
       expect(remoteControlStateSchema.parse({ ...state, platform })).toMatchObject({ platform });
     }
-    expect(remoteControlStateSchema.safeParse({ ...state, platform: "unknown" }).success).toBe(false);
+    for (const platform of ["", 42]) {
+      expect(remoteControlStateSchema.safeParse({ ...state, platform }).success).toBe(false);
+    }
   });
 
   it("uses one controller identity in the current source approval view", () => {

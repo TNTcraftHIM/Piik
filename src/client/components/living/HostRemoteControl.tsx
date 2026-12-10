@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type CSSProper
 import { createPortal } from "react-dom";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import type { RemoteControlRequest, RemoteStopShortcut } from "../../native/wire";
-import { controlPasswordFits, type RemoteControlMode, type RemoteInputPlatform } from "../../remote-control/protocol";
+import { controlPasswordFits, type RemoteControlMode } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
@@ -19,7 +19,7 @@ type HostStopShortcut = RemoteStopShortcut & { stopShortcutLabel?: string | null
 // Form drafts stay here; the App snapshot owns applied authorization.
 export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly = false, size, onPolicy, onDecide, onShortcut, stopShortcut, stopShortcutLabel, gamepad, simultaneous, onSimultaneous }: {
   mode: RemoteControlMode;
-  platform: RemoteInputPlatform;
+  platform: string;
   requests: (RemoteControlRequest & { name: string })[];
   disabled?: boolean;
   iconOnly?: boolean;

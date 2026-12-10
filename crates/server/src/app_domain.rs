@@ -133,7 +133,7 @@ pub(super) enum Mode {
     External,
 }
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Request {
     mode: Mode,
     // A launch override; persisted startup follows Sites::domain_port.
@@ -1387,6 +1387,35 @@ mod tests {
                 serde_json::from_value::<Request>(json!({"mode":"local", "port":port})).is_err()
             );
         }
+    }
+
+    #[test]
+    fn launch_request_ignores_unknown_fields_and_keeps_known_validation() {
+        let local: Request = serde_json::from_value(json!({
+            "mode": "local",
+            "port": 8787,
+            "lanAddress": "192.0.2.7",
+            "futureOption": { "enabled": true }
+        }))
+        .unwrap();
+        assert_eq!(local.port.unwrap().get(), 8787);
+        assert_eq!(local.lan_address.as_deref(), Some("192.0.2.7"));
+        local.validate().unwrap();
+
+        let external: Request = serde_json::from_value(json!({
+            "mode": "external",
+            "publicOrigin": "https://piik.example",
+            "futureFlag": true
+        }))
+        .unwrap();
+        external.validate().unwrap();
+
+        let invalid_external: Request = serde_json::from_value(json!({
+            "mode": "external",
+            "futureFlag": true
+        }))
+        .unwrap();
+        assert!(invalid_external.validate().is_err());
     }
 
     #[tokio::test]

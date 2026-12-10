@@ -13,10 +13,19 @@ export type MediaClearResult = z.infer<typeof mediaClearResult>;
 const nativeRoomOpenReasonSchema = z.enum(["in_use", "ambiguous", "installation_mismatch"]);
 export type NativeRoomOpenReason = z.infer<typeof nativeRoomOpenReasonSchema>;
 
+const unavailableRoomSchema = z.object({ roomId: roomSchema.shape.id, reason: nativeRoomOpenReasonSchema });
+const unavailableRoomsSchema = z.array(z.union([
+  unavailableRoomSchema,
+  z.object({
+    roomId: roomSchema.shape.id,
+    reason: z.string().min(1).refine(reason => !Object.hasOwn(nativeRoomOpenReasonSchema.enum, reason)),
+  }).transform(() => null),
+])).transform(rooms => rooms.filter(room => room !== null));
+
 const descriptionSchema = z.object({
   sessionId: z.uuid(),
   roomIds: z.array(roomSchema.shape.id),
-  unavailable: z.array(z.object({ roomId: roomSchema.shape.id, reason: nativeRoomOpenReasonSchema })).optional(),
+  unavailable: unavailableRoomsSchema.optional(),
 });
 export type NativeHostingDescription = z.infer<typeof descriptionSchema>;
 

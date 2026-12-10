@@ -830,13 +830,22 @@ fn watch_audience_projects_all_modes_and_sessions_without_peer_demand() {
     use piik_core::wire::WatchViewing;
     let report = |mode: &str, state: &str| json!({"type":"report_watch_viewing","roomId":room,"id":activity,"mode":mode,"state":state});
     let observed = |net: &RoomNetwork| net.state(owner).watch_activities[0].viewers.iter()
-        .find(|viewer| viewer.session_id == other_session).unwrap().state;
+        .find(|viewer| viewer.session_id == other_session).unwrap().state.clone();
     assert_eq!(observed(&net), WatchViewing::Joined);
     net.command(other, report("direct", "active"));
     assert_eq!(observed(&net), WatchViewing::Joined);
-    for (state, expected) in [("preparing", WatchViewing::Preparing), ("active", WatchViewing::Active), ("failed", WatchViewing::Failed)] {
+    for (state, expected) in [
+        ("preparing", WatchViewing::Preparing),
+        ("active", WatchViewing::Active),
+        ("future_viewing", WatchViewing::Other("future_viewing".into())),
+        ("failed", WatchViewing::Failed),
+    ] {
         net.command(other, report("peer", state));
         assert_eq!(observed(&net), expected);
+        assert_eq!(serde_json::to_value(&expected).unwrap(), json!(state));
+    }
+    for invalid in ["", "not a key", &"x".repeat(65)] {
+        assert!(piik_core::wire::Request::parse(&report("peer", invalid).to_string()).is_err());
     }
     for connection in [owner, viewer, other, other_page] {
         let state = net.state(connection);

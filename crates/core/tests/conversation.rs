@@ -209,10 +209,34 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
                 assert_eq!(result, json!({"role":"ignored"}));
             }
         }
+        for (choice, target_or_snapshot) in [
+            ("event", json!({"type":"source", "source":{"kind":"future_source", "id":Uuid::new_v4()}})),
+            ("snapshot", json!({"type":"source", "source":{"kind":"future_source", "id":Uuid::new_v4()}, "revision":1, "counts":{"heart":1}})),
+        ] {
+            let mut unknown = reply.clone();
+            if choice == "event" {
+                unknown[field]["event"]["target"] = target_or_snapshot;
+            } else {
+                unknown[field]["snapshot"] = target_or_snapshot;
+            }
+            let packet = ConversationPacket::from_message(&unknown).unwrap();
+            let result = serde_json::to_value(reader_view.verify(&packet, reader_session).unwrap()).unwrap();
+            if field == "record" {
+                assert_eq!(result["role"], "unknown_record");
+                assert_eq!(result["requestId"], address.request_id);
+            } else {
+                assert_eq!(result, json!({"role":"ignored"}));
+            }
+        }
         for (path, bad) in [
             ("event", json!({"type":"person"})),
             ("event", json!({"type":"source"})),
+            ("event", json!({"type":"source", "source":{"kind":""}})),
+            ("event", json!({"type":"source", "source":{"kind":7}})),
+            ("event", json!({"type":"source", "source":{"kind":"screen"}})),
             ("snapshot", json!({"type":"source"})),
+            ("snapshot", json!({"type":"source", "source":{"kind":""}, "revision":1, "counts":{}})),
+            ("snapshot", json!({"type":"source", "source":{"kind":"screen"}, "revision":1, "counts":{}})),
         ] {
             let mut malformed = reply.clone();
             if path == "event" {
@@ -222,6 +246,40 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
             }
             let malformed = ConversationPacket::from_message(&malformed).unwrap();
             assert!(matches!(reader_view.verify(&malformed, reader_session), Err("invalid_conversation")));
+        }
+    }
+    {
+        let screen_id = Uuid::new_v4();
+        let watch_id = Uuid::new_v4();
+        let mut ready = serde_json::to_value(address.reply()).unwrap();
+        ready["record"] = json!({
+            "type": "interaction_ready",
+            "serverTime": 1000,
+            "reactionIds": ["heart"],
+            "sourceReactions": [
+                {"source": {"kind": "screen", "id": screen_id}, "revision": 2, "counts": {"heart": 2}},
+                {"source": {"kind": "future_source", "id": Uuid::new_v4()}, "revision": 1, "counts": {"heart": 1}},
+                {"source": {"kind": "watch", "id": watch_id}, "revision": 3, "counts": {"fire": 1}}
+            ]
+        });
+        let packet = ConversationPacket::from_message(&ready).unwrap();
+        let verified = serde_json::to_value(reader_view.verify(&packet, reader_session).unwrap()).unwrap();
+        assert_eq!(verified["role"], "record");
+        assert_eq!(verified["record"]["sourceReactions"], json!([
+            {"source": {"kind": "screen", "id": screen_id}, "revision": 2, "counts": {"heart": 2}},
+            {"source": {"kind": "watch", "id": watch_id}, "revision": 3, "counts": {"fire": 1}}
+        ]));
+        for bad_entry in [
+            json!({"source": {"kind": "screen"}, "revision": 1, "counts": {}}),
+            json!({"source": {"kind": 7, "id": screen_id}, "revision": 1, "counts": {}}),
+            json!({"source": {"id": screen_id}, "revision": 1, "counts": {}}),
+            json!({"source": {"kind": "future_source", "id": screen_id}, "revision": "bad", "counts": {}}),
+            json!({"source": {"kind": "screen", "id": screen_id}, "revision": 1}),
+        ] {
+            let mut malformed = ready.clone();
+            malformed["record"]["sourceReactions"] = json!([bad_entry]);
+            let packet = ConversationPacket::from_message(&malformed).unwrap();
+            assert!(matches!(reader_view.verify(&packet, reader_session), Err("invalid_conversation")));
         }
     }
     for field in ["record", "notice"] {

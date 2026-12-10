@@ -206,11 +206,19 @@ impl ConversationView {
 
 // Commands and stored reactions keep their strict readers. Only the
 // reply reader can retire an unfamiliar effect without applying it.
+fn unfamiliar_view_source(kind: Option<&str>) -> bool {
+    kind.is_some_and(|kind| !kind.is_empty() && !matches!(kind, "screen" | "watch"))
+}
+
 fn unfamiliar_reaction_choice(record: &Value) -> bool {
-    let target = record.pointer("/event/target/type").and_then(|kind| kind.as_str());
-    let snapshot = record.pointer("/snapshot/type").and_then(|kind| kind.as_str());
+    let target = record.pointer("/event/target/type").and_then(Value::as_str);
+    let snapshot = record.pointer("/snapshot/type").and_then(Value::as_str);
+    let target_source = record.pointer("/event/target/source/kind").and_then(Value::as_str);
+    let snapshot_source = record.pointer("/snapshot/source/kind").and_then(Value::as_str);
     target.is_some_and(|kind| !matches!(kind, "person" | "message" | "source"))
         || snapshot.is_some_and(|kind| !matches!(kind, "message" | "source"))
+        || (target == Some("source") && unfamiliar_view_source(target_source))
+        || (snapshot == Some("source") && unfamiliar_view_source(snapshot_source))
 }
 
 fn reads<'de, D: serde::Deserializer<'de>>(names: D) -> Result<bool, D::Error> {
@@ -302,6 +310,28 @@ pub struct SourceReactions {
     pub reactions: MessageReactions,
 }
 
+fn read_source_reactions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<SourceReactions>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SourceReactionsHint {
+        source: crate::wire::ViewSourceHint,
+        #[serde(flatten)]
+        reactions: MessageReactions,
+    }
+
+    Ok(Vec::<SourceReactionsHint>::deserialize(d)?
+        .into_iter()
+        .filter_map(|hint| {
+            Some(SourceReactions {
+                source: hint.source.0?,
+                reactions: hint.reactions,
+            })
+        })
+        .collect())
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ReactionSnapshot {
@@ -339,6 +369,7 @@ pub enum ConversationRecord {
     InteractionReady {
         server_time: u64,
         reaction_ids: Vec<String>,
+        #[serde(deserialize_with = "read_source_reactions")]
         source_reactions: Vec<SourceReactions>,
     },
     Confirmed {

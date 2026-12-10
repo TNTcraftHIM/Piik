@@ -36,3 +36,29 @@ test("the hosting description includes rooms whose saved installation the Domain
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(description)));
   await expect(hosting.describe()).resolves.toEqual(description);
 });
+
+test("the hosting description skips unfamiliar unavailable reasons and rejects malformed entries", async () => {
+  const sessionId = crypto.randomUUID();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    sessionId,
+    roomIds: ["open-room"],
+    unavailable: [
+      { roomId: "first", reason: "installation_mismatch" },
+      { roomId: "second", reason: "future_reason" },
+    ],
+  })));
+  await expect(hosting.describe()).resolves.toEqual({
+    sessionId,
+    roomIds: ["open-room"],
+    unavailable: [{ roomId: "first", reason: "installation_mismatch" }],
+  });
+
+  for (const reason of [42, ""]) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      sessionId,
+      roomIds: [],
+      unavailable: [{ roomId: "bad", reason }],
+    })));
+    await expect(hosting.describe()).rejects.toThrow();
+  }
+});

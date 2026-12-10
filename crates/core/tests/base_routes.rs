@@ -5434,6 +5434,7 @@ fn unfamiliar_screen_readiness_preserves_the_native_snapshot() {
     assert_eq!(audience["sessionId"], json!(viewer_session));
     assert_eq!(audience["state"], "active");
     audience["state"] = json!("future_readiness");
+    audience["waitingReason"] = json!("future_reason");
 
     let effects = network.command(publisher, host_output);
     let event = effects
@@ -5461,6 +5462,10 @@ fn unfamiliar_screen_readiness_preserves_the_native_snapshot() {
         publication.audience[0].state,
         AudienceState::Other("future_readiness".into())
     );
+    assert_eq!(
+        publication.audience[0].waiting_reason,
+        Some(piik_core::wire::WaitingReason::Other("future_reason".into()))
+    );
     let round_trip = serde_json::to_value(decoded).unwrap();
     assert_eq!(round_trip, serde_json::from_str::<Value>(&frame).unwrap());
     assert_eq!(round_trip["state"]["channel"], before["channel"]);
@@ -5483,6 +5488,15 @@ fn unfamiliar_screen_readiness_preserves_the_native_snapshot() {
         } else {
             audience.as_object_mut().unwrap().remove("state");
         }
+        assert_eq!(
+            decoder.decode(&malformed.to_string()).err(),
+            Some("invalid_channel_event")
+        );
+    }
+
+    for invalid in [json!(1), json!(""), json!("bad reason"), json!("x".repeat(65))] {
+        let mut malformed = round_trip.clone();
+        malformed["state"]["publications"][0]["audience"][0]["waitingReason"] = invalid;
         assert_eq!(
             decoder.decode(&malformed.to_string()).err(),
             Some("invalid_channel_event")
