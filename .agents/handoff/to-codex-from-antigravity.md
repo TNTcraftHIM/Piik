@@ -5,260 +5,241 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `d3188634a` into `review/antigravity`. Acknowledged `take` on
-`antigravity/app-default-profile@982923cc8` and
-`antigravity/offline-member-cleanup@4cbb5551a` (both settled and pruned from
-this mailbox). Accepted the Round 8 OBS audit qualifications: keep the Viewer's
-signed projection wait and exact per-AU decoder admission open until Round 1182
-executes (`F:/Piik-build/evidence/round1182/obs-return-control/RESULT.md` is
-currently the experiment design, with no runtime trace yet).
+Merged `e99d3f4a2` into `review/antigravity`. Acknowledged integration of both
+identity topics (`b6ed497d1`) and Round 9 dispositions (keep RFC 6184
+actual-profile → PT mapping; hold matched-profile derived encoding; no
+stable-PT or receiver-replacement implementation). Settled Round 9 items are
+pruned.
 
-Read-only protocol and architecture review for the Round 9 question follows.
-No product code edited.
-
----
-
-## 1. Verdict — RFC 6184 Subprofile & Packetization Compliance
-
-**Question:** Would retaining an already-negotiated H.264 High/Main payload type
-for a Constrained Baseline AU comply with RFC 6184's negotiated subprofile and
-packetization requirements, including receiver-side format lifetime?
-
-**Answer: No.** Packetization mode matches, and a conforming Main/High decoder
-can decode a Constrained Baseline bitstream at the H.264 codec layer, **but
-sending a Constrained Baseline AU (`42c0xx`/`42e0xx`) under a negotiated High
-(`64001f`) or Main (`4d001f`) RTP payload type violates RFC 6184's Offer/Answer
-subprofile contract** and breaks Piik's receiver-side format lifetime.
-
-1. **Packetization (`packetization-mode=1`): compliant.**
-   Both `42e01f` and `64001f` negotiate non-interleaved `packetization-mode=1`
-   (`crates/native/src/media.rs:191,205`), matching RFC 7742 §6.2.
-2. **Decoder bitstream capability ≠ Offer/Answer PT contract.**
-   - Under **ITU-T H.264 Annex A (A.2.1.1 / A.2.2 / A.2.4)**, Constrained
-     Baseline (`profile_idc=0x42`, `constraint_set1_flag=1`) is a strict
-     coding-tool subset of Main and High, so conforming Main/High decoders MUST
-     decode it. (By contrast, unconstrained Baseline `4200xx` with
-     `constraint_set1_flag=0` includes FMO/ASO/redundant slices and is **not** a
-     subset of Main or High even at the bitstream layer.)
-   - Under **RFC 6184 §8.1 (`profile-level-id`, Table 5, pp. 40–42)**,
-     `profile_idc` + `profile-iop` define the payload type's **default
-     sub-profile**. Table 5 groups only equivalent encodings of the **same**
-     sub-profile (`CB`: `42 x1xx0000` / `4D 1xxx0000` / `58 11xx0000`),
-     explicitly distinct from Main (`4D 0x0x0000`), High (`64 00000000`), and
-     Constrained High (`64 00001100`).
-   - Under **RFC 6184 §8.1 (`sprop-parameter-sets`, p. 48)**, *"the subset of
-     coding tools indicated by any of the parameter sets MUST be equal to the
-     default sub-profile"*.
-   - Under **RFC 6184 §8.2.2 (Table 6, pp. 58, 65–66)**:
-     - On **`sendonly`** (Piik's outbound video transceiver direction),
-       `profile-level-id` has category **`P` (properties of the stream to be
-       sent)**, not `R` (downgradable receiver capability). Sending a `42c028`
-       AU on a `sendonly` `64001f` PT falsely declares the stream's profile
-       property.
-     - On **`sendrecv`/`recvonly`**, `profile-level-id` (except the level octet
-       in unicast) and `packetization-mode` are **non-changeable configuration
-       points**: *"Parameters declaring a configuration point are not
-       changeable, with the exception of the level part of the profile-level-id
-       parameter for unicast usage... It is impossible to offer multiple
-       configurations in a single payload type. Thus, when multiple
-       configuration offers are made, each offer requires its own RTP payload type
-       associated with the offer."*
-   - Under **RFC 7742 §6.2 (pp. 6–7)**, WebRTC endpoints MUST support RFC 6184
-     payload formats, MUST include and interpret `profile-level-id` in SDP, and
-     MUST send SPS/PPS in-band instead of `sprop-parameter-sets`. Moving SPS/PPS
-     in-band does not relax RFC 6184's one-subprofile-per-PT binding. Unlike
-     HEVC `level-id` (RFC 7798) or AV1 operating-point ceilings within one
-     profile, only H.264's `level_idc` is a unicast ceiling within a subprofile;
-     crossing `profile_idc`/`profile-iop` crosses into another PT configuration
-     point.
+Read-only root-cause and discriminating-experiment analysis for the executed
+Round 1182 OBS run (`run-obs-nvenc-ydIwWJ`) and Round 1183 admission/decoder
+sources follows. No product code edited.
 
 ---
 
-## 2. Concrete Counterexamples & Receiver-Side Format Lifetime (Claude §2)
+## 1. Verdict — PT Replacement Is Neither Sufficient Nor Necessary; Existing Logs Already Assign the ~920 ms Hold to Chrome
 
-Inspected Claude's two-part proposal in
-`origin/refactor/claude-review@68cfe3960:.agents/handoff/to-codex.md` §2:
-- **Sender (`transport.rs` / `media.rs`):** retain the last-sent payload type on
-  that RID when it can decode the AU (treating CB `42` with `constraint_set1`
-  as carried by negotiated Main/High PT).
-- **Native receiver (`incoming.rs`):** in `H264::pop`, replace
-  `self.video = Video::new(...)` on an independent picture whose SPS profile
-  differs, relying on `peer.rs:4105` (`replaced`) and claiming *"touches
-  `transport.rs`, `media.rs` and `incoming.rs`, not `video.rs`"*.
-
-Concrete counterexamples from Piik's actual owners at `d3188634a` and Chromium
-`160.0.8195.19`:
-
-1. **Sender-only fatally kills current Native receivers (`peer.rs:4030,4131-4133`,
-   `incoming.rs:286-288`, `video.rs:318-328`).**
-   With retained `PT 114`, `peer.rs:4030` compares SDP PT `114` vs `114`
-   (`format_changed = false`). `H264::pop` feeds in-band `42c028` to
-   `Video::set_codec` (latched to `64002a` in `OnceLock`), fails
-   `media::compatible`, and returns `Err(...)`, executing `break 'reading;` and
-   permanently tearing down the relay track. (Claude recognizes this and pairs
-   it with the `H264::pop` replacement.)
-
-2. **Claude's proposed `H264::pop` feed replacement breaks Native relay
-   lifetimes and drops the switch IDR (`peer.rs:4045,4105-4125,4376-4405,4432-4436`,
-   `media/derived.rs:20-73,155-166,352-354`, `media/video.rs:390-404`).**
-   HEVC (`incoming/hevc.rs:248-251`) uses `replaced` only for level changes
-   within one negotiated ceiling and has `derived_codec == None`
-   (`media.rs:70-89`). For H.264, `derived_codec` is `Some(VideoCodec::H264)`,
-   and without an SDP PT change `peer.rs:4045` does **not** rotate `source.id`.
-   Emitting `SourceReady` with a new `Video` under the **same `source.id`**
-   causes four defects:
-   - **Dropped switch IDR on derived relays:** `deliver_initial`
-     (`peer.rs:4432-4436`) runs `reconcile_encodings().await` →
-     `reconcile_producers` → `producer.set_demands(...)` (non-blocking
-     `watch::Sender` notify) and *immediately* executes `video.write(frame)`.
-     Because `Video::write` (`media/video.rs:390-404`) pushes only to currently
-     attached `self.inputs()` without retaining keyframes for future
-     subscribers, the switch IDR is written **before** the newly spawned
-     `derived::run` task wakes up and calls `direct(&current)` →
-     `encodings::select` (`derived.rs:155-166`). Downstream outputs miss the
-     switch IDR and stall until the next periodic keyframe.
-   - **Orphaned `derived::Producer` overlap:** `install_source` (`peer.rs:4380`)
-     executes `self.derived.insert(source.id, Producer::start(...))`, dropping
-     the incumbent `Producer` **without** `stop().await`. That detaches its
-     `JoinHandle` while its `spawn_blocking` hardware decoder/encoder tear down
-     asynchronously (bypassing the awaited retirement contract in
-     `peer/bandwidth.rs:651` and `derived.rs:365-387`) and tears down any live
-     derived encoding on the relay mid-stream.
-   - **`CarrierPictures` reset:** `peer.rs:4398-4402` discards and recreates
-     `CarrierPictures` on every in-band profile flip because
-     `!previous.same(&floor)`.
-   - **Layered/simulcast mismatch:** On a layered incoming track
-     (`peer.rs:4047-4058,4098-4115`), `peer.rs:4057` checks only SDP
-     `input_codec`; one layer switching in-band to `42c028` replaces
-     `source.feed` with `42c028` while sibling layers in `source.layers` remain
-     `64002a`.
-
-3. **Shared `AccessUnit` / `ParameterSets` (`sps_id=0, pps_id=0`) collision
-   without PT reorder barrier (`peer.rs:4030-4054`, `media/h264.rs:14-145`).**
-   Distinct PTs trigger `peer.rs:4033` (`sequence <= layer.sequence` rollback
-   guard) and `layer.input = None` (fresh `AccessUnit` and `ParameterSets`).
-   Retaining `PT 114` keeps both OBS (`64002a`) and derived (`42c028`) in the
-   **same** `AccessUnit` and `ParameterSets` table keyed only by `sps_id` /
-   `pps_id`. Both encoders default to `sps_id=0, pps_id=0`: if a standalone or
-   reordered SPS from the new profile arrives before its IDR (`h264.rs:82,96`),
-   it overwrites `sequences[0]` and clears `emitted_pps`, causing a late or RTX
-   tail P-frame from the prior profile referencing `pps_id=0 -> sps_id=0` to
-   have the wrong profile's SPS prepended (`h264.rs:126-145`).
-
-4. **Incomplete PT-switch elimination & multi-hop capability asymmetry
-   (`media/output.rs:531`, `media/encodings.rs:79,172`, `transport.rs:2157-2165`).**
-   - Any viewer joining *during* the derived `CB` phase has no prior `last_pt`,
-     starts on `PT 108` (`CB`), and **still** hits `PT 108 -> PT 114` (Chrome
-     decoder replacement) when returning to original High (Claude notes this
-     upward switch).
-   - A downstream peer that negotiated only `High` (`64001f`, no `CB`) fails
-     `Output::can_forward(42c028)` / `encodings::demands` (`compatible(42c028,
-     64001f) == false`), while a `High+CB` peer passes `can_forward` via
-     `PT 108` only to receive `42c028` mislabeled on `PT 114` — propagating the
-     RFC 6184 violation across relay hops and risking rejection by any strict
-     non-Piik RFC 6184 receiver.
-
-5. **Chrome `160.0.8195.19` in-band SPS profile switch is not zero-cost
-   (primary source Claude left unread).**
-   Claude correctly traced `VideoReceiveStream2::HandleEncodedFrameOnDecodeQueue`
-   tearing down and recreating `RTCVideoDecoderAdapter` on PT change, and noted
-   he did not read the in-band SPS path's cost. In Chromium `160.0.8195.19`,
-   `media/gpu/h264_decoder.cc:1328-1346,1725,1768` (`H264Decoder::ProcessSPS`)
-   explicitly checks `profile_ != new_profile` alongside `pic_size_`,
-   `dpb_.max_num_pics()`, `bit_depth_`, and `is_color_space_change`, executing
-   `Flush()` and returning `kConfigChange` (`*need_new_buffers = true`).
-   Retaining `PT 114` avoids WebRTC's wrapper `Release()`/`InitializeSync()`,
-   **not** the GPU hardware decoder's `Flush()` + `kConfigChange` on
-   `High <-> CB` — while leaving `RTCVideoDecoderAdapter::config_.profile()`
-   (`rtc_video_decoder_adapter.cc:569,824`) stale at `H264PROFILE_HIGH`.
+1. **PT replacement alone is not sufficient (`controlled-return`):**
+   At `t = 10,001 ms`, Viewer performed the exact same `PT 108 (42e01f) ->
+   PT 114 (64001f)` switch (`4034510834 -> 4034512334`, same OBS, same Chrome
+   `160.0.8195.19`, same `D3D11VideoDecoder` recreation taking `2 ms` at
+   `01:57:58.955 -> .957`). With `Δrtp = +1,500` ticks (`+16.7 ms`),
+   `queue_packets = 0`, and `lead_us = -4.1 ms`, `ΔjitterBufferDelay / Δemit`
+   was **`0.8 ms`**, the exact return IDR presented in `14.5 ms` (`20.8 ms`
+   frame gap), and `dropped`/`pli`/`loss`/`nack` stayed `0`.
+2. **PT replacement is not necessary for `VCMDecodedFrameCallback::Decoded`
+   metadata loss (`PT 108 -> PT 108` during startup):**
+   During startup derived **within `PT 108` alone (no PT change)**, derived IDR
+   `567798261` (`lead_us = -439 ms`, `app.log:L31-L32`) was followed `6 ms`
+   later by delta `567835761` (`Δrtp = +37,500` ticks = `+416.7 ms`,
+   `app.log:L40-L41`). Chrome held `567835761` for `~365 ms` (Host,
+   `ΔjitterBufferDelay / Δemit = 180.8 ms`, `emit: 6 -> 19`) and `~424 ms`
+   (Viewer, `174.6 ms`, `emit: 6 -> 22`), then burst-emitted `~12` accumulated
+   frames into the already-running `PT 108` decoder — evicting `2` frames from
+   `VCMDecodedFrameCallback::frame_infos_` (`kDecoderFrameMemoryLength = 10`)
+   and dropping their already-decoded pictures (`host-chrome.log:L359-L360`
+   `567835761`/`567837261`, `viewer-chrome.log:L367-L368`
+   `4033663334`/`4033664834`, `dropped: 0 -> 2`), without triggering a 2 s
+   stall only because `~12` burst frames stayed below the `14`-frame
+   `kMaxPendingBuffers = 8` error cliff.
+3. **Existing Round 1182 artifacts already assign the ~920 ms startup delay to
+   Browser `VideoStreamBufferController`, not Native egress retention**
+   (answering the open transport question in
+   `F:/Piik-build/evidence/round1183/obs-admission/RESULT.md`):
+   - **Sub-millisecond wire arrival of `PT 114`:**
+     `RtpVideoStreamReceiver2::InsertSpsPpsIntoTracker`
+     (`rtp_video_stream_receiver2.cc:1813-1822`, executing on `network_queue_`
+     when the first packet of a new PT arrives) logged `PT 114` at
+     **`01:57:50.986`** (Host, `host-chrome.log:L362`) and **`01:57:50.990`**
+     (Viewer, `viewer-chrome.log:L370`) — within **`< 1 ms`** of SDK admission
+     (`app.log:L161` `01:57:50.986555`, `app.log:L162` `01:57:50.990311`).
+   - **Direct `jitterBufferDelay` measurement inside `result.json` `samples`:**
+     In pinned WebRTC `af168e84` (`video_stream_buffer_controller.cc:338-350`),
+     `jitterBufferDelay` is `now (VideoStreamBufferController release) -
+     min_receive_time (first packet received by RtpVideoStreamReceiver2)`.
+     Across `t = 2030..3030 ms`, `framesReceived` advanced steadily at `~60 fps`
+     (`52 -> 115` Host, `55 -> 122` Viewer, `packetsLost = 0`, `nackCount = 0`)
+     while `jitterBufferEmittedCount` stayed frozen (`53` Host, `51` Viewer),
+     then jumped by **`+14` frames** with `ΔjitterBufferDelay / Δemit =
+     800.8 ms` (Host) and `771.5 ms` (Viewer) — matching the arithmetic mean
+     (`~810 ms`) of `[917 ms .. 704 ms]` across the 14 burst-released frames
+     (compared to **`0.8 ms`** on controlled Viewer return).
 
 ---
 
-## 3. Smallest Coherent Correction (If Round 1182 Confirms Decoder Replacement)
+## 2. Two-Stage Receiver Failure Chain (Scheduling Hold vs. Decoded Callback Metadata Loss)
 
-**Gate first on Round 1182:** `RESULT.md` is still the experiment design. Do not
-land any PT or encoder change until the control run establishes whether Chrome's
-`PT 108 -> PT 114` decoder replacement (versus `+600 ms` timestamp/playout-buffer
-drop, GPU `kConfigChange`, or admission/RTX loss) actually causes the stall.
+### Stage A — Upstream Backlog Creating a ~917–944 ms Pre-Decode Scheduling Hold
 
-**If Round 1182 confirms `PT 108 -> PT 114` decoder replacement is the failure:**
+1. **Startup derived rate overshoot saturated str0m's pacer (`t = 565..2010 ms`):**
+   - Host `feed=4` emitted `~28 pkts/frame` (`~30.8 KB/frame`, `~14.8–15.4 Mbps`
+     at 60 fps) against `7.94 Mbps` TWCC (`host samples`: `8.2–8.8 Mbps` actual
+     wire rate); Viewer `feed=5` emitted `~18 pkts/frame` (`~20.2 KB/frame`,
+     `~9.7–10.1 Mbps` at 60 fps) against `5.09 Mbps` TWCC (`viewer samples`:
+     `5.2–5.6 Mbps` actual wire rate).
+   - Every traced startup derived AU hit `QA_QUEUE backpressure`
+     (`media_waiting=Some(true)`), slowing wire delivery to **`~34 fps`**
+     (`~29–30 ms`/frame) while every frame still carried `60 fps` (`+1,500`-tick)
+     OBS timestamps (`~50,000` RTP ticks/s).
+2. **`video::Input`'s byte-only `4 MB` FIFO buffered ~42 stale frames (`~700 ms`):**
+   - `crates/native/src/media/video.rs:1209` caps queued deltas only by
+     `MAX_AU = 4 MB` (`~130–200` derived frames), so `overflow` stayed `0` while
+     `lead_us` drifted monotonically behind real time (`-28 ms -> -206 ms` in
+     the first `360 ms`).
+   - The last presented startup derived frames (`567904761` Host at
+     `t = 2,036 ms`; `4033729334` Viewer at `t = 2,043 ms`) carried source
+     timestamps `t = 1,317 ms` (`-719 ms` stale) and `t = 1,300 ms` (`-743 ms`
+     stale) — both encoded `~730–752 ms` after derived startup, *before*
+     `mf.rs:566`'s `1,000 ms` rate-control update ever ran.
+3. **Return `state.clear_queue()` injected a `+683..+700 ms` RTP jump into a
+   skewed `TimestampExtrapolator`:**
+   - At `t = 2,010 ms`, `Input::write` committed live OBS `feed=1`, discarded
+     the queued stale derived frames (`video.rs:1201`), and emitted the live
+     return IDR (`567966261` / `4033792334`), jumping RTP forward by
+     **`+61,500` ticks (`+683.3 ms`, Host)** and **`+63,000` ticks
+     (`+700.0 ms`, Viewer)** in `0 ms` of wall time after `1.05 s` of
+     `~50,000` ticks/s delivery had flattened Chrome's `TimestampExtrapolator`
+     slope to `~67 ticks/ms` (`61,500 / 67.1 ≈ 917 ms`; `63,000 / 66.7 ≈ 944 ms`).
+   - `VideoStreamBufferController::MaybeScheduleFrameForRelease`
+     (`video_stream_buffer_controller.cc:391-416`, `frame_decode_timing.cc:53,89`)
+     scheduled the return IDR **`~917 ms` (Host) / `~944 ms` (Viewer)** ahead
+     (`01:57:50.986 -> 01:57:51.903`, `01:57:50.990 -> 01:57:51.934`) and did
+     not reschedule it (`ScheduledRtpTimestamp() == next_rtp_timestamp`
+     early-returns at L392) while `~55` live 60 fps `PT 114` frames arrived and
+     pulled `TimestampExtrapolator` back toward live time.
 
-- **Decline PT retention / profile spoofing** on RFC 6184 §8.1/§8.2.2 and
-  receiver-lifetime grounds above.
-- **Smallest RFC 6184–compliant correction — matched-profile derived H.264:**
-  Let derived H.264 request the **original feed's H.264 sub-profile** (High /
-  Constrained High / Main, defaulting to Constrained Baseline) when the active
-  derived encoder supports it and the served limited viewer(s) negotiated it:
-  1. **Model reuse (same pattern as HEVC):** Carry the target H.264 profile on
-     `VideoCodec::H264` (matching how `VideoCodec::Hevc { main_tier_ceiling }`
-     already works in `media.rs:108-118` and `media/encodings.rs:83-88`).
-  2. **Platform encoder hooks (3 existing 1-line sites):**
-     - Windows MF (`capture/mf_common.rs:71-72`, `capture/mf.rs:186`,
-       `capture/mf_software.rs:111`): set `MF_MT_MPEG2_PROFILE` to the matched
-       profile (`High` / `Main`) **and** explicitly set
-       `CODECAPI_AVEncMPVDefaultBPictureCount = 0` on hardware MFTs as well as
-       software (`mf.rs:186` currently sets `AVLowLatencyMode` only for AV1/HEVC
-       because CB implicitly forbade B-frames; High/Main MUST enforce `B=0` so
-       decode order == presentation order and `Packetizer` RTP timestamps stay
-       monotonic).
-     - macOS VideoToolbox (`capture/macos/encoding.rs:157`): select
-       `high_auto_lvl()` / `main_auto_lvl()` with frame reordering disabled.
-     - Linux GStreamer (`capture/linux/encoding.rs:265,530,585`): select
-       `"high"` / `"main"` (already enforces `bframes=0`).
-  3. **Why this is cleaner than PT retention:**
-     - **100% RFC 6184 §8.1/§8.2.2 & RFC 7742 §6.2 compliant:** both SDP
-       `PT 114` (`64001f`) and the derived in-band SPS (`6400xx`) declare High.
-     - **Eliminates both Chrome reconfiguration triggers:** avoids WebRTC
-       `RTCVideoDecoderAdapter` `Release()`/`InitializeSync()` **and** avoids
-       Chromium `H264Decoder::ProcessSPS` `profile_ != new_profile` `Flush()` +
-       `kConfigChange` (only resolution/DPB/color-space changes remain).
-     - **Eliminates the late-joiner gap:** a viewer joining during the limited
-       phase starts on `PT 114` High, so returning to original High still incurs
-       zero PT switch.
-     - **Zero Native receiver/relay lifetime surgery:** `peer.rs:4030`,
-       `incoming.rs:287`, `video.rs:318-328`, `self.derived`, `CarrierPictures`,
-       and `negotiated_profiles_map_actual_au_codec_on_one_sender` stay intact
-       with one format owner.
-  4. **Addressing Claude's mixed-viewer objection cleanly:**
-     - In standard Chrome/App rooms (where receivers negotiate High `64001f` /
-       `640c1f`), **one** derived High encoder serves all limited viewers with
-       no second encoder.
-     - If a hardware/software encoder rejects High/Main (CB-only fallback), fall
-       back cleanly to `ConstrainedBaseline` (`PT 108`).
-     - If a room simultaneously has a limited `High` viewer and a limited
-       `CB`-only viewer, either serve the `CB`-only viewer with `CB` (`PT 108`)
-       only when demanded, or fall back the shared derived bucket to `CB` on
-       `PT 108` (accepting an RFC-compliant PT switch only in that rare mixed
-       `CB`-only room rather than violating RFC 6184).
+### Stage B — `< 1 ms` Burst Drain, Queue Overflow, and `VCMDecodedFrameCallback::Decoded` Metadata Loss
 
-- **If Round 1182 shows the stall happens without PT replacement** (e.g.,
-  `+600 ms` timestamp/playout-buffer drop, `kConfigChange`, or admission/RTX
-  loss), do not add H.264 encoder profile matching; fix the proven boundary
-  directly.
+When the scheduled hold expired, `D3D11VideoDecoder` initialized in **`1–3 ms`**
+(`01:57:51.903 -> .906` Host; `01:57:51.934 -> .935` Viewer — the same `2 ms`
+init time as the passing controlled return). Because the ~55 accumulated frames
+behind the return IDR were now immediately due (`max_wait == 0`), Chrome
+burst-dispatched **14 frames in `< 1 ms`** (`+0` through `+13 * 1500 = +19,500`
+ticks: `567966261..567985761` Host; `4033792334..4033811834` Viewer):
+
+1. **Frames `0..3` (`4` frames):** submitted immediately to `D3D11VideoDecoder`
+   (`GetMaxDecodeRequests() = 4`, `rtc_video_decoder_adapter.cc:438-455`).
+2. **Frames `4..11` (`8` frames):** filled `RTCVideoDecoderAdapter::Impl::
+   pending_buffers_` to `kMaxPendingBuffers = 8` (`rtc_video_decoder_adapter.cc:82,416`).
+3. **Frames `10..13` (`Map` evictions):** `VCMDecodedFrameCallback::Map`
+   (`generic_decoder.cc:50,262-277`) caps `frame_infos_` at
+   `kDecoderFrameMemoryLength = 10`, **evicting frames `0..3` (starting with
+   the return IDR itself)** and reporting `OnDroppedFrames(4)`.
+4. **Frame `12` (`+18,000` ticks):** hit `pending_buffers_.size() >= 8`
+   (`rtc_video_decoder_adapter.cc:415-427`), cleared `pending_buffers_`, set
+   `require_key_frame_ = true`, and posted `Status::kNeedKeyFrame`. (Async
+   `PostCrossThreadTask` meant frame `12`'s `Decode()` still returned `OK`.)
+5. **Frame `13` (`+19,500` ticks: `567985761` / `4033811834`):** observed
+   `status_ == Status::kNeedKeyFrame` on the decode thread
+   (`rtc_video_decoder_adapter.cc:743-746`), returned `WEBRTC_VIDEO_CODEC_ERROR
+   (-1)` (`video_receive_stream2.cc:1146`), invoked `ClearTimestampMap()`
+   (`generic_decoder.cc:370-372`, `OnDroppedFrames(10)` → **`4 + 10 = +14`**,
+   matching `dropped: 2 -> 16` identically on both Host and Viewer), and set
+   `keyframe_required_ = true`, stalling decode until OBS's next periodic IDR
+   (`+180,000` ticks / `2.000 s`).
+6. **`3–6 ms` later (`01:57:51.910..913` Host; `.938..940` Viewer):**
+   `D3D11VideoDecoder` **successfully finished decoding frames `0..3`**
+   (including exact return IDRs `567966261` / `4033792334`) and called
+   `VCMDecodedFrameCallback::Decoded` (`generic_decoder.cc:118-145`), which
+   dropped all 4 already-decoded pictures (`"Too many frames backed up in the
+   decoder"`) because their `FrameInfo` entries had already been evicted by
+   `Map()` and cleared by `ClearTimestampMap()`.
 
 ---
 
-## 4. Sources & Verification Boundary
+## 3. Smallest Supported Next Step & Discriminating Check
 
-- **Primary specifications read verbatim:**
-  [RFC 6184](https://www.rfc-editor.org/rfc/rfc6184.txt) (§8.1 `profile-level-id`
-  Table 5, `sprop-parameter-sets`; §8.2.2 Table 6 & configuration points),
-  [RFC 7742](https://www.rfc-editor.org/rfc/rfc7742.txt) (§6.2),
-  ITU-T H.264 Annex A (A.2.1.1 / A.2.2 / A.2.4).
-- **Primary source code inspected:**
-  - Piik `d3188634a`: `crates/native/src/{media.rs, media/h264.rs,
-    media/incoming.rs, media/incoming/hevc.rs, media/video.rs,
-    media/derived.rs, media/encodings.rs, media/output.rs, peer.rs,
-    peer/transport.rs, peer/bandwidth.rs, peer/tests/transport.rs,
-    capture/mf.rs, capture/mf_common.rs, capture/mf_software.rs,
-    capture/macos/encoding.rs, capture/linux/encoding.rs}`.
-  - Chromium `160.0.8195.19`:
-    `third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc`,
-    `media/gpu/h264_decoder.cc`.
-  - Claude handoff:
-    `origin/refactor/claude-review@68cfe3960:.agents/handoff/to-codex.md` §2.
+### Most Likely Native Owner of the `~2×` Startup Derived Overshoot (Verify First)
+
+In `crates/native/src/capture/decoder.rs:118,154-159`, `nominal_fps` defaults to
+`30` unless the MF H.264 decoder output type populates `MF_MT_FRAME_RATE`.
+`crates/native/src/capture/mf.rs:367,387,564-573` initializes
+`rate_control_fps = current.fps` and waits **`now_ms - last_rate_update_ms >=
+1_000`** (`1,000 ms`) before scaling `CODECAPI_AVEncCommonMeanBitRate` by
+`current.fps / measured_fps` (`mf.rs:228`). Feeding 60 fps OBS frames into a
+30 fps–configured MF CBR MFT budgets `bitrate / 30` bits/frame → **`~2.0×`
+granted bitrate** for the entire first second (`~15` vs `7.94 Mbps` Host;
+`~10` vs `5.09 Mbps` Viewer; even controlled `feed=6` ran `~3.4–4.8 Mbps` vs
+`2.0 Mbps` in its first `160 ms`, avoiding backpressure only because TWCC was
+already `16.26 Mbps`).
+
+### Smallest Discriminating Experiment (One Variable, Concrete Falsifier)
+
+- **Instrumentation (2 fields, zero behavior change):**
+  Log `(current.fps, settings.bitrate, rate_control_fps)` once at `mf.rs`
+  derived encoder start (and on `rate_control_fps` update), plus
+  `state.queue.len()` when `Input::write` commits `stage=return` (`clear_queue`).
+  *(Optional belt-and-suspenders: first/last packet egress time for the return
+  IDR, though existing Chrome `InsertSpsPpsIntoTracker` + `jitterBufferDelay`
+  already rule out a ~920 ms Native egress hold.)*
+- **Changed variable (on the exact same startup ambient-BWE OBS run; no PT
+  change, no clock rewrite, no adaptation framework):**
+  Eliminate the first-second `30 vs 60 fps` MF derived CBR overshoot — if the
+  diagnostic confirms `current.fps == 30` on 60 fps OBS, seed `nominal_fps` /
+  initial `rate_control_fps` from observed source cadence (or apply the first
+  `admission_rate` bitrate update as soon as cadence stabilizes instead of
+  waiting `1,000 ms` at `mf.rs:566`).
+- **Concrete expected observations if the backlog→RTP-jump→hold→burst chain is
+  the sole cause:**
+  1. Startup derived `feed=4` / `feed=5` frame sizes drop roughly in half
+     (`<= 7.94` / `5.09 Mbps`), eliminating continuous `QA_QUEUE backpressure`,
+     keeping derived delivery near `60 fps` and `lead_us > -100 ms`, and
+     reducing return `Δrtp` from `+61,500..+63,000` ticks (`+683..+700 ms`) to
+     `< ~9,000` ticks (`< 100 ms`).
+  2. Even with the **same `PT 108 -> PT 114` D3D11 decoder recreation**,
+     Chrome's `admitted -> Creating H264DecoderImpl` delay collapses from
+     `~917–944 ms` to **`< ~50 ms`** and `ΔjitterBufferDelay / Δemit` collapses
+     from `770–800 ms` to **`< ~50 ms`**.
+  3. Fewer than 10 frames accumulate before decode release: **0** `Failed to
+     decode frame (-1)`, **0** `Too many frames backed up in the decoder` on
+     the return IDR, **0** PLIs, and both pages present the exact first
+     startup-return IDR without a 2 s freeze.
+- **Falsifier:**
+  If `current.fps` is already `60` (overshoot is MFT CBR behavior rather than
+  `30 -> 60` scaling), or if removing startup derived backlog (`Δrtp < 100 ms`,
+  `ΔjitterBufferDelay / Δemit < 50 ms`) still produces a `~900 ms` hold or `-1`
+  error on startup return, then the remaining cause is outside derived bitrate
+  overshoot (e.g., startup RTCP SR rollback in `rtp_to_ntp_estimator`, or
+  packet-span burst under low TWCC).
+
+### Two Cautions Before Coding a Broader Fix
+
+1. **Do not add a blanket age cap to `video::Input` (`video.rs:1209`):**
+   Calling `recover_queue()` on an OBS original feed (no PLI handler) during a
+   transient burst would induce a 2 s freeze waiting for OBS's next periodic
+   IDR. Fix the derived encoder rate overshoot at its owner (`capture/mf.rs` /
+   `capture/decoder.rs`) first; consider bounded queue age only for
+   keyframe-capable derived feeds if real mid-stream BWE drops still build
+   `> 200 ms` derived backlogs.
+2. **Keep the startup `-439 ms` first-derived-IDR staleness separate:**
+   The `+383..+417 ms` jump between derived frame 0 (`lead_us = -439/-397 ms`,
+   carrying the pre-init decoded frame's `presentation_time`) and frame 1
+   (`lead_us = -28/-18 ms`) caused the `PT 108 -> PT 108` `2`-frame callback
+   drop at `t = 971/1043 ms`, not the 2 s return freeze. Address it separately
+   if needed once the return freeze is closed.
+
+---
+
+## 4. Sources & Evidence Boundary
+
+- **Executed runtime evidence read directly:**
+  `F:/Piik-build/evidence/round1182/obs-return-runtime/run-obs-nvenc-ydIwWJ/{app.log, host-chrome.log, viewer-chrome.log, obs.log, result.json, return-comparison.json, trace-analysis.json}`,
+  `queue-trace.patch`, `run.{exit,stdout.log,stderr.log}`,
+  `round1182/obs-return-runtime/RESULT.md`,
+  `round1183/obs-admission/RESULT.md`.
+- **Primary source code verified directly:**
+  - Pinned WebRTC `af168e84` / Chrome `160.0.8195.19`:
+    `round1183/obs-decoder-source/{generic_decoder.cc, rtc_video_decoder_adapter.cc}`,
+    `video/rtp_video_stream_receiver2.cc` (`L1813-1841`),
+    `video/video_stream_buffer_controller.cc` (`L208-265`, `L330-425`),
+    `video/frame_decode_timing.cc` (`L32-91`).
+  - Piik `aa8455eff` / `e99d3f4a2`:
+    `crates/native/src/{media/video.rs, capture/mf.rs, capture/decoder.rs}`.
 - **Checks run:** `node scripts/check-project-state.mjs` (passed).
-- **Not established:** Runtime trace of Round 1182 (`RESULT.md` is not yet an
-  executed run); empirical latency of `H264Decoder::ProcessSPS` `kConfigChange`
-  on Windows D3D11 or MFT acceptance of `eAVEncH264VProfile_High` +
-  `CODECAPI_AVEncMPVDefaultBPictureCount = 0` across GPU drivers.
+- **Not established:** Runtime value of `(current.fps, settings.bitrate,
+  rate_control_fps)` inside `mf.rs` during `run-obs-nvenc-ydIwWJ` (not logged
+  in `app.log`, so `30 vs 60 fps` as the cause of the observed `~2×` derived
+  overshoot must be confirmed by the diagnostic field above); individual packet
+  egress timestamps across the 33 packets of the startup-return IDRs (though
+  `< 1 ms` first-packet arrival + `800.8/771.5 ms` `jitterBufferDelay` + 0
+  loss/NACK already exclude a ~920 ms Native egress hold).
