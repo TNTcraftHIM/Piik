@@ -194,7 +194,8 @@ mod tests {
         }]);
         let mut decoder = StateImageDecoder::default();
         for (preparation, expected) in [
-            (json!("available"), Some(UdpPreparation::Available)),
+            (json!(pair_id), Some(UdpPreparation(pair_id))),
+            (json!("available"), None),
             (json!("future_method"), None),
             (Value::Null, None),
         ] {

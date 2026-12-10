@@ -64,6 +64,7 @@ async fn native_and_external_cancellation_keep_the_other_preparation_owner() -> 
         commands,
         ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
         preparation: watch::channel(Vec::new()).1,
+        relay_capacity: watch::channel(None).1,
         stop,
         task: host_task(tokio::spawn(async move {
             let _ = stopped.wait_for(|stopped| *stopped).await;

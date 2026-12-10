@@ -64,7 +64,7 @@ impl Checkpoint {
         } else if !force {
             return Ok(());
         }
-        if status == "clean" && !self.events.iter().any(|event| event.is_webview_exit() || event.is_failure()) {
+        if status == "clean" && !self.events.iter().any(diagnostics::SessionEvent::retains_clean_session) {
             return fs::remove_file(self.directory.join(CURRENT));
         }
         let sequence = self.sequence.max(self.events.last().map_or(0, |event| event.sequence));
@@ -225,6 +225,57 @@ mod tests {
                 .env(PROFILE, directory.path()).env(STAGE, stage).output()?;
             assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn clean_receiver_session_survives_restart_in_export() -> anyhow::Result<()> {
+        use diagnostics::PageReceiverObservation as Observation;
+        let owner = uuid::Uuid::from_u128(1);
+        let pair = uuid::Uuid::from_u128(2);
+        let first = uuid::Uuid::from_u128(3);
+        let second = uuid::Uuid::from_u128(4);
+        let publication = uuid::Uuid::from_u128(5);
+        let upstream = uuid::Uuid::from_u128(6);
+        const CHILD: &str = "PIIK_TEST_CLEAN_RECEIVER_PROFILE";
+        if let Some(profile) = std::env::var_os(CHILD) {
+            diagnostics::install()?;
+            let session = Session::start(Path::new(&profile))?;
+            diagnostics::page_receiver_observed(owner, pair, first, Observation::Assigned { publication_id: publication, input_flow_id: Some(upstream) });
+            diagnostics::page_receiver_observed(owner, pair, first, Observation::Associated);
+            diagnostics::page_receiver_observed(owner, pair, first, Observation::PlaybackError { code: Some(3) });
+            let message = serde_json::json!({"id":"fixture","type":"receiver_observation","pairId":pair,
+                "flowId":second,"observation":{"stage":"presented","url":"https://example.invalid/private-capability"}});
+            let request = super::super::control_request(&message.to_string()).unwrap().unwrap();
+            let super::super::Operation::ReceiverObservation { pair_id, flow_id, observation } = request.operation else {
+                panic!("typed receiver observation expected");
+            };
+            diagnostics::page_receiver_observed(owner, pair_id, flow_id, observation);
+            diagnostics::page_receiver_observed(owner, pair, second, Observation::InboundStats {
+                kind: diagnostics::ReceiverMediaKind::Video, bytes_received: Some(123), packets_received: None, frames_decoded: Some(0)
+            });
+            for _ in 0..150 { diagnostics::app_retired(owner, None, "control_closed"); }
+            session.finish("clean");
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::clean_receiver_session_survives_restart_in_export"])
+            .env(CHILD, directory.path()).status()?;
+        assert!(child.success());
+        let session = Session::start(directory.path())?;
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let report = runtime.block_on(super::super::diagnostics::export_to_directory(directory.path().join("diagnostics")))?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+        let record: serde_json::Value = serde_json::from_reader(zip.by_name(PREVIOUS)?)?;
+        assert_eq!(record["outcome"], "clean");
+        assert!(!record.to_string().contains("private-capability"));
+        let observed = |flow: uuid::Uuid| record["events"].as_array().unwrap().iter()
+            .map(|row| &row["detail"]).filter(|fact| fact["flowId"] == flow.to_string())
+            .map(|fact| fact["observation"].clone()).collect::<Vec<_>>();
+        assert_eq!(observed(first), serde_json::json!([{"stage":"assigned","publicationId":publication,"inputFlowId":upstream},{"stage":"associated"},{"stage":"playback_error","code":3}]).as_array().unwrap().clone());
+        assert_eq!(observed(second), serde_json::json!([{"stage":"presented"},{"stage":"inbound_stats","kind":"video","bytesReceived":123,"packetsReceived":null,"framesDecoded":0}]).as_array().unwrap().clone());
+        session.finish("clean");
         Ok(())
     }
 

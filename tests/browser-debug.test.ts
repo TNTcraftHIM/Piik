@@ -1011,7 +1011,7 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
   // Feed the existing owners controlled authority/RTC boundary values; no media or network is started.
   const owner = session as unknown as { view: object; media: { update(id: string, state: unknown): void; peers: Map<string, any> } };
   Object.assign(session, { view: { ...session.getSnapshot(), state, sessionId: "self", connection: "connected" },
-    app: { connected: true, screens: new Set(), close() {}, stopCaptures() {} } });
+    app: { connected: true, screens: new Set(), close() {}, stopCaptures() {}, recordReceiver() {}, retainReceiverStats(reading: Promise<void>) { void reading.catch(() => {}); } } });
   owner.media.update("self", state);
   for (const [i, plan] of state.pairs.entries()) {
     const transport = owner.media.peers.get(plan.id).transport;

@@ -748,7 +748,9 @@ The room can propose a missing connection across an activity's directed paths
 even when the physical graph is connected. The channel owns its admission and
 retention under the [forwarding procedure](./channel-forwarding-plan.md#one-channel-connection-graph).
 With unchanged endpoint signaling generations, a failed required physical pair
-becomes eligible again after the channel's five-second cooldown. The room's
+becomes eligible again after the channel's five-second cooldown. A pair proved
+only under earlier signaling connections does not charge its late failure to
+the replacement connections. The room's
 five-second repair wake reconsiders publication-local media refusals while
 retaining healthy branches and running screen-operation deadlines. A media
 refusal belongs to the physical edge that produced it; replacement of that edge
@@ -872,8 +874,16 @@ return path before the new address can be selected. Ordinary checks remain
 eligible until a path wins. This uses the
 [peer-reflexive check model](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.3);
 mutual completion and current-instance admission still govern RTC adoption.
-Session resume retires old preparations before applying the new Welcome.
-The Driver delivers terminal notices after releasing the task's resources.
+The channel scopes a preparation grant to the physical pair and both current
+signaling connections. A replaced grant retires its work and starts fresh
+preparation on the existing RTC; equivalent projections leave it alone.
+Signaling loss withdraws old preparation authority; the resumed projection
+reconciles the new grant through that same owner.
+Signals and outcomes from a retired grant cannot cancel or replace current work.
+The Driver releases resources before sending a grant-scoped terminal notice;
+an active signal with no matching task receives a refusal rather than silence.
+A side that declines a new grant, including because its direct path already
+works, sends that refusal without waiting for the other side to initiate.
 The [Native implementation](../../crates/native/src/peer/preparation.rs)
 executes the shared plan and owns socket resources, authentication, pacing,
 deadlines and admission to the original RTC. The model and search constants
@@ -881,7 +891,7 @@ belong to `crates/nat`; the
 [matched control](./nat-traversal.md#random-mapping-collision-control) owns the
 coverage measurements. Their resource and timing basis remains
 [active work](../todo.md#engineering-and-delivery).
-A pair-scoped refusal ends the counterpart's preparation. Other
+A current-grant refusal ends the counterpart's preparation. Other
 irregular combinations retain ordinary ICE. Observations are sampling facts, not
 guarantees about all destinations or a claimed NAT classification.
 

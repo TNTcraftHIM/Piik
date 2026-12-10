@@ -180,24 +180,35 @@ pub(crate) enum RtcPairEvent {
     PreparationStarted {
         initiator: bool,
         connection_id: Uuid,
+        grant_id: Uuid,
         session_id: Uuid,
         peer_id: Uuid,
     },
     Preparation {
+        connection_id: Uuid,
+        grant_id: Uuid,
         step: PreparationStep,
     },
     Mappings {
+        connection_id: Uuid,
+        grant_id: Uuid,
         local: MappingKind,
         remote: MappingKind,
     },
     Hypotheses {
+        connection_id: Uuid,
+        grant_id: Uuid,
         count: usize,
         random: bool,
     },
     PreparationFinished {
+        connection_id: Uuid,
+        grant_id: Uuid,
         outcome: PreparationOutcome,
     },
     PreparationInitialSurveyFinished {
+        connection_id: Uuid,
+        grant_id: Uuid,
         /// Destinations whose initial STUN transaction was started.
         destinations_attempted: usize,
         /// Successful STUN datagram sends, including retransmissions.
@@ -208,6 +219,8 @@ pub(crate) enum RtcPairEvent {
         send_os_error: Option<i32>,
     },
     PreparationChecksFinished {
+        connection_id: Uuid,
+        grant_id: Uuid,
         #[serde(flatten)]
         checks: PreparationChecks,
     },
@@ -356,6 +369,49 @@ pub fn public_address_ended(reason: &'static str, status: Option<i32>, provider:
     }
 }
 
+/// Observations accepted from an approved page. Each field has a fixed technical meaning.
+#[derive(serde::Deserialize, Serialize)]
+#[serde(tag = "stage", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum PageReceiverObservation {
+    Assigned { publication_id: Uuid, input_flow_id: Option<Uuid> },
+    Associated,
+    Decoded,
+    Presented,
+    PlaybackError { code: Option<u8> },
+    LastDecodeSample { frames_decoded: u64, observed_at_ms: u64 },
+    InboundStats { kind: ReceiverMediaKind, bytes_received: Option<u64>, packets_received: Option<u64>, frames_decoded: Option<u64> },
+}
+
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiverMediaKind { Audio, Video }
+
+pub fn page_receiver_observed(owner: Uuid, pair: Uuid, flow: Uuid, observation: PageReceiverObservation) {
+    retained_media_fact("piik.page", serde_json::json!({
+        "event":"page_receiver_observed","ownerId":owner,"pairId":pair,"flowId":flow,"observation":observation
+    }));
+}
+
+pub(crate) fn retired_rtc_sample(mut fact: serde_json::Value) {
+    if let Some(error) = fact["error"].as_str() {
+        let mut summary = LimitedText::default();
+        let _ = summary.write_str(&technical_text(error));
+        fact["error"] = summary.text.into();
+        fact["truncated"] = summary.truncated.into();
+    }
+    retained_media_fact("piik.rtc", fact);
+}
+
+fn retained_media_fact(target: &str, fact: serde_json::Value) {
+    let mut state = RECORDER.0.lock().unwrap();
+    if let Some(buffer) = state.buffer.as_mut() {
+        let message = fact.to_string();
+        buffer.note_session(fact);
+        buffer.push(&Record::builder().level(log::Level::Info)
+            .args(format_args!("{message}")).build(), target);
+    }
+}
+
 /// Record one terminal App control or page lifetime event.
 pub fn app_retired(owner: Uuid, page: Option<Uuid>, reason: &'static str) {
     let mut state = RECORDER.0.lock().unwrap();
@@ -473,14 +529,25 @@ impl SessionEvent {
     pub fn is_failure(&self) -> bool {
         matches!(self.detail["level"].as_str(), Some("WARN" | "ERROR"))
     }
+    pub fn retains_clean_session(&self) -> bool {
+        self.is_webview_exit() || self.is_failure() || self.is_media_outcome()
+    }
+    fn is_media_outcome(&self) -> bool {
+        match self.detail["event"].as_str() {
+            Some("page_receiver_observed" | "retired_stream_sample") => true,
+            Some("retired_connection_sample") => !self.detail["sampleTimestampMs"].is_null() || !self.detail["bweBps"].is_null(),
+            _ => false,
+        }
+    }
     pub fn message_truncated(&self) -> bool { self.detail["truncated"] == true }
 }
 
-/// Both session limits retain the existing view-loss fact and the latest failure.
+/// Keep the view loss and latest failure. Prefer evicting routine lifecycle chatter over media outcomes.
 pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
     let view = events.iter().position(SessionEvent::is_webview_exit);
     let failure = events.iter().rposition(SessionEvent::is_failure);
-    (0..events.len()).find(|index| Some(*index) != view && Some(*index) != failure)
+    let eligible = (0..events.len()).filter(|index| Some(*index) != view && Some(*index) != failure);
+    eligible.clone().find(|&i| !events[i].is_media_outcome()).or_else(|| eligible.into_iter().next())
 }
 
 pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
@@ -986,11 +1053,12 @@ mod tests {
         let session = Uuid::new_v4();
         let peer = Uuid::new_v4();
         pairs.note(first, RtcPairEvent::PreparationStarted {
-            initiator: true, connection_id: first, session_id: session, peer_id: peer,
+            initiator: true, connection_id: first, grant_id: first, session_id: session, peer_id: peer,
         });
         pairs.note(
             first,
             RtcPairEvent::Mappings {
+                connection_id: first, grant_id: first,
                 local: MappingKind::Stable,
                 remote: MappingKind::Irregular,
             },
@@ -998,6 +1066,7 @@ mod tests {
         pairs.note(
             first,
             RtcPairEvent::PreparationFinished {
+                connection_id: first, grant_id: first,
                 outcome: PreparationOutcome::Failed,
             },
         );
@@ -1005,6 +1074,7 @@ mod tests {
         pairs.note(
             first,
             RtcPairEvent::PreparationFinished {
+                connection_id: first, grant_id: first,
                 outcome: PreparationOutcome::Succeeded,
             },
         );
@@ -1014,9 +1084,9 @@ mod tests {
         assert_eq!(
             state,
             serde_json::json!([
-                {"stage":"preparation_started","initiator":true,"connection_id":first,"session_id":session,"peer_id":peer},
-                {"stage":"mappings","local":"stable","remote":"irregular"},
-                {"stage":"preparation_finished","outcome":"succeeded"},
+                {"stage":"preparation_started","initiator":true,"connection_id":first,"grant_id":first,"session_id":session,"peer_id":peer},
+                {"stage":"mappings","connection_id":first,"grant_id":first,"local":"stable","remote":"irregular"},
+                {"stage":"preparation_finished","connection_id":first,"grant_id":first,"outcome":"succeeded"},
                 {"stage":"selected_pair","ipv6":false},
                 {"stage":"prepared_path_selected","connection_id":first,"selected":true},
             ])
@@ -1058,6 +1128,7 @@ mod tests {
         rtc_pair(
             pair,
             RtcPairEvent::Mappings {
+                connection_id: pair, grant_id: pair,
                 local: MappingKind::Observed,
                 remote: MappingKind::Named,
             },
@@ -1093,7 +1164,7 @@ mod tests {
         assert_eq!(
             mine["facts"],
             serde_json::json!([
-                {"stage":"mappings","local":"observed","remote":"named"},
+                {"stage":"mappings","connection_id":pair,"grant_id":pair,"local":"observed","remote":"named"},
                 {"stage":"ice_connected"},
             ])
         );
@@ -1172,6 +1243,7 @@ mod tests {
         recorder.rtc_pair(
             first,
             RtcPairEvent::Mappings {
+                connection_id: first, grant_id: first,
                 local: MappingKind::Stable,
                 remote: MappingKind::Irregular,
             },
@@ -1179,6 +1251,7 @@ mod tests {
         recorder.rtc_pair(
             first,
             RtcPairEvent::Hypotheses {
+                connection_id: first, grant_id: first,
                 count: 256,
                 random: true,
             },
@@ -1186,6 +1259,7 @@ mod tests {
         recorder.rtc_pair(
             first,
             RtcPairEvent::PreparationFinished {
+                connection_id: first, grant_id: first,
                 outcome: PreparationOutcome::TimedOut,
             },
         );
@@ -1204,6 +1278,7 @@ mod tests {
         recorder.rtc_pair(
             second,
             RtcPairEvent::PreparationFinished {
+                connection_id: second, grant_id: second,
                 outcome: PreparationOutcome::Succeeded,
             },
         );
@@ -1268,7 +1343,7 @@ mod tests {
         assert!(details.iter().all(|event| event.get("pair").is_none()));
         assert_eq!(
             details[0]["event"],
-            serde_json::json!({"stage":"mappings","local":"stable","remote":"irregular"})
+            serde_json::json!({"stage":"mappings","connection_id":first,"grant_id":first,"local":"stable","remote":"irregular"})
         );
         assert_eq!(details[1]["event"]["count"], 256);
         assert_eq!(details[2]["event"]["outcome"], "timed_out");

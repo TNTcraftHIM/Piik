@@ -57,7 +57,7 @@ import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-play
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import { channelAppDiscovery } from "../channel/app-link";
+import { channelAppDiscovery, externalInputError } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
@@ -524,6 +524,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     else if (mobilePane === "room" && companionPane === kind) setCompanionChoice("none");
     else setMobilePane(kind);
   };
+  const toggleCompanionRef = useRef(toggleCompanion);
+  toggleCompanionRef.current = toggleCompanion;
+  const togglePeople = useCallback(() => toggleCompanionRef.current("people"), []);
+  const canEditChat = can(room, "read") ? channel.editMessage : undefined;
+  const editChatMessage = useMemo(() => canEditChat
+    ? (id: string, message: { seq: number; id: string }, text: string, mentions: Parameters<NonNullable<typeof channel.editMessage>>[4]) =>
+      canEditChat(id, message.seq, message.id, text, mentions)
+    : undefined, [canEditChat]);
   const visibleCompanion = companionVisible && (companionPane === "people" || chatAside) ? companionPane : "none";
   const peopleCoverRoom = phone && visibleCompanion === "people";
   const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen && (theaterVisible || peopleCoverRoom || !(mainChatOpen || chatAside)));
@@ -773,11 +781,15 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (b.kind === "add") return -1;
     return compareShareKeys(shareTitleKey(a.kind, a.id), shareTitleKey(b.kind, b.id));
   });
+  const failedInputs = orderedShareTargets.flatMap(target => {
+    const input = channel.externalInput(roomId, target);
+    return input && externalInputError(input) ? [{ id: target.id, label: t("screen.obsFailed") }] : [];
+  });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
     {/* A phone folds every row. The rail's width holds a share's icons but not a failure's message. */}
     <ChannelShareListDisclosure rowCount={orderedShareTargets.length + failedAdds.length} publishedCount={publishedCount}
-      failures={failedAdds} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
+      failures={[...failedAdds, ...failedInputs]} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
       {orderedShareTargets.map(target => shareControl(target, railDock))}
       {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>
@@ -1102,7 +1114,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}
       </section>
       <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || roomListCoversRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
-      <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={() => toggleCompanion("people")}
+      <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={togglePeople}
         inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
       {can(room, "read") && <ChannelConnections key={roomId} channel={channel} roomId={roomId}
         triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : undefined} />}
@@ -1123,8 +1135,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             onHistory={channel.loadHistory} onLatest={channel.loadLatestHistory}
             findUnreadMessage={room?.historyLineage ? channel.findUnreadMessage : undefined}
             onMessage={channel.loadMessage} onRead={channel.markRead} unreadAfter={channel.readByRoom[roomId]} lastMessageSeq={room?.lastMessageSeq} selfUserId={self?.id}
-            onEditMessage={can(room, "read") && channel.editMessage
-              ? (id, message, text, mentions) => channel.editMessage(id, message.seq, message.id, text, mentions) : undefined}
+            onEditMessage={editChatMessage}
             onDeleteMessage={can(room, "read") ? channel.deleteMessage : undefined}
             canModerate={can(room, "moderate")} pending={channel.pending}
             historyChanges={channel.historyChangesByRoom[roomId]}

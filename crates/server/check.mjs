@@ -161,31 +161,31 @@ test("Native preparation Begin stays on its authorized pair and leaves ordinary 
   const [lower, higher] = first.welcome.sessionId < second.welcome.sessionId ? [first, second] : [second, first];
   for (const [from, to] of [[lower, higher], [higher, lower]]) {
     const before = to.signals.length;
-    assert.equal((await signal(from, pair.id, { udp: { type: "begin" } })).result.type, "done");
+    assert.equal((await signal(from, pair.id, { udp: { type: "begin" }, exchangeId: pair.udpPreparation })).result.type, "done");
     await fence(to);
     assert.deepEqual(to.signals.slice(before).filter(event => event.pairId === pair.id), [
-      { type: "signal", pairId: pair.id, payload: { udp: { type: "begin" } } },
+      { type: "signal", pairId: pair.id, payload: { udp: { type: "begin" }, exchangeId: pair.udpPreparation } },
     ]);
   }
-  for (const invalid of [{ udp: { type: "begin" }, resync: true },
+  for (const invalid of [{ udp: { type: "begin" }, exchangeId: pair.udpPreparation, resync: true },
     { udp: { type: "begin" }, description: { type: "offer", sdp: "fixture" }, exchangeId: randomUUID() }]) {
     assert.equal((await signal(first, pair.id, invalid)).result.code, "invalid_signal");
   }
   const secondBefore = second.signals.length;
-  assert.equal((await signal(outsider, pair.id, { udp: { type: "begin" } })).result.type, "done");
-  assert.equal((await signal(first, randomUUID(), { udp: { type: "begin" } })).result.type, "done");
+  assert.equal((await signal(outsider, pair.id, { udp: { type: "begin" }, exchangeId: pair.udpPreparation })).result.type, "done");
+  assert.equal((await signal(first, randomUUID(), { udp: { type: "begin" }, exchangeId: pair.udpPreparation })).result.type, "done");
   await fence(second);
   assert.equal(second.signals.length, secondBefore, "an outsider or an unknown pair cannot relay Begin");
   const browserBefore = browser.signals.length;
-  assert.equal((await signal(first, browserPair.id, { udp: { type: "begin" } })).result.code, "invalid_signal");
+  assert.equal((await signal(first, browserPair.id, { udp: { type: "begin" }, exchangeId: pair.udpPreparation })).result.code, "invalid_signal");
   await fence(browser);
   assert.equal(browser.signals.length, browserBefore, "Browser capability does not grant Native preparation");
 
   const unknownBefore = second.signals.length;
-  assert.equal((await signal(first, pair.id, { udp: { type: "future_step" } })).result.type, "done");
+  assert.equal((await signal(first, pair.id, { udp: { type: "future_step" }, exchangeId: pair.udpPreparation })).result.type, "done");
   await fence(second);
   assert.deepEqual(second.signals.slice(unknownBefore).filter(event => event.pairId === pair.id), [
-    { type: "signal", pairId: pair.id, payload: { udp: { type: "unavailable" } } },
+    { type: "signal", pairId: pair.id, payload: { udp: { type: "unavailable" }, exchangeId: pair.udpPreparation } },
   ]);
   for (const [from, to, pairId] of [[first, second, pair.id], [first, browser, browserPair.id]]) {
     const before = to.signals.length;
@@ -199,7 +199,7 @@ test("Native preparation Begin stays on its authorized pair and leaves ordinary 
   }
   const retiredBefore = first.signals.length;
   assert.equal((await second.request({ type: "link_state", pairId: pair.id, state: "failed" })).result.type, "done");
-  assert.equal((await signal(second, pair.id, { udp: { type: "begin" } })).result.type, "done");
+  assert.equal((await signal(second, pair.id, { udp: { type: "begin" }, exchangeId: pair.udpPreparation })).result.type, "done");
   const retired = await fence(first);
   assert(!retired.state.pairs.some(current => current.id === pair.id));
   assert.equal(first.signals.slice(retiredBefore).filter(event => event.pairId === pair.id).length, 0,

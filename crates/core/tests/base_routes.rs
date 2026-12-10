@@ -3628,10 +3628,7 @@ fn coordinated_udp_preparation_preserves_the_pair_and_room_expiry() {
     );
     let original = pair(&network, viewer, host_session);
     assert!(original.can_receive_video_layers);
-    assert_eq!(
-        original.udp_preparation,
-        Some(piik_core::wire::UdpPreparation::Available)
-    );
+    let grant = original.udp_preparation.unwrap().0;
     assert!(original.incoming.is_empty());
     // Retain an actual RoomHost deadline before changing a physical attempt.
     let input = network
@@ -3656,7 +3653,7 @@ fn coordinated_udp_preparation_preserves_the_pair_and_room_expiry() {
         host,
         json!({"type":"host_output","roomId":room,"output":projection}),
     );
-    let effects = network.command_at(viewer, json!({"type":"signal","pairId":original.id,"payload":{"udp":{"type":"ready"}}}),101);
+    let effects = network.command_at(viewer, json!({"type":"signal","pairId":original.id,"payload":{"udp":{"type":"ready"},"exchangeId":grant}}),101);
     assert!(effects.events.iter().any(|(_, e)| matches!(e, Event::Signal { pair_id, .. } if *pair_id == original.id)));
     assert_eq!(pair(&network, viewer, host_session).id, original.id);
     assert!(
@@ -4684,8 +4681,59 @@ fn coordinated_udp_preparation_uses_current_capability_and_never_restarts_a_conn
 }
 
 #[test]
+fn coordinated_udp_preparation_regrants_the_same_pair_for_either_returning_endpoint() {
+    for host_returns in [false, true] {
+        let mut network = preparation_network(preparation_ice());
+        let host = Uuid::new_v4();
+        let viewer = Uuid::new_v4();
+        let (host_session, host_token) = prepare_capable_join(&mut network, host);
+        let (viewer_session, viewer_token) = prepare_capable_join(&mut network, viewer);
+        let room = network.create(host, RoomAccess::Public, false);
+        join_room_interests(&mut network, viewer, &room);
+        let screen = publish(&mut network, host, &room, "screen");
+        subscribe_screen(&mut network, viewer, screen);
+        let original = pair(&network, viewer, host_session);
+        let old_grant = original.udp_preparation.unwrap().0;
+        connect(&mut network, [host, viewer], original.id);
+        assert_eq!(pair(&network, host, viewer_session).udp_preparation, original.udp_preparation);
+        let (previous, session, token, counterpart, counterpart_session) = if host_returns {
+            (host, host_session, host_token, viewer, viewer_session)
+        } else {
+            (viewer, viewer_session, viewer_token, host, host_session)
+        };
+        let offline = network.authority.disconnect(previous, 101);
+        network.deliver(offline);
+        let withdrawn = pair(&network, counterpart, session);
+        assert_eq!(withdrawn.id, original.id);
+        assert!(withdrawn.udp_preparation.is_none());
+
+        let resumed = Uuid::new_v4();
+        network.command_at(resumed, json!({
+            "type":"join","name":"Returning native","credential":token,"sessionId":session,"canPrepareUdp":true
+        }), 102);
+        let current = pair(&network, counterpart, session);
+        assert_eq!(current.id, original.id);
+        assert_eq!(pair(&network, resumed, counterpart_session).udp_preparation, current.udp_preparation);
+        let grant = current.udp_preparation.unwrap().0;
+        assert_ne!(grant, old_grant);
+
+        for (from, to) in [(resumed, counterpart), (counterpart, resumed)] {
+            let begin = network.command_at(from, json!({
+                "type":"signal","pairId":current.id,"payload":{"udp":{"type":"begin"},"exchangeId":grant}
+            }), 103);
+            assert!(begin.events.iter().any(|(target, event)| *target == to && matches!(event,
+                Event::Signal { pair_id, payload } if *pair_id == current.id && payload.exchange_id == Some(grant))));
+            let stale = network.command_at(from, json!({
+                "type":"signal","pairId":current.id,"payload":{"udp":{"type":"unavailable"},"exchangeId":old_grant}
+            }), 104);
+            assert!(!stale.events.iter().any(|(_, event)| matches!(event, Event::Signal { .. })));
+        }
+    }
+}
+
+#[test]
 fn coordinated_udp_preparation_requires_distinct_configured_stun_authorities() {
-    use piik_core::{udp::stun_servers, wire::UdpPreparation};
+    use piik_core::udp::stun_servers;
     for (ice, expected_count) in [
         vec![],
         vec![json!({"urls":"stun:192.168.1.2:3478"})],
@@ -4729,10 +4777,7 @@ fn coordinated_udp_preparation_requires_distinct_configured_stun_authorities() {
         let room = network.create(host, RoomAccess::Public, false);
         join_room_interests(&mut network, viewer, &room);
         let original = pair(&network, viewer, host_session);
-        assert_eq!(
-            original.udp_preparation,
-            configured.then_some(UdpPreparation::Available)
-        );
+        assert_eq!(original.udp_preparation.is_some(), configured);
         command(
             &mut network,
             viewer,
@@ -4840,12 +4885,13 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
     let room = network.create(host, RoomAccess::Public, false);
     join_room_interests(&mut network, viewer, &room);
     let original = pair(&network, viewer, host_session);
+    let grant = original.udp_preparation.unwrap().0;
     let observation = json!({"kind":"named","observed_ports":[41000],"address":"203.0.113.5","windows":[{"first":42000,"step":2,"count":8}],"meet":42004});
     for udp in [
         json!({"type":"future_step","detail":42}),
         json!({"type":"offer","secret":vec![7u8;32],"observation":{"kind":"future_mapping","detail":42}}),
     ] {
-        let effects = network.command(initiator, json!({"type":"signal","pairId":original.id,"payload":{"udp":udp}}));
+        let effects = network.command(initiator, json!({"type":"signal","pairId":original.id,"payload":{"udp":udp,"exchangeId":grant}}));
         assert!(effects.events.iter().any(|(to, event)| *to == responder && matches!(event,
             Event::Signal { pair_id, payload } if *pair_id == original.id
                 && matches!(payload.udp, Some(piik_core::wire::UdpSignal::Unavailable {})))));
@@ -4854,7 +4900,7 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
         "payload":{"udp":{"type":"answer","observation":{"kind":"stable","port":42000}}}}).to_string()).is_err());
     let offer = json!({"udp":{"type":"offer","secret":vec![7u8;32],"observation":observation}});
     let answer = json!({"udp":{"type":"answer","observation":observation}});
-    for (from, payload, accepted) in [
+    for (from, mut payload, accepted) in [
         (initiator, json!({"udp":{"type":"begin"}}), true),
         (responder, json!({"udp":{"type":"begin"}}), true),
         (initiator, json!({"udp":{"type":"begin"},"resync":true}), false),
@@ -4919,6 +4965,9 @@ fn coordinated_udp_signals_use_the_current_pair_and_fixed_endpoint_roles() {
             false,
         ),
     ] {
+        if payload.get("exchangeId").is_none() {
+            payload["exchangeId"] = json!(grant);
+        }
         let result = network.command(
             from,
             json!({"type":"signal","pairId":original.id,"payload":payload}),

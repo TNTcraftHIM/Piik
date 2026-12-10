@@ -38,6 +38,25 @@ async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = f
   return { app, socket };
 }
 
+test("clean App close sends a pending terminal receiver observation on its original socket", async () => {
+  const { app, socket } = await setup();
+  const pairId = crypto.randomUUID(), flowId = crypto.randomUUID();
+  let complete!: () => void;
+  const stats = new Promise<void>(resolve => { complete = resolve; });
+  app.retainReceiverStats(stats.then(() => app.recordReceiver(pairId, flowId, {
+    stage: "inbound_stats", kind: "video", bytesReceived: 0, framesDecoded: 0,
+  })));
+  app.close();
+  expect(socket.readyState).toBe(Socket.OPEN);
+  complete();
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("receiver_observation"));
+  expect(socket.readyState).toBe(Socket.OPEN);
+  expect(socket.sent.at(-1)).toMatchObject({ type: "receiver_observation", pairId, flowId,
+    observation: { stage: "inbound_stats", kind: "video", bytesReceived: 0, framesDecoded: 0 } });
+  socket.reply(null);
+  await vi.waitFor(() => expect(socket.readyState).toBe(3));
+});
+
 test("App request failures remain in diagnostic exports when the caller handles them", async () => {
   vi.stubGlobal("document", { visibilityState: "visible" });
   vi.stubGlobal("navigator", { userAgent: "fixture", language: "en", onLine: true });

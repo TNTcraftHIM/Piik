@@ -44,7 +44,20 @@ interface MediaInput {
   release?: () => void;
   codec?: BrowserVideoCodecPreference;
   codecProbe?: AbortController;
+  lastDecodeSample?: { framesDecoded: number; observedAtMs: number };
   metrics?: Map<string, StatsAccumulator>;
+}
+
+export type ReceiverObservation =
+  | { stage: "assigned"; publicationId: string; inputFlowId: string | null }
+  | { stage: "associated" | "decoded" | "presented" }
+  | { stage: "last_decode_sample"; framesDecoded: number; observedAtMs: number }
+  | { stage: "playback_error"; code?: number }
+  | { stage: "inbound_stats"; kind: "video" | "audio"; bytesReceived?: number; packetsReceived?: number; framesDecoded?: number };
+
+export interface ReceiverHistory {
+  recordReceiver(pairId: string, flowId: string, observation: ReceiverObservation): Promise<void> | void;
+  retainReceiverStats(reading: Promise<void>): void;
 }
 
 export class CaptureQualityRollbackError extends AggregateError {}
@@ -70,7 +83,8 @@ export class ChannelMedia {
     private data?: (peer: string, kind: "control" | "chunk", data: string | Uint8Array) => void,
     private dataState?: (peer: string, ready: boolean) => void,
     private input?: (pairId: string, channel: RTCDataChannel | null) => void,
-    private buffering?: { target(): number | null; isLocalScreen?(publicationId: string): boolean; changed(status: ScreenBufferStatus): void }) {}
+    private buffering?: { target(): number | null; isLocalScreen?(publicationId: string): boolean; changed(status: ScreenBufferStatus): void },
+    private receiverHistory?: () => ReceiverHistory | undefined) {}
 
   private *peerRuntimes(): IterableIterator<Peer> {
     for (const peer of this.peers.values()) if (peer) yield peer;
@@ -220,10 +234,12 @@ export class ChannelMedia {
       let peer = this.peers.get(plan.id);
       if (peer === null) continue;
       if (!peer) {
+        this.recordAssignments(undefined, plan);
         let transport: ChannelTransport;
         try {
           transport = new ChannelTransport({
             identity: { sessionId, pairId: plan.id, peerId: plan.peerId },
+            receiverHistory: this.receiverHistory,
             polite: sessionId > plan.peerId,
             iceServers: state.iceServers,
             canReceiveVideoLayers: plan.canReceiveVideoLayers,
@@ -286,7 +302,6 @@ export class ChannelMedia {
         }
         peer = { plan, transport, inputs: new Map(), roomDataReady: new Set() };
         this.peers.set(plan.id, peer);
-        this.recordAssignments(undefined, plan);
       } else {
         this.recordAssignments(peer.plan, plan);
         peer.plan = plan;
@@ -493,6 +508,7 @@ export class ChannelMedia {
       previous?.release?.();
       if (peer.picture?.binding.flowId === id && peer.picture.floor !== input) this.dropPicture(peer, true);
       peer.inputs.set(id, input);
+      if (track) this.observeReceiver(peer.plan.id, id, { stage: "associated" });
       const changed = () => {
         if (this.peers.get(peer.plan.id) !== peer || peer.inputs.get(id) !== input) return;
         this.prove(peer, id, stream);
@@ -501,6 +517,10 @@ export class ChannelMedia {
       stream.addEventListener("removetrack", changed);
       track?.addEventListener("ended", changed);
       input.release = () => {
+        if (input.lastDecodeSample !== undefined) {
+          this.observeReceiver(peer.plan.id, id, { stage: "last_decode_sample", ...input.lastDecodeSample });
+          delete input.lastDecodeSample;
+        }
         input.codecProbe?.abort();
         input.stopProof?.();
         input.stopQuality?.();
@@ -524,6 +544,7 @@ export class ChannelMedia {
       if (!owned()) return true;
       if (peer.transport.pc.connectionState !== "connected") return false;
       input.ready = true;
+      if (video) this.observeReceiver(peer.plan.id, id, { stage: "decoded" });
       input.stopProof = undefined;
       this.reportInput(peer, id, input);
       this.refresh();
@@ -539,7 +560,14 @@ export class ChannelMedia {
       owns: owned,
       requireProgress: baseline === null || previous?.receiver === receiver,
       baseline,
-      readFramesDecoded: async () => decodedVideoFrameSamples(await receiver.getStats()),
+      readFramesDecoded: async () => {
+        const samples = decodedVideoFrameSamples(await receiver.getStats());
+        // A receiver can have several inbound rows. Keep an unambiguous counter for teardown.
+        if (owned() && samples.length === 1 && samples[0].framesDecoded !== null) {
+          input.lastDecodeSample = { framesDecoded: samples[0].framesDecoded, observedAtMs: Date.now() };
+        }
+        return samples;
+      },
       onProof: ready,
     });
   }
@@ -624,7 +652,7 @@ export class ChannelMedia {
     this.changed(this.streams, this.screenInputs);
   }
 
-  screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, onSelectedFailure?: (id: string) => void): void {
+  screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, onSelectedFailure?: (id: string) => void, code?: number): void {
     for (const peer of this.peerRuntimes()) {
       const flow = peer.plan.incoming.find(flow => flow.id === flowId);
       const input = peer.inputs.get(flowId);
@@ -633,9 +661,11 @@ export class ChannelMedia {
         if (state === "prepared") picture.proof.composited();
         if (state === "shown" && picture.foreground && picture.pendingAck) {
           picture.pendingAck = false;
+          this.observeReceiver(peer.plan.id, flowId, { stage: "presented" });
           this.send({type:"signal",pairId:peer.plan.id,payload:{picture:{...picture.binding,state:"presented"}}});
         }
         if (state === "failed") {
+          this.observeReceiver(peer.plan.id, flowId, { stage: "playback_error", code });
           this.dropPicture(peer, true);
           this.refresh();
         }
@@ -646,9 +676,11 @@ export class ChannelMedia {
       if (state === "shown") {
         if (flow.selected && !input.shown) {
           input.shown = true;
+          this.observeReceiver(peer.plan.id, flowId, { stage: "presented" });
           this.publishChanges();
         }
       } else if (state === "failed") {
+        this.observeReceiver(peer.plan.id, flowId, { stage: "playback_error", code });
         if (onSelectedFailure && this.selectedInput(flow.publicationId)?.input === input) onSelectedFailure(flow.publicationId);
         input.failed = true;
         input.release?.();
@@ -991,6 +1023,11 @@ export class ChannelMedia {
       unavailable: samples.some(result => result.status === "rejected") };
   }
 
+  private observeReceiver(pairId: string, flowId: string, observation: ReceiverObservation): void {
+    debugEvent("channel", "receiver-observed", { pairId, flowId, observation });
+    this.receiverHistory?.()?.recordReceiver(pairId, flowId, observation);
+  }
+
   private recordAssignments(previous: ChannelPair | undefined, next?: ChannelPair): void {
     for (const direction of ["incoming", "outgoing"] as const) {
       for (const flow of previous?.[direction] ?? []) {
@@ -1002,6 +1039,9 @@ export class ChannelMedia {
         const before = previous?.[direction].find(current => current.id === flow.id);
         const details = { pairId: next!.id, peerId: next!.peerId, flowId: flow.id, publicationId: flow.publicationId,
           inputFlowId: flow.inputFlowId, direction };
+        if (!before && direction === "incoming") this.observeReceiver(next!.id, flow.id, {
+          stage: "assigned", publicationId: flow.publicationId, inputFlowId: flow.inputFlowId,
+        });
         if (!before) debugEvent("channel", "flow-assignment-added", details);
         if (flow.selected && !before?.selected) debugEvent("channel", "flow-assignment-selected", details);
       }

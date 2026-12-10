@@ -9294,10 +9294,11 @@ async function setupRoomMedia(layered = false, localSessionId = "a", buffering?:
   const state = structuredClone(session.getSnapshot().state!);
   const sent: ChannelCommand[] = [];
   const changed = vi.fn<(streams: ReadonlyMap<string, MediaStream>, inputs: ReadonlyMap<string, readonly ChannelScreenInput[]>) => void>();
-  const media = new ChannelMedia(command => sent.push(command), changed, undefined, undefined, undefined, buffering);
+  const observed = vi.fn();
+  const media = new ChannelMedia(command => sent.push(command), changed, undefined, undefined, undefined, buffering, () => ({ recordReceiver: observed, retainReceiverStats: reading => { void reading.catch(() => {}); } }));
   state.pairs = [{ id: "pair", peerId: "z", canReceiveVideoLayers: layered, rooms: ["first"], incoming: [], outgoing: [] }];
   media.update(localSessionId, state);
-  return { session, socket, media, state, sent, changed, pc: RoomPeerConnection.instances[0] };
+  return { session, socket, media, state, sent, changed, observed, pc: RoomPeerConnection.instances[0] };
 }
 
 /** One page's byte delivery and attachment owner, wired as the session wires them. */
@@ -9324,7 +9325,7 @@ const decodedReport = (framesDecoded: number) => new Map([["video", {
 async function screenFixture(buffering?: ConstructorParameters<typeof ChannelMedia>[5]) {
   const fixture = await setupRoomMedia(false, "a", buffering);
   fixture.state.publications = [{ audience: [], id: "screen", roomId: "first", sessionId: "z", userId: "other", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
-  fixture.state.pairs[0].incoming = [{ id: "screen-flow", publicationId: "screen", selected: true, inputFlowId: null }];
+  fixture.state.pairs = [{ ...fixture.state.pairs[0], incoming: [{ id: "screen-flow", publicationId: "screen", selected: true, inputFlowId: null }] }];
   fixture.media.update("a", fixture.state);
   fixture.pc.connected();
   return fixture;
@@ -10092,6 +10093,30 @@ test("an inactive Native carrier reused by a new flow cannot reuse its old decod
       { type: "flow_state", pairId: "pair", flowId: "new-flow", state: "decoded" },
     ]);
     expect(pc.close).not.toHaveBeenCalled(); expect(video.stop).not.toHaveBeenCalled();
+  } finally { media.reset(); session.close(); }
+});
+
+test("a retired receiver keeps decode, presentation and terminal counters distinct", async () => {
+  const fixture = await screenFixture();
+  const { media, session, state, pc, observed } = fixture;
+  state.subscriptions = ["screen"];
+  media.update("a", state);
+  const video = remoteTrack("video"), stream = remoteStream("received", [video]);
+  pc.receivers = [{ track: video, getStats: async () => decodedReport(2) } as RTCRtpReceiver];
+  try {
+    await receiveScreen(fixture, stream);
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledWith("pair", "screen-flow", { stage: "decoded" }));
+    expect(observed.mock.calls.map(call => call[2].stage)).toEqual(["assigned", "associated", "decoded"]);
+    media.screenPresentation("screen-flow", stream, "shown");
+    media.screenPresentation("screen-flow", stream, "shown");
+    pc.getStats.mockResolvedValue(new Map([["inbound", { type: "inbound-rtp", kind: "video",
+      trackIdentifier: video.id, bytesReceived: 100, packetsReceived: 0, framesDecoded: 4 }]]) as RTCStatsReport);
+    media.reset();
+    await vi.waitFor(() => expect(observed.mock.calls.map(call => call[2])).toEqual([
+      { stage: "assigned", publicationId: "screen", inputFlowId: null }, { stage: "associated" }, { stage: "decoded" }, { stage: "presented" },
+      { stage: "last_decode_sample", framesDecoded: 2, observedAtMs: expect.any(Number) },
+      { stage: "inbound_stats", kind: "video", bytesReceived: 100, packetsReceived: 0, framesDecoded: 4 },
+    ]));
   } finally { media.reset(); session.close(); }
 });
 
