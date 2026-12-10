@@ -819,7 +819,7 @@ export class ChannelMedia {
           : peer.plan.outgoing.every(other => other.selected)
             && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active") ? "offer" : "hold";
         outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null,
-          profile, better,
+          profile, better, fixedVideoCodec: flow.inputFlowId !== null,
           audioBitrate: local?.profile?.maxAudioBitrate, codec, paused: local?.paused ?? publication.paused,
           voiceBitrate: this.rooms.find(room => room.id === publication.roomId)?.voiceBitrate });
       }

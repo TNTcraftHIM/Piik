@@ -6,6 +6,7 @@ import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "../src/client/media/quality";
 import { automaticVideoCodecPreference, BETTER_VIDEO_CODECS, manualVideoCodecPreference, type BrowserVideoCodecPreference } from "../src/client/webrtc/video-codec";
+import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
 import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -27,7 +28,7 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
   const add = vi.fn((media: MediaStreamTrack | "video", init: RTCRtpTransceiverInit) => {
     let parameters: Omit<RTCRtpSendParameters, "codecs" | "headerExtensions" | "rtcp" | "transactionId"> = { encodings: init.sendEncodings ?? [] };
     const transceiver = {
-      sender: { track: typeof media === "string" ? null : media, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0],
+      sender: { track: typeof media === "string" ? null : media, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams?.[0],
         createEncodedStreams: () => ({ readable: new ReadableStream(), writable: new WritableStream() }),
         getParameters: () => ({ ...parameters, encodings: parameters.encodings.map(encoding => ({ ...encoding })), codecs: globalThis.RTCRtpSender?.getCapabilities("video")?.codecs ?? [] }),
         async setParameters({ codecs: _, ...next }: RTCRtpSendParameters) { parameters = next; } },
@@ -280,6 +281,35 @@ test.each([
 
 /** What a sender reads back is every format the page knows, so this is also what an answer negotiated. */
 const knows = (...codecs: RTCRtpCodec[]) => vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs }) });
+
+test("attaches a fixed VP8 relay after codec preflight refuses H264 preferences", async () => {
+  const { add, outgoingFailed, transport } = setup();
+  const sendOnly = { ...h264, sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e029" };
+  const repair = { mimeType: "video/rtx", clockRate: 90000 };
+  knows(sendOnly, vp8, repair);
+  const create = add.getMockImplementation()!;
+  add.mockImplementation((...args) => {
+    const transceiver = create(...args);
+    transceiver.setCodecPreferences.mockImplementation((codecs: RTCRtpCodec[]) => {
+      if (codecs.includes(sendOnly)) throw new DOMException("Invalid codec preferences: invalid codec with name H264", "InvalidModificationError");
+    });
+    return transceiver;
+  });
+  try {
+    const video = track("video");
+    const codec = await preferredVideoCodecForTrack(video, new AbortController().signal);
+    expect(add.mock.results[0].value.setCodecPreferences).toHaveBeenCalledExactlyOnceWith([sendOnly, repair]);
+    expect(codec).toBe("vp8");
+    transport.setOutgoing(new Map([["relayed-screen", {
+      kind: "screen", stream: new MediaStream([video]),
+      codec: automaticVideoCodecPreference(codec), fixedVideoCodec: true,
+    }]]));
+    const sender = add.mock.results[1].value;
+    expect(sender.setCodecPreferences).toHaveBeenCalledExactlyOnceWith([vp8, repair]);
+    expect(sender.sender.track).not.toBeNull();
+    expect(outgoingFailed).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
 
 /** A screen with its sound, shared under the automatic choice, and what drives its pair. A receiver that takes layers is Native. */
 function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: BrowserEncodingPool, canReceiveVideoLayers = false) {
