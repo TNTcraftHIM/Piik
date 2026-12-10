@@ -1,5 +1,6 @@
 # Agent Context And Documentation Governance
 
+- Date: 2026-08-18 (updated 2026-12-09)
 - Scope: repository context, durable memory, documentation types and skills
 - Status: evidence; repository policy is owned by
   [documentation ownership](../standards/documentation.md)
@@ -33,10 +34,16 @@ path-scoped context, on-demand skills or linked docs, and by removing
 duplication, completed history and stale conclusions; raising the ceiling is
 not the default remedy.
 
+Anthropic's context-engineering guidance similarly documents *context rot*,
+observing that recall degrades as active context grows with long secondary
+references, stale work ledgers or oversized on-demand skills even when a root
+entry file fits under loader limits.
+
 Sources:
 
 - [OpenAI Harness engineering](https://openai.com/index/harness-engineering/)
 - [OpenAI Codex `AGENTS.md`](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+- [Anthropic: Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
 - [Hermes file ownership](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/which-file-does-what.md)
 - [Hermes context files](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/context-files.md)
 - [Hermes persistent memory](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/memory.md)
@@ -95,7 +102,7 @@ fixes.
 Sources:
 
 - [OpenCode AGENTS.md, reviewed revision](https://github.com/anomalyco/opencode/blob/84578e123ffd31e31a174457e7350961da4fabbc/AGENTS.md).
-- [Dave Kiss's X discussion](https://x.com/davekiss/status/2113363042247512161), [public mirror](https://xitter.cf/davekiss/status/2113363042247512161); [helper-rule reply](https://xitter.cf/gol_tiro/status/2113433555749744872), [retry-correctness reply](https://xitter.cf/sebuzdugan/status/2113569699703517539) and [probability-estimate reply](https://xitter.cf/feng25591/status/2113689613659410615).
+- [Dave Kiss's X discussion](https://x.com/davekiss/status/2113363042247512161) (and thread replies distinguishing retry correctness from speculative hardening).
 - [OpenAI: Rethinking skills and prompts](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra)
 - [OpenAI: Using skills for OSS maintenance](https://developers.openai.com/blog/skills-agents-sdk)
 - [Codex instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md) and [skill loading](https://learn.chatgpt.com/docs/build-skills)
