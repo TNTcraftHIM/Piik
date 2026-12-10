@@ -95,11 +95,12 @@ device check, not post-promotion recovery or general smoothness.
   and obsolete-layout cleanup, cherry-picked through `9358dd00f`; integrated
   Chrome acceptance, TypeScript, copy/theme checks and website build passed.
   The 600px sidebar threshold and 640px outer-frame threshold have different
-  owners; 601–640px is flat rail layout, not phone. At 701×510 the personal rail
-  clips its bottom controls, and at 650px the room title truncates excessively;
-  both reproduce with the parent stylesheet. These are recorded in interface
-  refinement, separate from the accepted changes. Screenshots and baseline:
-  `F:/Piik-build/evidence/round1167/frontend-acceptance`.
+  owners; 601–640px is flat rail layout, not phone. The inherited 701×510
+  personal-rail clipping and excessive 650px title truncation are now corrected
+  in `channel-living.css`: the dock scrolls within the available flex space,
+  and the heading wraps by content width. Full/Minimal, expanded/folded sidebar,
+  settings and invitation actions passed in Chrome 158.0.8127.108. Evidence:
+  `F:/Piik-build/evidence/round1168/compact-rail`.
 - **Revise** `16aea04a5`: direct footer association is appropriate, but moving
   creation state above the keyed form retains A's password/file when the owner
   changes A→B→A without editing B. Temporarily disallowing creation and allowing
@@ -111,10 +112,14 @@ device check, not post-promotion recovery or general smoothness.
 - **Decline the test-hook finding:** all three cited hooks already have
   `cfg(test)` or stronger test/capture/platform gates at the cited revision.
 - **Defer the Domain mutex attribution:** synchronous work under the Hub lock
-  exists, but create-room waits for writer readiness outside that lock. The
+  exists. Hosted allocation waits for the Native writer outside that lock;
+  lightweight allocation replies before App/Browser writer registration.
+  The original beta.129 report contains two expired request IDs and a later
+  ready snapshot, but no hosting mode or send/receipt/reply timing. It does not
+  identify a stuck Domain dispatch or an App-registration dependency. The
   [Android command report](../../docs/todo.md#reports-awaiting-field-reproduction-or-retest)
-  still needs receipt-to-reply timing before assigning that cause or replacing
-  its concurrency model. Korean copy is handled by the frontend topic above.
+  remains open. Source/case review:
+  `F:/Piik-build/evidence/round1168/room-command-intent/RESULT.md`.
 
 ## Ask Antigravity
 
