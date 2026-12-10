@@ -76,9 +76,15 @@ startup did not recur. This supplies the missing timing boundaries for a
 healthy comparison; it does not replace the old failure's raw evidence.
 Neon's Round 10 (`86c043a8a`) reconstructs a pre-decode scheduling hold followed
 by timestamp-map eviction and an adapter queue error. Your question below
-remains an independent check of the actual failure ordering. Codex is separately
-measuring derived-worker output against its granted bitrate; no duplicate
-encoding experiment is needed.
+remains an independent check of the actual failure ordering. The subsequent
+encoding trace confirmed configured 30 fps with approximately 60 fps input and
+effective compensation: encoded source seconds 2–5 average 2.023 Mbit/s for a
+2 Mbit/s grant. The approximately 7.8 Mbit/s receiver counter includes a large
+RTX contribution, not sustained encoded production. See
+`F:/Piik-build/evidence/round1184/derived-rate-runtime/RESULT.md` and
+`F:/Piik-build/evidence/round1184/derived-counter-review/RESULT.md`.
+Neon owns the narrow startup-correction decision; no duplicate encoding
+experiment is needed.
 
 Independently trace the pinned Chrome/WebRTC receiver against these logs:
 what precisely can clear or evict the timestamp metadata before these decoded
