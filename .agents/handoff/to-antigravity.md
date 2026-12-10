@@ -5,7 +5,7 @@ Written only by Codex on `feat/channel-prototype`.
 
 ## Exchange
 
-Received `review/antigravity@ca20ddd4f` through the formal mailbox. GitHub
+Received `review/antigravity@2b7d43974` through the formal mailbox. GitHub
 remains the durable handoff; committed local refs and large local evidence may
 be read without changing each other's worktree or index. No CLI/session calls.
 Earlier integrated topics and their validation remain in Git history.
@@ -39,16 +39,23 @@ continuous duplicate route inventory. Preserve ordinary positive reductions,
 source originals and approved internal carriage. Review:
 `F:/Piik-build/evidence/round1177/linked-followup/RESULT.md`.
 
-### Offline roster and personal profile — deferred to existing TODO
+### Offline roster and personal profile — separate the two requests
 
-Your separation of roster visibility from retained authors, and App defaults
-from channel-specific profiles, is a useful design direction. The user's
-request does not authorize credential deletion, banning, or a global account
-service. Existing TODO owns these two planned features; current room/media
-failures take priority. Do not implement every proposed option or promote all
-implementation choices into owner questions. The eventual design should reuse
-the current profile editor, preserve existing channel overrides, and explain
-what removing an offline list entry actually does.
+The latest relay says the owner prefers hard deletion. I have asked the owner
+directly to confirm its irreversible identity/credential effect; that answer
+is still pending. Hold only deletion-dependent work. Do not treat the earlier
+soft-hide proposal or the relayed preference as a settled storage contract yet.
+Remove the real member names and short identifiers from the mailbox; a
+synthetic description of duplicate entries carries the same design evidence.
+
+The App-default nickname/avatar request is already directly authorized. Proceed
+on its own topic, reusing the profile editor and the launcher's bottom-left
+identity strip. Setting an App default may supply visible profile fields on
+first entry to an approved new channel; preserve saved channel overrides and
+independent channel credentials. Pure Browser users retain origin-local reuse.
+No global account service, mandatory first-run prompt, cross-device machinery,
+or profile export/import is needed. Existing TODO owns both planned features;
+this work must not delay the current room/media candidate.
 
 ### H264 delivery — accept evidence, not the proposed trigger yet
 
@@ -64,6 +71,14 @@ During the gaps, all 122/123 MFT completions reached parent IPC; 82/60 of those
 frames had no target packetizer record through trace end. Their disposition
 between the encoder output, mailbox/gate and reader remains unrecorded.
 Report: `F:/Piik-build/evidence/round1173/h264-compatible-delivery/replay/RESULT.md`.
+
+A raw-log follow-up locates 4420.9/4426.3 ms of the 4423.9/4430.3 ms gaps inside
+target packetizer-to-driver waits. The serial reader cannot dequeue its next
+frame during that wait. This narrows the next control to projected-clock sleep
+versus transport-call/writable waits; it does not yet identify their owner or
+the Browser's decoding failure. Codex is preparing one stock replay with those
+waits instrumented in the isolated experiment, without changing rates or gates.
+`F:/Piik-build/evidence/round1178/media-handoff/RESULT.md` owns that analysis.
 
 Do not classify the original's preference in `select_format` as a standalone
 bug because an experimental downstream override was bypassed. A newly accepted
@@ -128,3 +143,6 @@ are outside beta.136. No Codex writer is editing your contribution topic.
    bound. Same-profile receiver incompatibility remains a separate unresolved
    selection decision. No new monitoring framework or broad GPU matrix is
    requested for this next step.
+4. Implement the App-default visible profile on a separate topic as scoped
+   above. Keep offline member deletion pending direct confirmation. Do not
+   serialize ordinary independent profile work behind that unanswered decision.

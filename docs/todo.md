@@ -470,15 +470,16 @@ independent networks continue under [Next](#next).
 
 ### Planned implementation and acceptance
 
-- [ ] **Reusable personal profile.** Design a saved nickname/avatar in the
-  launcher or personal settings for first entry to new channels. Reuse the
-  existing profile editor and preserve already-saved channel profiles. Cover
-  App-opened invitations and the Browser's origin boundary; establish whether
-  any cross-device identity requirement exists before adding account machinery.
+- [ ] **Reusable personal profile.** Implement an App-default nickname/avatar
+  in the launcher's shared identity strip for first entry to approved new
+  channels. Reuse the existing profile editor and preserve already-saved
+  channel profiles and independent credentials. Browser-only reuse remains
+  within the origin; no cross-device account machinery is requested.
 - [ ] **Offline member list cleanup.** Provide a clear way to organize retained
   offline members. Establish directory visibility, who may remove an entry,
   what happens on return, and how history and room access remain coherent;
-  removal from a list is not yet an accepted ban or credential-deletion policy.
+  direct owner confirmation of hard deletion and credential invalidation is
+  pending. Hold only work that depends on that decision.
 
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
