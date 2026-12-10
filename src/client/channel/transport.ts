@@ -4,8 +4,9 @@ import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-cod
 import type { LaneData } from "./byte-delivery";
 import { control_queue_frames, data_frame_bytes } from "../../../crates/browser/pkg/piik_browser";
 import { inputFrameFits } from "../remote-control/protocol";
-import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
+import { candidateGeneration, currentCandidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
+import { SymmetricSrflxPredictor } from "../webrtc/symmetric-srflx-predictor";
 import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, encoderLoaded, RTC_STATS_SAMPLE_MS, type LimitedWindow, type OutboundDurations, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
 import { debugRemoteTrickle, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
@@ -184,6 +185,7 @@ export class ChannelTransport {
   private replayCandidates?: ReplayCandidates;
   private candidates: NonNullable<ChannelSignal["candidate"]>[] = [];
   private linearCandidates: LinearCandidateAdmission | null = new LinearCandidateAdmission();
+  private readonly symmetricSrflxPredictor: SymmetricSrflxPredictor;
   private operations: Promise<void> = Promise.resolve();
   // The pair's life: aborted once by close(), and every wait on the platform ends with it.
   private readonly lifetime = new AbortController();
@@ -260,6 +262,9 @@ export class ChannelTransport {
 
   constructor(private options: TransportOptions) {
     this.pc = new RTCPeerConnection({ iceServers: options.iceServers, bundlePolicy: "max-bundle" });
+    this.symmetricSrflxPredictor = new SymmetricSrflxPredictor({
+      onPredict: candidates => this.injectPredictedCandidates(candidates),
+    });
     const transport = this;
     const identity = { role: "channel-peer", ...options.identity,
       get outgoing() { return [...transport.sending].map(([flowId, output]) => ({ flowId,
@@ -292,8 +297,14 @@ export class ChannelTransport {
     this.pc.onnegotiationneeded = () => { if (!this.localOfferFailed) this.offer(); };
     this.pc.oniceconnectionstatechange = () => {
       if (["connected", "completed"].includes(this.pc.iceConnectionState)) this.linearCandidates = null;
+      if (["connected", "completed", "failed", "closed"].includes(this.pc.iceConnectionState)) {
+        this.symmetricSrflxPredictor.retire();
+      }
     };
     this.pc.onconnectionstatechange = () => {
+      if (["connected", "failed", "closed"].includes(this.pc.connectionState)) {
+        this.symmetricSrflxPredictor.retire();
+      }
       if (this.pc.connectionState !== "connected") {
         for (const owner of this.sending.values()) for (const binding of owner.senders) binding.limitation = undefined;
       }
@@ -1458,7 +1469,12 @@ export class ChannelTransport {
     const description = !payload.resync ? payload.description : undefined;
     const candidate = !payload.resync && !description && !payload.picture ? payload.candidate : undefined;
     const applyDescription = description ? receiveRemoteDescription(this.pc, description) : undefined;
-    if (candidate) debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
+    if (candidate) {
+      debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
+      if (candidate.origin === "linear") {
+        this.symmetricSrflxPredictor.retireGeneration(candidate.usernameFragment ?? undefined);
+      }
+    }
     let operation = "signal";
     this.enqueue(async () => {
       if (payload.resync) { this.resendOffer(); return; }
@@ -1578,14 +1594,45 @@ export class ChannelTransport {
       } });
   }
 
+  private iceTerminal(): boolean {
+    return ["connected", "failed", "closed"].includes(this.pc.connectionState)
+      || ["connected", "completed", "failed", "closed"].includes(this.pc.iceConnectionState);
+  }
+
   private async addCandidate(candidate: NonNullable<ChannelSignal["candidate"]>): Promise<void> {
     if (this.closed) return;
-    if (candidate.origin === "linear" && !this.linearCandidates?.admit(this.pc, candidate)) {
-      debugRemoteTrickle(this.pc, candidate, candidate.origin, "declinedLinear");
-      return;
+    if (candidate.origin === "linear") {
+      this.symmetricSrflxPredictor.retireGeneration(candidate.usernameFragment ?? candidateGeneration(this.pc.remoteDescription, candidate));
+      if (!this.linearCandidates?.admit(this.pc, candidate)) {
+        debugRemoteTrickle(this.pc, candidate, candidate.origin, "declinedLinear");
+        return;
+      }
     }
     const { origin, ...ice } = candidate;
-    await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, { ...ice, candidate: ice.candidate ?? "" }, origin));
+    const normalized = { ...ice, candidate: ice.candidate ?? "" };
+    await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, normalized, origin));
+    if (!origin && !this.closed && !this.iceTerminal()) {
+      const generation = candidateGeneration(this.pc.remoteDescription, normalized);
+      if (generation) this.symmetricSrflxPredictor.observe(normalized, generation);
+    }
+  }
+
+  private injectPredictedCandidates(candidates: RTCIceCandidateInit[]): void {
+    if (!candidates.length || this.closed || this.iceTerminal()) return;
+    const generation = candidates[0]?.usernameFragment ?? undefined;
+    void this.senderOperation(async () => {
+      for (const candidate of candidates) {
+        if (this.closed || this.iceTerminal()) return;
+        if (generation && !this.symmetricSrflxPredictor.isGenerationActive(generation)) return;
+        if (!currentCandidateGeneration(this.pc, candidate)) return;
+        try {
+          await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, candidate, "linear"));
+        } catch (error) {
+          if (!this.closed) debugError("webrtc", "predicted-candidate-failed", error, { ...this.options.identity });
+          return;
+        }
+      }
+    });
   }
 
   resync(candidates?: ReplayCandidates): void {
@@ -1667,6 +1714,7 @@ export class ChannelTransport {
     if (this.closed) return false;
     const released = [...this.sending.values()].some(output => output.senders.length > 0);
     this.lifetime.abort();
+    this.symmetricSrflxPredictor.retire();
     this.candidates.length = 0;
     this.releaseDebug();
     this.closeData();
