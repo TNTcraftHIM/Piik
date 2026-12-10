@@ -3,13 +3,16 @@ import { act, createElement, useEffect, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
-import { channelAppDiscovery, discoverChannelAppHealth, nativeConnectionMetricsSchema } from "../src/client/channel/app-link";
+import { ChannelApp, channelAppDiscovery, discoverChannelAppHealth, nativeConnectionMetricsSchema } from "../src/client/channel/app-link";
+import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
 import { HostRemoteControl } from "../src/client/components/living/HostRemoteControl";
+import { secondaryMetrics } from "../src/client/components/living/Metrics";
+import { QUALITY_PROFILES } from "../src/client/media/quality";
 import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
 import { exportBrowserDebug } from "../src/client/lib/debug";
 import { setCopy, t } from "../src/client/ui/copy";
 
-import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema } from "../src/client/native/wire";
+import { nativeCaptureTargetSchema, nativeVideoCodecSchema, nativeVoiceShortcutsReportSchema, remoteControlStateSchema } from "../src/client/native/wire";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 vi.mock("../src/client/components/living/FloatingPanel", () => ({
@@ -52,12 +55,12 @@ it("discovers the room App independently of v10 media control and checks health 
     const url = new URL(raw), port = Number(url.port);
     if (port === NATIVE_CLIENT_PORT_START) return Response.json({ service: "piik-client", protocol: 10, port });
     if (port !== NATIVE_CLIENT_PORT_START + 1) throw new TypeError("No listener");
-    const identity = { service: "piik-channel-app", ...PRODUCT_VERSION, port };
-    if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: `http://127.0.0.1:${port}/client` });
+    const identity = { service: "piik-app", ...PRODUCT_VERSION, port };
+    if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: `http://127.0.0.1:${port}/app` });
     return approved ? Response.json({ ...identity, token: "instance-token", version: "v3.0.0-beta.78",
       revision: "5c15f54d", packageTarget: "windows-x64" }) : new Response(null, { status: 403 });
   }));
-  await expect(channelAppDiscovery.connect()).resolves.toBe(`http://127.0.0.1:${NATIVE_CLIENT_PORT_START + 1}/client?site=https%3A%2F%2Fchannel.example`);
+  await expect(channelAppDiscovery.connect()).resolves.toBe(`http://127.0.0.1:${NATIVE_CLIENT_PORT_START + 1}/app?site=https%3A%2F%2Fchannel.example`);
   await expect(discoverChannelAppHealth().catch(channelAppDiscovery.compatibilityIssue)).resolves.toBe("app-update");
   approved = true;
   await expect(discoverChannelAppHealth()).resolves.toMatchObject({ ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START + 1, token: "instance-token" });
@@ -67,20 +70,20 @@ it("discovers the room App independently of v10 media control and checks health 
 });
 
 it("uses an explicit non-secret App port outside the default scan range", async () => {
-  const page = { setTimeout, clearTimeout, location: new URL("https://channel.example/?piik-client-port=48995#piik-client=1"),
+  const page = { setTimeout, clearTimeout, location: new URL("https://channel.example/?piik-app-port=48995#piik-app=1"),
     history: { state: null, replaceState: vi.fn() } };
   vi.stubGlobal("window", page);
   const bootstrap = await import("../src/client/lib/app-launch");
   bootstrap.takeClientLaunchBootstrap();
   try {
-    const fetcher = vi.fn(async () => Response.json({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 48995, token: "instance-token" }));
+    const fetcher = vi.fn(async () => Response.json({ service: "piik-app", ...PRODUCT_VERSION, port: 48995, token: "instance-token" }));
     vi.stubGlobal("fetch", fetcher);
     await expect(discoverChannelAppHealth()).resolves.toMatchObject({ port: 48995 });
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith("http://127.0.0.1:48995/health", expect.anything());
     expect(page.history.replaceState).toHaveBeenCalledWith(null, "", "/");
   } finally {
-    page.location = new URL("https://channel.example/#piik-client=1");
+    page.location = new URL("https://channel.example/#piik-app=1");
     bootstrap.takeClientLaunchBootstrap();
   }
 });
@@ -92,8 +95,8 @@ describe("current App discovery", () => {
     { windowKind: "main", launched: false, state: "prompt" },
     { windowKind: "main", launched: true, state: "denied" },
   ])("skips passive discovery in $windowKind with launched=$launched and permission=$state", async ({ windowKind, launched, state }) => {
-    const location = new URL("https://site.example/#piik-client=1");
-    if (launched) location.searchParams.set("piik-client-port", "39721");
+    const location = new URL("https://site.example/#piik-app=1");
+    if (launched) location.searchParams.set("piik-app-port", "39721");
     const page = { location, history: { replaceState: vi.fn() }, piikNativeWindow: windowKind === "browser" ? undefined : "integrated" };
     Object.assign(page, { top: windowKind === "child" ? {} : page });
     vi.stubGlobal("window", page);
@@ -112,7 +115,7 @@ describe("current App discovery", () => {
 
   it("waits for the selected App while WebView2 still reports prompt", async () => {
     vi.useFakeTimers();
-    const location = new URL("https://site.example/?piik-client-port=39721#piik-client=1");
+    const location = new URL("https://site.example/?piik-app-port=39721#piik-app=1");
     const page = { location, setTimeout, clearTimeout, history: { replaceState: vi.fn() }, piikNativeWindow: "integrated" };
     Object.assign(page, { top: page });
     vi.stubGlobal("window", page);
@@ -130,7 +133,7 @@ describe("current App discovery", () => {
       expect(fetcher).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:39721/health", expect.anything());
       await vi.advanceTimersByTimeAsync(12_000);
       expect(fetcher.mock.calls[0][1].signal.aborted).toBe(false);
-      respond(Response.json({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 39721, token: "fixture-token" }));
+      respond(Response.json({ service: "piik-app", ...PRODUCT_VERSION, port: 39721, token: "fixture-token" }));
       await expect(health).resolves.toMatchObject({ port: 39721 });
       expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
     } finally {
@@ -139,7 +142,7 @@ describe("current App discovery", () => {
     }
   });
 
-  const health = { service: "piik-channel-app", ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START, token: "fixture-token" };
+  const health = { service: "piik-app", ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START, token: "fixture-token" };
 
   it("discovers with caller cancellation when AbortSignal.any is unavailable", async () => {
     vi.stubGlobal("AbortSignal", class extends AbortSignal { static override any = undefined!; });
@@ -157,7 +160,7 @@ describe("current App discovery", () => {
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/r/9527") });
     const socket = vi.fn();
     vi.stubGlobal("WebSocket", socket);
-    const local = `http://127.0.0.1:${health.port}/client`;
+    const local = `http://127.0.0.1:${health.port}/app`;
     const fetcher = vi.fn(async (url: string) => url === `http://127.0.0.1:${health.port}/connect-discovery`
       ? Response.json({ ...health, connectURL: local })
       : new Response(null, { status: 404 }));
@@ -171,10 +174,10 @@ describe("current App discovery", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     const laterPort = health.port + 1;
-    const local = `http://127.0.0.1:${laterPort}/client`;
+    const local = `http://127.0.0.1:${laterPort}/app`;
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       const port = Number(new URL(input).port);
-      if (port === health.port) return Response.json({ ...health, connectURL: `http://127.0.0.1:${laterPort + 1}/client` });
+      if (port === health.port) return Response.json({ ...health, connectURL: `http://127.0.0.1:${laterPort + 1}/app` });
       if (port !== laterPort) return new Response(null, { status: 404 });
       await new Promise(resolve => setTimeout(resolve, 10));
       return Response.json({ ...health, port, connectURL: local });
@@ -185,8 +188,8 @@ describe("current App discovery", () => {
   });
 
   it.each([
-    "https://untrusted.example/client", `http://localhost:${health.port}/client`, `http://127.0.0.1:${health.port}/other`,
-    `http://user@127.0.0.1:${health.port}/client`, `http://127.0.0.1:${health.port}/client?site=https://other.example`,
+    "https://untrusted.example/app", `http://localhost:${health.port}/app`, `http://127.0.0.1:${health.port}/other`,
+    `http://user@127.0.0.1:${health.port}/app`, `http://127.0.0.1:${health.port}/app?site=https://other.example`,
   ])("rejects an unsafe App approval address: %s", async (connectURL) => {
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
     vi.stubGlobal("fetch", vi.fn(async (url: string) => url === `http://127.0.0.1:${health.port}/connect-discovery`
@@ -282,7 +285,7 @@ describe("current App discovery", () => {
     vi.stubGlobal("fetch", fetcher);
     await expect(discoverChannelAppHealth()).resolves.toMatchObject({
       ...PRODUCT_VERSION, port: NATIVE_CLIENT_PORT_START + 1,
-      managementURL: `http://127.0.0.1:${NATIVE_CLIENT_PORT_START + 1}/client`,
+      managementURL: `http://127.0.0.1:${NATIVE_CLIENT_PORT_START + 1}/app`,
     });
     expect(fetcher).toHaveBeenCalledTimes(NATIVE_CLIENT_PORT_END - NATIVE_CLIENT_PORT_START + 1);
   });
@@ -366,7 +369,7 @@ describe("current App discovery", () => {
   it.each([[-1, "app-update"], [1, "site-update"]] as const)("reports an App major offset of %s before reading approval data", async (offset, issue) => {
     vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("http://127.0.0.1/") });
     vi.stubGlobal("fetch", vi.fn(async (input: string) => Response.json({
-      service: "piik-channel-app", major: PRODUCT_VERSION.major + offset, minor: PRODUCT_VERSION.minor,
+      service: "piik-app", major: PRODUCT_VERSION.major + offset, minor: PRODUCT_VERSION.minor,
       port: Number(new URL(input).port), token: { format: "different-version" },
     })));
     await expect(channelAppDiscovery.health().catch(channelAppDiscovery.compatibilityIssue)).resolves.toBe(issue);
@@ -388,11 +391,11 @@ describe("current App discovery", () => {
     const origin = "http://127.0.0.1:" + health.port;
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       if (new URL(input).port !== String(health.port)) throw new TypeError("No fixture App");
-      return Response.json({ ...health, minor, connectURL: origin + "/client", windowNavigation: true, extra: { ignored: true } });
+      return Response.json({ ...health, minor, connectURL: origin + "/app", windowNavigation: true, extra: { ignored: true } });
     }));
-    await expect(channelAppDiscovery.health()).resolves.toEqual({ ...health, minor, managementURL: origin + "/client" });
-    await expect(channelAppDiscovery.connect()).resolves.toBe(origin + "/client?site=http%3A%2F%2F127.0.0.1");
-    await expect(channelAppDiscovery.navigation!()).resolves.toEqual({ url: origin + "/client", windowNavigation: true });
+    await expect(channelAppDiscovery.health()).resolves.toEqual({ ...health, minor, managementURL: origin + "/app" });
+    await expect(channelAppDiscovery.connect()).resolves.toBe(origin + "/app?site=http%3A%2F%2F127.0.0.1");
+    await expect(channelAppDiscovery.navigation!()).resolves.toEqual({ url: origin + "/app", windowNavigation: true });
   });
 
   it("treats denied, absent and malformed endpoints as ordinary Browser-only operation", async () => {
@@ -548,5 +551,138 @@ describe("Native capture and input schemas", () => {
     for (const codec of ["h264", "vp8"]) expect(nativeVideoCodecSchema.parse(codec)).toBe(codec);
     expect(nativeVideoCodecSchema.safeParse(undefined).success).toBe(false);
     expect(nativeVideoCodecSchema.safeParse("auto").success).toBe(false);
+  });
+
+  it("opens descriptive App-Link enums and handles unfamiliar CaptureEncoding codecs without breaking the control socket", async () => {
+    expect(nativeVoiceShortcutsReportSchema.parse({ microphone: "conflict", listening: "registered" }))
+      .toEqual({ microphone: "conflict", listening: "registered" });
+    expect(nativeVoiceShortcutsReportSchema.safeParse({ microphone: "", listening: "registered" }).success).toBe(false);
+
+    const request = { id: "a".repeat(32), peerId: crypto.randomUUID(), state: "pending" as const };
+    const unfamiliarRequest = { id: "b".repeat(32), peerId: crypto.randomUUID(), state: "cooling_down" };
+    expect(remoteControlStateSchema.parse({
+      mode: "ask", platform: "windows", requests: [request, unfamiliarRequest], gamepad: false, simultaneous: true,
+    })).toEqual({
+      mode: "ask", platform: "windows", requests: [request], gamepad: false, simultaneous: true,
+    });
+    expect(remoteControlStateSchema.safeParse({
+      mode: "ask", platform: "windows", requests: [{ ...request, state: "" }],
+    }).success).toBe(false);
+
+    const id = crypto.randomUUID();
+    const metricReport = nativeConnectionMetricsSchema.parse({
+      sessionId: id, bindingId: id, connections: [{
+        pairId: id, connectionId: id, peerId: id,
+        sampleTimestampMs: 1000, ageMs: 1, rttMs: 20, bweBps: 8_000_000,
+        streams: [
+          {
+            flowId: id, publicationId: id, selected: true, direction: "send", media: "video",
+            outputId: id, mid: "v1", rid: "h", codec: "video/H264", sampleTimestampMs: 1000, ageMs: 1,
+            bytes: 1000, packets: 10, rttMs: 20, lossFraction: 0, jitterMs: 1,
+            videoOutput: { frames: 30, dimensions: [1280, 720], encoder: { provider: "Hybrid MFT", execution: "hybrid" } },
+          },
+          {
+            flowId: id, publicationId: id, selected: true, direction: "send", media: "video",
+            outputId: id, mid: "v2", rid: "q", codec: "video/H264", sampleTimestampMs: 1000, ageMs: 1,
+            bytes: 1000, packets: 10, rttMs: 20, lossFraction: 0, jitterMs: 1,
+            videoOutput: { frames: 30, dimensions: [1280, 720], encoder: { provider: null, execution: "hybrid" } },
+          },
+        ],
+      }],
+    });
+    const encoderValues = collectNativeConnectionMetrics(metricReport, new Map() as NativeMetricSamples)
+      .map(({ metrics }) => secondaryMetrics(metrics, "send", key => key, "video")
+        .flatMap(group => group.values).find(value => value.label === "stats.encoder")?.value);
+    expect(encoderValues).toEqual(["Hybrid MFT", undefined]);
+    expect(nativeConnectionMetricsSchema.safeParse({
+      ...metricReport,
+      connections: [{
+        ...metricReport.connections[0],
+        streams: [{
+          ...metricReport.connections[0].streams[0],
+          videoOutput: { frames: 30, dimensions: [1280, 720], encoder: { provider: "MFT", execution: "" } },
+        }],
+      }],
+    }).success).toBe(false);
+
+    class ControlSocket {
+      static OPEN = 1;
+      static current: ControlSocket;
+      readyState = 1;
+      sent: Array<Record<string, unknown>> = [];
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      onclose?: (() => void) | null;
+      constructor() { ControlSocket.current = this; }
+      send(value: string) { this.sent.push(JSON.parse(value)); }
+      receive(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
+      reply(result: unknown) { this.receive({ id: this.sent.at(-1)!.id, result }); }
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    vi.stubGlobal("WebSocket", ControlSocket);
+    const onClose = vi.fn();
+    const onInputState = vi.fn();
+    const app = new ChannelApp(
+      { service: "piik-app", ...PRODUCT_VERSION, token: "test-token", port: 8793 },
+      "site", "user", "credential", "Me",
+      { onClose, onCaptureState: () => {}, onInputState },
+    );
+    const socket = ControlSocket.current;
+    try {
+      socket.onopen?.();
+      socket.reply({ sessionId: crypto.randomUUID() });
+      await app.ready;
+
+      const target = { kind: "display" as const, sourceId: "1", title: "Display 1" };
+      const listing = app.sources();
+      await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("targets"));
+      socket.reply({
+        sources: [target], codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"],
+        liveEncoding: true, videoAdaptation: true, processAudio: false, processAudioExclusion: false,
+        systemAudio: true, captureBorderControl: false,
+      });
+      await listing;
+
+      const publicationId = crypto.randomUUID();
+      const captureId = crypto.randomUUID();
+      const preparing = app.prepareCapture(publicationId, "room", {
+        target, audio: false, showCaptureBorder: false, profile: QUALITY_PROFILES["720p30"],
+        codecMode: "h264", encodingExecution: "auto",
+      });
+      await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("prepare_capture"));
+      socket.reply({ captureId, sessionId: crypto.randomUUID(), codec: "h264" });
+      await preparing;
+      const committing = app.commitCapture(publicationId, captureId);
+      await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("commit_prepared_capture"));
+      socket.reply(null);
+      await committing;
+
+      // Unfamiliar input_state mode is ignored without killing the App control WebSocket.
+      socket.receive({
+        type: "input_state", publicationId,
+        state: { mode: "future_policy", platform: "windows", requests: [], canSetStopShortcut: false },
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onInputState).not.toHaveBeenCalled();
+      expect(socket.readyState).toBe(ControlSocket.OPEN);
+
+      // Unfamiliar request state is filtered while preserving known requests.
+      socket.receive({
+        type: "input_state", publicationId,
+        state: { mode: "ask", platform: "windows", requests: [request, unfamiliarRequest], canSetStopShortcut: false },
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onInputState).toHaveBeenCalledWith(publicationId, expect.objectContaining({
+        mode: "ask", platform: "windows", requests: [request],
+      }));
+
+      // Unfamiliar codec reply from CaptureEncoding reports capture_codec_unsupported cleanly.
+      const changing = app.setCaptureEncoding(publicationId, "vp8", "auto", new AbortController().signal);
+      await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("capture_encoding"));
+      socket.reply({ codec: "av2" });
+      await expect(changing).rejects.toThrow("capture_codec_unsupported");
+      expect(onClose).not.toHaveBeenCalled();
+      expect(socket.readyState).toBe(ControlSocket.OPEN);
+    } finally { app.close(); }
   });
 });

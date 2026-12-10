@@ -196,7 +196,7 @@ describe("page-owned virtual media HTTP", () => {
     for (const range of ["bytes=100000-", "bytes=9-3", "bytes=-0", "bytes=0-1,3-4"]) expect((await w.fetch(range)!).status).toBe(416);
     expect((await w.fetch(undefined, "GET", "other-page")!).status).toBe(403);
     expect((await w.fetch(undefined, "GET", "owner-page", `/__watch-media/${leaseId}/${rootId}`, "document")!).status).toBe(403);
-    expect(w.fetch(undefined, "GET", "owner-page", "/prototype/channel/rooms")).toBeUndefined();
+    expect(w.fetch(undefined, "GET", "owner-page", "/channel/rooms")).toBeUndefined();
   });
   test.each([4, 2])("the worker keeps the %s reads it is told and stream cancel prefetches none beyond them", async window => {
     const w = worker(false, 6 * 65536, undefined, undefined, window), response = await w.fetch()!, reader = response.body!.getReader();

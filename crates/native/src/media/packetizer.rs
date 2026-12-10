@@ -8,11 +8,48 @@ use crate::media::RtpCodec;
 use anyhow::{ensure, Result};
 use bytes::Bytes;
 use rtc_rtp::{
-    packetizer::{new_packetizer, Packetizer as RtpPacketizer},
+    codec::h264::H264Payloader,
+    packetizer::{new_packetizer, Packetizer as RtpPacketizer, Payloader},
     sequence::{new_random_sequencer, Sequencer},
     Packet,
 };
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    time::Instant,
+};
+
+const RTP_MTU: usize = 1200;
+const BROWSER_H264_PACKETS: usize = 2048;
+
+pub(super) fn large_initial_h264(bytes: &[u8]) -> bool {
+    H264Payloader::default()
+        .payload(RTP_MTU - 12, &Bytes::copy_from_slice(bytes))
+        .is_ok_and(|packets| packets.len() > BROWSER_H264_PACKETS)
+}
+
+// Inspect the payloads before the SDK assigns sequence numbers. A skipped
+// access unit advances no RTP sequence space and cannot elicit gap recovery.
+#[derive(Clone, Debug)]
+struct BrowserH264Payloader {
+    inner: H264Payloader,
+    can_receive_large_h264: Arc<AtomicBool>,
+    rejected: Arc<AtomicBool>,
+}
+
+impl Payloader for BrowserH264Payloader {
+    fn payload(&mut self, mtu: usize, bytes: &Bytes) -> rtc_shared::error::Result<Vec<Bytes>> {
+        let packets = self.inner.payload(mtu, bytes)?;
+        if packets.len() > BROWSER_H264_PACKETS && !self.can_receive_large_h264.load(Ordering::Relaxed) {
+            self.rejected.store(true, Ordering::Relaxed);
+            return Ok(Vec::new());
+        }
+        Ok(packets)
+    }
+
+    fn clone_to(&self) -> Box<dyn Payloader> {
+        Box::new(self.clone())
+    }
+}
 
 struct SharedFrame(Arc<EncodedFrame>);
 
@@ -27,6 +64,8 @@ pub(crate) struct Packetizer {
     inner: Box<dyn RtpPacketizer>,
     vp8: Option<vp8::Descriptor>,
     active_mime: String,
+    can_receive_large_h264: Option<Arc<AtomicBool>>,
+    rejected_h264: Option<Arc<AtomicBool>>,
     ssrc: u32,
     clock_rate: u32,
     time: SourceTime,
@@ -47,12 +86,29 @@ impl Packetizer {
         time: SourceTime,
         report: SourceReport,
     ) -> Result<Self> {
+        Self::for_output(codec, payload_type, ssrc, time, report, None)
+    }
+
+    pub(super) fn for_output(
+        codec: &RtpCodec,
+        payload_type: u8,
+        ssrc: u32,
+        time: SourceTime,
+        report: SourceReport,
+        can_receive_large_h264: Option<Arc<AtomicBool>>,
+    ) -> Result<Self> {
         let sequencer: Box<dyn Sequencer> = Box::new(new_random_sequencer());
-        let (inner, vp8) = Self::inner(codec, payload_type, ssrc, time.epoch, sequencer.clone())?;
+        let rejected_h264 = can_receive_large_h264.as_ref().map(|_| Arc::new(AtomicBool::new(false)));
+        let (inner, vp8) = Self::inner(
+            codec, payload_type, ssrc, time.epoch, sequencer.clone(),
+            can_receive_large_h264.clone().zip(rejected_h264.clone()),
+        )?;
         Ok(Self {
             inner,
             vp8,
             active_mime: codec.mime_type.clone(),
+            can_receive_large_h264,
+            rejected_h264,
             sequencer,
             payload_type,
             timestamp_origin: None,
@@ -73,6 +129,7 @@ impl Packetizer {
         ssrc: u32,
         epoch: Instant,
         sequencer: Box<dyn Sequencer>,
+        h264_limit: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
     ) -> Result<(Box<dyn RtpPacketizer>, Option<vp8::Descriptor>)> {
         let vp8 = codec.mime_type.eq_ignore_ascii_case("video/VP8");
         let payloader: Box<dyn rtc_rtp::packetizer::Payloader> = if vp8 {
@@ -84,7 +141,12 @@ impl Packetizer {
         } else if codec.mime_type.eq_ignore_ascii_case("video/H265") {
             Box::new(rtc_rtp::codec::h265::HevcPayloader)
         } else if codec.mime_type.eq_ignore_ascii_case("video/H264") {
-            Box::<rtc_rtp::codec::h264::H264Payloader>::default()
+            match h264_limit {
+                Some((can_receive_large_h264, rejected)) => Box::new(BrowserH264Payloader {
+                    inner: H264Payloader::default(), can_receive_large_h264, rejected,
+                }),
+                None => Box::<H264Payloader>::default(),
+            }
         } else if codec.mime_type.eq_ignore_ascii_case("audio/opus") {
             Box::<rtc_rtp::codec::opus::OpusPayloader>::default()
         } else {
@@ -93,7 +155,7 @@ impl Packetizer {
         Ok((
             Box::new(new_packetizer(
                 epoch,
-                1200 - if vp8 { vp8::DESCRIPTOR_GROWTH } else { 0 },
+                RTP_MTU - if vp8 { vp8::DESCRIPTOR_GROWTH } else { 0 },
                 payload_type,
                 ssrc,
                 payloader,
@@ -131,6 +193,7 @@ impl Packetizer {
                         self.ssrc,
                         self.time.epoch,
                         self.sequencer.clone(),
+                        self.can_receive_large_h264.clone().zip(self.rejected_h264.clone()),
                     )?;
                     self.active_mime.clone_from(&codec.mime_type);
                 }
@@ -154,7 +217,17 @@ impl Packetizer {
         }
         // H264 can retain NAL slices in packets and in its parameter-set cache.
         let bytes = Bytes::from_owner(SharedFrame(Arc::clone(frame)));
-        self.packetize(bytes, frame.presentation_time, frame.vp8)
+        let packets = self.packetize(bytes, frame.presentation_time, frame.vp8)?;
+        if self.active_mime.eq_ignore_ascii_case("video/H264")
+            && (packets.len() > BROWSER_H264_PACKETS || self.h264_rejected())
+        {
+            video.observe_large_h264();
+        }
+        Ok(packets)
+    }
+
+    pub(super) fn h264_rejected(&self) -> bool {
+        self.rejected_h264.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 
     pub fn packetize(
@@ -203,6 +276,9 @@ impl Packetizer {
         self.inner
             .skip_samples((ticks - self.previous_ticks) as u32);
         self.previous_ticks = ticks;
+        if let Some(flag) = &self.rejected_h264 {
+            flag.store(false, Ordering::Relaxed);
+        }
         let mut packets = self.inner.packetize(Instant::now(), bytes, 0)?;
         if let Some(vp8) = &mut self.vp8 {
             vp8.rewrite(&mut packets, metadata, keyframe)?;
@@ -237,6 +313,62 @@ mod tests {
     use super::*;
     use rtc_shared::time::SystemInstant;
     use std::time::Duration;
+
+    #[test]
+    fn large_h264_boundary_uses_actual_output_parameter_sets() -> Result<()> {
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let video = Video::new(time.clone(), Default::default());
+        let fresh = Video::new(time.clone(), Default::default());
+        let codec = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        video.set_codec(codec.clone())?;
+        fresh.set_codec(codec.clone())?;
+        let mut limited = Packetizer::for_output(&codec, 96, 42, time.clone(), Default::default(), Some(Arc::new(false.into())))?;
+        let native_capability = Arc::new(AtomicBool::new(true));
+        let mut native = Packetizer::for_output(&codec, 96, 43, time, Default::default(), Some(native_capability.clone()))?;
+        let frame = |ms, bytes| Arc::new(EncodedFrame {
+            bytes,
+            presentation_time: epoch + Duration::from_millis(ms),
+            keyframe: true,
+            vp8: None,
+        });
+
+        // This IDR alone fits. The SDK's cached SPS/PPS emit one extra RTP packet.
+        let idr = frame(40, {
+            let mut bytes = vec![0x65];
+            bytes.resize(1 + (RTP_MTU - 12 - 2) * BROWSER_H264_PACKETS, 0xa5);
+            bytes
+        });
+        video.observe_initial_h264(&idr);
+        assert!(video.fits_receiver(false));
+        let small = frame(0, vec![0x65, 0xa5, 0xa5]);
+        let before = limited.packetize_source(&video, &small)?[0].header.sequence_number;
+        let parameters = frame(20, vec![0, 0, 1, 0x67, 0x42, 0, 0, 1, 0x68, 0xa5]);
+        assert!(limited.packetize_source(&video, &parameters)?.is_empty());
+        assert!(native.packetize_source(&video, &parameters)?.is_empty());
+        assert!(limited.packetize_source(&video, &idr)?.is_empty());
+        assert!(limited.h264_rejected());
+        assert!(!video.fits_receiver(false));
+        assert!(video.fits_receiver(true));
+        assert!(fresh.fits_receiver(false));
+        let full = native.packetize_source(&video, &idr)?;
+        assert_eq!(full.len(), BROWSER_H264_PACKETS + 1);
+        assert!(full.last().unwrap().header.marker);
+
+        let packets = limited.packetize_source(&video, &idr)?;
+        assert_eq!(packets.len(), BROWSER_H264_PACKETS);
+        assert_eq!(packets[0].header.sequence_number, before.wrapping_add(1));
+        assert!(!limited.h264_rejected());
+
+        let mut oversized_first = idr.bytes.clone();
+        oversized_first.push(0xa5);
+        fresh.observe_initial_h264(&frame(0, oversized_first));
+        assert!(!fresh.fits_receiver(false));
+        native_capability.store(false, Ordering::Relaxed);
+        assert!(native.packetize_source(&fresh, &frame(60, vec![0x65; 3_000_000]))?.is_empty());
+        assert!(native.h264_rejected());
+        Ok(())
+    }
 
     #[test]
     fn codec_change_preserves_sender_sequence_and_timestamp() -> Result<()> {

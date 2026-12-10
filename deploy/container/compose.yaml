@@ -10,14 +10,14 @@ services:
     security_opt: [no-new-privileges:true]
     env_file: .env
     environment:
-      PIIK_CHANNEL_BIND_ADDRESS: 0.0.0.0
-      PIIK_CHANNEL_PORT: 8787
-      PIIK_CHANNEL_UDP_PORT: ${PIIK_CHANNEL_UDP_PORT:-8787}
-      PIIK_CHANNEL_DATA_DIR: /home/nonroot
-      PIIK_CHANNEL_OWNER_KEY: ${PIIK_CHANNEL_OWNER_KEY:?Set a private stable owner key}
+      PIIK_BIND_ADDRESS: 0.0.0.0
+      PIIK_PORT: 8787
+      PIIK_UDP_PORT: ${PIIK_UDP_PORT:-8787}
+      PIIK_DATA_DIR: /home/nonroot
+      PIIK_OWNER_KEY: ${PIIK_OWNER_KEY:?Set a private stable owner key}
     ports:
       - "127.0.0.1:${PIIK_HOST_HTTP_PORT:-8787}:8787/tcp"
-      - "${PIIK_CHANNEL_UDP_PORT:-8787}:${PIIK_CHANNEL_UDP_PORT:-8787}/udp"
+      - "${PIIK_UDP_PORT:-8787}:${PIIK_UDP_PORT:-8787}/udp"
     volumes:
       - piik3-data:/home/nonroot
       - piik3-tmp:/tmp

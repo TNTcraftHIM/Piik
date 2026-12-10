@@ -1,5 +1,5 @@
 param(
-  [string]$DataDirectory = $env:PIIK_CHANNEL_APP_DATA_DIR,
+  [string]$DataDirectory = $env:PIIK_APP_DATA_DIR,
   [switch]$Yes
 )
 

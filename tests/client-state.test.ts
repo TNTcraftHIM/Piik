@@ -19,7 +19,7 @@ describe("App launch handoff", () => {
     const session = new Map<string, string>();
     vi.stubGlobal("window", {
       location: {
-        hash: "#piik-client=1&retained=yes",
+        hash: "#piik-app=1&retained=yes",
         pathname: "/",
         search: "?room=6020",
       },
@@ -48,7 +48,7 @@ describe("App launch handoff", () => {
     { lang: "en", theme: null },
   ] as const)("carries launcher presentation across origins: %j", (presentation) => {
     const target = new URL(clientLaunchURL(
-      "https://site.example/?room=9527#piik-client=1&retained=yes",
+      "https://site.example/?room=9527#piik-app=1&retained=yes",
       presentation,
     ));
     const replaceState = vi.fn();
@@ -64,9 +64,9 @@ describe("App launch handoff", () => {
 
   it.each([
     ["piik-lang=zh&piik-theme=light", null],
-    ["piik-client=1&piik-lang=other&piik-theme=light", { theme: "light", explicit: [] }],
-    ["piik-client=1&piik-lang=zh&piik-theme=light", { lang: "zh", theme: "light", explicit: [] }],
-    ["piik-client=1&piik-lang=zh&piik-theme=other", { lang: "zh", explicit: [] }],
+    ["piik-app=1&piik-lang=other&piik-theme=light", { theme: "light", explicit: [] }],
+    ["piik-app=1&piik-lang=zh&piik-theme=light", { lang: "zh", theme: "light", explicit: [] }],
+    ["piik-app=1&piik-lang=zh&piik-theme=other", { lang: "zh", explicit: [] }],
   ])("ignores invalid preference fields: %s", (fragment, presentation) => {
     const replaceState = vi.fn();
     vi.stubGlobal("window", {

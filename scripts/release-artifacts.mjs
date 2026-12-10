@@ -40,7 +40,7 @@ export function readReleaseArtifacts(directory, version, revision) {
     if (targets.has(target)) throw new Error(`Duplicate release target: ${target}`);
     targets.add(target);
     const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
-    const serverNames = serverTarget && serverReleaseNames(serverTarget, revision);
+    const serverNames = serverTarget && serverReleaseNames(serverTarget);
     const expectedName = target === "text-participant" ? `piik-text-participant-${version.slice(1)}.tgz`
       : serverNames?.artifact ?? appArtifactName(target);
     if (descriptor.artifact !== expectedName) {

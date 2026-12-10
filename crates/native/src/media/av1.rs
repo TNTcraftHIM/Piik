@@ -445,6 +445,7 @@ mod tests {
                 },
             ];
             VideoDemand {
+                can_receive_large_h264: false,
                 output: uuid::Uuid::new_v4(),
                 rid: String::new(),
                 input: Arc::downgrade(input),
@@ -595,6 +596,7 @@ mod tests {
         serving.mark_trial();
         let mut pool = Encodings::new(time, changed);
         let demand = |input: &Arc<Input>| VideoDemand {
+            can_receive_large_h264: false,
             output: uuid::Uuid::new_v4(), rid: String::new(), input: Arc::downgrade(input),
             codecs: vec![
                 RtpCodecParameters { rtp_codec: original.clone(), payload_type: 45 },
@@ -724,6 +726,7 @@ mod tests {
                 encoder_bps: 600_000,
             },
             &codecs,
+            false,
             now,
         );
         assert_eq!(demand[0].encoding, EncodingRequest::Forward);

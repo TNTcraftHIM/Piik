@@ -1,25 +1,70 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use anyhow::{Context, Result};
-use piik_server::app::{listen, serve, Config};
-use std::{env, path::PathBuf};
+use piik_server::{
+    app::{listen, serve, Config},
+    app_cli::{self, AppCommand},
+};
+use std::{env, path::PathBuf, process::ExitCode};
 
-fn main() -> Result<()> {
+const BUILD_VERSION: &str = match option_env!("PIIK_BUILD_VERSION") {
+    Some(value) => value,
+    None => "development",
+};
+const BUILD_REVISION: &str = match option_env!("PIIK_BUILD_REVISION") {
+    Some(value) => value,
+    None => "development",
+};
+
+fn main() -> ExitCode {
     #[cfg(target_os = "windows")]
-    if piik_native::capture::worker_entry()? {
-        return Ok(());
-    }
-    let result = app_main();
-    #[cfg(target_os = "windows")]
-    if let Err(error) = &result {
-        if env::var_os("PIIK_CHANNEL_APP_NO_BROWSER").is_none() {
-            piik_server::app_windows::report_error(&format!("{error:#}"));
+    match piik_native::capture::worker_entry() {
+        Ok(true) => return ExitCode::SUCCESS,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            return ExitCode::FAILURE;
         }
     }
-    result
+    let command = match app_cli::parse_args(env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(message) => {
+            #[cfg(target_os = "windows")]
+            let _ = piik_server::app_windows::attach_console(false);
+            eprintln!("{message}\n\n{}", app_cli::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    match command {
+        AppCommand::Version => {
+            #[cfg(target_os = "windows")]
+            let _ = piik_server::app_windows::attach_console(false);
+            println!("piik-app {BUILD_VERSION} ({BUILD_REVISION})");
+            ExitCode::SUCCESS
+        }
+        AppCommand::Help => {
+            #[cfg(target_os = "windows")]
+            let _ = piik_server::app_windows::attach_console(false);
+            println!("{}", app_cli::USAGE);
+            ExitCode::SUCCESS
+        }
+        AppCommand::Run { browser } => match app_main(browser) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                #[cfg(target_os = "windows")]
+                if !app_cli::no_browser() {
+                    piik_server::app_windows::report_error(&format!("{error:#}"));
+                }
+                eprintln!("Error: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+    }
 }
 
-fn app_main() -> Result<()> {
+fn app_main(browser: bool) -> Result<()> {
+    #[cfg(not(target_os = "windows"))]
+    let _ = browser;
     #[cfg(unix)]
     piik_native::raise_open_file_limit();
     // The App may load bundled resources throughout its lifetime. Keep their
@@ -39,10 +84,7 @@ fn app_main() -> Result<()> {
             .context("Open the App program directory")?
     };
     #[cfg(target_os = "windows")]
-    let terminal = env::var_os("PIIK_CHANNEL_APP_NO_BROWSER").is_some()
-        || env::args_os()
-            .skip(1)
-            .any(|argument| argument == "--browser");
+    let terminal = app_cli::no_browser() || browser;
     #[cfg(target_os = "windows")]
     if terminal {
         piik_server::app_windows::attach_console(false)
@@ -91,22 +133,22 @@ fn configuration() -> Result<(Config, Option<u16>)> {
     let executable = env::current_exe().context("Locate the App executable")?;
     let resources = executable.parent().context("Locate the App directory")?;
     let config = Config {
-        data_root: match env::var_os("PIIK_CHANNEL_APP_DATA_DIR") {
+        data_root: match env::var_os("PIIK_APP_DATA_DIR") {
             Some(directory) => PathBuf::from(directory),
             None => dirs::data_local_dir()
                 .context("No local application data directory")?
                 .join("Piik")
                 .join("channel-app"),
         },
-        assets: env::var_os("PIIK_CHANNEL_APP_WEB_DIR")
+        assets: env::var_os("PIIK_APP_WEB_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| resources.join("web")),
-        open_browser: env::var_os("PIIK_CHANNEL_APP_NO_BROWSER").is_none(),
+        open_browser: !app_cli::no_browser(),
         terminal_notice: None,
         page_player: None,
         website_permission_reset: None,
         window_navigation: None,
-        cloudflared: env::var_os("PIIK_CHANNEL_CLOUDFLARED")
+        cloudflared: env::var_os("PIIK_CLOUDFLARED")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 resources
@@ -121,7 +163,7 @@ fn configuration() -> Result<(Config, Option<u16>)> {
         "App frontend is missing: {}",
         config.assets.join("index.html").display()
     );
-    let port = env::var("PIIK_CHANNEL_APP_PORT")
+    let port = env::var("PIIK_APP_PORT")
         .ok()
         .map(|port| port.parse())
         .transpose()?;

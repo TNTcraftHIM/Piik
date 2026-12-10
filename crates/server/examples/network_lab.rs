@@ -52,7 +52,7 @@ async fn domain(path: PathBuf) -> Result<()> {
     ];
     let listener = TcpListener::bind((
         "0.0.0.0",
-        std::env::var("PIIK_CHANNEL_PORT")
+        std::env::var("PIIK_PORT")
             .unwrap_or_else(|_| "9000".into())
             .parse::<u16>()?,
     ))
@@ -75,7 +75,7 @@ async fn host(path: PathBuf) -> Result<()> {
     std::fs::create_dir_all(&path)?;
     session::run(
         Config {
-            url: format!("{}/prototype/channel", ORIGIN.replace("http:", "ws:")),
+            url: format!("{}/channel", ORIGIN.replace("http:", "ws:")),
             origin: ORIGIN.into(),
             name: "Kernel Native host".into(),
             owner_key: Some(OWNER.into()),
@@ -94,7 +94,7 @@ async fn host(path: PathBuf) -> Result<()> {
 }
 async fn participant() -> Result<()> {
     let mut request =
-        format!("{}/prototype/channel", ORIGIN.replace("http:", "ws:")).into_client_request()?;
+        format!("{}/channel", ORIGIN.replace("http:", "ws:")).into_client_request()?;
     request.headers_mut().insert("Origin", ORIGIN.parse()?);
     let (mut socket, _) = connect_async_with_config(request, None, true).await?;
     // This bridge has the same Native UDP preparation implementation and a real default interface.
@@ -116,6 +116,7 @@ async fn participant() -> Result<()> {
             session_id: None,
             can_use_peer_transport: true,
             can_prepare_udp,
+            can_receive_large_h264: false,
             can_receive_video_layers: true,
         },
     )

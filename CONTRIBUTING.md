@@ -228,7 +228,7 @@ GitHub Actions at review and acceptance boundaries.
   described by the [Rust verification owner](./crates/server/README.md#checks).
   It uses `CARGO_TARGET_DIR`, defaulting to `build/rust-check`, and supplies its
   built executables to the integration tests.
-  To test a packaged Web build, set `PIIK_CHANNEL_WEB_DIR` to its verified Web
+  To test a packaged Web build, set `PIIK_WEB_DIR` to its verified Web
   directory and `PIIK_BUILD_VERSION` to its version in a clean checkout of the
   matching commit. The check verifies the build receipt and tests those files.
   Capture is disabled here; desktop SDK compilation and physical capture/input

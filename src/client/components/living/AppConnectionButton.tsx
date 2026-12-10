@@ -133,7 +133,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
     const destination = new URL(value);
     destination.searchParams.delete("site");
     destination.searchParams.set("bookmarks", "1");
-    destination.hash = new URLSearchParams({ site: window.location.origin, "piik-client": "1" }).toString();
+    destination.hash = new URLSearchParams({ site: window.location.origin, "piik-app": "1" }).toString();
     return clientLaunchURL(destination.href, { lang, theme });
   }
 

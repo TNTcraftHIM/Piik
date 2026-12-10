@@ -245,7 +245,7 @@ impl Driver {
                                 let rate = picture.bitrate(now);
                                 (rate, rate)
                             } else if source.video().is_some() {
-                                let (supply, needs_encoding) = source.encoding_supply(accepts, encodable);
+                                let (supply, needs_encoding) = source.encoding_supply(accepts, encodable, pair.plan.can_receive_large_h264);
                                 requires_conversion = producer && needs_encoding;
                                 let (highest, aggregate) = supply.rates(now);
                                 let rate = if pair.plan.can_receive_video_layers {
@@ -419,7 +419,7 @@ impl Driver {
         // grant still forwards the same feed under the real selector.
         for allocation in [ordinary, reserved] {
             let demands = crate::media::encodings::demands(
-                &source, incumbent.id, inputs.clone(), allocation, &codecs, now,
+                &source, incumbent.id, inputs.clone(), allocation, &codecs, incumbent.can_receive_large_h264(), now,
             );
             let [demand] = demands.as_slice() else { return None; };
             if demand.encoding != crate::media::encodings::EncodingRequest::Forward
@@ -617,7 +617,7 @@ impl Driver {
                         continue;
                     };
                     input.select_available(
-                        std::iter::once(video).filter(|v| v.codec().is_some_and(|codec| output.can_forward(codec))),
+                        std::iter::once(video).filter(|v| output.can_forward_video(v)),
                         demand.forwarding,
                         Instant::now(),
                     )
@@ -676,6 +676,7 @@ impl Driver {
                         output.video_inputs(),
                         *encoding,
                         &output.encoding_codecs(),
+                        output.can_receive_large_h264(),
                         Instant::now(),
                     ));
             }
@@ -1306,7 +1307,7 @@ mod tests {
             let key = (flow.id, MediaKind::Video);
             pair.bandwidth = watch::channel(transport::Estimate::Feedback(500_000.0)).1;
             let out = Output::new(&pair.pc, &source, "receiver-format".into(), f.sink, key,
-                f.driver.events.clone(), pair.reports.clone(), false, false).await?;
+                f.driver.events.clone(), pair.reports.clone(), false, false, false).await?;
             let id = out.id;
             let offer = pair.pc.offer().await?.context("missing output offer")?;
             let answer = remote.accept(offer.kind, offer.sdp.unwrap()).await?.context("missing H264 answer")?;
@@ -1480,6 +1481,7 @@ mod tests {
             (flow_id, MediaKind::Video),
             f.driver.events.clone(),
             pair.reports.clone(),
+            false,
             false,
             false,
         )

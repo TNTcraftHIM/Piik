@@ -260,7 +260,7 @@ async fn committed_domain_restore_reports_native_restart_failure_without_rolling
         Default::default(),
         std::future::pending(),
     ));
-    let mut upgrade = format!("ws://{address}/prototype/channel")
+    let mut upgrade = format!("ws://{address}/channel")
         .into_client_request()
         .unwrap();
     upgrade
@@ -297,7 +297,7 @@ async fn committed_domain_restore_reports_native_restart_failure_without_rolling
     .unwrap();
     let (status, body) = {
         let response = http_client(Duration::from_secs(10))
-            .put(format!("http://{address}/prototype/channel/backup"))
+            .put(format!("http://{address}/channel/backup"))
             .header("Authorization", format!("Bearer {credential}"))
             .header("Content-Type", "application/zip")
             .body(archive)
@@ -331,7 +331,7 @@ async fn interrupted_unconfirmed_native_creation_reports_failure_without_replayi
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("pending.sqlite");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}/prototype/channel", listener.local_addr().unwrap());
+    let url = format!("ws://{}/channel", listener.local_addr().unwrap());
     let expected_path = path.clone();
     let native = tokio::spawn(run(
         Config {
@@ -411,7 +411,7 @@ async fn ordinary_native_creation_uses_the_domain_id_and_reopens_that_saved_iden
     let mut saved_id = None;
     for first in [true, false] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("ws://{}/prototype/channel", listener.local_addr().unwrap());
+        let url = format!("ws://{}/channel", listener.local_addr().unwrap());
         let (stop, stopped) = oneshot::channel();
         let native = tokio::spawn(run(
             Config {
@@ -490,7 +490,7 @@ async fn rejected_identity_never_creates_room_storage() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native = tokio::spawn(run(
         Config {
-            url: format!("ws://{}/prototype/channel", listener.local_addr().unwrap()),
+            url: format!("ws://{}/channel", listener.local_addr().unwrap()),
             origin: "http://localhost".into(),
             name: "Rejected".into(),
             owner_key: Some("wrong-owner".into()),
@@ -685,7 +685,7 @@ async fn real_session_resumes_bindings_and_restarts_from_committed_room_files() 
     let folder = std::env::temp_dir().join(format!("piik-native-{}", Uuid::new_v4()));
     std::fs::create_dir(&folder).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}/prototype/channel", listener.local_addr().unwrap());
+    let url = format!("ws://{}/channel", listener.local_addr().unwrap());
     let (stop, native) = start(url.clone(), folder.clone());
     let mut domain = Domain::accept(&listener).await;
     let initial = match domain
@@ -774,7 +774,7 @@ async fn real_session_resumes_bindings_and_restarts_from_committed_room_files() 
         .env(
             "CHANNEL_WS_URL",
             format!(
-                "ws://{}/prototype/channel",
+                "ws://{}/channel",
                 contender_listener.local_addr().unwrap()
             ),
         )
@@ -953,7 +953,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
             },
             None,
         ));
-        let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+        let (_, state) = app_http(address, "GET", "/api/app-launcher", None, None).await;
         // There is no recording switch to report.
         assert!(state.get("debug").is_none());
         if !restart {
@@ -961,7 +961,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
                 app_http(
                     address,
                     "POST",
-                    "/api/client-launcher/site",
+                    "/api/app-launcher/site",
                     Some(&local),
                     Some(json!({"site":"https://approved.example","allowed":true}))
                 )
@@ -974,7 +974,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
                     app_http(
                         address,
                         "POST",
-                        "/api/client-launcher/debug/export",
+                        "/api/app-launcher/debug/export",
                         origin,
                         Some(json!({}))
                     )
@@ -988,7 +988,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
             let (status, failure) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(json!({"mode":"local"})),
             )
@@ -998,7 +998,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
         }
         let bytes = {
             let response = http_client(Duration::from_secs(10))
-                .post(format!("{local}/api/client-launcher/debug/export"))
+                .post(format!("{local}/api/app-launcher/debug/export"))
                 .header("Origin", &local)
                 .header("Content-Type", "application/json")
                 .body(r#"{"page":{"surface":"launcher","partial":true,"password":"seeded-r895-secret"},"options":{"includeNetworkAddresses":false}}"#)
@@ -1122,7 +1122,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
     let local_origin = format!("http://{address}");
     let (status, discovery) = app_http(address, "GET", "/connect-discovery", None, None).await;
     assert_eq!(status, 200);
-    assert_eq!(discovery["service"], "piik-channel-app");
+    assert_eq!(discovery["service"], "piik-app");
     let version = piik_core::PRODUCT_VERSION;
     assert_eq!(discovery["major"], version.major);
     assert_eq!(discovery["minor"], version.minor);
@@ -1142,7 +1142,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         app_http(
             address,
             "POST",
-            "/api/client-launcher/site",
+            "/api/app-launcher/site",
             Some(&origin),
             Some(json!({"site":origin,"allowed":true}))
         )
@@ -1155,7 +1155,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         app_http(
             address,
             "POST",
-            "/api/client-launcher/site",
+            "/api/app-launcher/site",
             Some(&local_origin),
             Some(json!({"site":origin,"allowed":true}))
         )
@@ -1179,7 +1179,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
     let (status, launcher) = app_http(
         address,
         "GET",
-        "/api/client-launcher",
+        "/api/app-launcher",
         Some(&local_origin),
         None,
     )
@@ -1727,7 +1727,7 @@ async fn app_site_runs_without_the_tunnel_program_and_says_it_has_no_address() {
     let (status, launched) = app_http(
         address,
         "POST",
-        "/api/client-launcher/launch",
+        "/api/app-launcher/launch",
         Some(&local),
         Some(json!({"mode":"link","port":site_port})),
     )
@@ -1737,7 +1737,7 @@ async fn app_site_runs_without_the_tunnel_program_and_says_it_has_no_address() {
     assert_eq!(target.port(), Some(site_port));
     let state = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+            let (_, state) = app_http(address, "GET", "/api/app-launcher", None, None).await;
             if state["invitation"]["state"] == "unavailable" {
                 break state;
             }
@@ -1751,7 +1751,7 @@ async fn app_site_runs_without_the_tunnel_program_and_says_it_has_no_address() {
     let (status, entry) = app_http(
         address,
         "POST",
-        "/api/client-launcher/owner-entry",
+        "/api/app-launcher/owner-entry",
         Some(&local),
         Some(json!({})),
     )
@@ -1764,9 +1764,9 @@ async fn app_site_runs_without_the_tunnel_program_and_says_it_has_no_address() {
     // With no address there is nothing to check. Asking for one is taken, and leaves the site
     // running when it fails again.
     let ask = |path: &'static str| app_http(address, "POST", path, Some(&local), Some(json!({})));
-    assert_eq!(ask("/api/client-launcher/address/check").await.0, 409);
-    assert_eq!(ask("/api/client-launcher/address/replace").await.0, 200);
-    let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+    assert_eq!(ask("/api/app-launcher/address/check").await.0, 409);
+    assert_eq!(ask("/api/app-launcher/address/replace").await.0, 200);
+    let (_, state) = app_http(address, "GET", "/api/app-launcher", None, None).await;
     assert!(state["target"].is_string() && state["invitation"]["state"] != "published", "{state}");
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), service)
@@ -1859,17 +1859,17 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
         assert_eq!(
             entry.await.unwrap(),
             format!(
-                "{local}/client{}",
+                "{local}/app{}",
                 if attempt > 0 { "?start=1" } else { "" }
             )
         );
-        let (_, initial) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+        let (_, initial) = app_http(address, "GET", "/api/app-launcher", None, None).await;
         assert_eq!(initial["sitePort"], json!(saved_port().unwrap_or(8787)));
         if attempt == 0 {
             let (status, failure) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(json!({"mode":"local","lanAddress":"not-an-interface","port":selected_port})),
             )
@@ -1886,7 +1886,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             let (status, failure) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(json!({"mode":"link","port":selected_port})),
             )
@@ -1902,7 +1902,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             let (status, failure) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(json!({"mode":"link","port":taken.local_addr().unwrap().port()})),
             )
@@ -1935,7 +1935,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             let failure = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let (_, state) =
-                        app_http(address, "GET", "/api/client-launcher", None, None).await;
+                        app_http(address, "GET", "/api/app-launcher", None, None).await;
                     if state.get("detail").is_some() {
                         break state;
                     }
@@ -1960,7 +1960,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             let (status, failure) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(request.clone()),
             )
@@ -1982,7 +1982,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             let automatic = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let (_, state) =
-                        app_http(address, "GET", "/api/client-launcher", None, None).await;
+                        app_http(address, "GET", "/api/app-launcher", None, None).await;
                     if state.get("target").is_some() || state.get("detail").is_some() {
                         break state;
                     }
@@ -2006,14 +2006,14 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(request.clone())
             ),
             app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(request.clone())
             ),
@@ -2028,12 +2028,12 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
         assert_eq!(target.scheme(), "http");
         assert_eq!(target.host_str(), Some("127.0.0.1"));
         assert_eq!(target.port().unwrap(), expected_port);
-        let (_, described) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+        let (_, described) = app_http(address, "GET", "/api/app-launcher", None, None).await;
         assert_eq!(described["sitePort"], json!(target.port().unwrap()));
         let (status, running) = app_http(
             address,
             "POST",
-            "/api/client-launcher/launch",
+            "/api/app-launcher/launch",
             Some(&local),
             Some(json!({"mode":"local", "lanAddress":lan.address, "port":1})),
         )
@@ -2052,8 +2052,8 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
                 "the original seed is no longer active"
             );
         }
-        assert_eq!(target.fragment(), Some("piik-client=1"));
-        let (status, entry) = app_http(address, "POST", "/api/client-launcher/owner-entry", Some(&local), Some(json!({}))).await;
+        assert_eq!(target.fragment(), Some("piik-app=1"));
+        let (status, entry) = app_http(address, "POST", "/api/app-launcher/owner-entry", Some(&local), Some(json!({}))).await;
         assert_eq!(status, 200);
         let entry = url::Url::parse(entry["target"].as_str().unwrap()).unwrap();
         assert_eq!(entry.origin(), target.origin());
@@ -2077,7 +2077,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
                 app_http(
                     address,
                     "POST",
-                    "/api/client-launcher/site",
+                    "/api/app-launcher/site",
                     Some(&local),
                     Some(json!({"site":invitation,"allowed":true}))
                 )
@@ -2088,7 +2088,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             let (status, saved) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/startup-site",
+                "/api/app-launcher/startup-site",
                 Some(&local),
                 Some(json!({"site":invitation})),
             )
@@ -2125,7 +2125,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
             app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&invitation),
                 Some(json!({"mode":"link","port":selected_port}))
             )
@@ -2137,12 +2137,12 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
         // HTTP and HTTPS use the same Domain router, which has no App API or
         // bootstrap endpoint. The TLS adapter's real handshake is tested there.
         assert_eq!(
-            app_http(domain_address, "GET", "/api/client-launcher", None, None)
+            app_http(domain_address, "GET", "/api/app-launcher", None, None)
                 .await
                 .0,
             404
         );
-        let mut upgrade = format!("ws://{domain_address}/prototype/channel")
+        let mut upgrade = format!("ws://{domain_address}/channel")
             .into_client_request()
             .unwrap();
         upgrade
@@ -2246,7 +2246,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
         if attempt == 0 {
             use piik_native::backup::{self, StagedBackup};
             let origin = target.origin().ascii_serialization();
-            let mut request = format!("ws://{domain_address}/prototype/channel")
+            let mut request = format!("ws://{domain_address}/channel")
                 .into_client_request()
                 .unwrap();
             request
@@ -2327,7 +2327,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
                 .join(user)
                 .join(format!("{room}.sqlite"));
             {
-                let url = format!("http://{domain_address}/prototype/channel/backup");
+                let url = format!("http://{domain_address}/channel/backup");
                 let client = http_client(Duration::from_secs(10));
                 let response = client
                     .get(&url)
@@ -2380,7 +2380,7 @@ async fn app_launch_retries_owns_one_domain_and_preserves_its_origin() {
                     .id,
                 room
             );
-            let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+            let (_, state) = app_http(address, "GET", "/api/app-launcher", None, None).await;
             let refreshed = url::Url::parse(state["target"].as_str().unwrap()).unwrap();
             assert_eq!(refreshed.origin(), target.origin());
             assert_eq!(refreshed, target);
@@ -2497,7 +2497,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
                     app_http(
                         address,
                         "POST",
-                        "/api/client-launcher/launch",
+                        "/api/app-launcher/launch",
                         Some(&local),
                         Some(request)
                     )
@@ -2506,13 +2506,13 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
                     400
                 );
             }
-            let (_, before) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+            let (_, before) = app_http(address, "GET", "/api/app-launcher", None, None).await;
             assert!(before.get("target").is_none());
             assert_eq!(before["siteAddress"], "http://127.0.0.1:8787");
             let (status, launched) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(&local),
                 Some(json!({"mode":"external","publicOrigin":public,"port":site_address.port()})),
             )
@@ -2522,7 +2522,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
         }
         let state = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let (_, state) = app_http(address, "GET", "/api/client-launcher", None, None).await;
+                let (_, state) = app_http(address, "GET", "/api/app-launcher", None, None).await;
                 if state.get("target").is_some() {
                     break state;
                 }
@@ -2538,10 +2538,10 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
             target.origin().ascii_serialization(),
             format!("http://{site_address}")
         );
-        assert_eq!(target.fragment(), Some("piik-client=1"));
+        assert_eq!(target.fragment(), Some("piik-app=1"));
         assert_eq!(app_http(site_address, "GET", "/", None, None).await.0, 200);
         assert_eq!(
-            app_http(site_address, "GET", "/api/client-launcher", None, None)
+            app_http(site_address, "GET", "/api/app-launcher", None, None)
                 .await
                 .0,
             404
@@ -2556,7 +2556,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
             app_http(
                 address,
                 "POST",
-                "/api/client-launcher/launch",
+                "/api/app-launcher/launch",
                 Some(public),
                 Some(json!({"mode":"external","publicOrigin":public}))
             )
@@ -2565,7 +2565,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
             403
         );
         for origin in ["https://other.example", "https://owned.example:8443/"] {
-            let mut request = format!("ws://{site_address}/prototype/channel")
+            let mut request = format!("ws://{site_address}/channel")
                 .into_client_request()
                 .unwrap();
             request
@@ -2576,7 +2576,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
                 matches!(error,tokio_tungstenite::tungstenite::Error::Http(response) if response.status()==403)
             );
         }
-        let mut request = format!("ws://{site_address}/prototype/channel")
+        let mut request = format!("ws://{site_address}/channel")
             .into_client_request()
             .unwrap();
         request
@@ -2599,7 +2599,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
                 app_http(
                     address,
                     "POST",
-                    "/api/client-launcher/site",
+                    "/api/app-launcher/site",
                     Some(&local),
                     Some(json!({"site":public,"allowed":true}))
                 )
@@ -2610,7 +2610,7 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
             let (status, saved) = app_http(
                 address,
                 "POST",
-                "/api/client-launcher/startup-site",
+                "/api/app-launcher/startup-site",
                 Some(&local),
                 Some(json!({"site":public})),
             )
@@ -2717,7 +2717,7 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
         app_http(
             address,
             "POST",
-            "/api/client-launcher/site",
+            "/api/app-launcher/site",
             Some(&local),
             Some(json!({"site":origin,"allowed":true}))
         )

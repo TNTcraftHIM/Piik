@@ -314,6 +314,7 @@ impl Driver {
                     (flow, MediaKind::Video),
                     self.events.clone(),
                     pair.reports.clone(),
+                    pair.plan.can_receive_large_h264,
                 )
                 .await
                 {
@@ -586,6 +587,7 @@ impl Driver {
                 self.events.clone(),
                 pair.reports.clone(),
                 false,
+                pair.plan.can_receive_large_h264,
                 false,
             )
             .await
@@ -688,6 +690,7 @@ async fn carrier_metrics_follow_actual_outputs_and_receiving_mids() -> Result<()
             key,
             fixture.driver.events.clone(),
             pair.reports.clone(),
+            pair.plan.can_receive_large_h264,
         )
         .await?;
         let output_id = output.id;
@@ -788,6 +791,7 @@ fn linked_output_must_be_the_only_active_or_requested_reader_of_this_source() {
         id: Uuid::new_v4(),
         peer_id: Uuid::new_v4(),
         udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
         rooms: vec![],
         incoming: vec![],
@@ -861,6 +865,7 @@ async fn terminal_rejection_follows_the_incumbent_and_floor_generation() -> Resu
             pair.reports.clone(),
             false,
             false,
+            false,
         )
         .await?;
         assert!(!replacement.rejected_carrier(floor, CarrierFamily::Av1));
@@ -901,6 +906,7 @@ async fn signal_retains_current_inactive_carrier_declaration_and_drops_retired_b
             key,
             fixture.driver.events.clone(),
             pair.reports.clone(),
+            pair.plan.can_receive_large_h264,
         )
         .await?;
         let stream = output.stream.clone();
@@ -945,7 +951,7 @@ async fn signal_retains_current_inactive_carrier_declaration_and_drops_retired_b
             .any(|t| t.flow_id == flow && t.stream_id == floor && t.family.is_none()));
         assert!(tracks.iter().any(|t| t.flow_id == flow
             && t.stream_id == stream
-            && t.family == Some(CarrierFamily::Av1)));
+            && t.carrier_family() == Some(CarrierFamily::Av1)));
         assert!(first.picture.is_none());
 
         let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
@@ -1061,6 +1067,7 @@ async fn failed_publisher_carrier_waits_for_a_new_floor_generation() -> Result<(
             video_key,
             fixture.driver.events.clone(),
             pair.reports.clone(),
+            false,
             false,
             false,
         )

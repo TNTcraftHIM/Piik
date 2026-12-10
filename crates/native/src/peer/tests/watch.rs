@@ -78,6 +78,7 @@ fn pair(peer_id: Uuid, room: &str) -> PairInfo {
         incoming: vec![],
         outgoing: vec![],
         udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
     }
 }

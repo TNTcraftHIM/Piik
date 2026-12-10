@@ -10,7 +10,7 @@ import { mountReactDOM } from "./fixtures/react-dom";
 
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
 
-const target = "http://127.0.0.1:8787/#piik-client=1";
+const target = "http://127.0.0.1:8787/#piik-app=1";
 const saved = { sites: [], startupSite: "", revision: "launcher-test", sitePort: 8787,
   siteAddress: "http://127.0.0.1:8787", lan: { selected: "192.0.2.1", addresses: [{ address: "192.0.2.1", name: "LAN" }] } };
 const running = { ...saved, target };
@@ -19,7 +19,7 @@ const copy = (key: Parameters<typeof t>[1]) => t("en", key);
 function mount(fetcher: typeof fetch, search = "") {
   const dom = mountReactDOM();
   const events = new EventTarget();
-  const location = Object.assign(new URL("http://127.0.0.1:39731/client" + search), { replace: vi.fn(), reload: vi.fn() });
+  const location = Object.assign(new URL("http://127.0.0.1:39731/app" + search), { replace: vi.fn(), reload: vi.fn() });
   Object.assign(window, { location, clearInterval,
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
@@ -40,13 +40,13 @@ function mount(fetcher: typeof fetch, search = "") {
 
 it("shows a loading state until the App reports the running site", async () => {
   let complete!: (response: Response) => void;
-  const fetcher = vi.fn(async (url: RequestInfo | URL) => url === "/api/client-launcher/bookmarks" ? Response.json({ bookmarks: [] })
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => url === "/api/app-launcher/bookmarks" ? Response.json({ bookmarks: [] })
     : new Promise<Response>(resolve => { complete = resolve; }));
   const page = mount(fetcher, "?bookmarks=1#address=http%3A%2F%2F127.0.0.1%3A8787");
   try {
     await page.render();
     expect(page.container.textContent).toContain(copy("common.loading"));
-    expect(fetcher).toHaveBeenCalledWith("/api/client-launcher", expect.objectContaining({ cache: "no-store" }));
+    expect(fetcher).toHaveBeenCalledWith("/api/app-launcher", expect.objectContaining({ cache: "no-store" }));
     await act(() => complete(Response.json(running)));
     expect(page.container.textContent).toContain(copy("client.launch.publicAddress"));
     expect(page.container.textContent).not.toContain(copy("common.loading"));
@@ -65,7 +65,7 @@ it("recovers a failed state read when the user returns after the App reconnects"
     await page.focus();
     expect(page.container.textContent).toContain(copy("client.launch.publicAddress"));
     expect(page.container.textContent).not.toContain(copy("client.launch.loadFailed"));
-    expect(fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher")).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher")).toHaveLength(2);
   } finally { await page.close(); }
 });
 
@@ -78,8 +78,8 @@ it.each([
   const postMessage = vi.fn(), close = vi.fn();
   let approved = false;
   const fetcher = vi.fn<typeof fetch>(async (url, request) => {
-    if (url === "/api/client-launcher") return Response.json({ ...saved, sites: approved ? [origin] : [] });
-    if (url === "/api/client-launcher/site") {
+    if (url === "/api/app-launcher") return Response.json({ ...saved, sites: approved ? [origin] : [] });
+    if (url === "/api/app-launcher/site") {
       approved = committed;
       return new Promise((_, reject) => {
         request!.signal!.addEventListener("abort", () => reject(request!.signal!.reason), { once: true });
@@ -103,7 +103,7 @@ it.each([
     expect(postMessage).not.toHaveBeenCalled();
     await act(() => page.dispatch("click", cancel));
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-      "/api/client-launcher", "/api/client-launcher/site", "/api/client-launcher",
+      "/api/app-launcher", "/api/app-launcher/site", "/api/app-launcher",
     ]);
     expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
     expect(close).not.toHaveBeenCalled();
@@ -121,8 +121,8 @@ it.each([
 it("leaves a failed App entry available for manual retry", async () => {
   const fresh = target + "&launch=fresh";
   const fetcher = vi.fn<typeof fetch>(async url => {
-    if (url === "/api/client-launcher") return Response.json(running);
-    if (url === "/api/client-launcher/owner-entry") return Response.json({ target: fresh, futureField: "ignored" });
+    if (url === "/api/app-launcher") return Response.json(running);
+    if (url === "/api/app-launcher/owner-entry") return Response.json({ target: fresh, futureField: "ignored" });
     throw new Error("Unexpected request: " + url);
   });
   fetcher.mockResolvedValueOnce(Response.json(running)).mockResolvedValueOnce(Response.json({}, { status: 503 }));
@@ -131,19 +131,19 @@ it("leaves a failed App entry available for manual retry", async () => {
     await page.render();
     expect(page.container.textContent).toContain(copy("client.launch.error"));
     expect(page.location.replace).not.toHaveBeenCalled();
-    const enter = Array.from(page.container.getElementsByTagName("a")).find(link => link.getAttribute("href") === "/client?enter=1");
+    const enter = Array.from(page.container.getElementsByTagName("a")).find(link => link.getAttribute("href") === "/app?enter=1");
     expect(enter).toBeDefined();
     await act(() => page.dispatch("click", enter));
     expect(page.location.replace).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("launch=fresh"));
-    expect(fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher/owner-entry")).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher/owner-entry")).toHaveLength(2);
   } finally { await page.close(); }
 });
 
 it("starts a first site with the form defaults and enters it", async () => {
   const fetcher = vi.fn<typeof fetch>(async url => {
-    if (url === "/api/client-launcher") return Response.json(saved);
-    if (url === "/api/client-launcher/bookmarks") return Response.json({ bookmarks: [] });
-    if (url === "/api/client-launcher/launch" || url === "/api/client-launcher/owner-entry") return Response.json({ target });
+    if (url === "/api/app-launcher") return Response.json(saved);
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/launch" || url === "/api/app-launcher/owner-entry") return Response.json({ target });
     throw new Error("Unexpected request: " + url);
   });
   const page = mount(fetcher);
@@ -153,7 +153,7 @@ it("starts a first site with the form defaults and enters it", async () => {
     expect(start.getAttribute("class")).toContain("is-primary");
     expect(page.button("client.connect.openSite").getAttribute("class")).not.toContain("is-primary");
     await act(() => page.dispatch("click", start));
-    const launches = fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher/launch");
+    const launches = fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher/launch");
     expect(launches).toHaveLength(1);
     expect(JSON.parse(String(launches[0]![1]?.body))).toEqual({ mode: "link", port: saved.sitePort, language: "en" });
     expect(page.location.replace).toHaveBeenCalledOnce();
@@ -174,10 +174,10 @@ it("keeps mode choices and the submit action available after a failed room start
 
 it("reopens a healthy room without offering another mode or password", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
-    mode: "local", target: "http://127.0.0.1:8787/#piik-client=1",
+    mode: "local", target: "http://127.0.0.1:8787/#piik-app=1",
     onModeChange() {},
   }));
-  expect(html).toContain('href="http://127.0.0.1:8787/#piik-client=1"');
+  expect(html).toContain('href="http://127.0.0.1:8787/#piik-app=1"');
   expect(html).not.toContain('role="radiogroup"');
   expect(html).not.toContain('type="password"');
 });
@@ -185,7 +185,7 @@ it("reopens a healthy room without offering another mode or password", () => {
 it("renders the complete App entry for the existing room before any click", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "local",
-    target: "http://127.0.0.1:8787/#piik-client=1",
+    target: "http://127.0.0.1:8787/#piik-app=1",
     entryURL: target => clientLaunchURL(target, { lang: "en", theme: "light", explicit: ["theme"] }, 39729),
     onModeChange() {},
   }));
@@ -193,10 +193,10 @@ it("renders the complete App entry for the existing room before any click", () =
     .map(match => new URL(match[1]!.replaceAll("&amp;", "&")));
   expect(entries).toHaveLength(1);
   for (const entry of entries) {
-    expect(entry.searchParams.get("piik-client-port")).toBe("39729");
+    expect(entry.searchParams.get("piik-app-port")).toBe("39729");
     expect(entry.searchParams.get("piik-preferences")).toBe("theme");
     const fragment = new URLSearchParams(entry.hash.slice(1));
-    expect(fragment.get("piik-client")).toBe("1");
+    expect(fragment.get("piik-app")).toBe("1");
     expect(fragment.get("piik-lang")).toBe("en");
     expect(fragment.get("piik-theme")).toBe("light");
   }
@@ -240,9 +240,9 @@ expect(publicRow).not.toContain(say("client.sites.allowed"));
 it("shows the App access consequences before revoking the selected site", async () => {
   const origin = "https://weekend.example";
   const fetcher = vi.fn<typeof fetch>(async (url, request) => {
-    if (url === "/api/client-launcher") return Response.json({ ...saved, sites: [origin], startupSite: origin, websitePermissionReset: true });
-    if (url === "/api/client-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "saved", name: "Weekend", origin }] });
-    if (url === "/api/client-launcher/site") {
+    if (url === "/api/app-launcher") return Response.json({ ...saved, sites: [origin], startupSite: origin, websitePermissionReset: true });
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "saved", name: "Weekend", origin }] });
+    if (url === "/api/app-launcher/site") {
       expect(JSON.parse(String(request?.body))).toEqual({ site: origin, allowed: false });
       return Response.json(saved);
     }
@@ -252,7 +252,7 @@ it("shows the App access consequences before revoking the selected site", async 
   Object.assign(document, { dispatchEvent() {} });
   const create = vi.mocked(document.createElement).getMockImplementation()!;
   vi.spyOn(document, "createElement").mockImplementation(name => Object.assign(create(name), { scrollIntoView() {}, focus() {} }));
-  const revocations = () => fetcher.mock.calls.filter(([url]) => url === "/api/client-launcher/site");
+  const revocations = () => fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher/site");
   const clickRevoke = () => act(() => page.dispatch("click", page.button("client.sites.revoke")));
   try {
     await page.render();
@@ -313,7 +313,7 @@ it("keeps public startup available when LAN discovery returns no addresses", asy
 });
 
 it("opens the bookmark editor directly from the empty launcher sidebar", async () => {
-  const page = mount(async url => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : saved));
+  const page = mount(async url => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : saved));
   try {
     await page.render();
     Object.assign(document, { body: page.container, dispatchEvent() {} });
@@ -325,7 +325,7 @@ it("opens the bookmark editor directly from the empty launcher sidebar", async (
 });
 
 it("returns from the saved-sites drawer to the start of the launcher and focuses its heading", async () => {
-  const page = mount(async url => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : saved));
+  const page = mount(async url => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : saved));
   Object.assign(window, { innerWidth: 390 });
   try {
     await page.render();
@@ -344,4 +344,46 @@ it("returns from the saved-sites drawer to the start of the launcher and focuses
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   } finally { await page.close(); }
+});
+
+it("renders cleanly when the App reports unfamiliar launcher states and modes", async () => {
+  const futureState = {
+    ...saved,
+    startupMode: "future_startup_mode",
+    publication: { mode: "future_publication_mode", publicOrigin: "https://future.example" },
+    invitation: { state: "future_invitation_state", detail: "new field" },
+    quitPreference: "future_quit_preference",
+    quitBackgroundSupported: true,
+  };
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher") return Response.json(futureState);
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher);
+  try {
+    await page.render();
+    expect(page.container.textContent).not.toContain(copy("client.launch.loadFailed"));
+    expect(page.button("client.launch.startAgain")).toBeDefined();
+    expect(page.container.textContent).not.toContain(copy("client.launcher.publishedLink"));
+    expect(page.container.textContent).not.toContain(copy("client.launcher.publishedLocal"));
+
+    const { AppQuitSettings } = await import("../src/client/pages/AppQuitSettings");
+    Object.assign(document, { body: page.container, dispatchEvent() {} });
+    await act(() => page.root.render(createElement(AppQuitSettings, { onClose: vi.fn() })));
+    expect(page.container.textContent).not.toContain(copy("client.launch.loadFailed"));
+    const select = page.container.getElementsByTagName("select")[0];
+    expect(select).toBeDefined();
+    expect(Array.from(select!.getElementsByTagName("option"), option => option.getAttribute("value")))
+      .toEqual(["", "ask", "background", "quit"]);
+    expect((select!.getElementsByTagName("option")[0] as HTMLOptionElement).selected).toBe(true);
+  } finally { await page.close(); }
+
+  const malformed = mount(async url => url === "/api/app-launcher/bookmarks"
+    ? Response.json({ bookmarks: [] })
+    : Response.json({ ...saved, invitation: { state: "published", origin: "not-a-url", reachable: true } }));
+  try {
+    await malformed.render();
+    expect(malformed.container.textContent).toContain(copy("client.launch.loadFailed"));
+  } finally { await malformed.close(); }
 });

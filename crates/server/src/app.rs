@@ -74,10 +74,10 @@ use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
-const LAUNCHER_OPEN_PATH: &str = "/api/client-launcher/open";
+const LAUNCHER_OPEN_PATH: &str = "/api/app-launcher/open";
 const MAX_PAGE_REPORT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
-const SERVICE: &str = "piik-channel-app";
+const SERVICE: &str = "piik-app";
 const BUILD_VERSION: &str = match option_env!("PIIK_BUILD_VERSION") {
     Some(value) => value,
     None => "development",
@@ -486,7 +486,7 @@ impl App {
                 }
             };
             let config = session::Config {
-                url: format!("{}/prototype/channel", dial_origin.replacen("http", "ws", 1)),
+                url: format!("{}/channel", dial_origin.replacen("http", "ws", 1)),
                 origin: site.to_owned(),
                 name,
                 credential: Some(credential.clone()),
@@ -715,7 +715,7 @@ pub(crate) async fn serve_owned(
     }
     let sites = sites::Sites::open(&config.data_root)?;
     let startup_intent = sites.startup()?;
-    let mut entry = format!("http://{address}/client");
+    let mut entry = format!("http://{address}/app");
     if !matches!(startup_intent, sites::StartupIntent::None) {
         entry.push_str("?start=1");
     }
@@ -750,29 +750,29 @@ pub(crate) async fn serve_owned(
         .route("/rooms/{domain}/{user}/backup", put(backup::restore))
         .route("/rooms/{domain}/{user}/media/clear", post(backup::clear_media))
         .route("/rooms/{domain}/{user}/hosting", get(backup::describe))
-        .route("/api/client-launcher", get(launcher))
+        .route("/api/app-launcher", get(launcher))
         .route(
-            "/api/client-launcher/bookmarks",
+            "/api/app-launcher/bookmarks",
             get(bookmarks).post(save_bookmark),
         )
         .route(
-            "/api/client-launcher/bookmarks/{id}",
+            "/api/app-launcher/bookmarks/{id}",
             axum::routing::delete(delete_bookmark),
         )
         .route(
-            "/api/client-launcher/profile",
+            "/api/app-launcher/profile",
             get(launcher_profile).post(save_launcher_profile),
         )
         .route(LAUNCHER_OPEN_PATH, post(open_window))
-        .route("/api/client-launcher/website-permissions", post(reset_website_permissions))
+        .route("/api/app-launcher/website-permissions", post(reset_website_permissions))
         .route(
-            "/api/client-launcher/debug/export",
+            "/api/app-launcher/debug/export",
             post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
         )
         .merge(hosted::routes())
-        .route("/api/client-launcher/site", post(approve))
-        .route("/api/client-launcher/quit-preference", post(set_quit_preference))
-        .route("/api/client-launcher/startup-site", post(startup))
+        .route("/api/app-launcher/site", post(approve))
+        .route("/api/app-launcher/quit-preference", post(set_quit_preference))
+        .route("/api/app-launcher/startup-site", post(startup))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(middleware::from_fn_with_state(app.clone(), access))
         .with_state(app.clone());
@@ -861,7 +861,7 @@ pub(crate) async fn serve_owned(
                         confirming_quit = false;
                         if opening.is_some() { continue; }
                         let url = if action == terminal::Command::Launcher {
-                            format!("http://127.0.0.1:{}/client", app.port)
+                            format!("http://127.0.0.1:{}/app", app.port)
                         } else {
                             match hosted::owner_target(&app).await {
                                 Ok(target) => target,
@@ -989,7 +989,7 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
         Some(site) => app.registry.lock().await.permission(site).is_some(),
         None => false,
     };
-    if path.starts_with("/api/client-launcher") {
+    if path.starts_with("/api/app-launcher") {
         let local = origin.as_ref().is_some_and(|site| local_origin(&app, site));
         if !matches!(
             *request.method(),
@@ -1102,7 +1102,7 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
 async fn discovery(State(app): State<Arc<App>>) -> Json<Value> {
     Json(
         json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,
-        "windowNavigation":app.config.window_navigation.is_some(),"connectURL":format!("http://127.0.0.1:{}/client",app.port)}),
+        "windowNavigation":app.config.window_navigation.is_some(),"connectURL":format!("http://127.0.0.1:{}/app",app.port)}),
     )
 }
 async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> {
@@ -1832,7 +1832,8 @@ enum Operation {
     CaptureEncoding {
         publication_id: Uuid,
         capture_id: Uuid,
-        codec_mode: VideoCodecMode,
+        #[serde(deserialize_with = "requested_codec")]
+        codec_mode: Option<VideoCodecMode>,
         encoding_execution: EncodingExecution,
     },
     CaptureVideoSettings {
@@ -2485,7 +2486,8 @@ async fn connection(
                     } => captures
                         .configure_audio(publication_id, settings)
                         .map(|()| Value::Null),
-                    Operation::CaptureEncoding { publication_id, capture_id, codec_mode, encoding_execution } => {
+                    Operation::CaptureEncoding { codec_mode: None, .. } => Err(anyhow!("capture_codec_unsupported")),
+                    Operation::CaptureEncoding { publication_id, capture_id, codec_mode: Some(codec_mode), encoding_execution } => {
                         match captures.configure_encoding(publication_id, capture_id, codec_mode, encoding_execution) {
                             Ok(work) => {
                                 operations.push(async move {
@@ -2943,9 +2945,16 @@ mod lifecycle_tests {
             "publicationId": publication, "captureId": capture_id, "codecMode": "vp8", "encodingExecution": "software" });
         let change: Request = serde_json::from_value(encoding.clone()).unwrap();
         assert!(matches!(change.operation, Operation::CaptureEncoding {
-            publication_id, capture_id: selected, codec_mode: VideoCodecMode::Vp8, encoding_execution: EncodingExecution::Software
+            publication_id, capture_id: selected, codec_mode: Some(VideoCodecMode::Vp8), encoding_execution: EncodingExecution::Software
         } if publication_id == publication && selected == capture_id));
-        encoding["codecMode"] = json!("unknown");
+        encoding["codecMode"] = json!("av2");
+        socket.send(Message::Text(encoding.to_string().into())).await.unwrap();
+        let response = timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(response.to_text().unwrap()).unwrap(),
+            json!({"id":"live-codec","error":"capture_codec_unsupported"})
+        );
+        encoding["codecMode"] = json!(42);
         assert!(serde_json::from_value::<Request>(encoding).is_err());
         let update: Request = serde_json::from_value(json!({
             "id":"live-profile", "type":"capture_video_settings",
@@ -3816,7 +3825,7 @@ mod lifecycle_tests {
         let service = tokio::spawn(serve(listener, config, async { let _ = stopped.await; }, Some(ready)));
         timeout(IO_TIMEOUT, entry).await.unwrap().unwrap();
         let request = || tokio::spawn(reqwest::Client::new()
-            .post(format!("{origin}/api/client-launcher/website-permissions"))
+            .post(format!("{origin}/api/app-launcher/website-permissions"))
             .header("Origin", &origin).header("Content-Type", "application/json")
             .body(json!({"site":origin}).to_string()).send());
         let first = request();
@@ -3888,13 +3897,13 @@ mod lifecycle_tests {
         let discovery = stale("/connect-discovery").send().await.unwrap();
         assert_eq!(discovery.status(), StatusCode::OK);
         let discovery: Value = serde_json::from_slice(&discovery.bytes().await.unwrap()).unwrap();
-        assert_eq!(discovery["connectURL"], format!("{origin}/client"));
+        assert_eq!(discovery["connectURL"], format!("{origin}/app"));
         assert_eq!(discovery["major"], PRODUCT_VERSION.major);
         assert_eq!(discovery["minor"], PRODUCT_VERSION.minor);
         assert!(discovery.get("protocol").is_none());
         assert!(discovery.get("domainProtocol").is_none());
 
-        let bookmarks = "/api/client-launcher/bookmarks";
+        let bookmarks = "/api/app-launcher/bookmarks";
         let allowed = stale(bookmarks)
             .header(header::ORIGIN, &origin)
             .send()
@@ -3987,11 +3996,11 @@ mod lifecycle_tests {
         let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build().unwrap();
         let health = || client.get(format!("{origin}/health")).header("Origin", &site).send();
         assert_eq!(health().await.expect("local health independent of startup site").status(), StatusCode::OK);
-        assert_eq!(entry.await.unwrap(), format!("{origin}/client?start=1"));
-        let state = client.get(format!("{origin}/api/client-launcher")).send().await.unwrap();
+        assert_eq!(entry.await.unwrap(), format!("{origin}/app?start=1"));
+        let state = client.get(format!("{origin}/api/app-launcher")).send().await.unwrap();
         let state: Value = serde_json::from_slice(&state.bytes().await.unwrap()).unwrap();
         assert_eq!(state["startupSite"], site);
-        let navigation = tokio::spawn(reqwest::Client::new().post(format!("{origin}/api/client-launcher/open"))
+        let navigation = tokio::spawn(reqwest::Client::new().post(format!("{origin}/api/app-launcher/open"))
             .header("Origin", &origin).header("Content-Type", "application/json")
             .body(json!({"url":site}).to_string()).send());
         timeout(Duration::from_secs(2), waiting.notified()).await.unwrap();
@@ -4003,7 +4012,7 @@ mod lifecycle_tests {
         assert_eq!(detail["detail"], "not_piik_site");
         fixture.abort();
         let _ = fixture.await;
-        let renamed = reqwest::Client::new().post(format!("{origin}/api/client-launcher/bookmarks"))
+        let renamed = reqwest::Client::new().post(format!("{origin}/api/app-launcher/bookmarks"))
             .header("Origin", &origin).header("Content-Type", "application/json")
             .body(json!({"id":bookmark.id, "origin":site, "name":"Offline rename"}).to_string())
             .send().await.unwrap();
@@ -4068,15 +4077,15 @@ mod lifecycle_tests {
             .route("/health", get(health))
             .route("/connect-discovery", get(discovery))
             .route(
-                "/api/client-launcher/bookmarks",
+                "/api/app-launcher/bookmarks",
                 get(bookmarks).post(save_bookmark),
             )
             .route(
-                "/api/client-launcher/bookmarks/{id}",
+                "/api/app-launcher/bookmarks/{id}",
                 axum::routing::delete(delete_bookmark),
             )
-            .route("/api/client-launcher/open", post(open_window))
-            .route("/api/client-launcher/site", post(approve))
+            .route("/api/app-launcher/open", post(open_window))
+            .route("/api/app-launcher/site", post(approve))
             .layer(middleware::from_fn_with_state(app.clone(), access))
             .with_state(app.clone());
         let server = tokio::spawn(async move {
@@ -4086,7 +4095,7 @@ mod lifecycle_tests {
             .timeout(IO_TIMEOUT)
             .build()
             .unwrap();
-        let endpoint = format!("{local}/api/client-launcher/bookmarks");
+        let endpoint = format!("{local}/api/app-launcher/bookmarks");
         let health_check = |origin: &str| client.get(format!("{local}/health")).header("Origin", origin).send();
         let discover = || client.get(format!("{local}/connect-discovery")).header("Origin", remote).send();
         assert_eq!(discover().await.unwrap().status(), StatusCode::OK);
@@ -4189,7 +4198,7 @@ mod lifecycle_tests {
             StatusCode::CONFLICT
         );
         let invitation = format!("{remote}/rooms/abc?view=screen#invite=secret");
-        let open = format!("{local}/api/client-launcher/open");
+        let open = format!("{local}/api/app-launcher/open");
         assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN,
             "saving a bookmark does not approve the site");
         assert_eq!(
@@ -4393,7 +4402,7 @@ mod lifecycle_tests {
         assert_eq!(health_check(&lan_origin).await.unwrap().status(), StatusCode::OK);
 
         // Native WSS uses the same approved leaf and still performs a real TLS handshake.
-        let mut request = format!("{}/prototype/channel", lan_origin.replacen("https", "wss", 1))
+        let mut request = format!("{}/channel", lan_origin.replacen("https", "wss", 1))
             .into_client_request().unwrap();
         request.headers_mut().insert("Origin", lan_origin.parse().unwrap());
         let tls = app.trust.config("127.0.0.1", None).unwrap();
@@ -4432,7 +4441,7 @@ mod lifecycle_tests {
         other_site.abort();
         let _ = other_site.await;
 
-        let revoked = check(&format!("{local}/api/client-launcher/site"), json!({"site":remote,"allowed":false})).await.unwrap();
+        let revoked = check(&format!("{local}/api/app-launcher/site"), json!({"site":remote,"allowed":false})).await.unwrap();
         assert_eq!(revoked.status(), StatusCode::OK);
         assert!(*permission.revoked.borrow());
         assert_eq!(discover().await.unwrap().status(), StatusCode::OK);
@@ -4477,7 +4486,7 @@ mod lifecycle_tests {
             tungstenite::{client::IntoClientRequest, Message},
         };
         let mut request = format!(
-            "{}/prototype/channel",
+            "{}/channel",
             site_origin.replacen("http", "ws", 1)
         )
         .into_client_request()
@@ -4557,11 +4566,11 @@ mod lifecycle_tests {
         let remote = "https://friend.example";
         let app = Arc::new(fixture_app(directory.path(), address.port(), sites::Sites::open(directory.path()).unwrap()));
         let router = Router::new()
-            .route("/api/client-launcher", get(launcher))
+            .route("/api/app-launcher", get(launcher))
             .merge(hosted::routes())
-            .route("/api/client-launcher/site", post(approve))
-            .route("/api/client-launcher/quit-preference", post(set_quit_preference))
-            .route("/api/client-launcher/startup-site", post(startup))
+            .route("/api/app-launcher/site", post(approve))
+            .route("/api/app-launcher/quit-preference", post(set_quit_preference))
+            .route("/api/app-launcher/startup-site", post(startup))
             .route("/health", get(health))
             .layer(middleware::from_fn_with_state(app.clone(), access))
             .with_state(app.clone());
@@ -4572,7 +4581,7 @@ mod lifecycle_tests {
             .unwrap();
         let post = async |path: &str, body: Value| {
             client
-                .post(format!("{control}/api/client-launcher/{path}"))
+                .post(format!("{control}/api/app-launcher/{path}"))
                 .header("Origin", &control)
                 .header("Content-Type", "application/json")
                 .body(body.to_string())
@@ -4583,7 +4592,7 @@ mod lifecycle_tests {
         let state = async || -> Value {
             serde_json::from_slice(
                 &client
-                    .get(format!("{control}/api/client-launcher"))
+                    .get(format!("{control}/api/app-launcher"))
                     .send()
                     .await
                     .unwrap()
@@ -4976,7 +4985,7 @@ mod lifecycle_tests {
         let (entered, mut requests) = mpsc::channel(2);
         let router = Router::new()
             .route(
-                "/api/client-launcher/site",
+                "/api/app-launcher/site",
                 post(move |state, change| {
                     let entered = entered.clone();
                     async move {
@@ -4987,7 +4996,7 @@ mod lifecycle_tests {
                     }
                 }),
             )
-            .route("/api/client-launcher", get(launcher))
+            .route("/api/app-launcher", get(launcher))
             .with_state(app.clone());
         let (stop_http, stopped) = oneshot::channel();
         let server = tokio::spawn(async move {
@@ -4999,7 +5008,7 @@ mod lifecycle_tests {
         });
         let post = |allowed| {
             let body = json!({"site":site,"allowed":allowed}).to_string();
-            format!("POST /api/client-launcher/site HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+            format!("POST /api/app-launcher/site HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
         };
         let checks = std::panic::AssertUnwindSafe(async {
             let mut client = TcpStream::connect(address).await.unwrap();
@@ -5015,7 +5024,7 @@ mod lifecycle_tests {
             // The active revoke still owns its join, while unrelated launcher reads can proceed.
             let mut independent = TcpStream::connect(address).await.unwrap();
             independent.write_all(format!(
-                "GET /api/client-launcher HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+                "GET /api/app-launcher HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
             ).as_bytes()).await.unwrap();
             let mut state = String::new();
             timeout(IO_TIMEOUT, independent.read_to_string(&mut state)).await.unwrap().unwrap();
@@ -5027,7 +5036,7 @@ mod lifecycle_tests {
             );
             let mut reader = TcpStream::connect(address).await.unwrap();
             let get = format!(
-                "GET /api/client-launcher HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+                "GET /api/app-launcher HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
             );
             reader.write_all(get.as_bytes()).await.unwrap();
             let mut response = String::new();
@@ -5222,12 +5231,12 @@ mod lifecycle_tests {
         };
 
         // Initial default profile is empty in launcher state.
-        let initial = json_body(client.get(format!("{origin}/api/client-launcher")).send().await.unwrap()).await;
+        let initial = json_body(client.get(format!("{origin}/api/app-launcher")).send().await.unwrap()).await;
         assert_eq!(initial["defaultProfile"], json!({"name": "", "avatar": null}));
 
         // Foreign origins cannot read or write launcher profile management.
         assert_eq!(
-            client.post(format!("{origin}/api/client-launcher/profile"))
+            client.post(format!("{origin}/api/app-launcher/profile"))
                 .header("Origin", remote)
                 .header("Content-Type", "application/json")
                 .body(json!({"name": "Mallory"}).to_string())
@@ -5237,7 +5246,7 @@ mod lifecycle_tests {
 
         // Invalid name / image rejected with 400.
         assert_eq!(
-            client.post(format!("{origin}/api/client-launcher/profile"))
+            client.post(format!("{origin}/api/app-launcher/profile"))
                 .header("Origin", &origin)
                 .header("Content-Type", "application/json")
                 .body(json!({"name": "a".repeat(piik_core::MEMBER_NAME_UTF16_LIMIT + 1)}).to_string())
@@ -5245,7 +5254,7 @@ mod lifecycle_tests {
             StatusCode::BAD_REQUEST
         );
         assert_eq!(
-            client.post(format!("{origin}/api/client-launcher/profile"))
+            client.post(format!("{origin}/api/app-launcher/profile"))
                 .header("Origin", &origin)
                 .header("Content-Type", "application/json")
                 .body(json!({"avatar": "https://evil.example/a.png"}).to_string())
@@ -5255,7 +5264,7 @@ mod lifecycle_tests {
 
         // Launcher saves name + avatar; partial update preserves untouched field; null clears avatar.
         let saved = json_body(
-            client.post(format!("{origin}/api/client-launcher/profile"))
+            client.post(format!("{origin}/api/app-launcher/profile"))
                 .header("Origin", &origin)
                 .header("Content-Type", "application/json")
                 .body(json!({"name": "  Ada  ", "avatar": png}).to_string())
@@ -5263,7 +5272,7 @@ mod lifecycle_tests {
         ).await;
         assert_eq!(saved, json!({"profile": {"name": "Ada", "avatar": png}}));
         let renamed = json_body(
-            client.post(format!("{origin}/api/client-launcher/profile"))
+            client.post(format!("{origin}/api/app-launcher/profile"))
                 .header("Origin", &origin)
                 .header("Content-Type", "application/json")
                 .body(json!({"name": "Ada Lovelace"}).to_string())
@@ -5283,7 +5292,7 @@ mod lifecycle_tests {
 
         // Approve remote origin via launcher; /health returns token without profile data.
         assert_eq!(
-            client.post(format!("{origin}/api/client-launcher/site"))
+            client.post(format!("{origin}/api/app-launcher/site"))
                 .header("Origin", &origin)
                 .header("Content-Type", "application/json")
                 .body(json!({"site": remote, "allowed": true}).to_string())
@@ -5324,7 +5333,7 @@ mod lifecycle_tests {
 
         // Clearing avatar persists null in app.sqlite.
         let cleared = json_body(
-            client.post(format!("{origin}/api/client-launcher/profile"))
+            client.post(format!("{origin}/api/app-launcher/profile"))
                 .header("Origin", &origin)
                 .header("Content-Type", "application/json")
                 .body(json!({"avatar": null}).to_string())
@@ -5603,4 +5612,45 @@ fn actual_browser_mpd_commands_deserialize_at_app_boundary() {
             Err(reply) if reply == json!({"id":"read","error":"invalid_request"})
         ));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn capture_encoding_reads_unfamiliar_codec_mode_as_unsupported() {
+    let publication_id = Uuid::from_u128(1);
+    let capture_id = Uuid::from_u128(2);
+    let mut command = json!({
+        "id": "live-codec",
+        "type": "capture_encoding",
+        "publicationId": publication_id,
+        "captureId": capture_id,
+        "codecMode": "vp8",
+        "encodingExecution": "software",
+    });
+    let known = control_request(&command.to_string()).unwrap().unwrap();
+    assert!(matches!(
+        known.operation,
+        Operation::CaptureEncoding {
+            publication_id: pub_id,
+            capture_id: cap_id,
+            codec_mode: Some(VideoCodecMode::Vp8),
+            encoding_execution: EncodingExecution::Software,
+        } if pub_id == publication_id && cap_id == capture_id
+    ));
+    command["codecMode"] = json!("av2");
+    let unfamiliar = control_request(&command.to_string()).unwrap().unwrap();
+    assert!(matches!(
+        unfamiliar.operation,
+        Operation::CaptureEncoding {
+            publication_id: pub_id,
+            capture_id: cap_id,
+            codec_mode: None,
+            encoding_execution: EncodingExecution::Software,
+        } if pub_id == publication_id && cap_id == capture_id
+    ));
+    command["codecMode"] = json!(42);
+    assert!(matches!(
+        control_request(&command.to_string()).unwrap(),
+        Err(reply) if reply == json!({"id":"live-codec","error":"invalid_request"})
+    ));
 }

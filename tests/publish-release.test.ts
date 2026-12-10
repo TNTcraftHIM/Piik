@@ -24,7 +24,7 @@ const version = "v1.0.1", revision = "a".repeat(40);
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
   const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
-  const server = serverTarget && serverReleaseNames(serverTarget, revision);
+  const server = serverTarget && serverReleaseNames(serverTarget);
   const artifact = server?.artifact ?? `piik-app-${target}.${target === "android-universal" ? "apk" : "zip"}`;
   writeFileSync(join(directory, artifact), target);
   writeFileSync(join(directory, `${target}.release.json`), JSON.stringify({

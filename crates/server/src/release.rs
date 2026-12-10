@@ -6,38 +6,12 @@ use std::time::Duration;
 use tokio::time::Instant;
 use url::Url;
 
-const GITHUB_API: &str = "https://api.github.com/repos/TNTcraftHIM/Piik/releases/latest";
+pub(crate) const GITHUB_API: &str = "https://api.github.com/repos/TNTcraftHIM/Piik/releases/latest";
 const MIRROR_API: &str = "https://api.atomgit.com/api/v5/repos/TNTcraftHIM/Piik/releases";
 const GITHUB_PAGE: &str = "https://github.com/TNTcraftHIM/Piik/releases/tag/";
 const MIRROR_PAGE: &str = "https://atomgit.com/TNTcraftHIM/Piik/releases";
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_METADATA_BYTES: u64 = 4 << 20;
-
-pub fn check_argument(
-    arguments: impl IntoIterator<Item = String>,
-) -> anyhow::Result<Option<String>> {
-    let mut arguments = arguments.into_iter();
-    let mut check = false;
-    let mut endpoint = None;
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--check-release" if !check => check = true,
-            "--api-url" if endpoint.is_none() => {
-                endpoint = Some(
-                    arguments
-                        .next()
-                        .ok_or_else(|| anyhow::anyhow!("--api-url requires an endpoint"))?,
-                );
-            }
-            _ => anyhow::bail!("Usage: piik-server [--check-release [--api-url <endpoint>]]"),
-        }
-    }
-    anyhow::ensure!(
-        check || endpoint.is_none(),
-        "--api-url requires --check-release"
-    );
-    Ok(check.then(|| endpoint.unwrap_or_else(|| GITHUB_API.into())))
-}
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -179,7 +153,7 @@ impl ReleaseResult {
     }
 }
 
-fn build_identity() -> (&'static str, &'static str) {
+pub(crate) fn build_identity() -> (&'static str, &'static str) {
     (
         option_env!("PIIK_BUILD_VERSION").unwrap_or("development"),
         option_env!("PIIK_BUILD_REVISION").unwrap_or("development"),

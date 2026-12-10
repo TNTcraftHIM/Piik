@@ -149,6 +149,7 @@ mod tests {
             incoming: vec![],
             rooms: vec![],
             udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
         };
         snapshot.pairs = vec![pair(30, vec![flow(11, 10)]), pair(31, vec![flow(22, 20)])];

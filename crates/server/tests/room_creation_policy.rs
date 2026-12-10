@@ -17,8 +17,8 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 const OWNER_KEY: &str = "local-test-owner";
-const POLICY_ENV: &str = "PIIK_CHANNEL_ROOM_CREATION_POLICY";
-const MODE_ENV: &str = "PIIK_CHANNEL_HOSTING_MODE";
+const POLICY_ENV: &str = "PIIK_ROOM_CREATION_POLICY";
+const MODE_ENV: &str = "PIIK_HOSTING_MODE";
 const DEADLINE: Duration = Duration::from_secs(10);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -26,17 +26,17 @@ fn server(data: &Path, frontend: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_piik-server"));
     command
         .kill_on_drop(true)
-        .env("PIIK_CHANNEL_BIND_ADDRESS", "127.0.0.1")
-        .env("PIIK_CHANNEL_PORT", "0")
-        .env("PIIK_CHANNEL_UDP_BIND_ADDRESS", "127.0.0.1")
-        .env("PIIK_CHANNEL_ICE_SERVERS", "[]")
-        .env("PIIK_CHANNEL_OWNER_KEY", OWNER_KEY)
-        .env("PIIK_CHANNEL_SERVICE_TRANSIT", "off")
-        .env("PIIK_CHANNEL_DATA_DIR", data)
-        .env("PIIK_CHANNEL_WEB_DIR", frontend)
-        .env_remove("PIIK_CHANNEL_UDP_PUBLIC_ADDRESS")
-        .env_remove("PIIK_CHANNEL_INVITATION_ORIGIN")
-        .env_remove("PIIK_CHANNEL_WEB_ORIGIN")
+        .env("PIIK_BIND_ADDRESS", "127.0.0.1")
+        .env("PIIK_PORT", "0")
+        .env("PIIK_UDP_BIND_ADDRESS", "127.0.0.1")
+        .env("PIIK_ICE_SERVERS", "[]")
+        .env("PIIK_OWNER_KEY", OWNER_KEY)
+        .env("PIIK_SERVICE_TRANSIT", "off")
+        .env("PIIK_DATA_DIR", data)
+        .env("PIIK_WEB_DIR", frontend)
+        .env_remove("PIIK_UDP_PUBLIC_ADDRESS")
+        .env_remove("PIIK_INVITATION_ORIGIN")
+        .env_remove("PIIK_WEB_ORIGIN")
         .env_remove(POLICY_ENV)
         .env_remove(MODE_ENV)
         .stdout(Stdio::piped());
@@ -46,7 +46,7 @@ fn server(data: &Path, frontend: &Path) -> Command {
 async fn launch(mut command: Command) -> (Child, String) {
     let udp = UdpSocket::bind("127.0.0.1:0").expect("Allocate a test UDP port");
     let udp_port = udp.local_addr().unwrap().port();
-    command.env("PIIK_CHANNEL_UDP_PORT", udp_port.to_string());
+    command.env("PIIK_UDP_PORT", udp_port.to_string());
     drop(udp);
     let mut process = command.spawn().unwrap();
     let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
@@ -87,7 +87,7 @@ async fn next_event(socket: &mut Socket, expected: impl Fn(&Value) -> bool) -> V
 
 async fn join(origin: &str, owner: bool) -> (Socket, Value) {
     let address = origin.strip_prefix("http://").unwrap();
-    let mut request = format!("ws://{address}/prototype/channel")
+    let mut request = format!("ws://{address}/channel")
         .into_client_request()
         .unwrap();
     request
@@ -151,12 +151,12 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
         (POLICY_ENV, "public"),
         (MODE_ENV, "public"),
         ("SFU_ONLY", "true"),
-        ("PIIK_CHANNEL_SERVICE_TRANSIT", "public"),
-        ("PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN", "public"),
-        ("PIIK_CHANNEL_ICE_SERVERS", "[false]"),
-        ("PIIK_CHANNEL_ICE_SERVERS", r#"[{"urls":[]}]"#),
-        ("PIIK_CHANNEL_ICE_SERVERS", r#"[{"urls":"https://example.test"}]"#),
-        ("PIIK_CHANNEL_ICE_SERVERS", r#"[{"urls":"turn:example.test"}]"#),
+        ("PIIK_SERVICE_TRANSIT", "public"),
+        ("PIIK_SERVICE_TRANSIT_SCREEN", "public"),
+        ("PIIK_ICE_SERVERS", "[false]"),
+        ("PIIK_ICE_SERVERS", r#"[{"urls":[]}]"#),
+        ("PIIK_ICE_SERVERS", r#"[{"urls":"https://example.test"}]"#),
+        ("PIIK_ICE_SERVERS", r#"[{"urls":"turn:example.test"}]"#),
     ] {
         let output = timeout(
             DEADLINE,
@@ -238,8 +238,8 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
 
     let hosted_data = temp.path().join("hosted");
     let mut command = server(&hosted_data, &frontend);
-    command.env(MODE_ENV, "hosted").env("PIIK_CHANNEL_SERVICE_TRANSIT", "required")
-        .env("PIIK_CHANNEL_SERVICE_TRANSIT_VOICE", "auto");
+    command.env(MODE_ENV, "hosted").env("PIIK_SERVICE_TRANSIT", "required")
+        .env("PIIK_SERVICE_TRANSIT_VOICE", "auto");
     let (mut process, origin) = launch(command).await;
     let (_, welcome) = join(&origin, false).await;
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "hosted");

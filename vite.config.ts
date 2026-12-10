@@ -5,7 +5,7 @@ import { buildFilmControls } from "./scripts/build-film-controls.mjs";
 
 // Keep the repository root available for the shared UI previews, website and film.
 // The Rust domain owns signaling and health; Vite serves the frontend.
-const server = `http://127.0.0.1:${process.env.PIIK_CHANNEL_PORT ?? 8791}`;
+const server = `http://127.0.0.1:${process.env.PIIK_PORT ?? 8791}`;
 
 export default defineConfig({
   define: productVersionDefine(process.env.PIIK_BUILD_VERSION),
@@ -50,7 +50,7 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/build/**", "**/target/**"] },
     proxy: {
-      "^/prototype/channel(?:/|$)": { target: server, ws: true },
+      "^/channel(?:/|$)": { target: server, ws: true },
       "/healthz": { target: server },
     },
   },

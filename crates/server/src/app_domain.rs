@@ -275,12 +275,12 @@ pub(super) async fn diagnostic_state(app: &App) -> Value {
 pub(super) fn routes() -> axum::Router<Arc<App>> {
     use axum::routing::post;
     axum::Router::new()
-        .route("/api/client-launcher/launch", post(launch))
-        .route("/api/client-launcher/reopen", post(reopen))
-        .route("/api/client-launcher/owner-entry", post(owner_entry))
-        .route("/api/client-launcher/address/replace", post(replace_address))
-        .route("/api/client-launcher/address/cancel", post(cancel_address))
-        .route("/api/client-launcher/address/check", post(check_address))
+        .route("/api/app-launcher/launch", post(launch))
+        .route("/api/app-launcher/reopen", post(reopen))
+        .route("/api/app-launcher/owner-entry", post(owner_entry))
+        .route("/api/app-launcher/address/replace", post(replace_address))
+        .route("/api/app-launcher/address/cancel", post(cancel_address))
+        .route("/api/app-launcher/address/check", post(check_address))
 }
 
 fn no_temporary_address() -> (StatusCode, Json<Value>) {
@@ -702,7 +702,7 @@ async fn run(
             .map_err(|error| Failure::new("local-server", error))?.wait().await;
     }
     let ready = Ready::new(
-        format!("{origin}/?piik-client-port={}#piik-client=1", app.port),
+        format!("{origin}/?piik-app-port={}#piik-app=1", app.port),
         https.as_ref(),
         domain.clone(),
     );
@@ -971,7 +971,7 @@ mod tests {
             let app = app.clone();
             async move {
                 let control = format!("127.0.0.1:{}", app.port);
-                let mut request = axum::http::Request::post(format!("/api/client-launcher/address/{path}"))
+                let mut request = axum::http::Request::post(format!("/api/app-launcher/address/{path}"))
                     .header("Host", &control)
                     .header("Origin", format!("http://{control}"));
                 if as_json {
@@ -1167,7 +1167,7 @@ mod tests {
             .unwrap();
             let origin = domain.origin().to_owned();
             let owner_key = domain.owner_key();
-            let mut join = format!("{}/prototype/channel", origin.replacen("http", "ws", 1))
+            let mut join = format!("{}/channel", origin.replacen("http", "ws", 1))
                 .into_client_request()
                 .unwrap();
             join.headers_mut().insert("Origin", origin.parse().unwrap());
@@ -1197,7 +1197,7 @@ mod tests {
             .await
             .unwrap();
             let client = reqwest::Client::new();
-            let backup_url = format!("{origin}/prototype/channel/backup");
+            let backup_url = format!("{origin}/channel/backup");
             let bytes = client
                 .get(&backup_url)
                 .bearer_auth(&credential)
@@ -1421,7 +1421,7 @@ mod tests {
     #[tokio::test]
     async fn ready_reports_the_current_invitation_certificate_and_preserves_it_on_restore() {
         let http = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let target = format!("http://{}/#piik-client=1", http.local_addr().unwrap());
+        let target = format!("http://{}/#piik-app=1", http.local_addr().unwrap());
         let data = tempfile::tempdir().unwrap();
         let domain = Domain::open(data.path(), Some("test-owner"), format!("http://{}", http.local_addr().unwrap()), None, vec![]).unwrap();
         let https = web::LanHttps::bind(Ipv4Addr::LOCALHOST.into(), 0)

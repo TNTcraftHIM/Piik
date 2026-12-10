@@ -41,7 +41,7 @@ The ignored `build/channel-web/` directory contains the HTML, styles, JavaScript
 and WASM. The
 [Rust service](../server/README.md#run) can serve this directory directly.
 A separate web host must serve `index.html` for `/`,
-route the existing `/prototype/channel` WebSocket to the domain service on the
+route the existing `/channel` WebSocket to the domain service on the
 same origin, and serve WASM as `application/wasm`.
 Node, Vite and the WASM tools are build dependencies; the deployed App or Server
 needs no Node runtime or source-file routes.

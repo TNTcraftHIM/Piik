@@ -11,7 +11,7 @@ test("release prose retains headings, lists, tables, code and safe external link
 });
 
 test("release HTML remains text and unsafe or App-relative links cannot navigate", () => {
-  const html = renderReleaseNotes('<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[script](javascript:alert(1)) [data](data:text/html,hello) [local](/client) [file](file:///private) [encoded](jav&#x61;script:alert(1))');
+  const html = renderReleaseNotes('<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[script](javascript:alert(1)) [data](data:text/html,hello) [local](/app) [file](file:///private) [encoded](jav&#x61;script:alert(1))');
   expect(html).not.toMatch(/<(?:script|img|iframe)\b/);
   expect(html).not.toContain("href=");
   expect(html).toContain("&lt;script&gt;");

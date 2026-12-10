@@ -8,8 +8,8 @@ Type=simple
 User=piik
 Group=piik
 WorkingDirectory=/opt/piik3/current
-Environment=PIIK_CHANNEL_PORT=8787
-Environment=PIIK_CHANNEL_DATA_DIR=/var/lib/piik3
+Environment=PIIK_PORT=8787
+Environment=PIIK_DATA_DIR=/var/lib/piik3
 EnvironmentFile=/etc/piik3/piik.env
 ExecStart=/opt/piik3/current/piik-server
 Restart=on-failure

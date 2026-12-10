@@ -786,6 +786,12 @@ Ordinary Native peers gather IPv4 and IPv6 through the same RTC transport owner;
 an unavailable address family does not disable the other. Wildcard listeners
 exclude loopback interfaces from ICE/STUN discovery. Explicit loopback listeners
 remain available for a configured local forwarding backend.
+When signaling resumes, the transport makes one finite fresh observation per
+surviving base socket on its current interface, using the configured STUN
+authorities and retaining fallback destinations. Shared sockets are observed
+once. Changed mappings become ordinary trickled candidates; they do not replace
+the RTC or restart ICE. A newer resume or transport retirement cancels obsolete
+observation work. Explicit local pairs do not contact public STUN for this step.
 Selected-path send errors trigger a local source-address bind check on the
 existing transport observation cycle. An address-unavailable result retires that
 physical pair through the normal failure path. Successful sends and selected-path

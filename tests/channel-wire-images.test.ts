@@ -316,12 +316,14 @@ it("preserves carrier supply declarations alongside ordinary tracks", () => {
   const ordinary = { flowId, streamId: "ordinary" };
   const description = { type: "offer", sdp: "v=0\r\na=inactive\r\n" };
   const payload = { exchangeId, description };
-  for (const family of ["av1", "h265"]) {
+  for (const family of ["av1", "h265", "vp9", "av2"]) {
     const tracks = [ordinary, { flowId, streamId: "supply", family }];
     expect(decode(new ChannelEventDecoder(), { type: "signal", pairId, payload: { ...payload, tracks } }))
       .toHaveProperty("payload.tracks", tracks);
   }
-  expect(signalSchema.safeParse({ ...payload, tracks: [{ ...ordinary, family: "h264" }] }).success).toBe(false);
+  for (const family of ["", "bad key", "a".repeat(coreLimits.MAX_SHORT_KEY_BYTES + 1), 42]) {
+    expect(signalSchema.safeParse({ ...payload, tracks: [{ ...ordinary, family }] }).success).toBe(false);
+  }
 });
 
 it("bounds a received signal by its event and not by its parts", () => {

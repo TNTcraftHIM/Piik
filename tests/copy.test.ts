@@ -179,7 +179,7 @@ describe("copy catalog", () => {
     expect(copy.say("common.copied")).toBe(copy.t(lang, "common.copied"));
     expect(document.documentElement.lang).toBe(registry.locales[lang].tag);
     const presentation = { lang, theme: null };
-    window.location.hash = new URL(clientLaunchURL("https://site.example/#piik-client=1", presentation)).hash;
+    window.location.hash = new URL(clientLaunchURL("https://site.example/#piik-app=1", presentation)).hash;
     expect(takeClientLaunchBootstrap()).toEqual({ ...presentation, explicit: [] });
     expect(registry.chineseOrEnglish(lang)).toBe(lang === "zh-Hant" ? "zh" : "en");
     const keysBeforeSelection = [...stored.keys()];

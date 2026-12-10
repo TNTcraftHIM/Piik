@@ -4637,9 +4637,10 @@ fn coordinated_udp_preparation_uses_current_capability_and_never_restarts_a_conn
             assert_eq!(pair(&network, host, viewer_session).udp_preparation, original.udp_preparation);
         } else {
             let mut previous = viewer;
-            for (offered, udp, layers) in [
-                ("canReceiveVideoLayers", false, true),
-                ("canPrepareUdp", true, false),
+            for (offered, udp, layers, large_h264) in [
+                ("canReceiveVideoLayers", false, true, false),
+                ("canReceiveLargeH264", false, false, true),
+                ("canPrepareUdp", true, false, false),
             ] {
                 let resumed = Uuid::new_v4();
                 let mut offer = json!({
@@ -4655,6 +4656,7 @@ fn coordinated_udp_preparation_uses_current_capability_and_never_restarts_a_conn
                 let current = pair(&network, host, viewer_session);
                 assert_eq!(current.udp_preparation.is_some(), udp);
                 assert_eq!(current.can_receive_video_layers, layers);
+                assert_eq!(current.can_receive_large_h264, large_h264);
                 if !udp {
                     let responder = if host_session > viewer_session { host } else { resumed };
                     let effects = network.command(responder, json!({"type":"signal","pairId":current.id,
@@ -4864,6 +4866,18 @@ fn av1_picture_signals_require_matching_exchange_and_selected_flow_direction() {
         (host, viewer, with_picture(answer.clone(), "accepted"), Some(answer)),
         (viewer, host, json!({"picture":picture("presented")}), Some(json!({"picture":picture("presented")}))),
         (host, viewer, json!({"picture":picture("failed")}), None),
+        (
+            host,
+            viewer,
+            json!({"tracks":[
+                {"flowId":flow.id,"streamId":"floor"},
+                {"flowId":flow.id,"streamId":"supply-vp9","family":"vp9"}
+            ]}),
+            Some(json!({"tracks":[
+                {"flowId":flow.id,"streamId":"floor"},
+                {"flowId":flow.id,"streamId":"supply-vp9","family":"vp9"}
+            ]})),
+        ),
     ] {
         relay(&mut network, from, to, payload, expected);
     }

@@ -15,22 +15,22 @@ test("the App window opens the site's approval page from its toolbar, then recon
   const dom = mountReactDOM();
   const events = new EventTarget();
   const site = "https://room.example";
-  const approval = "http://127.0.0.1:39721/client?site=" + encodeURIComponent(site);
+  const approval = "http://127.0.0.1:39721/app?site=" + encodeURIComponent(site);
   const popup = { closed: false, close: vi.fn() };
   const open = vi.fn(() => popup);
   Object.assign(window, { piikNativeWindow: "integrated", top: window, open, setTimeout, clearTimeout,
-    location: new URL(site + "/?piik-client-port=39721#piik-client=1"), history: { replaceState: vi.fn() },
+    location: new URL(site + "/?piik-app-port=39721#piik-app=1"), history: { replaceState: vi.fn() },
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events) });
   takeClientLaunchBootstrap();
   vi.stubGlobal("navigator", { permissions: { query: async () => Object.assign(new EventTarget(), { state: "prompt" }) } });
   let approved = false;
-  const identity = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 39721 };
+  const identity = { service: "piik-app", ...PRODUCT_VERSION, port: 39721 };
   const launcher = new URL(approval).origin;
   const fetcher = vi.fn(async (input: string) => {
     const url = new URL(input);
     if (url.origin !== launcher) throw new Error("Unexpected App port");
-    if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: launcher + "/client" });
+    if (url.pathname === "/connect-discovery") return Response.json({ ...identity, connectURL: launcher + "/app" });
     if (url.pathname !== "/health") throw new Error("Unexpected App request");
     return approved ? Response.json({ ...identity, token: "fixture" }) : new Response(null, { status: 403 });
   });
@@ -59,7 +59,7 @@ test("the App window opens the site's approval page from its toolbar, then recon
     expect(fetcher.mock.calls.every(([url]) => new URL(url).origin === launcher)).toBe(true);
   } finally {
     await act(() => dom.root.unmount());
-    window.location.hash = "piik-client=1";
+    window.location.hash = "piik-app=1";
     window.location.search = "";
     takeClientLaunchBootstrap();
     vi.unstubAllGlobals();

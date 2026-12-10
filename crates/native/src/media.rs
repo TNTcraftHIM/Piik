@@ -420,21 +420,25 @@ impl Source {
         self.encoder_candidates().iter().copied().find(|codec| accepts(&codec.matching_format()))
     }
 
-    pub(crate) fn encoding_supply(&self, accepts: impl Fn(&RtpCodec) -> bool, encodable: bool) -> (video::Supply, bool) {
-        let supply = self.video_supply(accepts);
+    pub(crate) fn encoding_supply(&self, accepts: impl Fn(&RtpCodec) -> bool, encodable: bool, can_receive_large_h264: bool) -> (video::Supply, bool) {
+        let supply = self.filtered_video_supply(|video| {
+            video.fits_receiver(can_receive_large_h264) && accepts(video.codec().unwrap_or(self.codec()))
+        });
         let missing = supply.0.iter().all(|(_, video)| video.is_none());
         if missing && encodable { (self.video_supply(|_| true), true) } else { (supply, missing) }
     }
 
     pub fn video_supply(&self, accepts: impl Fn(&RtpCodec) -> bool) -> video::Supply {
+        self.filtered_video_supply(|video| accepts(video.codec().unwrap_or(self.codec())))
+    }
+
+    fn filtered_video_supply(&self, accepts: impl Fn(&video::Video) -> bool) -> video::Supply {
         let layers = self
             .layers
             .as_ref()
             .map(video::Layers::snapshot)
             .unwrap_or_else(|| vec![(String::new(), self.video().cloned())]);
-        video::Supply::new(layers, |video| {
-            accepts(video.codec().unwrap_or(self.codec()))
-        })
+        video::Supply::new(layers, accepts)
     }
     pub fn codec(&self) -> &RtpCodec {
         match &self.feed {

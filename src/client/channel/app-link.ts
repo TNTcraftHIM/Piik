@@ -13,7 +13,7 @@ import type { AppPagePort, WatchListening, WatchMediaEvent, WatchMediaPatch, Wat
 import type { WatchByteResult } from "./watch-resource";
 import { z } from "zod";
 import { discoverLocalApp, type AppCompatibilityIssue, type AppDiscovery, type AppDiscoveryOptions } from "../native/discovery";
-import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema, remoteStopShortcutSchema, type NativeCaptureTarget, type EncodingExecution } from "../native/wire";
+import { captureCodec, nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema, remoteStopShortcutSchema, type NativeCaptureTarget, type EncodingExecution } from "../native/wire";
 import { remoteShortcutKeySchema, type RemoteControlMode } from "../remote-control/protocol";
 import type { QualityProfile } from "../media/quality";
 import { activateNativePicker, androidAppIntent, hasAndroidPickerHandoff } from "../native/activation";
@@ -32,8 +32,8 @@ const openRoomResultSchema = z.discriminatedUnion("type", [
 
 const APP_REQUEST_BYTES = 256 * 1024;
 const SHORTCUT_ACTION_MAX_AGE_MS = 1_000;
-const endpointSchema = z.object({ service: z.enum(["piik-channel-app", "piik-client"]), port: z.number().int().min(1).max(65535) });
-const identitySchema = endpointSchema.extend({ service: z.literal("piik-channel-app"), ...productVersionSchema.shape });
+const endpointSchema = z.object({ service: z.enum(["piik-app", "piik-client"]), port: z.number().int().min(1).max(65535) });
+const identitySchema = endpointSchema.extend({ service: z.literal("piik-app"), ...productVersionSchema.shape });
 const legacyIdentitySchema = z.object({ protocol: z.number().int().positive() });
 const healthSchema = identitySchema.extend({ token: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/),
   version: z.string().optional(), revision: z.string().optional(), packageTarget: z.string().optional(), pagePlayer: z.boolean().optional(),
@@ -50,7 +50,7 @@ const nativeStreamMetricSchema = z.object({
   videoOutput: z.object({
     frames: measured.int(),
     dimensions: z.tuple([z.number().int().positive(), z.number().int().positive()]).nullable(),
-    encoder: z.object({ provider: z.string().min(1).nullable(), execution: z.enum(["hardware", "software"]) }).optional(),
+    encoder: z.object({ provider: z.string().min(1).nullable(), execution: z.string().min(1) }).optional(),
   }).optional(),
   rttMs: measured.nullable(), lossFraction: measured.max(1).nullable(), jitterMs: measured.nullable(),
 });
@@ -391,7 +391,7 @@ export async function readAppDefaultProfile(
 export async function discoverChannelAppHealth(options: AppDiscoveryOptions = {}): Promise<(AppHealth & { managementURL?: string }) | null> {
   const health = await discoverLocalApp("health", (body, port) => {
     identity(body, port);
-    return { ...healthSchema.parse(body), managementURL: `http://127.0.0.1:${port}/client` };
+    return { ...healthSchema.parse(body), managementURL: `http://127.0.0.1:${port}/app` };
   }, options, compatibilityIssue);
   if (health?.version && health.revision) {
     const { version, revision, packageTarget } = health;
@@ -407,7 +407,7 @@ function readLauncherAddress(body: unknown, port: number): URL {
   identity(body, port);
   const url = new URL(launcherAddressSchema.parse(body).connectURL);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || Number(url.port) !== port ||
-      url.username || url.password || url.pathname !== "/client" || url.search || url.hash) {
+      url.username || url.password || url.pathname !== "/app" || url.search || url.hash) {
     throw new Error("invalid_app_response");
   }
   return url;
@@ -630,9 +630,10 @@ export class ChannelApp {
           return;
         }
         if (reply.type === "input_state") {
-          const event = inputStateSchema.parse(reply);
+          const event = inputStateSchema.safeParse(reply);
+          if (!event.success) return;
           failure = "consumer";
-          if (this.captures.has(event.publicationId) || this.prepared.has(event.publicationId)) handlers.onInputState?.(event.publicationId, event.state);
+          if (this.captures.has(event.data.publicationId) || this.prepared.has(event.data.publicationId)) handlers.onInputState?.(event.data.publicationId, event.data.state);
           return;
         }
         if (reply.type === "voice_shortcut") {
@@ -1043,7 +1044,7 @@ export class ChannelApp {
   async setCaptureEncoding(publicationId: string, codecMode: BrowserVideoCodecMode, encodingExecution: EncodingExecution, signal: AbortSignal) {
     if (!this.supportsLiveCaptureEncoding(publicationId)) throw new Error("capture_unavailable");
     const result = await this.editCapture(publicationId, { type: "capture_encoding", codecMode: appCodecMode(codecMode), encodingExecution }, signal);
-    return z.object({ codec: z.enum(["h264", "vp8"]) }).parse(result).codec;
+    return captureCodec(z.object({ codec: z.string().min(1) }).parse(result).codec);
   }
 
   async commitCapture(publicationId: string, captureId: string): Promise<void> {

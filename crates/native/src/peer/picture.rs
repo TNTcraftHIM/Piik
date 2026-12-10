@@ -425,6 +425,7 @@ impl Driver {
                 self.events.clone(),
                 p.reports.clone(),
                 false,
+                p.plan.can_receive_large_h264,
                 false,
             )
             .await
@@ -503,6 +504,7 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             key,
             fixture.driver.events.clone(),
             pair.reports.clone(),
+            false,
             false,
             false,
         )
@@ -849,7 +851,7 @@ async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
         anyhow::ensure!(source_row["encoderCandidates"].is_array() && source_row["format"]["mime"].is_string());
         let pc = fixture.driver.pairs[&pair].pc.clone();
         let output = Output::new(&pc, &current, Uuid::new_v4().to_string(), pair, key,
-            fixture.driver.events.clone(), Default::default(), false, false).await?;
+            fixture.driver.events.clone(), Default::default(), false, false, false).await?;
         let trial = output.id;
         let now = Instant::now();
         fixture.driver.pairs.get_mut(&pair).unwrap().picture = Some(Picture {

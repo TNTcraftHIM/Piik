@@ -336,7 +336,7 @@ async fn same_seq_reallocation_after_positive_decrease_retires_stale_page_split(
         PublicationInfo { id: pub_own, session_id: page, kind: Kind::Voice, room_id: room_id.clone(), user_id: core.user, paused: false, screen: None, video_settings: None, audience: vec![] },
     ];
     let make_pair = |peer_id: Uuid, outgoing: Vec<FlowBinding>| PairInfo {
-        id: Uuid::new_v4(), udp_preparation: None, peer_id, can_receive_video_layers: true,
+        id: Uuid::new_v4(), udp_preparation: None, peer_id, can_receive_large_h264: false, can_receive_video_layers: true,
         rooms: vec![room_id.clone()], outgoing, incoming: vec![],
     };
     let contrib = |id: Uuid, publication_id: Uuid, selected: bool| FlowBinding {
@@ -806,6 +806,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         session_id: None,
         can_use_peer_transport: true,
         can_prepare_udp: false,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
     };
     write(&mut blocked, &join, None).await?;
@@ -1365,6 +1366,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     let other = PublicationInfo { id: Uuid::new_v4(), room_id: b.clone(), ..screen.clone() };
     let pair = PairInfo {
         id: Uuid::new_v4(), peer_id: peer, udp_preparation: Some(UdpPreparation(Uuid::nil())),
+        can_receive_large_h264: false,
         can_receive_video_layers: false, rooms: vec![a.clone(), b.clone()],
         incoming: [&screen, &other].map(|publication| FlowBinding {
             id: Uuid::new_v4(), publication_id: publication.id, input_flow_id: None,
@@ -1431,6 +1433,7 @@ async fn resumed_pairs_replay_their_current_offline_candidates() -> Result<()> {
     let mut session = session(&mut core, state.clone());
     let plans: Vec<_> = (0..5).map(|_| PairInfo {
         id: Uuid::new_v4(), peer_id: Uuid::new_v4(), udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
     }).collect();
     // The fixed transport reports both the bound address and the configured mapping.
@@ -1491,6 +1494,7 @@ async fn a_resumed_session_does_not_send_a_refusal_for_its_lost_connection() -> 
     let mut native = session(&mut core, state.clone());
     let granted = |id| PairInfo {
         id, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation(Uuid::new_v4())),
+        can_receive_large_h264: false,
         can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
     };
     // The pair the connection carried when it was lost.
@@ -1565,6 +1569,7 @@ async fn native_service_welcome_keeps_forwarded_screens_on_auto() -> Result<()> 
         incoming: vec![],
         rooms: vec![],
         udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
     }).collect();
 
@@ -1635,7 +1640,7 @@ async fn private_app_transport_keeps_voice_and_file_until_their_last_grants_end(
     let voice_input = incoming(voice);
     let pair = |peer_id, incoming, outgoing| PairInfo {
         id: Uuid::new_v4(), peer_id, incoming, outgoing,
-        rooms: vec![room.into()], udp_preparation: None, can_receive_video_layers: false,
+        rooms: vec![room.into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false,
     };
     state.pairs = vec![
         pair(upstream, vec![screen_input, voice_input], vec![]),

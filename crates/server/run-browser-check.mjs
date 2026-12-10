@@ -13,20 +13,20 @@ const origin = `http://127.0.0.1:${uiPort}`;
 const args = process.argv.slice(2);
 const protocolOnly = args.includes("--protocol");
 const directory = await mkdtemp(join(tmpdir(), "piik-room-host-check-"));
-const env = { ...process.env, PIIK_CHANNEL_PORT: String(corePort), PIIK_CHANNEL_UI_PORT: String(uiPort),
-  PIIK_CHANNEL_WEB_DIR: resolve(process.env.PIIK_CHANNEL_WEB_DIR ?? "build/channel-web"),
+const env = { ...process.env, PIIK_PORT: String(corePort), PIIK_CHANNEL_UI_PORT: String(uiPort),
+  PIIK_WEB_DIR: resolve(process.env.PIIK_WEB_DIR ?? "build/channel-web"),
   PIIK_CHANNEL_VITE_CACHE_DIR: join(directory, "vite-cache"),
-  PIIK_CHANNEL_ICE_SERVERS: "[]",
-  PIIK_CHANNEL_HOSTING_MODE: "lightweight",
-  PIIK_CHANNEL_ROOM_CREATION_POLICY: "ordinary",
-  PIIK_CHANNEL_WEB_ORIGIN: origin, CHANNEL_UI_ORIGIN: origin, PIIK_CHANNEL_DATA_DIR: directory,
-  CHANNEL_WS_URL: `ws://127.0.0.1:${corePort}/prototype/channel`,
+  PIIK_ICE_SERVERS: "[]",
+  PIIK_HOSTING_MODE: "lightweight",
+  PIIK_ROOM_CREATION_POLICY: "ordinary",
+  PIIK_WEB_ORIGIN: origin, CHANNEL_UI_ORIGIN: origin, PIIK_DATA_DIR: directory,
+  CHANNEL_WS_URL: `ws://127.0.0.1:${corePort}/channel`,
   CHANNEL_DATA_FILE: join(directory, "channel.sqlite"),
-  PIIK_CHANNEL_OWNER_KEY: randomUUID() };
+  PIIK_OWNER_KEY: randomUUID() };
 const children = [];
 const services = [];
 function redact(value) {
-  return value.replaceAll(env.PIIK_CHANNEL_OWNER_KEY, "[owner key]");
+  return value.replaceAll(env.PIIK_OWNER_KEY, "[owner key]");
 }
 function start(command, args, own = {}) {
   const child = spawn(command, args, { env: { ...env, ...own }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -52,7 +52,7 @@ async function ready(process, url) {
 try {
   env.CHANNEL_EXECUTABLE = await acceptanceServerExecutable(directory, args.includes("--built-server"));
   const core = start(env.CHANNEL_EXECUTABLE, [],
-    { PIIK_CHANNEL_UDP_PORT: String(await freeUdpPort()) });
+    { PIIK_UDP_PORT: String(await freeUdpPort()) });
   await ready(core, `http://127.0.0.1:${corePort}/healthz`);
   if (!protocolOnly) {
     const web = start(process.execPath, ["node_modules/vite/bin/vite.js", "--config", "crates/server/vite.config.ts"]);

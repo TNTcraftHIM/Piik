@@ -1,5 +1,6 @@
 //! Domain I/O and explicit App/Server hosting composition.
 pub mod app;
+pub mod app_cli;
 mod app_tls;
 #[cfg(target_os = "macos")]
 pub mod app_macos;
@@ -58,7 +59,7 @@ impl NativeService {
         let directory = room_directory(directory, domain.identity());
         std::fs::create_dir_all(&directory)?;
         let config = Config {
-            url: format!("ws://{address}/prototype/channel"),
+            url: format!("ws://{address}/channel"),
             origin: domain.origin().into(),
             name: domain.owner_name().unwrap_or_else(|| "Piik Server".into()),
             owner_key: Some(domain.owner_key()),
@@ -128,14 +129,14 @@ impl NativeService {
 }
 
 pub fn ice_servers_from_environment() -> anyhow::Result<Vec<serde_json::Value>> {
-    match std::env::var("PIIK_CHANNEL_ICE_SERVERS") {
+    match std::env::var("PIIK_ICE_SERVERS") {
         Ok(value) => {
             let servers: Vec<serde_json::Value> = serde_json::from_str(&value)
-                .map_err(|_| anyhow::anyhow!("PIIK_CHANNEL_ICE_SERVERS must be a JSON array"))?;
+                .map_err(|_| anyhow::anyhow!("PIIK_ICE_SERVERS must be a JSON array"))?;
             for server in &servers {
                 native::ice_server(server.clone())
                     .and_then(|server| server.validate_configuration())
-                    .map_err(|error| error.context("Invalid PIIK_CHANNEL_ICE_SERVERS entry"))?;
+                    .map_err(|error| error.context("Invalid PIIK_ICE_SERVERS entry"))?;
             }
             Ok(servers)
         }
@@ -143,7 +144,7 @@ pub fn ice_servers_from_environment() -> anyhow::Result<Vec<serde_json::Value>> 
             "stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302", "stun:stun.nextcloud.com:443"
         ] })]),
         Err(std::env::VarError::NotUnicode(_)) => {
-            anyhow::bail!("PIIK_CHANNEL_ICE_SERVERS must be valid Unicode")
+            anyhow::bail!("PIIK_ICE_SERVERS must be valid Unicode")
         }
     }
 }
@@ -161,7 +162,7 @@ pub async fn serve_server(
     std::fs::create_dir_all(directory.join("rooms"))?;
     for entry in std::fs::read_dir(directory.join("rooms"))? {
         anyhow::ensure!(entry?.path().extension().and_then(|value| value.to_str()) != Some("sqlite"),
-            "unsupported_room_storage_layout: found a database directly under rooms/. Keep the data directory and use the build that created it to export room backups, or start an empty channel with a separate PIIK_CHANNEL_DATA_DIR");
+            "unsupported_room_storage_layout: found a database directly under rooms/. Keep the data directory and use the build that created it to export room backups, or start an empty channel with a separate PIIK_DATA_DIR");
     }
     let address = listener.local_addr()?;
     let (commands, mut restores) = mpsc::channel::<domain::RestoreDomain>(1);

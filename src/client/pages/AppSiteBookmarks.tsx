@@ -82,7 +82,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     bookmarkRead.current?.abort();
     const abort = new AbortController();
     bookmarkRead.current = abort;
-    void fetch("/api/client-launcher/bookmarks", { cache: "no-store", signal: abort.signal })
+    void fetch("/api/app-launcher/bookmarks", { cache: "no-store", signal: abort.signal })
       .then(async response => { if (!response.ok) throw new Error(); return bookmarksSchema.parse(await response.json()); })
       .then(result => {
         if (abort.signal.aborted) return;
@@ -135,7 +135,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
           if (!response.ok) throw response.status === 409 ? new Error("bookmark_exists") : siteResponseError(await response.json());
           return response;
         })
-        : await fetch(`/api/client-launcher/bookmarks${id ? `/${encodeURIComponent(id)}` : ""}`, {
+        : await fetch(`/api/app-launcher/bookmarks${id ? `/${encodeURIComponent(id)}` : ""}`, {
           method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
         });
       if (!response.ok) throw siteResponseError(await response.json());

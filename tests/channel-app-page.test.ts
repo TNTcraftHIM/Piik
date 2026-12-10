@@ -29,7 +29,7 @@ class Socket {
 afterEach(() => vi.unstubAllGlobals());
 async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = false) {
   vi.stubGlobal("WebSocket", Socket);
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793, pagePlayer: true, backgroundVoiceShortcuts }, "site", "user", "credential", "Me", {
     onClose: () => {}, onCaptureState: () => {}, canReceiveVoiceShortcut: () => receiveVoiceShortcuts,
   });
@@ -89,7 +89,7 @@ test("App authentication failures export the operation without its credentials o
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("document", { visibilityState: "visible" });
   vi.stubGlobal("navigator", { userAgent: "fixture", language: "en", onLine: true });
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "PRIVATE-APP-TOKEN", port: 8793 }, "PRIVATE-SITE-ID", "PRIVATE-USER-ID", "PRIVATE-CREDENTIAL", "PRIVATE-DISPLAY-NAME", {
     onClose: () => {}, onCaptureState: () => {},
   });
@@ -201,7 +201,7 @@ const state = { position: 12, paused: false, rate: 1, duration: null, readyState
 
 test("background voice shortcuts accept small clock differences and discard delayed or far-future events", async () => {
   vi.stubGlobal("WebSocket", Socket);
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793, backgroundVoiceShortcuts: true }, "site", "user", "credential", "Me", {
     onClose: () => {}, onCaptureState: () => {}, canReceiveVoiceShortcut: () => true,
   });
@@ -942,7 +942,7 @@ test("populated future room-open outcome settles only its waiting owner", async 
 test.each(["app-update", "domain_update_required"])("Native hello rejection %s retires App control and preserves upgrade guidance", async error => {
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: closed, onCaptureState: () => {} });
   Socket.current.onopen?.();
   Socket.current.receive({ id: Socket.current.sent[0].id, error });
@@ -996,7 +996,7 @@ test.each([
   { name: "a result without a Native endpoint", reply: { result: {} } },
 ])("hello with $name leaves App control disconnected", async ({ reply }) => {
   vi.stubGlobal("WebSocket", Socket);
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: () => {}, onCaptureState: () => {} });
   Socket.current.onopen?.();
   Socket.current.receive({ id: Socket.current.sent[0].id, ...reply });
@@ -1008,7 +1008,7 @@ test.each([
 test("socket close and its pending hello rejection retire the App link once", async () => {
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: closed, onCaptureState: () => {} });
   const failed = expect(app.ready).rejects.toThrow("app_disconnected");
   Socket.current.onopen?.();
@@ -1020,7 +1020,7 @@ test("socket close and its pending hello rejection retire the App link once", as
 test("cancelling the only pending readiness caller retires admission but preserves ready control", async () => {
   vi.stubGlobal("WebSocket", Socket);
   const closed = vi.fn();
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: closed, onCaptureState: () => {} });
   const attempt = new AbortController();
   const cancelled = expect(app.waitReady(attempt.signal)).rejects.toMatchObject({ name: "AbortError" });

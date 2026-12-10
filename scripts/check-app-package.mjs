@@ -135,12 +135,12 @@ async function verifyLocalPackage(root, target, version, revision, temporaryRoot
   const child = await spawnProcess(app, [], {
     cwd: temporaryRoot,
     env: { ...process.env,
-      PIIK_CHANNEL_APP_DATA_DIR: join(temporaryRoot, "smoke-app-data"),
-      PIIK_CHANNEL_APP_PORT: String(port),
-      PIIK_CHANNEL_APP_NO_BROWSER: "1",
-      PIIK_CHANNEL_APP_WEB_DIR: undefined,
-      PIIK_CHANNEL_CLOUDFLARED: undefined,
-      PIIK_CHANNEL_ICE_SERVERS: "[]",
+      PIIK_APP_DATA_DIR: join(temporaryRoot, "smoke-app-data"),
+      PIIK_APP_PORT: String(port),
+      PIIK_APP_NO_BROWSER: "1",
+      PIIK_APP_WEB_DIR: undefined,
+      PIIK_CLOUDFLARED: undefined,
+      PIIK_ICE_SERVERS: "[]",
     },
     logDirectory: temporaryRoot,
   });
@@ -165,7 +165,7 @@ async function verifyLocalPackage(root, target, version, revision, temporaryRoot
         });
         const discovery = response.ok ? await response.json() : null;
         if (!response.ok) await response.body?.cancel();
-        appReady = discovery?.port === port && discovery?.connectURL === `${origin}/client`;
+        appReady = discovery?.port === port && discovery?.connectURL === `${origin}/app`;
       } catch {}
       if (appReady) break;
       await delay(100);
@@ -183,10 +183,10 @@ async function verifyLocalPackage(root, target, version, revision, temporaryRoot
       }
       return response;
     };
-    const identity = await (await request("/api/client-launcher")).json();
+    const identity = await (await request("/api/app-launcher")).json();
     if (identity.version !== version || identity.revision !== revision)
       fail("Packaged App build identity mismatch");
-    const html = await (await request("/client")).text();
+    const html = await (await request("/app")).text();
     await checkWebSourceIdentity(html, revision, async asset => (await request(asset)).text());
     const wasm = readdirSync(join(root, "web", "assets")).find(name => name.endsWith(".wasm"));
     if (!wasm) fail("Packaged App frontend has no Rust/WASM adapter");
@@ -250,10 +250,10 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
     const origin = `http://127.0.0.1:${port}`;
     const environment = join(temporaryRoot, "mac-lifecycle-env.json");
     writeFileSync(environment, JSON.stringify({
-      PIIK_CHANNEL_APP_DATA_DIR: join(temporaryRoot, "smoke-app-data"),
-      PIIK_CHANNEL_APP_WEB_DIR: web, PIIK_CHANNEL_APP_PORT: String(port),
-      PIIK_CHANNEL_APP_NO_BROWSER: "1", PIIK_CHANNEL_ICE_SERVERS: "[]",
-      PIIK_CHANNEL_CLOUDFLARED: join(root, "runtime", "tunnel", target.tunnelName),
+      PIIK_APP_DATA_DIR: join(temporaryRoot, "smoke-app-data"),
+      PIIK_APP_WEB_DIR: web, PIIK_APP_PORT: String(port),
+      PIIK_APP_NO_BROWSER: "1", PIIK_ICE_SERVERS: "[]",
+      PIIK_CLOUDFLARED: join(root, "runtime", "tunnel", target.tunnelName),
     }));
     let launched;
     try {
@@ -267,13 +267,13 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
             const response = await fetch(`${origin}/connect-discovery`, { signal: AbortSignal.timeout(500) });
             const discovery = response.ok ? await response.json() : null;
             if (!response.ok) await response.body?.cancel();
-            ready = discovery?.port === port && discovery?.connectURL === `${origin}/client`;
+            ready = discovery?.port === port && discovery?.connectURL === `${origin}/app`;
           } catch {}
           if (ready) break;
           await delay(100);
         }
         if (!ready) fail("LaunchServices App discovery did not become ready");
-        const identity = await (await fetch(`${origin}/api/client-launcher`, {
+        const identity = await (await fetch(`${origin}/api/app-launcher`, {
           signal: AbortSignal.timeout(2_000),
         })).json();
         if (identity.version !== version || identity.revision !== revision)

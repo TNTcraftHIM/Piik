@@ -88,7 +88,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const addressPort = channel.canManageSiteAddress ? channel.appPort
     : reconnectApp ? clientRuntimePort() : null;
   if (addressPort) {
-    const url = new URL(`http://127.0.0.1:${addressPort}/client`);
+    const url = new URL(`http://127.0.0.1:${addressPort}/app`);
     url.searchParams.set("bookmarks", "1");
     url.hash = new URLSearchParams({ address: window.location.origin }).toString();
     const applying = channel.state?.invitationStatus === "preparing" || channel.state?.invitationStatus === "retrying";

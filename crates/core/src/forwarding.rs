@@ -848,6 +848,7 @@ mod tests {
         });
         state.pairs.extend((0..4).map(|offset| PairInfo {
             id: id(10 + offset), peer_id: id(20 + offset), udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec!["r".into()], incoming: vec![],
             outgoing: vec![FlowBinding {
                 id: id(30 + offset), publication_id: id(2), input_flow_id: None,
@@ -964,6 +965,7 @@ mod tests {
             id: id(8),
             udp_preparation: None,
             peer_id: id(9),
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
             rooms: vec!["r".into()],
             outgoing: vec![own, relay],
@@ -1008,6 +1010,7 @@ mod tests {
             outgoing: vec![],
             incoming: vec![],
             udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
         });
         let wakes = budget.apply(Some(1), &mut raw);
@@ -1044,7 +1047,7 @@ mod tests {
             let voice = flow(23, 12, true);
             let pair = |n, peer_id, outgoing| PairInfo {
                 id: id(n), peer_id, outgoing, rooms: vec!["r".into()], incoming: vec![],
-                udp_preparation: None, can_receive_video_layers: false,
+                udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false,
             };
             snapshot.pairs = vec![
                 pair(30, selected_peer, vec![selected, shared_preparation]),
@@ -1095,14 +1098,14 @@ mod tests {
         let own = FlowBinding { id: id(20), publication_id: id(10), input_flow_id: None, presentation: false, selected: true };
         let relay = FlowBinding { id: id(21), publication_id: id(11), input_flow_id: Some(id(30)), presentation: false, selected: true };
         raw.pairs.push(PairInfo { id: id(40), peer_id: peer, outgoing: vec![own, relay], incoming: vec![],
-            rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false });
+            rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false });
         let page_relay = FlowBinding { id: id(22), ..relay };
         let other_relay = FlowBinding { id: id(23), ..relay };
         raw.pairs.extend([
             PairInfo { id: id(41), peer_id: page, outgoing: vec![page_relay], incoming: vec![],
-                rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+                rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
             PairInfo { id: id(42), peer_id: other, outgoing: vec![other_relay], incoming: vec![],
-                rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+                rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
         ]);
         raw.linked_forwarding = Some(LinkedForwarding {
             app_session_id: app, limit_seq: 0, limit: Some(2), screen: None,
@@ -1193,8 +1196,8 @@ mod tests {
         let r1 = FlowBinding { id: id(21), publication_id: id(11), input_flow_id: Some(id(30)), presentation: false, selected: true };
         let r2 = FlowBinding { id: id(22), ..r1 };
         raw.pairs = vec![
-            PairInfo { id: id(40), peer_id: p1, outgoing: vec![own, r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
-            PairInfo { id: id(41), peer_id: p2, outgoing: vec![r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+            PairInfo { id: id(40), peer_id: p1, outgoing: vec![own, r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
+            PairInfo { id: id(41), peer_id: p2, outgoing: vec![r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
         ];
         raw.linked_forwarding = Some(LinkedForwarding {
             app_session_id: app, limit_seq: 0, limit: Some(2), screen: None,
@@ -1288,8 +1291,8 @@ mod tests {
         let r1 = FlowBinding { id: id(21), publication_id: id(11), input_flow_id: Some(id(30)), presentation: false, selected: true };
         let r2 = FlowBinding { id: id(22), ..r1 };
         page_raw.pairs = vec![
-            PairInfo { id: id(40), peer_id: p1, outgoing: vec![own, r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
-            PairInfo { id: id(41), peer_id: p2, outgoing: vec![r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+            PairInfo { id: id(40), peer_id: p1, outgoing: vec![own, r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
+            PairInfo { id: id(41), peer_id: p2, outgoing: vec![r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
         ];
         page_raw.linked_forwarding = Some(LinkedForwarding {
             app_session_id: app, limit_seq: 0, limit: Some(2), screen: None,
@@ -1404,8 +1407,8 @@ mod tests {
         let r1 = FlowBinding { id: id(21), publication_id: id(11), input_flow_id: Some(id(30)), presentation: false, selected: true };
         let r2 = FlowBinding { id: id(22), ..r1 };
         page_raw.pairs = vec![
-            PairInfo { id: id(40), peer_id: p1, outgoing: vec![own, r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
-            PairInfo { id: id(41), peer_id: p2, outgoing: vec![r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+            PairInfo { id: id(40), peer_id: p1, outgoing: vec![own, r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
+            PairInfo { id: id(41), peer_id: p2, outgoing: vec![r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
         ];
         page_raw.linked_forwarding = Some(LinkedForwarding {
             app_session_id: app, limit_seq: 0, limit: Some(2), screen: None,
@@ -1459,8 +1462,8 @@ mod tests {
 
         raw.linked_outputs.local_media.insert(internal_flow.id);
         raw.pairs = vec![
-            PairInfo { id: id(40), peer_id: r1, outgoing: vec![own_flow, internal_flow, granted_r1, ungranted_r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
-            PairInfo { id: id(41), peer_id: r2, outgoing: vec![granted_r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_video_layers: false },
+            PairInfo { id: id(40), peer_id: r1, outgoing: vec![own_flow, internal_flow, granted_r1, ungranted_r1], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
+            PairInfo { id: id(41), peer_id: r2, outgoing: vec![granted_r2], incoming: vec![], rooms: vec!["r".into()], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false },
         ];
         raw.linked_forwarding = Some(LinkedForwarding {
             app_session_id: app, limit_seq: 0, limit: None,

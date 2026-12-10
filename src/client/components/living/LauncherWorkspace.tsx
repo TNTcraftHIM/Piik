@@ -73,7 +73,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
           onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />;
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
     data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
-    <AppHeader {...header} homeHref="/client" leadingControl={<div className="lr-launcher-identity lr-embedded-actions">
+    <AppHeader {...header} homeHref="/app" leadingControl={<div className="lr-launcher-identity lr-embedded-actions">
       {narrow && toggle}
       <SidebarHome compact={narrow} label={t("brand.home")} onClick={goHome} />
       <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>

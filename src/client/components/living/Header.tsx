@@ -218,7 +218,7 @@ export function AppHeader({
     <header className="lr-top">
       {appIdentity && <span className="lr-top-app-identity">{appIdentity}</span>}
       {leadingControl}
-      {homeHref !== "/client" && <a
+      {homeHref !== "/app" && <a
         className="lr-brand"
         href={withBrowserDebug(homeHref)}
         aria-label={t("brand.home")}
@@ -229,7 +229,7 @@ export function AppHeader({
       </a>}
       <div className="lr-top-right">
         {led}
-        <HeaderControls helpIdentity={homeHref === "/client" ? <><strong>Piik App</strong><span>{appVersion}</span></> : undefined}
+        <HeaderControls helpIdentity={homeHref === "/app" ? <><strong>Piik App</strong><span>{appVersion}</span></> : undefined}
           personalControls={personalControls} diagnosticControl={diagnosticControl}
           appControl={appControl} />
       </div>

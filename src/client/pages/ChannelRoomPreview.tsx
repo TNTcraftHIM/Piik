@@ -58,7 +58,7 @@ const previewAppDiscovery: AppDiscovery = {
   health: async () => null, connect: async () => null, compatibilityIssue: () => null,
 };
 const previewAppApproval: AppDiscovery = {
-  ...previewAppDiscovery, connect: async () => new URL("/client", location.origin).href,
+  ...previewAppDiscovery, connect: async () => new URL("/app", location.origin).href,
 };
 
 const previewAppHandshake: AppDiscovery = { ...previewAppApproval, health: async () => ({}) };

@@ -64,7 +64,7 @@ fn current_demands(source: &Source, inputs: &[VideoDemand], now: std::time::Inst
         let output = &group[0];
         crate::media::encodings::demands(
             source, output.output, group.iter().map(|d| (d.rid.clone(), d.input.clone())).collect(),
-            output.allocation, &output.codecs, now,
+            output.allocation, &output.codecs, output.can_receive_large_h264, now,
         )
     }).collect()
 }
@@ -458,7 +458,7 @@ mod tests {
             kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(incumbent.clone()) };
         let resolve = |grant, codecs: &[RtpCodecParameters]| demands(&source, Uuid::nil(),
             vec![(String::new(), Arc::downgrade(&reader))],
-            VideoAllocation { forwarding: grant, encoder_bps: 500_000 }, codecs, now + Duration::from_secs(2));
+            VideoAllocation { forwarding: grant, encoder_bps: 500_000 }, codecs, false, now + Duration::from_secs(2));
         let original = resolve(EncodingDemand::Limited(200_000), &codecs);
         assert_eq!(original[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(200_000).unwrap()));
         let first = frame(vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 0], now + Duration::from_secs(1));
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(refreshed[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(300_000).unwrap()));
         let auto = Source { origin: SourceOrigin::Capture(vec![VideoCodec::H264, VideoCodec::Vp8].into()), ..manual.clone() };
         let vp8_only = demands(&auto, Uuid::nil(), vec![(String::new(), Arc::downgrade(&reader))],
-            VideoAllocation { forwarding: EncodingDemand::Limited(300_000), encoder_bps: 300_000 }, &codecs[1..], sample);
+            VideoAllocation { forwarding: EncodingDemand::Limited(300_000), encoder_bps: 300_000 }, &codecs[1..], false, sample);
         assert_eq!(vp8_only[0].encoding, EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(300_000).unwrap()));
         assert_eq!(current_demands(&manual, &vp8_only, sample)[0].encoding, EncodingRequest::Paused);
         let carrier_reader = incumbent.subscribe_with_supply(true);
@@ -493,7 +493,7 @@ mod tests {
         let av1 = [RtpCodecParameters { rtp_codec: VideoCodec::Av1.matching_format(), payload_type: 45 }];
         let allocation = VideoAllocation { forwarding: EncodingDemand::Limited(300_000), encoder_bps: 300_000 };
         let carrier = demands(&auto, Uuid::new_v4(), vec![(String::new(), Arc::downgrade(&carrier_reader))],
-            allocation, &av1, sample);
+            allocation, &av1, false, sample);
         assert_eq!(carrier[0].encoding, EncodingRequest::Encode(VideoCodec::Av1, 300_000.try_into().unwrap()));
         assert!(!carrier_reader.is_optional_trial());
         assert!(!accepts_replacement(&resolve(EncodingDemand::Original, &av1), &vp8, None, &[VideoCodec::Vp8]));

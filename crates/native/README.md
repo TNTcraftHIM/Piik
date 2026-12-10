@@ -336,7 +336,7 @@ Start the [domain and shared Web interface](../server/README.md#run),
 then run this participant with the project's pinned Rust toolchain.
 
 ```powershell
-$env:CHANNEL_WS_URL = "ws://127.0.0.1:8791/prototype/channel"
+$env:CHANNEL_WS_URL = "ws://127.0.0.1:8787/channel"
 $env:CHANNEL_UI_ORIGIN = "http://127.0.0.1:8790"
 $env:PIIK_CHANNEL_NATIVE_OWNER_KEY = "<the configured site owner bootstrap key>"
 New-Item -ItemType Directory -Force build/channel-native-data | Out-Null

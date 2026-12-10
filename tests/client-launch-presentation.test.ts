@@ -73,7 +73,7 @@ describe("App presentation handoff authority", () => {
     expect(isClientActivated()).toBe(true);
     expect(changed).toHaveBeenCalledOnce();
     expect(env.page.location.href).toBe("https://site.example/");
-    expect(env.values.get("piik:client-launch:v1")).toBe(blocked ? undefined : "1");
+    expect(env.values.get("piik:app-launch:v1")).toBe(blocked ? undefined : "1");
     release();
     activateClient();
     expect(changed).toHaveBeenCalledOnce();
@@ -87,7 +87,7 @@ describe("App presentation handoff authority", () => {
     { name: "both explicit domains replace saved choices", saved: ["zh", "dark"], fields: "copy,theme", selection: "en", theme: "light", result: ["en", "light"] },
   ])("$name", async ({ saved, fields, selection, theme, result }) => {
     const env = browser(saved);
-    env.page.location = new URL(`https://site.example/${fields ? `?piik-preferences=${fields}` : ""}#piik-client=1&piik-lang=en&piik-theme=light`);
+    env.page.location = new URL(`https://site.example/${fields ? `?piik-preferences=${fields}` : ""}#piik-app=1&piik-lang=en&piik-theme=light`);
     runInNewContext(firstPaint, { ...env.page, document: env.document, URLSearchParams, matchMedia: env.page.matchMedia });
     expect(env.document.documentElement.dataset.theme).toBe(theme);
     const copy = await import("../src/client/ui/copy");
@@ -146,14 +146,14 @@ describe("App presentation handoff authority", () => {
   it("consumes presentation and runtime port while preserving the destination fragment", async () => {
     const env = browser();
     const { clientLaunchURL, takeClientLaunchBootstrap } = await import("../src/client/lib/app-launch");
-    const target = new URL(clientLaunchURL("https://site.example/?debug=1#piik-client=1&owner=room-owner", {
+    const target = new URL(clientLaunchURL("https://site.example/?debug=1#piik-app=1&owner=room-owner", {
       lang: "zh", theme: "dark", explicit: ["copy", "theme"],
     }, 39730));
     const fragment = new URLSearchParams(target.hash.slice(1));
     expect(fragment.get("piik-lang")).toBe("zh");
     expect(fragment.has("piik-mode")).toBe(false);
     expect(fragment.get("piik-theme")).toBe("dark");
-    expect(target.searchParams.get("piik-client-port")).toBe("39730");
+    expect(target.searchParams.get("piik-app-port")).toBe("39730");
     env.page.location = target;
     expect(takeClientLaunchBootstrap()?.explicit).toEqual(["copy", "theme"]);
     expect(env.page.location.search).toBe("?debug=1");
@@ -162,13 +162,13 @@ describe("App presentation handoff authority", () => {
 
   it.each(["0", "65536", "NaN", "39721.5"])("ignores invalid runtime ports: %s", async port => {
     const env = browser();
-    env.page.location = new URL(`https://site.example/?piik-client-port=${port}#piik-client=1`);
+    env.page.location = new URL(`https://site.example/?piik-app-port=${port}#piik-app=1`);
     const { takeClientLaunchBootstrap, clientRuntimePort, isClientActivated } = await import("../src/client/lib/app-launch");
     expect(takeClientLaunchBootstrap()).toBeNull();
     expect(isClientActivated()).toBe(true);
     expect(clientRuntimePort()).toBeNull();
     expect(env.page.location.href).toBe("https://site.example/");
-    expect(env.values.get("piik:client-launch:v1")).toBe("1");
+    expect(env.values.get("piik:app-launch:v1")).toBe("1");
   });
 
   it("keeps an explicit App port outside discovery range when storage is unavailable", async () => {
@@ -177,7 +177,7 @@ describe("App presentation handoff authority", () => {
       getItem: () => { throw new Error("blocked"); },
       setItem: () => { throw new Error("blocked"); },
     } });
-    env.page.location = new URL("https://site.example/?piik-client-port=49152#piik-client=1");
+    env.page.location = new URL("https://site.example/?piik-app-port=49152#piik-app=1");
     const { takeClientLaunchBootstrap, clientRuntimePort, isClientActivated } = await import("../src/client/lib/app-launch");
     takeClientLaunchBootstrap();
     expect(clientRuntimePort()).toBe(49152);

@@ -398,6 +398,7 @@ pub(crate) mod tests {
         let mut owner = Encodings::new(source.time(), source.changed());
         let readers = [source.subscribe(), source.subscribe()];
         let mut demands = readers.each_ref().map(|input| VideoDemand {
+            can_receive_large_h264: false,
             allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
             codecs: Default::default(),
             output: Uuid::new_v4(),
@@ -537,6 +538,7 @@ pub(crate) mod tests {
         let first = baseline.subscribe();
         let second = baseline.subscribe();
         let mut next = [&first, &second].map(|viewer| VideoDemand {
+            can_receive_large_h264: false,
             allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
             codecs: Default::default(),
             output: Uuid::new_v4(),
@@ -661,6 +663,7 @@ pub(crate) mod tests {
         let limited = baseline.subscribe();
         let current = vec![
             VideoDemand {
+                can_receive_large_h264: false,
                 allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
                 codecs: Default::default(),
                 output: Uuid::new_v4(),
@@ -670,6 +673,7 @@ pub(crate) mod tests {
                 encoding: EncodingRequest::Forward,
             },
             VideoDemand {
+                can_receive_large_h264: false,
                 allocation: crate::media::video::VideoAllocation {forwarding: crate::media::video::EncodingDemand::Original, encoder_bps: 0},
                 codecs: Default::default(),
                 output: Uuid::new_v4(),

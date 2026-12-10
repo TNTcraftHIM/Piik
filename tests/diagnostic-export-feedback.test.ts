@@ -60,7 +60,7 @@ test.each([false, true])("launcher collects its own page and passes the same add
   await exportDiagnostics(undefined, true, new AbortController().signal, vi.fn(), coverage, false, { includeNetworkAddresses });
   expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses });
   const [url, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-  expect(url).toBe("/api/client-launcher/debug/export");
+  expect(url).toBe("/api/app-launcher/debug/export");
   expect(JSON.parse(request.body as string)).toMatchObject({ source: { mode: "local" }, options: { includeNetworkAddresses }, page: { includeNetworkAddresses,
     events: [{ event: "retired-failure" }], state: [{ event: "live-state" }] } });
   expect(coverage).toHaveBeenCalledWith({ app: "included", partial: true });
@@ -101,7 +101,7 @@ test("local window supplies exact message origin and never returns archive bytes
   vi.stubGlobal("fetch", fetch);
   const opener = { postMessage: vi.fn(), closed: false };
   const site = "https://approved.example:9443";
-  const send = messagingWindow(opener, "http://127.0.0.1:39721/client#diagnostic-from=" + encodeURIComponent(site));
+  const send = messagingWindow(opener, "http://127.0.0.1:39721/app#diagnostic-from=" + encodeURIComponent(site));
   const signal = new AbortController().signal;
   let finished: ReturnType<typeof downloadAppDiagnostic> | undefined;
   expect(receiveLinkedDiagnostic(signal, (report, scope, reply) => {
@@ -119,7 +119,7 @@ test("local window supplies exact message origin and never returns archive bytes
   expect(finished).toBeDefined();
   await finished;
   expect(fetch).toHaveBeenCalledOnce();
-  expect(fetch.mock.calls[0][0]).toBe("/api/client-launcher/debug/export");
+  expect(fetch.mock.calls[0][0]).toBe("/api/app-launcher/debug/export");
   expect(JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string)).toEqual({
     source: { mode: "linked", scope: site }, page: { sample: true }, options: { includeNetworkAddresses: false },
   });

@@ -23,7 +23,7 @@ eval "$(extract_function validate_artifact_names)"
 # The Demo and readiness probes follow the same local Server port.
 for port in '' 18787; do
   (
-    export PIIK_CHANNEL_PORT="$port"
+    export PIIK_PORT="$port"
     set -- --demo-caddy fixture
     source <(sed -n '/^local_port=/,/^if \[ "\$#" -ne 1 \]; then$/p' "$release_script" | sed '$d')
     expected_origin="http://127.0.0.1:${port:-8787}"
@@ -31,7 +31,7 @@ for port in '' 18787; do
     test "$old_asset_origin" = "$expected_origin"
     curl() {
       [ "${!#}" = "$expected_origin/healthz" ] || return 1
-      printf 'piik-channel-prototype'
+      printf 'piik-channel'
     }
     sleep() { :; }
     wait_for_health
@@ -40,14 +40,13 @@ done
 
 # Reject the other architecture before any deployment state is touched.
 (
-  release_id='abcdef0'
   uname() { printf '%s\n' "$architecture"; }
   for architecture in x86_64 aarch64 arm64; do
-    for suffix in '' '-linux-arm64'; do
-      artifact_name="piik-${release_id}${suffix}-runtime.tar.gz"
-      manifest_name="piik-${release_id}${suffix}.manifest.tsv"
-      if { [ "$architecture" = x86_64 ] && [ -z "$suffix" ]; } ||
-          { [ "$architecture" != x86_64 ] && [ -n "$suffix" ]; }; then
+    for target in linux-amd64 linux-arm64; do
+      artifact_name="piik-server-${target}.tar.gz"
+      manifest_name="piik-server-${target}.manifest.tsv"
+      if { [ "$architecture" = x86_64 ] && [ "$target" = linux-amd64 ]; } ||
+          { [ "$architecture" != x86_64 ] && [ "$target" = linux-arm64 ]; }; then
         validate_artifact_names
       elif validate_artifact_names; then
         printf 'accepted the wrong Server architecture\n' >&2; exit 1

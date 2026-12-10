@@ -31,7 +31,7 @@ use std::{
 use tokio::sync::{mpsc, watch, Semaphore};
 use uuid::Uuid;
 
-pub(crate) const HEALTH_MARKER: &str = "piik-channel-prototype";
+pub(crate) const HEALTH_MARKER: &str = "piik-channel";
 
 // Per-connection budget for encoded payload bytes through flush, following the NATS default.
 // https://docs.nats.io/reference/config/max_pending
@@ -938,21 +938,21 @@ impl Domain {
         stop: impl Future<Output = ()>,
     ) -> anyhow::Result<()> {
         let app = Router::new()
-            .route("/healthz", get(|| async { HEALTH_MARKER }))
-            .route("/prototype/channel", get(upgrade))
-            .route("/prototype/channel/identity", get(identify))
+            .route("/healthz", get(|| async { ([(header::CACHE_CONTROL, "no-store")], HEALTH_MARKER) }))
+            .route("/channel", get(upgrade))
+            .route("/channel/identity", get(identify))
             .route(
-                "/prototype/channel/backup",
+                "/channel/backup",
                 get(backup::export_domain).put(backup::restore_domain),
             )
             .route(
-                "/prototype/channel/rooms/{room}/backup",
+                "/channel/rooms/{room}/backup",
                 get(backup::export).put(backup::restore_existing),
             )
-            .route("/prototype/channel/rooms/backup", put(backup::restore))
-            .route("/prototype/channel/rooms/media/clear", post(backup::clear_media))
-            .route("/prototype/channel/rooms/copy", post(backup::create_copy))
-            .route("/prototype/channel/hosting", get(backup::describe))
+            .route("/channel/rooms/backup", put(backup::restore))
+            .route("/channel/rooms/media/clear", post(backup::clear_media))
+            .route("/channel/rooms/copy", post(backup::create_copy))
+            .route("/channel/hosting", get(backup::describe))
             .with_state(self.clone())
             .merge(routes);
         let (stop_http, mut http_stopped) = watch::channel(false);

@@ -19,7 +19,7 @@ import { nativeBookmarkWindow } from "../ui/native-window";
 import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresentation } from "../lib/app-launch";
 import { useReleaseUpdate } from "../lib/use-release-update";
-import { AppQuitSettings, quitChoiceSchema } from "./AppQuitSettings";
+import { AppQuitSettings, quitPreferenceSchema } from "./AppQuitSettings";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
 import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
@@ -33,27 +33,34 @@ const addressFailureSchema = z.object({
   reason: z.string(), status: z.number().int().nullish(),
   provider: z.object({ stage: z.string(), httpStatus: z.number().int().min(100).max(599).optional() }).optional(),
 });
+const knownStartupModeSchema = z.enum(["local", "link", "external", ""]);
+const knownPublicationModeSchema = z.enum(["local", "link", "external"]);
+const knownInvitationSchema = z.discriminatedUnion("state", [
+  z.object({
+    state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: addressFailureSchema.optional(),
+    retryAfterMs: z.number().int().nonnegative().optional(),
+  }),
+  z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
+  addressFailureSchema.extend({ state: z.literal("unavailable") }),
+]);
+const knownInvitationStates = new Set<string>(knownInvitationSchema.options.map(option => option.shape.state.value));
+const invitationSchema = knownInvitationSchema.or(
+  z.object({ state: z.string().min(1).refine(state => !knownInvitationStates.has(state)) }).transform(() => undefined),
+);
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
   startupSite: z.string(),
   ownedSites: z.array(z.string()).default([]),
   localSite: z.string().url().optional(),
-  startupMode: z.enum(["local", "link", "external", ""]).nullish(),
+  startupMode: z.string().transform(mode => knownStartupModeSchema.safeParse(mode).data).nullish(),
   publicOrigin: z.string().url().optional(),
   // How this device's site was published when it last started. The App owns the record; this form opens from it.
-  publication: z.object({ mode: z.enum(["local", "link", "external"]), publicOrigin: z.string().url().optional(),
-    lanAddress: z.string().optional() }).optional(),
+  publication: z.object({ mode: z.string().min(1).transform(mode => knownPublicationModeSchema.safeParse(mode).data),
+    publicOrigin: z.string().url().optional(), lanAddress: z.string().optional() }).optional(),
   target: z.string().optional(),
   localCertificate: localCertificateSchema.optional(),
   // The temporary public address of a running site: on its way, there, or gone, said by the App.
-  invitation: z.discriminatedUnion("state", [
-    z.object({
-      state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: addressFailureSchema.optional(),
-      retryAfterMs: z.number().int().nonnegative().optional(),
-    }),
-    z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
-    addressFailureSchema.extend({ state: z.literal("unavailable") }),
-  ]).optional().transform(address => {
+  invitation: invitationSchema.optional().transform(address => {
     if (!address || address.state !== "acquiring") return address;
     const { retryAfterMs, ...snapshot } = address;
     return { ...snapshot, retryAt: retryAfterMs === undefined ? undefined : performance.now() + retryAfterMs };
@@ -69,7 +76,7 @@ const launcherStateSchema = z.object({
   siteAddress: z.string().url(),
   windowNavigation: z.boolean().default(false),
   websitePermissionReset: z.boolean().default(false),
-  quitPreference: quitChoiceSchema.optional(),
+  quitPreference: quitPreferenceSchema.optional(),
   defaultProfile: appDefaultProfileSchema.default({ name: "", avatar: null }),
   lan: z.object({
     addresses: z.array(z.object({ address: z.string(), name: z.string() })),
@@ -180,7 +187,7 @@ export function AppLauncherPage() {
       }
       watched = watching;
       const read = stateRead.current = new AbortController();
-      void fetch("/api/client-launcher", { cache: "no-store", signal: read.signal })
+      void fetch("/api/app-launcher", { cache: "no-store", signal: read.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         return launcherStateSchema.parse(await response.json());
@@ -271,7 +278,7 @@ export function AppLauncherPage() {
   function openForm(state: z.infer<typeof launcherStateSchema>): void {
     const published = state.publication, kept = published?.lanAddress;
     setLanAddress(kept && state.lan?.addresses.some(entry => entry.address === kept) ? kept : state.lan?.selected);
-    setMode(!published || published.mode === "external" ? "link" : published.mode);
+    setMode(published?.mode === "local" ? "local" : "link");
     // A kept address is offered again even after a start in another mode.
     setPublicEntry({ existing: published?.mode === "external", origin: published?.publicOrigin ?? "" });
     setPublicEntryError(false);
@@ -453,7 +460,7 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!homeReady && !nativeBookmarkWindow && <AppHeader {...header} homeHref="/client"
+      {!homeReady && !nativeBookmarkWindow && <AppHeader {...header} homeHref="/app"
         appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
         {loading ? (
@@ -516,14 +523,14 @@ export function AppLauncherPage() {
             onSave: saveDefaultProfile,
           }}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
-          localSiteAction={target ? <a className="lr-btn is-primary" href="/client?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
+          localSiteAction={target ? <a className="lr-btn is-primary" href="/app?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
           </a> : <span className="lr-launcher-host-actions">
             <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => { startTrigger.current = null; setPanel("launch"); }} />
             <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
               onClick={event => { startTrigger.current = event?.currentTarget ?? null; void (published ? reopen() : launch()); }} />
           </span>}
-          published={published && (published.mode === "external" && published.publicOrigin
+          published={published?.mode && (published.mode === "external" && published.publicOrigin
             ? t("client.launcher.publishedExternal", { address: new URL(published.publicOrigin).host })
             : t(published.mode === "local" ? "client.launcher.publishedLocal" : "client.launcher.publishedLink"))}
         >
@@ -552,7 +559,7 @@ export function AppLauncherPage() {
         }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
           <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
-            target={target && "/client?enter=1"} localCertificate={localCertificate}
+            target={target && "/app?enter=1"} localCertificate={localCertificate}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,
