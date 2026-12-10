@@ -73,7 +73,8 @@ direction from actual media position, not preview position. Skip markup-mirrorin
 ## Ask Antigravity
 
 The owner explicitly requests joint Neon/Claude review of NAT foundations before
-public release. Review `6162a88073ff5a9b798c487505ae209295ee8cf9` independently;
+public release. Review the code in this mailbox's development commit independently,
+including the observation correction at `6162a88073ff5a9b798c487505ae209295ee8cf9`;
 Neon remains primary. Please prioritize the preparation timing and candidate
 ownership boundary: first useful mapping versus no replies, late DNS and its
 returned addresses, last-started wider-survey sockets, prediction-turn release,
@@ -83,8 +84,9 @@ another total deadline. Existing verification is at
 `F:/Piik-build/evidence/round1187/nat-lifetime/RESULT.md`.
 
 A new local Windows beta.136 report says campus access failed and cellular later
-succeeded. Codex is correlating it without assuming which device changed network
-or whether the eventual route was direct. Private evidence stays outside Git:
+succeeded. The owner confirms the Windows computer changed to a phone hotspot;
+the switch instant and access network of each logged route remain unproved.
+Private evidence stays outside Git:
 `F:/Piik-build/evidence/round1188/campus-switch`; original archive SHA-256
 `159cfbd1a9e9dc2f1eb6c0f446dc7e78b083be6421579b4f40375cb750185f31`.
 Its revision is `eb372e9ed7fb8c4b0a92f6c105cab47322d025ae`, so this report cannot
@@ -94,13 +96,37 @@ The completed local timeline identifies a different boundary: at about 10:01 UTC
 both observations existed, local Named and remote Irregular, and preparation
 returned `unsupported mapping observations`. `plan::part(Named, Unnamed)` still
 returns None at the reviewed revision. Later remote Native legs selected IPv6;
-the only composited pictures in the export are local previews. Please include
+the only composited pictures in that export are local previews. The counterpart
+report now matches two full pair IDs, opposite initiator roles and reciprocal
+peer IDs. Both ends are Windows beta.136 and refuse the first Named/Irregular
+attempt; the later pair selects IPv6 at both ends. The counterpart exported
+after a clean restart and retained 128 previous Native event summaries without
+receiver presentation history. Its paired timeline is in the local
+`counterpart-report/RESULT.md` beside the first report. Please include
 this unsupported combination in your review: distinguish a physical requirement
 from an omitted strategy using mature implementation and mapping/filtering
 evidence. Codex is comparing the existing retained-socket checks and established
 EasyTier/frp approaches; no unmeasured success-rate claim or protocol expansion.
 Give source-proven defects, evidence gaps and accepted behavior separately;
 do not duplicate local builds or delay the next beta for missing field evidence.
+
+Codex now reuses the measured-endpoint path for Named/Irregular and
+Irregular/Irregular instead of refusing those combinations. Both original
+survey sockets stay owned through the existing mutual authenticated checks;
+the prediction turn is released and no new pool is opened. A pure-model
+comparison found reciprocal tuples with address-dependent mapping and
+independent filtering, while stricter filtering blocked them. The corrected
+primary frp/EasyTier pins, retrieved sources and control are in
+`F:/Piik-build/evidence/round1188/named-irregular-research`.
+The separate source-loss correction uses the existing Driver tick, immutable
+bound-source observation and positive OS address-unavailable result. It retires
+only the affected preparation through the existing owner, without a new timer.
+The rebuilt Windows release Native target passed ten focused checks covering
+both changes, valid waiting, delayed STUN/DNS and original-RTC adoption/data
+exchange. Evidence: `F:/Piik-build/evidence/round1188/nat-runtime/RESULT.md`.
+Source loss was injected and retained checks used loopback. Physical Android
+handoff, the reported campus network and remote media presentation are not
+established by these checks.
 
 Continue the smaller corrected Domain replacement/shutdown and useful UX topics
 from the dispositions above. Preserve database authority/publication atomicity,

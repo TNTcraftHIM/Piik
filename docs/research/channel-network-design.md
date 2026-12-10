@@ -829,7 +829,11 @@ The same plan selects each side's work: retained endpoints send to each other;
 a retained endpoint searches a varying peer's named windows first, then the
 stratified range, while that peer opens a pool toward the retained tuple.
 Two peers with named ports open sockets toward each other's meeting port.
-Unsupported combinations leave ordinary ICE and route fallback in charge.
+When no predictive plan applies to valid observations, both peers keep their
+survey sockets and check the measured endpoints using the existing authenticated
+return-path exchange. Mapping observations alone do not establish the filtering
+rule. This attempt neither opens a speculative pool nor claims a working route;
+its failure leaves ordinary ICE and route fallback in charge.
 The Offer owns the shared secret. The responder publishes its
 observations in the Answer. After authenticated mutual completion, the
 Runtime admits the socket, reader and candidates together before polling the
@@ -847,6 +851,10 @@ their grants remain current. Room media operations own their delivery deadlines.
 An ordinary connection ends preparation when the SDK confirms send consent on
 its current ICE generation's nominated UDP path and both candidates are host or
 server-reflexive. Otherwise preparation follows its own outcome and pair lifetime.
+The Driver's existing observation cycle also retires preparation whose concrete
+bound source the OS positively reports unavailable. It releases that candidate
+work and notifies the peer; ordinary candidates and demand-driven retry retain
+their existing owners. A still-usable source has no additional wait deadline.
 Named predictions are hints, not proof of a usable path. Authenticated checks,
 RTC nomination and delivered media remain the success criteria. Prediction,
 random-source or preparation errors retain the ordinary fallback path.

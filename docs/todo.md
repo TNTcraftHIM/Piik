@@ -142,13 +142,13 @@ independent networks continue under [Next](#next).
   computer's Native preparation attempt, applied answer and subsequent ICE
   failure. The computer's working local preview and terminal
   candidate statistics do not establish the remote failure's cause.
-  Investigate the beta.136 Named/Irregular IPv4 preparation refusal against
-  mature traversal strategies and actual mapping/filtering assumptions. Later
-  IPv6 transport in the same report does not establish when either device
-  changed networks or prove remote screen presentation.
-  Verify and retire preparation bound to a positively removed local address
-  during network handoff, including Android, without cancelling delayed work
-  whose source remains usable or adding a total connection timeout.
+  Field-test retained-endpoint checks for Named/Irregular and
+  Irregular/Irregular with both peers updated. Separate prepared IPv4 success
+  and receiver presentation from ordinary IPv6 recovery. The beta.136 export
+  does not identify the network-switch instant or the remote filtering rule.
+  Exercise physical network handoff, including Android, with signaling alive:
+  positively removed source addresses should retire their preparation while
+  valid delayed work continues, using the existing retry owner.
 ### Reports awaiting field reproduction or retest
 
 - [ ] **Room writer replacement during sharing.** Identify what replaces the

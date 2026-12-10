@@ -29,7 +29,7 @@ use sansio::Protocol;
 use std::{
     collections::{HashMap, VecDeque},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -157,6 +157,7 @@ async fn survey_source(
 pub(super) struct Pending {
     // The Driver keeps this through adoption, including the interval after the task finishes.
     pub(super) candidate_source: Option<std::sync::Arc<()>>,
+    bound_source: Arc<OnceLock<Ipv4Addr>>,
     pub pair: Uuid,
     pub instance: Uuid,
     input: mpsc::Sender<UdpSignal>,
@@ -180,19 +181,30 @@ impl Pending {
             initiator, connection_id: pc.instance, session_id: local, peer_id: plan.peer_id,
         });
         // The Driver tells the peer when this task ends without a result.
-        let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, in_turn));
-        Self::for_transport(pc, pair, input, task)
+        let bound_source = Arc::new(OnceLock::new());
+        let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, in_turn, bound_source.clone()));
+        Self::for_transport(pc, pair, input, task, bound_source)
     }
 
-    pub(super) fn for_transport(pc: &super::Transport, pair: Uuid, input: mpsc::Sender<UdpSignal>, task: JoinHandle<Result<Prepared>>) -> Self {
+    pub(super) fn for_transport(pc: &super::Transport, pair: Uuid, input: mpsc::Sender<UdpSignal>, task: JoinHandle<Result<Prepared>>, bound_source: Arc<OnceLock<Ipv4Addr>>) -> Self {
         Self {
             candidate_source: pc.candidate_source(),
+            bound_source,
             pair,
             instance: pc.instance,
             input,
             outcome: PreparationOutcome::Superseded,
             task,
         }
+    }
+
+    pub(super) fn source_unavailable(&self) -> bool {
+        !matches!(self.outcome, PreparationOutcome::PeerRefused)
+            && self.bound_source.get().is_some_and(|&source| {
+                // An ephemeral bind also recognizes local addresses outside interface enumeration.
+                std::net::UdpSocket::bind((source, 0))
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
+            })
     }
 
     pub fn signal(&mut self, message: UdpSignal) -> Result<()> {
@@ -264,6 +276,7 @@ async fn negotiate(
     commands: mpsc::Sender<NativeEvent>,
     mut incoming: mpsc::Receiver<UdpSignal>,
     in_turn: InTurn,
+    bound_source: Arc<OnceLock<Ipv4Addr>>,
 ) -> Result<Prepared> {
     let turn = take_turns(pair, initiator, in_turn, &commands, &mut incoming).await?;
     rtc_pair(
@@ -276,7 +289,7 @@ async fn negotiate(
         tokio::net::lookup_host((server.host, server.port)).await
     });
     let (survey, remote) = exchange_observations(
-        pair, initiator, servers, &commands, &mut incoming, turn,
+        pair, initiator, servers, &commands, &mut incoming, turn, bound_source,
     ).await?;
     survey.check(remote, &commands, &mut incoming).await
 }
@@ -288,8 +301,9 @@ async fn exchange_observations(
     commands: &mpsc::Sender<NativeEvent>,
     incoming: &mut mpsc::Receiver<UdpSignal>,
     turn: OwnedMutexGuard<()>,
+    bound_source: Arc<OnceLock<Ipv4Addr>>,
 ) -> Result<(Survey, Observation)> {
-    let (local, observation, retained) = observe(pair, servers).await?;
+    let (local, observation, retained) = observe(pair, servers, bound_source).await?;
     // Only ports that were named can be taken before this side's sockets have them.
     let turn = matches!(observation, Observation::Named { .. }).then_some(turn);
     let (secret, remote) = if initiator {
@@ -473,6 +487,7 @@ impl Drop for SurveyDiagnostics {
 async fn observe(
     pair: Uuid,
     servers: impl Stream<Item = SocketAddrV4>,
+    bound_source: Arc<OnceLock<Ipv4Addr>>,
 ) -> Result<(Ipv4Addr, Observation, Option<UdpSocket>)> {
     let mut servers = Box::pin(servers);
     let (local, first) = survey_source(pair, &mut servers).await?;
@@ -490,6 +505,7 @@ async fn observe(
         sends: SurveySends::default(),
     };
     let socket = UdpSocket::bind((local, 0)).await?;
+    let _ = bound_source.set(local);
     let destinations = stream::iter([first]).chain(servers);
     bindings(
         &socket, destinations, &mut diagnostics.asked, &mut diagnostics.observations,
@@ -635,8 +651,8 @@ impl ProbePlan {
                     },
                 }),
             },
-            None if multiple => Self { targets: endpoints, early_targets: Vec::new(), random: None },
-            None => bail!("unsupported mapping observations"),
+            None if local.valid() => Self { targets: endpoints, early_targets: Vec::new(), random: None },
+            None => bail!("invalid mapping observations"),
         })
     }
 }
@@ -678,6 +694,21 @@ impl Drop for CheckDiagnostics {
 }
 
 impl Survey {
+    fn probe_plan(&mut self, remote: &Observation) -> Result<ProbePlan> {
+        let plan = ProbePlan::new(&self.observation, remote)?;
+        let measured_only = plan.random.is_none()
+            && (matches!(self.observation, Observation::Irregular { .. })
+                || matches!(remote, Observation::Irregular { .. }));
+        if measured_only || matches!(self.observation, Observation::MultipleAddresses { .. })
+            || matches!(remote, Observation::MultipleAddresses { .. }) {
+            self.preparation.turn.take();
+        } else if matches!(self.observation, Observation::Named { .. } | Observation::Irregular { .. }) {
+            // Named and irregular plans open new sockets; their observed fallback belongs to the original.
+            self.retained.take();
+        }
+        Ok(plan)
+    }
+
     pub async fn check(
         mut self,
         remote: Observation,
@@ -699,13 +730,7 @@ impl Survey {
                 remote: kind(&remote),
             },
         );
-        let plan = ProbePlan::new(&self.observation, &remote)?;
-        if matches!(self.observation, Observation::MultipleAddresses { .. }) || matches!(remote, Observation::MultipleAddresses { .. }) {
-            self.preparation.turn.take();
-        } else if matches!(self.observation, Observation::Named { .. } | Observation::Irregular { .. }) {
-            // Named and irregular plans open new sockets; their observed fallback belongs to the original.
-            self.retained.take();
-        }
+        let plan = self.probe_plan(&remote)?;
         rtc_pair(
             self.preparation.pair,
             RtcPairEvent::Hypotheses {
@@ -1437,7 +1462,7 @@ pub(super) mod tests {
             let mut jobs = Vec::new();
             for (index, (task, rx, input)) in [pool, search].into_iter().enumerate() {
                 jobs.push(task.abort_handle());
-                peers[index].preparings.insert(id, Pending::for_transport(&handles[index], id, input, task));
+                peers[index].preparings.insert(id, Pending::for_transport(&handles[index], id, input, task, Default::default()));
                 events.push(rx);
             }
             let silent = UdpSocket::bind("[::1]:0").await?;
@@ -1868,7 +1893,7 @@ pub(super) mod tests {
         waits(&pool).await?;
         let (task, mut said, input) = pool;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let NativeEvent::Command(Command::Signal { payload, .. }) = signal(pair, UdpSignal::Unavailable {})
             else { unreachable!() };
         driver.signal(pair, payload).await?;
@@ -1890,7 +1915,7 @@ pub(super) mod tests {
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let (task, input, _target) = ready_pool(pair).await?;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input: input.clone(), outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), pair, instance, input: input.clone(), outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         // Only Complete may follow Ready: the pool fails on a second Ready.
         input.send(UdpSignal::Ready {}).await?;
@@ -1916,7 +1941,7 @@ pub(super) mod tests {
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let (task, input, _target) = ready_pool(pair).await?;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         {
             let stop = driver.stop_preparation(pair, PreparationOutcome::Failed);
@@ -1942,7 +1967,7 @@ pub(super) mod tests {
         let (input, _incoming) = mpsc::channel(1);
         let instance = driver.pairs[&pair].pc.instance;
         let task = tokio::spawn(async { panic!("preparation fixture panics") });
-        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let (id, result) = next(&mut driver.preparings).await.unwrap();
         assert!(matches!(&result, Err(error) if error.is_panic()));
         let pending = driver.preparings.remove(&id).unwrap();
@@ -1959,7 +1984,7 @@ pub(super) mod tests {
         let (input, _incoming) = mpsc::channel(1);
         let instance = driver.pairs[&pair].pc.instance;
         let task = tokio::spawn(async { bail!("preparation fixture fails") });
-        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         let (id, result) = next(&mut driver.preparings).await.unwrap();
         let pending = driver.preparings.remove(&id).unwrap();
@@ -1999,12 +2024,43 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_driver_retires_a_waiting_pool_when_its_bound_source_is_unavailable() -> Result<()> {
+        let _alone = BUDGETS.lock().await;
+        let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
+        let (task, input, _target) = ready_pool(pair).await?;
+        let pending = Pending::for_transport(&driver.pairs[&pair].pc, pair, input, task,
+            Arc::new(OnceLock::from(Ipv4Addr::LOCALHOST)));
+        let provider = pending.candidate_source.clone().context("missing initial candidate provider")?;
+        let references = Arc::strong_count(&provider);
+        driver.preparings.insert(pair, pending);
+
+        driver.retire_unavailable_preparations().await;
+        assert!(!driver.preparings[&pair].task.is_finished(), "a valid pool ended before peer search");
+        assert_eq!(POOL_SOCKETS.available_permits(), RANDOM_PORTS);
+        assert!(commands.try_recv().is_err(), "a valid pool refused its peer");
+
+        // Model an address removed from the host while the already-open pool waits.
+        let unavailable = Ipv4Addr::new(192, 0, 2, 1);
+        driver.preparings.get_mut(&pair).context("missing waiting pool")?.bound_source =
+            Arc::new(OnceLock::from(unavailable));
+        driver.retire_unavailable_preparations().await;
+        tokio::time::timeout(Duration::from_secs(3), drained_to_notice(&mut commands, 0, pair)).await??;
+        assert!(driver.preparings.is_empty());
+        assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS, "a retired pool kept its sockets");
+        assert_eq!(Arc::strong_count(&provider), references - 1, "a retired pool held its candidate provider");
+        assert!(matches!(driver.preparation_state(&driver.pairs[&pair]),
+            Some(super::super::PreparationState::Unsuccessful)));
+        close_driver(driver, pair).await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_resumed_driver_ends_a_waiting_pool_and_tells_its_peer() -> Result<()> {
         let _alone = BUDGETS.lock().await;
         let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
         let (task, input, _target) = ready_pool(pair).await?;
         let instance = driver.pairs[&pair].pc.instance;
-        driver.preparings.insert(pair, Pending { candidate_source: None, pair, instance, input, outcome: PreparationOutcome::Superseded, task });
+        driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), pair, instance, input, outcome: PreparationOutcome::Superseded, task });
         driver.resumed().await;
         assert!(driver.preparings.is_empty());
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS, "an ended pool kept its sockets");
@@ -2138,7 +2194,7 @@ pub(super) mod tests {
             checks.await
         });
         entered.await?;
-        let pending = Pending { candidate_source: None, pair, instance: Uuid::new_v4(), input, outcome: PreparationOutcome::Superseded, task };
+        let pending = Pending { candidate_source: None, bound_source: Default::default(), pair, instance: Uuid::new_v4(), input, outcome: PreparationOutcome::Superseded, task };
         pending.close(PreparationOutcome::Superseded).await;
 
         // Shutdown can discard a completed driver turn before adoption.
@@ -2146,6 +2202,7 @@ pub(super) mod tests {
         let (input, _) = mpsc::channel(1);
         let mut completed = Pending {
             candidate_source: None,
+            bound_source: Default::default(),
             pair: interrupted, instance: Uuid::new_v4(), input,
             outcome: PreparationOutcome::Superseded, task: tokio::spawn(async { bail!("fixture") }),
         };
@@ -2638,6 +2695,7 @@ pub(super) mod tests {
             pair,
             Pending {
                 candidate_source: None,
+                bound_source: Default::default(),
                 pair,
                 instance: driver.pairs[&pair].pc.instance,
                 input,
@@ -2743,6 +2801,7 @@ pub(super) mod tests {
         input.try_send(UdpSignal::Ready {})?;
         driver.preparings.insert(id, Pending {
             candidate_source: None,
+            bound_source: Default::default(),
             pair: id, instance, input, outcome: PreparationOutcome::Superseded,
             task: tokio::spawn(std::future::pending()),
         });
@@ -2779,6 +2838,7 @@ pub(super) mod tests {
             let (input, _incoming) = mpsc::channel(1);
             driver.preparings.insert(id, Pending {
                 candidate_source: None,
+                bound_source: Default::default(),
                 pair: id, instance: rtc.instance, input, outcome: PreparationOutcome::Superseded,
                 task: tokio::spawn(std::future::pending()),
             });
@@ -2908,6 +2968,7 @@ pub(super) mod tests {
             pair,
             Pending {
                 candidate_source: None,
+                bound_source: Default::default(),
                 pair,
                 instance: driver.pairs[&pair].pc.instance,
                 input,
@@ -3003,7 +3064,7 @@ pub(super) mod tests {
             .windows(2)
             .all(|ports| ports[1] - ports[0] < RANDOM_PORTS));
         assert!(
-            ProbePlan::new(&irregular, &irregular).is_err(),
+            ProbePlan::new(&irregular, &irregular)?.random.is_none(),
             "two irregular mappings cannot select birthday search"
         );
         let pair = Uuid::new_v4();
@@ -3232,6 +3293,7 @@ pub(super) mod tests {
         started.notified().await;
         let mut pending = Pending {
             candidate_source: None,
+            bound_source: Default::default(),
             pair,
             instance: Uuid::new_v4(),
             input,
@@ -3388,9 +3450,9 @@ pub(super) mod tests {
         let meet = ProbePlan::new(&named, &named)?;
         assert!(meet.random.is_none());
         assert_eq!(meet.targets, [SocketAddrV4::new(other, 43010)]);
-        // A side that named nothing can only be searched for from one port.
+        // Without a predicted rendezvous, try the measured endpoints on the retained socket.
         for (local, remote) in [(&irregular, &irregular), (&irregular, &named), (&named, &irregular)] {
-            assert!(ProbePlan::new(local, remote).is_err());
+            assert_eq!(ProbePlan::new(local, remote)?.targets, remote.observed_endpoints());
         }
         Ok(())
     }
@@ -3439,7 +3501,7 @@ pub(super) mod tests {
                 drop(silent.pop());
             }
             let result = tokio::time::timeout(Duration::from_secs(4),
-                observe(Uuid::new_v4(), stream::iter(addresses)),
+                observe(Uuid::new_v4(), stream::iter(addresses), Default::default()),
             ).await.context("usable mappings waited for silent STUN transactions")?;
             let (_, observation, retained) = result?;
             if conflicting_ips {
@@ -3483,7 +3545,7 @@ pub(super) mod tests {
                 }
             });
             let pair = Uuid::new_v4();
-            let mut task = tokio::spawn(observe(pair, destinations));
+            let mut task = tokio::spawn(observe(pair, destinations, Default::default()));
             let mut bytes = [0; 1024];
             let (_, client) = tokio::time::timeout(Duration::from_secs(5), server.recv_from(&mut bytes)).await??;
             if abort {
@@ -3543,7 +3605,7 @@ pub(super) mod tests {
         let rejected = SocketAddrV4::new(Ipv4Addr::BROADCAST, good.port());
         let pair = Uuid::new_v4();
         // Bindings uses a unicast socket. The kernel rejects this send locally.
-        let survey = observe(pair, stream::iter([good, rejected]));
+        let survey = observe(pair, stream::iter([good, rejected]), Default::default());
         let ((_, observation, retained), client) = tokio::try_join!(survey, reply_with_mapping(server, 42000))?;
         assert!(matches!(observation, Observation::Observed { port: 42000, .. }));
         assert_eq!(retained.context("missing observation socket")?.local_addr()?, client);
@@ -3614,9 +3676,9 @@ pub(super) mod tests {
         let (fast_input, mut fast_incoming) = mpsc::channel(1);
         let (slow_input, mut slow_incoming) = mpsc::channel(1);
         let fast = exchange_observations(pair, true, stream::iter([fast_addr]),
-            &fast_commands, &mut fast_incoming, InTurn::default().lock_owned().await);
+            &fast_commands, &mut fast_incoming, InTurn::default().lock_owned().await, Default::default());
         let slow = exchange_observations(pair, false, stream::iter([slow_addr]),
-            &slow_commands, &mut slow_incoming, InTurn::default().lock_owned().await);
+            &slow_commands, &mut slow_incoming, InTurn::default().lock_owned().await, Default::default());
         let started = Instant::now();
         let carry = async {
             let offer = udp(fast_events.recv().await).context("missing fast offer")?;
@@ -3652,7 +3714,7 @@ pub(super) mod tests {
         let (commands, mut events) = mpsc::channel(2);
         let (input, mut incoming) = mpsc::channel(2);
         let check_at = Instant::now() + Duration::from_secs(1);
-        let exchange = exchange_observations(pair, true, stream::iter([address]), &commands, &mut incoming, InTurn::default().lock_owned().await);
+        let exchange = exchange_observations(pair, true, stream::iter([address]), &commands, &mut incoming, InTurn::default().lock_owned().await, Default::default());
         let answer = async {
             let Some(UdpSignal::Offer { observation, secret }) = udp(events.recv().await) else { bail!("missing offer") };
             input.send(UdpSignal::Answer { observation }).await?;
@@ -3713,7 +3775,7 @@ pub(super) mod tests {
             let (commands, mut events) = mpsc::channel(1);
             let (answers, mut incoming) = mpsc::channel(1);
             let deadline = Instant::now() + Duration::from_secs(5);
-            let exchange = exchange_observations(pair, true, destinations, &commands, &mut incoming, InTurn::default().lock_owned().await);
+            let exchange = exchange_observations(pair, true, destinations, &commands, &mut incoming, InTurn::default().lock_owned().await, Default::default());
             let answer = async {
                 let Some(NativeEvent::Command(Command::Signal { pair_id, payload })) = events.recv().await else {
                     bail!("expected preparation offer");
@@ -3760,7 +3822,7 @@ pub(super) mod tests {
                 Ok([addresses[index]])
             }
         });
-        let survey = observe(Uuid::new_v4(), destinations);
+        let survey = observe(Uuid::new_v4(), destinations, Default::default());
         let ((_, observation, retained), first_client, second_client) = tokio::time::timeout(Duration::from_secs(7),
             async { tokio::try_join!(survey, reply_with_mapping(first, 42000), reply_with_mapping(second, 42002)) },
         ).await??;
@@ -3825,7 +3887,7 @@ pub(super) mod tests {
         ];
         for (name, port) in kinds {
             let (addresses, _destinations) = behind_nat(port, |_| Ipv4Addr::new(203, 0, 113, 5)).await?;
-            let (_, observation, retained) = observe(Uuid::new_v4(), stream::iter(addresses)).await?;
+            let (_, observation, retained) = observe(Uuid::new_v4(), stream::iter(addresses), Default::default()).await?;
             // The survey's sockets made 24 mappings: the next takes the 25th port of a counter,
             // and the sockets opened toward a peer take that port and the ones after it.
             let next = |step: i32| (42000 + step * 24) as u16;
@@ -3850,7 +3912,7 @@ pub(super) mod tests {
             |_, all, _| 42000 + all as u16,
             |port| Ipv4Addr::new(203, 0, 113, if port < 42003 { 5 } else { 6 }),
         ).await?;
-        let result = observe(Uuid::new_v4(), stream::iter(addresses)).await;
+        let result = observe(Uuid::new_v4(), stream::iter(addresses), Default::default()).await;
         let (_, observation, retained) = result?;
         assert!(retained.is_some());
         assert!(matches!(observation, Observation::MultipleAddresses { .. }));
@@ -3966,6 +4028,70 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn retained_hard_pair_checks_the_original_sockets() -> Result<()> {
+        // Production observations require public addresses. Translate only the planned public IP
+        // to loopback after planning and socket ownership have been decided.
+        for (named_a, named_b, blocked) in [(true, false, false), (false, true, false), (false, false, false), (false, true, true)] {
+            let pair = Uuid::new_v4();
+            let expiry = Instant::now() + if blocked { Duration::from_millis(250) } else { PHASE_BOUND };
+            let endpoint = |socket: &UdpSocket| -> Result<SocketAddrV4> {
+                let SocketAddr::V4(addr) = socket.local_addr()? else { unreachable!() };
+                Ok(addr)
+            };
+            let a = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let b = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let aa = endpoint(&a)?;
+            let bb = endpoint(&b)?;
+            let observation = |addr: SocketAddrV4, named: bool| {
+                let address = Ipv4Addr::new(192, 0, 2, 9);
+                let observed_ports = vec![addr.port()];
+                if named {
+                    Observation::Named { address, observed_ports, windows: vec![UdpWindow { first: 41000, step: 1, count: 3 }], meet: 41002 }
+                } else { Observation::Irregular { address, observed_ports } }
+            };
+            let oa = observation(aa, named_a);
+            let ob = observation(bb, named_b);
+            let start = |socket, local, peer: &Observation| -> Result<Side> {
+                let mut survey = Survey { preparation: Preparation::new(pair, [81; 32], Ipv4Addr::LOCALHOST, expiry)?,
+                    observation: local, retained: Some(socket) };
+                let in_turn = Arc::new(Mutex::new(()));
+                if matches!(survey.observation, Observation::Named { .. }) {
+                    survey.preparation.turn = Some(in_turn.clone().try_lock_owned()?);
+                }
+                let mut plan = survey.probe_plan(peer)?;
+                assert_eq!(plan.targets, peer.observed_endpoints());
+                assert!(in_turn.try_lock().is_ok(), "measured checks retained a prediction turn");
+                for target in &mut plan.targets { target.set_ip(Ipv4Addr::LOCALHOST); }
+                let (commands, events) = mpsc::channel(4);
+                let (input, mut incoming) = mpsc::channel(4);
+                let task = tokio::spawn(async move { survey.check_plan(plan, &commands, &mut incoming).await });
+                Ok((task, events, input))
+            };
+            if blocked {
+                // Stand in for a NAT which drops every datagram to the advertised binding.
+                let sink = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+                let denied = observation(endpoint(&sink)?, named_b);
+                let (task, mut events, _input) = start(a, oa, &denied)?;
+                let result = tokio::time::timeout(Duration::from_secs(2), task).await??;
+                assert!(result.is_err());
+                assert!(events.try_recv().is_err());
+                let _released = UdpSocket::bind(aa).await?;
+                continue;
+            }
+            let a = start(a, oa.clone(), &ob)?;
+            let b = start(b, ob, &oa)?;
+            let [a, b] = timeout_at(expiry.into(), complete(a, b)).await??;
+            for (prepared, original, peer) in [(a, aa, bb), (b, bb, aa)] {
+                assert!(prepared.checks.authenticated_reply);
+                assert_eq!((prepared.checks.socket_count, prepared.checks.pool_opened), (1, 0));
+                let (socket, remote) = prepared.commit()?;
+                assert_eq!((socket.local_addr()?, remote), (SocketAddr::V4(original), peer));
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn retained_pair_completes_while_optional_pool_waits_for_capacity() -> Result<()> {
         let _alone = BUDGETS.lock().await;
         let held = POOL_SOCKETS.acquire_many((2 * RANDOM_PORTS) as u32).await?;
@@ -4041,7 +4167,7 @@ pub(super) mod tests {
         let (commands, mut events) = mpsc::channel(4);
         let (input, incoming) = mpsc::channel(4);
         let servers = addresses.iter().map(|address| StunServer { host: address.ip().to_string(), port: address.port() }).collect();
-        let task = tokio::spawn(negotiate(Uuid::new_v4(), true, servers, commands, incoming, in_turn));
+        let task = tokio::spawn(negotiate(Uuid::new_v4(), true, servers, commands, incoming, in_turn, Default::default()));
         ensure!(matches!(udp(events.recv().await), Some(UdpSignal::Begin {})), "the lower id did not say its turn");
         input.send(UdpSignal::Begin {}).await?;
         let Some(UdpSignal::Offer { observation, .. }) = udp(events.recv().await) else { bail!("missing offer") };
@@ -4076,7 +4202,7 @@ pub(super) mod tests {
             let _ = entered.send(());
             checks.await
         });
-        let mut pool = Pending { candidate_source: None, pair, instance: Uuid::new_v4(), input,
+        let mut pool = Pending { candidate_source: None, bound_source: Default::default(), pair, instance: Uuid::new_v4(), input,
             outcome: PreparationOutcome::Superseded, task };
         waiting.await?;
         ensure!(in_turn.try_lock().is_err(), "waiting Named pool released its turn");
@@ -4173,7 +4299,7 @@ pub(super) mod tests {
         ensure!(matches!(observation, Observation::Named { .. }), "{observation:?}");
         let (commands, mut events) = mpsc::channel(4);
         let (_input, incoming) = mpsc::channel(4);
-        let next = tokio::spawn(negotiate(Uuid::new_v4(), true, Vec::new(), commands, incoming, in_turn.clone()));
+        let next = tokio::spawn(negotiate(Uuid::new_v4(), true, Vec::new(), commands, incoming, in_turn.clone(), Default::default()));
         tokio::time::sleep(Duration::from_millis(100)).await;
         ensure!(events.try_recv().is_err() && in_turn.try_lock().is_err(), "another pair began beside named ports");
         // It ends, and the next pair begins.

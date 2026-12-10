@@ -76,9 +76,10 @@ the same evidence root. The former failure has not been declared fixed.
 ## Ask Claude
 
 The owner requests joint Neon/Claude review of NAT foundations before public
-3.0. Independently inspect development
-`6162a88073ff5a9b798c487505ae209295ee8cf9`. Neon remains primary and is reviewing
-STUN observation timing, candidate ownership and wider-survey scheduling.
+3.0. Independently inspect the code in this mailbox's development commit,
+including the observation correction at `6162a88073ff5a9b798c487505ae209295ee8cf9`.
+Neon remains primary and is reviewing STUN observation timing, candidate
+ownership and wider-survey scheduling.
 
 Please focus on what happens after a finite attempt fails: ongoing screen,
 voice and byte demand, pair grant/refusal, Pending/Ready retirement, signaling
@@ -97,17 +98,43 @@ It is Windows beta.136 at `eb372e9ed7fb8c4b0a92f6c105cab47322d025ae`, predating
 the correction. Private evidence and Codex's in-progress timeline are in
 `F:/Piik-build/evidence/round1188/campus-switch`; archive SHA-256
 `159cfbd1a9e9dc2f1eb6c0f446dc7e78b083be6421579b4f40375cb750185f31`.
-Do not infer the changed device, selected route or NAT class from the report's
-description. Give concrete defects and their smallest owning correction,
+The owner confirms the Windows computer changed to a phone hotspot; the switch
+instant and the network carrying each logged route remain unknown.
+Give concrete defects and their smallest owning correction,
 separating source inspection from runtime evidence and missing observations.
 
 The completed report timeline records an IPv4 Named/Irregular combination
 rejected by the plan, then later IPv6 transport and business traffic. It does
-not establish which device changed networks or remote screen presentation.
+not establish the switch instant or remote screen presentation.
 Neon is taking the unsupported-combination strategy review. A separate local
 static review found that concrete-source preparation can survive source removal
 while awaiting Ready/search, retaining initial candidate work; Android has no
 live interface watcher and the existing selected-source check skips initial ICE.
-Codex is checking this owner with a targeted control, not adding another timer.
+Codex's correction uses the existing Driver tick and positive OS bind failure
+to retire only that preparation through its existing close/refusal path.
+The bound source is immutable per preparation. Valid delayed work is retained;
+no additional clock or Android callback was added.
 Please independently challenge that lifecycle analysis; evidence and exact
 locations are in `F:/Piik-build/evidence/round1188/nat-recovery-review/RESULT.md`.
+
+Codex also extends the existing measured-endpoint path to Named/Irregular and
+Irregular/Irregular, retaining the actual survey sockets and releasing the
+prediction turn. Existing mutual authentication, deadline and RTC adoption
+remain in charge. A pure-model comparison distinguishes mapping from filtering;
+it demonstrates a possible path with address-dependent mappings and independent
+filtering, not the reporter's actual filtering or field reachability. The
+comparison and primary frp/EasyTier source receipts are in
+`F:/Piik-build/evidence/round1188/named-irregular-research`.
+The rebuilt Windows release Native target passed ten focused checks, including
+both corrections, valid delayed work and original-RTC adoption/data exchange.
+See `F:/Piik-build/evidence/round1188/nat-runtime/RESULT.md`. This uses injected
+source loss and loopback; physical Android handoff and the field route remain
+unverified. The only later change to `crates/nat/src/plan.rs` clarifies comments;
+its executable code is unchanged.
+
+The new counterpart report is confirmed by two full matching pair IDs, opposite
+initiator roles and reciprocal peer IDs. Both ends are Windows beta.136. Both
+refused the first Named/Irregular attempt; the later pair selected IPv6 at both
+ends. The counterpart exported after a clean restart, leaving 128 previous
+Native event summaries but no receiver presentation history. Evidence:
+`F:/Piik-build/evidence/round1188/counterpart-report/RESULT.md`.

@@ -1275,7 +1275,7 @@ impl NativePeers {
                         }
                         #[cfg(all(test, feature = "capture"))]
                         Turn::Input(Input::InstallReadyPool(id, input, task, installed)) => {
-                            let pending = preparation::Pending::for_transport(&d.pairs[&id].pc, id, input, task);
+                            let pending = preparation::Pending::for_transport(&d.pairs[&id].pc, id, input, task, Default::default());
                             d.preparings.insert(id, pending);
                             let _ = installed.send(());
                         }
@@ -1391,6 +1391,7 @@ impl NativePeers {
                         }
                         turn @ (Turn::Tick(_) | Turn::Bandwidth) => {
                             if let Turn::Tick(next_due) = turn {
+                                d.retire_unavailable_preparations().await;
                                 d.retire_direct_preparations().await;
                                 d.report_limited_copies(next_due).await;
                             }
@@ -2961,6 +2962,17 @@ impl Driver {
             self.install_dc(id, dc).await?;
         }
         Ok(())
+    }
+
+    async fn retire_unavailable_preparations(&mut self) {
+        let unavailable: Vec<_> = self.preparings.iter()
+            .filter(|(_, pending)| pending.source_unavailable())
+            .map(|(&id, _)| id)
+            .collect();
+        if !unavailable.is_empty() {
+            for id in unavailable { self.stop_preparation(id, PreparationOutcome::Failed).await; }
+            self.publish_preparation();
+        }
     }
 
     async fn retire_direct_preparations(&mut self) {
