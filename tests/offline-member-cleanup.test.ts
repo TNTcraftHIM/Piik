@@ -202,20 +202,9 @@ describe("Offline-list directory cleanup", () => {
       expect(hideButtons).toHaveLength(1);
       expect(hideButtons[0].getAttribute("aria-label")).toBe("Hide OfflineFriend from offline list");
 
-      // Opening confirmation shows truthful retention copy; Cancel does not call hideOfflineMember.
-      await act(() => dispatch("click", hideButtons[0]));
-      expect(container.textContent).toContain("Their messages, room access, and saved identity stay intact, and they will reappear in this list if they return.");
-      const cancelBtn = Array.from(container.getElementsByTagName("button")).find(b => b.textContent?.includes("Cancel"))!;
-      await act(() => dispatch("click", cancelBtn));
-      expect(hideOfflineMember).not.toHaveBeenCalled();
-
-      // Re-open and confirm calls hideOfflineMember; bumped directoryVersion refreshes directory and drops OfflineFriend.
-      const triggerAgain = Array.from(container.getElementsByTagName("button"))
-        .find(b => b.getAttribute("aria-label") === "Hide OfflineFriend from offline list")!;
-      await act(() => dispatch("click", triggerAgain));
-      const confirmBtn = Array.from(container.getElementsByTagName("button")).find(b => b.textContent?.trim() === "Hide")!;
+      // The button hides at once; bumped directoryVersion refreshes directory and drops OfflineFriend.
       await act(async () => {
-        dispatch("click", confirmBtn);
+        dispatch("click", hideButtons[0]);
         await Promise.resolve();
       });
       expect(hideOfflineMember).toHaveBeenCalledExactlyOnceWith(offlineId);
@@ -240,10 +229,8 @@ describe("Offline-list directory cleanup", () => {
       });
       const retryTrigger = Array.from(container.getElementsByTagName("button"))
         .find(b => b.getAttribute("aria-label") === "Hide OfflineFriend from offline list")!;
-      await act(() => dispatch("click", retryTrigger));
-      const retryConfirm = Array.from(container.getElementsByTagName("button")).find(b => b.textContent?.trim() === "Hide")!;
       await act(async () => {
-        dispatch("click", retryConfirm);
+        dispatch("click", retryTrigger);
         await Promise.resolve();
       });
       expect(container.textContent).toContain("This member is online or reconnecting and can't be hidden.");

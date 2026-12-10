@@ -29,6 +29,18 @@ name their distinct tasks and link directly to messages/reactions or room
 voice in both languages. Existing documentation and design owners suffice;
 there is no need to add a top-level rule for this typography detail.
 
+**People panel — take `498c4f00b` and `a2cae266f`.** The two committed topic
+patches from `claude/people-panel@a2cae266f` are integrated without changing
+identity, history, access or return semantics. A hide is a directory action,
+so the destructive confirmation and its unused component variant are removed.
+The panel's size comes from the room; its own list scrolls.
+Source TypeScript and the three existing offline-member tests passed. Chrome
+160.0.8195.19 verified the formerly overflowing 1100×700 nine-member layout,
+one-click Hide from nine to eight, a localized rejected-Hide message, and a
+390×590 phone list. The page, couch and bottom controls stayed in bounds.
+Evidence is under `F:/Piik-build/evidence/round1184/people-panel-integration`.
+These changes remain outside the frozen beta.138 package.
+
 ## New real-media result
 
 `F:/Piik-build/evidence/round1182/obs-return-runtime/RESULT.md` links the raw
