@@ -242,6 +242,7 @@ mod tests {
         let upstream = uuid::Uuid::from_u128(6);
         let voice_flow = uuid::Uuid::from_u128(7);
         let voice_publication = uuid::Uuid::from_u128(8);
+        let failed_pair = uuid::Uuid::from_u128(9);
         const CHILD: &str = "PIIK_TEST_CLEAN_RECEIVER_PROFILE";
         if let Some(profile) = std::env::var_os(CHILD) {
             diagnostics::install()?;
@@ -270,6 +271,7 @@ mod tests {
             diagnostics::page_receiver_observed(owner, pair, second, Observation::InboundStats {
                 kind: diagnostics::ReceiverMediaKind::Video, bytes_received: Some(123), packets_received: None, frames_decoded: Some(0)
             });
+            diagnostics::rtc_pair_setup_failed(failed_pair);
             for _ in 0..150 { diagnostics::app_retired(owner, None, "control_closed"); }
             session.finish("clean");
             return Ok(());
@@ -286,6 +288,12 @@ mod tests {
         let record: serde_json::Value = serde_json::from_reader(zip.by_name(PREVIOUS)?)?;
         assert_eq!(record["outcome"], "clean");
         assert!(!record.to_string().contains("private-capability"));
+        let pair_failure = record["events"].as_array().unwrap().iter()
+            .map(|row| &row["detail"])
+            .find(|fact| fact["pairId"] == failed_pair.to_string())
+            .expect("typed RTC failure survived routine close churn");
+        assert_eq!(pair_failure["event"], serde_json::json!({"stage":"pair_setup_failed"}));
+        assert_eq!(pair_failure["level"], "WARN");
         let observed = |flow: uuid::Uuid| record["events"].as_array().unwrap().iter()
             .map(|row| &row["detail"]).filter(|fact| fact["pairId"] == pair.to_string() && fact["flowId"] == flow.to_string())
             .map(|fact| fact["observation"].clone()).collect::<Vec<_>>();

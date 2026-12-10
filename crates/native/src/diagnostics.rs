@@ -13,7 +13,7 @@ use std::{
     fmt::{self, Write as _},
     io::Write,
     panic::PanicHookInfo,
-    sync::{Mutex, OnceLock, TryLockError},
+    sync::{Mutex, MutexGuard, OnceLock, TryLockError},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
@@ -84,7 +84,7 @@ impl RuntimeEnvironment {
 }
 
 pub fn set_runtime_environment(environment: RuntimeEnvironment) {
-    RECORDER.0.lock().unwrap().environment = Some(environment);
+    RECORDER.lock().environment = Some(environment);
 }
 
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
@@ -254,6 +254,11 @@ pub(crate) enum RtcPairEvent {
     },
 }
 
+/// Record a terminal failure to set up a Native pair.
+pub fn rtc_pair_setup_failed(pair: Uuid) {
+    rtc_pair(pair, RtcPairEvent::PairSetupFailed);
+}
+
 pub(crate) fn rtc_pair(pair: Uuid, event: RtcPairEvent) {
     RECORDER.rtc_pair(pair, event);
 }
@@ -272,7 +277,7 @@ pub(crate) struct VideoAdmission {
 }
 
 pub(crate) fn video_admission(sample: VideoAdmission) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+    if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         buffer.sample_video(sample);
     }
 }
@@ -280,7 +285,7 @@ pub(crate) fn video_admission(sample: VideoAdmission) {
 /// Samples complete encoded input access units admitted after RTP depacketization
 /// and codec recovery filtering, before downstream media processing.
 pub(crate) fn video_input_admission(source: Uuid, admitted_video_aus: u64, phase: &str) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+    if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         let fact = serde_json::json!({
             "event": "video_input_admission", "sourceId": source,
             "admittedVideoAus": admitted_video_aus, "phase": phase,
@@ -296,7 +301,7 @@ pub(crate) fn video_input_admission(source: Uuid, admitted_video_aus: u64, phase
 }
 
 pub(crate) fn video_output_retired(pair: Uuid, output: Uuid, rid: &str, count: u64, elapsed: std::time::Duration) {
-    let mut state = RECORDER.0.lock().unwrap();
+    let mut state = RECORDER.lock();
     if let Some(buffer) = state.buffer.as_mut() {
         buffer.push(
             &Record::builder()
@@ -322,7 +327,7 @@ pub(crate) fn capture_catalog_failed(reason: &'static str) {
 
 #[cfg(all(feature = "capture", windows))]
 fn record_capture_fact(fact: serde_json::Value) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+    if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         buffer.note_session(fact.clone());
         buffer.push(&Record::builder().level(log::Level::Info)
             .args(format_args!("{fact}")).build(), "piik.capture");
@@ -331,7 +336,7 @@ fn record_capture_fact(fact: serde_json::Value) {
 
 /// Record the affected view without its title, address or document identifiers.
 pub fn webview_process_exited(role: &'static str, kind: &'static str) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner()).buffer.as_mut() {
+    if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         let fact = serde_json::json!({"event": "webview_process_exited", "role": role, "kind": kind});
         buffer.note_session(fact.clone());
         buffer.push(&Record::builder().level(log::Level::Warn)
@@ -341,7 +346,7 @@ pub fn webview_process_exited(role: &'static str, kind: &'static str) {
 
 /// Record an Android WebView TLS rejection without URL, host or certificate identifiers.
 pub fn webview_ssl_error(primary_error: i32, main_frame: bool) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner()).buffer.as_mut() {
+    if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         let fact = serde_json::json!({
             "event": "webview_ssl_error",
             "primaryError": primary_error,
@@ -375,7 +380,7 @@ pub fn launcher_open_completed(status: u16, duration_ms: u128, milestones: &Laun
 
 /// Records the App tunnel exit without provider output or the public address.
 pub fn public_address_ended(reason: &'static str, status: Option<i32>, provider: Option<&serde_json::Value>) {
-    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+    if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         let fact = serde_json::json!({
             "event": "public_address_ended", "reason": reason, "status": status, "provider": provider
         });
@@ -430,7 +435,7 @@ pub(crate) fn retired_rtc_sample(mut fact: serde_json::Value) {
 }
 
 fn retained_media_fact(target: &str, fact: serde_json::Value) {
-    let mut state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    let mut state = RECORDER.lock();
     if let Some(buffer) = state.buffer.as_mut() {
         let message = fact.to_string();
         buffer.note_session(fact);
@@ -441,7 +446,7 @@ fn retained_media_fact(target: &str, fact: serde_json::Value) {
 
 /// Record one terminal App control or page lifetime event.
 pub fn app_retired(owner: Uuid, page: Option<Uuid>, reason: &'static str) {
-    let mut state = RECORDER.0.lock().unwrap();
+    let mut state = RECORDER.lock();
     let Some(buffer) = state.buffer.as_mut() else {
         return;
     };
@@ -471,7 +476,7 @@ pub fn window_loop_lateness(
     at_least_50_ms: u32,
     at_least_100_ms: u32,
 ) {
-    let mut state = RECORDER.0.lock().unwrap();
+    let mut state = RECORDER.lock();
     let Some(buffer) = state.buffer.as_mut() else {
         return;
     };
@@ -545,7 +550,7 @@ pub fn install() -> Result<()> {
         })
         .as_ref()
         .map_err(|error| anyhow!("App diagnostics could not start: {error}"))?;
-    let mut state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    let mut state = RECORDER.lock();
     state.buffer.get_or_insert_with(Buffer::new);
     Ok(())
 }
@@ -553,7 +558,7 @@ pub fn install() -> Result<()> {
 /// CLI entry points keep their terminal output through the same recorder.
 pub fn install_console() -> Result<()> {
     install()?;
-    RECORDER.0.lock().unwrap().console_echo = true;
+    RECORDER.lock().console_echo = true;
     Ok(())
 }
 
@@ -627,7 +632,7 @@ pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
 }
 
 pub fn current_sequence() -> u64 {
-    let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    let state = RECORDER.lock();
     state.buffer.as_ref().map_or(0, |buffer| {
         buffer
             .sequence
@@ -636,7 +641,7 @@ pub fn current_sequence() -> u64 {
 }
 
 pub fn session_tail_after(baseline: u64, after: u64) -> Option<Vec<SessionEvent>> {
-    let state = RECORDER.0.lock().unwrap_or_else(|error| error.into_inner());
+    let state = RECORDER.lock();
     let events = &state.buffer.as_ref()?.session;
     let threshold = after.max(baseline);
     (events.back()?.sequence > threshold).then(|| {
@@ -677,7 +682,7 @@ impl Buffer {
             truncated: 0,
         }
     }
-    fn note_session(&mut self, detail: serde_json::Value) {
+    fn note_session(&mut self, detail: serde_json::Value) -> u64 {
         if self.session.len() == SESSION_EVENTS {
             if let Some(oldest) = session_tail_removal_index(self.session.make_contiguous()) {
                 self.session.remove(oldest);
@@ -685,7 +690,9 @@ impl Buffer {
                 self.session.pop_front();
             }
         }
-        self.session.push_back(SessionEvent { sequence: self.sequence + 1, at_ms: now_ms(), detail });
+        let at_ms = now_ms();
+        self.session.push_back(SessionEvent { sequence: self.sequence + 1, at_ms, detail });
+        at_ms
     }
 
     fn sample_video(&mut self, sample: VideoAdmission) {
@@ -717,9 +724,11 @@ impl Buffer {
             } else { self.note_session(detail); }
         }
         self.sequence += 1;
+        let at_ms = self.session.back().filter(|event| event.sequence == self.sequence)
+            .map_or_else(now_ms, |event| event.at_ms);
         let event = Event {
             sequence: self.sequence,
-            at_ms: now_ms(),
+            at_ms,
             elapsed_ms: self.started.elapsed().as_millis() as u64,
             level: record.level().as_str(),
             target: target.into(),
@@ -777,7 +786,7 @@ impl Pairs {
             facts: std::collections::BTreeMap::new(),
         }
     }
-    fn note(&mut self, pair: Uuid, event: RtcPairEvent) {
+    fn note(&mut self, pair: Uuid, event: RtcPairEvent, at_ms: u64) {
         if !self.facts.contains_key(&pair) {
             self.order.push_back(pair);
             while self.order.len() > MAX_PAIRS {
@@ -790,7 +799,7 @@ impl Pairs {
         let facts = self.facts.entry(pair).or_default();
         let stage = std::mem::discriminant(&event);
         facts.retain(|known| std::mem::discriminant(&known.event) != stage);
-        facts.push(PairFact { at_ms: now_ms(), event });
+        facts.push(PairFact { at_ms, event });
     }
     fn snapshot(&self) -> Vec<(Uuid, Vec<PairFact>)> {
         self.order
@@ -811,8 +820,12 @@ struct RecorderState {
 
 struct Recorder(Mutex<RecorderState>);
 impl Recorder {
+    fn lock(&self) -> MutexGuard<'_, RecorderState> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
     fn launcher_open_completed(&self, status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
-        if let Some(buffer) = self.0.lock().unwrap().buffer.as_mut() {
+        if let Some(buffer) = self.lock().buffer.as_mut() {
             let fact = serde_json::json!({
                 "event": "launcher_open_completed", "status": status,
                 "durationMs": duration_ms, "milestones": milestones,
@@ -884,7 +897,7 @@ impl Recorder {
     }
 
     fn snapshot(&self) -> Snapshot {
-        let state = self.0.lock().unwrap();
+        let state = self.lock();
         let buffer = state.buffer.as_ref();
         Snapshot {
             previous_session: None,
@@ -918,28 +931,41 @@ impl Recorder {
     }
 
     fn rtc_pair(&self, pair: Uuid, event: RtcPairEvent) {
-        let mut state = self.0.lock().unwrap();
-        // Keep the connection's existing UUID for correlation with Browser facts.
-        state.pairs.note(pair, event);
-        let Some(buffer) = state.buffer.as_mut() else {
-            return;
+        let mut state = self.lock();
+        let at_ms = if let Some(buffer) = state.buffer.as_mut() {
+            let level = match event {
+                RtcPairEvent::PairSetupFailed
+                | RtcPairEvent::TransportFailed { .. }
+                | RtcPairEvent::PreparationFinished {
+                    outcome: PreparationOutcome::Failed
+                        | PreparationOutcome::TimedOut
+                        | PreparationOutcome::PeerRefused
+                        | PreparationOutcome::TaskFailed
+                        | PreparationOutcome::CommitFailed,
+                    ..
+                } => log::Level::Warn,
+                _ => log::Level::Info,
+            };
+            // Fields are reviewed values. Keep the existing UUID for correlation with the page.
+            let fact = serde_json::json!({"pairId": pair, "event": event});
+            let message = fact.to_string();
+            let at_ms = buffer.note_session(fact);
+            buffer.push(
+                &Record::builder()
+                    .level(level)
+                    .args(format_args!("{message}"))
+                    .build(),
+                "piik.rtc",
+            );
+            at_ms
+        } else {
+            now_ms()
         };
-        // Fields are reviewed values, never an upstream error string, address, SDP or
-        // preparation key.
-        let fact = serde_json::json!({"pairId": pair, "event": event});
-        let message = fact.to_string();
-        buffer.note_session(fact);
-        buffer.push(
-            &Record::builder()
-                .level(log::Level::Info)
-                .args(format_args!("{message}"))
-                .build(),
-            "piik.rtc",
-        );
+        state.pairs.note(pair, event, at_ms);
     }
     #[cfg(any(test, all(feature = "capture", windows)))]
     fn system_audio_source(&self, process: Option<(u32, bool)>) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.lock();
         let Some(buffer) = state.buffer.as_mut() else {
             return;
         };
@@ -964,7 +990,7 @@ impl Recorder {
 impl Log for Recorder {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         enabled_target(metadata.target(), metadata.level())
-            && self.0.lock().unwrap().buffer.is_some()
+            && self.lock().buffer.is_some()
     }
     fn log(&self, record: &Record<'_>) {
         // Log callers may bypass enabled(); the sink enforces its own boundary.
@@ -975,7 +1001,7 @@ impl Log for Recorder {
             return;
         }
         let echo = {
-            let mut state = self.0.lock().unwrap();
+            let mut state = self.lock();
             let console = state.console_echo;
             state.buffer.as_mut().and_then(|buffer| {
                 buffer.push(record, target);
@@ -1099,13 +1125,13 @@ mod tests {
     #[test]
     fn launcher_open_completion_survives_as_structured_previous_session_fact() -> Result<()> {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         recorder.launcher_open_completed(503, 5_017, &LauncherOpenMilestones {
             handler_ms: Some(9), probe_send_ms: Some(17), probe_headers_ms: Some(53),
             ..Default::default()
         });
         let history = {
-            let state = recorder.0.lock().unwrap();
+            let state = recorder.lock();
             let buffer = state.buffer.as_ref().unwrap();
             assert_eq!(buffer.events.len(), 1);
             serde_json::to_vec(&serde_json::json!({"events": &buffer.session}))?
@@ -1125,7 +1151,7 @@ mod tests {
     #[test]
     fn preparation_failure_causes_reach_the_export_in_both_detail_modes() -> Result<()> {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         let pair = Uuid::new_v4();
         let connection = Uuid::new_v4();
         for phase in ["task", "preparation", "adoption"] {
@@ -1164,14 +1190,14 @@ mod tests {
     #[test]
     fn session_tail_keeps_the_last_failure_without_persisting_long_info_messages() {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         recorder.log(&Record::builder().target("piik.capture").level(log::Level::Error)
             .args(format_args!("safeErrorCause errno=5 token=session-private-value")).build());
         for _ in 0..SESSION_EVENTS + 10 {
             recorder.log(&Record::builder().target("piik.capture").level(log::Level::Info)
                 .args(format_args!("normal lifecycle information {}", "i".repeat(MAX_RECORD_BYTES))).build());
         }
-        let state = recorder.0.lock().unwrap();
+        let state = recorder.lock();
         let buffer = state.buffer.as_ref().unwrap();
         assert_eq!(buffer.events.len(), SESSION_EVENTS + 11);
         assert_eq!(buffer.session.len(), 1);
@@ -1184,7 +1210,7 @@ mod tests {
     #[test]
     fn session_tail_protects_latest_error_and_warn_across_info_flood_and_eviction() {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         recorder.log(&Record::builder().target("piik.app").level(log::Level::Error)
             .args(format_args!("earlier fatal cause errno=42")).build());
         for _ in 0..SESSION_EVENTS + 20 {
@@ -1194,13 +1220,13 @@ mod tests {
         recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
             .args(format_args!("later transient warning errno=10051")).build());
         for _ in 0..SESSION_EVENTS + 20 {
-            let mut state = recorder.0.lock().unwrap();
+            let mut state = recorder.lock();
             let buffer = state.buffer.as_mut().unwrap();
             buffer.note_session(serde_json::json!({"event": "page_retired", "reason": "closed"}));
             buffer.push(&Record::builder().level(log::Level::Info).args(format_args!("retired")).build(), "piik.app");
         }
         {
-            let state = recorder.0.lock().unwrap();
+            let state = recorder.lock();
             let session = &state.buffer.as_ref().unwrap().session;
             assert_eq!(session.len(), SESSION_EVENTS);
             assert!(session.iter().any(|e| e.is_error() && e.detail["message"].as_str().unwrap().contains("earlier fatal cause errno=42")));
@@ -1212,7 +1238,7 @@ mod tests {
             recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
                 .args(format_args!("warning burst {index}")).build());
         }
-        let state = recorder.0.lock().unwrap();
+        let state = recorder.lock();
         let session = &state.buffer.as_ref().unwrap().session;
         assert_eq!(session.len(), SESSION_EVENTS);
         assert!(session.iter().all(SessionEvent::is_failure));
@@ -1223,7 +1249,7 @@ mod tests {
     #[test]
     fn session_tail_evicts_info_media_outcomes_before_older_failures() {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         let owner = Uuid::from_u128(1);
         let pair = Uuid::from_u128(2);
         let flow = Uuid::from_u128(3);
@@ -1235,7 +1261,7 @@ mod tests {
             .args(format_args!("latest warning errno=9")).build());
         // Flood with Info-level page_receiver_observed events past SESSION_EVENTS.
         for index in 0..SESSION_EVENTS + 20 {
-            let mut state = recorder.0.lock().unwrap();
+            let mut state = recorder.lock();
             let buffer = state.buffer.as_mut().unwrap();
             let fact = serde_json::json!({
                 "event": "page_receiver_observed",
@@ -1254,7 +1280,7 @@ mod tests {
                 "piik.page",
             );
         }
-        let state = recorder.0.lock().unwrap();
+        let state = recorder.lock();
         let session = &state.buffer.as_ref().unwrap().session;
         assert_eq!(session.len(), SESSION_EVENTS);
         // Every earlier WARN/ERROR must survive ahead of Info page_receiver_observed events.
@@ -1308,19 +1334,20 @@ mod tests {
 
         // Direct helper check for path basename stripping and poisoned-mutex recovery.
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = recorder.0.lock().unwrap();
+            let _guard = recorder.lock();
             panic!("poison recorder lock");
         }));
+        let source = std::path::Path::new("secret_dir").join("worker.rs");
         recorder.record_panic_detail(
             Some("piik-worker"),
-            Some("C:\\Users\\alice\\src\\secret_dir\\worker.rs"),
+            source.to_str(),
             Some(99),
             Some(12),
             "boom access_token=inline-panic-secret",
         );
-        let state = recorder.0.lock().unwrap_or_else(|error| error.into_inner());
+        let state = recorder.lock();
         let buffer = state.buffer.as_ref().unwrap();
         assert_eq!(buffer.events.len(), 1);
         assert_eq!(buffer.session.len(), 1);
@@ -1333,6 +1360,20 @@ mod tests {
         assert!(!buffer.session[0].detail.to_string().contains("inline-panic-secret"));
         assert!(!buffer.session[0].detail.to_string().contains("secret_dir"));
         drop(state);
+        let record = Record::builder()
+            .target("piik.app")
+            .level(log::Level::Warn)
+            .args(format_args!("post-panic event errno=5"))
+            .build();
+        assert!(recorder.enabled(record.metadata()));
+        recorder.log(&record);
+        let mut bytes = Vec::new();
+        recorder.snapshot().write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let events = std::io::read_to_string(zip.by_name("events.ndjson")?)?;
+        assert!(events.contains("post-panic event errno=5"));
+        assert!(events.contains("boom [redacted credential]"));
+        assert!(!events.contains("inline-panic-secret"));
 
         let output = std::process::Command::new(std::env::current_exe()?)
             .args(["--exact", "diagnostics::tests::panic_hook_records_sanitized_structured_error_with_basename_path", "--nocapture"])
@@ -1398,7 +1439,7 @@ mod tests {
         let peer = Uuid::new_v4();
         pairs.note(first, RtcPairEvent::PreparationStarted {
             initiator: true, connection_id: first, grant_id: first, session_id: session, peer_id: peer,
-        });
+        }, 1);
         pairs.note(
             first,
             RtcPairEvent::Mappings {
@@ -1406,6 +1447,7 @@ mod tests {
                 local: MappingKind::Stable,
                 remote: MappingKind::Irregular,
             },
+            1,
         );
         pairs.note(
             first,
@@ -1413,6 +1455,7 @@ mod tests {
                 connection_id: first, grant_id: first,
                 outcome: PreparationOutcome::Failed,
             },
+            1,
         );
         // A second preparation of the same pair replaces what the first said at that stage.
         pairs.note(
@@ -1421,9 +1464,10 @@ mod tests {
                 connection_id: first, grant_id: first,
                 outcome: PreparationOutcome::Succeeded,
             },
+            1,
         );
-        pairs.note(first, RtcPairEvent::SelectedPair { ipv6: false });
-        pairs.note(first, RtcPairEvent::PreparedPathSelected { connection_id: first, selected: true });
+        pairs.note(first, RtcPairEvent::SelectedPair { ipv6: false }, 1);
+        pairs.note(first, RtcPairEvent::PreparedPathSelected { connection_id: first, selected: true }, 1);
         let state = assert_monotonic_fact_timestamps(serde_json::to_value(&pairs.snapshot()[0].1).unwrap());
         assert_eq!(
             state,
@@ -1436,10 +1480,10 @@ mod tests {
             ])
         );
         // A closed pair keeps how it ended; it leaves only when newer pairs need its place.
-        pairs.note(first, RtcPairEvent::TransportClosed);
+        pairs.note(first, RtcPairEvent::TransportClosed, 1);
         assert_eq!(pairs.snapshot()[0].1.len(), 6);
         for _ in 0..MAX_PAIRS {
-            pairs.note(Uuid::new_v4(), RtcPairEvent::TransportCreated);
+            pairs.note(Uuid::new_v4(), RtcPairEvent::TransportCreated, 1);
         }
         let kept = pairs.snapshot();
         assert_eq!(kept.len(), MAX_PAIRS);
@@ -1456,7 +1500,7 @@ mod tests {
             RtcPairEvent::IceDisconnected,
             RtcPairEvent::IceConnected,
         ] {
-            pairs.note(pair, event);
+            pairs.note(pair, event, 1);
         }
         assert_eq!(
             assert_monotonic_fact_timestamps(serde_json::to_value(&pairs.snapshot()[0].1).unwrap()),
@@ -1581,7 +1625,7 @@ mod tests {
     #[test]
     fn pair_stages_export_without_conflating_preparation_and_ice() {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         let first = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
         let second = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
         recorder.rtc_pair(
@@ -1641,7 +1685,13 @@ mod tests {
         ] {
             recorder.rtc_pair(first, RtcPairEvent::TransportFailed { reason });
         }
-        let mut state = recorder.0.lock().unwrap();
+        recorder.rtc_pair(second, RtcPairEvent::PreparationFinished {
+            connection_id: second,
+            grant_id: second,
+            outcome: PreparationOutcome::Superseded,
+        });
+        recorder.rtc_pair(second, RtcPairEvent::TransportClosed);
+        let mut state = recorder.lock();
         let buffer = state.buffer.as_mut().unwrap();
         // Six minutes of SDK observations across twelve single-RID outputs.
         for tick in 0..720 {
@@ -1672,10 +1722,22 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(events.len(), 15);
-        assert!(events
-            .iter()
-            .all(|event| event["level"] == "INFO" && event["target"] == "piik.rtc"));
+        assert_eq!(events.len(), 17);
+        assert!(events.iter().all(|event| event["target"] == "piik.rtc"));
+        let state = recorder.lock();
+        let session = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(session.len(), events.len());
+        for (index, (event, fact)) in events.iter().zip(session).enumerate() {
+            let level = if index == 2 || (10..15).contains(&index) { "WARN" } else { "INFO" };
+            assert_eq!(event["level"], level);
+            assert_eq!(fact.retains_clean_session(), level == "WARN");
+            assert_eq!(event["at_ms"], fact.at_ms);
+        }
+        let timeout = state.pairs.facts[&first].iter().find(|fact| {
+            matches!(fact.event, RtcPairEvent::PreparationFinished { .. })
+        }).unwrap();
+        assert_eq!(timeout.at_ms, session[2].at_ms);
+        drop(state);
         let details: Vec<serde_json::Value> = events
             .iter()
             .map(|event| serde_json::from_str(event["message"].as_str().unwrap()).unwrap())
@@ -1710,7 +1772,7 @@ mod tests {
             details[9],
             serde_json::json!({"pairId":first,"event":{"stage":"retirement_started","reason":"projection_removed"}})
         );
-        for (record, reason) in details[10..].iter().zip([
+        for (record, reason) in details[10..15].iter().zip([
             "send_consent_unavailable",
             "send_source_unavailable",
             "rtc_output_failed",
@@ -1733,11 +1795,11 @@ mod tests {
     #[test]
     fn audio_scope_distinguishes_process_exclusion() {
         let recorder = Recorder::new();
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         recorder.system_audio_source(None);
         recorder.system_audio_source(Some((41, true)));
         recorder.system_audio_source(Some((42, false)));
-        let state = recorder.0.lock().unwrap();
+        let state = recorder.lock();
         let events = &state.buffer.as_ref().unwrap().events;
         assert_eq!(events.len(), 3);
         assert!(events[0]
@@ -1759,7 +1821,7 @@ mod tests {
     fn report_options_cover_history_live_page_and_environment_without_losing_context() {
         let recorder = Recorder::new();
         {
-            let mut state = recorder.0.lock().unwrap();
+            let mut state = recorder.lock();
             state.buffer = Some(Buffer::new());
             state.environment = Some(RuntimeEnvironment { device_model: Some("Xiaomi 17 Ultra".into()),
                 os_version: Some("17".into()), api_level: Some(37), abi: Some("arm64-v8a".into()), ..Default::default() });
@@ -1849,13 +1911,10 @@ mod tests {
                     .build(),
             );
         };
-        recorder.0.lock().unwrap().buffer = Some(Buffer::new());
+        recorder.lock().buffer = Some(Buffer::new());
         emit("unrelated.module", format_args!("not an accepted target"));
         recorder.log(&Record::builder().target("str0m").level(log::Level::Info).args(format_args!("packet trace not requested")).build());
-        assert!(recorder
-            .0
-            .lock()
-            .unwrap()
+        assert!(recorder.lock()
             .buffer
             .as_ref()
             .unwrap()
@@ -1864,7 +1923,7 @@ mod tests {
         for _ in 0..MAX_RECORDS + 1 {
             emit("piik.capture", format_args!("capture ended"));
         }
-        let mut state = recorder.0.lock().unwrap();
+        let mut state = recorder.lock();
         let buffer = state.buffer.as_mut().unwrap();
         assert_eq!(buffer.events.len(), MAX_RECORDS);
         assert_eq!(buffer.evicted, 1);
@@ -1886,7 +1945,7 @@ mod tests {
             "unrelated.module",
             format_args!("synthetic-chat-body synthetic-source-title"),
         );
-        let state = recorder.0.lock().unwrap();
+        let state = recorder.lock();
         let buffer = state.buffer.as_ref().unwrap();
         assert!(buffer.bytes <= MAX_BYTES && buffer.truncated > 0);
         assert!(buffer

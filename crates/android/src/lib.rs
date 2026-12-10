@@ -178,18 +178,7 @@ pub fn nativeStart<'local>(
                                         .await
                                     })
                             }))
-                            .unwrap_or_else(|payload| {
-                                let detail = payload
-                                    .downcast_ref::<&str>()
-                                    .copied()
-                                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-                                Err(match detail {
-                                    Some(message) if !message.is_empty() => {
-                                        anyhow!("App runtime panicked: {message}")
-                                    }
-                                    _ => anyhow!("App runtime panicked"),
-                                })
-                            });
+                            .unwrap_or_else(|_| Err(anyhow!("App runtime panicked")));
                             let reason = result
                                 .as_ref()
                                 .err()

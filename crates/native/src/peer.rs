@@ -2835,7 +2835,7 @@ impl Driver {
             .await;
             if let Err(error) = result {
                 log::warn!("Native pair update failed: {error}");
-                crate::diagnostics::rtc_pair(id, crate::diagnostics::RtcPairEvent::PairSetupFailed);
+                crate::diagnostics::rtc_pair_setup_failed(id);
                 self.fail(id, RetirementReason::SetupFailed).await;
             }
         }
