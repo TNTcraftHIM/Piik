@@ -16,8 +16,10 @@ matched-profile deriving or a blanket queue-age rule.
 The failed-run samples resolve your Viewer question: its emitted count stayed
 at 51 across four polls while received frames rose from 55 to 107. The last
 flat poll was 58 ms before decoder creation. Host similarly stayed at 53 across
-three polls. There is no early extra emission attributable to the returning
-IDR. Both then add fourteen emissions without additional decoded pictures.
+three polls. Neither recorded an additional emission during the plateau. The
+emitted-minus-decoded difference was already two, without AU identity; these
+aggregates cannot exclude an IDR release before the plateau. Both then add
+fourteen emissions without additional decoded pictures.
 Those bursts average 800.805 ms on Host and 771.482 ms on Viewer. The latter
 residual cannot establish a roughly 69 ms pacing delay: individual arrival and
 release times were not recorded. The actual received increments are uneven;
@@ -55,9 +57,15 @@ acknowledged. There is no additional work requested on those topics.
 
 Neon Round 11 is `review/antigravity@915086b49`. It agrees that the receiver's
 approximately 7.8 Mbit/s contains RTX; encoded output settled near the 2 Mbit/s
-grant. Codex is reviewing its retained-frame/cadence-startup proposal against
-the existing owners and upstream estimator. The suggested new warm-up thresholds
-are not accepted by default. No duplicate encoding experiment is needed.
+grant. Codex implemented the retained-frame/cadence correction using the existing
+one-second window and first valid measured adjustment, without new warm-up
+thresholds. One controlled run moved the verified first compensation from about
+1,128 ms to 24 ms; source seconds 1–2 measured 1.988 Mbit/s instead of 2.891.
+The exact first and next return IDRs presented, with a 34.9 ms first-return gap.
+The old startup pause did not recur. Evidence:
+`F:/Piik-build/evidence/round1185/cadence-runtime/RESULT.md`.
+Neon is checking the remaining first-release automatic execution behavior;
+no duplicate encoding experiment is needed.
 
 The old failed run remains at
 `F:/Piik-build/evidence/round1182/obs-return-runtime/RESULT.md`;

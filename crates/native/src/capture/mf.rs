@@ -385,7 +385,7 @@ impl Encoder {
         let mut presentation = Presentation::default();
         let started = Instant::now();
         let mut rate_control_fps = current.fps;
-        let mut last_rate_update_ms = 0;
+        let mut last_rate_update_ms = None;
         let mut policy = QualityPolicy::new(codec, settings.degradation_preference, 0);
         let mut usage =
             ProcessingFeedback::new(implementation.execution, requested_max.unwrap_or(30), 0);
@@ -447,6 +447,7 @@ impl Encoder {
                     cadence.accept(frame.qpc);
                 }
                 admission_rate = AdmissionRate::default();
+                last_rate_update_ms = None;
                 input.fps = 0;
             }
             match work {
@@ -556,20 +557,24 @@ impl Encoder {
                         };
                         continue;
                     }
+                    // A retained source frame can predate live decoder output.
+                    // Submit it immediately without measuring that startup gap.
+                    let bootstrap = timing == FrameTiming::Source && last_capture.is_none();
                     let repeated = last_capture == Some(frame.qpc);
                     last_capture = Some(frame.qpc);
                     // Cadence has already admitted this raw frame. A skipped
                     // candidate still counts as input, never as encoded output.
-                    if !repeated {
+                    if !bootstrap && !repeated {
                         if let Some(fps) = admission_rate.observe(frame.qpc) {
                             let now_ms = started.elapsed().as_millis() as u64;
-                            if now_ms - last_rate_update_ms >= 1_000 {
-                                last_rate_update_ms = now_ms;
-                                let measured_fps = fps.round() as u32;
-                                if measured_fps > 0 && measured_fps != rate_control_fps {
-                                    encoder.bitrate(current.bitrate, current.fps, measured_fps)?;
-                                    rate_control_fps = measured_fps;
-                                }
+                            let measured_fps = fps.round() as u32;
+                            if measured_fps > 0
+                                && measured_fps != rate_control_fps
+                                && last_rate_update_ms.is_none_or(|last| now_ms - last >= 1_000)
+                            {
+                                encoder.bitrate(current.bitrate, current.fps, measured_fps)?;
+                                rate_control_fps = measured_fps;
+                                last_rate_update_ms = Some(now_ms);
                             }
                             let dropped = dropper.should_drop_at_rate(target_kbps, fps) && !force;
                             if dropped {
