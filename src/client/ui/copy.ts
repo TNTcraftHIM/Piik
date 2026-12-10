@@ -145,20 +145,36 @@ export interface Copy {
   setLang: (lang: Lang) => void;
 }
 
+function subscribeCopy(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function getLangSnapshot(): Lang {
+  return state.lang;
+}
+
+function setLang(next: Lang): void {
+  commit({ lang: next });
+}
+
+const boundT = new Map<Lang, Copy["t"]>();
+function translatorFor(lang: Lang): Copy["t"] {
+  let fn = boundT.get(lang);
+  if (!fn) {
+    fn = (key, vars) => t(lang, key, vars);
+    boundT.set(lang, fn);
+  }
+  return fn;
+}
+
+let cachedCopy: Copy | null = null;
+
 export function useCopy(): Copy {
-  const snapshot = () => state.lang;
-  const lang = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    snapshot,
-    snapshot,
-  );
-  return {
-    lang,
-    pinnedLanguage,
-    t: (key, vars) => t(lang, key, vars),
-    setLang: (next) => commit({ lang: next }),
-  };
+  const lang = useSyncExternalStore(subscribeCopy, getLangSnapshot, getLangSnapshot);
+  if (cachedCopy && cachedCopy.lang === lang && cachedCopy.pinnedLanguage === pinnedLanguage) {
+    return cachedCopy;
+  }
+  cachedCopy = { lang, pinnedLanguage, t: translatorFor(lang), setLang };
+  return cachedCopy;
 }
