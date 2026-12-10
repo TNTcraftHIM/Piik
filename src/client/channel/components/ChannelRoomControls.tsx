@@ -1,6 +1,6 @@
 import { DisclosureSummary } from "../../components/living/primitives";
 import { memberName } from "../member-name";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
@@ -70,16 +70,22 @@ export function ServiceTransit({ room, enabled, disabled, onChange }: {
   </section>;
 }
 
-function RoomForm({ id, disabled, canSave, onSave, children }: {
-  id?: string; disabled: boolean; canSave: boolean; onSave(): Promise<unknown>; children: ReactNode;
+function RoomForm({ id, formRef, disabled, canSave, hidden, onSave, children }: {
+  id?: string; formRef?: Ref<HTMLFormElement>; disabled: boolean; canSave: boolean; hidden?: boolean; onSave(): Promise<unknown> | void; children: ReactNode;
 }) {
   const restoreField = useRoomFormFocus(disabled);
-  return <form id={id} className="c3-room-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
+  return <form ref={formRef} id={id} className="c3-room-form" noValidate={hidden} onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
     if (!canSave) return;
+    if (!hidden && event.currentTarget.checkValidity?.() === false) {
+      event.currentTarget.reportValidity?.();
+      return;
+    }
+    const submission = onSave();
+    if (!submission) return;
     const restore = restoreField(event.currentTarget);
     // A successful save closes or replaces this form.
-    void onSave().then(restore);
+    void submission.then(restore);
   }}>
     {children}
   </form>;
@@ -114,15 +120,16 @@ export function roomAccessNoteKey(access: RoomDraft["access"] | "invite_only"): 
   return access === "public" ? "room.settings.publicNote" : "room.settings.privateNote";
 }
 
-function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disabled, imageBusy, onImageBusyChange }: {
+function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disabled, imageBusy, onImageBusyChange, nameRef }: {
   room?: ChannelRoom; value: RoomDraft; onChange(value: Partial<RoomDraft>): void; inviteOnly: boolean;
   disabled: boolean; imageBusy: boolean; onImageBusyChange(value: boolean): void;
+  nameRef?: Ref<HTMLInputElement>;
 }) {
   const { t } = useCopy();
   const { name, icon, access, hidden, password, removePassword } = value;
   const id = useId();
   return <>
-    <ChannelIdentityFields name={name} icon={icon} label={t("room.settings.name")}
+    <ChannelIdentityFields name={name} icon={icon} label={t("room.settings.name")} nameRef={nameRef}
       roomPicture={{ value: value.picture === undefined ? room?.picture ?? null : value.picture, onChange: picture => change({ picture }) }}
       disabled={disabled} onName={name => change({ name })} onIcon={icon => change({ icon })} imageBusy={imageBusy} onImageBusyChange={onImageBusyChange} />
     {inviteOnly ? <p>{t(roomAccessNoteKey("invite_only"))}</p> : <>
@@ -446,19 +453,45 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
     if (can(room, "manage") && room.members?.length) void channel.loadProfiles(room.members).catch(() => { if (current) setMembersError(true); });
     return () => { current = false; };
   }, [room.id, room.members, can(room, "manage"), channel.loadProfiles, channel.connection]);
+  const roomPanel = useRef<HTMLElement>(null);
+  const roomForm = useRef<HTMLFormElement>(null);
+  const networkForm = useRef<HTMLFormElement>(null);
+  const roomName = useRef<HTMLInputElement>(null);
   const value = { ...roomDraft(room), ...draft };
   const disabled = !available || working;
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
-  const canSave = !!value.name.trim() && !disabled && !imageBusy;
+  const changes = roomSettingsPatch(draft, room, inviteOnly);
+  const changed = Object.keys(changes).length > 0;
+  const canSave = !disabled && !imageBusy;
+  const revealInvalid = (panel: "room" | "relay", target: () => HTMLInputElement | null | undefined, formElement: () => HTMLFormElement | null) => {
+    setTask(panel);
+    requestAnimationFrame(() => {
+      const field = target();
+      if (field) {
+        field.focus();
+        field.reportValidity?.();
+      } else {
+        formElement()?.reportValidity?.();
+      }
+    });
+  };
   const form = { disabled, canSave, onSave: () => {
-    const invalid = networkPanel.current?.querySelector<HTMLInputElement>("input:invalid");
-    if (invalid) {
-      setTask("relay");
-      requestAnimationFrame(() => invalid.reportValidity());
-      return Promise.resolve();
+    if (!value.name.trim()) {
+      if (value.name) change({ name: "" });
+      revealInvalid("room", () => roomName.current, () => roomForm.current);
+      return;
     }
-    const changes = roomSettingsPatch(draft, room, inviteOnly);
-    return Object.keys(changes).length ? run(() => formResult.submit(room.name, () => channel.updateRoom(room.id, changes)), onClose) : Promise.resolve(onClose());
+    const invalidRoom = roomPanel.current?.querySelector<HTMLInputElement>("input:invalid");
+    if (invalidRoom || roomForm.current?.checkValidity?.() === false) {
+      revealInvalid("room", () => roomPanel.current?.querySelector<HTMLInputElement>("input:invalid"), () => roomForm.current);
+      return;
+    }
+    const invalidNetwork = networkPanel.current?.querySelector<HTMLInputElement>("input:invalid");
+    if (invalidNetwork || networkForm.current?.checkValidity?.() === false) {
+      revealInvalid("relay", () => networkPanel.current?.querySelector<HTMLInputElement>("input:invalid"), () => networkForm.current);
+      return;
+    }
+    return Object.keys(changes).length ? run(() => formResult.submit(room.name, () => channel.updateRoom(room.id, changes)), onClose) : onClose();
   } };
   const tasks = [
     ...(can(room, "manage") || removable ? [{ value: "room", label: t("room.settings.roomTab"), icon: "couch" } as const] : []),
@@ -468,9 +501,10 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
   const selected = tasks.some(value => value.value === task) ? task : tasks[0]?.value;
   // One task is not a choice: its panel stands alone, without a tab strip.
   const panel = (value: RoomSettingsTask) => tasks.length > 1 ? { role: "tabpanel", "aria-labelledby": `${id}-${value}-tab` } : {};
+  const formTab = selected === "room" || selected === "relay";
   return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} compact error={error} onClose={formResult.close}
-    footer={can(room, "manage") && (selected === "room" || selected === "relay") &&
-      <RoomFormActions form={`${id}-${selected}-form`} canSave={canSave} busy={busy} closeOnly={backupBusy} onCancel={formResult.close} />}>
+    footer={can(room, "manage") && (formTab || changed) &&
+      <RoomFormActions form={`${id}-${formTab ? selected : "room"}-form`} canSave={canSave} busy={busy} closeOnly={backupBusy} onCancel={formResult.close} />}>
     <div className="c3-settings-body">
       {tasks.length > 1 && <ChannelSettingsTabs<RoomSettingsTask> id={id} label={t("room.settings.title")} tasks={tasks} selected={selected ?? "room"} onSelect={setTask} />}
       <div className="c3-settings-panels">
@@ -486,10 +520,10 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
         {inspectNative && (can(site, "manage_site") || serverHosted && channel.self?.id === room.creatorId) &&
           <NativeRoomOpenNotice key={JSON.stringify(["domain", site?.id, channel.self?.id, channel.sessionId, serverHosted])}
             channel={channel} roomId={room.id} operator="domain" serverHosted={serverHosted} />}
-        {(can(room, "manage") || removable) && <section id={`${id}-room`} {...panel("room")} hidden={selected !== "room"}>
-          {can(room, "manage") && <RoomForm id={`${id}-room-form`} {...form}>
+        {(can(room, "manage") || removable) && <section ref={roomPanel} id={`${id}-room`} {...panel("room")} hidden={selected !== "room"}>
+          {can(room, "manage") && <RoomForm formRef={roomForm} id={`${id}-room-form`} hidden={selected !== "room"} {...form}>
             <RoomIdentityAndAccess room={room} value={value} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
-              imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
+              nameRef={roomName} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
             {room.available && <p>{t(roomHostingNoteKey(channel, room))}</p>}
           </RoomForm>}
           {can(room, "manage") && room.access === "private" && members.length > 0 && <details className="c3-room-members">
@@ -508,7 +542,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
           </section>}
         </section>}
         {can(room, "read") && can(room, "manage") && <section ref={networkPanel} id={`${id}-relay`} {...panel("relay")} hidden={selected !== "relay"}>
-          <RoomForm id={`${id}-relay-form`} {...form}>
+          <RoomForm formRef={networkForm} id={`${id}-relay-form`} hidden={selected !== "relay"} {...form}>
             <RoomForwardingDefault value={value.relayCapacity} disabled={disabled} onChange={relayCapacity => change({ relayCapacity })} />
             <AudioBitrateControl purpose="voice" value={value.voiceBitrate ?? room.voiceBitrate}
               disabled={disabled} onChange={voiceBitrate => change({ voiceBitrate })} />

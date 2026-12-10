@@ -11,10 +11,11 @@ import { PREVIEW_METRICS } from "./preview-metrics";
 import { QUALITY_PROFILES, screenVideoSettings } from "../media/quality";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../../shared/core-limits";
 
-type ConnectionPreviewMode = "room" | "room-links" | "voice" | "both" | "app" | "unwatched" | "host-endpoints" | "multiple-endpoints" | "site-forwarding";
+type ConnectionPreviewMode = "room" | "room-links" | "voice" | "both" | "app" | "unwatched" | "host-endpoints" | "multiple-endpoints" | "site-forwarding" | "sfu-branches";
 export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames = false) {
   const forwarding = mode === "site-forwarding";
-  if (forwarding) mode = "both";
+  const sfuBranches = mode === "sfu-branches";
+  if (forwarding || sfuBranches) mode = "both";
   const roomOnly = mode === "room" || mode === "room-links";
   const participants = roomOnly ? ["host", "self", "friend", "app"] : ["host", "self", "friend"];
   const state = snapshotSchema.parse({
@@ -65,12 +66,25 @@ export function channelConnectionPreview(mode: ConnectionPreviewMode, longNames 
     metrics.push(metric("screen-host", "host", "receive", "video", "app"),
       metric("screen-host", "self", "send", "video", "app"));
   }
-  if (forwarding) {
+  if (forwarding || sfuBranches) {
     state.sessions.push({ ...state.sessions.find(session => session.id === "host")!, id: "site-service" });
     topology.transitSession = "site-service";
-    const path = ["host", "site-service", "self", "friend"];
-    topology.screen!.edges = path.slice(1).map((receiver, index) => ({ sender: path[index], receiver, selected: true,
-      proof: "forwardable", presentation: false }));
+    if (sfuBranches) {
+      state.users.push({ id: "guest-user", name: "Rin", version: "0".repeat(64) });
+      state.sessions.push({ id: "guest", userId: "guest-user", online: true, ...PRODUCT_VERSION });
+      state.channel.userCount++;
+      state.channel.rooms[0].participantSessionIds.push("guest");
+      topology.screen!.edges = [
+        { sender: "host", receiver: "site-service", selected: true, proof: "forwardable", presentation: false },
+        { sender: "site-service", receiver: "self", selected: true, proof: "decoded", presentation: false },
+        { sender: "site-service", receiver: "friend", selected: false, proof: null, presentation: false },
+        { sender: "site-service", receiver: "guest", selected: true, proof: "decoded", presentation: false },
+      ];
+    } else {
+      const path = ["host", "site-service", "self", "friend"];
+      topology.screen!.edges = path.slice(1).map((receiver, index) => ({ sender: path[index], receiver, selected: true,
+        proof: "forwardable", presentation: false }));
+    }
     topology.pairs = [];
     for (const sample of metrics) if (sample.peerId === "host") {
       sample.peerId = "site-service"; sample.pairId = "pair-site-service";
@@ -154,6 +168,7 @@ export function ChannelConnectionsPreview() {
     { value: "host-endpoints", label: en ? "One owner, App and webpage" : "同一房主的 App 与网页" },
     { value: "multiple-endpoints", label: en ? "Two people, two connections each" : "两人各有两个连接" },
     { value: "site-forwarding", label: en ? "Server forwarding" : "服务器转发" },
+    { value: "sfu-branches", label: en ? "Server branches" : "服务器分支" },
   ] as const;
   return <section id="channel-connections-preview" className="cp-section">
     <header className="cp-section-head"><h2>{en ? "Room and media connections" : "房间与媒体连接"}</h2></header>

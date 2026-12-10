@@ -1,12 +1,14 @@
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RouteGraph } from "../src/client/components/living/RouteGraph.tsx";
 import { participantColor } from "../src/client/components/living/participant-color.ts";
 import { routeGraphLayout, topologyLayoutForWidth, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
+import * as routeDrawing from "../src/client/components/living/route-graph-drawing.ts";
 import { routeGraphDrawing } from "../src/client/components/living/route-graph-drawing.ts";
-import { setCopy } from "../src/client/ui/copy.ts";
+import { say, setCopy } from "../src/client/ui/copy.ts";
+import { mountReactDOM } from "./fixtures/react-dom.ts";
 
 afterEach(() => setCopy({ lang: "zh" }));
 
@@ -207,5 +209,172 @@ describe("RouteGraph", () => {
     expect(html.match(/data-service="true"/g)).toHaveLength(1);
     expect(html.match(/class="lr-route-edge is-sfu"/g)).toHaveLength(3);
     expect(html.match(/class="lr-route-edge is-sfu is-pending"/g)).toHaveLength(1);
+  });
+
+  it("keeps every routed segment strictly orthogonal with non-overlapping aligned cards across desktop and mobile", () => {
+    const assertOrthogonalAndDisjoint = (label: string, drawing: ReturnType<typeof routeGraphDrawing>) => {
+      for (let i = 0; i < drawing.cards.length; i++) {
+        for (let j = i + 1; j < drawing.cards.length; j++) {
+          const a = drawing.cards[i].box, b = drawing.cards[j].box;
+          const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          expect(overlaps, `${label}: overlapping cards ${drawing.cards[i].person.id} & ${drawing.cards[j].person.id}`).toBe(false);
+        }
+      }
+      for (const [edgeIndex, points] of drawing.lines.entries()) {
+        expect(points.length, `${label}: edge ${edgeIndex} points`).toBeGreaterThanOrEqual(2);
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1], b = points[i];
+          const orthogonal = Math.abs(a.x - b.x) < 0.01 || Math.abs(a.y - b.y) < 0.01;
+          expect(orthogonal, `${label}: edge ${edgeIndex} segment ${i} (${a.x},${a.y})->(${b.x},${b.y})`).toBe(true);
+        }
+      }
+      expect(linesThroughCards(drawing), `${label}: lines through cards`).toBe(0);
+    };
+
+    // 4-person undirected room stays on a crisp 2x2 grid at desktop (640) and mobile (337).
+    const roomNodes: RouteGraphNode[] = ["self", "friend", "guest", "host"].map(id => ({ id, label: id }));
+    const roomEdges: RouteGraphEdge[] = [joined("self", "host"), joined("friend", "host"), joined("friend", "self")];
+    for (const width of [337, 640]) {
+      const drawing = routeGraphDrawing(roomNodes, null, roomEdges, width);
+      assertOrthogonalAndDisjoint(`room-${width}`, drawing);
+      expect(new Set(drawing.cards.map(card => card.x)).size).toBe(2);
+      expect(new Set(drawing.cards.map(card => card.box.top)).size).toBe(2);
+      // Corner-to-corner edge uses a distinct port from the straight horizontal edge and turns on the column corridor centerline.
+      expect(drawing.lines[0][0]).not.toEqual(drawing.lines[2][0]);
+      expect(drawing.lines[0][0]).not.toEqual(drawing.lines[2][drawing.lines[2].length - 1]);
+    }
+
+    // Directed SFU fan-out aligns host/sfu/middle viewer and shares one orthogonal bus X between sfu and viewers.
+    const fanNodes: RouteGraphNode[] = [
+      { id: "host", label: "Host", owner: true },
+      { id: "sfu", label: "SFU", kind: "sfu" },
+      { id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" },
+    ];
+    const fanEdges: RouteGraphEdge[] = [
+      joined("host", "sfu", { route: "sfu" }),
+      joined("sfu", "a", { route: "sfu" }),
+      joined("sfu", "b", { route: "sfu" }),
+      joined("sfu", "c", { route: "sfu" }),
+    ];
+    const fanDesktop = routeGraphDrawing(fanNodes, "host", fanEdges, 640);
+    assertOrthogonalAndDisjoint("fan-desktop", fanDesktop);
+    const byId = new Map(fanDesktop.cards.map(card => [card.person.id, card]));
+    expect(byId.get("host")!.box.top).toBe(byId.get("sfu")!.box.top);
+    expect(byId.get("sfu")!.box.top).toBe(byId.get("b")!.box.top);
+    // Top and bottom fan-out branches turn on the exact same vertical bus X.
+    expect(fanDesktop.lines[1][1].x).toBe(fanDesktop.lines[3][1].x);
+
+    // Narrow 4-hop chain uses clean orthogonal L-elbows without diagonal segments.
+    const chainNodes: RouteGraphNode[] = [
+      { id: "host", label: "Momo", owner: true },
+      { id: "sfu", label: "SFU", kind: "sfu" },
+      { id: "self", label: "Nori", you: true },
+      { id: "friend", label: "Kiki" },
+    ];
+    const chainEdges: RouteGraphEdge[] = [
+      joined("host", "sfu", { route: "sfu" }),
+      joined("sfu", "self", { route: "sfu" }),
+      joined("self", "friend"),
+    ];
+    assertOrthogonalAndDisjoint("chain-mobile", routeGraphDrawing(chainNodes, "host", chainEdges, 337));
+    assertOrthogonalAndDisjoint("chain-desktop", routeGraphDrawing(chainNodes, "host", chainEdges, 640));
+
+    // Dense 34-person room across widths stays 100% orthogonal with zero card crossings.
+    const denseNodes = Array.from({ length: 34 }, (_, i) => ({ id: `p${i}`, label: `P${i}` }));
+    const denseEdges = denseNodes.flatMap((node, i) => [1, 3, 7].map(step => joined(node.id, denseNodes[(i + step) % denseNodes.length].id)));
+    for (const width of [260, 390, 640, 1500]) {
+      assertOrthogonalAndDisjoint(`dense-${width}`, routeGraphDrawing(denseNodes, null, denseEdges, width));
+    }
+
+    // Single layout owner: routeGraphDrawing card centers come directly from routeGraphLayout.
+    const layout = routeGraphLayout(fanNodes, "host", fanEdges, 640);
+    for (const card of fanDesktop.cards) {
+      const point = layout.points.get(card.person.id)!;
+      expect(card.x).toBe(point.x);
+      expect((card.box.top + card.box.bottom) / 2).toBeCloseTo(point.y, 1);
+    }
+
+    // Mixed connected/pending SFU fan-out paints pending branches before confirmed branches so shared trunks stay solid.
+    const mixedEdges: RouteGraphEdge[] = [
+      joined("host", "sfu", { route: "sfu" }),
+      joined("sfu", "a", { route: "sfu", ready: true }),
+      joined("sfu", "b", { route: "sfu", ready: false }),
+      joined("sfu", "c", { route: "sfu", ready: true }),
+    ];
+    const mixedHtml = renderToStaticMarkup(createElement(RouteGraph, { nodes: fanNodes, rootId: "host", edges: mixedEdges }));
+    const pendingPos = mixedHtml.indexOf('class="lr-route-edge is-sfu is-pending"');
+    const confirmedPos = mixedHtml.indexOf('class="lr-route-edge is-sfu"');
+    expect(pendingPos).toBeGreaterThan(-1);
+    expect(confirmedPos).toBeGreaterThan(pendingPos);
+  });
+
+  it("decouples transient hover and keyboard focus emphasis from layout and announces keyboard selection", async () => {
+    const nodes: RouteGraphNode[] = [
+      { id: "host", label: "Momo", owner: true },
+      { id: "self", label: "Nori", you: true },
+      { id: "friend", label: "Kiki" },
+    ];
+    const edges: RouteGraphEdge[] = [joined("host", "self"), joined("self", "friend")];
+    const drawSpy = vi.spyOn(routeDrawing, "routeGraphDrawing");
+    const { root, container, dispatch } = mountReactDOM();
+    const dispatchRoot = (type: string, target: unknown, relatedTarget: unknown = null) => {
+      const listener = vi.mocked(container.addEventListener).mock.calls
+        .find(([name, , capture]) => name === type && !capture)![1] as (event: object) => void;
+      listener({ type, target, relatedTarget, button: 0 });
+    };
+    try {
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges })));
+      const initialCalls = drawSpy.mock.calls.length;
+      const route = container.getElementsByTagName("div")[0];
+      const svg = container.getElementsByTagName("svg")[0];
+      const status = Array.from(container.getElementsByTagName("span"))
+        .find(span => span.getAttribute("role") === "status")!;
+      const nodeGroups = Array.from(container.getElementsByTagName("g"))
+        .filter(group => group.getAttribute("class") === "c3-route-node");
+      expect(status).toBeDefined();
+      expect(status.getAttribute("aria-live")).toBe("polite");
+      expect(status.getAttribute("aria-atomic")).toBe("true");
+      expect(status.textContent).toBe("");
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
+
+      await act(() => dispatch("keydown", route, "ArrowRight"));
+      const firstAnnouncement = status.textContent;
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(firstAnnouncement).toBe(`Momo · ${say("channel.user.roomOwner")} → Nori · ${say("state.route.p2p")}`);
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      await act(() => dispatch("keydown", route, "ArrowRight"));
+      const secondAnnouncement = status.textContent;
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(secondAnnouncement).toBe(`Nori · ${say("channel.user.you")} ← Momo · ${say("state.route.p2p")}, → Kiki · ${say("state.route.p2p")}`);
+      expect(secondAnnouncement).not.toBe(firstAnnouncement);
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      // Stray pointer leave off the SVG must not clobber active keyboard emphasis.
+      await act(() => dispatchRoot("mouseout", svg, null));
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(status.textContent).toBe(secondAnnouncement);
+
+      await act(() => dispatch("keydown", route, "Escape"));
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
+      expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      // Pointer hover highlights visually while keeping the live status silent.
+      await act(() => dispatchRoot("mouseover", nodeGroups[0], null));
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(nodeGroups[0].getAttribute("data-active")).toBe("true");
+      expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      await act(() => dispatchRoot("mouseout", nodeGroups[0], null));
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
+      expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+    } finally {
+      await act(() => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

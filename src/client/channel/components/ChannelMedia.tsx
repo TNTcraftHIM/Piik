@@ -160,7 +160,16 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
   const showTimeline = !embedded && !thumbnail && seekAvailable;
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
   const draggingSeek = useRef(false);
+  const actualPosition = Math.max(seekStart, Math.min(media.position, seekEnd || 1));
   const position = Math.max(seekStart, Math.min(seekPreview ?? media.position, seekEnd || 1));
+  const seekTarget = (requested: number) =>
+    live ? watchSeekPosition(requested, live.seekable, requested - actualPosition) : requested;
+  const finishSeek = (requested: number | null) => {
+    if (!draggingSeek.current) return;
+    draggingSeek.current = false;
+    setSeekPreview(null);
+    if (requested !== null) onPlayback({ position: seekTarget(requested) });
+  };
   const liveOffset = Math.max(0, Math.round(seekEnd - position));
   const timeLabel = live ? t(live.active ? "watch.liveDelay" : "watch.liveRemaining", { seconds: String(liveOffset) })
     : `${formatMediaTime(position)} / ${formatMediaTime(media.duration || Number.NaN)}`;
@@ -321,14 +330,19 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
         {owned ? <input className="lr-range" type="range" min={seekStart} max={seekEnd} step="0.1" value={position}
           style={{ "--range-fill": `${100 * (position - seekStart) / (seekEnd - seekStart)}%` } as CSSProperties}
           aria-label={t("watch.seek")} disabled={disabled}
-          aria-valuetext={timeLabel} onPointerDown={() => { draggingSeek.current = true; }}
+          aria-valuetext={timeLabel}
+          onPointerDown={event => {
+            draggingSeek.current = true;
+            try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+          }}
           onInput={event => {
             const requested = Number(event.currentTarget.value);
             if (draggingSeek.current) setSeekPreview(requested);
-            else onPlayback({ position: live ? watchSeekPosition(requested, live.seekable, requested - position) : requested });
+            else onPlayback({ position: seekTarget(requested) });
           }}
-          onPointerUp={event => { draggingSeek.current = false; onPlayback({ position: Number(event.currentTarget.value) }); setSeekPreview(null); }}
-          onPointerCancel={() => { draggingSeek.current = false; setSeekPreview(null); }} />
+          onPointerUp={event => finishSeek(Number(event.currentTarget.value))}
+          onLostPointerCapture={event => finishSeek(Number(event.currentTarget.value))}
+          onPointerCancel={() => finishSeek(null)} />
           : <progress className="lr-range" max={seekEnd - seekStart} value={position - seekStart}
             aria-label={t("watch.following")} aria-valuetext={timeLabel} />}
       </div>}

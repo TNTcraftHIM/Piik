@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { MAX_NAME_UNITS } from "../../../shared/core-limits";
 import { DisclosureSummary, Chip } from "../../components/living/primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -105,17 +105,18 @@ export function ChannelIdentityPicker({ value, onChange, disabled = false, busy,
   </fieldset>;
 }
 
-export function ChannelIdentityFields({ name, icon, label, disabled, onName, onIcon, imageBusy, onImageBusyChange, roomPicture }: {
+export function ChannelIdentityFields({ name, icon, label, disabled, onName, onIcon, imageBusy, onImageBusyChange, roomPicture, nameRef }: {
   name: string; icon: string; label: string; disabled: boolean;
   onName(name: string): void; onIcon(icon: string): void;
   imageBusy: boolean; onImageBusyChange(busy: boolean): void;
   roomPicture?: { value: string | null; onChange(picture: string | null): void };
+  nameRef?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
   const { t } = useCopy();
   return <>
     <label className="c3-identity-name" htmlFor={id}><span>{label}</span>
-      <input id={id} className="c3-input" required maxLength={MAX_NAME_UNITS} autoComplete="off" value={name}
+      <input ref={nameRef} id={id} className="c3-input" required maxLength={MAX_NAME_UNITS} autoComplete="off" value={name}
         disabled={disabled} onChange={event => onName(event.target.value)} />
     </label>
     <details className="c3-identity-appearance">
