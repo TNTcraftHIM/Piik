@@ -679,7 +679,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setScreenTitle: async (id, title) => { if (ownedScreens.has(id)) setTitles(previous => ({ ...previous, [id]: title })); },
     inputPolicy: async () => sample.received(), inputDecide: async () => sample.received(), inputSimultaneous: async () => sample.received(),
     inputShortcut: async () => { throw new Error("No input device in this preview"); },
-    screenPresentation: () => {}, screenPlaybackError: () => undefined,
+    screenPresentation: () => {}, screenPlaybackError: () => undefined, voicePlaybackObservation: () => {},
     screenPreviewFailure: () => undefined, clearScreenPreviewFailure: () => {}, reconnect: sample.received,
     ...(query.get("connection") === "reconnecting" ? { connection: "reconnecting" as const } : {}),
     setMuted: async (roomId, muted) => { actionFails("voice"); await sample.channel.setMuted(roomId, muted); },

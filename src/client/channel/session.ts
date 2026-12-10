@@ -366,6 +366,7 @@ export class ChannelSession {
       isLocalScreen: id => this.view.localScreens.has(id),
       changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } },
     () => this.app?.connected ? this.app : undefined);
+  voicePlaybackObservation = this.media.voicePlaybackObservation.bind(this.media);
   private delivery: ByteDelivery = new ByteDelivery({
     send: (peer, kind, data, labels) => this.media.sendData(peer, kind, data, labels),
     drop: (peer, label) => this.media.cancelChunks(peer, label),
