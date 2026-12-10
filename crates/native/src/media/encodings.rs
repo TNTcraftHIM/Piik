@@ -24,6 +24,37 @@ pub(crate) enum EncodingRequest {
     Paused,
 }
 
+const BITRATE_BUCKETS: &[u32] = &[
+    100_000, 125_000, 150_000, 200_000, 250_000, 300_000, 400_000, 500_000, 650_000, 800_000,
+    1_000_000, 1_250_000, 1_500_000, 2_000_000, 2_500_000, 3_000_000, 3_800_000, 4_800_000,
+    6_000_000, 7_500_000, 9_500_000, 12_000_000, 15_000_000, 19_000_000, 24_000_000, 30_000_000,
+    38_000_000, 48_000_000, 60_000_000,
+];
+
+/// Quantize BWE-constrained demands down to a shared geometric tier so nearby
+/// viewers reuse one encoder without exceeding any viewer's grant. Unconstrained
+/// ceiling demands keep their exact rate.
+fn quantize_bitrate(demand: &VideoDemand, rate: std::num::NonZeroU32) -> std::num::NonZeroU32 {
+    if !matches!(demand.allocation.forwarding, EncodingDemand::Limited(_)) {
+        return rate;
+    }
+    let bps = rate.get();
+    if bps < BITRATE_BUCKETS[0] || bps > *BITRATE_BUCKETS.last().unwrap() {
+        return rate;
+    }
+    let index = BITRATE_BUCKETS.partition_point(|&bucket| bucket <= bps) - 1;
+    std::num::NonZeroU32::new(BITRATE_BUCKETS[index]).unwrap()
+}
+
+fn pooled_request(demand: &VideoDemand) -> EncodingRequest {
+    match demand.encoding {
+        EncodingRequest::Encode(codec, rate) => {
+            EncodingRequest::Encode(codec, quantize_bitrate(demand, rate))
+        }
+        other => other,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct VideoDemand {
     pub codecs: Arc<[RtpCodecParameters]>,
@@ -338,7 +369,7 @@ impl Encodings {
         }
         let mut groups = std::collections::BTreeMap::<(VideoCodec, std::num::NonZeroU32), Vec<&VideoDemand>>::new();
         for demand in next {
-            match demand.encoding {
+            match pooled_request(demand) {
                 EncodingRequest::Encode(codec, rate) => groups.entry((codec, rate)).or_default().push(demand),
                 EncodingRequest::Paused => {
                     if let Some(input) = demand.input.upgrade() {
@@ -354,27 +385,68 @@ impl Encodings {
             let exact = self
                 .derived
                 .iter()
-                .position(|e| e.format == format && e.encoding == request);
-            let incumbent = exact.or_else(|| self.derived.iter().position(|entry| {
-                if entry.format != format || matches!(entry.encoding, EncodingRequest::Encode(family, old) if family != codec || groups.contains_key(&(family,old))) {
-                    return false;
-                }
-                let mut seen = false;
-                for d in next {
-                    if d.input.upgrade().is_some_and(|input| input.needs(&entry.video)) {
-                        if d.encoding != request { return false; }
-                        seen = true;
+                .position(|e| e.format == format && e.encoding == request)
+                .map(|i| (i, false));
+            let incumbent = exact
+                .or_else(|| {
+                    self.derived
+                        .iter()
+                        .position(|entry| {
+                            if entry.format != format
+                                || matches!(entry.encoding, EncodingRequest::Encode(family, old) if family != codec || groups.contains_key(&(family, old)))
+                            {
+                                return false;
+                            }
+                            let mut seen = false;
+                            for d in next {
+                                if d.input.upgrade().is_some_and(|input| input.needs(&entry.video)) {
+                                    if pooled_request(d) != request {
+                                        return false;
+                                    }
+                                    seen = true;
+                                }
+                            }
+                            seen
+                        })
+                        .map(|i| (i, true))
+                })
+                .or_else(|| {
+                    if !readers
+                        .iter()
+                        .all(|d| matches!(d.allocation.forwarding, EncodingDemand::Limited(_)))
+                    {
+                        return None;
                     }
-                }
-                seen
-            }));
-            if let Some(i) = incumbent {
+                    let (min_raw, max_raw) = readers.iter().fold((u32::MAX, 0u32), |(lo, hi), d| {
+                        let EncodingRequest::Encode(_, raw) = d.encoding else {
+                            return (lo, hi);
+                        };
+                        (lo.min(raw.get()), hi.max(raw.get()))
+                    });
+                    self.derived
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, entry)| {
+                            let EncodingRequest::Encode(family, existing) = entry.encoding else {
+                                return None;
+                            };
+                            let existing = existing.get();
+                            (entry.format == format
+                                && family == codec
+                                && existing <= min_raw
+                                && u64::from(existing) * 5 >= u64::from(max_raw) * 4)
+                                .then_some((existing, i))
+                        })
+                        .max_by_key(|&(existing, _)| existing)
+                        .map(|(_, i)| (i, false))
+                });
+            if let Some((i, update_rate)) = incumbent {
                 let entry = &mut self.derived[i];
                 let mut selected = false;
                 for d in readers {
                     selected |= select(d, &entry.video, true);
                 }
-                if selected && entry.encoding != request {
+                if selected && update_rate && entry.encoding != request {
                     if let Err(error) = entry.control.set_bitrate(rate.get()) {
                         let entry = self.derived.swap_remove(i);
                         failed.push((entry.video.clone(), Err(error)));
@@ -1140,6 +1212,163 @@ mod tests {
         assert!(layers.retire(&q));
         assert!(local.layers.as_ref().unwrap().snapshot()[0].1.is_none());
         assert!(!layers.retire(&q));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn constrained_bitrate_bucketing_shares_nearby_viewers_and_respects_grants() -> Result<()> {
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let changed = Arc::new(Notify::new());
+        let limited_demand = |input: &Arc<Input>, bps: u32| VideoDemand {
+            can_receive_large_h264: false,
+            allocation: VideoAllocation {
+                forwarding: EncodingDemand::Limited(bps),
+                encoder_bps: bps,
+            },
+            codecs: Default::default(),
+            output: Uuid::new_v4(),
+            rid: String::new(),
+            input: Arc::downgrade(input),
+            encoding: EncodingRequest::Encode(
+                VideoCodec::H264,
+                std::num::NonZeroU32::new(bps).unwrap(),
+            ),
+            source: None,
+        };
+
+        // Every constrained rate rounds down onto a bucket <= its BWE grant.
+        let probe = Input::new(time.clone(), changed.clone());
+        for bps in [
+            1, 99_999, 100_000, 149_999, 300_000, 800_000, 1_150_000, 2_950_000, 3_050_000,
+            3_100_000, 4_000_000, 5_999_999, 60_000_000, 75_000_000,
+        ] {
+            let demand = limited_demand(&probe, bps);
+            let quantized = quantize_bitrate(&demand, std::num::NonZeroU32::new(bps).unwrap()).get();
+            assert!(quantized <= bps, "bucket {quantized} exceeded grant {bps}");
+        }
+
+        // Unconstrained ceiling demands keep their exact bitrate untouched.
+        let ceiling_input = Input::new(time.clone(), changed.clone());
+        let ceiling = VideoDemand {
+            allocation: VideoAllocation {
+                forwarding: EncodingDemand::Original,
+                encoder_bps: 5_000_000,
+            },
+            encoding: EncodingRequest::Encode(
+                VideoCodec::H264,
+                std::num::NonZeroU32::new(5_000_000).unwrap(),
+            ),
+            ..limited_demand(&ceiling_input, 5_000_000)
+        };
+        assert_eq!(
+            quantize_bitrate(&ceiling, std::num::NonZeroU32::new(5_000_000).unwrap()).get(),
+            5_000_000
+        );
+
+        // Two constrained viewers within ~15% BWE share one encoder at <= min(grants).
+        let a = Input::new(time.clone(), changed.clone());
+        let b = Input::new(time.clone(), changed.clone());
+        let mut pool = Encodings::new(time.clone(), changed.clone());
+        let mut spawned = Vec::new();
+        let nearby = [limited_demand(&a, 3_100_000), limited_demand(&b, 3_050_000)];
+        let _ = pool
+            .reconcile(&nearby, None, |codec, rate| {
+                spawned.push((codec, rate));
+                Err(anyhow::anyhow!("inspect allocation"))
+            })
+            .await;
+        assert_eq!(spawned.len(), 1);
+        assert_eq!(spawned[0].0, VideoCodec::H264);
+        assert!(spawned[0].1 <= 3_050_000 && spawned[0].1 >= 2_500_000);
+
+        // Widely separated constrained viewers still allocate distinct workers.
+        let low = Input::new(time.clone(), changed.clone());
+        let high = Input::new(time, changed);
+        let mut separated = Vec::new();
+        let wide = [limited_demand(&low, 800_000), limited_demand(&high, 4_000_000)];
+        let _ = pool
+            .reconcile(&wide, None, |codec, rate| {
+                separated.push((codec, rate));
+                Err(anyhow::anyhow!("inspect allocation"))
+            })
+            .await;
+        assert_eq!(separated.len(), 2);
+        assert!(separated[0].1 <= 800_000);
+        assert!(separated[1].1 <= 4_000_000 && separated[1].1 > 3_000_000);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn constrained_incumbent_hysteresis_reuses_worker_across_rung_boundary() -> Result<()> {
+        use crate::capture::Encoding;
+
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let changed = Arc::new(Notify::new());
+        let mut pool = Encodings::new(time.clone(), changed.clone());
+        let a = Input::new(time.clone(), changed.clone());
+        let b = Input::new(time, changed);
+        let output_a = Uuid::new_v4();
+        let output_b = Uuid::new_v4();
+        let demand = |output: Uuid, input: &Arc<Input>, bps: u32| VideoDemand {
+            can_receive_large_h264: false,
+            allocation: VideoAllocation {
+                forwarding: EncodingDemand::Limited(bps),
+                encoder_bps: bps,
+            },
+            codecs: Default::default(),
+            output,
+            rid: String::new(),
+            input: Arc::downgrade(input),
+            encoding: EncodingRequest::Encode(
+                VideoCodec::Vp8,
+                std::num::NonZeroU32::new(bps).unwrap(),
+            ),
+            source: None,
+        };
+        let frame = |n: u8| EncodedFrame {
+            bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, n],
+            presentation_time: epoch + Duration::from_millis(u64::from(n)),
+            keyframe: true,
+            vp8: None,
+        };
+
+        // Straddling the 3.0 Mbps rung (2.95 Mbps vs 3.05 Mbps): BTreeMap starts the 2.5 Mbps
+        // worker first and the 3.05 Mbps viewer reuses it because 2.5M sits within [80%, 100%].
+        let mut spawned = Vec::new();
+        let straddling = [demand(output_a, &a, 2_950_000), demand(output_b, &b, 3_050_000)];
+        assert!(pool
+            .reconcile(&straddling, None, |_, rate| {
+                spawned.push(rate);
+                Ok(Encoding::with_test_frame(frame(1)))
+            })
+            .await
+            .is_empty());
+        assert_eq!(spawned, [2_500_000]);
+
+        // Small upward jitter on b (3.10 Mbps) still reuses the running 2.5 Mbps worker.
+        let jittered = [demand(output_a, &a, 2_950_000), demand(output_b, &b, 3_100_000)];
+        assert!(pool
+            .reconcile(&jittered, None, |_, rate| {
+                panic!("unexpected worker spawn at {rate}");
+            })
+            .await
+            .is_empty());
+
+        // Once b climbs well beyond 20% headroom (4.0 Mbps), it splits cleanly to its own worker.
+        let diverged = [demand(output_a, &a, 2_950_000), demand(output_b, &b, 4_000_000)];
+        assert!(pool
+            .reconcile(&diverged, None, |_, rate| {
+                spawned.push(rate);
+                Ok(Encoding::with_test_frame(frame(2)))
+            })
+            .await
+            .is_empty());
+        assert_eq!(spawned, [2_500_000, 3_800_000]);
+
+        pool.stop().await;
         Ok(())
     }
 }

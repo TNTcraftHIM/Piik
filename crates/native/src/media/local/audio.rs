@@ -1,5 +1,5 @@
 //! The publication's two PCM inputs share one optional Opus source and capture clock.
-use super::{encode_audio, RtpSource, CaptureOutput};
+use super::{audio_encoder, encode_audio, RtpSource, CaptureOutput};
 #[cfg(test)]
 use std::sync::Arc;
 #[cfg(test)]
@@ -434,9 +434,7 @@ fn run(
                 while let Some(mut frame) = mix.pop(system.is_some() && mic.is_some(), mic_gain) {
                     if attached_after.is_some_and(|start| frame.presentation_time < start) { continue; }
                     if output.is_none() {
-                        let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
-                        encoder.complexity = 10;
-                        encoder.use_cbr = true;
+                        let encoder = audio_encoder()?;
                         let id = Uuid::new_v4();
                         output = Some((encoder, RtpSource::new(id, sink.publication, crate::peer::codec(), 111, epoch, clock)?, true));
                         source.send_replace(Some(id));
@@ -824,11 +822,8 @@ mod tests {
             clock,
         )?;
         let encoder = || -> Result<_> {
-            let mut encoder =
-                rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
+            let mut encoder = audio_encoder()?;
             encoder.bitrate_bps = 128_000;
-            encoder.complexity = 10;
-            encoder.use_cbr = true;
             Ok(encoder)
         };
         let mut actual = encoder()?;
@@ -1157,9 +1152,7 @@ mod tests {
             assert_ne!(fresh.source.id, old);
             assert!(old_packets.try_recv().is_err());
             let InitialMedia::Rtp(packets) = fresh.media else { panic!("expected new audio RTP") };
-            let mut reference = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
-            reference.complexity = 10;
-            reference.use_cbr = true;
+            let mut reference = audio_encoder()?;
             let mut encoded = [0; 1500];
             let length = encode_audio(&mut reference, &mut [0.3, 0.4].repeat(960), *mixer.control.settings.borrow(), &mut encoded)?;
             assert_eq!(&packets[0].payload[..], &encoded[..length]);
@@ -1258,9 +1251,7 @@ mod tests {
             }
             let mixed = received.recv().await.unwrap();
             assert_eq!(mixed.header.timestamp.wrapping_sub(first_timestamp), 960);
-            let mut reference = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
-            reference.complexity = 10;
-            reference.use_cbr = true;
+            let mut reference = audio_encoder()?;
             let mut encoded = [0; 1500];
             for (samples, packet) in [([0.1, 0.2], &first_packets[0]), ([0.2, 0.4], &mixed)] {
                 let length = encode_audio(&mut reference, &mut samples.repeat(960), *control.settings.borrow(), &mut encoded)?;

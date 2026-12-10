@@ -18,7 +18,8 @@ use tokio::sync::Notify;
 
 // Bound assembled AU bytes independently from the packet reordering window.
 const PACKET_WINDOW: u64 = MAX_AU_PACKETS as u64;
-const MEDIA_WINDOW: u64 = 90_000;
+// 300 ms at 90 kHz: enough for several NACK rounds without stalling a full second on loss.
+const MEDIA_WINDOW: u64 = 27_000;
 
 struct Fragment {
     time: u64,
@@ -589,6 +590,7 @@ mod tests {
                 vec![0x44; 700],
             ]
             .concat();
+            let recovered = 3_000 + MEDIA_WINDOW as u32;
             for (timestamp, bytes, missing_tail) in [
                 (0, key.clone(), false),
                 (
@@ -597,7 +599,7 @@ mod tests {
                     true,
                 ),
                 (
-                    93_001,
+                    recovered,
                     if independent {
                         key.clone()
                     } else {
@@ -646,7 +648,7 @@ mod tests {
                             assert!(frame.keyframe);
                             assert_eq!(
                                 frame.presentation_time,
-                                now + Duration::from_nanos(93_001 * 1_000_000_000 / 90_000)
+                                now + Duration::from_nanos(u64::from(recovered) * 1_000_000_000 / 90_000)
                             );
                             assert_eq!(
                                 *requests.borrow(),
@@ -754,11 +756,13 @@ mod vp8_tests {
             let requests = input.video.requests();
             let mut payloader = Vp8Payloader::default();
             let mut sequence = 0;
+            let expired = 3_000 + MEDIA_WINDOW as u32;
+            let recovered = expired + 3_000;
             for (timestamp, keyframe, loss) in [
                 (0, true, false),
                 (3000, false, true),
-                (93001, false, false),
-                (96001, true, false),
+                (expired, false, false),
+                (recovered, true, false),
             ] {
                 let head = if keyframe {
                     super::super::vp8::KEYFRAME_16X16
@@ -794,7 +798,7 @@ mod vp8_tests {
                 }
                 let frame = input.pop()?;
                 match timestamp {
-                    0 | 96001 => {
+                    ts if ts == 0 || ts == recovered => {
                         let frame = frame.expect("complete keyframe recovers");
                         assert!(frame.keyframe);
                         assert_eq!(frame.bytes, bytes);
@@ -837,11 +841,11 @@ mod partition_head_test {
         assert!(input.pop()?.is_none());
         input.push(
             2,
-            93_001,
+            MEDIA_WINDOW,
             Packet {
                 header: Header {
                     sequence_number: 2,
-                    timestamp: 93_001,
+                    timestamp: MEDIA_WINDOW as u32,
                     marker: true,
                     ..Default::default()
                 },

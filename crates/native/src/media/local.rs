@@ -418,6 +418,17 @@ impl Producer {
     }
 }
 
+fn audio_encoder() -> Result<rusty_opus::OpusEncoder> {
+    let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
+    encoder.complexity = 10;
+    encoder.use_cbr = true;
+    encoder.use_inband_fec = true;
+    // SILK LBRR only emits in-band FEC when expected loss is non-zero; 5% enables
+    // lightweight recovery without disabling CELT's pitch prefilter (>8%).
+    encoder.packet_loss_perc = 5;
+    Ok(encoder)
+}
+
 fn encode_audio(
     encoder: &mut rusty_opus::OpusEncoder,
     samples: &mut [f32],
@@ -655,8 +666,8 @@ pub(crate) mod tests {
     #[test]
     fn source_audio_settings_update_the_same_stereo_opus_encoder() -> Result<()> {
         use crate::peer::SourceAudioSettings;
-        let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
-        encoder.use_cbr = true;
+        let mut encoder = audio_encoder()?;
+        assert!(encoder.use_inband_fec && encoder.packet_loss_perc > 0);
         let mut decoder = rusty_opus::OpusDecoder::new(48_000, 2)?;
         let mut encoded = [0u8; 1500];
         let mut decoded = [0.0f32; 1920];
@@ -745,9 +756,8 @@ pub(crate) mod tests {
             epoch,
             clock,
         )?;
-        let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
+        let mut encoder = audio_encoder()?;
         encoder.bitrate_bps = 128_000;
-        encoder.use_cbr = true;
         let mut pcm = [0.0; 1920];
         for (index, frame) in pcm.chunks_exact_mut(2).enumerate() {
             frame[0] = (index as f32 * 0.1).sin() * 0.2;
@@ -810,6 +820,46 @@ pub(crate) mod tests {
         let mut decoder = rusty_opus::OpusDecoder::new(48_000, 2)?;
         assert_eq!(decoder.decode(&first_audio[0].payload, 960, &mut pcm)?, 960);
         assert!(pcm.iter().all(|sample| sample.is_finite()));
+        Ok(())
+    }
+
+    #[test]
+    fn audio_encoder_emits_recoverable_inband_fec_packets() -> Result<()> {
+        use crate::peer::SourceAudioSettings;
+        let mut encoder = audio_encoder()?;
+        assert!(encoder.use_inband_fec);
+        assert_eq!(encoder.packet_loss_perc, 5);
+        let mut decoder = rusty_opus::OpusDecoder::new(48_000, 2)?;
+        let mut encoded = [0u8; 1500];
+        let mut decoded = [0.0f32; 1920];
+        let mut packets = Vec::new();
+        // Low stereo bitrate keeps SILK/Hybrid active so LBRR in-band FEC is embedded.
+        let settings = SourceAudioSettings {
+            bitrate: 24_000,
+            gain: 1.0,
+        };
+        for frame in 0..8 {
+            let mut pcm = [0.0f32; 1920];
+            for (index, pair) in pcm.chunks_exact_mut(2).enumerate() {
+                let at = (frame * 960 + index) as f32 / 48_000.0;
+                let voice = (at * 220.0 * std::f32::consts::TAU).sin() * 0.3
+                    + (at * 440.0 * std::f32::consts::TAU).sin() * 0.2;
+                pair[0] = voice;
+                pair[1] = voice * 0.8;
+            }
+            let length = encode_audio(&mut encoder, &mut pcm, settings, &mut encoded)?;
+            assert_eq!(length, 24_000 / 400);
+            packets.push(encoded[..length].to_vec());
+        }
+        // Encode does not reset FEC settings across frames.
+        assert!(encoder.use_inband_fec && encoder.packet_loss_perc == 5);
+        for packet in &packets[..5] {
+            assert_eq!(decoder.decode(packet, 960, &mut decoded)?, 960);
+        }
+        // Drop packet 5 and recover it via in-band FEC from packet 6.
+        assert_eq!(decoder.decode_fec(&packets[6], 960, &mut decoded)?, 960);
+        let energy: f64 = decoded.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        assert!(energy > 1.0, "expected non-silent FEC recovery, got energy {energy}");
         Ok(())
     }
 }
