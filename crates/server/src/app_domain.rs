@@ -220,17 +220,21 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
     let selected = addresses.first().map(|entry| entry.address.as_str()).unwrap_or("");
     state["lan"] = json!({ "addresses": addresses, "selected": selected });
     if let Some(launch) = app.launch.lock().await.as_ref() {
+        let running = !launch.task.is_finished();
         match &*launch.progress.borrow() {
-            Progress::Starting => state["starting"] = json!(true),
-            Progress::Ready(ready) => ready.describe(state),
+            Progress::Starting if running => state["starting"] = json!(true),
+            Progress::Ready(ready) if running => ready.describe(state),
             Progress::Failed(failure) => {
                 state["reason"] = json!(failure.reason);
                 state["detail"] = json!(failure.display_detail());
             }
+            Progress::Starting | Progress::Ready(_) => {}
         }
         // A temporary public address can be on its way, there, or gone while its site runs.
-        if let Some(address) = &*launch.address.borrow() {
-            state["invitation"] = address_value(address);
+        if running {
+            if let Some(address) = &*launch.address.borrow() {
+                state["invitation"] = address_value(address);
+            }
         }
     }
     Ok(())
@@ -258,13 +262,17 @@ fn address_value(address: &tunnel::Address) -> Value {
 pub(super) async fn diagnostic_state(app: &App) -> Value {
     let guard = app.launch.lock().await;
     let Some(launch) = guard.as_ref() else { return json!({"state":"idle"}) };
+    let running = !launch.task.is_finished();
     let mut status = match &*launch.progress.borrow() {
-        Progress::Starting => json!({"state":"starting"}),
-        Progress::Ready(_) => json!({"state":"ready"}),
+        Progress::Starting if running => json!({"state":"starting"}),
+        Progress::Ready(_) if running => json!({"state":"ready"}),
         Progress::Failed(failure) => failure.diagnostic(),
+        Progress::Starting | Progress::Ready(_) => return json!({"state":"idle"}),
     };
-    if let Some(address) = launch.address.borrow().as_ref() {
-        status["invitation"] = address_value(address);
+    if running {
+        if let Some(address) = launch.address.borrow().as_ref() {
+            status["invitation"] = address_value(address);
+        }
     }
     status
 }
@@ -317,10 +325,16 @@ async fn change_address(app: &App, request: AddressRequest) -> ApiResult {
 /// Whether the public address answers from this computer. It is a report: a failure here can be
 /// this computer's own name service or proxy, so nothing is closed or replaced because of it.
 async fn check_address(State(app): State<Arc<App>>) -> ApiResult {
-    let asked = app.launch.lock().await.as_ref().and_then(|launch| {
-        let origin = launch.address.borrow().as_ref()?.origin()?.to_owned();
-        Some((origin, launch.probe.clone(), launch.address_requests.clone()))
-    });
+    let asked = app
+        .launch
+        .lock()
+        .await
+        .as_ref()
+        .filter(|launch| !launch.task.is_finished())
+        .and_then(|launch| {
+            let origin = launch.address.borrow().as_ref()?.origin()?.to_owned();
+            Some((origin, launch.probe.clone(), launch.address_requests.clone()))
+        });
     let Some((origin, probe, requests)) = asked else {
         return Err((StatusCode::CONFLICT, Json(json!({"detail":"No public address to check"}))));
     };
@@ -397,7 +411,10 @@ pub(super) async fn owner_entry(State(app): State<Arc<App>>) -> ApiResult {
 
 pub(super) async fn owner_target(app: &App) -> Result<String, (StatusCode, Json<Value>)> {
     let launch = app.launch.lock().await;
-    let ready = launch.as_ref().map(|launch| launch.progress.borrow());
+    let ready = launch
+        .as_ref()
+        .filter(|launch| !launch.task.is_finished())
+        .map(|launch| launch.progress.borrow());
     let Some(Progress::Ready(ready)) = ready.as_deref() else {
         return Err((StatusCode::CONFLICT, Json(json!({"detail":"Channel is not ready"}))));
     };
@@ -480,23 +497,32 @@ async fn begin_with_probe(
     }
     if current.is_none() {
         let (progress, receiver) = watch::channel(Progress::Starting);
+        let progress = Arc::new(progress);
         let (stop, stopped) = watch::channel(false);
         let (address_requests, requests) = mpsc::channel(4);
         let (address_state, address) = watch::channel(None);
+        let address_state = Arc::new(address_state);
+        let console = Arc::new(Console::new(request.language.as_deref()));
+        let site = Arc::new(std::sync::Mutex::new(None));
+        let mode = request.mode.clone();
         let owner = app.clone();
-        let task = tokio::spawn(async move {
-            let console = Console::new(request.language.as_deref());
-            log::info!(target: "piik.app", "{}", json!({"event":"site_starting","mode":request.mode}));
-            console.starting(!matches!(request.mode, Mode::Local));
-            let port = owner.port;
-            let link = (requests, address_state);
-            if let Err(failure) = run(owner, request, stopped, link, &progress, &console).await {
-                eprintln!("App startup {}: {}", failure.reason, failure.display_detail());
-                log::error!(target: "piik.app", "{}", failure.diagnostic());
-                console.failed(port);
-                progress.send_replace(Progress::Failed(failure));
-            }
-        });
+        let task = supervise_launch(
+            owner.clone(),
+            mode,
+            console.clone(),
+            address_state.clone(),
+            progress.clone(),
+            site.clone(),
+            run(
+                owner,
+                request,
+                stopped,
+                (requests, address_state),
+                progress,
+                console,
+                site,
+            ),
+        );
         *current = Some(Launch {
             progress: receiver,
             stop,
@@ -509,16 +535,102 @@ async fn begin_with_probe(
     Ok(current.as_ref().unwrap().progress.clone())
 }
 
+struct OwnedSite {
+    domain: Domain,
+    permission: Arc<Permission>,
+    stop_domain: watch::Sender<bool>,
+    service: JoinHandle<anyhow::Result<()>>,
+    link: Option<tunnel::Link>,
+}
+
+async fn retire_site(
+    app: &App,
+    site: &std::sync::Mutex<Option<OwnedSite>>,
+    address_state: &watch::Sender<Option<tunnel::Address>>,
+    mode: &Mode,
+) -> Result<(), Failure> {
+    let owned = site.lock().unwrap_or_else(|error| error.into_inner()).take();
+    let Some(owned) = owned else {
+        address_state.send_replace(None);
+        return Ok(());
+    };
+    // Retire this origin's Native hosts while their domain can still acknowledge Leave.
+    let hosts = {
+        let mut registry = app.registry.lock().await;
+        if registry
+            .local
+            .as_ref()
+            .is_some_and(|local| Arc::ptr_eq(&local.permission, &owned.permission))
+        {
+            registry.local = None;
+        }
+        owned.permission.revoked.send_replace(true);
+        registry
+            .take_domain_hosts(&owned.domain)
+            .map(|(_, host)| host)
+            .collect()
+    };
+    stop_hosts(hosts).await;
+    log::info!(target: "piik.app", "{}", json!({"event":"site_retiring","mode":mode}));
+    owned.stop_domain.send_replace(true);
+    let domain_result = owned.service.await;
+    address_state.send_replace(None);
+    if let Some(link) = owned.link {
+        link.close().await;
+    }
+    domain_result
+        .map_err(|error| Failure::new("local-server", error))?
+        .map_err(|error| Failure::new("local-server", error))?;
+    Ok(())
+}
+
+/// Supervises the inner launch task so normal exit, startup failure, and panics share one retirement path.
+fn supervise_launch<F>(
+    owner: Arc<App>,
+    mode: Mode,
+    console: Arc<Console>,
+    address_state: Arc<watch::Sender<Option<tunnel::Address>>>,
+    progress: Arc<watch::Sender<Progress>>,
+    site: Arc<std::sync::Mutex<Option<OwnedSite>>>,
+    inner: F,
+) -> JoinHandle<()>
+where
+    F: std::future::Future<Output = Result<(), Failure>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        log::info!(target: "piik.app", "{}", json!({"event":"site_starting","mode":mode}));
+        console.starting(!matches!(mode, Mode::Local));
+        let port = owner.port;
+        let inner_result = tokio::spawn(inner).await;
+        let retired = retire_site(&owner, &site, &address_state, &mode).await;
+        let failure = match inner_result {
+            Ok(Ok(())) => retired.err(),
+            Ok(Err(failure)) => Some(retired.err().unwrap_or(failure)),
+            Err(error) => {
+                log::error!(target: "piik.app", "App channel task ended unexpectedly: {error}");
+                Some(Failure::new("local-server", error))
+            }
+        };
+        if let Some(failure) = failure {
+            eprintln!("App startup {}: {}", failure.reason, failure.display_detail());
+            log::error!(target: "piik.app", "{}", failure.diagnostic());
+            console.failed(port);
+            progress.send_replace(Progress::Failed(failure));
+        }
+    })
+}
+
 async fn run(
     app: Arc<App>,
     request: Request,
     mut stopped: watch::Receiver<bool>,
     (mut address_requests, address_state): (
         mpsc::Receiver<Asked>,
-        watch::Sender<Option<tunnel::Address>>,
+        Arc<watch::Sender<Option<tunnel::Address>>>,
     ),
-    progress: &watch::Sender<Progress>,
-    console: &Console,
+    progress: Arc<watch::Sender<Progress>>,
+    console: Arc<Console>,
+    site: Arc<std::sync::Mutex<Option<OwnedSite>>>,
 ) -> Result<(), Failure> {
     let routes =
         web::frontend(&app.config.assets).map_err(|error| Failure::new("configuration", error))?;
@@ -614,6 +726,9 @@ async fn run(
         eprintln!("Certificate SHA-256: {}", certificate.sha256_fingerprint);
     }
     let permission = Arc::new(Permission::new(namespace));
+    let (commands, mut restores) = mpsc::channel::<crate::domain::RestoreDomain>(1);
+    let (stop_domain, mut domain_stopped) = watch::channel(false);
+    let (service_exited, mut service_done) = oneshot::channel::<()>();
     {
         let mut registry = app.registry.lock().await;
         // The site started, so this is how it is published until its person starts it otherwise.
@@ -627,6 +742,23 @@ async fn run(
         if let Err(error) = configured {
             return Err(Failure::new("configuration", error));
         }
+        let service_domain = domain.clone().with_restores(commands);
+        let service = tokio::spawn(async move {
+            let result = service_domain
+                .serve_with_https(http, https, routes, async move {
+                    let _ = domain_stopped.changed().await;
+                })
+                .await;
+            let _ = service_exited.send(());
+            result
+        });
+        *site.lock().unwrap_or_else(|error| error.into_inner()) = Some(OwnedSite {
+            domain: domain.clone(),
+            permission: permission.clone(),
+            stop_domain,
+            service,
+            link: None,
+        });
         registry.local = Some(super::LocalSite {
             origin: origin.clone(),
             domain: domain.clone(),
@@ -634,61 +766,50 @@ async fn run(
             permission: permission.clone(),
         });
     }
-    let (commands, mut restores) = mpsc::channel::<crate::domain::RestoreDomain>(1);
-    let domain = domain.with_restores(commands);
-    let (stop_domain, mut domain_stopped) = watch::channel(false);
-    let mut service = tokio::spawn(domain.clone().serve_with_https(
-        http,
-        https,
-        routes,
-        async move {
-            let _ = domain_stopped.changed().await;
-        },
-    ));
     console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
     // The site is up. Its temporary address is a carrier it outlives, acquired from here on.
     let mut link = matches!(request.mode, Mode::Link)
         .then(|| tunnel::Link::acquiring(app.config.cloudflared.clone(), origin.clone()));
     if let Some(link) = &link {
-        publish(&app, &domain, console, &address_state, link.address()).await;
+        publish(&app, &domain, &console, &address_state, link.address()).await;
     }
     log::info!(target: "piik.app", "{}", json!({"event":"site_ready","mode":request.mode}));
     progress.send_replace(Progress::Ready(ready));
-    let (result, finished_service) = loop {
+    let result = loop {
         tokio::select! {
-            _ = stopped.changed() => break (Ok(()), None),
-            result = &mut service => break (Err(Failure::new("local-server", "The local service stopped")), Some(result)),
+            _ = stopped.changed() => break Ok(()),
+            _ = &mut service_done => break Err(Failure::new("local-server", "The local service stopped")),
             result = async {
                 match &stun {
                     Some(socket) => stun::serve(socket).await,
                     None => pending().await,
                 }
-            } => break (Err(Failure::new("local-network", result.err().map(|error| error.to_string())
-                .unwrap_or_else(|| "Local discovery stopped".into()))), None),
+            } => break Err(Failure::new("local-network", result.err().map(|error| error.to_string())
+                .unwrap_or_else(|| "Local discovery stopped".into()))),
             address = async {
                 match link.as_mut() {
                     Some(link) => link.changed().await,
                     None => pending().await,
                 }
-            } => publish(&app, &domain, console, &address_state, address).await,
+            } => publish(&app, &domain, &console, &address_state, address).await,
             Some((request, taken)) = address_requests.recv() => {
                 if let Some(link) = link.as_mut() {
                     match request {
                         AddressRequest::Replace => {
                             log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
                             let address = link.replace().await;
-                            publish(&app, &domain, console, &address_state, address).await;
+                            publish(&app, &domain, &console, &address_state, address).await;
                             let _ = taken.send(());
                         }
                         AddressRequest::Cancel => {
                             log::info!(target: "piik.app", "{}", json!({"event":"address_cancel"}));
                             let address = link.cancel().await;
-                            publish(&app, &domain, console, &address_state, address).await;
+                            publish(&app, &domain, &console, &address_state, address).await;
                             let _ = taken.send(());
                         }
                         AddressRequest::Checked { origin, reachable } => {
                             let address = link.checked(&origin, reachable);
-                            publish(&app, &domain, console, &address_state, address).await;
+                            publish(&app, &domain, &console, &address_state, address).await;
                             let _ = taken.send(());
                         }
                     }
@@ -730,27 +851,9 @@ async fn run(
             }
         }
     };
-    // Retire this origin's Native hosts while their domain can still acknowledge Leave.
-    let hosts = {
-        let mut registry = app.registry.lock().await;
-        registry.local = None;
-        permission.revoked.send_replace(true);
-        registry.take_domain_hosts(&domain).map(|(_, host)| host).collect()
-    };
-    stop_hosts(hosts).await;
-    log::info!(target: "piik.app", "{}", json!({"event":"site_retiring","mode":request.mode}));
-    stop_domain.send_replace(true);
-    let domain_result = match finished_service {
-        Some(result) => result,
-        None => service.await,
-    };
-    if let Some(link) = link {
-        address_state.send_replace(None);
-        link.close().await;
+    if let Some(owned) = site.lock().unwrap_or_else(|error| error.into_inner()).as_mut() {
+        owned.link = link;
     }
-    domain_result
-        .map_err(|error| Failure::new("local-server", error))?
-        .map_err(|error| Failure::new("local-server", error))?;
     result
 }
 
@@ -1330,5 +1433,176 @@ mod tests {
         let mut get = json!({});
         public.describe(&mut get);
         assert_eq!(get, json!(public));
+    }
+
+    #[tokio::test]
+    async fn inner_launch_panic_retires_local_site_and_stops_advertising_ready() {
+        use super::super::{host_task, Host};
+        use std::path::PathBuf;
+        use std::time::Duration;
+        use uuid::Uuid;
+
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "<html><body>Test</body></html>").unwrap();
+        let app = fixture_app(data.path(), PathBuf::new());
+        let http = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let bind_addr = http.local_addr().unwrap();
+        let origin = format!("http://{bind_addr}");
+        let routes = web::frontend(&app.config.assets).unwrap();
+        let domain = Domain::open(&app.config.data_root.join("domain"), None, origin.clone(), None, vec![]).unwrap();
+        let namespace = app.registry.lock().await.sites.local_namespace().unwrap();
+        let permission = Arc::new(Permission::new(namespace));
+
+        let (progress_tx, mut progress_rx) = watch::channel(Progress::Starting);
+        let progress_tx = Arc::new(progress_tx);
+        let (stop, _stopped) = watch::channel(false);
+        let (address_requests, _requests) = mpsc::channel(4);
+        let (address_state, address) = watch::channel(Some(tunnel::Address::Acquiring { attempt: 1 }));
+        let address_state = Arc::new(address_state);
+        let site = Arc::new(std::sync::Mutex::new(None));
+        let (trigger_panic, wait_panic) = oneshot::channel::<()>();
+
+        let (host_stop, mut host_stopped) = watch::channel(false);
+        let (host_commands, _host_rx) = mpsc::channel(1);
+        let host = Host {
+            preparation: watch::channel(Vec::new()).1,
+            relay_capacity: watch::channel(None).1,
+            credential: "cred".into(),
+            commands: host_commands,
+            ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
+            stop: host_stop,
+            task: host_task(tokio::spawn(async move {
+                let _ = host_stopped.changed().await;
+                Ok(())
+            })),
+        };
+        app.registry
+            .lock()
+            .await
+            .hosts
+            .insert((origin.clone(), domain.identity().0, Uuid::new_v4()), host);
+
+        let inner_app = app.clone();
+        let inner_domain = domain.clone();
+        let inner_permission = permission.clone();
+        let inner_progress = progress_tx.clone();
+        let inner_site = site.clone();
+        let inner_origin = origin.clone();
+        let task = supervise_launch(
+            app.clone(),
+            Mode::Link,
+            Arc::new(Console::new(None)),
+            address_state,
+            progress_tx,
+            site,
+            async move {
+                let (stop_domain, mut domain_stopped) = watch::channel(false);
+                let service = tokio::spawn(inner_domain.clone().serve_with_https(
+                    http,
+                    None,
+                    routes,
+                    async move {
+                        let _ = domain_stopped.changed().await;
+                    },
+                ));
+                *inner_site.lock().unwrap() = Some(OwnedSite {
+                    domain: inner_domain.clone(),
+                    permission: inner_permission.clone(),
+                    stop_domain,
+                    service,
+                    link: None,
+                });
+                inner_app.registry.lock().await.local = Some(super::super::LocalSite {
+                    origin: inner_origin.clone(),
+                    domain: inner_domain.clone(),
+                    mode: Mode::Link,
+                    permission: inner_permission,
+                });
+                inner_progress.send_replace(Progress::Ready(Ready::new(
+                    format!("{inner_origin}/#piik-client=1"),
+                    None,
+                    inner_domain,
+                )));
+                let _ = wait_panic.await;
+                panic!("simulated launch task panic");
+            },
+        );
+        *app.launch.lock().await = Some(Launch {
+            progress: progress_rx.clone(),
+            stop,
+            address_requests,
+            address,
+            probe: public_probe(),
+            task,
+        });
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            progress_rx.wait_for(|state| matches!(state, Progress::Ready(_))),
+        )
+        .await
+        .expect("launch becomes ready")
+        .unwrap();
+        assert!(app.registry.lock().await.local.is_some());
+        assert!(!*permission.revoked.borrow());
+        assert!(owner_target(&app).await.is_ok());
+        assert_eq!(diagnostic_state(&app).await["state"], "ready");
+
+        // Trigger a panic inside the supervised launch task after Ready and registry.local are live.
+        trigger_panic.send(()).unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            progress_rx.wait_for(|state| matches!(state, Progress::Failed(_))),
+        )
+        .await
+        .expect("supervisor publishes Progress::Failed on panic")
+        .unwrap();
+        // Wait for the supervisor task itself to finish.
+        while progress_rx.changed().await.is_ok() {}
+
+        assert!(app.registry.lock().await.local.is_none());
+        assert!(*permission.revoked.borrow());
+        assert!(app.registry.lock().await.hosts.is_empty());
+        assert_eq!(owner_target(&app).await.unwrap_err().0, StatusCode::CONFLICT);
+        let mut state = json!({});
+        describe(&app, &mut state).await.unwrap();
+        assert!(state.get("target").is_none(), "{state}");
+        assert!(state.get("invitation").is_none(), "{state}");
+        assert_eq!(state["reason"], "local-server");
+        let diag = diagnostic_state(&app).await;
+        assert_eq!(diag["state"], "failed");
+        assert_eq!(diag["reason"], "local-server");
+        assert!(diag.get("invitation").is_none(), "{diag}");
+        // The HTTP server was stopped and released its listening socket.
+        TcpListener::bind(bind_addr).await.expect("rebind after panic retirement");
+
+        // Guard check: even if a Launch task finishes while progress still reads Ready, no caller sees Ready.
+        let (stale_progress, stale_rx) = watch::channel(Progress::Ready(Ready::new(
+            format!("{origin}/#piik-client=1"),
+            None,
+            domain,
+        )));
+        let _keep_progress = stale_progress;
+        let (stale_stop, _) = watch::channel(false);
+        let (stale_req, _) = mpsc::channel(1);
+        let (_stale_addr_tx, stale_addr) = watch::channel(Some(tunnel::Address::Acquiring { attempt: 1 }));
+        let finished = tokio::spawn(async {});
+        while !finished.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        *app.launch.lock().await = Some(Launch {
+            progress: stale_rx,
+            stop: stale_stop,
+            address_requests: stale_req,
+            address: stale_addr,
+            probe: public_probe(),
+            task: finished,
+        });
+        assert_eq!(owner_target(&app).await.unwrap_err().0, StatusCode::CONFLICT);
+        let mut stale_state = json!({});
+        describe(&app, &mut stale_state).await.unwrap();
+        assert!(stale_state.get("target").is_none(), "{stale_state}");
+        assert!(stale_state.get("invitation").is_none(), "{stale_state}");
+        assert_eq!(diagnostic_state(&app).await, json!({"state":"idle"}));
     }
 }

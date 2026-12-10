@@ -190,3 +190,43 @@ test("retiring a room during a conversation commit does not read or broadcast fr
     expect(send).not.toHaveBeenCalled();
   } finally { conversation.close(); }
 });
+
+test("transient runtime initialization failures do not poison subsequent retries", async () => {
+  const state = conversationState("host", "reader", "binding", "domain");
+  const send = vi.fn();
+  const initializeRuntime = vi.fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error("wasm_init_failed"))
+    .mockResolvedValueOnce(undefined);
+  const load = vi.spyOn(hosting, "loadRoomHosting")
+    .mockRejectedValueOnce(new Error("room_runtime_unavailable"))
+    .mockResolvedValue({
+      initializeRuntime,
+    } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({
+    context: () => ({ sessionId: "reader", state, connected: true }),
+    host: () => undefined,
+    send,
+    reply: vi.fn(),
+  });
+  try {
+    // Concurrent callers sharing the first rejected load both fail, and clear the poisoned slot.
+    const first = conversation.initialize();
+    const joined = conversation.initialize();
+    await expect(first).rejects.toThrow("room_runtime_unavailable");
+    await expect(joined).rejects.toThrow("room_runtime_unavailable");
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // A failure during WASM runtime init also clears the slot so the next attempt can retry.
+    await expect(conversation.initialize()).rejects.toThrow("wasm_init_failed");
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(initializeRuntime).toHaveBeenCalledTimes(1);
+
+    // Subsequent initialize retries cleanly and enables conversation sends.
+    await expect(conversation.initialize()).resolves.toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(initializeRuntime).toHaveBeenCalledTimes(2);
+
+    await conversation.send({ type: "history", roomId: "room" }, "request-1");
+    expect(send).toHaveBeenCalledOnce();
+  } finally { conversation.close(); }
+});
