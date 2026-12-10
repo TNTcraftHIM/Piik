@@ -19,7 +19,7 @@ fn application_class<'local>(env: &mut Env<'local>, app: &JObject<'_>, name: &st
 
 pub(super) fn surface_encoder(
     mime: &str, settings: Option<crate::capture::Settings>, execution: crate::capture::EncodingExecution,
-) -> Result<Option<String>> {
+) -> Result<Option<SurfaceEncoder>> {
     let context = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
     let (width, height, fps, bitrate) = settings
@@ -36,13 +36,22 @@ pub(super) fn surface_encoder(
             EncodingExecution::Hardware => "hardware",
             EncodingExecution::Software => "software",
         })?;
-        let name = env.call_static_method(class, jni_str!("surfaceEncoder"),
-            jni_sig!((java.lang.String, int, int, int, int, java.lang.String) -> java.lang.String),
+        let selection = env.call_static_method(class, jni_str!("surfaceEncoder"),
+            jni_sig!((java.lang.String, int, int, int, int, java.lang.String) -> tv.piik.android.VideoEncoders::Selection),
             &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into(), (&execution).into()],
         )?.l()?;
-        if name.is_null() { return Ok(None); }
-        Ok(Some(JString::cast_local(env, name)?.mutf8_chars(env)?.to_string()))
+        if selection.is_null() { return Ok(None); }
+        let name = env.get_field(&selection, jni_str!("name"), jni_sig!(java.lang.String))?.l()?;
+        let name = JString::cast_local(env, name)?.mutf8_chars(env)?.to_string();
+        let profile = env.get_field(&selection, jni_str!("profile"), jni_sig!(int))?.i()?;
+        let level = env.get_field(&selection, jni_str!("level"), jni_sig!(int))?.i()?;
+        Ok(Some(SurfaceEncoder { name, avc: (profile != 0).then_some((profile, level)) }))
     })
+}
+
+pub(super) struct SurfaceEncoder {
+    pub name: String,
+    pub avc: Option<(i32, i32)>,
 }
 
 pub(super) struct EncoderMetadata {

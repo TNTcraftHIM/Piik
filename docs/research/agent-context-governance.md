@@ -34,10 +34,10 @@ path-scoped context, on-demand skills or linked docs, and by removing
 duplication, completed history and stale conclusions; raising the ceiling is
 not the default remedy.
 
-Anthropic's context-engineering guidance similarly documents *context rot*,
-observing that recall degrades as active context grows with long secondary
-references, stale work ledgers or oversized on-demand skills even when a root
-entry file fits under loader limits.
+Anthropic's context-engineering guidance discusses *context rot*: information
+recall can degrade as the context's token count grows. It recommends curating
+the complete context, including system instructions, tools, external data and
+message history.
 
 Sources:
 

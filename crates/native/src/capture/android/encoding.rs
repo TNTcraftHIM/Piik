@@ -86,12 +86,16 @@ impl Codec {
 
     fn start(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         let mime = mime(video_codec);
-        let codec = if execution != EncodingExecution::Auto || matches!(video_codec, VideoCodec::Hevc { .. } | VideoCodec::Av1) {
-            let name = super::platform::surface_encoder(mime, Some(settings), execution)?
-                .ok_or_else(|| anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"))?;
-            MediaCodec::from_codec_name(&name)
-        } else { MediaCodec::from_encoder_type(mime) }
-            .ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
+        let selection = if execution == EncodingExecution::Auto && video_codec == VideoCodec::Vp8 {
+            None
+        } else {
+            Some(super::platform::surface_encoder(mime, Some(settings), execution)?
+                .ok_or_else(|| anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"))?)
+        };
+        let codec = match &selection {
+            Some(selection) => MediaCodec::from_codec_name(&selection.name),
+            None => MediaCodec::from_encoder_type(mime),
+        }.ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
         let name = codec.name().context("read Android encoder name")?;
         let metadata = super::platform::encoder_metadata(&name, mime)?;
         let cbr = metadata.cbr;
@@ -124,6 +128,11 @@ impl Codec {
         }
         if matches!(video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
             format.set_i32("max-bframes", 0);
+        }
+        if let Some((profile, level)) = selection.and_then(|selection| selection.avc) {
+            format.set_i32("profile", profile);
+            format.set_i32("level", level);
+            log::info!(target: "piik.encoder", "Android AVC encoder configuration provider={name} profile={profile} level={level}");
         }
         codec.configure(&format, None, MediaCodecDirection::Encoder)
             .context("configure Android MediaCodec")?;
