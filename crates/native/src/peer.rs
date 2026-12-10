@@ -2810,7 +2810,7 @@ impl Driver {
                     let candidate_source = plan.udp_preparation.and_then(|_| self.pairs[&id].pc.candidate_source());
                     self.close_preparation(id, PreparationOutcome::Superseded).await;
                     let pair = self.pairs.get_mut(&id).unwrap();
-                    let direct = plan.udp_preparation.is_some() && pair.pc.selected_direct().await.unwrap_or(false);
+                    let direct = pair.pc.selected_direct().await.unwrap_or(false);
                     pair.preparation_result = pair.preparation_result.filter(|state| direct && *state == PreparationState::Selected);
                     if let Some(grant) = plan.udp_preparation {
                         let urls = self.ice.iter().flat_map(|server| server.urls.iter().map(String::as_str));

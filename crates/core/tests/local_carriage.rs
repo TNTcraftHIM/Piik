@@ -14,8 +14,11 @@ use support::RoomNetwork;
 use uuid::Uuid;
 const N: usize = 8;
 fn command(net: &mut RoomNetwork, s: Uuid, v: Value) {
+    command_at(net, s, v, 100);
+}
+fn command_at(net: &mut RoomNetwork, s: Uuid, v: Value, now: u64) {
     let kind = v["type"].as_str().unwrap().to_owned();
-    let out = net.command(s, v);
+    let out = net.command_at(s, v, now);
     let errors: Vec<_> = out
         .events
         .iter()
@@ -105,6 +108,26 @@ impl Net {
         self.net.deliver(effect);
     }
     fn settle(&mut self) {
+        let (linked_auto, reverse, mixed, direct) =
+            (self.linked_auto, self.reverse, self.mixed, self.direct);
+        self.settle_links(100, |edge| {
+            if linked_auto {
+                [(0, 1), (0, 3), (0, 5), (1, 6), (1, 7)].contains(&edge)
+            } else if reverse {
+                [(0, 1), (0, 4), (2, 4), (2, 3)].contains(&edge)
+            } else if mixed {
+                [(0, 1), (1, 2), (2, 3), (2, 5), (2, 6), (1, 7)].contains(&edge)
+            } else if direct {
+                // This control makes the Apps' service legs unavailable, so a
+                // retained working helper route cannot mask Browser independence.
+                [(0, 1), (1, 2), (2, 3), (0, 4), (3, 4)].contains(&edge)
+            } else {
+                [(0, 1), (1, 2), (2, 3), (1, 4), (2, 4)].contains(&edge)
+            }
+        });
+    }
+
+    fn settle_links(&mut self, now: u64, connects: impl Fn((usize, usize)) -> bool) {
         let mut turns = 0;
         while let Some((a, pair, peer)) = self.sockets.iter().enumerate().find_map(|(a, s)| {
             self.net
@@ -120,32 +143,21 @@ impl Net {
             let b = self.sessions.iter().position(|s| *s == peer).unwrap();
             let edge = (a.min(b), a.max(b));
             self.observed.insert(edge);
-            let allow = if self.linked_auto {
-                [(0,1), (0,3), (0,5), (1,6), (1,7)].contains(&edge)
-            } else if self.reverse {
-                [(0, 1), (0, 4), (2, 4), (2, 3)].contains(&edge)
-            } else if self.mixed {
-                [(0, 1), (1, 2), (2, 3), (2, 5), (2, 6), (1, 7)].contains(&edge)
-            } else if self.direct {
-                // This control makes the Apps' service legs unavailable, so a
-                // retained working helper route cannot mask Browser independence.
-                [(0, 1), (1, 2), (2, 3), (0, 4), (3, 4)].contains(&edge)
-            } else {
-                [(0, 1), (1, 2), (2, 3), (1, 4), (2, 4)].contains(&edge)
-            };
-            if allow {
+            if connects(edge) {
                 for i in [a, b] {
-                    command(
+                    command_at(
                         &mut self.net,
                         self.sockets[i],
                         json!({"type":"link_state","pairId":pair,"state":"connected"}),
+                        now,
                     );
                 }
             } else {
-                command(
+                command_at(
                     &mut self.net,
                     self.sockets[a],
                     json!({"type":"link_state","pairId":pair,"state":"failed"}),
+                    now,
                 );
             }
         }
@@ -503,6 +515,79 @@ fn required_carriage_does_not_depend_on_a_linked_app() {
 }
 
 #[test]
+fn failed_linked_display_recovers_while_the_browser_keeps_playing() {
+    let mut n = Net::new();
+    command(&mut n.net, n.sockets[3], json!({"type":"set_helper","helperSessionId":null}));
+    let screen = n.screen(0);
+    let link = |n: &Net, sender: usize, receiver: usize| {
+        n.net.state(n.sockets[receiver]).pairs.iter()
+            .find(|p| p.peer_id == n.sessions[sender])
+            .map(|p| p.id)
+    };
+    let prove = |n: &mut Net, sender: usize, receiver: usize, proof: &str, now: u64| {
+        let pair = link(n, sender, receiver).expect("transport exists");
+        let flow = n.net.state(n.sockets[receiver]).pairs.iter()
+            .find(|p| p.id == pair).unwrap().incoming.iter()
+            .find(|f| f.publication_id == screen).expect("input is prepared").id;
+        command_at(&mut n.net, n.sockets[receiver],
+            json!({"type":"flow_state","pairId":pair,"flowId":flow,"state":proof}), now);
+    };
+
+    let direct = link(&n, 0, 3).expect("Browser transport was offered");
+    for endpoint in [0, 3] {
+        command(&mut n.net, n.sockets[endpoint],
+            json!({"type":"link_state","pairId":direct,"state":"connected"}));
+    }
+    n.seen.insert(direct);
+    prove(&mut n, 0, 3, "decoded", 100);
+
+    command(&mut n.net, n.sockets[3],
+        json!({"type":"set_helper","helperSessionId":n.sessions[2]}));
+    n.receive("browser-screen", screen, 3);
+    n.settle_links(100, |edge| [(0, 2), (0, 3)].contains(&edge));
+    assert!(n.observed.contains(&(2, 3)), "the original display transport was attempted");
+    assert!(n.edges("screen", screen).contains(&(0, 3)));
+    assert!(link(&n, 2, 3).is_none(), "the failed transport was retired");
+
+    let retry_at = 5_100;
+    let due = n.net.authority.expire(retry_at);
+    n.net.deliver(due);
+    let retried = link(&n, 2, 3).expect("a playing fallback still needs the local display transport");
+    n.settle_links(retry_at, |edge| [(0, 2), (0, 3), (2, 3)].contains(&edge));
+    prove(&mut n, 0, 2, "forwardable", retry_at);
+    assert!(n.edges("screen", screen).contains(&(0, 3)), "old picture remains selected during preparation");
+    assert!(!n.edges("screen", screen).contains(&(2, 3)), "App transport and forwarding proof cannot replace decoded Browser proof");
+    prove(&mut n, 2, 3, "decoded", retry_at);
+    assert!(n.edges("screen", screen).contains(&(0, 3)), "the incumbent stays selected until presentation proof");
+    prove(&mut n, 2, 3, "switch_ready", retry_at);
+    assert_eq!(n.edges("screen", screen), [(0, 2), (2, 3)]);
+
+    let next = n.net.authority.expire(retry_at + 5_000);
+    n.net.deliver(next);
+    assert_eq!(link(&n, 2, 3), Some(retried), "the selected display keeps its working pair");
+    assert_eq!(n.edges("screen", screen), [(0, 2), (2, 3)]);
+}
+
+#[test]
+fn linked_app_capture_keeps_its_selected_local_display() {
+    let mut n = Net::new();
+    n.mixed = true;
+    let screen = n.screen(2);
+    n.prove_screen(screen);
+    let display_pair = |n: &Net| {
+        n.net.state(n.sockets[3]).pairs.iter()
+            .find(|p| p.peer_id == n.sessions[2]).unwrap().id
+    };
+    let before = display_pair(&n);
+    assert_eq!(n.edges("screen", screen), [(2, 3)]);
+
+    let due = n.net.authority.expire(5_100);
+    n.net.deliver(due);
+    assert_eq!(display_pair(&n), before);
+    assert_eq!(n.edges("screen", screen), [(2, 3)]);
+}
+
+#[test]
 fn linked_final_delivery_does_not_use_a_slot_or_exempt_other_outputs() {
     for kind in ["native-screen", "browser-screen", "voice", "file", "watch", "native-watch"] {
         let mut n = Net::new();
@@ -703,7 +788,7 @@ fn proposed_browser_and_app_screen_copies_share_actual_startup_and_writer_refusa
     }
     n.settle();
     let raw = n.activity_edges("screen", screen);
-    assert_eq!(raw, [(0,1), (0,3), (0,5), (1,6), (1,7)]);
+    assert_eq!(raw, [(0, 1), (0, 3), (0, 5), (1, 6), (1, 7)]);
 
     let state = |n: &Net, endpoint: usize| n.net.state(n.sockets[endpoint]).clone();
     let mut page = ForwardingBudget::default();

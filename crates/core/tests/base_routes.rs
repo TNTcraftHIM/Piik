@@ -4715,6 +4715,8 @@ fn coordinated_udp_preparation_regrants_the_same_pair_for_either_returning_endpo
         assert_eq!(current.id, original.id);
         assert_eq!(pair(&network, resumed, counterpart_session).udp_preparation, current.udp_preparation);
         let grant = current.udp_preparation.unwrap().0;
+        assert_eq!(grant.get_version_num(), 8);
+        assert_eq!(grant.get_variant(), uuid::Variant::RFC4122);
         assert_ne!(grant, old_grant);
 
         for (from, to) in [(resumed, counterpart), (counterpart, resumed)] {
