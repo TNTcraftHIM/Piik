@@ -195,6 +195,16 @@ pub(crate) enum RtcPairEvent {
     PreparationFinished {
         outcome: PreparationOutcome,
     },
+    PreparationInitialSurveyFinished {
+        /// Destinations whose initial STUN transaction was started.
+        destinations_attempted: usize,
+        /// Successful STUN datagram sends, including retransmissions.
+        requests_sent: usize,
+        /// Binding successes with an IPv4 mapping accepted by the transaction.
+        responses_accepted: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        send_os_error: Option<i32>,
+    },
     PreparationChecksFinished {
         #[serde(flatten)]
         checks: PreparationChecks,

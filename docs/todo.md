@@ -82,6 +82,10 @@ independent networks continue under [Next](#next).
   compatible picture and independent audio when a candidate loses its allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
+  Determine whether a failed AV1 trial incorrectly prevents an independently
+  supported HEVC candidate, without repeating the unchanged failed encoding.
+  On Linux, check provider fallback when Playing succeeds but the first encoded
+  frame fails; distinguish that failure from pipeline initialization.
   [Android evidence](./verification-status.md#windows-and-android)
   Compare the switching viewer's selected picture, handoff gap and visible
   detail with compatible-only playback under constrained uplink contention.
@@ -130,8 +134,9 @@ independent networks continue under [Next](#next).
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
   For the beta.136 campus Windows-to-cellular App failure, correlate the phone's
-  candidate collection and signaling with the computer's applied answer and
-  subsequent ICE failure. The computer's working local preview and terminal
+  App/page linkage, assigned media path and candidate signaling with the
+  computer's Native preparation attempt, applied answer and subsequent ICE
+  failure. The computer's working local preview and terminal
   candidate statistics do not establish the remote failure's cause.
 ### Reports awaiting field reproduction or retest
 
