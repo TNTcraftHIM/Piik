@@ -800,6 +800,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         snapshot_form: Default::default(),
         version: piik_core::PRODUCT_VERSION,
         name: "Owned".into(),
+        avatar: None,
         credential: None,
         owner_key: None,
         session_id: None,

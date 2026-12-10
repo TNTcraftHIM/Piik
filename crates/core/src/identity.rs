@@ -19,6 +19,8 @@ pub struct User {
     pub name: String,
     pub avatar: Option<String>,
     pub version: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
     #[serde(skip)]
     credential: [u8; 32],
 }
@@ -30,6 +32,7 @@ impl User {
             name: self.name.clone(),
             avatar: self.avatar.clone(),
             credential: self.credential,
+            unlisted: self.unlisted,
         }
     }
 
@@ -38,6 +41,7 @@ impl User {
             id: self.id,
             name: self.name.clone(),
             version: self.version.clone(),
+            unlisted: self.unlisted,
         }
     }
     pub fn profile(&self) -> crate::wire::UserInfo {
@@ -76,7 +80,7 @@ impl User {
     }
 }
 
-pub(crate) fn valid_member_name(name: &str) -> bool {
+pub fn valid_member_name(name: &str) -> bool {
     name == name.trim() && name.encode_utf16().count() <= MEMBER_NAME_UTF16_LIMIT
 }
 
@@ -131,6 +135,7 @@ pub struct Admission<'a> {
     pub owner_key: Option<&'a str>,
     pub resume: Option<&'a str>,
     pub name: &'a str,
+    pub avatar: Option<&'a str>,
     pub app_forwarding_limit: Option<Option<u32>>,
     pub app_forwarding_seq: u64,
 }
@@ -176,6 +181,10 @@ impl Endpoint {
 }
 
 impl Identity {
+    pub fn listed_user_count(&self) -> usize {
+        self.users.values().filter(|user| !user.unlisted).count()
+    }
+
     pub fn profiles(
         &self,
         ids: Option<&[Uuid]>,
@@ -202,13 +211,15 @@ impl Identity {
         }
         let query = query.to_lowercase();
         let matches = |user: &&User| {
-            query.is_empty()
-                || user
-                    .name
+            if query.is_empty() {
+                !user.unlisted
+            } else {
+                user.name
                     .nfc()
                     .collect::<String>()
                     .to_lowercase()
                     .contains(&query)
+            }
         };
         let start = after.map_or(Unbounded, Excluded);
         let mut page = self
@@ -222,7 +233,7 @@ impl Identity {
             .map(User::profile)
             .collect();
         let (has_more, total) = if query.is_empty() {
-            (page.next().is_some(), self.users.len())
+            (page.next().is_some(), self.listed_user_count())
         } else {
             let remaining = page.count();
             let earlier = after.map_or(0, |cursor| {
@@ -285,11 +296,18 @@ impl Identity {
         if let Some(key) = owner_key {
             return key == self.owner_key
                 && self.users.get(&self.owner_id).is_none_or(|user| {
-                    user.credential != digest(&self.owner_credential())
+                    user.credential != digest(&self.owner_credential()) || user.unlisted
                 });
         }
-        // A supplied personal credential must already belong to a stored user.
-        credential.is_none()
+        // A supplied personal credential must already belong to a stored user;
+        // returning while unlisted restores directory visibility and persists.
+        match credential {
+            None => true,
+            Some(value) => self
+                .user_for_credential(value)
+                .and_then(|id| self.users.get(&id))
+                .is_some_and(|user| user.unlisted),
+        }
     }
 
     pub fn admit(
@@ -302,6 +320,12 @@ impl Identity {
         let name = input.name.trim();
         if !valid_member_name(name) {
             return Err("invalid_name");
+        }
+        if input
+            .avatar
+            .is_some_and(|value| !crate::wire::valid_identity_image(value))
+        {
+            return Err("invalid_identity_image");
         }
         let existing = input
             .credential
@@ -336,13 +360,19 @@ impl Identity {
         } else {
             Uuid::new_v4().to_string()
         };
-        let user = self.users.entry(user_id).or_insert_with(|| User {
-            id: user_id,
-            name: name.to_owned(),
-            avatar: None,
-            version: profile_version(name, &None),
-            credential: digest(&credential),
+        let user = self.users.entry(user_id).or_insert_with(|| {
+            let avatar = input.avatar.map(str::to_owned);
+            let version = profile_version(name, &avatar);
+            User {
+                id: user_id,
+                name: name.to_owned(),
+                avatar,
+                version,
+                unlisted: false,
+                credential: digest(&credential),
+            }
         });
+        user.unlisted = false;
         if owner {
             user.credential = digest(&credential);
         }
@@ -417,11 +447,15 @@ impl Identity {
         let mut restored = BTreeMap::new();
         for user in users {
             user.validate()?;
+            if user.id == owner_id && user.unlisted {
+                return Err("invalid_state");
+            }
             let user = User {
                 version: profile_version(&user.name, &user.avatar),
                 id: user.id,
                 name: user.name,
                 avatar: user.avatar,
+                unlisted: user.unlisted,
                 credential: user.credential,
             };
             if restored.insert(user.id, user).is_some() {
@@ -466,6 +500,8 @@ pub struct StoredUser {
     #[serde(deserialize_with = "crate::wire::avatar")]
     pub avatar: Option<String>,
     pub credential: [u8; 32],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
 }
 
 impl StoredUser {
@@ -507,7 +543,35 @@ mod tests {
             credential,
             resume,
             name: "Friend",
+            avatar: None,
         }
+    }
+
+    #[test]
+    fn join_avatar_applies_only_to_new_identities_and_validates_image_data() {
+        let mut identity = Identity::new("owner".into());
+        let valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+        let second_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let mut bad = input(None, None, None);
+        bad.avatar = Some("https://example.invalid/avatar.png");
+        assert_eq!(identity.admit(&BTreeSet::new(), bad, Uuid::new_v4(), 0).err(), Some("invalid_identity_image"));
+
+        let mut fresh = input(None, None, None);
+        fresh.name = "Ada";
+        fresh.avatar = Some(valid_png);
+        let first = identity.admit(&BTreeSet::new(), fresh, Uuid::new_v4(), 0).unwrap();
+        let uid = user(&identity, &first);
+        assert_eq!(identity.users[&uid].name, "Ada");
+        assert_eq!(identity.users[&uid].avatar.as_deref(), Some(valid_png));
+
+        // Returning with the saved credential keeps the saved channel profile intact.
+        let mut returning = input(None, Some(&first.credential), None);
+        returning.name = "Changed";
+        returning.avatar = Some(second_png);
+        let second = identity.admit(&BTreeSet::new(), returning, Uuid::new_v4(), 10).unwrap();
+        assert_eq!(user(&identity, &second), uid);
+        assert_eq!(identity.users[&uid].name, "Ada");
+        assert_eq!(identity.users[&uid].avatar.as_deref(), Some(valid_png));
     }
 
     #[test]

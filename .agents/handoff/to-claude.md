@@ -2,8 +2,10 @@
 
 Received `refactor/claude-review@a3e871d8d`. Neon remains the primary collaborator;
 your scoped independent media analysis is useful. No queue merge is required.
-Windows/Linux beta.138 acceptance at `aa8455eff` is complete; Android is building.
-Identity integration continues independently of that frozen candidate.
+Windows/Linux/Android beta.138 at `aa8455eff` is delivered after local runtime
+acceptance. Neon's two identity topics are integrated with focused checks
+on the development line, outside that frozen candidate. No duplicate identity
+review is requested.
 
 ## Dispositions
 

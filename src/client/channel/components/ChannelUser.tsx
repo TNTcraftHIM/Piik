@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { PawnSvg, type PawnVoice } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
@@ -81,10 +81,10 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, description, voicePlayback, onPreviewAvatar }: {
+export function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar }: {
   id: string; name: string; self: boolean; owner: boolean; online: boolean;
   roomActivity?: PersonActivity; description?: string;
-  avatar?: string; voicePlayback?: VoicePlaybackControls; onPreviewAvatar?: () => void;
+  avatar?: string; voicePlayback?: VoicePlaybackControls; actions?: ReactNode; onPreviewAvatar?: () => void;
 }) {
   const { t } = useCopy();
   const [preview, setPreview] = useState(false);
@@ -103,12 +103,13 @@ export function ChannelUser({ id, name, avatar, self, owner, online, roomActivit
           {(description || owner) && <small>{description || t("channel.user.roomOwner")}</small>}
         </div>
       </div>
-      {(roomActivity || listen) && <div className="c3-person-actions">
+      {(roomActivity || listen || actions) && <div className="c3-person-actions">
         {roomActivity && <ChannelActivityIndicators {...roomActivity} />}
         {listen && <AudioVolumeMenu volume={volume} onVolume={value => listen.setVoiceVolume(id, value)} label="voice.personVolume" heading={name}>
           <Btn icon={muted ? "speakerOff" : "speaker"} size="dense" quiet title="voice.listenPerson"
             pressed={!muted} onClick={() => listen.setVoiceMuted(id, !muted)} />
         </AudioVolumeMenu>}
+        {actions}
       </div>}
     </div>
     {preview && avatar && <ChannelImageDialog src={avatar} name={t("channel.user.avatar", { name })} onClose={() => setPreview(false)} />}

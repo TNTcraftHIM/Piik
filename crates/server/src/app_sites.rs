@@ -17,6 +17,13 @@ pub enum QuitPreference {
     Quit,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DefaultProfile {
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
 #[derive(PartialEq, Serialize)]
 pub(super) struct Bookmark {
     pub id: Uuid,
@@ -55,6 +62,19 @@ impl Sites {
         self.0.execute(
             "INSERT INTO app_setting(key,value) VALUES('quit_preference',?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&choice)?],
+        )?;
+        Ok(())
+    }
+    pub fn default_profile(&self) -> Result<DefaultProfile> {
+        let saved: Option<String> = self.0.query_row(
+            "SELECT value FROM app_setting WHERE key='default_profile'", [], |row| row.get(0),
+        ).optional()?;
+        Ok(saved.map(|value| serde_json::from_str(&value)).transpose()?.unwrap_or_default())
+    }
+    pub fn set_default_profile(&self, profile: &DefaultProfile) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('default_profile',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(profile)?],
         )?;
         Ok(())
     }

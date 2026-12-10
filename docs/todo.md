@@ -469,18 +469,6 @@ independent networks continue under [Next](#next).
 
 ### Planned implementation and acceptance
 
-- [ ] **Reusable personal profile.** Implement an App-default nickname/avatar
-  in the launcher's shared identity strip for first entry to approved new
-  channels. Reuse the existing profile editor and preserve already-saved
-  channel profiles and independent credentials. Browser-only reuse remains
-  within the origin; no cross-device account machinery is requested.
-- [ ] **Offline member list cleanup.** Implement the accepted directory cleanup
-  through the existing channel-management authority. Retain identities,
-  credentials, room grants and historical author links; restore the entry on
-  authenticated return. Keep profile lookup available for history and mentions.
-  [Identity semantics and rationale](./research/channel-storage-and-identity.md#identity-and-profile-reading)
-  own the decision; permanent identity deletion is outside this work.
-
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the

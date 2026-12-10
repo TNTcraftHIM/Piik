@@ -12,8 +12,16 @@
 .lr-launcher-identity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-launcher-identity small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); margin-inline-start: 7px; color: var(--muted); }
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
-.lr-launcher-sites { display: grid; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
+.lr-launcher-sites { display: grid; flex: 1 1 auto; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
+.lr-launcher-profile { display: flex; align-items: center; gap: 8px; flex: none; margin-top: auto; padding: 10px 12px 0; border-top: 1px solid var(--line); min-width: 0; }
+.lr-launcher-profile > svg { flex: none; width: 26px; height: 34px; }
+.lr-launcher-profile[data-unnamed] .c3-profile-label strong { color: var(--muted); font-weight: var(--type-weight-regular); }
+.lr-launcher-profile .c3-profile-pawn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
+.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-profile { justify-content: center; padding: 8px 4px 0; }
+@media (any-pointer: coarse) {
+  .lr-launcher-profile .c3-profile-pawn { --button-size: var(--control-compact-size); }
+}
 .lr-launcher-main { grid-area: 2 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; scroll-margin-block-start: var(--native-caption-height, 0px); }
 .lr-launcher-main > * { flex: none; }
 .lr-launcher-welcome { position: relative; padding: 0 0 clamp(8px, 2vh, 18px); }

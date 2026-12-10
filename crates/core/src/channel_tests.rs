@@ -146,6 +146,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                             ..PeerCapabilities::default()
                         },
                         name: "Participant",
+                        avatar: None,
                         credential: None,
                         owner_key: (index == 0).then_some("owner"),
                         resume: None,
@@ -307,6 +308,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
             id: Uuid::new_v4(),
             name: "名".repeat(40),
             version: "a".repeat(64),
+            unlisted: false,
         })
         .collect();
     for index in 0..64 {
@@ -394,6 +396,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
             name: user.name.clone(),
             avatar: Some(picture.clone()),
             credential: [255; 32],
+            unlisted: false,
         })
         .collect();
     durable.header.hosted_rooms = state
@@ -474,6 +477,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
                     ..PeerCapabilities::default()
                 },
                 name: "Owner",
+                avatar: None,
                 credential: None,
                 owner_key: Some("owner"),
                 resume: None,
@@ -581,6 +585,7 @@ fn consecutive_profile_and_domain_patches_merge_before_projection() {
                     ..PeerCapabilities::default()
                 },
                 name: "Owner",
+                avatar: None,
                 credential: None,
                 owner_key: Some("owner"),
                 resume: None,
@@ -676,6 +681,7 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
                     ..PeerCapabilities::default()
                 },
                 name,
+                avatar: None,
                 credential,
                 owner_key,
                 resume: None,

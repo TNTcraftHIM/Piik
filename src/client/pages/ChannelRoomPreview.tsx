@@ -612,7 +612,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       await watchPlayers.values().next().value?.patch(patch);
     },
     loadProfiles: async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id)),
-    queryProfiles: query => queryPreviewProfiles([...profiles.values()], query),
+    queryProfiles: query => queryPreviewProfiles(query.query?.trim()
+      ? [...profiles.values()]
+      : [...profiles.values()].filter(user => !users.find(summary => summary.id === user.id)?.unlisted), query),
     messagesByRoom,
     interactionsByRoom: sample.channel.interactionsByRoom,
     ownedScreens, localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,

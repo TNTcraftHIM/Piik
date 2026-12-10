@@ -3,32 +3,58 @@ import { BackButton, Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { useProfileDirectory } from "../use-channel";
-import type { ChannelUser as User } from "../protocol";
+import { can, type ChannelUser as User } from "../protocol";
 import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
+import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
-import { memo, useEffect, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+
+function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
+  name: string; busy: boolean; disabled: boolean; onHide(): Promise<void>;
+}) {
+  const { t } = useCopy();
+  const { error, run } = useSettingsAction();
+  return <div className="c3-person-hide-control">
+    <ChannelInlineConfirm icon="eyeOff" size="dense" triggerStyle="quiet-icon"
+      label={t("channel.people.hideOffline")}
+      accessibleLabel={t("channel.people.hideOfflineLabel", { name })}
+      question={t("channel.people.hideOfflineConfirm", { name })}
+      busy={busy} disabled={disabled}
+      onConfirm={() => { void run(onHide); }} />
+    <ChannelSettingsError error={error} />
+  </div>;
+}
 
 export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onBack, notice }: {
   channel: ChannelController; roomId: string; active: boolean; inert?: boolean; onBack(): void; notice?: ReactNode;
 }) {
   const { t } = useCopy();
   const { state, self } = channel;
-  const query = useMemo(() => ({}), [state?.channel.id, self?.id]);
-  const directory = useProfileDirectory(channel.queryProfiles, query, active ? state?.users : undefined);
+  const connected = channel.connection === "connected";
+  const [connectionState, setConnectionState] = useState({ connected, epoch: 0 });
+  if (connectionState.connected !== connected) {
+    setConnectionState({ connected, epoch: connected ? connectionState.epoch + 1 : connectionState.epoch });
+  }
+  const listedUsers = useMemo(() => state?.users.filter(user => !user.unlisted), [state?.users]);
+  const query = useMemo(() => ({}), [state?.channel.id, self?.id, channel.sessionId, state?.channel.directoryVersion, connectionState.epoch]);
+  const directory = useProfileDirectory(channel.queryProfiles, query, active ? listedUsers : undefined);
   const { loading, failed } = directory;
   useEffect(() => {
-    if (!active || channel.connection !== "connected") return;
+    if (!active || !connected) return;
     if (directory.next === undefined) void directory.load();
     else void channel.loadProfiles(directory.ids).catch(() => {});
-  }, [active, query, channel.connection]);
+  }, [active, query, connected]);
   const online = onlineUserIds(state);
+  const sessionUsers = new Set(state?.sessions.map(session => session.userId) ?? []);
   const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>();
   const groups: { label: string; users: User[] }[] = [
     { label: t("channel.people.thisRoom"), users: [] },
     { label: t("channel.people.online"), users: [] },
     { label: t("channel.people.offline"), users: [] },
   ];
-  const ids = new Set([...(state?.users.map(user => user.id) ?? []), ...directory.ids]);
+  const ids = new Set([...(listedUsers?.map(user => user.id) ?? []), ...directory.ids]);
   // A new identity can sort before the last cursor while the panel is closed.
   const missingAfterLastPage = directory.next === null && ids.size < (state?.channel.userCount ?? 0);
   for (const id of ids) {
@@ -38,10 +64,23 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   const listeningUsers = new Set(listeningVoicePublications(state, channel.sessionId, channel.streams).map(publication => publication.userId));
   const activities = new Map(state ? roomActivityPeople(state, roomId, channel.profiles, channel).map(user => [user.id, user]) : []);
   const roomOwner = state?.channel.rooms.find(room => room.id === roomId)?.creatorId;
+  const canHideOffline = can(state?.channel, "manage_site");
   const duplicates = duplicateMemberNames(groups.flatMap(group => group.users));
-  const row = (user: User) => <ChannelUser key={user.id} id={user.id} name={memberName(user.id, user.name, duplicates.has(user.name))} avatar={user.avatar ?? undefined}
-    self={user.id === self?.id} owner={user.id === roomOwner} online={online.has(user.id)}
-    roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined} />;
+  const row = (user: User) => {
+    const isOnline = online.has(user.id);
+    const displayName = memberName(user.id, user.name, duplicates.has(user.name));
+    const hideAction = canHideOffline && !sessionUsers.has(user.id) && !inRoom.has(user.id)
+      && user.id !== state?.channel.ownerId && user.id !== self?.id
+      ? <OfflineMemberHideControl name={displayName}
+        busy={channel.pending.has(`hide-offline:${user.id}`)}
+        disabled={!connected}
+        onHide={() => channel.hideOfflineMember(user.id)} />
+      : undefined;
+    return <ChannelUser key={user.id} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
+      self={user.id === self?.id} owner={user.id === roomOwner} online={isOnline}
+      roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined}
+      actions={hideAction} />;
+  };
   return <aside id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
     <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
       <span className="c3-pane-back"><BackButton onClick={onBack} /></span>

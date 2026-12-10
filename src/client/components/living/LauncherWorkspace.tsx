@@ -2,10 +2,14 @@ import { useId, useRef, useState, type ComponentProps, type ReactNode } from "re
 import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
 import { AppHeader } from "./Header";
+import { PawnSvg } from "./Pawn";
+import { participantColor } from "./participant-color";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
 import { SiteRow } from "./SiteRow";
+import { ChannelProfileEditor } from "../../channel/components/ChannelProfileEditor";
+import type { ProfileUpdate } from "../../channel/protocol";
 import type { SiteBookmark } from "../../lib/site-address";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
@@ -17,7 +21,7 @@ function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
-  ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
+  profile, ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "personalControls" | "diagnosticControl" | "appControl">;
   bookmarks?: readonly SiteBookmark[];
   bookmarksError?: boolean;
@@ -25,6 +29,13 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
   onOpenBookmark(site: SiteBookmark): void;
   onAddBookmark(): void;
   onManageBookmarks(origin?: string): void;
+  profile?: {
+    name: string;
+    avatar: string | null;
+    ready: boolean;
+    busy: boolean;
+    onSave(profile: ProfileUpdate): Promise<void>;
+  };
   ready: boolean;
   starting?: boolean;
   invitationForm: ReactNode;
@@ -77,6 +88,18 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
         {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
           compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
       </nav>
+      {profile && <div className="lr-launcher-profile" data-unnamed={!profile.name || undefined}>
+        {sidebarOpen && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
+        <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
+          triggerStyle={sidebarOpen ? "name" : "pawn"}
+          displayName={profile.name || t("client.launcher.defaultProfile")}
+          editLabel={t("client.launcher.defaultProfile")}
+          dialogTitle={t("client.launcher.defaultProfile")}
+          hint={t("client.launcher.defaultProfileHint")}
+          name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
+          connection="connected" profileReady={profile.ready} busy={profile.busy}
+          onSave={profile.onSave} />
+      </div>}
     </WorkspaceSidebar>
     <div ref={main} className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">

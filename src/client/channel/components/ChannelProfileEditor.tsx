@@ -16,11 +16,12 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
-export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle }: {
+export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle, editLabel: customEditLabel, dialogTitle, hint }: {
   userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pawn";
   displayName: string;
   name: string; avatar: string | null; color: string; connection: ChannelView["connection"]; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
+  editLabel?: string; dialogTitle?: string; hint?: string;
 }) {
   const { t } = useCopy();
   const owner = useSurfaceDocument();
@@ -51,14 +52,14 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
     if (open === "prompt" || (askUnnamedMemberName && !name)) dismissPrompt();
     setOpen(null);
   };
-  const editLabel = t("channel.profileEditor.editProfile");
+  const editLabel = customEditLabel ?? t("channel.profileEditor.editProfile");
   const profileName = triggerStyle === "name" ? displayName : undefined;
   return <>
     <span className="c3-profile-editor">
       <Tooltip kind="hint-rename" text={editLabel}
         overflow={profileName ? { text: profileName, selector: "strong" } : undefined} disabled={!!open}>
         <button type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
-          aria-label={profileName ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
+          aria-label={profileName && profileName !== editLabel ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
           {triggerStyle === "pawn"
             ? <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />
@@ -70,13 +71,15 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
     </span>
     {open && <ProfileDialog connection={connection} prompt={open === "prompt"} name={name} avatar={avatar} color={color} editable={editable}
       waiting={!disabled && !profileReady} busy={busy} onSave={onSave} onClose={close}
+      title={dialogTitle} hint={hint}
       onSaved={unnamed => { if (askUnnamedMemberName && unnamed) dismissPrompt(); setOpen(null); }} />}
   </>;
 }
 
-function ProfileDialog({ connection, prompt, name, avatar, color, editable, waiting, busy, onSave, onSaved, onClose }: {
+function ProfileDialog({ connection, prompt, name, avatar, color, editable, waiting, busy, onSave, onSaved, onClose, title, hint }: {
   connection: ChannelView["connection"]; prompt: boolean; name: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>; onSaved(unnamed: boolean): void; onClose(): void;
+  title?: string; hint?: string;
 }) {
   const { t } = useCopy();
   const id = useId(), input = useRef<HTMLInputElement>(null);
@@ -88,7 +91,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
   return <ChannelSettingsDialog connection={connection} compact error={error} onClose={onClose}
-    title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}
+    title={title ?? t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}
     footer={<>
       <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
       <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
@@ -111,6 +114,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
           fallbackPreview={<span className="c3-profile-preview"><PawnSvg color={color} /></span>} />
       </div>
       {waiting && <p className="c3-profile-status" role="status">{t("channel.profileEditor.waitingForProfile")}</p>}
+      {hint && <p className="c3-profile-status">{hint}</p>}
     </form>
   </ChannelSettingsDialog>;
 }
