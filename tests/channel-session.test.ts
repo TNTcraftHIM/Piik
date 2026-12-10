@@ -6833,7 +6833,8 @@ test("pending Native capture stays page-owned through same-page stop and close",
     expect(activate).not.toHaveBeenCalled();
     expect(session.getSnapshot().ownedScreens.size).toBe(1);
     session.close();
-    expect((await closing).message).toBe("app_disconnected");
+    expect(await closing).toMatchObject({ name: "AbortError" });
+    expect(app.sent.at(-1)).toMatchObject({ type: "cancel_capture", publicationId: successor.publicationId });
     expect(app.readyState).toBe(3);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
     expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
