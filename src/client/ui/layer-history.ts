@@ -7,6 +7,12 @@ type Entry = { current(): Layer | null; history: boolean };
 const layers = new WeakMap<Document, Set<Entry>>();
 export const layerHistoryChange = "piik-layer-history-change";
 
+export function reloadFromRoomLayer(url: string): void {
+  const { piikRoomLayer: _layer, ...page } = history.state ?? {};
+  history.replaceState(page, "", url);
+  location.reload();
+}
+
 /** Newest first. A close can retire another entry (e.g. the picker's wrapper). */
 export function* openLayers(owner: Document, historyOnly = false) {
   for (const entry of [...(layers.get(owner) ?? [])].reverse()) {

@@ -11,9 +11,8 @@ import { navigateTabs } from "../../ui/tab-navigation";
 import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
-import { useLayerHistory } from "../../ui/layer-history";
+import { reloadFromRoomLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import { reloadFromRoomLayer } from "../use-room-pane";
 import "./channel-settings-dialog.css";
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
