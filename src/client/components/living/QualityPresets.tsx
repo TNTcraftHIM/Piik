@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../../../shared/core-limits";
 import {
   QUALITY_PROFILES, QUALITY_PROFILE_KEYS, QUALITY_RESOLUTIONS, DEGRADATION_PREFERENCE_KEYS, qualityResolutionEqual,
@@ -8,7 +8,7 @@ import {
 } from "../../media/quality";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { Cap, Chip } from "./primitives";
+import { Cap, Chip, RangeSlider } from "./primitives";
 import { QualityTileGlyph } from "./QualityTileGlyph";
 import { NumberControl } from "./NumberControl";
 import { Tooltip } from "./Tooltip";
@@ -255,9 +255,8 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
               </button>
             </Tooltip> : null}
           </div> : <>
-            <input type="range" min={control.sliderMin} max={sliderMax} step={control.sliderStep}
+            <RangeSlider min={control.sliderMin} max={sliderMax} step={control.sliderStep}
               value={control.value} disabled={disabled}
-              style={{ "--range-fill": `${100 * (control.value - control.sliderMin) / (sliderMax - control.sliderMin || 1)}%` } as CSSProperties}
               aria-label={`${t(control.label)}\n${t("host.video.commonRange")}`}
               onChange={event => select(event.currentTarget.valueAsNumber)}
               onClick={event => select(event.currentTarget.valueAsNumber)} />

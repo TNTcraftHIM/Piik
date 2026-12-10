@@ -10,6 +10,13 @@ review or optional spacing change is needed for those topics.
 Delivered beta.141 stays on `c4d47f057` for Windows, Linux and Android. Later
 development changes are not silently substituted into those packages.
 
+Claude's `claude/one-slider@0d98d9e30` is taken unchanged. The existing range
+input now has one shared fill/style owner across settings and playback.
+Claude's typecheck, 189 tests and layout coverage are reused; Codex additionally
+checked keyboard, pointer and forced-colors behavior on volume, negative
+threshold and crop zoom in Chrome 160. No further UI review is requested.
+Evidence: `F:/Piik-build/evidence/round1198/slider/RESULT.md`.
+
 Claude identified a failing pending-capture close assertion. The release order
 is intentional: page-owned capture cancellation and terminal receiver statistics
 finish while the App is linked. Patch `549234036` corrects the existing test to

@@ -3,8 +3,8 @@ import { udpPreparationCopy } from "../presentation";
 import { playbackOutput } from "../../media/playback-output";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useWatchPageSlot } from "./use-watch-page-slot";
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { Btn } from "../../components/living/primitives";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { Btn, RangeSlider } from "../../components/living/primitives";
 import { BrandMark } from "../../components/living/BrandMark";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 import { PlaybackControlsReveal } from "../../components/living/PlaybackControlsReveal";
@@ -327,8 +327,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
     {(hasControls || actionFeedback) && <div ref={controls} className={`c3-mini-controls c3-watch-controls lr-media-toolbar lr-media-controls lr-media-overlay`} data-tooltip-controls="playback" role="group" aria-label={t("playback.controls")}>
       {actionFeedback}
       {showTimeline && <div className="c3-watch-timeline">
-        {owned ? <input className="lr-range" type="range" min={seekStart} max={seekEnd} step="0.1" value={position}
-          style={{ "--range-fill": `${100 * (position - seekStart) / (seekEnd - seekStart)}%` } as CSSProperties}
+        {owned ? <RangeSlider min={seekStart} max={seekEnd} step={0.1} value={position}
           aria-label={t("watch.seek")} disabled={disabled}
           aria-valuetext={timeLabel}
           onPointerDown={event => {
@@ -783,7 +782,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
             if (audio.level === 0) output.current?.setLevel(1);
             output.current?.setMuted(!silent);
           }} />
-        {!thumbnail && <input className="c3-mini-volume" type="range" min="0" max={audio.boostAvailable ? 2 : 1} step="0.05" value={hasAudio ? audio.level : 0}
+        {!thumbnail && <RangeSlider className="c3-mini-volume" min={0} max={audio.boostAvailable ? 2 : 1} step={0.05} value={hasAudio ? audio.level : 0}
           disabled={!hasAudio} aria-label={t(volumeTitle)} aria-valuetext={hasAudio ? `${Math.round(audio.level * 100)}%` : t("playback.noAudio")}
           onChange={event => {
             const level = Number(event.currentTarget.value);

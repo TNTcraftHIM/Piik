@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { AppHeader } from "../components/living/Header";
-import { Btn } from "../components/living/primitives";
+import { Btn, RangeSlider } from "../components/living/primitives";
 import { useAnchoredPopover } from "../components/living/use-anchored-popover";
 import { ChannelAction } from "../channel/components/ChannelAction";
 import { Glyph, type GlyphName } from "../ui/icons";
@@ -83,7 +83,7 @@ export function GlyphMotionPreview() {
         <p>{zh ? "系统减少动态效果时保留完整图形；此对照不改变该偏好，也不自动循环。" : "Reduced motion keeps the complete shape. This comparison does not override that preference or loop automatically."}</p>
       </section>
       <div className="gm-controls"><ChannelAction icon="refresh" label={zh ? "回放一次" : "Replay once"} onClick={replay} />
-        <label>{zh ? "查看过程" : "Inspect progress"}<input type="range" min={0} max={100} value={position} onChange={event => seek(Number(event.target.value))} /><output>{position}%</output></label></div>
+        <label>{zh ? "查看过程" : "Inspect progress"}<RangeSlider min={0} max={100} value={position} onChange={event => seek(Number(event.target.value))} /><output>{position}%</output></label></div>
       <div ref={board} className="gm-board">{examples.map(example => <section className="gm-example" key={example.icon}>
         <h2>{zh ? example.zh : example.en}</h2><div className="gm-comparison">
           <div className="gm-before"><span>{zh ? "同时描画" : "Simultaneous"}</span><Glyph name={example.icon} size={76} draw="comparison" /></div>

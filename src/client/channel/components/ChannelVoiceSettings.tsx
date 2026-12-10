@@ -3,7 +3,7 @@ import { MicrophoneSettings } from "../../components/living/MicrophoneSettings";
 import { WrappingSegmentedControl } from "../../components/living/WrappingSegmentedControl";
 import { supportsStrongerSuppression } from "../../media/microphone-input";
 import { dbfsFromLevel, microphoneModes, VOICE_ACTIVATION_RANGE_DBFS, type MicrophoneMode } from "../../media/voice-gate";
-import { SwitchItem } from "../../components/living/primitives";
+import { RangeSlider, SwitchItem } from "../../components/living/primitives";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
@@ -93,7 +93,7 @@ function ActivationThreshold({ channel, disabled, captured }: {
   const valueText = `${threshold} dB`;
   return <div className="lr-door-group lr-audio-settings c3-voice-activation c3-setting-row c3-setting-wide">
     <label htmlFor={id}><span>{t("voice.mode.sensitivity")}</span><span className="lr-volume-value" aria-hidden="true">{valueText}</span></label>
-    <input id={id} type="range" min={min} max={max} step={1} value={threshold} disabled={disabled} aria-valuetext={valueText}
+    <RangeSlider id={id} min={min} max={max} step={1} value={threshold} disabled={disabled} aria-valuetext={valueText}
       onChange={event => channel.setActivationThreshold(Number(event.target.value))} />
     {captured ? <span className="c3-voice-activation-meter" aria-hidden="true" data-passing={dbfs !== undefined && dbfs >= threshold || undefined}>
       {dbfs !== undefined && <span style={{ width: position(dbfs) }} />}

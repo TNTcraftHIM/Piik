@@ -1,8 +1,8 @@
-import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { VoiceOverlay, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
 import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
-import { Btn } from "../../components/living/primitives";
+import { Btn, RangeSlider } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph } from "../../ui/icons";
@@ -36,8 +36,7 @@ function PinnedOpacity({ value, onChange }: { value: number; onChange(value: num
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       <label className="c3-room-tool-opacity">
         <span>{t("channel.roomTool.opacity")}</span><span aria-hidden="true">{value}%</span>
-        <input className="lr-range" type="range" min={0} max={100} value={value} aria-valuetext={`${value}%`}
-          style={{ "--range-fill": `${value}%` } as CSSProperties} onChange={event => onChange(event.currentTarget.valueAsNumber)} />
+        <RangeSlider min={0} max={100} value={value} aria-valuetext={`${value}%`} onChange={event => onChange(event.currentTarget.valueAsNumber)} />
       </label>
     </div>
   </span>;

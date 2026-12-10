@@ -133,6 +133,6 @@
 .c3-private-watch-transport, .c3-private-watch-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .c3-private-watch-transport .c3-watch-time { margin-inline-start: auto; font-size: 12px; }
 .c3-private-watch-volume { display: flex; width: 64px; }
-.c3-private-watch-volume input { width: 100%; margin: 0; accent-color: var(--action); }
+.c3-private-watch-volume input { width: 100%; margin: 0; }
 /* The step's actions are the dialog's: they stay in reach while a long preview scrolls. */
 .c3-form-actions.c3-private-watch-actions { justify-content: space-between; }
