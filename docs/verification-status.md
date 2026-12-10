@@ -43,6 +43,15 @@ Delivery readiness and published 2.x verification have separate records.
   substitute produced these outcomes; the check made no provider allocation and
   does not identify Cloudflare's limiting policy.
 
+- **Browser relay codec selection.** On Android Chrome 124, the actual Browser
+  transport rejected a relay sender when it expanded a successful VP8 preflight
+  back to include incompatible H264 capabilities. Keeping the relay's selected
+  codec connected both peers and decoded VP8 with repair formats negotiated.
+  The earlier two-viewer AV1-to-H264 observation followed this failed relay and
+  a new direct flow; it was not software-overload return. Publishers retain
+  their live format changes. This control covers the Browser relay boundary,
+  not Android's Native shared-encoder handoff.
+
 - **Required-server H264 control.** A two-minute beta.129 local control carried
   a Browser's generated picture through the required Linux Server to another
   Browser. Two initial freezes totalled 875 ms; subsequent playback continued
@@ -58,9 +67,11 @@ Delivery readiness and published 2.x verification have separate records.
   beta.142 packages share one frozen revision and Web bundle. Final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
   resources and normal exit, and Android startup, App link, acknowledged room
-  creation and launcher diagnostic export. Android used API 35 x86_64; its last
-  room screenshot still showed message loading, so this run does not establish
-  conversation readiness. ARM64 passed package checks only. The Android
+  creation and launcher diagnostic export. A follow-up on the same final Android
+  APK confirmed conversation readiness, a committed message and its retention
+  after page reload, including reading it in an independent host Browser.
+  Android used API 35 x86_64; recurring guest system input-dispatch ANRs blocked
+  the subsequent shared-encoder setup. ARM64 passed package checks only. The Android
   mid-stream keyframe control used identical source with a separate diagnostic
   version label, as recorded [below](#windows-and-android).
   Earlier beta.141 package checks
@@ -131,8 +142,12 @@ Delivery readiness and published 2.x verification have separate records.
   started with the service example's working directory, environment and umask,
   using separate loopback TCP/UDP ports and fresh data while the old default
   ports were occupied. SIGTERM exited normally and released its listeners.
-  This Alpine process control does not establish systemd hardening, proxy
-  configuration or public cutover.
+  The unchanged beta.142 archive subsequently passed an isolated Debian 13 /
+  systemd 257 service run with the example's sandboxing, private writable state,
+  restart and normal stop. Restart retained the database file; this check did
+  not exercise semantic room-history recovery. Temporary resources were removed,
+  and production processes, proxy and firewall configuration were unchanged.
+  Public proxy integration and cutover remain open.
 - **Capture during a site outage.** An owned Windows test window kept its capture
   through a site-session outage. After the Domain returned, the Host reused the
   selected window and a fresh Viewer subscription received frames. Local Stop

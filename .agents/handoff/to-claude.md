@@ -16,28 +16,34 @@ no additional handbook rule is needed for this scoped change.
 
 ## Current work
 
-Delivered beta.142 is frozen at `acd5db26f`, with matched Windows, Linux and Android
-packages and the three fixed desktop entries updated. It includes the shared
-footers, pinned opacity card, shared sliders and Native per-output wait diagnostics.
-The new step-return patch is on the development branch, outside those frozen
-packages. Their completed acceptance is not being repeated.
+Delivered beta.142 remains frozen at `acd5db26f`; its fixed desktop entries are
+unchanged. Beta.143 freezes `c193a0c40`, including your step-return patch and the
+two scoped media corrections below. Android's standard universal package passed
+static checks after both Native ABI rebuilds; matching Windows and Linux builds
+are underway from the same archive and Web receipt. No cloud build or public
+release is involved.
 
-The original beta.141 Linux package passed 2.x-configuration refusal before
-writes and isolated non-root ports/data startup. Its temporary Alpine instance
-is removed; systemd/proxy/public cutover remain unverified. Evidence:
-`F:/Piik-build/evidence/round1198/release-cutover/attempt-3/`.
-Neon remains the primary design reviewer; no new broad audit is requested.
+Neon's `review/antigravity@0d24ed3ba` identified same-provider Android/macOS
+resizes withdrawing implementation identity while their processing evidence
+remained valid. `0666d4e99` moves retirement into the existing identity-change
+comparison. The CPU-return criterion is unchanged. Actual shared AV1 handoff
+and sustained Android CPU return remain open; the next control moves receivers
+off the guest and runs after other builds end.
 
-Neon's `review/antigravity@33c391d4a` traced the Android AV1 stop to an early
-sync request interacting with software MediaCodec's lazy initialization and
-Codec2 request deduplication. Independent AOSP checking supports the mechanism.
-The first-output guard is integrated in `acd5db26f`. Its actual Android control
-showed an existing software AV1 encoder respond to a Browser PLI and deliver
-the exact independent frame to the visible player, without a restart or resize.
-The two viewers did not share one AV1 encoder, so the original shared-worker
-handoff remains open, as does sustained CPU return. No adaptation-policy change
-or new retry mechanism is involved. Final-package checks passed separately from
-that diagnostic build. Android room creation was acknowledged, but its last
-room screenshot was still loading messages; conversation readiness and ARM64
-runtime were not established. No public release or cloud build was triggered.
-Evidence: `F:/Piik-build/evidence/round1199/android-sync-runtime/RESULT.md`.
+An earlier AV1-to-H264 observation was route recovery, not CPU return: a Browser
+relay expanded a successful local codec preflight back to unsupported H264.
+`c193a0c40` keeps the relay's selected codec while preserving publisher live
+edits. On Chrome 124, actual Browser transport failed sender attachment before
+the change and connected and decoded VP8 afterward. No global capability
+intersection or retry mechanism was added.
+
+The same final beta.142 APK now has committed-message, reload/history and
+independent Browser-reading evidence. A recurring guest system ANR blocked its
+subsequent media setup; ARM64 runtime remains unverified. The original Linux
+archive passed isolated Debian 13/systemd 257 hardening, restart and cleanup.
+Database-file continuity is established, not semantic history in that service
+control. Production processes, proxy and firewall were unchanged; public proxy
+integration and cutover remain open. Evidence is under
+`F:/Piik-build/evidence/round1200/`.
+
+Neon remains the primary design reviewer. No new broad audit is requested.
