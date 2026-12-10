@@ -67,8 +67,6 @@ import { floorVideoCodecs, isBetterVideoCodec, sendableBetterVideoCodecs, suppor
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
-/** Consecutive wire decode failures allowed before stopping automatic reconnect (OTP restart intensity). */
-const MAX_CONSECUTIVE_DECODE_FAILURES = 3;
 
 
 
@@ -251,7 +249,6 @@ export class ChannelSession {
   private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; controller: AbortController };
   private roomSnapshot: ChannelSnapshot | undefined;
   private retry: ReturnType<typeof setTimeout> | null = null;
-  private consecutiveDecodeFailures = 0;
   private closed = true;
   private provisionalCreator = false;
   private canAdoptAppDefault = false;
@@ -577,8 +574,7 @@ export class ChannelSession {
     if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play("throw");
   }
 
-  private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined, automaticRetry = false): void {
-    if (!automaticRetry) this.consecutiveDecodeFailures = 0;
+  private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
     if (this.closed) {
       this.closed = false;
       this.releasePreferenceListener = subscribeRoomPreferences(() => this.applyFeedbackSound(readRoomPreferences("feedbackSound")));
@@ -691,63 +687,49 @@ export class ChannelSession {
     socket.onmessage = ({ data }) => {
       if (this.socket !== socket) return;
       let event: ChannelEvent | undefined;
-      let skipRoom: string | undefined;
-      let bootstrap: OwnerBootstrap | undefined;
       try {
         const text = String(data), wireBytes = new TextEncoder().encode(text).byteLength;
         if (wireBytes > CHANNEL_EVENT_BYTES) throw new Error("Channel event exceeds frame limit");
         const raw = JSON.parse(text);
         checkDomainVersion(raw, PRODUCT_VERSION);
-        const decoded = decoder.decode(raw, wireBytes);
-        if (!decoded) {
-          this.consecutiveDecodeFailures = 0;
-          return;
-        }
-        if (decoded.type === "error" && decoded.code === "invalid_credential" && credential !== undefined
-          && this.view.connection !== "connected" && !acceptWelcome) {
-          this.consecutiveDecodeFailures = 0;
-          this.close();
-          this.credential = undefined;
-          this.ownerBootstrap = undefined;
-          this.connect();
-          return;
-        }
-        if (decoded.type === "welcome") {
-          const restored = sentBootstrap?.restoredOwner;
-          if (restored && (decoded.state.channel.id !== restored.domainId || decoded.state.channel.ownerId !== restored.userId
-            || decoded.state.sessions.find(value => value.id === decoded.sessionId)?.userId !== restored.userId)) {
-            this.closeConnection();
-            this.patch({ error: "domain_restored_connection_failed" });
-            return;
-          }
-          skipRoom = acceptWelcome?.(decoded);
-          bootstrap = sentBootstrap;
-          acceptWelcome = undefined;
-          sentBootstrap = undefined;
-        }
-        event = decoded;
+        event = decoder.decode(raw, wireBytes);
       } catch (error) {
         if (error instanceof DomainVersionMismatch) {
           this.closeConnection(error.update === "participant" ? "page_update_required" : "domain_update_required");
           return;
         }
         debugError("channel", "message-decode-failed", error);
-        if (++this.consecutiveDecodeFailures >= MAX_CONSECUTIVE_DECODE_FAILURES) {
-          this.closeConnection("invalid_response");
-          return;
-        }
         this.patch({ error: "invalid_response" });
         // Later frames may omit pictures; recovery must start with a complete Welcome.
         socket.close();
         return;
       }
-      this.consecutiveDecodeFailures = 0;
+      if (!event) return;
       try {
-        if (event.type === "welcome") this.receive(event, skipRoom, bootstrap);
-        else this.receive(event);
+        if (event.type === "error" && event.code === "invalid_credential" && credential !== undefined
+          && this.view.connection !== "connected" && !acceptWelcome) {
+          this.close();
+          this.credential = undefined;
+          this.ownerBootstrap = undefined;
+          this.connect();
+          return;
+        }
+        if (event.type === "welcome") {
+          const restored = sentBootstrap?.restoredOwner;
+          if (restored && (event.state.channel.id !== restored.domainId || event.state.channel.ownerId !== restored.userId
+            || event.state.sessions.find(value => value.id === event.sessionId)?.userId !== restored.userId)) {
+            this.closeConnection("domain_restored_connection_failed");
+            return;
+          }
+          const skipRoom = acceptWelcome?.(event);
+          const bootstrap = sentBootstrap;
+          acceptWelcome = undefined;
+          sentBootstrap = undefined;
+          this.receive(event, skipRoom, bootstrap);
+        } else this.receive(event);
       } catch (error) {
         debugError("channel", "message-receive-failed", error, { type: event.type });
-        try { this.closeConnection("session_receive_failed"); }
+        try { this.closeConnection("disconnected"); }
         catch (closeError) { debugError("channel", "message-receive-close-failed", closeError, { type: event.type }); }
       }
     };
@@ -762,7 +744,7 @@ export class ChannelSession {
       this.beginRecovery();
       // Spread the retries of everyone a restarting site dropped at the same instant
       // (RFC 6455 section 7.2.3). No later than the second it has always been.
-      this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome, true); }, 500 + Math.random() * 500);
+      this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, 500 + Math.random() * 500);
     };
     socket.onerror = () => { /* The close event owns retry. */ };
   }
@@ -4611,7 +4593,6 @@ export class ChannelSession {
     this.releaseDebug?.(); this.releaseDebug = undefined;
     this.feedbackImports.clear();
     this.closed = true;
-    this.consecutiveDecodeFailures = 0;
     this.releasePreferenceListener?.();
     this.releasePreferenceListener = undefined;
     this.feedbackAudio.close();

@@ -12,10 +12,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
     pin::Pin,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::Arc,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -63,59 +60,9 @@ enum Input {
     Chunk(Uuid, Uuid, Vec<u8>),
     Read(Uuid, Option<ReadResult>),
 }
-struct ActorState {
-    session: Uuid,
-    exit: watch::Receiver<Option<String>>,
-    closed_warned: AtomicBool,
-}
-impl ActorState {
-    fn warn_closed(&self, operation: &'static str) {
-        let Some(reason) = self.exit.borrow().clone() else {
-            return;
-        };
-        if !self.closed_warned.swap(true, Ordering::Relaxed) {
-            log::warn!(
-                target: "piik.app",
-                "Native byte delivery actor stopped before {operation}: session={} ({reason})",
-                self.session
-            );
-        }
-    }
-}
-
-struct ExitGuard {
-    session: Uuid,
-    exit: watch::Sender<Option<String>>,
-    expected: bool,
-}
-impl Drop for ExitGuard {
-    fn drop(&mut self) {
-        if self.expected {
-            return;
-        }
-        let reason = if std::thread::panicking() {
-            log::error!(
-                target: "piik.app",
-                "Native byte delivery task panicked unexpectedly: session={}",
-                self.session
-            );
-            "panicked"
-        } else {
-            log::error!(
-                target: "piik.app",
-                "Native byte delivery task exited unexpectedly: session={}",
-                self.session
-            );
-            "exited unexpectedly"
-        };
-        self.exit.send_replace(Some(reason.to_owned()));
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct Receiver {
     input: mpsc::Sender<Input>,
-    state: Arc<ActorState>,
 }
 impl Receiver {
     pub async fn register(&self, resource: Uuid, reader: Arc<dyn Reader>) -> anyhow::Result<()> {
@@ -130,47 +77,29 @@ impl Receiver {
         Ok(())
     }
     pub async fn control(&self, peer: Uuid, token: Uuid, control: ControlFrame) {
-        if self.input.send(Input::Control(peer, token, control)).await.is_err() {
-            self.state.warn_closed("control");
-        }
+        let _ = self.input.send(Input::Control(peer, token, control)).await;
     }
     pub async fn chunk(&self, peer: Uuid, token: Uuid, bytes: &[u8]) {
-        if self
+        let _ = self
             .input
             .send(Input::Chunk(peer, token, bytes.to_vec()))
-            .await
-            .is_err()
-        {
-            self.state.warn_closed("chunk");
-        }
+            .await;
     }
     /// A control or bulk lane to the peer opened.
     pub async fn opened(&self, peer: Uuid) {
-        if self.input.send(Input::Opened(peer)).await.is_err() {
-            self.state.warn_closed("opened");
-        }
+        let _ = self.input.send(Input::Opened(peer)).await;
     }
     /// A control or bulk lane to the peer closed.
     pub async fn closed(&self, peer: Uuid, lane: Lane, token: Uuid) {
-        if self.input.send(Input::Closed(peer, lane, token)).await.is_err() {
-            self.state.warn_closed("closed");
-        }
+        let _ = self.input.send(Input::Closed(peer, lane, token)).await;
     }
     pub async fn write_failed(&self, peer: Uuid, lane: Lane, token: Uuid, key: ByteKey, request_id: Uuid) {
-        if self
-            .input
-            .send(Input::WriteFailed { peer, lane, token, key, request_id })
-            .await
-            .is_err()
-        {
-            self.state.warn_closed("write_failed");
-        }
+        let _ = self.input.send(Input::WriteFailed { peer, lane, token, key, request_id }).await;
     }
 }
 pub(crate) struct Delivery {
     input: mpsc::Sender<Input>,
     cancel: watch::Sender<bool>,
-    state: Arc<ActorState>,
     task: JoinHandle<()>,
 }
 
@@ -189,23 +118,9 @@ fn pull(control: &ControlFrame) -> Option<(ByteKey, Uuid)> {
 
 impl Delivery {
     pub fn new(session: Uuid) -> Self {
-        let (input, messages) = mpsc::channel(INPUT_QUEUE);
+        let (input, mut messages) = mpsc::channel(INPUT_QUEUE);
         let (cancel, mut cancelled) = watch::channel(false);
-        let (exit_tx, exit_rx) = watch::channel(None);
-        let state = Arc::new(ActorState {
-            session,
-            exit: exit_rx,
-            closed_warned: AtomicBool::new(false),
-        });
         let task = tokio::spawn(async move {
-            // Keep `messages` declared before `guard` so `guard` drops first on panic/abort
-            // and publishes the exit reason before senders observe the closed channel.
-            let mut messages = messages;
-            let mut guard = ExitGuard {
-                session,
-                exit: exit_tx,
-                expected: false,
-            };
             let mut core = ByteDelivery::new();
             let mut links: BTreeMap<Uuid, Senders> = BTreeMap::new();
             let mut readers: BTreeMap<Uuid, Arc<dyn Reader>> = BTreeMap::new();
@@ -214,13 +129,9 @@ impl Delivery {
             // Origin reads in flight, each with its reader.
             let mut reads: BTreeMap<Uuid, (Uuid, AbortHandle)> = BTreeMap::new();
             let mut tasks = JoinSet::new();
-            let mut graceful = false;
             loop {
                 let message = tokio::select! {
-                    _ = cancelled.changed() => {
-                        graceful = true;
-                        break;
-                    }
+                    _ = cancelled.changed() => break,
                     message = messages.recv() => match message { Some(message) => message, None => break },
                     Some(done) = tasks.join_next_with_id(), if !tasks.is_empty() => {
                         let (task, request, reply) = match done {
@@ -421,37 +332,16 @@ impl Delivery {
                 }
             }
             tasks.shutdown().await;
-            guard.expected = graceful;
         });
         Self {
             input,
             cancel,
-            state,
             task,
         }
     }
     pub fn receiver(&self) -> Receiver {
         Receiver {
             input: self.input.clone(),
-            state: self.state.clone(),
-        }
-    }
-    #[allow(dead_code)]
-    pub fn is_finished(&self) -> bool {
-        self.task.is_finished()
-    }
-    /// Resolves with the failure reason if the delivery actor exits unexpectedly before `close`.
-    /// Pending while the actor is running; returns `None` after an expected `close`.
-    #[allow(dead_code)]
-    pub async fn failed(&self) -> Option<String> {
-        let mut exit = self.state.exit.clone();
-        loop {
-            if let Some(reason) = exit.borrow_and_update().clone() {
-                return Some(reason);
-            }
-            if exit.changed().await.is_err() {
-                return exit.borrow().clone();
-            }
         }
     }
     /// One snapshot's plans of both kinds, and the rooms each pair is granted.
@@ -470,27 +360,20 @@ impl Delivery {
             .input
             .send(Input::Update(files, watches, peers, done))
             .await
-            .is_err()
-            || completed.await.is_err()
+            .is_ok()
         {
-            self.state.warn_closed("update");
+            let _ = completed.await;
         }
     }
     pub async fn attach(&self, peer: Uuid, senders: Senders) {
-        if self.input.send(Input::Attach(peer, senders)).await.is_err() {
-            self.state.warn_closed("attach");
-        }
+        let _ = self.input.send(Input::Attach(peer, senders)).await;
     }
     /// The pair's lanes were taken down without a close from their channels.
     pub async fn lost(&self, peer: Uuid) {
-        if self.input.send(Input::Lost(peer)).await.is_err() {
-            self.state.warn_closed("lost");
-        }
+        let _ = self.input.send(Input::Lost(peer)).await;
     }
     pub async fn detach(&self, peer: Uuid) {
-        if self.input.send(Input::Detach(peer)).await.is_err() {
-            self.state.warn_closed("detach");
-        }
+        let _ = self.input.send(Input::Detach(peer)).await;
     }
     #[cfg(test)]
     pub(crate) async fn hold_queue_capacity(&self) -> impl Drop + 'static {
@@ -560,10 +443,10 @@ mod tests {
         delivery.close().await;
     }
 
-    struct PanicOnDrop;
+    struct PanicOnDrop(String);
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            panic!("simulated_delivery_panic");
+            panic!("{}", self.0);
         }
     }
     impl Reader for PanicOnDrop {
@@ -579,34 +462,21 @@ mod tests {
 
     #[tokio::test]
     async fn actor_panic_is_observed_and_logged_instead_of_silently_swallowed() {
-        use std::{io::Read, time::Duration};
+        use std::io::Read;
 
         let _ = crate::diagnostics::install();
         let session = Uuid::new_v4();
         let resource = Uuid::new_v4();
+        let payload = format!("simulated_delivery_panic_{session}");
         let delivery = Delivery::new(session);
         let receiver = delivery.receiver();
-        let reader: Arc<dyn Reader> = Arc::new(PanicOnDrop);
+        let reader: Arc<dyn Reader> = Arc::new(PanicOnDrop(payload.clone()));
         receiver.register(resource, reader).await.unwrap();
-        assert!(!delivery.is_finished());
 
         // Revoking the sole registered reference drops PanicOnDrop inside the actor task.
         receiver.revoke(resource).await.unwrap();
-        let reason = tokio::time::timeout(Duration::from_secs(5), delivery.failed())
-            .await
-            .expect("failed() resolves on actor panic");
-        assert_eq!(reason.as_deref(), Some("panicked"));
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !delivery.is_finished() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("task handle marks finished");
-
-        // Subsequent operations warn once instead of silently dropping on the floor.
-        delivery.update(vec![], vec![], &[]).await;
-        delivery.detach(Uuid::new_v4()).await;
+        // Waiting callers observe the stopped actor once the queued revoke panics.
+        assert!(receiver.register(Uuid::new_v4(), Arc::new(Unused)).await.is_err());
         delivery.close().await;
 
         let mut archive = Vec::new();
@@ -625,33 +495,12 @@ mod tests {
             .unwrap()
             .read_to_string(&mut events)
             .unwrap();
-        let session_text = session.to_string();
-        assert!(
-            events.lines().any(|line| line.contains(&session_text)
-                && line.contains("Native byte delivery task panicked unexpectedly")),
-            "expected unexpected-panic error log for {session_text} in:\n{events}"
-        );
-        let closed_warnings: Vec<_> = events
-            .lines()
-            .filter(|line| line.contains(&session_text)
-                && line.contains("Native byte delivery actor stopped before"))
-            .collect();
-        assert_eq!(
-            closed_warnings.len(),
-            1,
-            "expected exactly one closed-actor warning for {session_text}, got: {closed_warnings:?}"
-        );
-        assert!(
-            closed_warnings[0].contains("before update"),
-            "expected first failing operation to be logged: {:?}",
-            closed_warnings[0]
-        );
         assert!(
             events
                 .lines()
                 .any(|line| line.contains("Native byte delivery task panicked:")
-                    && line.contains("simulated_delivery_panic")),
-            "expected close() to log JoinError panic payload in:\n{events}"
+                    && line.contains(&payload)),
+            "expected close() to log JoinError panic payload {payload} in:\n{events}"
         );
     }
 }

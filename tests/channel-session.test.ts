@@ -23398,10 +23398,11 @@ test("the source picker's switches are remembered one change at a time", async (
   } finally { session.close(); }
 });
 
-test("an exception during local event receive logs message-receive-failed and closes cleanly without reconnecting", async () => {
+test("an exception during local event receive or acceptWelcome logs message-receive-failed and closes cleanly without reconnecting", async () => {
   const { session, socket } = await setup(1000, false);
   const errors = vi.spyOn(browserDiagnostics, "debugError");
   const state = structuredClone(session.getSnapshot().state!);
+  let admission: ChannelSession | undefined;
   vi.useFakeTimers();
   try {
     const boom = new Error("broken subscriber invariant");
@@ -23419,55 +23420,48 @@ test("an exception during local event receive logs message-receive-failed and cl
     expect(errors).toHaveBeenCalledWith("channel", "message-receive-failed", boom, { type: "state" });
     expect(errors).not.toHaveBeenCalledWith("channel", "message-decode-failed", expect.anything());
     expect(socket.readyState).toBe(3);
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", state: null, sessionId: null, error: "session_receive_failed" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", state: null, sessionId: null, error: "disconnected" });
+    expect(channelErrorPresentation(session.getSnapshot().error, key => en[key])).toEqual({
+      message: en["channel.error.disconnected"],
+      connectionHelp: true,
+    });
 
     // Confirm no reconnect storm is scheduled after a local receive crash.
     await vi.advanceTimersByTimeAsync(5000);
     expect(ChannelSocket.current).toBe(socket);
     expect(session.getSnapshot().connection).toBe("closed");
-  } finally { session.close(); vi.useRealTimers(); }
-});
 
-test("consecutive wire decode failures hit the supervision cap and stop reconnecting until manually restarted", async () => {
-  const { session, socket } = await setup(1000, false);
-  const errors = vi.spyOn(browserDiagnostics, "debugError");
-  const validState = structuredClone(session.getSnapshot().state!);
-  const invalidState = structuredClone(validState);
-  Object.assign(invalidState.users[0], { name: 41 });
-  vi.useFakeTimers();
-  try {
-    // 1st consecutive decode failure -> logs and schedules reconnect.
-    socket.receive({ type: "state", state: invalidState });
-    expect(session.getSnapshot()).toMatchObject({ connection: "reconnecting", error: "invalid_response" });
-    await vi.advanceTimersByTimeAsync(1000);
-    const second = ChannelSocket.current;
-    expect(second).not.toBe(socket);
-    await second.onopen?.();
+    // An exception thrown by acceptWelcome runs outside wire decode and closes cleanly without reconnecting.
+    errors.mockClear();
+    admission = new ChannelSession();
+    const admitting = admission.admitArchive({
+      domainId: "expected-domain",
+      userId: "expected-user",
+      credential: "archived-credential",
+      skipRoom: "imported",
+    });
+    const rejected = expect(admitting).rejects.toThrow("backup_identity_required");
+    const admissionSocket = ChannelSocket.current;
+    await admissionSocket.onopen?.();
+    admissionSocket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "wrong-credential", sessionId: "endpoint", state });
+    await rejected;
 
-    // 2nd consecutive decode failure -> logs and schedules reconnect.
-    second.onmessage?.({ data: "{not valid json" });
-    expect(session.getSnapshot()).toMatchObject({ connection: "reconnecting", error: "invalid_response" });
-    await vi.advanceTimersByTimeAsync(1000);
-    const third = ChannelSocket.current;
-    expect(third).not.toBe(second);
-    await third.onopen?.();
-
-    // 3rd consecutive decode failure -> hits OTP supervision bound and stops looping.
-    third.receive({ type: "state", state: invalidState });
-    expect(third.readyState).toBe(3);
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", state: null, sessionId: null, error: "invalid_response" });
-    expect(errors.mock.calls.filter(([scope, event]) => scope === "channel" && event === "message-decode-failed")).toHaveLength(3);
+    expect(errors).toHaveBeenCalledWith(
+      "channel",
+      "message-receive-failed",
+      expect.objectContaining({ message: "backup_identity_required" }),
+      { type: "welcome" },
+    );
+    expect(errors).not.toHaveBeenCalledWith("channel", "message-decode-failed", expect.anything());
+    expect(admissionSocket.readyState).toBe(3);
+    expect(admission.getSnapshot()).toMatchObject({ connection: "closed", state: null, sessionId: null, error: "disconnected" });
+    expect(channelErrorPresentation(admission.getSnapshot().error, key => en[key])).toEqual({
+      message: en["channel.error.disconnected"],
+      connectionHelp: true,
+    });
 
     await vi.advanceTimersByTimeAsync(5000);
-    expect(ChannelSocket.current).toBe(third);
-    expect(session.getSnapshot().connection).toBe("closed");
-
-    // Manual restart resets the consecutive failure counter and connects cleanly.
-    session.start();
-    const restarted = ChannelSocket.current;
-    expect(restarted).not.toBe(third);
-    await restarted.onopen?.();
-    restarted.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: validState });
-    expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
-  } finally { session.close(); vi.useRealTimers(); }
+    expect(ChannelSocket.current).toBe(admissionSocket);
+    expect(admission.getSnapshot().connection).toBe("closed");
+  } finally { admission?.close(); session.close(); vi.useRealTimers(); }
 });
