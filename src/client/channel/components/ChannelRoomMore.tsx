@@ -9,7 +9,7 @@ import { navigateMenu } from "../../ui/menu-navigation";
 import type { ChannelController } from "../types";
 import { ChannelHostMediaCleanup } from "./ChannelHostMediaCleanup";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { RoomMenuAction } from "./RoomMenuAction";
 
 export function ChannelRoomMore({ channel, appPort, people }: {
@@ -64,13 +64,11 @@ export function ChannelRoomMore({ channel, appPort, people }: {
       <small className="c3-room-menu-version">Piik Web <WebVersion /></small>
     </div>
     <DiagnosticsButton appPort={appPort} size="compact" renderDialog={({ body, action }) => reportOpen && <ChannelSettingsDialog title={t("debug.exportAction")} compact onClose={closeReport}>
-      <div className="c3-settings-panels c3-report-dialog">
-        {body}
-        <div className="c3-form-actions">
-          <ChannelAction icon="x" quiet label={t("common.close")} onClick={closeReport} />
-          {action}
-        </div>
-      </div>
+      <div className="c3-settings-panels c3-report-dialog">{body}</div>
+      <ChannelSettingsActions>
+        <ChannelAction icon="x" quiet label={t("common.close")} onClick={closeReport} />
+        {action}
+      </ChannelSettingsActions>
     </ChannelSettingsDialog>} />
   </>;
 }

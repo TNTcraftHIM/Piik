@@ -1,11 +1,11 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
-import { Btn } from "../../components/living/primitives";
+import { Btn, RangeSlider } from "../../components/living/primitives";
 import { formatMediaTime } from "../../media/media-time";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { HTMLVideoMedia, watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
-import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsError } from "./ChannelSettingsDialog";
 
 export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, otherVideos, children }: {
   media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; otherVideos?: ReactNode; children?: ReactNode; onConfirm(): void; onDiscard(): void;
@@ -56,8 +56,6 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   const finiteDuration = Number.isFinite(duration) && duration > 0;
   const elapsed = finiteDuration ? position : position - seekWindow.start;
   const total = finiteDuration ? duration : seekWindow.end - seekWindow.start;
-  const rangeFill = seekWindow.end > seekWindow.start
-    ? Math.min(100, Math.max(0, 100 * (position - seekWindow.start) / (seekWindow.end - seekWindow.start))) : 0;
   return <div className="c3-settings-panels c3-private-watch-preview">
     <div className="c3-private-watch-content">
       <h3 ref={heading} tabIndex={-1}>{sourceName || t("screen.localPreview")}</h3>
@@ -66,8 +64,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       {video && audio && <>
         <div className="c3-private-watch-picture" ref={container} />
         <div className="c3-watch-timeline">
-          <input className="lr-range" type="range" style={{ "--range-fill": `${rangeFill}%` } as CSSProperties}
-            aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
+          <RangeSlider aria-label={t("watch.privatePreviewPosition")} min={seekWindow.start}
             max={seekWindow.end} step="any" value={position} disabled={busy || seekWindow.end <= seekWindow.start}
             onChange={event => {
               const time = Number(event.currentTarget.value);
@@ -95,11 +92,11 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       {error && <ChannelSettingsError error={error} />}
       {children}
     </div>
-    <div className="c3-form-actions c3-private-watch-actions">
+    <ChannelSettingsActions className="c3-private-watch-actions">
       <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
         disabled={busy} onClick={onDiscard} />
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
         busy={busy} disabled={busy || !video || waiting} onClick={onConfirm} />
-    </div>
+    </ChannelSettingsActions>
   </div>;
 }

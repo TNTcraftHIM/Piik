@@ -313,6 +313,14 @@ export function DisclosureSummary({ children, className, ...props }: ComponentPr
   </summary>;
 }
 
+/** The shared slider. It owns its fill, so every caller draws the same track from the value it already holds. */
+export function RangeSlider({ min, max, step, value, className, style, ...props }:
+  Omit<ComponentProps<"input">, "type" | "min" | "max" | "step" | "value"> & { min: number; max: number; step?: number | "any"; value: number }) {
+  const fill = max > min ? Math.min(100, Math.max(0, 100 * (value - min) / (max - min))) : 0;
+  return <input type="range" min={min} max={max} step={step} {...props} value={value} className={className ? `lr-range ${className}` : "lr-range"}
+    style={{ ...style, "--range-fill": `${fill}%` } as CSSProperties} />;
+}
+
 export function SwitchItem({
   checked,
   disabled,

@@ -1,4 +1,5 @@
-import { useId, type CSSProperties } from "react";
+import { useId } from "react";
+import { RangeSlider } from "./primitives";
 import { Tooltip } from "./Tooltip";
 import type { HintKind } from "./hints";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -11,8 +12,7 @@ export function AudioVolumeControl({ volume, onVolume, disabled, label, hint, hi
 }) {
   const { t } = useCopy();
   const id = useId(), percent = Math.round(volume * 100);
-  const slider = <input id={id} type="range" min={0} max={max * 100} step={1} value={percent} disabled={disabled}
-    style={{ "--range-fill": `${percent / max}%` } as CSSProperties}
+  const slider = <RangeSlider id={id} min={0} max={max * 100} step={1} value={percent} disabled={disabled}
     aria-label={t(label)} aria-valuetext={`${percent}%`}
     onChange={event => onVolume(Number(event.target.value) / 100)} />;
   return <>

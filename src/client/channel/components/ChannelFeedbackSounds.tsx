@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type CSSProperties } from "react";
-import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
+import { useId, useRef, useState } from "react";
+import { DisclosureSummary, Btn, RangeSlider, SwitchItem } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
@@ -31,8 +31,7 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
       <p>{t("interaction.feedbackSoundsHint")}</p>
       <div className="c3-setting-row c3-setting-wide lr-audio-settings">
         <label htmlFor={id}><span>{volumeLabel}</span><output htmlFor={id}>{percent}%</output></label>
-        <input id={id} type="range" min={0} max={100} step={1} value={percent}
-          style={{ "--range-fill": `${percent}%` } as CSSProperties} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
+        <RangeSlider id={id} min={0} max={100} step={1} value={percent} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
           onChange={event => channel.setFeedbackSound({ volume: Number(event.target.value) / 100 })} />
       </div>
       <details className="c3-settings-details c3-feedback-customize">

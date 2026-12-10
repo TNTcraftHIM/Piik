@@ -156,7 +156,12 @@ pub async fn run() -> Result<serde_json::Value> {
             .context("unready sender admitted media")?;
     }
     tx.call(move |e| {
-        ensure!(e.outputs[&id].video_outputs.is_empty());
+        let video = &e.outputs[&id].video_outputs[""];
+        ensure!(video.frames == 0 && video.last_submitted.is_none());
+        ensure!(matches!(
+            video.last_blocked.map(|blocked| blocked.reason),
+            Some(crate::diagnostics::VideoBlockReason::TransportUnavailable)
+        ));
         let mid = e.outputs[&id].mid.unwrap();
         ensure!(
             !e.rtc.is_connected(),
@@ -430,6 +435,7 @@ pub async fn run() -> Result<serde_json::Value> {
     }).await?;
     let pair_id = pair.to_string();
     let sibling = sibling_id.to_string();
+    let retired_output = output_id.to_string();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let mut bytes = Vec::new();
@@ -442,13 +448,36 @@ pub async fn run() -> Result<serde_json::Value> {
             ensure!(!records.contains("retired=false"));
             if let Ok(file) = archive.by_name("video-admission.ndjson") {
                 let samples = serde_json::Deserializer::from_reader(file).into_iter::<serde_json::Value>();
+                let (mut retired_blocked, mut sibling_advanced) = (false, false);
                 for sample in samples {
                     let sample = sample?;
-                    if sample["pairId"] == pair_id && sample["output"] == sibling
-                        && sample["rid"] == "" && sample["admitted_video_aus"] == 2
-                    {
-                        return Ok::<_, anyhow::Error>(());
+                    if sample["pairId"] != pair_id {
+                        continue;
                     }
+                    if sample["output"] == retired_output && sample["rid"] == "q"
+                        && sample["retired"] == true
+                    {
+                        let ready = &sample["reader"]["last_ready"];
+                        let blocked = &sample["last_blocked"];
+                        let submitted = &sample["last_submitted"];
+                        ensure!(sample["admitted_video_aus"] == 1 && ready["keyframe"] == true);
+                        ensure!(blocked["reason"] == "unsent_rtp");
+                        ensure!(ready["rtp_timestamp"].is_number()
+                            && ready["rtp_timestamp"] == blocked["rtp_timestamp"]
+                            && submitted["rtp_timestamp"].is_number()
+                            && submitted["rtp_timestamp"] != blocked["rtp_timestamp"]);
+                        retired_blocked = true;
+                    }
+                    if sample["output"] == sibling && sample["rid"] == ""
+                        && sample["admitted_video_aus"] == 2
+                    {
+                        ensure!(sample["reader"].is_null()
+                            && sample["last_submitted"]["rtp_timestamp"] == 93_000);
+                        sibling_advanced = true;
+                    }
+                }
+                if retired_blocked && sibling_advanced {
+                    return Ok::<_, anyhow::Error>(());
                 }
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

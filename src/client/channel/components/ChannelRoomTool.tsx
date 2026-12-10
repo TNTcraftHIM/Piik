@@ -1,8 +1,9 @@
-import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { VoiceOverlay, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
 import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
-import { Btn } from "../../components/living/primitives";
+import { Btn, RangeSlider } from "../../components/living/primitives";
+import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
@@ -19,6 +20,26 @@ function move(node: HTMLElement, parent: HTMLElement | null) {
   if (node.isConnected && parent.isConnected && node.ownerDocument === parent.ownerDocument && "moveBefore" in parent) {
     parent.moveBefore(node, null);
   } else parent.append(node);
+}
+
+/** A pinned window passes input through, so the main room sets its opacity: one compact action whose card holds the slider. */
+function PinnedOpacity({ value, onChange }: { value: number; onChange(value: number): void }) {
+  const { t } = useCopy();
+  const id = useId();
+  const anchor = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const panelRef = useAnchoredPopover(anchor, panel);
+  return <span ref={anchor} className="c3-room-tool-opacity-entry">
+    <Btn icon="opacity" size="compact" quiet textTooltip title="channel.roomTool.opacity"
+      hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
+    <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={t("channel.roomTool.opacity")} className="lr-anchored-card"
+      onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
+      <label className="c3-room-tool-opacity">
+        <span>{t("channel.roomTool.opacity")}</span><span aria-hidden="true">{value}%</span>
+        <RangeSlider min={0} max={100} value={value} aria-valuetext={`${value}%`} onChange={event => onChange(event.currentTarget.valueAsNumber)} />
+      </label>
+    </div>
+  </span>;
 }
 
 /** Three page slots share one room tool without remounting their content. */
@@ -81,15 +102,8 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
         <Glyph name={panelOpen ? "pipExit" : "pip"} size={18} />
       </button>
     </Tooltip>
-    {bridge && (panelPinned || mode === "pinned") && <label className="c3-room-tool-opacity">
-      <span>{t("channel.roomTool.opacity")}</span><span aria-hidden="true">{opacity}%</span>
-      <input className="lr-range" type="range" min={0} max={100} value={opacity} aria-valuetext={`${opacity}%`}
-        style={{ "--range-fill": `${opacity}%` } as CSSProperties}
-        onChange={event => {
-          const next = event.currentTarget.valueAsNumber;
-          if (bridge(mode, next)) setOpacity(next);
-        }} />
-    </label>}
+    {bridge && (panelPinned || mode === "pinned") &&
+      <PinnedOpacity value={opacity} onChange={next => { if (bridge(mode, next)) setOpacity(next); }} />}
   </div>;
   return <>
     {panelOpen && returnHome && createPortal(<>

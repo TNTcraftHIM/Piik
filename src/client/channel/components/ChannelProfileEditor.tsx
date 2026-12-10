@@ -5,7 +5,7 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { ChannelIdentityImageInput } from "./ChannelIdentity";
-import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import type { ChannelView } from "../types";
 import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
@@ -91,12 +91,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
   return <ChannelSettingsDialog connection={connection} compact error={error} onClose={onClose}
-    title={title ?? t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}
-    footer={<>
-      <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
-      <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
-        cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
-    </>}>
+    title={title ?? t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
     <form id={id} className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();
       if (!editable || preparing) return;
@@ -116,5 +111,10 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
       {waiting && <p className="c3-profile-status" role="status">{t("channel.profileEditor.waitingForProfile")}</p>}
       {hint && <p className="c3-profile-status">{hint}</p>}
     </form>
+    <ChannelSettingsActions>
+      <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
+      <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
+        cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
+    </ChannelSettingsActions>
   </ChannelSettingsDialog>;
 }

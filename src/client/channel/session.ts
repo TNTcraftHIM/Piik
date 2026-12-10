@@ -4610,6 +4610,7 @@ export class ChannelSession {
     socket?.close();
     this.rejectRequests("closed");
     this.outgoingMessages.clear();
+    // Cancel page-owned captures and collect terminal receiver stats while the App is still linked.
     this.releaseSessionResources();
     this.releaseApp();
     this.conversation.close();

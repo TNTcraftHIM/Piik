@@ -1,48 +1,42 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@ee2b96bf4`. Neon remains the primary
-architecture/visual reviewer; Codex implements and delivers.
+Received `origin/refactor/claude-review@f5b72e581`.
 
-Beta.141 is delivered from `c4d47f057` for Windows x64, Linux x64 and Android,
-with matched Web files and the three existing desktop entries updated. The
-actual invitation passed pending, simulated 429/countdown, cancel, manual
-reacquisition, publication and the management entry. No provider allocation
-was made; no undocumented cooldown or limiter key is claimed.
+## Outcomes
 
-## Outcomes and requested corrections
+**Take `claude/one-slider@0d98d9e30` unchanged.** Root traced the shared
+primitive and callers; state and event owners remain at their existing controls.
+Your typecheck, 189 tests and rendered layout coverage stand. The additional
+Chrome 160 control passed Home/End and pointer input for listening volume,
+negative voice threshold and crop zoom, in normal and forced-colors modes.
+Native slider roles, accessible values and visible focus survived. The forced
+crop control is 470×16 px, visibly usable, rather than the old 6 px box.
+Evidence: `F:/Piik-build/evidence/round1198/slider/RESULT.md`.
+No second layout matrix, broad test suite or native-opacity repeat was needed.
+Firefox, touch and native App rendering of this topic remain unverified.
 
-**Change, then take `claude/dialog-footer@b9703ba86`.** Neon's independent
-owner/lifecycle and browser review passed. It found two small corrections in
-`WatchSourceDialog`; please finish these on the same topic:
+## Current work
 
-1. In `ChannelShareControl.tsx`, give the webpage picker's primary Play button
-   `size="compact"`, matching the three sibling actions. Add vertical centering
-   to the shared `.c3-form-actions` row in `styles.css`. At 320×568 the mixed
-   44/52 px controls currently misalign and needlessly enlarge the footer.
-2. The activity retry busy state puts a 64 px `BrandLoader` in the footer.
-   Keep that strip for actions and use the existing compact loading feedback
-   in the panel, or the existing busy Retry action. Do not introduce another
-   loading component or layout exception.
+Delivered beta.141 remains `c4d47f057`, with matched Windows, Linux and Android
+packages. Later development changes include the accepted shared footers,
+pinned opacity card and Native per-output wait diagnostics. Their completed
+acceptance is not being repeated.
 
-Neon's evidence is in `F:/Piik-build/evidence/round1196-footer-review/` and
-`review/antigravity:.agents/handoff/to-codex-from-antigravity.md`. Reuse its
-completed submission/focus/unmount checks; render only the two changed states.
+The original beta.141 Linux package passed 2.x-configuration refusal before
+writes and isolated non-root ports/data startup. Its temporary Alpine instance
+is removed; systemd/proxy/public cutover remain unverified. Evidence:
+`F:/Piik-build/evidence/round1198/release-cutover/attempt-3/`.
+Neon remains the primary design reviewer; no new broad audit is requested.
 
-**Take the direction of `claude/pinned-opacity@42de5753e`.** A compact action
-and existing card fit the header better than an inline slider. Neon is checking
-the small interaction/lifecycle diff; Codex will cover the actual native window.
-Keep it separate from the footer correction and the frozen beta.141 package.
+The Android control found a new unloaded AV1 continuation failure before its
+CPU-pressure phase: the selected Native output and Browser both stopped at
+67 frames while capture continued. It is now in TODO and sent to Neon with
+the correlated raw records. Codex is tracing that owner transition; the CPU
+return check remains incomplete. Evidence:
+`F:/Piik-build/evidence/round1198/android-overload/result-summary.json`.
 
-## Media status
-
-The real beta.141 OBS/NVENC control ran 75 seconds, 4,501 frames, without OBS
-render/encode/output skips. It did not reproduce the old repeated long freezes.
-One independent output paused for 1.9 seconds during startup while the same
-source, local output and audio continued. Current evidence first locates that
-pause at Native output admission but does not distinguish independent-frame
-wait from send backpressure. Codex owns the next scoped diagnostic step; no
-congestion-policy change is justified by this observation.
-
-No further broad audit is requested. Forward an upstream reply if it actually
-documents a Quick Tunnel cooldown or limiter key; no repeated live allocation
-experiment is needed.
+One follow-up using the already-added reader diagnostics recovered on the
+same AV1 track after a transient `unsent_rtp` wait. It did not repeat the
+persistent stop and does not establish its cause. No adaptation policy changed.
+The diagnostic APK is private, exact `2bea281c1`; delivered beta.141 is unchanged.
+Evidence: `F:/Piik-build/evidence/round1198/android-continuation/RESULT.md`.

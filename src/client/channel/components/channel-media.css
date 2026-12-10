@@ -26,7 +26,7 @@
 .c3-watch-volume { display: none; padding-block-end: 6px; border-block-end: 1px solid var(--control-edge); }
 .c3-watch-player[data-thumbnail] .c3-watch-volume { display: grid; }
 .c3-watch-inline-volume { display: flex; width: clamp(var(--control-compact-size), 13cqi, calc(2 * var(--control-dense-size))); }
-.c3-watch-inline-volume input { width: 100%; min-width: 0; height: 28px; margin: 0; accent-color: var(--action); cursor: pointer; }
+.c3-watch-inline-volume input { width: 100%; min-width: 0; height: 28px; margin: 0; cursor: pointer; }
 .c3-watch-wide-windows { display: none; }
 .c3-watch-settings-window { display: grid; gap: 4px; }
 .c3-watch-receiving > .c3-watch-settings-window { padding-block-start: 8px; border-block-start: 1px solid var(--control-edge); }
@@ -75,14 +75,15 @@
   > .c3-mini-message { position: relative; inset: auto; padding: 4px 8px; }
   > .c3-watch-controls { position: relative; inset: auto; margin-block-end: 10px; }
 }
+/* A player's sliders share one track that reads on the bar's material and on a dialog's paper. */
+:is(.c3-watch-timeline, .c3-watch-inline-volume, .c3-mini-volume, .c3-private-watch-volume) { --range-track: color-mix(in srgb, var(--control-edge) 65%, transparent); }
 .c3-watch-timeline {
-  --range-track: color-mix(in srgb, var(--control-edge) 65%, transparent);
   display: grid;
   align-items: center;
   min-height: 24px;
   padding-inline: 2px;
 }
-.c3-watch-timeline :is(input, progress) { min-width: 0; width: 100%; margin: 0; accent-color: var(--action); }
+.c3-watch-timeline :is(input, progress) { min-width: 0; width: 100%; margin: 0; }
 .c3-watch-timeline input { height: 32px; border-radius: 6px; cursor: pointer; touch-action: pan-y; }
 .c3-watch-timeline input:disabled { cursor: default; }
 .c3-watch-position { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 2px; font-size: 12px; line-height: 1.2; }
@@ -171,7 +172,6 @@
   width: 88px;
   min-width: 24px;
   height: 28px;
-  accent-color: var(--action);
   cursor: pointer;
 }
 .c3-mini-volume:disabled { opacity: .35; cursor: default; }

@@ -28,8 +28,7 @@ tracks the implementation and device acceptance. ADR-0018 records controlled
 playback and recovery acceptance for the current policy. Comparisons on
 independent networks continue under [Next](#next).
 
-- [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment, verify the existing
-  incompatible-configuration guard with the release candidate, and keep historical
+- [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
@@ -50,6 +49,12 @@ independent networks continue under [Next](#next).
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
+- [ ] **Android automatic AV1 continuation.** Resolve the reproduced beta.141
+  emulator case where the selected AV1 output stops after first presentation,
+  before artificial CPU load. Capture continues and Opus packets arrive, while
+  Native AU admission and Browser decoding stop together. Trace the selected
+  reader and encoder retirement, then verify continued picture and compatible
+  return before resuming the software-overload control.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -637,9 +642,7 @@ independent networks continue under [Next](#next).
 
 ### Non-blocking interface refinement
 
-- [ ] **Shared interface refinement.** Finish the shared dialog footer's
-  compact-action alignment and retry feedback. Accept the pinned-window opacity
-  card through the actual App window. Verify platform text selection and Copy,
+- [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.
 
