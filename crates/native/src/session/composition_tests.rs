@@ -1364,7 +1364,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     };
     let other = PublicationInfo { id: Uuid::new_v4(), room_id: b.clone(), ..screen.clone() };
     let pair = PairInfo {
-        id: Uuid::new_v4(), peer_id: peer, udp_preparation: Some(UdpPreparation::Available),
+        id: Uuid::new_v4(), peer_id: peer, udp_preparation: Some(UdpPreparation(Uuid::nil())),
         can_receive_video_layers: false, rooms: vec![a.clone(), b.clone()],
         incoming: [&screen, &other].map(|publication| FlowBinding {
             id: Uuid::new_v4(), publication_id: publication.id, input_flow_id: None,
@@ -1396,7 +1396,7 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     let signal = piik_core::wire::Signal {
         picture: None,
         udp: Some(piik_core::wire::UdpSignal::Unavailable {}), candidate: None, description: None,
-        tracks: None, resync: None, exchange_id: None,
+        tracks: None, resync: None, exchange_id: Some(view.pairs[0].udp_preparation.unwrap().0),
     };
     native.live.as_ref().unwrap().peers.signal(view.pairs[0].id, signal).await?;
     time::timeout(Duration::from_secs(2), attempts.wait_for(|rows| {
@@ -1481,7 +1481,7 @@ async fn resumed_pairs_replay_their_current_offline_candidates() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_resumed_session_ends_what_its_lost_connection_carried_before_applying_its_state() -> Result<()> {
+async fn a_resumed_session_does_not_send_a_refusal_for_its_lost_connection() -> Result<()> {
     use piik_core::wire::{PairInfo, Request, UdpPreparation, UdpSignal};
     let mut core = CoreBurst::new()?;
     let mut welcome = core.recovery()?.into_iter()
@@ -1490,19 +1490,21 @@ async fn a_resumed_session_ends_what_its_lost_connection_carried_before_applying
     ensure!(*session_id == core.session, "the welcome does not resume the fixture's session");
     let mut native = session(&mut core, state.clone());
     let granted = |id| PairInfo {
-        id, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation::Available),
+        id, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation(Uuid::new_v4())),
         can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
     };
     // The pair the connection carried when it was lost.
-    let carried = Uuid::new_v4();
+    let carried = granted(Uuid::new_v4());
     {
         let live = native.live.as_mut().unwrap();
-        live.pairs.insert(carried);
-        live.peers.update(vec![granted(carried)], vec![], vec![], vec![]).await?;
+        live.pairs.insert(carried.id);
+        live.peers.update(vec![carried.clone()], vec![], vec![], vec![]).await?;
+        while live.commands.try_recv().is_ok() {}
     }
     // The resumed session's welcome keeps it and plans a new one.
-    let planned = Uuid::new_v4();
-    state.pairs = vec![granted(carried), granted(planned)];
+    let renewed = PairInfo { udp_preparation: Some(UdpPreparation(Uuid::new_v4())), ..carried.clone() };
+    let planned = granted(Uuid::new_v4());
+    state.pairs = vec![renewed.clone(), planned.clone()];
     let mut sink = RecordedSink::default();
     native.route_event(welcome, &mut sink).await?;
     let live = native.live.as_mut().unwrap();
@@ -1513,11 +1515,13 @@ async fn a_resumed_session_ends_what_its_lost_connection_carried_before_applying
     let written = sink.messages.iter().filter_map(|message| Request::parse(message.to_text().ok()?).ok())
         .map(|request| request.command);
     let told: Vec<_> = written.chain(queued).filter_map(|command| match command {
-        Command::Signal { pair_id, payload } if matches!(payload.udp, Some(UdpSignal::Unavailable {})) => Some(pair_id),
+        Command::Signal { pair_id, payload } if matches!(payload.udp, Some(UdpSignal::Unavailable {})) => Some((pair_id, payload.exchange_id)),
         _ => None,
     }).collect();
-    // Resumed before the state: only the carried pair is told, the planned one is untouched.
-    ensure!(told == [carried], "told {told:?}, carried {carried}, planned {planned}");
+    ensure!(told.len() == 2, "expected one refusal for each grant in Welcome, got {told:?}");
+    for plan in [renewed, planned] {
+        ensure!(told.contains(&(plan.id, plan.udp_preparation.map(|grant| grant.0))), "unexpected refusals {told:?}");
+    }
     native.live.as_mut().unwrap().peers.close().await?;
     Ok(())
 }

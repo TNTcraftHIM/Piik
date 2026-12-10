@@ -254,6 +254,15 @@ async function makeReport() {
   finally { collecting = null; }
 }
 
+export async function boundedDiagnosticSample<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Diagnostic snapshot timed out")), 1_000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 async function writeReport(state: BrowserDebugEvent[]) {
   const buildEnvironment = (import.meta as ImportMeta & { env?: Record<string, string> }).env;
   const collectorErrors: object[] = [];
@@ -278,15 +287,12 @@ async function writeReport(state: BrowserDebugEvent[]) {
   const retiredCollectors: string[] = [];
   await Promise.all(collectors.map(async entry => {
     const { name, collect } = entry;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
     try {
-      await Promise.race([
-        Promise.resolve().then(() => collect(() => timer !== undefined && collecting === state)),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Diagnostic snapshot timed out")), 1_000); }),
-      ]);
+      await boundedDiagnosticSample(Promise.resolve().then(() => collect(() => active && collecting === state)));
       if (!exportCollectors.has(entry)) retiredCollectors.push(name);
     } catch (error) { collectorErrors.push({ collector: name, error: errorDetails(error) }); }
-    finally { clearTimeout(timer); timer = undefined; }
+    finally { active = false; }
   }));
   const history = snapshot();
   for (const record of state) {

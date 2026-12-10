@@ -364,7 +364,8 @@ export class ChannelSession {
     (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); },
     (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
-      changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } });
+      changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } },
+    () => this.app?.connected ? this.app : undefined);
   private delivery: ByteDelivery = new ByteDelivery({
     send: (peer, kind, data, labels) => this.media.sendData(peer, kind, data, labels),
     drop: (peer, label) => this.media.cancelChunks(peer, label),
@@ -444,7 +445,7 @@ export class ChannelSession {
     this.media.screenPresentation(flowId, stream, state, playbackError === undefined ? undefined : id => {
       const watch = this.watching.get(id);
       if (watch && !watch.retry && !this.view.localScreens.has(id)) watch.playbackError = playbackError;
-    });
+    }, playbackError);
   };
   setQuality = (profile: QualityProfile): void => {
     if (!supportsCaptureProfile(profile)) throw new Error("capture_quality_unsupported");
@@ -959,9 +960,15 @@ export class ChannelSession {
       }
     }
     const profiles = invalidated ?? this.view.profiles;
+    const prevVoicePlayback = this.view.voicePlaybackByUser;
+    const voicePlaybackByUser = !sameChannel
+      ? (prevVoicePlayback.size ? new Map() : prevVoicePlayback)
+      : [...prevVoicePlayback.keys()].every(id => state.users.some(user => user.id === id))
+        ? prevVoicePlayback
+        : new Map([...prevVoicePlayback].filter(([id]) => state.users.some(user => user.id === id)));
     this.patch({ state: visible, profiles, self: userId ? userProfile(state, profiles, userId) ?? null : null, readByRoom,
       siteURL: this.siteURL(state),
-      voicePlaybackByUser: sameChannel ? new Map([...this.view.voicePlaybackByUser].filter(([id]) => state.users.some(user => user.id === id))) : new Map(),
+      voicePlaybackByUser,
       ...this.historyView(dropped),
       sourceReactions: new Map([...this.view.sourceReactions].filter(([, { source }]) => {
         const live = this.reactionSource(source, undefined, state);
@@ -4406,8 +4413,10 @@ export class ChannelSession {
 
   private setVoicePlayback(userId: string, patch: Partial<{ volume: number; muted: boolean }>): void {
     if (!this.view.state?.users.some(user => user.id === userId)) return;
+    const existing = this.view.voicePlaybackByUser.get(userId);
+    const value = { volume: 1, muted: false, ...existing, ...patch };
+    if ((existing?.volume ?? 1) === value.volume && (existing?.muted ?? false) === value.muted) return;
     const values = new Map(this.view.voicePlaybackByUser);
-    const value = { volume: 1, muted: false, ...values.get(userId), ...patch };
     if (value.volume === 1 && !value.muted) values.delete(userId); else values.set(userId, value);
     this.patch({ voicePlaybackByUser: values });
   }
@@ -4581,7 +4590,6 @@ export class ChannelSession {
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
     this.hosting.release();
-    this.releaseApp();
     this.write({ type: "leave" });
     const socket = this.socket;
     this.socket = null;
@@ -4589,6 +4597,7 @@ export class ChannelSession {
     this.rejectRequests("closed");
     this.outgoingMessages.clear();
     this.releaseSessionResources();
+    this.releaseApp();
     this.conversation.close();
     this.profileLoads.clear(); this.missingProfiles.clear();
     this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined });

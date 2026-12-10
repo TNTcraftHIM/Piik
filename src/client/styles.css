@@ -388,6 +388,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-tabs button > span { word-break: keep-all; }
 @media (max-width: 520px) {
   .lr-source-picker-tabs.lr-toggle button { flex-direction: column; gap: 3px; padding-inline: 0; }
+  /* Four kinds make two even rows instead of three and one left over. */
+  .lr-source-picker-tabs.lr-toggle:has(> :nth-child(4):last-child) { --selection-item-min-width: 34%; }
 }
 .lr-source-picker-tabs button:is(:hover, :focus-visible):not(:disabled):not([aria-selected="true"]) { background: var(--control-hover); }
 .lr-source-picker-body {

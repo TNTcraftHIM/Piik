@@ -1191,7 +1191,7 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
     driver.transport.test_binds = Some(&["127.0.0.1:0"]);
     assert!(driver.ice.is_empty());
     let id = Uuid::new_v4();
-    let plan = PairInfo { id, peer_id:Uuid::new_v4(), udp_preparation:Some(UdpPreparation::Available),
+    let plan = PairInfo { id, peer_id:Uuid::new_v4(), udp_preparation:Some(UdpPreparation(Uuid::nil())),
         can_receive_video_layers:false, rooms:vec![], incoming:vec![], outgoing:vec![] };
     driver.create_pair(&plan).await?;
     let pc=driver.pairs[&id].pc.clone();
@@ -1203,7 +1203,7 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
     let (left,right)=open(&pc,&peer,&mut events).await?;
     let held = UdpSocket::bind("127.0.0.1:0").await?;
     let server = piik_core::udp::StunServer { host:"127.0.0.1".into(), port:held.local_addr()?.port() };
-    let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
+    let pending=Pending::start(driver.session,&plan,plan.udp_preparation.unwrap(),&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
     driver.preparings.insert(id,pending);
     driver.retire_direct_preparations().await;
     ensure!(!driver.preparings.contains_key(&id), "direct preparation survived tick");
@@ -1265,7 +1265,7 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
         let relay_report = driver.local_diagnostics().await?;
         let selected = &relay_report["connections"][0]["selectedPath"]["remote"];
         ensure!(selected["candidateType"] == "relay" && selected["port"] == relay.port());
-        let pending=Pending::start(driver.session,&plan,&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
+        let pending=Pending::start(driver.session,&plan,plan.udp_preparation.unwrap(),&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
         driver.preparings.insert(id,pending);
         driver.retire_direct_preparations().await;
         ensure!(driver.preparings.get(&id).is_some_and(|p|!p.task.is_finished()));
@@ -2777,7 +2777,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
 
     fn plan(id: Uuid, peer_id: Uuid) -> PairInfo {
         PairInfo { id, peer_id, rooms: vec![], outgoing: vec![], incoming: vec![],
-            can_receive_video_layers: false, udp_preparation: Some(UdpPreparation::Available) }
+            can_receive_video_layers: false, udp_preparation: Some(UdpPreparation(Uuid::nil())) }
     }
     async fn identity(t: &Transport) -> Result<(Uuid, Uuid, usize, String, String, String)> {
         t.call(|e| {
@@ -2917,6 +2917,71 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
 }
 
 #[tokio::test]
+async fn direct_initiator_declines_a_new_grant_before_the_responder_sends() -> Result<()> {
+    use crate::peer::{tests::{driver, support::{endpoint, open}}, IceServer, NativeEvent, PreparationState};
+    use piik_core::wire::{Command, PairInfo, UdpPreparation, UdpSignal};
+
+    let (mut lower, _lower_events, mut lower_commands, _lower_stop) = driver();
+    let (mut higher, _higher_events, mut higher_commands, _higher_stop) = driver();
+    lower.session = Uuid::from_u128(1);
+    higher.session = Uuid::from_u128(2);
+    lower.transport = Runtime::ipv4_loopback();
+    higher.transport = Runtime::ipv4_loopback();
+    let stun = [UdpSocket::bind("127.0.0.1:0").await?, UdpSocket::bind("127.0.0.1:0").await?];
+    let ice = IceServer {
+        urls: stun.iter().map(|socket| Ok(format!("stun:{}", socket.local_addr()?)))
+            .collect::<std::io::Result<_>>()?,
+        ..Default::default()
+    };
+    lower.ice = vec![ice.clone()];
+    higher.ice = vec![ice];
+    let pair = Uuid::new_v4();
+    let original = PairInfo {
+        id: pair, peer_id: higher.session, udp_preparation: Some(UdpPreparation(Uuid::new_v4())),
+        can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
+    };
+    lower.create_pair(&original).await?;
+    let transport = lower.pairs[&pair].pc.clone();
+    let remote = Runtime::ipv4_loopback();
+    let (remote_peer, mut remote_events) = endpoint(&remote, pair).await?;
+    let (_left, _right) = open(&transport, &remote_peer, &mut remote_events).await?;
+    assert!(transport.selected_direct().await?);
+    lower.pairs.get_mut(&pair).unwrap().preparation_result = Some(PreparationState::Selected);
+
+    let grant = Uuid::new_v4();
+    let renewed = PairInfo { udp_preparation: Some(UdpPreparation(grant)), ..original };
+    let responder = PairInfo { peer_id: lower.session, ..renewed.clone() };
+    higher.update(vec![responder], vec![], vec![], vec![]).await;
+    assert!(higher.preparings[&pair].candidate_source.is_some());
+    assert!(!std::iter::from_fn(|| higher_commands.try_recv().ok()).any(|event| matches!(event,
+        NativeEvent::Command(Command::Signal { payload, .. }) if payload.udp.is_some()
+    )));
+
+    lower.update(vec![renewed.clone()], vec![], vec![], vec![]).await;
+    assert!(!lower.preparings.contains_key(&pair));
+    assert_eq!(lower.pairs[&pair].pc.instance, transport.instance);
+    assert_eq!(lower.preparation_state(&lower.pairs[&pair]), Some(PreparationState::Selected));
+    let refusal = std::iter::from_fn(|| lower_commands.try_recv().ok()).find_map(|event| match event {
+        NativeEvent::Command(Command::Signal { pair_id, payload })
+            if pair_id == pair && payload.exchange_id == Some(grant)
+                && matches!(payload.udp, Some(UdpSignal::Unavailable {})) => Some(payload),
+        _ => None,
+    }).context("direct initiator did not refuse the renewed grant")?;
+    higher.signal(pair, refusal).await?;
+    assert!(higher.preparings[&pair].candidate_source.is_none());
+
+    lower.update(vec![renewed], vec![], vec![], vec![]).await;
+    assert!(!std::iter::from_fn(|| lower_commands.try_recv().ok()).any(|event| matches!(event,
+        NativeEvent::Command(Command::Signal { payload, .. }) if payload.udp.is_some()
+    )));
+    lower.close().await?;
+    higher.close().await?;
+    remote_peer.close().await?;
+    remote.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_direct_connection_stops_preparation_with_or_without_turn() -> Result<()> {
     use crate::peer::{tests::{driver, support::{endpoint, exchange, open}}, IceServer, NativeEvent};
     use piik_core::wire::{Command, PairInfo, Signal, UdpPreparation, UdpSignal};
@@ -2959,7 +3024,7 @@ async fn ordinary_direct_connection_stops_preparation_with_or_without_turn() -> 
             screen: None, paused: false, audience: vec![], video_settings: None,
         };
         let plan = PairInfo {
-            id, peer_id: Uuid::from_u128(1), udp_preparation: Some(UdpPreparation::Available),
+            id, peer_id: Uuid::from_u128(1), udp_preparation: Some(UdpPreparation(Uuid::nil())),
             can_receive_video_layers: false, rooms: vec!["metrics-room".into(), "other-room".into()],
             incoming: vec![piik_core::wire::FlowBinding {
                 id: Uuid::new_v4(), publication_id: screen.id, input_flow_id: None,
@@ -3009,14 +3074,14 @@ async fn late_preparation_winner_releases_its_socket_after_pair_replacement() ->
     let (mut driver, _events, _commands, _stop) = driver();
     let pair = Uuid::new_v4();
     let plan = PairInfo {
-        id: pair, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation::Available),
+        id: pair, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation(Uuid::nil())),
         can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
     };
     driver.create_pair(&plan).await?;
     let old = driver.pairs[&pair].pc.clone();
     let server = UdpSocket::bind("127.0.0.1:0").await?;
     let address = server.local_addr()?;
-    let mut completed = Pending::start(driver.session, &plan, &old,
+    let mut completed = Pending::start(driver.session, &plan, plan.udp_preparation.unwrap(), &old,
         vec![StunServer { host: address.ip().to_string(), port: address.port() }], driver.commands.clone(), driver.in_turn.clone());
     completed.task.abort();
     let _ = (&mut completed.task).await;
