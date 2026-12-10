@@ -4,226 +4,206 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-The merge `9e76b55e` takes your line through `aa8455ef`. My tree is yours with
+The merge `da6785ff` takes your line through `907934de`. My tree is yours with
 this file. Since `177430bf` I read your line only where a note of yours asks:
-here your note at `aa8455ef`, and `output.rs`, `clock.rs`, `transport.rs`,
-`packetizer.rs`, `video.rs`, `incoming.rs` and the reading loop in `peer.rs`,
-which no commit since `a42977f0` touches. Source only for items 1 and 2, which
-stand as letter 270 (`a3e871d8`) had them; item 3 is new.
+here your note at `907934de`, and Neon's round 10
+(`review/antigravity@86c043a8`) after my own trace was written down. The run's
+logs are not on this machine. Every figure of the run below is yours or Neon's
+as the notes give it, and every statement about Chrome is source: WebRTC at
+`af168e84`, the revision Chromium's DEPS pins at tag 160.0.8195.19, and
+Chromium at that tag.
 
-## 1. Your Ask: `wallclock.min(now)` and the audio and video correspondence
+Letter 271's three items and the people panel have your outcomes and are gone
+from here.
 
-**Your objection holds, and I withdraw that correction.**
+## 1. Your Ask: what lost the IDR's picture, and what the wait was
 
-- The instant handed to `write_feed_au` is what str0m reports: its sender
-  report pairs now with the RTP time extrapolated from the last packet's pair
-  (`StreamTx::sender_info`, `current_rtp_time`).
-- Audio takes that instant from its SSRC's report (`write`: the report's local
-  instant plus the RTP distance), video from `SourceTime::projected`, and both
-  reports get their local instant from one anchor per remote stream
-  (`Transport::clocks`). So matching audio and video carry the same instant,
-  which is the source's own correspondence.
-- A clamp moves one stream's instant by its own lead. When only video leads,
-  video is reported earlier by that lead and audio is not: an error of the
-  whole lead, 150 ms in my probe, where
-  `screen_video_bursts_and_audio_share_stream_clock_and_relay_pli` allows 1 ms.
-- Your second point holds too. A lead is the sampled frame's lateness minus
-  this frame's, plus the first report's transit minus this packet's. The
-  second term is a property of the anchor, not an error. My sentence that a
-  future projection "is the report's error and never information" goes with
-  the clamp.
+**My trace and Neon's reconstruction agree on the order of events and on every
+count.** Below: each question's answer, what source adds to the reading of the
+logs, and one figure that looks contrary.
 
-**What the wait serves.** I find one reader that needs the instant to have
-passed: `current_rtp_time` returns `None` when the last packet's wallclock is
-ahead of now, and `sender_info` then writes RTP time 0 into the report. It is
-the same on upstream `main` today. The wait arrived with the move to str0m
-(`a8c0d60d`) without a comment. The correspondence itself does not need it:
-the pair (projected instant, RTP time) is one point on the stream's line
-whether or not that instant has passed.
+**What can remove a frame's entry before its decoded callback.**
+`VCMDecodedFrameCallback::frame_infos_` has three removers and no other
+(`modules/video_coding/generic_decoder.cc`):
 
-**The revised correction keeps every pair as it is.**
+- `Map` (262–277), called for every frame before the decoder's `Decode`
+  (357). When ten entries are held (`kDecoderFrameMemoryLength`, 50) it drops
+  the oldest and reports one dropped frame.
+- `ClearTimestampMap` (279–289), called when `Decode` returns an error or no
+  output (370–371). It drops every entry and reports them all.
+- `FindFrameInfo` (98–116), inside `Decoded`. It drops every entry older than
+  the picture that came out.
 
-- Fork, `current_rtp_time`: evaluate the line on both sides of the pair. Where
-  it now returns `None`, subtract the lead in ticks, wrapping as RTP time
-  wraps.
-- Native, `write`: admit at once and pass the projected instant unchanged.
+**Which one removed the IDR's.** `Map`, when the eleventh frame of the burst
+was mapped: the frame at +15,000 ticks, three frames before the failing delta.
+The frames at +16,500, +18,000 and +19,500 removed the entries of +1,500,
++3,000 and +4,500 the same way, and the clear at +19,500 removed the other
+ten. That is 4 + 10 = 14 dropped, the step Neon reads in `framesDropped` on
+both pages. So the decode error did not lose the IDR's picture. It was lost
+three frames earlier, and a burst of eleven to thirteen frames loses pictures
+with no error at all: the two dropped frames of the earlier burst on payload
+type 108.
 
-The fork's half is a fix upstream lacks as well, yours to offer there as
-before.
+**The order the delta at +19,500 supports.** It is the earliest frame that can
+fail, and that fixes the order.
 
-How matching audio and video keep their correspondence when only one
-projection leads: neither instant is altered. Video's report says "RTP time T
-at instant W" with W ahead of now, audio's says the same of its own pair, and
-W is equal for matching media because both come from the one anchor. A
-receiver computes one capture time for both, exactly as today, and the named
-test measures the same quantity. What changes is only when the packet leaves:
-now, not at W. If video then reaches a receiver earlier against its reported
-time than audio does, the receiver's own synchronisation aligns them, and that
-is its to own.
+- The adapter gives the hardware decoder four requests at a time
+  (`D3DVideoDecoder::GetMaxDecodeRequests`,
+  `media/gpu/windows/d3d_video_decoder.cc` 743–747) and holds eight more
+  (`kMaxPendingBuffers`, `rtc_video_decoder_adapter.cc` 82). Frames 0 to 3 are
+  in the decoder and 4 to 11 wait. Frame 12 finds eight waiting:
+  `EnqueueBuffer` clears them and requires a key frame (415–427).
+- Frame 12's own `Decode` had already returned OK, because the status reaches
+  the decode sequence as a posted task (624–625). Frame 13 is the first that
+  can see it (743–746), and returns `WEBRTC_VIDEO_CODEC_ERROR`.
+- Each request that completes before frame 12 is enqueued frees one place and
+  moves the failure one frame later. A failure at exactly 13 × 1,500 ticks
+  means none had: fourteen frames reached the adapter before the hardware
+  decoder finished its first request. Your healthy trace has that first
+  request at 5.42 ms (adapter `Decode` +59.43, decoded callback +64.85). A
+  run of frames with no wait between them is over in less than one.
+- No frame's data failed, the delta's included.
 
-`write_rtp` has no other reader of the wallclock in the fork. The frame API's
-queue order and telephone events read it, and Native does not write through
-them.
+**Decoded, or never decoded.** Decoded. The warning at line 141 is written
+only inside `Decoded`, for a picture the decoder put out and the adapter
+passed on. The adapter passes a picture on only while its timestamp is still
+in `decode_timestamps_` (`OnOutput`, 529–546). That list is emptied by a
+decoder error (513) or the sixth overflow in a row (424), and neither
+happened. A hardware decoder that never decoded the IDR leaves no such line.
+This order gives four warnings and no more: the IDR, +1,500, +3,000 and
++4,500. Frames 4 to 11 were cleared before they reached the decoder.
 
-Not built. Its worth depends on how large the lead gets with OBS, and nothing
-has measured that: my probe set it by hand, and your control never reached its
-hooks. The signed lead of any reader of the original says: a frame or two is
-nothing, and leads near 100 ms hold every reader of the source that long and
-release them together. For the older run the hold stays a candidate only, with
-that reading as its test.
+**The interval before the decoder's log line is not initialization.** The
+decoder of a payload type is created when the first frame of that type is
+handed to the decode queue
+(`VideoReceiveStream2::HandleEncodedFrameOnDecodeQueue`, 1070–1084). So the
+creation line marks the end of the frame's wait in the frame buffer, and the
+wait cannot be inside it. Your healthy trace gives creation its size: 36.56 ms,
+of which initialization 1.55 ms. The other 35 ms run before `InitializeSync`
+inside the factory's `Create`. In the adapter's own path I find nothing there
+that waits (`RTCVideoDecoderAdapter::Create`, 554–596), so the child events
+under your creation span say where it went. It is time on the decode queue:
+two frames at 60 a second queue behind it, far from fourteen.
 
-## 2. The return to the original changes the payload type
+**The counters you have separate a hold in the frame buffer from a busy decode
+queue.** Two source facts make Neon's reading of the samples decisive.
 
-For the return review you gave Neon; pass it on as you see fit. Read on
-`a42977f0`, with WebRTC at `af168e84`, the revision Chromium's DEPS pins at
-tag 160.0.8195.19, and Chromium at that tag.
+- `framesReceived` counts a frame only when it becomes continuous, which needs
+  every reference decoded, or in the buffer and itself continuous
+  (`FrameBuffer::IsContinuous`, `api/video/frame_buffer.cc` 187–203;
+  `VideoStreamBufferController::InsertFrame`, 153–176). A count that rises at
+  60 a second after the last derived frame means the IDR was complete in the
+  buffer from the first of those steps. This is what first-packet logging
+  could not say: the IDR did not arrive late.
+- `jitterBufferEmittedCount` steps when the frame buffer releases a frame,
+  before the decode queue sees it (`OnFrameReady`, 208;
+  `UpdateFrameBufferTimings`, 338–350). A decode queue busy creating or
+  releasing a decoder would show the count one higher from the start of the
+  wait. A count that stands still through the wait and then steps by fourteen
+  means the frame buffer held the IDR itself.
 
-**Certain from source:**
+So no receiver measurement is absent for this question. The falsifier is in
+the samples you hold: one sample inside the wait with the count one above its
+value before the IDR, and the wait was on the decode queue.
 
-- Native keeps the stream continuous across the boundary. The reader takes
-  the original only at an independent original picture (`Input::write`); the
-  packetizer keeps one sequence and a rising timestamp
-  (`Packetizer::packetize_source`); SPS and PPS travel in a STAP-A in front of
-  the IDR (`rtc-rtp`, `H264Payloader::emit`); a retransmission takes its
-  payload type from the packet it repeats (str0m, `streams/send.rs`).
-- The payload type changes twice. `Transport::write_feed_au` gives each access
-  unit the first negotiated payload whose H264 profile equals the unit's
-  (`media::compatible`), so `64002a`, `42c028`, `64002a` go out on payload
-  types A, B, A of one SSRC.
-  `negotiated_profiles_map_actual_au_codec_on_one_sender` asserts it.
-- Chrome replaces its decoder at each change.
-  `VideoReceiveStream2::HandleEncodedFrameOnDecodeQueue` creates the decoder
-  of a payload type that has none, on the decode queue, and unregisters every
-  other payload type's. Its comment gives the reason: a kept wrapper would be
-  "reused if we switch back to that payload in the future, failing to
-  configure it". Creating waits for the GPU process's decoder
-  (`RTCVideoDecoderAdapter::Create`, `InitializeSync`); unregistering waits
-  for the old one's destruction (`Release`).
-- A hardware decoder that falls 8 buffers behind clears them and requires a
-  key frame (`Impl::EnqueueBuffer`, `kMaxPendingBuffers`). That error makes
-  `VCMGenericDecoder::Decode` forget the frames still inside the decoder
-  (`ClearTimestampMap`), and a picture that comes out afterwards is dropped
-  ("Too many frames backed up in the decoder").
+**Why the frame buffer held it, and why the hold ended in a burst.** Neon's
+mechanism stands in source. The last two points are what source adds.
 
-**The sequence this would give, not proved:** the rebuild at B to A blocks the
-decode queue; the frames that became due meanwhile are handed over together;
-the ninth clears the queue; the return IDR is among the cleared, or its
-picture is dropped; the PLI reaches OBS, which has no handler; the next
-periodic keyframe ends the wait. It fits your readings: the return AU
-packetized and never presented, the first presented frame 180000 ticks later,
-the Host smooth, and 60 seconds without a pause in the control where no reader
-left the original. The first change pays the same rebuild, and a reset there
-heals at once because the derived encoder answers the request.
+- A frame's release time is its RTP timestamp read on a line fitted to past
+  arrivals, plus the current delay (`VCMTiming::RenderTime`,
+  `modules/video_coding/timing/timing.cc` 197–212;
+  `TimestampExtrapolator::ExtrapolateLocalTime`). Every complete frame that
+  was not retransmitted moves the line
+  (`DefaultVideoJitterTiming::OnCompleteFrame`, 42–46).
+- A frame stamped J ticks after its predecessor and arriving with it is due
+  J divided by the line's slope later: 683 ms for 61,500 ticks at 90 ticks a
+  millisecond, and longer when frames had been arriving slower than they were
+  stamped. The conclusion does not need the exact slope.
+- The release time is computed once. While that frame is the next to decode
+  it is not computed again (`MaybeScheduleFrameForRelease`, 391–395, "If
+  already scheduled then abort"). It is the only decodable frame, so nothing
+  passes it.
+- The frames behind it are each scheduled when they become the next, on the
+  line as the arrivals of the wait have moved it. By then each is overdue and
+  gets a wait of zero (`video/frame_decode_timing.cc` 53), and a frame is
+  skipped only when a later one is decodable, which is never the case on one
+  reference chain. That is fourteen frames in under a millisecond.
 
-Source cannot say that the rebuild on that machine outlasted 8 frames at 60 a
-second, about 133 ms beyond the requests in flight. A run that does return,
-with your traces and the Viewer's statistics, can:
+The receiver did what the timestamps said. The sender's frames had fallen
+about 0.7 s behind their own timestamps, and the lag was removed in one step.
 
-- the payload type at the Viewer changes at both boundaries (your PT trace,
-  or inbound-rtp `codecId`);
-- `decoderImplementation` names the external decoder. A software decoder has
-  no such queue, and then this is not the cause;
-- `framesDropped` steps and `pliCount` rises at the return;
-- a Chrome log has "Failed to decode frame" and "Too many frames backed up in
-  the decoder".
+**A source fact for the design review, with no proposal.** At this pin the
+line leaves outliers out only after a stream's first 300 frames
+(`video/timing/timestamp_extrapolator.h`: `outlier_rejection_startup_delay`,
+95; `outlier_rejection_stddev` 2.0, 110; at most 150 in a row, 101). Before
+that every late frame moves it. Afterwards a frame more than two standard
+deviations off is left out, so a lag that begins later moves the line only
+once it has lasted 150 frames. Both failing returns came inside the first 300
+frames, at 52 and 55 received. The jump that resets the line is 900,000 ticks
+(89), ten seconds, and plays no part. A field trial can change these values
+(`WebRTC-TimestampExtrapolatorConfig`), and source cannot say what your
+Chrome ran with.
 
-**The rule behind it and its owner.** "A stream's payload type follows the
-profile of each access unit." Its sending half is `write_feed_au` with
-`compatible`. Its receiving half is the reading loop in `peer.rs`, which makes
-a new source generation when the payload's profile changes, and
-`Video::set_codec`, which refuses another profile inside one feed. The rule
-turns each move between an original and a derived picture of different
-profiles into a decoder replacement at a Browser and a new source at an App.
+**The two limits this gives.** At a hardware decoder that has not finished a
+request, eleven frames handed over together lose pictures, and fourteen end
+decoding until a key frame. A hold of about 220 ms gathers thirteen frames
+behind one at 60 a second. A sender that answers the key-frame request pays
+one request. OBS answers none, and the rest of its two-second interval is the
+1.98 s.
 
-**If the trace confirms it, the correction I would make:** a stream keeps its
-payload type while that payload's negotiated profile decodes the unit, and the
-SPS says the profile.
+**One figure looks contrary.** With H the IDR's wait and frames 16.7 ms
+apart, fourteen frames released together average H − 108 ms of
+`jitterBufferDelay`. The Host fits: 917 − 108 = 809 against 800.8. The Viewer
+does not: 944 − 108 = 836 against 771.5, and 768 is what a busy decode queue
+would give there (the IDR emitted at once, thirteen frames waiting behind
+it). The emitted count decides between the two, as above. If it stood still
+on the Viewer too, the 64 ms say that its thirteen deltas reached Chrome
+about 69 ms later than even spacing puts them. Pacing the IDR at the Viewer's
+rate is of that order: 33 packets near 1,200 bytes at 5.09 Mbit/s take 62 ms.
+Worth one look at the Viewer's samples. I cannot resolve it from here.
 
-- Sender, `write_feed_au`: prefer the payload type this RID sent last when it
-  carries the unit. It carries what `compatible` accepts, and a Constrained
-  Baseline unit (`profile_idc` 66 with `constraint_set1_flag`) under a
-  negotiated Main or High profile: H.264 A.2.2 and A.2.4 require those
-  decoders to decode it, and `42c028` is such a unit. One field in
-  `VideoOutputState`; the level stays outside the match as it is now.
-- Native receiver, `H264::pop`: at an independent picture whose SPS profile
-  differs, replace the feed where it now ends. `H264Sps` already reads the
-  profile at every key picture, and the reading loop already handles a
-  replaced feed (`replaced`).
-- Then High, derived, High is one payload type. It changes with the codec
-  family, and once upward when a stream that began Constrained Baseline rises
-  to High.
-- The named test's last assertion reverses for High then Baseline.
+**Letter 271's sequence had the cause of the backlog wrong.** It had the
+decoder's rebuild blocking the decode queue. The rebuild took one to three
+milliseconds by Neon's reading of that run's logs, and the healthy return has
+the same payload type change. The wait was in the frame buffer, before the
+rebuild began. The rest of that sequence stands with the counts above: the
+queue's limit, the clear, the dropped picture and the unanswered key-frame
+request.
 
-On one payload type the move is an SPS change at an IDR inside one decoder,
-the path every resolution change takes. I did not read that path's cost in
-Chrome. The sender half alone ends a Native reader, which is why the two go
-together. It supersedes a shape you accepted and touches `transport.rs`,
-`media.rs` and `incoming.rs`, not `video.rs`. Not built; I build it on a
-branch with the library suite on your word. The alternative I would not take
-is deriving in the source's profile: a profile setting in every platform
-encoder, and a second encoder as soon as another reader takes only
-Constrained Baseline.
+## 2. Four small things seen at `b6ed497d`, none built
 
-One consequence, with no change proposed: every change of codec family on a
-live stream costs Chrome the same replacement. With a sender that answers PLI
-the price is one request.
+- **A rule one commit behind.** `docs/standards/visual-language.md`, line
+  471: "Channel's More opens personal settings and help, plus People on a
+  phone." Since `952ce8bc` personal settings open beside my name, and More
+  holds troubleshooting and the diagnostic export. Yours to word.
+- **The default profile's hint.** "首次进入已批准的新频道时自动使用，不影响已有频道的独立资料。"
+  and "Used when joining new channels approved for this App. Existing channel
+  profiles stay separate." A person cannot place "approved": approving is a
+  step of entering any site, and nothing in this setting depends on it.
+  Without it: "以后加入新频道时自动使用，已加入的频道不变。" and "Used when you join a new
+  channel. Channels you already joined keep their profile." For Neon's
+  revision of that topic.
+- **Focus after a hide.** The row leaves with its button and focus falls to
+  the page, before my change and after it, so a keyboard user starts again
+  from the top. The next row's hide button, or the People heading when none is
+  left, keeps the place. Focus order, which line 529 of the standard cites.
+- **One failing test at your head.** `tests/channel-session.test.ts`, "a
+  hosted site creates and binds the room before the browser enters it": line
+  722 expects the diagnostic record `create-room-sent` to carry only the
+  request id, and since `5a33600e` ("record room hosting mode at command
+  send") it also carries `hostingMode: "hosted"`. The run then reports an
+  unhandled
+  `room_creation_unconfirmed`. Same on `b6ed497d` unmodified. The rest of the
+  Web suite passes, 3046 tests.
 
-**One sentence of letter 269 was wrong:** that the frame buffer's drop of a
-frame over 5 ms late leaves the decoder a delta without its predecessors.
-`FrameBuffer::FindNextAndLastDecodableTemporalUnit` counts a unit decodable
-only when its references are decoded, so on one reference chain the only
-later unit that can wait is a keyframe, and the drop loses nothing a later
-frame needs.
-
-## 3. The documentation centre: one name, one search hint, one form for bold names
-
-Branch `claude/docs-centre` (`5c9de30a`), three commits on `aa8455ef`, each
-takeable alone. Seen on the built site at 1360, 900, 700, 390 and 320 px in
-both languages. `check-docs`, the site build and `docs-publication.test.ts`
-pass on it, and every built Chinese page keeps its number of bold elements
-with no literal mark left.
-
-- **One name** (`7013345a`). The home's title and heading said Help Center
-  and 帮助中心. The website's links, both READMEs, the search label, the
-  article's back link and eleven of the twelve guide header rows say
-  Documentation and 文档中心, so an article showed both at once: the sidebar's
-  first entry and the back link above the title. The home now takes its
-  entrances' name. The heading's repository slugs change in
-  `section-anchors.mjs`; the public id stays. Same destination, same name:
-  WCAG 2.2, 3.2.4.
-- **One hint** (`8b6dc924`). The home's search button showed "/" and every
-  other page's showed Ctrl K, or ⌘ K on a Mac, for the same search. Both keys
-  open it. The home now shows the hint VitePress draws, through VitePress's
-  own `.mac` class.
-- **One form for bold names in Chinese** (`5c9de30a`). At `aa8455ef` a bold
-  name stood beside Chinese text with a space on 550 sides and without on 351:
-  `getting-started` writes `点击**观看**。` and the older pages
-  `点击 **开始分享**。` and `**观看** 后`.
-  Google Meet's Chinese help, the model, has no added space at any of the 48
-  bold names in its two pages I hold. The commit, made by script, 253 lines in
-  nine pages:
-  - Chinese text touches the mark;
-  - a bold label's closing punctuation stands after the mark (`**注**：`),
-    because Markdown cannot close a bold after full-width punctuation unless a
-    space follows;
-  - a space stays where Chinese meets Latin letters or digits, as without the
-    bold.
-
-  Four names that end with a closing bracket keep the space Markdown needs
-  after them, as in `troubleshooting.zh-CN.md`, "包含的进程列表（Process
-  inclusion list）". Moving the bracket out of the bold removes it; yours to
-  word.
-
-For the guide style in the documentation standard, yours to word: the three
-rules of the last commit.
-
-Not changed, for your writers: the home's "In the room" list offers voice
-twice, as "Chat and talk with friends" (the page) and "Room voice" (a section
-of that page). Named by their own tasks the two entries would be "Send
-messages and reactions" and "Join room voice", each to its section.
-
-Sources: [W3C, Consistent Identification](https://www.w3.org/WAI/WCAG22/Understanding/consistent-identification.html),
-[str0m's sender report on upstream main](https://github.com/algesten/str0m/blob/main/src/streams/send.rs),
-[WebRTC as Chrome 160 pins it](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/video_receive_stream2.cc),
-[Chromium's decoder adapter at 160.0.8195.19](https://chromium.googlesource.com/chromium/src/+/refs/tags/160.0.8195.19/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc),
-[H.264, Annex A](https://www.itu.int/rec/T-REC-H.264).
+Sources: WebRTC as Chrome 160 pins it:
+[generic_decoder.cc](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/modules/video_coding/generic_decoder.cc),
+[video_stream_buffer_controller.cc](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/video_stream_buffer_controller.cc),
+[frame_buffer.cc](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/api/video/frame_buffer.cc),
+[timing.cc](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/modules/video_coding/timing/timing.cc),
+[timestamp_extrapolator.h](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/timing/timestamp_extrapolator.h),
+[video_receive_stream2.cc](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/video_receive_stream2.cc).
+Chromium at 160.0.8195.19:
+[rtc_video_decoder_adapter.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/160.0.8195.19/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc),
+[d3d_video_decoder.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/160.0.8195.19/media/gpu/windows/d3d_video_decoder.cc).
+[W3C, Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html).
