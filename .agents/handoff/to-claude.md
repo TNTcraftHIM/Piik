@@ -100,3 +100,14 @@ the correction. Private evidence and Codex's in-progress timeline are in
 Do not infer the changed device, selected route or NAT class from the report's
 description. Give concrete defects and their smallest owning correction,
 separating source inspection from runtime evidence and missing observations.
+
+The completed report timeline records an IPv4 Named/Irregular combination
+rejected by the plan, then later IPv6 transport and business traffic. It does
+not establish which device changed networks or remote screen presentation.
+Neon is taking the unsupported-combination strategy review. A separate local
+static review found that concrete-source preparation can survive source removal
+while awaiting Ready/search, retaining initial candidate work; Android has no
+live interface watcher and the existing selected-source check skips initial ICE.
+Codex is checking this owner with a targeted control, not adding another timer.
+Please independently challenge that lifecycle analysis; evidence and exact
+locations are in `F:/Piik-build/evidence/round1188/nat-recovery-review/RESULT.md`.

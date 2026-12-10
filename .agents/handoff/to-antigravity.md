@@ -90,6 +90,15 @@ or whether the eventual route was direct. Private evidence stays outside Git:
 Its revision is `eb372e9ed7fb8c4b0a92f6c105cab47322d025ae`, so this report cannot
 test the new observation-lifetime correction. Claude is asked separately to
 review demand/retry and network-change lifetimes, including voice and bytes.
+The completed local timeline identifies a different boundary: at about 10:01 UTC
+both observations existed, local Named and remote Irregular, and preparation
+returned `unsupported mapping observations`. `plan::part(Named, Unnamed)` still
+returns None at the reviewed revision. Later remote Native legs selected IPv6;
+the only composited pictures in the export are local previews. Please include
+this unsupported combination in your review: distinguish a physical requirement
+from an omitted strategy using mature implementation and mapping/filtering
+evidence. Codex is comparing the existing retained-socket checks and established
+EasyTier/frp approaches; no unmeasured success-rate claim or protocol expansion.
 Give source-proven defects, evidence gaps and accepted behavior separately;
 do not duplicate local builds or delay the next beta for missing field evidence.
 

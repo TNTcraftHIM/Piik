@@ -803,7 +803,7 @@ Native preparation omit these Browser hypotheses, and Native receivers ignore th
 Coordinated UDP preparation starts beside ordinary ICE on one authorized physical
 pair when at least two distinct supported STUN authorities are configured.
 Both capable Native endpoints survey concurrently. The first routable STUN
-destination starts the observation window. Up to three destinations use the
+destination starts probing. Up to three destinations use the
 same socket, with samples ordered by the original sends. A target-specific send
 failure preserves other replies. One reply or equal partial replies retain the
 socket and an unclassified measured endpoint. Two differing ports on one mapped
