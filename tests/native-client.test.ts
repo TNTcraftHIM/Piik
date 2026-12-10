@@ -776,11 +776,13 @@ describe("native App private wire", () => {
       }
     }
     vi.stubGlobal("WebSocket", CaptureSocket);
-    vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/") });
+    vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL("https://piik.example/?debug=1") });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      ...health, nativeMedia: { ...health.nativeMedia, captureBorderControl: supported, remoteInput: supported, sourceCancellation: supported, captureFailureDetails: supported },
+      ...health, nativeMedia: { ...health.nativeMedia, captureBorderControl: supported, remoteInput: supported, sourceCancellation: supported, capturePermissionStages: supported, captureFailureDetails: supported },
     }))));
-    const client = await NativeClient.connect();
+    vi.resetModules();
+    const { NativeClient: DiagnosticClient } = await import("../src/client/native/client");
+    const client = await DiagnosticClient.connect();
     expect(client).not.toBeNull();
     expect(client!.health.nativeMedia.captureBorderControl).toBe(supported ?? false);
     const input = {
@@ -796,9 +798,24 @@ describe("native App private wire", () => {
         void starting.then(() => { acknowledged = true; });
         expect(onRequested).toHaveBeenCalledOnce();
         expect(acknowledged).toBe(false);
+        if (supported) {
+          const requestId = requests.at(-1)?.id;
+          const emitStage = (stage: string) => CaptureSocket.current.dispatchEvent(new MessageEvent("message", {
+            data: JSON.stringify({ version: NATIVE_CLIENT_PROTOCOL, type: "capture-permission-stage", requestId, captureId: 12, stage }),
+          }));
+          emitStage("private-fixture-secret");
+          emitStage("chooser_result code=42");
+          emitStage("foreground_start_failed cause=SecurityException");
+          emitStage("chooser_result code=2147483648");
+          const report = await (await import("../src/client/lib/debug")).exportBrowserDebug();
+          expect(report).toContain("chooser_result code=42");
+          expect(report).toContain("foreground_start_failed cause=SecurityException");
+          expect(report).not.toContain("chooser_result code=2147483648");
+          expect(report).not.toContain("private-fixture-secret");
+        }
         await starting;
         await client!.replaceShareSource(input.shareId, input.source, input.audio, input, showCaptureBorder);
-        const extension = supported ? { showCaptureBorder: showCaptureBorder ?? false, reportSourceCancellation: true } : {};
+        const extension = supported ? { showCaptureBorder: showCaptureBorder ?? false, reportSourceCancellation: true, reportPermissionStages: true } : {};
         expect(requests.at(-2)).toEqual({
           version: NATIVE_CLIENT_PROTOCOL, id: expect.any(String), type: "start-share", ...input, ...extension,
           ...(supported ? { reportCaptureFailure: true } : {}),

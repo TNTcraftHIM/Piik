@@ -7,6 +7,11 @@ own behavior; research and Git/PRs own evidence and completed history.
 
 ## Now
 
+- [ ] **Native and SFU remote-input backpressure.** Replace the physical send
+  buffer's premature channel closure with flow control owned by the input leg.
+  Pion's managed writes queue without a bound; waiting under the current relay
+  or input-manager lock would block unrelated control and retirement. Preserve
+  ordered input, bounded memory and cancellation without expanding those locks.
 - [ ] **Sharing-sound switch is disabled.** Trace the reported grey switch
   through source selection, Browser/App capability and approval state. The
   reporter's platform and capture source are unknown; distinguish unsupported

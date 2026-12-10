@@ -103,6 +103,7 @@ type NativeMediaCapabilities struct {
 	CaptureBorderControl         bool                       `json:"captureBorderControl,omitempty"`
 	Microphone                   bool                       `json:"microphone,omitempty"`
 	SourceCancellation           bool                       `json:"sourceCancellation,omitempty"`
+	CapturePermissionStages      bool                       `json:"capturePermissionStages,omitempty"`
 	CaptureFailureDetails        bool                       `json:"captureFailureDetails,omitempty"`
 	ShareVolume                  bool                       `json:"shareVolume,omitempty"`
 	ProcessAudio                 bool                       `json:"processAudio"`

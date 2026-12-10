@@ -57,6 +57,7 @@ export const nativeHealthSchema = nativeDiscoveryIdentitySchema.extend({
       shareVolume: z.boolean().optional(),
       sourceCancellation: z.boolean().optional(),
       captureFailureDetails: z.boolean().optional(),
+      capturePermissionStages: z.boolean().optional(),
       // API availability, not Windows approval or observed border visibility.
       captureBorderControl: z.boolean().default(false),
       captureCursorControl: z.boolean().optional(),
@@ -459,3 +460,18 @@ export const nativeEventSchema = z.discriminatedUnion("type", [
 export type NativeClientEvent = z.infer<typeof nativeEventSchema>;
 
 export type NativeIceCandidate = z.infer<typeof iceCandidateSchema>;
+
+export const capturePermissionStageSchema = z.object({
+  version: z.literal(NATIVE_CLIENT_PROTOCOL),
+  type: z.literal("capture-permission-stage"),
+  requestId: z.string(),
+  captureId: z.number().int().positive(),
+  stage: z.union([
+    z.enum(["queued", "activity_claimed", "chooser_launched", "foreground_promoted"]),
+    z.string().refine(stage => {
+      const match = /^chooser_result code=(0|-?[1-9][0-9]*)$/.exec(stage);
+      return !!match && Number(match[1]) >= -2147483648 && Number(match[1]) <= 2147483647;
+    }),
+    z.string().regex(/^(chooser_launch_failed|foreground_start_failed) cause=[A-Za-z_$][A-Za-z0-9_$]*$/),
+  ]),
+});

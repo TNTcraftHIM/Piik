@@ -17,10 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNTcraftHIM/Piik/internal/app/mediaedge"
 	"github.com/TNTcraftHIM/Piik/internal/app/nativecapture"
 	"github.com/TNTcraftHIM/Piik/internal/diagnostics"
+	"github.com/TNTcraftHIM/Piik/internal/media/encoded"
 	"github.com/TNTcraftHIM/Piik/internal/media/inputroute"
 	"github.com/TNTcraftHIM/Piik/internal/server/protocol"
+	"github.com/livekit/livekit-server/pkg/sfu"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -1814,6 +1817,217 @@ func TestLateOldEpochCannotHideRelayedGrantFromBranchLoss(t *testing.T) {
 	defer m.mu.Unlock()
 	if current.grant != "" || current.keys["KeyW"] {
 		t.Fatal("branch loss retained current grant and held key after a late old epoch")
+	}
+}
+
+func TestPublisherRepairRequiresFreshAttendedGrant(t *testing.T) {
+	sink := &recordedInput{events: make(chan inputEvent, 8), resets: make(chan struct{}, 8), focused: true}
+	m := &Manager{sink: sink, connections: map[endpointKey]*connection{}}
+	s := m.NewSession()
+	t.Cleanup(s.Close)
+	s.SetTarget(nativecapture.CaptureTarget{Kind: "display", SourceID: "1"}, nil)
+	if err := setTestPolicy(s, "ask", ""); err != nil {
+		t.Fatal(err)
+	}
+	peer := protocol.RemoteInputPeer{PeerID: "viewer-route-test", EndpointID: strings.Repeat("a", 32), Secret: strings.Repeat("b", 64)}
+	if err := s.SetPeers([]protocol.RemoteInputPeer{peer}); err != nil {
+		t.Fatal(err)
+	}
+	observed := make(chan inputroute.Packet, 10)
+	s.route.Close()
+	s.route = inputroute.New(func(edge string, p inputroute.Packet, current func() bool) {
+		s.receivePacket(edge, p, current)
+		observed <- p
+	})
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine, err := mediaedge.NewEngine(mediaedge.EngineOptions{BindAddress: "127.0.0.1:0", IncludeLoopback: true})
+	check(err)
+	defer engine.Close()
+	source, err := engine.NewSource("vp8", 2, 1, nil)
+	check(err)
+	defer source.Close()
+	check(source.SetFormat(0, 8, 8))
+	check(source.ConfigureOutputs([]uint32{80_000}))
+	publication, err := engine.NewPublication(source, mediaedge.EdgeOptions{ConnectionID: "repair"})
+	check(err)
+	defer publication.Close()
+	relay := inputroute.New(nil)
+	t.Cleanup(relay.Close)
+	settings := webrtc.SettingEngine{}
+	settings.SetIncludeLoopbackCandidate(true)
+	receiver, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+	check(err)
+	defer receiver.Close()
+	var pictures atomic.Uint32
+	receiver.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		for {
+			if _, _, err := track.ReadRTP(); err != nil {
+				return
+			}
+			pictures.Add(1)
+		}
+	})
+	publisherStreams := make(chan *webrtc.DataChannel, 4)
+	receiver.OnDataChannel(func(channel *webrtc.DataChannel) {
+		relay.AttachUp(channel)
+		publisherStreams <- channel
+	})
+	check(publication.OpenRecoverableDataChannel(inputroute.Label, func(channel *webrtc.DataChannel, closed func(bool)) func() {
+		return s.AttachWithClose("sfu-root", channel, closed)
+	}))
+	offer, err := publication.CreateOffer()
+	check(err)
+	check(receiver.SetRemoteDescription(offer))
+	answer, err := receiver.CreateAnswer(nil)
+	check(err)
+	gather := webrtc.GatheringCompletePromise(receiver)
+	check(receiver.SetLocalDescription(answer))
+	select {
+	case <-gather:
+	case <-time.After(5 * time.Second):
+		t.Fatal("receiver gather")
+	}
+	check(publication.SetAnswer(*receiver.LocalDescription()))
+	check(publication.SetActiveCount(1))
+	stop := make(chan struct{})
+	sent := make(chan struct{})
+	defer func() { close(stop); <-sent }()
+	go func() {
+		defer close(sent)
+		ticker := time.NewTicker(33 * time.Millisecond)
+		var pts time.Duration
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				_, _ = source.BeginFrame(pts)
+				_ = source.WriteVideo(0, encoded.Frame{Data: sfu.VP8KeyFrame8x8, PTS: pts, Duration: 33 * time.Millisecond, Recovery: true})
+				pts += 33 * time.Millisecond
+			}
+		}
+	}()
+	awaitStream := func() *webrtc.DataChannel {
+		select {
+		case stream := <-publisherStreams:
+			return stream
+		case <-time.After(5 * time.Second):
+			t.Fatal("publisher stream missing")
+			return nil
+		}
+	}
+	firstStream := awaitStream()
+	waitInputChannel(t, "generated media missing", func() bool { return pictures.Load() >= 3 })
+	viewer, branch := inputChannelPair(t)
+	ready := make(chan bool, 32)
+	viewer.OnMessage(func(message webrtc.DataChannelMessage) {
+		var p inputroute.Packet
+		if json.Unmarshal(message.Data, &p) == nil && p.Ready != nil {
+			ready <- *p.Ready
+		}
+	})
+	relay.AttachDown("shared-branch", branch)
+	relay.SetUpAvailable(true)
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		t.Fatal("relay not ready")
+	}
+	cipher, _ := newInputCipher(peer.Secret)
+	encode := func(seq uint64, epoch string, event inputEvent) inputroute.Packet {
+		header := make([]byte, 20)
+		binary.BigEndian.PutUint64(header, seq)
+		_, _ = rand.Read(header[8:])
+		plain, _ := json.Marshal(event)
+		data := cipher.aead.Seal(header, header[8:], plain, inputAAD(0, header[:8], epoch))
+		return inputroute.Packet{ID: peer.EndpointID, Epoch: epoch, Data: base64.StdEncoding.EncodeToString(data)}
+	}
+	sendPacket := func(p inputroute.Packet) {
+		t.Helper()
+		data, _ := json.Marshal(p)
+		if err := viewer.SendText(string(data)); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case got := <-observed:
+				if got == p {
+					return
+				}
+			case <-deadline:
+				t.Fatal("packet did not reach actual manager")
+			}
+		}
+	}
+	approve := func() string {
+		t.Helper()
+		views := s.State().Requests
+		if len(views) != 1 || views[0].State != "pending" {
+			t.Fatalf("request state: %+v", views)
+		}
+		if err := s.Decide(views[0].ID, true); err != nil {
+			t.Fatal(err)
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.connections[endpointKey{s, peer.EndpointID}].grant
+	}
+	oldEpoch, newEpoch := strings.Repeat("c", 32), strings.Repeat("d", 32)
+	sendPacket(encode(1, oldEpoch, inputEvent{Type: "request", Intent: oldEpoch}))
+	oldGrant := approve()
+	if oldGrant == "" {
+		t.Fatal("missing initial grant")
+	}
+	for len(ready) > 0 {
+		<-ready
+	}
+	before := pictures.Load()
+	check(firstStream.Close())
+	if repaired := awaitStream(); repaired == firstStream {
+		t.Fatal("publisher stream was not replaced")
+	}
+	deadline := time.After(5 * time.Second)
+	lost := false
+	for {
+		select {
+		case value := <-ready:
+			if !value {
+				lost = true
+			} else if lost {
+				goto recovered
+			}
+		case <-deadline:
+			t.Fatal("viewer did not observe loss followed by recovery")
+		}
+	}
+recovered:
+	waitInputChannel(t, "picture did not continue", func() bool { return pictures.Load() >= before+3 })
+	sendPacket(encode(2, newEpoch, inputEvent{Type: "request", Intent: newEpoch}))
+	sendPacket(encode(3, newEpoch, inputEvent{Type: "key", Code: "KeyA", Down: true, Grant: oldGrant}))
+	select {
+	case event := <-sink.events:
+		t.Fatalf("retired grant injected: %+v", event)
+	default:
+	}
+	newGrant := approve()
+	if newGrant == "" || newGrant == oldGrant {
+		t.Fatal("fresh consent did not issue a new grant")
+	}
+	sendPacket(encode(4, newEpoch, inputEvent{Type: "key", Code: "KeyW", Down: true, Grant: newGrant}))
+	select {
+	case event := <-sink.events:
+		if event.Code != "KeyW" || !event.Down {
+			t.Fatalf("unexpected input %+v", event)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fresh grant did not deliver synthetic key")
 	}
 }
 

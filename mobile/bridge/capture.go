@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,31 +43,33 @@ type capture struct {
 }
 
 type captureStream struct {
-	owner         *capture
-	id            int64
-	ctx           context.Context
-	cancel        context.CancelCauseFunc
-	frames        chan nativecapture.Frame
-	outputs       []nativecapture.OutputProfile
-	once          sync.Once
-	format        atomic.Uint64
-	ready         chan struct{}
-	readyOnce     sync.Once
-	codec         atomic.Uint32
-	requested     string
-	videoMu       sync.Mutex
-	inputPTS      time.Duration
-	hasInput      bool
-	firstInputPTS time.Duration
-	inputReady    bool
+	owner           *capture
+	id              int64
+	ctx             context.Context
+	cancel          context.CancelCauseFunc
+	frames          chan nativecapture.Frame
+	outputs         []nativecapture.OutputProfile
+	once            sync.Once
+	format          atomic.Uint64
+	ready           chan struct{}
+	readyOnce       sync.Once
+	codec           atomic.Uint32
+	requested       string
+	permissionStage func(int64, string)
+	videoMu         sync.Mutex
+	inputPTS        time.Duration
+	hasInput        bool
+	firstInputPTS   time.Duration
+	inputReady      bool
 }
 
-func (c *capture) stream(ctx context.Context, outputs []nativecapture.OutputProfile) *captureStream {
+func (c *capture) stream(ctx context.Context, outputs []nativecapture.OutputProfile, stage func(int64, string)) *captureStream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.next++
 	ctx, cancel := context.WithCancelCause(ctx)
 	s := &captureStream{owner: c, id: c.next, ctx: ctx, cancel: cancel, frames: make(chan nativecapture.Frame, 8), outputs: outputs, ready: make(chan struct{})}
+	s.permissionStage = stage
 	c.streams[s.id] = s
 	go func() { <-ctx.Done(); _ = s.Close() }()
 	return s
@@ -89,7 +94,7 @@ func (c *capture) Video(ctx context.Context, options nativecapture.VideoOptions)
 			outputs = append(outputs, outputs[0])
 		}
 	}
-	s := c.stream(ctx, outputs)
+	s := c.stream(ctx, outputs, options.PermissionStage)
 	s.requested = options.Codec
 	configuration, _ := json.Marshal(struct {
 		nativecapture.OutputProfile
@@ -104,7 +109,7 @@ func (c *capture) Audio(ctx context.Context, _ nativecapture.CaptureTarget, excl
 	if excluded != nil {
 		return nil, errors.New("mobile source exclusion is unavailable")
 	}
-	s := c.stream(ctx, nil)
+	s := c.stream(ctx, nil, nil)
 	c.platform.StartAudio(s.id)
 	select {
 	case <-s.ctx.Done():
@@ -114,7 +119,7 @@ func (c *capture) Audio(ctx context.Context, _ nativecapture.CaptureTarget, excl
 	}
 }
 func (c *capture) Microphone(ctx context.Context, device string) (nativehost.CaptureStream, error) {
-	s := c.stream(ctx, nil)
+	s := c.stream(ctx, nil, nil)
 	c.platform.StartMicrophone(s.id, device)
 	select {
 	case <-s.ctx.Done():
@@ -195,6 +200,26 @@ func (c *capture) get(id int64) *captureStream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.streams[id]
+}
+
+var permissionFailure = regexp.MustCompile(`^(chooser_launch_failed|foreground_start_failed) cause=[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+func (r *Runtime) CaptureDiagnostic(id int64, stage string) {
+	switch stage {
+	case "queued", "activity_claimed", "chooser_launched", "foreground_promoted":
+	default:
+		if code, found := strings.CutPrefix(stage, "chooser_result code="); found {
+			value, err := strconv.ParseInt(code, 10, 32)
+			if err != nil || strconv.FormatInt(value, 10) != code {
+				return
+			}
+		} else if !permissionFailure.MatchString(stage) {
+			return
+		}
+	}
+	if stream := r.capture.get(id); stream != nil && stream.permissionStage != nil && stream.ctx.Err() == nil {
+		stream.permissionStage(id, stage)
+	}
 }
 
 func (r *Runtime) CaptureCurrent(id int64) bool { return r.capture.get(id) != nil }

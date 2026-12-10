@@ -274,6 +274,8 @@ checks for that stage and **Copy failure details**; follow the checks before ret
 
 ### No screen picker
 
+If Android’s screen-sharing prompt never appears when sharing from Piik App 2.x, [collect a Web report](#reporting-a-problem).
+
 On the Host’s device, open the picker and select **Browser → Choose what to share**. Allow screen recording if prompted, then choose a screen, window or tab.
 
 If the chooser never opens, try the full HTTPS invitation on a desktop. Browser capture also works on `localhost` on the sharing device. For an empty App list, see [missing windows or screens](#app-windows-or-screens-are-missing).
@@ -290,8 +292,8 @@ The source picker distinguishes these outcomes:
 | --- | --- |
 | Cannot connect to Piik App | Confirm the App is running and this site is approved. Close unused Piik tabs using the App, then refresh the list; up to two pages can use the App's native capture or viewing at once. |
 | Piik App and this page are incompatible | Update Piik App and reload the page. |
-| Piik App capture is currently unavailable | Check the App diagnostics for capture or encoder availability. Review your encoding setting or use browser capture. |
-| Could not read the screen and window list | Refresh to retry. If it keeps failing, export both the App and browser Debug reports. |
+| Piik App capture is currently unavailable | Review your encoding setting or use browser capture. If it keeps failing, [collect diagnostics](#reporting-a-problem). |
+| Could not read the screen and window list | Refresh to retry. If it keeps failing, [collect diagnostics](#reporting-a-problem) from the same attempt. |
 | No sources available | The list was read successfully, but this tab has no selectable sources. Check the other source tabs. |
 
 Local-network permission lets the page contact App. For media failures after
@@ -303,7 +305,7 @@ connection, check [WebRTC settings](./network.md#browser-webrtc-restrictions).
 2. If the selected source fails to start, try an ordinary window, then the **Browser** picker. If the browser cannot read it, keep the source open and allow screen recording. Close any app with exclusive access to the camera.
 3. If only Windows App capture fails, try **Auto** or **VP8** and follow the [graphics checks](#h264-sharing-fails-on-windows). For a media connection error, check [WebRTC settings](./network.md#browser-webrtc-restrictions) and local network permission. For [HTTP 403](#room-creation-returns-403), check site configuration.
 
-Still failing? Save [matching Web and App reports](#reporting-a-problem) with the selected source type and the copied summary.
+Still failing? [Collect diagnostics](#reporting-a-problem) with the selected source type and the copied summary.
 
 ### H264 sharing fails on Windows
 
@@ -361,7 +363,7 @@ If all Viewers are affected, check **Connection details → Video codec** on the
 
 </details>
 
-If sharing ended, read the reason below the TV. [Export reports before refreshing](#reporting-a-problem) from the Host, affected Viewer and any App handling capture.
+If sharing ended, read the reason below the TV. [Export reports before refreshing](#reporting-a-problem) from the Host, affected Viewer and any desktop App handling capture.
 
 ### Game capture is black or sharing stops
 
@@ -454,7 +456,7 @@ To end a share from your phone, return to the sharing page and select **Stop sha
 
 **Sharing stopped after switching apps on Android.** Return to your sharing page, choose **Start sharing**, select your screen again and confirm Android’s screen-sharing prompt if it appears. If Piik App has closed, reopen it first.
 
-If this keeps happening, choose **Help → Debug** before starting the next share and confirm the page reload. Start sharing and switch apps to reproduce the problem. Return to the same sharing page and choose **Help → Web report**. Include the report from that attempt, your Piik version, phone model, Android version, and the app you switched to.
+If this keeps happening, [collect a Web report](#reporting-a-problem) from the same attempt and include the name of the app you switched to.
 
 ## Sound and browser permissions
 
@@ -510,21 +512,24 @@ To [report a problem on GitHub](https://github.com/TNTcraftHIM/Piik/issues), inc
 <summary>When a report is needed · Collect diagnostics</summary>
 
 Include the Piik version, OS/browser, time, expected result and reproduction steps.
-For capture problems, add the source type, codec, GPU/driver and whether another
-source or VP8 works. For network problems, add the network type.
+For capture problems, add the source type. On Android, include the phone model
+and say whether the system’s screen-sharing prompt appeared. On desktop, include
+the codec, GPU/driver and whether another source or VP8 works. For network problems,
+add the network type.
 
 Enable diagnostics before reproducing once, then export before refreshing:
 
-- **Web:** select **Help → Debug**, confirm the reload and reproduce the problem. Then select **Help → Web report** to download it. A sharing failure's error icon below
-  the TV also provides a copyable summary; it contains the Web version, message
-  and code, without invitation links or source names.
+- **Browser or Android App 2.x.** Open **Help** on the Piik page. On a narrow
+  screen, use **More options** at the top right. Select **Debug**, confirm the
+  reload and reproduce the problem. In the same menu, select **Web report** to
+  save the JSON file.
 - **Desktop App capture or remote control:** also enable **Debug launch** on the Host App's mode selection page,
-  then press `D` in the terminal to export its report.
+  then press `D` in the terminal to export its ZIP report.
 - **Connection failure:** collect the affected Viewer and Host reports for the
   same attempt. For self-hosted SFU, include the Server report too.
 
 Reports stay on your device. Review private information before sharing them;
-[diagnostics and export](../../cmd/piik-app/README.md#diagnostics) explains their contents.
+[desktop App diagnostics](../../cmd/piik-app/README.md#diagnostics) explains what the ZIP contains.
 If you cannot collect logs, send the full error text and reproduction steps.
 
 For other guides, return to [the documentation home](./README.md).

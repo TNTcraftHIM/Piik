@@ -737,7 +737,9 @@ EncodedAccessUnit LiveEncoder::Encode(
         Fail("bitstream-profile", "hardware MFT emitted unsupported H.264 coding tools or level");
       }
       if (profile_level_id_ && *profile_level_id_ != *nal.profile_level_id) {
-        Fail("bitstream-profile-change", "hardware MFT changed SPS profile");
+        Fail("bitstream-profile-change",
+             "hardware MFT changed SPS profile-level-id: expected=" +
+                 *profile_level_id_ + " observed=" + *nal.profile_level_id);
       }
       profile_level_id_ = nal.profile_level_id;
     }

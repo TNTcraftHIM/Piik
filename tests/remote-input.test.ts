@@ -397,6 +397,27 @@ it.each([false, true])("retires the current input epoch after late old-branch pa
   }
 });
 
+it("forwards input in both directions through writable channels with a send backlog", () => {
+  const relay = new InputRoute(() => {});
+  const upstream = new Channel(), child = new Channel();
+  const connection = Object.assign(new EventTarget(), { connectionState: "connected" });
+  relay.setUpstream(upstream as unknown as RTCDataChannel);
+  upstream.receive({ ready: true });
+  relay.attachChild(child as unknown as RTCDataChannel, connection as unknown as RTCPeerConnection);
+  try {
+    upstream.bufferedAmount = child.bufferedAmount = 12 * 1024;
+    const packet = { id: "a".repeat(32), epoch: "b".repeat(32), data: "input" };
+    child.receive(packet);
+    expect(upstream.readyState).toBe("open");
+    expect(upstream.sent.at(-1)).toEqual(packet);
+
+    const reply = { ...packet, data: "reply" };
+    upstream.receive(reply);
+    expect(child.readyState).toBe("open");
+    expect(child.sent.at(-1)).toEqual(reply);
+  } finally { relay.dispose(); }
+});
+
 it("keeps the input channel open across overlapping epochs and retires them on branch loss", () => {
   const route = new InputRoute(() => {}), upstream = new Channel(), child = new Channel();
   const connection = Object.assign(new EventTarget(), { connectionState: "connected" });

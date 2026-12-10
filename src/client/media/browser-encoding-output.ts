@@ -110,15 +110,17 @@ export class BrowserEncodingOutput {
         else if (queue.frames.length >= MAX_QUEUED_FRAMES) this.recover(queue);
         if (!queue.needKey) { queue.frames.push(copyFrame(frame)); accepted = true; }
       }
-      if (accepted) {
-        this.clockContext.fillStyle = "#080808";
-        this.clockContext.fillRect(0, 0, this.clock.width, this.clock.height);
-        this.clockContext.fillStyle = "#181818";
-        this.clockContext.fillRect(this.clockFrame++ % this.clock.width, 0, 1, 1);
-        this.track.requestFrame();
-      }
+      if (accepted) this.requestClock();
       void this.drain();
     } catch (error) { this.fail(error); }
+  }
+
+  private requestClock(): void {
+    this.clockContext.fillStyle = "#080808";
+    this.clockContext.fillRect(0, 0, this.clock.width, this.clock.height);
+    this.clockContext.fillStyle = "#181818";
+    this.clockContext.fillRect(this.clockFrame++ % this.clock.width, 0, 1, 1);
+    this.track.requestFrame();
   }
 
   passthrough(requestKey: () => Promise<void>): void {
@@ -223,7 +225,12 @@ export class BrowserEncodingOutput {
         debugEvent("encoding-pool", "selected", { ...this.identity, producerId, width: metadata.width, height: metadata.height });
         selection.onSelected();
       }
-    }).catch((error) => this.fail(error)).finally(() => { this.writing = undefined; void this.drain(); });
+    }).catch((error) => this.fail(error)).finally(() => {
+      this.writing = undefined;
+      if (!this.abort.signal.aborted && !this.paused && !this.raw && !this.carrier
+        && (this.current?.frames.length || this.pending?.queue.frames[0]?.type === "key")) this.requestClock();
+      void this.drain();
+    });
     this.writing = writing;
     return writing;
   }

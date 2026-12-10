@@ -37,12 +37,8 @@ type Publication struct {
 	qualityCounters forwarding.PublicationCounters
 }
 
-func (publication *Publication) OpenDataChannel(label string) (*webrtc.DataChannel, error) {
-	return publication.signaling.OpenDataChannel(label)
-}
-
-func (publication *Publication) OnInputTransportLost(lost func()) {
-	publication.signaling.OnInputTransportLost(lost)
+func (publication *Publication) OpenRecoverableDataChannel(label string, attach func(*webrtc.DataChannel, func(bool)) func()) error {
+	return publication.signaling.OpenRecoverableDataChannel(label, attach)
 }
 
 func (engine *Engine) NewPublication(source *Source, options EdgeOptions) (*Publication, error) {

@@ -37,7 +37,7 @@ export function useHostPreviewPlayback(
     video.addEventListener("volumechange", keepMuted);
     const syncPlayback = () => {
       const shouldPause = shouldPauseLocalPreview(ownerDocument.visibilityState, ownerDocument.hasFocus(), isPictureInPicture(video), autoPause);
-      setSuspended(shouldPause);
+      setSuspended(shouldPause && !pausedByUser.current);
       if (shouldPause || pausedByUser.current) {
         if (!video.paused) {
           policyPause = shouldPause;

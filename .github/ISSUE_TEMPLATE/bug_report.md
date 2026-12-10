@@ -20,8 +20,8 @@ about: Report a reproducible problem / 反馈可复现的问题
 
 ## Optional evidence / 可选证据
 
-For App capture or remote-control failures, enable [App diagnostics](https://github.com/TNTcraftHIM/Piik/blob/main/cmd/piik-app/README.md#diagnostics) before reproducing and attach the exported ZIP.
+For Android App 2.x or browser problems, attach a [Web report (JSON)](https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/troubleshooting.md#reporting-a-problem). For desktop App capture or remote-control failures, enable [App diagnostics](https://github.com/TNTcraftHIM/Piik/blob/main/cmd/piik-app/README.md#diagnostics) before reproducing and attach the exported ZIP.
 
-App 选源或远控异常，请先开启 [App 诊断](https://github.com/TNTcraftHIM/Piik/blob/main/cmd/piik-app/README.zh-CN.md#诊断)，复现后附上导出的 ZIP。
+反馈 Android App 2.x 或浏览器问题时，请附上[网页报告（JSON）](https://github.com/TNTcraftHIM/Piik/blob/main/docs/guide/troubleshooting.zh-CN.md#反馈问题)。桌面 App 选源或远控异常，请先开启 [App 诊断](https://github.com/TNTcraftHIM/Piik/blob/main/cmd/piik-app/README.zh-CN.md#诊断)，复现后附上导出的 ZIP。
 
 <!-- Screenshots may help. Review artifacts before attaching; remove credentials and private content. 可附截图；分享前移除凭据与隐私内容。 -->

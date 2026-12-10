@@ -268,6 +268,61 @@ func (edge *Edge) OpenDataChannel(label string) (*webrtc.DataChannel, error) {
 	return edge.connection.CreateDataChannel(label, nil)
 }
 
+// OpenRecoverableDataChannel owns the optional publisher input stream on this peer.
+func (edge *Edge) OpenRecoverableDataChannel(label string, attach func(*webrtc.DataChannel, func(bool)) func()) error {
+	var mu sync.Mutex
+	var current *webrtc.DataChannel
+	var lose func()
+	var transportAvailable bool
+	var open func(initial bool) error
+	open = func(initial bool) error {
+		edge.mu.Lock()
+		defer edge.mu.Unlock()
+		if edge.closed || (!initial && edge.connection.SCTP().State() != webrtc.SCTPTransportStateConnected) {
+			return nil
+		}
+		channel, err := edge.OpenDataChannel(label)
+		if err != nil {
+			return err
+		}
+		current = channel
+		lose = attach(channel, func(repairable bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if current != channel {
+				return
+			}
+			lose = nil
+			if !repairable {
+				return
+			}
+			current = nil
+			if transportAvailable {
+				if err := open(false); err != nil {
+					slog.Debug("publisher input channel unavailable", "error", err)
+				}
+			}
+		})
+		return nil
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	err := open(true)
+	inputroute.ObserveTransport(edge.connection.SCTP().Transport().ICETransport(), func(available bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		transportAvailable = available
+		if !available && lose != nil {
+			lose()
+		} else if available && current == nil {
+			if err := open(false); err != nil {
+				slog.Debug("publisher input channel unavailable", "error", err)
+			}
+		}
+	})
+	return err
+}
+
 // OnInputTransportLost binds the input leg before the initial offer. Pion's
 // ordered ICE observer is separate from its asynchronous PC state projection.
 func (edge *Edge) OnInputTransportLost(lost func()) {
