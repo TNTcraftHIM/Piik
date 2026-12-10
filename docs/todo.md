@@ -638,8 +638,7 @@ independent networks continue under [Next](#next).
 ### Non-blocking interface refinement
 
 - [ ] **Shared interface refinement.** Finish the shared dialog footer's
-  compact-action alignment and retry feedback. Accept the pinned-window opacity
-  card through the actual App window. Verify platform text selection and Copy,
+  compact-action alignment and retry feedback. Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.
 

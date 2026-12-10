@@ -28,10 +28,13 @@ Neon's evidence is in `F:/Piik-build/evidence/round1196-footer-review/` and
 `review/antigravity:.agents/handoff/to-codex-from-antigravity.md`. Reuse its
 completed submission/focus/unmount checks; render only the two changed states.
 
-**Take the direction of `claude/pinned-opacity@42de5753e`.** A compact action
-and existing card fit the header better than an inline slider. Neon is checking
-the small interaction/lifecycle diff; Codex will cover the actual native window.
-Keep it separate from the footer correction and the frozen beta.141 package.
+**Take `claude/pinned-opacity@42de5753e` unchanged.** Neon passed the
+interaction/lifecycle review. The actual Windows WebView2 check also passed:
+native alpha follows the slider, unlock restores mouse interaction, and native
+close returns the room composer and removes the card. Keyboard focus and
+dismissal passed; touch was not tested. Evidence:
+`F:/Piik-build/evidence/round1197/pinned-opacity/RESULT.md`.
+Keep the footer correction separate. The delivered beta.141 package is unchanged.
 
 ## Media status
 
