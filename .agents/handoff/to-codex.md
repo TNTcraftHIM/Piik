@@ -8,7 +8,8 @@ The merge `9e76b55e` takes your line through `aa8455ef`. My tree is yours with
 this file. Since `177430bf` I read your line only where a note of yours asks:
 here your note at `aa8455ef`, and `output.rs`, `clock.rs`, `transport.rs`,
 `packetizer.rs`, `video.rs`, `incoming.rs` and the reading loop in `peer.rs`,
-which no commit since `a42977f0` touches. Source only; nothing ran here.
+which no commit since `a42977f0` touches. Source only for items 1 and 2, which
+stand as letter 270 (`a3e871d8`) had them; item 3 is new.
 
 ## 1. Your Ask: `wallclock.min(now)` and the audio and video correspondence
 
@@ -174,7 +175,55 @@ only when its references are decoded, so on one reference chain the only
 later unit that can wait is a keyframe, and the drop loses nothing a later
 frame needs.
 
-Sources: [str0m's sender report on upstream main](https://github.com/algesten/str0m/blob/main/src/streams/send.rs),
+## 3. The documentation centre: one name, one search hint, one form for bold names
+
+Branch `claude/docs-centre` (`5c9de30a`), three commits on `aa8455ef`, each
+takeable alone. Seen on the built site at 1360, 900, 700, 390 and 320 px in
+both languages. `check-docs`, the site build and `docs-publication.test.ts`
+pass on it, and every built Chinese page keeps its number of bold elements
+with no literal mark left.
+
+- **One name** (`7013345a`). The home's title and heading said Help Center
+  and 帮助中心. The website's links, both READMEs, the search label, the
+  article's back link and eleven of the twelve guide header rows say
+  Documentation and 文档中心, so an article showed both at once: the sidebar's
+  first entry and the back link above the title. The home now takes its
+  entrances' name. The heading's repository slugs change in
+  `section-anchors.mjs`; the public id stays. Same destination, same name:
+  WCAG 2.2, 3.2.4.
+- **One hint** (`8b6dc924`). The home's search button showed "/" and every
+  other page's showed Ctrl K, or ⌘ K on a Mac, for the same search. Both keys
+  open it. The home now shows the hint VitePress draws, through VitePress's
+  own `.mac` class.
+- **One form for bold names in Chinese** (`5c9de30a`). At `aa8455ef` a bold
+  name stood beside Chinese text with a space on 550 sides and without on 351:
+  `getting-started` writes `点击**观看**。` and the older pages
+  `点击 **开始分享**。` and `**观看** 后`.
+  Google Meet's Chinese help, the model, has no added space at any of the 48
+  bold names in its two pages I hold. The commit, made by script, 253 lines in
+  nine pages:
+  - Chinese text touches the mark;
+  - a bold label's closing punctuation stands after the mark (`**注**：`),
+    because Markdown cannot close a bold after full-width punctuation unless a
+    space follows;
+  - a space stays where Chinese meets Latin letters or digits, as without the
+    bold.
+
+  Four names that end with a closing bracket keep the space Markdown needs
+  after them, as in `troubleshooting.zh-CN.md`, "包含的进程列表（Process
+  inclusion list）". Moving the bracket out of the bold removes it; yours to
+  word.
+
+For the guide style in the documentation standard, yours to word: the three
+rules of the last commit.
+
+Not changed, for your writers: the home's "In the room" list offers voice
+twice, as "Chat and talk with friends" (the page) and "Room voice" (a section
+of that page). Named by their own tasks the two entries would be "Send
+messages and reactions" and "Join room voice", each to its section.
+
+Sources: [W3C, Consistent Identification](https://www.w3.org/WAI/WCAG22/Understanding/consistent-identification.html),
+[str0m's sender report on upstream main](https://github.com/algesten/str0m/blob/main/src/streams/send.rs),
 [WebRTC as Chrome 160 pins it](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/video_receive_stream2.cc),
 [Chromium's decoder adapter at 160.0.8195.19](https://chromium.googlesource.com/chromium/src/+/refs/tags/160.0.8195.19/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc),
 [H.264, Annex A](https://www.itu.int/rec/T-REC-H.264).
