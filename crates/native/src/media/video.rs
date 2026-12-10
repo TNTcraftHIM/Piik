@@ -384,7 +384,7 @@ impl Video {
         if self.inputs().iter().any(|input| {
             let state = input.state.lock().unwrap();
             state.active
-                && !state.closed
+                && !state.is_closed()
                 && (state.pending.is_some() || state.waiting_keyframe)
                 && state.selected().is_some_and(|video| video.same(self))
         }) {
@@ -453,7 +453,7 @@ impl Input {
         let state = self.state.lock().unwrap();
         crate::diagnostics::VideoReaderSample {
             active: state.active,
-            closed: state.closed,
+            closed: state.is_closed(),
             waiting_keyframe: state.waiting_keyframe,
             changing_feed: state.pending.is_some(),
             queued_aus: state.queue.len(),
@@ -493,7 +493,7 @@ impl Input {
                 last_ready: None,
                 active: true,
                 last: None,
-                closed: false,
+                status: InputStatus::Open,
             }),
             available: Notify::new(),
             time,
@@ -507,10 +507,26 @@ fn accepts_presented_format(actual: &RtpCodec, receiver: &RtpCodec, remote: &Rtp
         || super::picture_compatible(actual, remote) && super::compatible(receiver, remote)
 }
 
+fn accepts_picture_handoff(
+    actual: &RtpCodec,
+    proved: &Video,
+    receiver: &RtpCodec,
+    formats: &[super::RtpCodecParameters],
+) -> bool {
+    Some(actual) == proved.codec()
+        && formats.iter().any(|p| accepts_presented_format(actual, receiver, &p.rtp_codec))
+}
+
 // The receiver proved this actual representation on this output. The feed identifies its current worker.
 enum PictureTrial {
     Pending(Option<(Video, RtpCodec)>),
     Presented(Video, RtpCodec),
+}
+
+enum InputStatus {
+    Open,
+    Closed,
+    PictureHandoffRejected,
 }
 
 #[cfg(feature = "capture")]
@@ -546,7 +562,7 @@ struct State {
     last_ready: Option<(Instant, Instant, u32, bool)>,
     active: bool,
     last: Option<(Video, Instant)>,
-    closed: bool,
+    status: InputStatus,
 }
 impl State {
     fn frame_charge(frame: &EncodedFrame) -> usize {
@@ -587,6 +603,14 @@ impl State {
         self.clear_current();
     }
 
+    fn reject_picture_handoff(&mut self) {
+        if matches!(self.trial, Some(PictureTrial::Pending(_))) {
+            self.close_with(InputStatus::PictureHandoffRejected);
+        } else {
+            self.clear_presentation();
+        }
+    }
+
     fn clear_current(&mut self) {
         self.current = None;
         self.clear_queue();
@@ -598,10 +622,19 @@ impl State {
             .map(|pending| &pending.video)
             .or(self.current.as_ref())
     }
+    fn is_closed(&self) -> bool {
+        !matches!(self.status, InputStatus::Open)
+    }
     fn close(&mut self) {
+        self.close_with(InputStatus::Closed);
+    }
+    fn close_with(&mut self, status: InputStatus) {
+        if self.is_closed() {
+            return;
+        }
         #[cfg(feature = "capture")]
         self.cancel_cpu_return();
-        self.closed = true;
+        self.status = status;
         self.clear_queue();
         self.pending = None;
         self.current = None;
@@ -629,7 +662,7 @@ pub(crate) struct Input {
 impl Input {
     #[cfg(feature = "capture")]
     pub fn is_closed(&self) -> bool {
-        self.state.lock().unwrap().closed
+        self.state.lock().unwrap().is_closed()
     }
     #[cfg(feature = "capture")]
     pub(super) fn reset_format_rejection(&self) {
@@ -641,10 +674,23 @@ impl Input {
             return false;
         };
         if !state.active
-            || state.closed
-            || state.pending.is_some()
-            || !state.current.as_ref().is_some_and(|v| v.same(feed))
+            || state.is_closed()
+            || state.current.as_ref().is_some_and(|v| !v.same(feed))
         {
+            return false;
+        }
+        // A receipt acknowledges the feed already sent. A pool replacement
+        // still has to pass its format and keyframe checks before it can write.
+        let authorized = match &state.pending {
+            None => state.current.is_some(),
+            Some(pending) => !pending.ordinary_return
+                && pending.formats.as_ref().is_some_and(|(formats, _)| {
+                    pending.video.codec().is_none_or(|actual| {
+                        accepts_picture_handoff(actual, feed, receiver, formats)
+                    })
+                }),
+        };
+        if !authorized {
             return false;
         }
         state.trial = Some(PictureTrial::Presented(feed.clone(), receiver.clone()));
@@ -671,7 +717,7 @@ impl Input {
         let mut state = self.state.lock().unwrap();
         let reading = match (&state.trial, &state.current) {
             (Some(PictureTrial::Presented(proved, _)), Some(current))
-                if state.active && !state.closed && proved.same(current)
+                if state.active && !state.is_closed() && proved.same(current)
                     && (state.pending.is_none() || state.returning()) =>
                 current.software_limitation().map(|reading| (current.clone(), reading)),
             _ => None,
@@ -717,7 +763,7 @@ impl Input {
     }
     pub(crate) fn permits_write(&self, feed: &Video) -> Option<bool> {
         let state = self.state.lock().unwrap();
-        if !state.active || state.closed || !state.current.as_ref().is_some_and(|v| v.same(feed)) {
+        if !state.active || state.is_closed() || !state.current.as_ref().is_some_and(|v| v.same(feed)) {
             return None;
         }
         Some(match &state.trial {
@@ -733,7 +779,7 @@ impl Input {
         remote: &RtpCodec,
     ) -> bool {
         let state = self.state.lock().unwrap();
-        if !state.active || state.closed || !state.current.as_ref().is_some_and(|v| v.same(feed)) {
+        if !state.active || state.is_closed() || !state.current.as_ref().is_some_and(|v| v.same(feed)) {
             return false;
         }
         match &state.trial {
@@ -764,7 +810,7 @@ impl Input {
     pub(crate) fn select_ordinary_return(self: &Arc<Self>, picture: &Video, floor: &Video, live: bool) -> Result<()> {
         ensure!(self.time.epoch == floor.time().epoch, "encoding belongs to another capture");
         let mut state = self.state.lock().unwrap();
-        ensure!(!state.closed, "video input closed");
+        ensure!(!state.is_closed(), "video input closed");
         if !matches!(&state.trial, Some(PictureTrial::Presented(proved, _)) if proved.same(picture)) {
             return Ok(());
         }
@@ -949,7 +995,7 @@ impl Input {
         )>,
     ) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        ensure!(!state.closed, "video input closed");
+        ensure!(!state.is_closed(), "video input closed");
         ensure!(
             self.time.epoch == video.time().epoch,
             "encoding belongs to another capture"
@@ -972,7 +1018,7 @@ impl Input {
             Some(PictureTrial::Pending(Some((prior, _))) | PictureTrial::Presented(prior, _))
                 if !prior.same(video) && (constraints.is_none() || video.codec().is_some_and(|codec| Some(codec) != prior.codec()))
         ) {
-            state.clear_presentation();
+            state.reject_picture_handoff();
             drop(state);
             self.changed.notify_one(); self.available.notify_waiters();
             anyhow::bail!("the selected encoding was replaced");
@@ -1089,7 +1135,7 @@ impl Input {
     pub fn is_active(&self) -> bool { self.state.lock().unwrap().active }
     pub fn set_active(&self, active: bool) {
         let mut state = self.state.lock().unwrap();
-        if state.closed || state.active == active {
+        if state.is_closed() || state.active == active {
             return;
         }
         #[cfg(feature = "capture")]
@@ -1132,7 +1178,7 @@ impl Input {
 
     fn write(&self, video: &Video, frame: Arc<EncodedFrame>) {
         let mut state = self.state.lock().unwrap();
-        if state.closed || !state.active {
+        if state.is_closed() || !state.active {
             return;
         }
         let pending = state
@@ -1158,10 +1204,9 @@ impl Input {
                 ) = &state.trial
                 {
                     if !proved.same(video) && !video.codec().is_some_and(|actual| {
-                        Some(actual) == proved.codec()
-                            && formats.iter().any(|p| accepts_presented_format(actual, receiver, &p.rtp_codec))
+                        accepts_picture_handoff(actual, proved, receiver, formats)
                     }) {
-                        state.clear_presentation();
+                        state.reject_picture_handoff();
                         drop(state);
                         self.changed.notify_one();
                         self.available.notify_waiters();
@@ -1292,7 +1337,7 @@ impl Input {
     #[cfg(feature = "capture")]
     pub(crate) fn current_unblocked_feed(&self) -> Option<Video> {
         let state = self.state.lock().ok()?;
-        if !state.active || state.closed || state.waiting_keyframe || state.pending.is_some() {
+        if !state.active || state.is_closed() || state.waiting_keyframe || state.pending.is_some() {
             return None;
         }
         state.current.clone()
@@ -1301,14 +1346,14 @@ impl Input {
     #[cfg(feature = "capture")]
     /// What has held down the picture of the encoding this output sends now, where its encoder says.
     pub fn current_limitation(&self) -> Option<(Video, crate::capture::LimitationReading)> {
-        let video = { let state = self.state.lock().ok()?; if !state.active || state.closed { return None; } state.current.clone()? };
+        let video = { let state = self.state.lock().ok()?; if !state.active || state.is_closed() { return None; } state.current.clone()? };
         let reading = video.limitation()?;
         Some((video, reading))
     }
 
     pub fn request_keyframe(&self) {
         let state = self.state.lock().unwrap();
-        if state.active && !state.closed {
+        if state.active && !state.is_closed() {
             if let Some(selected) = state.selected() {
                 selected.request_keyframe();
             }
@@ -1330,7 +1375,7 @@ impl Input {
                     state.last = Some((video.clone(), frame.presentation_time));
                     return Some((video, frame));
                 }
-                if state.closed {
+                if state.is_closed() {
                     return None;
                 }
                 if state.active && state.waiting_keyframe {
@@ -1350,7 +1395,7 @@ impl Input {
     pub(super) fn needs(&self, video: &Video) -> bool {
         let state = self.state.lock().unwrap();
         state.active
-            && !state.closed
+            && !state.is_closed()
             && (state.current.as_ref().is_some_and(|v| v.same(video))
                 || state.pending.as_ref().is_some_and(|v| v.video.same(video)))
     }
@@ -1358,7 +1403,7 @@ impl Input {
     /// Optional upgrades keep their incumbent; required allocations cannot.
     pub fn failed(&self, video: &Video) -> bool {
         let mut state = self.state.lock().unwrap();
-        if state.closed {
+        if state.is_closed() {
             return false;
         }
         let pending = state.pending.as_ref().is_some_and(|v| v.video.same(video));
@@ -1406,8 +1451,12 @@ impl Input {
     }
     pub(super) fn closed_error(&self) -> Option<anyhow::Error> {
         let state = self.state.lock().unwrap();
-        (state.closed && state.rejected_format.is_some())
-            .then(|| anyhow::anyhow!("encoder format outside receiver envelope"))
+        match state.status {
+            InputStatus::PictureHandoffRejected => Some(anyhow::anyhow!("the selected picture encoding was replaced")),
+            InputStatus::Closed if state.rejected_format.is_some() =>
+                Some(anyhow::anyhow!("encoder format outside receiver envelope")),
+            _ => None,
+        }
     }
     pub fn close(&self) {
         let mut state = self.state.lock().unwrap();
@@ -1642,10 +1691,16 @@ mod tests {
     async fn proved_av1_output_adopts_same_format_pool_worker_at_its_keyframe() -> Result<()> {
         enum Receipt {
             BeforeHandoff,
+            DuringUnstartedHandoff,
             AfterHandoff,
             Unacknowledged,
         }
-        for receipt in [Receipt::BeforeHandoff, Receipt::AfterHandoff, Receipt::Unacknowledged] {
+        for receipt in [
+            Receipt::BeforeHandoff,
+            Receipt::DuringUnstartedHandoff,
+            Receipt::AfterHandoff,
+            Receipt::Unacknowledged,
+        ] {
             let epoch = Instant::now();
             let time = SourceTime::local(epoch, SystemInstant::now(epoch));
             let changed = Arc::new(Notify::new());
@@ -1669,8 +1724,15 @@ mod tests {
                 assert!(input.promote_trial());
             }
 
-            shared.set_codec(actual.clone())?;
+            if !matches!(receipt, Receipt::DuringUnstartedHandoff) {
+                shared.set_codec(actual.clone())?;
+            }
             input.select_format(&shared, true, None, Some((&formats, request, false)))?;
+            if matches!(receipt, Receipt::DuringUnstartedHandoff) {
+                assert!(input.promote_trial());
+                assert!(input.presented_feed().is_some_and(|feed| feed.same(&first)));
+                shared.set_codec(actual.clone())?;
+            }
             shared.write(temporal_frame(epoch, 2, None, true, false, 10));
             assert_ne!(input.permits_write(&shared), Some(true));
             shared.write(temporal_frame(epoch, 3, None, true, true, 10));
@@ -1690,9 +1752,16 @@ mod tests {
             // An unstarted worker's actual sequence header becomes known only at its first AU.
             input.select_format(&fresh, true, None, Some((&formats, request, false)))?;
             fresh.set_codec(format(9))?;
+            assert!(!input.promote_trial());
             fresh.write(temporal_frame(epoch, 4, None, true, true, 10));
-            assert!(!input.wants_picture());
-            assert!(!input.is_closed());
+            if matches!(receipt, Receipt::Unacknowledged) {
+                assert!(input.is_closed());
+                assert!(input.recv_with_source().await.is_none());
+                assert!(input.closed_error().is_some());
+            } else {
+                assert!(!input.wants_picture());
+                assert!(!input.is_closed());
+            }
             assert_eq!(input.permits_write(&fresh), None);
         }
         Ok(())
@@ -1742,7 +1811,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_presented_av1_reader_cannot_authorize_a_replacement_video() -> Result<()> {
+    async fn picture_proof_cannot_authorize_a_non_pool_replacement() -> Result<()> {
         let epoch = Instant::now();
         let time = SourceTime::local(epoch, SystemInstant::now(epoch));
         let notify = Arc::new(Notify::new());
@@ -1750,10 +1819,19 @@ mod tests {
         let next = Video::new(time.clone(), notify.clone());
         let floor = Video::new(time, notify);
         let input = first.subscribe();
+        let pending = first.subscribe();
         input.mark_trial();
+        pending.mark_trial();
         first.write(temporal_frame(epoch, 1, None, true, true, 10));
-        input.recv_with_source().await.unwrap();
-        input.sent_trial_packet(&first, RtpCodec::default());
+        for reader in [&input, &pending] {
+            reader.recv_with_source().await.unwrap();
+            reader.sent_trial_packet(&first, RtpCodec::default());
+        }
+        assert!(pending.select(&next, true).is_err());
+        assert!(pending.recv_with_source().await.is_none());
+        assert!(pending.closed_error().is_some());
+        pending.close();
+        assert!(pending.closed_error().is_some());
         assert!(input.promote_trial());
         assert_eq!(input.permits_write(&first), Some(true));
         assert!(input.select(&next, true).is_err());
@@ -2309,7 +2387,7 @@ mod tests {
         assert_eq!(sibling.recv().await.unwrap().bytes, [6]);
         assert!(!switching.failed(&low));
         assert!(switching.failed(&high));
-        assert!(switching.state.lock().unwrap().closed);
+        assert!(switching.state.lock().unwrap().is_closed());
         sibling.close();
 
         let required = Video::new(time.clone(), changed);
