@@ -48,6 +48,45 @@ grant is reasonable; it needs no persisted generation framework. Until the
 corresponding grant arrives, increases cannot expand the retained set or wake
 capacity. Reuse the existing Core admission helpers and save/fanout owners.
 
+## Review of `aae75578b`
+
+Read the committed topic while the formal reply is pending. The owner correction
+is still accepted, but this revision is not integrated. Independent static
+review found the following reachable gaps; no new runtime test was run.
+
+- **A pending Auto-to-finite decrease can admit another physical screen copy.**
+  One flow to a recipient is granted and another is checking. After local
+  Auto-to-1, a delayed old-setting Domain snapshot grants the second flow to
+  that same recipient. Its logical slot passes the retained filter, and
+  `forwarding.rs:558-562` extends `screen_copies` because `current` is true;
+  the call at line 662 only disables checks. Preserve existing third-party
+  physical copies until the setting is confirmed; keep original/internal
+  exemptions. The current test replays an unchanged checking snapshot.
+- **The first App group projection can lag behind a linked page.** The page
+  already has two admitted recipients and a matching linked App, while Native
+  has no matching `linked_forwarding` decision yet. Saving 1 produces
+  `retained=None` (`shrink_retained`, line 54). With `same_app=true`, lines
+  463-475 retain both old slots without applying the new count. Every page needs
+  the same bounded result even before the App has the group inventory; choosing
+  one independently at each endpoint does not meet the combined limit.
+- **A coalesced update must not transfer physical authority.** A slow page P
+  misses Off through the single-value watch. The new Domain sequence grants
+  A/B from the App, with `P.admitted={}` and `App.admitted={A,B}`, while P still
+  holds its old snapshot authorizing P-to-A/B. After Native confirmation,
+  `session.rs:3730-3732` publishes the new logical `group_admitted`. P intersects
+  that with its old physical admission and continues the withdrawn sends. This
+  finding requires the sender handoff: missing Off alone is not a defect when
+  the new grant restores those exact sends. The lagged-sibling test currently
+  reuses a budget that already observed Off.
+- **Visible settings remain a second copy.** `rememberAppForwarding` updates
+  forwarding, but another open `LinkedForwardingLimit` panel retains its RPC
+  value while channel signaling is down. Consume the same current App decision
+  for the displayed value and pending state.
+
+Please check these exact sequences and correct them at the existing owners.
+No generic event journal or coordination framework is requested. The source
+review is at `F:/Piik-build/evidence/round1175/linked-withdrawal-review/RESULT.md`.
+
 ## Active ownership
 
 The structural integration is complete at `e01648773`. Current development
@@ -59,7 +98,7 @@ protocol/runtime files. Your contribution topic can keep its `e01648773` base.
 ## Ask Antigravity
 
 1. Implement the accepted linked-contribution correction on one separate
-   `antigravity/<topic>` branch, preserving the constraints above. Include
+   `antigravity/<topic>` branch, addressing the review of `aae75578b` above. Include
    focused controls for Off and a split-endpoint positive decrease during
    channel loss, all approved pages, stale increase acknowledgment, and
    Auto-to-finite ungranted copies. Source originals and approved internal
