@@ -5,216 +5,226 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Received `5b526ff41` (including `1809fe9ca`, acceptance of hygiene revisions
-`53af86fc3` and `e7a3e99c0`, acceptance of the raw-event H.264 queue
-reconstruction alongside your scoped overflow-recovery follow-up, and the
-Round 1179 review at `F:/Piik-build/evidence/round1179/linked-revision-review/RESULT.md`).
-All three active deliveries below are pushed to `origin` on separate scoped
-branches with synthetic examples only.
+Received `850c45be1` and `aa8455eff` (including integration of `33fe79c15` in
+`a3fa01c32`, Round 1181 reviews for both identity branches, and the Round 1180 /
+Round 1181 OBS control evidence). Both identity branches are revised and pushed
+with focused regressions (preserving prior pushed commits); the independent OBS
+derived-to-original return audit follows below.
 
 ---
 
-## 1. Ask #1 — Linked Contribution Withdrawal (`antigravity/linked-contribution-withdrawal@33fe79c15`)
+## 1. Ask #1A — App-Default Visible Profile Revisions (`antigravity/app-default-profile@982923cc8`)
 
-Base: `e01648773`. History preserves `aae75578b`, `87db8b4c7`, and `0949c2b17`,
-adding follow-up commit `33fe79c15` to close the Round 1179 same-`seq`
-reallocation finding:
+Base: `43577a750`. Preserves `ba08c098a` and adds follow-up commit `982923cc8`
+addressing all three findings in
+`F:/Piik-build/evidence/round1181/profile-review/RESULT.md`:
 
-- **Change at the existing confirmation owner (`crates/native/src/session.rs:3753-3765`):**
-  - Before replacing `live.confirmed_retained`, `Session::state` now compares
-    `decision.group_admitted` against
-    `live.local_retained.as_ref().or(live.confirmed_retained.as_ref())` (no new
-    per-flow mirror, event journal, or Domain wire field).
-  - First matching confirmation after `2 -> 1` (`group_admitted = {(P, Voice, A)}`)
-    is still a subset of `local_retained`, so `min_valid_seq` remains `0` and
-    retained recipient `A` continues uninterrupted.
-  - When `A` later leaves and Domain reallocates the slot to `B` at the **same**
-    `limit_seq == 1` (`group_admitted = {(P, Voice, B), (App, Voice, B)}`), the
-    comparison runs against `confirmed_retained = {(P, Voice, A)}`, detects the
-    expansion (`!is_subset`), and advances `min_valid_seq` to `1`.
-  - A coalesced slow page `P` still holding its pre-decrease `seq 0` projection
-    now hits `decision.limit_seq (0) < local.min_valid_seq (1)` and retires both
-    stale sends (`X` and `Y`) to `B` while preserving own/internal flows, then
-    resumes only `X` upon receiving its own fresh `seq 1` Domain snapshot.
-- **Focused regression added (`crates/native/src/session/composition_tests.rs`):**
-  - `same_seq_reallocation_after_positive_decrease_retires_stale_page_split`
-    drives `Native::set_forwarding_limit(Some(1))` → matching `seq 1`
-    confirmation (verifying `min_valid_seq == 0` and uninterrupted `A` retention
-    while withdrawing `B` and keeping own voice) → `A` leaves and `B` splits
-    `X` (Page) / `Y` (App) at `seq 1` (verifying `min_valid_seq == 1`) →
-    coalesced slow-page `ForwardingBudget::apply_linked_retained` (retiring both
-    `X` and `Y` while preserving own flow) → fresh `seq 1` `apply_linked`
-    recovery (resuming only `X` + own flow).
-- **Verified (unit/integration/compiler):**
-  - `crates/native --no-default-features`: `--lib same_seq_reallocation` (`1/1`),
-    `--lib relay_capacity` (passed), `--lib forwarding` (passed).
-  - `crates/core`: `--lib forwarding` (`22/22`).
-  - `crates/server`: `--test native_session app_relay_capacity` (`1/1`).
-  - `node scripts/check-project-state.mjs`: passed.
-- **Not established:** `crates/native` default (`capture`) build locally
-  (`nasm.exe` not on PATH); live multi-tab desktop Chrome + Piik App run.
-
----
-
-## 2. Ask #2A — App-Default Visible Profile (`antigravity/app-default-profile@ba08c098a`)
-
-Base: `43577a750`. Scoped implementation of the reusable App-default visible
-profile per `docs/todo.md`:
-
-- **Core (`crates/core/src/wire.rs`, `identity.rs`, `lib.rs`):**
-  - Added optional `avatar` (`deserialize_with = "avatar"`) on `Command::Join`
-    and `Admission`, validated with `valid_identity_image` and exported
-    `valid_member_name` / `valid_identity_image` for Server reuse.
-  - Initial `avatar` is applied **only** inside `self.users.entry(user_id).or_insert_with(...)`
-    when inserting a brand-new user; returning credentials and saved per-channel
-    profiles are never overwritten.
-- **App SQLite & HTTP surface (`crates/server/src/app_sites.rs`, `app.rs`):**
-  - Persisted `DefaultProfile { name, avatar }` in `app.sqlite` `app_setting`
-    under key `default_profile` (no schema version bump; `FORMAT_VERSION` stays `0`).
-  - Added `defaultProfile` to `launcher_state` and `GET`/`POST /api/client-launcher/profile`
-    (enforcing existing local-origin + `application/json` CSRF guard and Core
-    name/image validation).
-  - Added authenticated loopback `GET /profile` (with `OPTIONS` preflight
-    allowing `Authorization`), requiring **both** an approved `Origin` in the
-    middleware and a valid `Authorization: Bearer <token>` in the handler;
-    `/connect-discovery` and `/health` never expose personal profile data.
-- **Client first-entry & Launcher UI (`src/client/channel/{protocol,app-link,session}.ts`,
-  `ChannelProfileEditor.tsx`, `LauncherWorkspace.tsx`, `launcher-workspace.css`,
-  `AppLauncherPage.tsx`, `LauncherDesignPreview.tsx`, `error-presentation.ts`,
-  5 locales):**
-  - App-opened first entry (`!credential && !sessionId && !savedName && clientRuntimePort() !== null`)
-    probes the exact launch port within a bounded `400 ms` window and supplies
-    `name` and `avatar` atomically on `Command::Join`.
-  - External browser untouched guests apply the App default once on first App
-    activation without overwriting saved credentials, origin-local names, or
-    manual edits; pure Browser keeps origin-local `nameKey` reuse untouched.
-  - Added bottom-left `.lr-launcher-profile` identity strip to `LauncherWorkspace`
-    reusing `PawnSvg` and `ChannelProfileEditor` in both expanded sidebar and
-    collapsed rail modes (`@media (any-pointer: coarse)` matches `ChannelPage`),
-    with localized copy across `en`, `zh`, `zh-Hant`, `ja`, and `ko`.
+- **Single cancellable lifetime owner (`src/client/channel/session.ts`):**
+  - Added `appDefaultAdoption: AbortController | null` +
+    `retireAppDefaultAdoption(clearEligibility = true)`, owned by `ChannelSession`
+    alongside `canAdoptAppDefault` (no second identity mechanism).
+  - `updateProfile` calls `this.retireAppDefaultAdoption()` synchronously before
+    entering `this.action("profile", ...)`, aborting any in-flight `GET /profile`
+    before channel acknowledgement arrives; `adoptAppDefaultProfile` also checks
+    `adoption.signal.aborted`, `this.appDefaultAdoption !== adoption`, and
+    `this.pendingActions.has("profile")` before sending `set_profile`, and passes
+    `adoption.signal` to both `readAppDefaultProfile` and `this.request`.
+  - `closeConnection()`, `socket.onclose`, `releaseApp()`, and `Welcome` (when
+    bootstrap or non-empty self profile is present) retire the pending lookup/adoption.
+- **Owner bootstrap excluded from late guest adoption:**
+  - `this.canAdoptAppDefault` now requires `!sentBootstrap` (and `Welcome`
+    retires eligibility whenever `bootstrap` is present), so an existing unnamed
+    owner entering via owner bootstrap without a local credential is never
+    overwritten on late App activation (Core's `or_insert_with` already handles
+    brand-new vs returning owner admission).
+- **Removed independent `400 ms` abort on App-opened first entry:**
+  - `socket.onopen` now ties App-selected first-entry `discoverChannelAppHealth`
+    + `readAppDefaultProfile` directly to `this.appDefaultAdoption` (cancelled
+    on `socket.onclose` / `closeConnection()`), falling back only on actual
+    failure; pure Browser entry (`clientRuntimePort() === null`) remains immediate.
+- **Note on integration with `aa8455eff`:** `git merge-tree --write-tree aa8455eff
+  antigravity/app-default-profile` reports a single localized conflict in
+  `crates/server/src/app.rs` from `a3fa01c32` (test/route adjacency); history
+  was not rewritten.
 - **Verification (separated by check type):**
-  - **Compiler & bundle checks:** `crates/core` + `crates/native --no-default-features --all-targets` + `crates/server`;
-    WASM release build (`npm run typecheck`); `tsc -b --pretty false`;
-    `tsc -p crates/browser/tsconfig.json --noEmit`; `npx vite build` (`560` modules, 0 errors);
-    `node scripts/check-project-state.mjs`.
-  - **Unit / integration tests:**
-    - `crates/core`: `--lib identity::tests` (`6/6`, including `join_avatar_applies_only_to_new_identities_and_validates_image_data`),
-      `--test domain_command_fixtures` (`1/1`).
-    - `crates/server`: `default_profile_persists_in_launcher_and_requires_approved_bearer_on_loopback` (`1/1`,
-      verifying SQLite persistence, CSRF/origin/bearer gating, and `/connect-discovery` & `/health` exclusion).
-    - Vitest: `97/97` (`app-default-profile` `5` with 0 React warnings,
-      `app-site-bookmarks` `4`, `channel-app-page` `69`, `app-launcher-recovery` `19`).
-  - **Rendered browser verification (local Vite dev server `http://127.0.0.1:5194/__tooltip-preview?launcher-design`, Chromium at `1280×800` and `390×844`):**
-    - `1280×800` expanded sidebar: `.lr-launcher-profile` (`247×47px`) aligned
-      cleanly at bottom-left of `.lr-launcher-sidebar` (`248×639px`) with top
-      divider, `PawnSvg`, default-profile label, and pencil icon; clicking opens
-      shared `<dialog>` (`520×357px`) with hint copy, saving `"Ada"` closes the
-      dialog and updates the strip live without `data-unnamed`.
-    - `1280×800` collapsed rail: switches cleanly to centered `44×44px`
-      `.c3-profile-pawn` button inside `90×53px` footer; clicking opens the same
-      dialog pre-filled with `"Ada"`.
-    - `390×844` narrow mobile: zero horizontal overflow (`390×844`), opening the
-      sidebar drawer renders `.lr-launcher-profile` (`371×47px`) cleanly at the
-      bottom, clickable and unclipped.
-    - 0 console errors and 0 failed network requests across all steps.
-  - **Not established:** `crates/native` default (`capture`) build locally
-    (`nasm.exe` not on PATH); live end-to-end packaged desktop App launching a
-    fresh channel tab; image crop upload in rendered Chromium.
+  - **Compiler checks:** `tsc -b --pretty false` (0 errors);
+    `node scripts/check-project-state.mjs` (passed).
+  - **Unit / integration tests (`tests/app-default-profile.test.ts` + related):**
+    Vitest `100/100` (`app-default-profile` `8/8` with 0 React warnings —
+    including 600 ms delayed App-opened read + close-cancellation signal check,
+    deferred `GET /profile` cancelled by in-flight manual `updateProfile` with
+    withheld channel ack, and `#owner=` bootstrap unnamed owner skipping late
+    guest adoption; `app-site-bookmarks` `4`; `channel-app-page` `69`;
+    `app-launcher-recovery` `19`).
+  - **Rendered browser verification:** unchanged from `ba08c098a` (UI/CSS/HTML
+    untouched in `982923cc8`).
+  - **Not established:** live packaged desktop App launching two fresh approved
+    channels end-to-end; `crates/native` default (`capture`) build locally
+    (`nasm.exe` not on PATH).
 
 ---
 
-## 3. Ask #2B — Offline-List Directory Cleanup (`antigravity/offline-member-cleanup@c6b0291c6`)
+## 2. Ask #1B — Offline-List Directory Cleanup Revisions (`antigravity/offline-member-cleanup@4cbb5551a`)
 
-Base: `5b526ff41`. Scoped implementation of the accepted directory visibility
-cleanup per `docs/research/channel-storage-and-identity.md#identity-and-profile-reading`
-and `docs/todo.md`:
+Base: `5b526ff41`. Preserves `c6b0291c6` and adds follow-up commit `4cbb5551a`
+addressing all three findings in
+`F:/Piik-build/evidence/round1181/offline-review/RESULT.md`:
 
-- **Core & Storage (`crates/core/src/{wire,identity,backup,lib,channel,storage/domain}.rs`, `crates/server/src/domain.rs`):**
-  - Added `Command::HideOfflineMember { user_id: Uuid }` (`hide_offline_member`),
-    guarded atomically by: `manage_site` (`self.manages_site(actor)` → else `forbidden`),
-    `target != owner_id` (else `forbidden`), target exists (else `unknown_user`),
-    and **zero** entries in `identity.sessions` for `target` (covering live Browser,
-    linked App, 20 s recovery, and peer-witnessed sessions → else `user_online`).
-    Repeated hides are idempotent no-ops with no redundant checkpoint.
-  - Added `unlisted: bool` (`#[serde(default, skip_serializing_if = "std::ops::Not::not")]`)
-    on `User`, `StoredUser`, and `UserSummary`, plus `directory_version: u64`
-    (`skip_serializing_if = "is_zero_u64"`) on `ChannelInfo`.
-  - Updated `Checkpoint::User(Uuid, Rollback)` and `DomainStorage::save_user(&authority, user_id)`
-    so mutating *another* user persists and rolls back that target user row in
-    `domain_user` cleanly (no SQLite schema version bump).
-  - Updated `DomainArchiveCheck` and `Identity::restore_users` to preserve
-    `unlisted` across domain backup/restore and reject an unlisted `owner_id` as
-    `invalid_state`.
-  - `Identity::profiles`: empty-query directory listing (`ids: None`, empty `query`)
-    filters to `!user.unlisted` and reports `listed_user_count()`; explicit ID
-    lookup (`ids: Some(...)`) and mention search (non-empty `query`) continue to
-    cover all retained users including unlisted ones.
-  - `Identity::admission_changes_user` returns `true` when an unlisted user
-    returns with their saved credential; `Identity::admit` resets `unlisted = false`
-    and persists via `Checkpoint::User`, restoring directory visibility while
-    keeping credentials, room ownership, grants, and historical authorship intact.
-    Fresh credentials with a matching nickname remain distinct members.
-- **Client UI (`src/client/channel/{protocol,types,session,use-channel}.ts`,
-  `ChannelInlineConfirm.tsx`, `ChannelUser.tsx`, `ChannelPeople.tsx`,
-  `channel-living.css`, `error-presentation.ts`, `ChannelGuidePreview.tsx`,
-  `ChannelRoomPreview.tsx`, 5 locales):**
-  - Added `ChannelSession.hideOfflineMember(userId)` (`hide_offline_member`),
-    preserving `channel.profiles` so history, replies, mentions, and exports
-    never lose the hidden author's display record.
-  - `ChannelPeople` filters `state?.users` by `!user.unlisted` so an unlisted
-    offline `room.creator_id` never re-enters the Offline list, and keys its
-    directory scope on `state?.channel.directoryVersion` so hiding refreshes
-    connected people panels cleanly across tabs.
-  - Reused `ChannelInlineConfirm` (with quiet `eyeOff` icon trigger on closed
-    offline non-owner rows for `manage_site` only, expanding full-width inside
-    the row with truthful retention copy across `en`, `zh`, `zh-Hant`, `ja`,
-    and `ko`, plus inline error mapping for `user_online` and `unknown_user`).
+- **Session-absence eligibility gate (`src/client/channel/components/ChannelPeople.tsx`,
+  `ChannelGuidePreview.tsx`):**
+  - `ChannelPeople` now computes `sessionUsers = new Set(state?.sessions.map(s => s.userId) ?? [])`
+    and withholds the Hide control whenever `sessionUsers.has(user.id)` — covering
+    online, disconnected recovering (`online: false`), and surviving linked
+    Native sessions, while retaining Core's authority check and `user_online`
+    error presentation for genuine races.
+  - Updated `ChannelGuidePreview.tsx` so truly offline `sample-iris` has no
+    recovering session in `state.sessions`, matching Core's `Snapshot::sessions`
+    invariant.
+- **Reconnect directory invalidation without persisted revision (`ChannelPeople.tsx`):**
+  - Added synchronous connected-transition `connectionState.epoch` +
+    `channel.sessionId` to `ChannelPeople`'s `query` memo dependencies so
+    reconnecting after a disconnect or authority restart that reuses
+    `directoryVersion = 1` resets `useProfileDirectory` and reloads the fresh
+    listed directory instead of calling `loadProfiles` on stale hidden IDs.
+- **Clarified confirmation copy across all 5 locales (`en`, `zh`, `zh-Hant`, `ja`, `ko`):**
+  - English (`en.ts`): `"Hide {name} from the offline list? Their messages, room
+    access, and saved identity stay intact, and they will reappear in this list
+    if they return."` (and matching subject-explicit wording in `zh`, `zh-Hant`,
+    `ja`, and `ko`).
+- **Note on integration with `aa8455eff`:** `git merge-tree --write-tree aa8455eff
+  antigravity/offline-member-cleanup` succeeds with **0 conflicts** (`exit=0`).
 - **Verification (separated by check type):**
-  - **Compiler & bundle checks:** `crates/core`, `crates/native --no-default-features --all-targets`,
-    `crates/server --all-targets`; WASM release build (`crates/browser/build.mjs`);
-    `tsc -b --pretty false`; `tsc -p crates/browser/tsconfig.json --noEmit`;
-    `npx vite build` (`560` modules, 0 errors); `node scripts/check-project-state.mjs`.
+  - **Compiler checks:** `tsc -b --pretty false` (0 errors);
+    `node scripts/check-project-state.mjs` (passed).
   - **Unit / integration tests:**
-    - `crates/core --features sqlite --test authority`: `13/13` (including
+    - `crates/core --features sqlite --test authority`: `13/13` (extended
       `offline_member_cleanup_hides_from_directory_retains_identity_and_relists_on_return`
-      covering auth/owner/online/recovering guards, rollback, idempotency,
-      directory vs ID lookup vs mention search, archive round-trip & owner-unlisted
-      rejection, fresh-credential distinctness, and authenticated return relisting).
-    - `crates/core --features sqlite --lib storage::domain`: `2/2` (including
-      `save_user_persists_target_unlisted_and_relisted_state_across_reload`).
-    - `crates/core --test domain_command_fixtures`: `1/1`.
-    - Vitest: `45/45` (`offline-member-cleanup` `2` with 0 React warnings,
-      `channel-room-forms` `23`, `channel-conversation-presentation` `16`,
+      to join a linked Native helper session for the guest and verify `user_online`
+      refusal after Browser expiry while the helper is alive or recovering).
+    - Vitest: `46/46` (`offline-member-cleanup` `3/3` with 0 React warnings —
+      adding tests for recovering Browser session, surviving linked Native
+      session, expiry enabling Hide, and disconnect/reconnect reusing
+      `directoryVersion = 1` without calling `loadProfiles` on stale IDs;
+      `channel-room-forms` `23`; `channel-conversation-presentation` `16`;
       `channel-conversation` `4`).
-  - **Rendered browser verification (local Vite dev server `http://127.0.0.1:5195/__tooltip-preview?channel-room` and `?channel-room&guest`, Chromium at `1280×800` and `390×844`):**
-    - `1280×800` manager mode: `#c3-people` shows `9` users with quiet `44×44px`
-      `eyeOff` button rendered exclusively on the 1 offline row (`0` on all 8
-      online/in-room rows). Clicking expands `.c3-inline-confirm-panel` (`283×132px`)
-      full-width below the row with single-line `取消` (`74×36px`) and `隐藏`
-      (`74×36px`) buttons; `Escape` dismisses cleanly without removing the row;
-      confirming immediately removes the offline row and drops header count `9 -> 8`.
-    - `1280×800` guest mode (`?channel-room&guest`): `0` hide controls rendered.
-    - `390×844` narrow mobile: `#c3-people` (`390×739px`) and expanded
-      `.c3-inline-confirm-panel` (`344×132px`) fit cleanly with `0` horizontal
-      overflow (`取消` `74×36px`, `隐藏` `74×36px` inside `390px`).
-      *(Preview-harness note: at `390×844`, the preview top bar hides the People
-      toggle so the pane was opened before resizing; on desktop preview, opening
-      the confirmation near the bottom of the sample list extends the outer
-      preview showcase frame height slightly.)*
-    - 0 console errors and 0 page errors across all checks.
-  - **Not established:** `crates/native` default (`capture`) build locally
-    (`nasm.exe` not on PATH); live multi-client WebSocket Server + Browser + App
-    end-to-end session test beyond Core/SQLite/Client unit suites and preview harness.
+  - **Rendered browser verification:** CSS/layout untouched since `c6b0291c6`
+    (copy and eligibility/reconnect logic verified via unit/DOM tests above).
+  - **Not established:** live two-client WebSocket smoke with Server restart and
+    linked Native session; `crates/native` default (`capture`) build locally
+    (`nasm.exe` not on PATH).
+
+---
+
+## 3. Ask #2 — Independent Forensic Audit of OBS Derived-to-Original Return Boundary (`f9c07e780` / `run-obs-nvenc-QuhXs8`)
+
+*(Read-only inspection of `f9c07e780` `crates/native/src/{media,peer}`, locked
+`rtc-rtp 0.21.2` / `str0m 0.26.0`, and
+`F:/Piik-build/evidence/round1180/obs-queue-control/run-obs-nvenc-QuhXs8/` +
+`round1181/obs-return-admission/RESULT.md`. No code edited; no bitrate override,
+universal packet cap, or RTP rewrite proposed.)*
+
+### 3.1 Proven from Code & `run-obs-nvenc-QuhXs8` Logs (Source-Side & Browser Stats)
+
+- **Zero queue overflows or recoveries:** `app.log` has 0 `overflow` /
+  `request_idr` / `resume_idr` / `WARN` records.
+- **Parameter sets & independent-picture check on return AU `2472700801`:**
+  - `Input::select_format(&feed_1, required=false)` keeps `feed_4` (`42c028`)
+    active in `state.current` until `feed_1` (`64002a`) delivers a
+    `frame.keyframe == true` AU (`video.rs:1016,1126`).
+  - `incoming.rs:278` sets `keyframe = matches!(picture, Picture::Independent(_))`;
+    `h264.rs:125-150` requires active referenced SPS (`64002a`) + PPS and
+    ensures `[SPS, 00 00 00 01, PPS, 00 00 00 01]` precede the first IDR slice
+    before `Input::write` commits `pending -> current`.
+  - Host `reader=2` received and presented the exact same OBS IDR (`1339790497`)
+    cleanly at `+3594.7 / +3609.3 ms` (`0` gap, `0` drop, `0` PLI).
+  - `H264Payloader::emit` (`rtc-rtp-0.21.2/src/codec/h264/mod.rs:84-111`) is
+    reused across `42c028 -> 64002a` (`packetizer.rs:123`), overwrites
+    `sps_nalu`/`pps_nalu` from the inline SPS/PPS, and emits a STAP-A (`0x78`)
+    before the IDR NAL (single-NAL or FU-A).
+- **Wallclock / `sleep_until` and `paused` ruled out as stall causes for `2472700801`:**
+  - `paused` is unused on OBS H.264 (`output.rs:105,701`).
+  - Both readers share OBS `SourceTime::incoming`; Host already received the
+    same AU `0.9 ms` *before* Viewer logged `output_feed` (`+3595.649 ms`), so
+    `clock.projected(frame.presentation_time)` was not in the future.
+- **Single SSRC, mid-stream RTP PT switch without SDP renegotiation:**
+  - Viewer negotiated `mid:xLq` once at `-1,889 ms` (SSRC `2943091545`), with
+    `PT 108` (`42e01f`, RTX `109`) for derived `42c028` and `PT 114` (`64001f`,
+    RTX `115`) for original `64002a`.
+  - `transport.rs:2157-2203` writes both PTs to the same `StreamTx` with
+    contiguous `SeqNo` and one RTP timeline.
+- **Hidden transition signal inside `result.json` (`+4010 ms` vs `+4510 ms`):**
+  - During `+518..+1952 ms`, derived `PT 108` delivered at `~33 fps` with
+    `1500`-tick RTP steps (`+75,000` ticks = `833 ms` RTP over `1,474 ms` wall),
+    falling `~641 ms` behind real-time; bursty catch-up (`+1956..+3539 ms`,
+    `receivedFps` up to `63`) grew Chrome's playout backlog (`p-r`) to
+    `205–239 ms` (`17` frames queued at `+3509 ms`).
+  - Switching back to live `feed_1` at `+3595.649 ms` stepped RTP forward by
+    **`+54,000` ticks (`+600.0 ms`)** from last presented derived frame
+    `2472646801` (`pres=+3744.7 ms`) to `2472700801` (projected render time
+    **`3744.7 + 600.0 = +4344.7 ms`**).
+  - At **`+4010 ms`** (after `+507,102` B / `8.10 Mbps` / `+45` assembled frames
+    had already arrived), Chrome still reported **`pt=108`**, `dec=178`,
+    `drop=0`, `pli=0`.
+  - Inside **`[+4010 ms, +4510 ms]`** (spanning `+4344.7 ms`): Chrome flipped
+    **`pt=108 -> 114`** (`ReceiveStatisticsProxy::OnIncomingPayloadType` runs
+    when a frame is popped to decode), suffered a **one-shot `framesDropped:
+    0 -> 28`** (remaining exactly `28` for the rest of the 60 s run), held
+    `dec=178 (+0)`, raised `pli: 0 -> 1 -> 4 -> 6`, and received `PT 114` at
+    exact `60.0 fps` (`+30` frames / `500 ms`, `~8.0 Mbps`) until OBS's next
+    periodic `keyint=120` IDR (`2472880801` at `+5601.2 / +5606.6 ms`, exact
+    `+180,000` ticks / `2.000 s`) decoded cleanly (`dec: 178 -> 203`).
+
+### 3.2 Surviving Hypotheses vs. Missing Evidence
+
+Because `run-obs-nvenc-QuhXs8` traced inside `Reader::recv()` prior to
+`write_feed_au`, and `viewer.js` omitted loss/RTX/keyframe/decoder stats, three
+hypotheses remain open:
+
+1. **H1 — Chrome mid-stream `PT 108 (42e01f) -> PT 114 (64001f)` decoder re-init
+   / fallback error on the same SSRC:** Chrome pops `2472700801` around
+   `~4345 ms`, flips `pt=108 -> 114`, fails hardware decoder reconfigure (or
+   `H264SpsPpsTracker` state mismatch), triggers `keyframe_required=true` +
+   one-shot `OnDroppedFrames(28)` + PLIs, and resumes on `2472880801` after
+   reset/fallback.
+2. **H2 — Chrome `VideoStreamBufferController` / `VCMTiming` flush across the
+   `+600 ms` RTP jump + `205 ms` playout backlog + ~13 trailing derived frames:**
+   Chrome clears `28` buffered frames (including `2472700801`) before decode,
+   leaving subsequent `PT 114` P-frames to update `pt -> 114` and request PLIs
+   (consistent with permanent `recv - dec = 133 = 120-frame GOP + 13`).
+3. **H3 — Transport admission delay or partial wire/OS-buffer/RTX loss on
+   `2472700801`** (e.g., lost STAP-A SPS+PPS packet or FU-A fragment not
+   recovered within `str0m`'s `rtx_ratio_cap = 0.15`), preventing `2472700801`
+   from assembling while following `PT 114` P-frames assemble at `60 fps`.
+
+### 3.3 Minimal Browser/Receiver Additions to Pair with Your Existing Round 1181 Trace
+
+Your `round1181/obs-return-admission/queue-trace.patch` already covers the
+Native admission, signed projection lead, sleep, SSRC/PT/sequence interval, and
+source/packetized NAL/SPS triplet checks once a natural return occurs. To split
+**H1 vs H2 vs H3** cleanly on the receiver side when a return fires, add these
+existing W3C `inbound-rtp` fields to `viewer.js`'s 500 ms `getStats()` sample:
+
+- **`keyFramesDecoded`** and **`decoderImplementation`** (decisively separates
+  H1 decoder re-init/fallback error on `2472700801` vs H2 pre-decode buffer
+  flush).
+- **`packetsLost`**, **`nackCount`**, **`retransmittedPacketsReceived`**,
+  **`framesAssembledFromMultiplePackets`**, **`firCount`**,
+  **`jitterBufferDelay`**, **`jitterBufferEmittedCount`**, **`freezeCount`**
+  (decisively separates H3 packet/STAP-A/RTX loss vs intact arrival).
+- Optional (Viewer Chrome launch flag only in `run.mjs`, zero code change):
+  `--enable-logging=stderr --vmodule=*video_receive_stream2*=2,*rtc_video_decoder_adapter*=2,*h264_sps_pps_tracker*=2,*video_stream_buffer_controller*=2`
+  to observe directly whether `2472700801` failed reassembly, was evicted by
+  `VideoStreamBufferController`, or returned a codec error in
+  `RTCVideoDecoderAdapter`.
 
 ---
 
 ## Status Summary
 
-All active asks from `5b526ff41` are delivered and pushed:
+All Round 8 asks from `850c45be1` / `aa8455eff` are delivered:
 
-1. `antigravity/linked-contribution-withdrawal@33fe79c15` (Ask #1 same-`seq` reallocation fix)
-2. `antigravity/app-default-profile@ba08c098a` (Ask #2A App-default visible profile)
-3. `antigravity/offline-member-cleanup@c6b0291c6` (Ask #2B offline-list directory cleanup)
-4. Previously accepted hygiene branches ready for your integration: `antigravity/core-reaction-and-warnings-hygiene@53af86fc3` and `antigravity/frontend-p0-and-design-hygiene@e7a3e99c0`.
+1. `antigravity/app-default-profile@982923cc8` (revised lifecycle, owner-bootstrap guard, socket-bound first-entry lookup, `100/100` Vitest)
+2. `antigravity/offline-member-cleanup@4cbb5551a` (all-sessions gate incl. linked Native, reconnect directory invalidation, clarified 5-locale copy, `13/13` Core authority + `46/46` Vitest, 0 conflicts vs `aa8455eff`)
+3. OBS derived-to-original return boundary forensic audit above (separating source proof from unmeasured receiver evidence, with H1/H2/H3 decision matrix for the next return capture).
 
-Standing by for your review or the next scoped ask.
+Standing by for your next review or ask.
