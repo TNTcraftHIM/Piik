@@ -4658,3 +4658,230 @@ async fn serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_
         Some(owner_user),
     );
 }
+
+#[tokio::test]
+async fn serve_waits_for_accepted_upgrade_before_callback_entry_and_releases_directory_lock() {
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+
+    enum UpgradeGate {
+        Waiting(oneshot::Receiver<bool>),
+        Allow,
+        Fail,
+    }
+
+    struct GatedUpgradeIo {
+        inner: DuplexStream,
+        started: Option<oneshot::Sender<()>>,
+        gate: UpgradeGate,
+    }
+
+    impl AsyncRead for GatedUpgradeIo {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for GatedUpgradeIo {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
+            if let UpgradeGate::Waiting(release) = &mut self.gate {
+                match Pin::new(release).poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Ok(true)) => self.gate = UpgradeGate::Allow,
+                    Poll::Ready(_) => self.gate = UpgradeGate::Fail,
+                }
+            }
+            match self.gate {
+                UpgradeGate::Allow => Pin::new(&mut self.inner).poll_write(cx, buf),
+                UpgradeGate::Fail => Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "aborted upgrade",
+                ))),
+                UpgradeGate::Waiting(_) => unreachable!(),
+            }
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    struct OneShotListener(Option<GatedUpgradeIo>);
+
+    impl axum::serve::Listener for OneShotListener {
+        type Io = GatedUpgradeIo;
+        type Addr = std::net::SocketAddr;
+
+        async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+            match self.0.take() {
+                Some(io) => (io, std::net::SocketAddr::from(([127, 0, 0, 1], 0))),
+                None => std::future::pending().await,
+            }
+        }
+
+        fn local_addr(&self) -> std::io::Result<Self::Addr> {
+            Ok(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
+        }
+    }
+
+    for fulfill_upgrade in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let domain = Domain::open(
+            folder.path(),
+            Some("owner"),
+            "http://localhost".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+        let mut closing = domain.closing.subscribe();
+        let tasks = domain.tasks.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let mut service = tokio::spawn(domain.clone().serve(listener, Router::new(), async {
+            let _ = stopped.await;
+        }));
+
+        let (mut client_io, server_io) = tokio::io::duplex(4096);
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let (stop_upgrade_http, upgrade_http_stopped) = oneshot::channel();
+        // Move `Domain` out of the test router on entry so only `serve` and the
+        // upgrade task can retain `channel.lock` once the handler runs.
+        let domain_slot = Arc::new(Mutex::new(Some(domain)));
+        let upgrade_app = Router::new().route(
+            "/prototype/channel",
+            get(move |headers: HeaderMap, socket: WebSocketUpgrade| {
+                let state = domain_slot.lock().unwrap().take().expect("single upgrade");
+                upgrade(State(state), headers, socket)
+            }),
+        );
+        let upgrade_http = tokio::spawn(async move {
+            axum::serve(
+                OneShotListener(Some(GatedUpgradeIo {
+                    inner: server_io,
+                    started: Some(started_tx),
+                    gate: UpgradeGate::Waiting(release_rx),
+                })),
+                upgrade_app,
+            )
+            .with_graceful_shutdown(async {
+                let _ = upgrade_http_stopped.await;
+            })
+            .await
+        });
+
+        client_io
+            .write_all(
+                b"GET /prototype/channel HTTP/1.1\r\n\
+                  Host: localhost\r\n\
+                  Origin: http://localhost\r\n\
+                  Connection: Upgrade\r\n\
+                  Upgrade: websocket\r\n\
+                  Sec-WebSocket-Version: 13\r\n\
+                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                  \r\n",
+            )
+            .await
+            .unwrap();
+
+        // Wait until `upgrade` has returned 101 and hyper is blocked before fulfilling `OnUpgrade`,
+        // so Axum's spawned upgrade task has not entered the session callback yet.
+        tokio::time::timeout(Duration::from_secs(5), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(tasks.len(), 1);
+
+        // Shut down `Domain::serve` while the accepted upgrade is held before callback entry.
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(5), closing.wait_for(|closed| *closed))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !tasks.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // `Domain::serve` must not return while the accepted upgrade has not settled yet.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut service)
+                .await
+                .is_err(),
+            "serve returned before held upgrade settled (fulfill_upgrade={fulfill_upgrade})",
+        );
+        assert!(
+            Domain::open(folder.path(), None, "http://localhost".into(), None, vec![]).is_err(),
+            "directory lock must stay held while serve waits on held upgrade",
+        );
+
+        // Release the held upgrade (either fulfilling into the post-shutdown callback or failing it).
+        release_tx.send(fulfill_upgrade).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), &mut service)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        // Exclusive channel directory reopen must succeed immediately once `serve` returns.
+        let reopened = Domain::open(
+            folder.path(),
+            None,
+            "http://localhost".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+        drop(reopened);
+
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), client_io.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        if fulfill_upgrade {
+            let text = std::str::from_utf8(&response).unwrap();
+            assert!(
+                text.starts_with("HTTP/1.1 101 Switching Protocols\r\n"),
+                "expected 101 upgrade response before post-shutdown retirement, got: {text:?}",
+            );
+        } else {
+            assert!(
+                response.is_empty(),
+                "failed upgrade should not have delivered a 101 response",
+            );
+        }
+
+        let _ = stop_upgrade_http.send(());
+        tokio::time::timeout(Duration::from_secs(5), upgrade_http)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+}

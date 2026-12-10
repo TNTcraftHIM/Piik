@@ -280,6 +280,25 @@ async fn wait_closing(closing: &mut watch::Receiver<bool>) {
     let _ = closing.wait_for(|closed| *closed).await;
 }
 
+// Drop `Domain` (and its directory lock) before releasing the tracker token,
+// including when Axum drops the upgrade closure after a failed HTTP upgrade.
+struct UpgradeTask {
+    domain: Domain,
+    token: tokio_util::task::task_tracker::TaskTrackerToken,
+}
+
+impl UpgradeTask {
+    async fn run(self, socket: WebSocket, local_entry: bool) {
+        let _token = self.token;
+        let domain = self.domain;
+        if !*domain.closing.borrow() {
+            session(socket, domain, local_entry).await;
+        } else {
+            drop((socket, domain));
+        }
+    }
+}
+
 async fn upgrade(
     State(state): State<Domain>,
     headers: HeaderMap,
@@ -291,11 +310,15 @@ async fn upgrade(
         return StatusCode::FORBIDDEN.into_response();
     }
     let local_entry = origin == Some(state.origin());
-    let tasks = state.tasks.clone();
+    let token = state.tasks.token();
+    let task = UpgradeTask {
+        domain: state,
+        token,
+    };
     socket
         .max_message_size(piik_core::wire::CHANNEL_MESSAGE_BYTES)
         .max_frame_size(piik_core::wire::CHANNEL_MESSAGE_BYTES)
-        .on_upgrade(move |socket| tasks.track_future(session(socket, state, local_entry)))
+        .on_upgrade(move |socket| task.run(socket, local_entry))
 }
 
 async fn identify(State(domain): State<Domain>, headers: HeaderMap) -> crate::backup::ApiResult {
