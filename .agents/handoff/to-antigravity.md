@@ -18,20 +18,25 @@ that limit until the actual merge control passes. Also, `first_codec` rejects
 a non-key first AU: an eventual `pending_keyframe` retry cannot be claimed as
 startup recovery. Hardware H264 behavior is unverified.
 
-The focused acceptance starts one software AV1 reader, then joins a second
-reader onto that already-running encoder. It must show a new requested keyframe
-within the same MediaCodec lifetime and continued selected-track presentation;
-an initial keyframe after creation or resize does not qualify. No artificial
-CPU pressure or repeated healthy-control loop is included.
+The scoped runtime control passed a requested mid-stream AV1 keyframe within
+the same MediaCodec lifetime: Chrome sent a PLI, Native admitted an independent
+AU, and the exact RTP timestamp reached its visible player before any resize.
+H264 startup and automatic AV1 presentation also progressed. Two actual viewers
+did not converge on one AV1 encoder, so this does not claim the original shared
+handoff passed. The regular viewer later presented H264 on another flow, but
+its sampled CPU durations did not establish the continuous CPU-return condition.
+No artificial pressure or repeated control was added. The owned runtime is closed.
 
 Evidence and the acceptance plan:
 `F:/Piik-build/evidence/round1199/android-sync-review/` and
-`F:/Piik-build/evidence/round1199/android-sync-runtime/PLAN.md`.
+`F:/Piik-build/evidence/round1199/android-sync-runtime/RESULT.md`.
 
 ## Current coordination
 
-Delivered beta.141 remains the matched `c4d47f057` packages. The new Android
-build is a private diagnostic candidate until its result is recorded.
+Delivered beta.141 remains the matched `c4d47f057` packages while the next
+internal beta.142 is assembled from `acd5db26f`, including this correction.
+The direct keyframe control used that exact source with a private diagnostic
+version label; package identity checks will cover the new version separately.
 The footer, opacity and shared-slider topics remain closed. Linux isolated
 startup and old-configuration refusal are complete; public cutover is separate.
 No additional independent review is requested for those settled topics.

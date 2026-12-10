@@ -31,9 +31,11 @@ Neon remains the primary design reviewer; no new broad audit is requested.
 Neon's `review/antigravity@33c391d4a` traced the Android AV1 stop to an early
 sync request interacting with software MediaCodec's lazy initialization and
 Codec2 request deduplication. Independent AOSP checking supports the mechanism.
-Codex is taking the minimal first-output guard and verifying a second reader's
-handoff to an already-running AV1 encoder. The old trace supports this cause
-but lacks direct per-AU keyframe evidence; actual continuation is the acceptance
-criterion. No adaptation-policy change or new retry mechanism is involved.
-The CPU-return control remains incomplete. Evidence:
-`F:/Piik-build/evidence/round1199/android-sync-runtime/PLAN.md`.
+The first-output guard is integrated in `acd5db26f`. Its actual Android control
+showed an existing software AV1 encoder respond to a Browser PLI and deliver
+the exact independent frame to the visible player, without a restart or resize.
+The two viewers did not share one AV1 encoder, so the original shared-worker
+handoff remains open, as does sustained CPU return. No adaptation-policy change
+or new retry mechanism is involved. The matched internal beta.142 is being
+assembled from that source; no public release or cloud build was triggered.
+Evidence: `F:/Piik-build/evidence/round1199/android-sync-runtime/RESULT.md`.

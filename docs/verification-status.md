@@ -452,8 +452,16 @@ measured energy, so this control does not verify audible source sound.
 An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
 output and Chrome decoder while capture continued. A reader-instrumented
 follow-up recovered on the same AV1 track after a queued-RTP wait and a codec
-resize, with a longest visible gap of 2.215 seconds. It did not repeat the
-persistent stop or establish its cause. Sustained CPU return remains open.
+resize, with a longest visible gap of 2.215 seconds. Source review found an
+[Android 15 software encoder initialization interaction](https://android.googlesource.com/platform/frameworks/av/+/android-15.0.0_r1/media/codec2/components/aom/C2SoftAomEnc.cpp#623):
+an initial pending sync request can suppress later requests. The Android adapter
+now waits for its first complete picture before sending an explicit sync request.
+An API 35 x86_64 control then produced a mid-stream AV1 independent frame after
+a Browser PLI within the same MediaCodec lifetime, without a restart or resize.
+The exact Native access unit was visibly presented by Chrome. H264 startup and
+automatic AV1 presentation also progressed. The two viewers did not converge on
+one AV1 encoder in that control; the original shared-worker handoff and sustained
+CPU return remain unverified. This does not establish physical-provider behavior.
 
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated
