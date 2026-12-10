@@ -818,6 +818,13 @@ cycles through its peer's measured endpoints while checking for an authenticated
 return path. This mode excludes mappings from closed survey sockets. Filtering
 and reachability still require actual checks.
 
+Without a usable mapping, initial STUN transactions run through the SDK's own
+retransmissions and terminal outcomes. Each authority's DNS lookup expires
+independently. The first usable reply starts the short classification window;
+other pending replies do not indefinitely delay use of a measured endpoint.
+Observation exchange follows the pair's authorization and the counterpart's
+outcome, without a separate deadline that cancels its still-active survey.
+
 The same plan selects each side's work: retained endpoints send to each other;
 a retained endpoint searches a varying peer's named windows first, then the
 stratified range, while that peer opens a pool toward the retained tuple.
