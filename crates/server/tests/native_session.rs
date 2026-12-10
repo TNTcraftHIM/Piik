@@ -2757,39 +2757,63 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
     else {
         unreachable!()
     };
+    async fn reply_id(
+        domain: &mut Domain,
+        page: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
+        id: &str,
+    ) -> Value {
+        loop {
+            let message = reply(domain, page).await;
+            if message.get("id").and_then(Value::as_str) == Some(id) {
+                return message;
+            }
+            assert_eq!(message["type"], "relay_capacity", "unexpected event while waiting for {id}: {message}");
+        }
+    }
     assert_ne!(native, browser_session);
-    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":null}));
+    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native}}));
     initial_preparation(&mut page).await;
+    let initial_capacity = reply(&mut domain, &mut page).await;
+    assert_eq!(initial_capacity["type"], "relay_capacity");
+    assert_eq!(initial_capacity["sessionId"], native.to_string());
+    assert!(initial_capacity["relayOverride"].is_null());
+    assert_eq!(initial_capacity["minValidSeq"], 0);
     let read = json!({"id":"read","type":"relay_capacity","action":"read"});
     page.send(Message::Text(read.to_string().into()))
         .await
         .unwrap();
-    let current = reply(&mut domain, &mut page).await;
+    let current = reply_id(&mut domain, &mut page, "read").await;
     assert_eq!(current["result"]["sessionId"], native.to_string());
     assert!(current["result"].get("roomId").is_none());
     assert!(current["result"]["relayOverride"].is_null());
-    for capacity in [0, 3] {
+    for (capacity, expected_min_valid_seq) in [(0, 1), (3, 1)] {
         page.send(Message::Text(json!({"id":"set","type":"relay_capacity","action":"set","sessionId":native,"capacity":capacity}).to_string().into())).await.unwrap();
-        let accepted = reply(&mut domain, &mut page).await;
+        let accepted = reply_id(&mut domain, &mut page, "set").await;
         assert_eq!(accepted["result"]["relayOverride"], capacity, "{accepted}");
+        assert_eq!(accepted["result"]["minValidSeq"], expected_min_valid_seq, "{accepted}");
     }
     page.send(Message::Text(json!({"id":"stale","type":"relay_capacity","action":"set","sessionId":browser_session,"capacity":7}).to_string().into())).await.unwrap();
-    assert_eq!(reply(&mut domain, &mut page).await["error"], "app_context_changed");
+    assert_eq!(reply_id(&mut domain, &mut page, "stale").await["error"], "app_context_changed");
     page.close(None).await.unwrap();
     let (mut page, _) = connect_async(upgrade()).await.unwrap();
     page.send(Message::Text(hello.to_string().into()))
         .await
         .unwrap();
-    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":null}));
+    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native}}));
     initial_preparation(&mut page).await;
+    let reconnected_capacity = reply(&mut domain, &mut page).await;
+    assert_eq!(reconnected_capacity["type"], "relay_capacity");
+    assert_eq!(reconnected_capacity["sessionId"], native.to_string());
+    assert_eq!(reconnected_capacity["relayOverride"], 3);
+    assert_eq!(reconnected_capacity["minValidSeq"], 1);
     page.send(Message::Text(read.to_string().into()))
         .await
         .unwrap();
-    let retained = reply(&mut domain, &mut page).await;
+    let retained = reply_id(&mut domain, &mut page, "read").await;
     assert_eq!(retained["result"]["sessionId"], native.to_string());
     assert_eq!(retained["result"]["relayOverride"], 3);
     page.send(Message::Text(json!({"id":"follow","type":"relay_capacity","action":"set","sessionId":native,"capacity":null}).to_string().into())).await.unwrap();
-    let followed = reply(&mut domain, &mut page).await;
+    let followed = reply_id(&mut domain, &mut page, "follow").await;
     assert!(followed["error"].is_null());
     assert!(followed["result"]["relayOverride"].is_null());
     page.close(None).await.unwrap();

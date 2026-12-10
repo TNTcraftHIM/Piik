@@ -138,6 +138,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                 .join(
                     Admission {
                         app_forwarding_limit: None,
+                app_forwarding_seq: 0,
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),
                         capabilities: PeerCapabilities {
@@ -465,6 +466,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
         .join(
             Admission {
                 app_forwarding_limit: None,
+                app_forwarding_seq: 0,
                 version: crate::PRODUCT_VERSION,
                 snapshot_form: Default::default(),
                 capabilities: PeerCapabilities {
@@ -571,6 +573,7 @@ fn consecutive_profile_and_domain_patches_merge_before_projection() {
         .join(
             Admission {
                 app_forwarding_limit: None,
+                app_forwarding_seq: 0,
                 version: crate::PRODUCT_VERSION,
                 snapshot_form: Default::default(),
                 capabilities: PeerCapabilities {
@@ -651,4 +654,117 @@ fn domain_terminals_and_notifications_have_distinct_wire_roles() {
     let deferred = Event::completion(None, Some("r".into()), ReplyResult::Deleted { data_removed: true });
     assert!(matches!(deferred, Event::Deferred { .. }));
     assert!(serde_json::to_value(deferred).is_err());
+}
+
+#[test]
+fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdrawal() {
+    use crate::{
+        forwarding::{shrink_retained, ForwardingBudget, ForwardingKind, LocalAppForwarding},
+        wire::{Command, Kind},
+    };
+    let mut channel = Channel::new("owner".into(), vec![]);
+    let admit = |ch: &mut Channel, name: &str, owner_key: Option<&str>, credential: Option<&str>, app_limit: Option<Option<u32>>| {
+        let conn = Uuid::new_v4();
+        let res = ch.join(
+            Admission {
+                app_forwarding_limit: app_limit,
+                app_forwarding_seq: 0,
+                version: crate::PRODUCT_VERSION,
+                snapshot_form: Default::default(),
+                capabilities: PeerCapabilities {
+                    can_use_peer_transport: true,
+                    ..PeerCapabilities::default()
+                },
+                name,
+                credential,
+                owner_key,
+                resume: None,
+            },
+            conn,
+            10,
+        ).unwrap();
+        (conn, res)
+    };
+    let (app_conn, app_adm) = admit(&mut channel, "Owner", Some("owner"), None, Some(Some(2)));
+    let (page_conn, page_adm) = admit(&mut channel, "Owner", None, Some(&app_adm.credential), None);
+    let (_src_conn, src_adm) = admit(&mut channel, "Source", None, None, None);
+    let (_p_a_conn, p_a_adm) = admit(&mut channel, "PeerA", None, None, None);
+    let (_p_b_conn, p_b_adm) = admit(&mut channel, "PeerB", None, None, None);
+    let (app, page, source, peer_a, peer_b) = (
+        app_adm.session_id, page_adm.session_id, src_adm.session_id, p_a_adm.session_id, p_b_adm.session_id,
+    );
+    let ctx = |session_id: Uuid, connection: Uuid| crate::host::RequestContext {
+        connection,
+        session_id,
+        request_id: None,
+        now: 10,
+    };
+    let prior = crate::Effects::default();
+    channel.handle(&ctx(page, page_conn), Command::SetHelper { helper_session_id: Some(app) }, &prior).unwrap();
+
+    // 2 -> 0 -> 2 causal seq update triggers broadcast even when scalar returns to 2.
+    let mut seq_channel = channel.clone();
+    let unchanged_same_seq = seq_channel.handle(
+        &ctx(app, app_conn),
+        Command::SetAppForwardingLimit { limit: Some(2), seq: 0 },
+        &prior,
+    ).unwrap();
+    assert!(!unchanged_same_seq.broadcast);
+    let return_to_two = seq_channel.handle(
+        &ctx(app, app_conn),
+        Command::SetAppForwardingLimit { limit: Some(2), seq: 2 },
+        &prior,
+    ).unwrap();
+    assert!(return_to_two.broadcast);
+    assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit_seq, 2);
+    assert_eq!(seq_channel.snapshot(page).linked_forwarding.as_ref().unwrap().limit_seq, 2);
+    // Out-of-order older seq cannot regress limit_seq.
+    let stale_cmd = seq_channel.handle(
+        &ctx(app, app_conn),
+        Command::SetAppForwardingLimit { limit: Some(0), seq: 1 },
+        &prior,
+    ).unwrap();
+    assert!(!stale_cmd.broadcast);
+    assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit, Some(2));
+    assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit_seq, 2);
+
+    // Verify Browser projection leaves group_admitted/group_selected empty,
+    // while split-endpoint 2 -> 1 converges on the selected peer across App and Browser.
+    let mut app_snap = channel.snapshot(app);
+    let mut page_snap = channel.snapshot(page);
+    let page_lf = page_snap.linked_forwarding.as_mut().unwrap();
+    assert!(page_lf.group_admitted.is_empty());
+    assert!(page_lf.group_selected.is_empty());
+    let pub_id = Uuid::new_v4();
+    let pub_info = crate::wire::PublicationInfo {
+        id: pub_id, room_id: "r".into(), session_id: source, user_id: channel.identity.sessions[&source].user_id,
+        kind: Kind::Voice, screen: None, paused: false, audience: vec![], video_settings: None,
+    };
+    app_snap.publications.push(pub_info.clone());
+    page_snap.publications.push(pub_info);
+    let flow_a = crate::wire::FlowBinding { id: Uuid::new_v4(), publication_id: pub_id, input_flow_id: Some(Uuid::new_v4()), presentation: false, selected: false };
+    let flow_b = crate::wire::FlowBinding { id: Uuid::new_v4(), publication_id: pub_id, input_flow_id: Some(Uuid::new_v4()), presentation: false, selected: true };
+    page_snap.pairs = vec![crate::wire::PairInfo { id: Uuid::new_v4(), peer_id: peer_a, rooms: vec!["r".into()], incoming: vec![], outgoing: vec![flow_a], udp_preparation: None, can_receive_video_layers: false }];
+    app_snap.pairs = vec![crate::wire::PairInfo { id: Uuid::new_v4(), peer_id: peer_b, rooms: vec!["r".into()], incoming: vec![], outgoing: vec![flow_b], udp_preparation: None, can_receive_video_layers: false }];
+    page_snap.linked_forwarding.as_mut().unwrap().admitted = [(ForwardingKind::Voice, peer_a)].into();
+    let app_lf = app_snap.linked_forwarding.as_mut().unwrap();
+    app_lf.admitted = [(ForwardingKind::Voice, peer_b)].into();
+    app_lf.group_admitted = [(page, ForwardingKind::Voice, peer_a), (app, ForwardingKind::Voice, peer_b)].into();
+    app_lf.group_selected = [(ForwardingKind::Voice, peer_b)].into();
+
+    let mut app_budget = ForwardingBudget::default();
+    let mut page_budget = ForwardingBudget::default();
+    app_budget.apply_linked(app, Some(2), None, &mut app_snap.clone());
+    page_budget.apply_linked(page, Some(2), None, &mut page_snap.clone());
+
+    let retained = shrink_retained(Some(1), None, app_snap.linked_forwarding.as_ref());
+    assert_eq!(retained, Some([(app, ForwardingKind::Voice, peer_b)].into()));
+    let local = LocalAppForwarding { app_session_id: app, limit: Some(1), seq: 1, min_valid_seq: 0, retained };
+    let mut app_after = app_snap.clone();
+    let mut page_after = page_snap.clone();
+    app_budget.apply_linked_retained(app, Some(1), Some(&local), &mut app_after);
+    page_budget.apply_linked_retained(page, None, Some(&local), &mut page_after);
+    assert_eq!(app_after.pairs.iter().find(|p| p.peer_id == peer_b).unwrap().outgoing, [flow_b]);
+    assert!(page_after.pairs.iter().find(|p| p.peer_id == peer_a).unwrap().outgoing.is_empty(),
+        "Browser must withdraw unselected PeerA when App selects PeerB");
 }

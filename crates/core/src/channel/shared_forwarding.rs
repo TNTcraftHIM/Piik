@@ -1,6 +1,6 @@
 
 use crate::{
-    forwarding::{admit_recipient_slots, file_contribution, manual_screen_copy, media_is_contribution, watch_contribution, ForwardingKind, Slot},
+    forwarding::{admit_recipient_slots, file_contribution, manual_screen_copy, media_is_contribution, watch_contribution, ForwardingKind, SenderSlot, Slot},
     transport::{pair, TransportBook},
     identity::{Identity, LinkedForwardingLimit},
     remote::RemoteRoom,
@@ -21,13 +21,16 @@ pub(super) struct Groups {
 #[derive(Clone, PartialEq, Eq)]
 struct Admission {
     limit: Option<u32>,
+    limit_seq: u64,
     slots: BTreeSet<Slot>,
+    group_admitted: BTreeSet<SenderSlot>,
+    group_selected: BTreeSet<Slot>,
     wake: BTreeMap<ForwardingKind, u64>,
     screen: ScreenAdmission,
 }
 
 impl Groups {
-    fn membership(identity: &Identity) -> (BTreeMap<Uuid, Uuid>, BTreeMap<Uuid, Option<u32>>) {
+    fn membership(identity: &Identity) -> (BTreeMap<Uuid, Uuid>, BTreeMap<Uuid, (Option<u32>, u64)>) {
         let mut owners = BTreeMap::new();
         for page in identity.sessions.values() {
             let Some(app) = page.helper_session_id.and_then(|helper| identity.sessions.get(&helper)) else { continue; };
@@ -41,7 +44,8 @@ impl Groups {
         }
 
         let limits = owners.values().map(|&app| {
-            (app, identity.sessions[&app].app_forwarding_limit.expect("group declares its limit"))
+            let session = &identity.sessions[&app];
+            (app, (session.app_forwarding_limit.expect("group declares its limit"), session.app_forwarding_seq))
         }).collect();
         (owners, limits)
     }
@@ -49,19 +53,24 @@ impl Groups {
     pub fn endpoint_limits(identity: &Identity) -> BTreeMap<Uuid, LinkedForwardingLimit> {
         let (owners, limits) = Self::membership(identity);
         owners.into_iter().map(|(session, owner)| {
-            (session, LinkedForwardingLimit { owner, limit: limits[&owner] })
+            (session, LinkedForwardingLimit { owner, limit: limits[&owner].0 })
         }).collect()
     }
 
     pub fn reconcile<'a>(&mut self, identity: &Identity, rooms: impl Iterator<Item = &'a RemoteRoom>, transports: &TransportBook) -> Vec<CopyLease> {
         let (owners, limits) = Self::membership(identity);
-        let mut groups: BTreeMap<_, _> = limits.into_iter().map(|(app, limit)| (app, Admission {
+        let mut groups: BTreeMap<_, _> = limits.into_iter().map(|(app, (limit, limit_seq))| (app, Admission {
             limit,
+            limit_seq,
             slots: BTreeSet::new(),
+            group_admitted: BTreeSet::new(),
+            group_selected: BTreeSet::new(),
             wake: BTreeMap::new(),
             screen: ScreenAdmission::default(),
         })).collect();
         let mut screen = BTreeMap::<Uuid, BTreeMap<CopyLease, Proposal>>::new();
+        let mut auto_screen_contributes = BTreeMap::<Uuid, BTreeMap<CopyLease, bool>>::new();
+        let mut auto_slots = BTreeMap::<Uuid, BTreeSet<(Uuid, Slot)>>::new();
         let mut wanted = BTreeSet::new();
         let mut rejected = Vec::new();
         let mut requested = BTreeMap::<Uuid, BTreeSet<Slot>>::new();
@@ -109,24 +118,35 @@ impl Groups {
                                 screen.entry(owner).or_default().insert(lease, Proposal {
                                     lease, manual, paused: publication.paused, ready: flow.proof.is_some(), executable,
                                 });
+                                if contributes {
+                                    auto_screen_contributes.entry(owner).or_default().insert(lease, flow.selected);
+                                }
                             }
-                        } else if limit.is_some() && contributes {
+                        } else if contributes {
                             let slot = (ForwardingKind::media(publication.kind), flow.receiver);
-                            entries.insert(slot);
+                            if limit.is_some() {
+                                entries.insert(slot);
+                            } else {
+                                auto_slots.entry(owner).or_default().insert((endpoint, slot));
+                            }
                             if flow.selected {
-                                selected.entry(owners[&endpoint]).or_default().insert(slot);
+                                selected.entry(owner).or_default().insert(slot);
                             }
                         }
                     }
-                    if limit.is_none() { continue; }
                     for (room, target, downstream) in view.files.iter().filter_map(|plan| {
                         Some((&plan.room_id, file_contribution(plan)?, &plan.downstream))
                     }).chain(view.watch_bytes.iter().filter_map(|plan| {
                         Some((&plan.room_id, watch_contribution(plan)?, &plan.downstream))
                     })) {
-                        entries.extend(downstream.iter().filter_map(|&peer| {
+                        let byte_slots = downstream.iter().filter_map(|&peer| {
                             (!linked.bytes.contains(&(room.clone(), target.clone(), peer))).then_some((ForwardingKind::File, peer))
-                        }));
+                        });
+                        if limit.is_some() {
+                            entries.extend(byte_slots);
+                        } else {
+                            auto_slots.entry(owner).or_default().extend(byte_slots.map(|slot| (endpoint, slot)));
+                        }
                     }
                 }
             }
@@ -150,11 +170,26 @@ impl Groups {
             if let Some(limit) = group.limit {
                 let actual = demand.remove(&app).unwrap_or_default();
                 let shrinking = previous.is_none_or(|last| last.limit.is_none_or(|old| limit < old));
-                let selected = selected.get(&app).into_iter().flatten().filter_map(|&s| {
+                let shrink_selected = selected.get(&app).into_iter().flatten().filter_map(|&s| {
                     (shrinking || !changed_recipients.is_empty() && previous_slots.contains(&s))
                         .then_some(s)
                 }).collect();
-                group.slots = admit_recipient_slots(Some(limit), previous_slots, actual, &selected, &owners);
+                group.slots = admit_recipient_slots(Some(limit), previous_slots, actual, &shrink_selected, &owners);
+                let owners_ref = &owners;
+                group.group_admitted = requested
+                    .iter()
+                    .filter(|(endpoint, _)| owners_ref.get(endpoint) == Some(&app))
+                    .flat_map(|(&endpoint, slots)| {
+                        slots.intersection(&group.slots).map(move |&slot| {
+                            let (kind, peer) = recipient(owners_ref, slot);
+                            (endpoint, kind, peer)
+                        })
+                    })
+                    .collect();
+                group.group_selected = selected.get(&app).into_iter().flatten()
+                    .filter(|s| group.slots.contains(s))
+                    .map(|&s| recipient(&owners, s))
+                    .collect();
             }
             if let Some(last) = previous {
                 group.wake = last.wake.clone();
@@ -183,6 +218,28 @@ impl Groups {
                     *group.wake.entry(ForwardingKind::Screen).or_default() += 1;
                 }
                 rejected.extend(refused);
+                let active_auto = auto_slots.remove(&app).unwrap_or_default();
+                let active_auto_slots: BTreeSet<Slot> = active_auto.iter().map(|&(_, s)| s).collect();
+                group.group_admitted = active_auto
+                    .iter()
+                    .map(|&(endpoint, s)| {
+                        let (kind, peer) = recipient(&owners, s);
+                        (endpoint, kind, peer)
+                    })
+                    .collect();
+                group.group_selected = selected.get(&app).into_iter().flatten()
+                    .filter(|s| active_auto_slots.contains(s))
+                    .map(|&s| recipient(&owners, s))
+                    .collect();
+                for (lease, is_selected) in auto_screen_contributes.remove(&app).unwrap_or_default() {
+                    if group.screen.is_granted(&lease) {
+                        let slot = recipient(&owners, (ForwardingKind::Screen, lease.demand.receiver));
+                        group.group_admitted.insert((lease.sender, slot.0, slot.1));
+                        if is_selected {
+                            group.group_selected.insert(slot);
+                        }
+                    }
+                }
             }
         }
         self.owners = owners;
@@ -212,13 +269,17 @@ impl Groups {
     pub fn snapshot(&self, session: Uuid) -> Option<LinkedForwarding> {
         let app = *self.owners.get(&session)?;
         let group = &self.groups[&app];
+        let is_app = session == app;
         Some(LinkedForwarding {
             app_session_id: app,
+            limit_seq: group.limit_seq,
             limit: group.limit,
             screen: group.limit.is_none().then(|| group.screen.snapshot(session)),
             admitted: self.requested.get(&session).map(|slots| {
                 group.slots.intersection(slots).copied().collect()
             }).unwrap_or_default(),
+            group_admitted: if is_app { group.group_admitted.clone() } else { BTreeSet::new() },
+            group_selected: if is_app { group.group_selected.clone() } else { BTreeSet::new() },
             wake: group.wake.clone(),
         })
     }

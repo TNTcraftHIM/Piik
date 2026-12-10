@@ -1135,6 +1135,7 @@ mod tests {
             let (commands, _receiver) = mpsc::channel(1);
             let previous = Host {
                 preparation: tokio::sync::watch::channel(Vec::new()).1,
+                relay_capacity: tokio::sync::watch::channel(None).1,
                 credential: credential.clone(),
                 commands,
                 ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,

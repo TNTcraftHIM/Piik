@@ -33,6 +33,7 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
         let mut session = connection_session("ws://memory.invalid".into());
         let join = Command::Join {
             app_forwarding_limit: None,
+        app_forwarding_seq: 0,
             snapshot_form: Default::default(),
             version: piik_core::PRODUCT_VERSION,
             name: "Memory client".into(),
@@ -110,6 +111,7 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
     let mut session = connection_session("ws://memory.invalid".into());
     let join = Command::Join {
         app_forwarding_limit: None,
+        app_forwarding_seq: 0,
         snapshot_form: Default::default(),
         version: piik_core::PRODUCT_VERSION,
         name: "Memory client".into(),
@@ -203,6 +205,9 @@ fn connection_session(url: String) -> Session {
         turn: None,
         local_slots: None,
         forwarding_limit: None,
+        forwarding_seq: 0,
+        last_decrease_seq: 0,
+        min_valid_seq: 0,
         service_admission: None,
         config: Config {
             url,
@@ -304,6 +309,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
     let (host_commands, requests) = mpsc::channel(4);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(),
         identity: (Uuid::new_v4(), Uuid::new_v4()),
         commands: requests,
@@ -325,6 +331,8 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
         screen_copy: None,
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
+        local_retained: None,
+        confirmed_retained: None,
         session: previous,
         room: RoomTurns {
             retained_forwarding: None,
@@ -411,6 +419,8 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
         screen_copy: None,
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
+        local_retained: None,
+        confirmed_retained: None,
         session: previous,
         room: RoomTurns {
             retained_forwarding: None,
@@ -503,6 +513,8 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
         screen_copy: None,
         room_open_failures: Default::default(),
         forwarding_budget: Default::default(),
+        local_retained: None,
+        confirmed_retained: None,
         session: previous,
         room: RoomTurns {
             retained_forwarding: None,

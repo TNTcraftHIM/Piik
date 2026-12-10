@@ -81,6 +81,7 @@ impl NativeService {
         let (commands, requests) = mpsc::channel(64);
         let management = Hosting {
             preparation: None,
+            relay_capacity: None,
             directory,
             identity: domain.identity(),
             commands: requests,

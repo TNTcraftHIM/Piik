@@ -46,3 +46,11 @@ the admission control. No new adaptation framework or broad audit is requested.
 
 Neon owns independent return-format review and revisions to App-default
 profile/offline-directory cleanup. Codex owns integration and runtime work.
+
+The one additional control with QA-only return-admission traces did not select
+a derived output. Both readers remained original High for 60 seconds, maximum
+presentation gaps 36.7/38.6 ms, no PLI or queue overflow. Return hooks never
+fired. It supplies no measurement of the earlier return's signed projection,
+sleep or transport admission, and does not validate the proposed correction.
+We have not repeated it. Original source and owned runtime cleanup are complete.
+`F:/Piik-build/evidence/round1181/obs-return-admission/RESULT.md` holds the record.

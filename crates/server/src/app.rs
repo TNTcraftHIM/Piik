@@ -167,8 +167,10 @@ impl Permission {
     }
 }
 type PreparationView = watch::Receiver<Vec<piik_native::peer::PreparationAttempt>>;
+type RelayCapacityView = watch::Receiver<Option<piik_native::session::RelayCapacityState>>;
 struct Host {
     preparation: PreparationView,
+    relay_capacity: RelayCapacityView,
     credential: String,
     commands: mpsc::Sender<HostCommand>,
     ready: watch::Receiver<Option<Result<Uuid, String>>>,
@@ -409,15 +411,21 @@ impl App {
         user: Uuid,
         credential: String,
         name: String,
-    ) -> Result<(mpsc::Sender<HostCommand>, PreparationView, watch::Receiver<Option<Result<Uuid, String>>>, Uuid)> {
-        let (commands, mut ready, preparation) = self
+    ) -> Result<(
+        mpsc::Sender<HostCommand>,
+        PreparationView,
+        watch::Receiver<Option<Result<Uuid, String>>>,
+        RelayCapacityView,
+        Uuid,
+    )> {
+        let (commands, mut ready, preparation, relay_capacity) = self
             .ensure_host(site, permission, channel, user, credential, name)
             .await?;
         loop {
             let current = ready.borrow_and_update().clone();
             if let Some(result) = current {
                 let endpoint = result.map_err(anyhow::Error::msg)?;
-                return Ok((commands, preparation, ready, endpoint));
+                return Ok((commands, preparation, ready, relay_capacity, endpoint));
             }
             ready
                 .changed()
@@ -438,6 +446,7 @@ impl App {
         mpsc::Sender<HostCommand>,
         watch::Receiver<Option<Result<Uuid, String>>>,
         PreparationView,
+        RelayCapacityView,
     )> {
         let key = (site.to_owned(), channel, user);
         let (_creation, mut registry) = loop {
@@ -485,8 +494,10 @@ impl App {
                 owner_key: None,
             };
             let (preparation, observation) = watch::channel(Vec::new());
+            let (relay_capacity, relay_capacity_view) = watch::channel(None);
             let management = Hosting {
                 preparation: Some(preparation),
+                relay_capacity: Some(relay_capacity),
                 desktop: Some(self.desktop.clone()),
                 // An approved origin owns this namespace. Remote UUIDs only select
                 // data inside it, after run_host verifies the real Domain Welcome.
@@ -515,6 +526,7 @@ impl App {
                 key.clone(),
                 Host {
                     preparation: observation,
+                    relay_capacity: relay_capacity_view,
                     credential,
                     commands,
                     ready: admitted,
@@ -524,7 +536,12 @@ impl App {
             );
         }
         let host = registry.hosts.get(&key).unwrap();
-        Ok((host.commands.clone(), host.ready.clone(), host.preparation.clone()))
+        Ok((
+            host.commands.clone(),
+            host.ready.clone(),
+            host.preparation.clone(),
+            host.relay_capacity.clone(),
+        ))
     }
     async fn join_host(&self, key: &HostKey, task: HostTask) {
         // The registry keeps its join owner if this HTTP request disconnects.
@@ -1865,7 +1882,7 @@ async fn connection(
             site.to_owned(),
         ));
         let processing = async {
-            let ((host, mut preparation, mut ready), creator_id) = loop {
+            let ((host, mut preparation, mut ready, mut relay_capacity), creator_id) = loop {
                 let Some(text) = queue.recv().await else {
                     return Ok("request_queue_closed");
                 };
@@ -1906,9 +1923,9 @@ async fn connection(
                     _ => Err(anyhow!("hello_required")),
                 };
                 match result {
-                    Ok(((host, preparation, ready, endpoint), creator_id)) => {
+                    Ok(((host, preparation, ready, relay_capacity, endpoint), creator_id)) => {
                         send_control(&mut writer, control_reply(request.id, Ok(json!({"sessionId": endpoint})))).await?;
-                        break ((host, preparation, ready), creator_id);
+                        break ((host, preparation, ready, relay_capacity), creator_id);
                     }
                     Err(error) => send_control(&mut writer, control_reply(request.id, Err(error))).await?,
                 }
@@ -1918,6 +1935,10 @@ async fn connection(
                 attempts: preparation.borrow_and_update().clone(),
             };
             send_control(&mut writer, initial.into_value()).await?;
+            let initial_capacity = relay_capacity.borrow_and_update().clone();
+            if let Some(state) = initial_capacity {
+                send_control(&mut writer, ControlEvent::RelayCapacity(state).into_value()).await?;
+            }
             let mut voice_shortcuts = app.voice_shortcuts.connect();
             let mut captures = PageCaptures::new(host.clone(), &app.external_inputs, app.port);
             let mut operations = FuturesUnordered::new();
@@ -1937,6 +1958,13 @@ async fn connection(
                     Ok(()) = preparation.changed() => {
                         let event = ControlEvent::NativePreparation { attempts: preparation.borrow_and_update().clone() };
                         send_control(&mut writer, event.into_value()).await?;
+                        continue;
+                    }
+                    Ok(()) = relay_capacity.changed() => {
+                        let current = relay_capacity.borrow_and_update().clone();
+                        if let Some(state) = current {
+                            send_control(&mut writer, ControlEvent::RelayCapacity(state).into_value()).await?;
+                        }
                         continue;
                     }
                     event = voice_shortcuts.next() => {
@@ -2882,6 +2910,7 @@ mod lifecycle_tests {
         let microphone_gate = release_microphones.clone();
         let host = Host {
             preparation: watch::channel(Vec::new()).1,
+            relay_capacity: watch::channel(None).1,
             credential: "owned".into(),
             commands: commands.clone(),
             ready: admitted,
@@ -2894,6 +2923,7 @@ mod lifecycle_tests {
         let mut other_stopped = stop.subscribe();
         let other_host = Host {
             preparation: watch::channel(Vec::new()).1,
+            relay_capacity: watch::channel(None).1,
             credential: "owned".into(),
             commands: commands.clone(),
             ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
@@ -2940,7 +2970,7 @@ mod lifecycle_tests {
         }
         // The Native readiness producer is held before Welcome/bindings. Restoring
         // a retained runtime must not wait for that remote fact in the Domain loop.
-        let (restored, pending, _) = app
+        let (restored, pending, _, _) = app
             .ensure_host(
                 &site,
                 &permission,
@@ -3414,6 +3444,7 @@ mod lifecycle_tests {
         }]);
         let host = Host {
             preparation,
+            relay_capacity: watch::channel(None).1,
             credential: "owned".into(),
             commands,
             ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
@@ -4536,6 +4567,7 @@ mod lifecycle_tests {
                     key.clone(),
                     Host {
                         preparation: tokio::sync::watch::channel(Vec::new()).1,
+                        relay_capacity: watch::channel(None).1,
                         credential: "test".into(),
                         commands,
                         ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
@@ -4822,6 +4854,7 @@ mod lifecycle_tests {
         let (second_stop, mut second_stopped) = watch::channel(false);
         let first = Host {
             preparation: watch::channel(Vec::new()).1,
+            relay_capacity: watch::channel(None).1,
             credential: "credential".into(),
             commands: first_commands,
             ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
@@ -4833,6 +4866,7 @@ mod lifecycle_tests {
         };
         let second = Host {
             preparation: watch::channel(Vec::new()).1,
+            relay_capacity: watch::channel(None).1,
             credential: "credential".into(),
             commands: second_commands,
             ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
@@ -4968,6 +5002,99 @@ mod lifecycle_tests {
             "reauthorization must join the stopping host, not return its old commands"
         );
         assert!(empty);
+    }
+
+    #[tokio::test]
+    async fn relay_capacity_watch_reaches_all_approved_pages_on_hello_and_update() {
+        use std::collections::BTreeSet;
+        use tokio_tungstenite::{connect_async, tungstenite::{client::IntoClientRequest, Message as WsMessage}};
+
+        let directory = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let site = "https://friends.test".to_string();
+        let permission = Arc::new(Permission::new(Uuid::new_v4()));
+        let channel = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let endpoint = Uuid::new_v4();
+        let peer = Uuid::new_v4();
+        let initial = piik_native::session::RelayCapacityState {
+            session_id: endpoint,
+            relay_override: Some(2),
+            seq: 1,
+            min_valid_seq: 0,
+            retained: Some([(endpoint, piik_core::forwarding::ForwardingKind::Voice, peer)].into()),
+        };
+        let (relay_tx, relay_rx) = watch::channel(Some(initial.clone()));
+        let (commands, _receiver) = mpsc::channel(4);
+        let (stop, mut stopped) = watch::channel(false);
+        let host = Host {
+            preparation: watch::channel(Vec::new()).1,
+            relay_capacity: relay_rx,
+            credential: "owned".into(),
+            commands,
+            ready: watch::channel(Some(Ok(endpoint))).1,
+            stop: stop.clone(),
+            task: host_task(tokio::spawn(async move {
+                let _ = stopped.changed().await;
+                Ok(())
+            })),
+        };
+        let mut app = fixture_app(directory.path(), address.port(), sites::Sites::open(directory.path()).unwrap());
+        app.registry.get_mut().approvals = BTreeMap::from([(site.clone(), permission)]);
+        app.registry.get_mut().hosts = BTreeMap::from([((site.clone(), channel, user), host)]);
+        let app = Arc::new(app);
+        let server_app = app.clone();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route("/rooms", get(upgrade)).with_state(server_app),
+            )
+            .await
+            .unwrap();
+        });
+        let mut request = format!("ws://{address}/rooms").into_client_request().unwrap();
+        request.headers_mut().insert("Origin", site.parse().unwrap());
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            format!("piik-channel-rooms.{}", app.token).parse().unwrap(),
+        );
+
+        async fn next_json(
+            ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+        ) -> Value {
+            let text = timeout(IO_TIMEOUT, ws.next()).await.unwrap().unwrap().unwrap().into_text().unwrap();
+            serde_json::from_str::<Value>(&text).unwrap()
+        }
+        let connect_tab = || async {
+            let (mut ws, _) = connect_async(request.clone()).await.unwrap();
+            let hello = json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owner"});
+            ws.send(WsMessage::Text(hello.to_string().into())).await.unwrap();
+            assert_eq!(next_json(&mut ws).await, json!({"id":"hello","result":{"sessionId":endpoint}}));
+            assert_eq!(next_json(&mut ws).await, json!({"type":"native_preparation","attempts":[]}));
+            assert_eq!(next_json(&mut ws).await, ControlEvent::RelayCapacity(initial.clone()).into_value());
+            ws
+        };
+        let mut tab_a = connect_tab().await;
+        let mut tab_b = connect_tab().await;
+
+        let updated = piik_native::session::RelayCapacityState {
+            session_id: endpoint,
+            relay_override: Some(0),
+            seq: 2,
+            min_valid_seq: 2,
+            retained: Some(BTreeSet::new()),
+        };
+        relay_tx.send_replace(Some(updated.clone()));
+        let expected = ControlEvent::RelayCapacity(updated).into_value();
+        for tab in [&mut tab_a, &mut tab_b] {
+            let frame = timeout(IO_TIMEOUT, tab.next()).await.unwrap().unwrap().unwrap().into_text().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&frame).unwrap(), expected);
+        }
+        tab_a.close(None).await.unwrap();
+        tab_b.close(None).await.unwrap();
+        stop.send_replace(true);
+        server.abort();
     }
 }
 

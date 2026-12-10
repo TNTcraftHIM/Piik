@@ -640,6 +640,7 @@ mod tests {
                 crate::identity::Session {
                     helper_session_id: None,
                     app_forwarding_limit: None,
+                    app_forwarding_seq: 0,
                     version: crate::PRODUCT_VERSION,
                     id,
                     user_id: id,
@@ -924,6 +925,7 @@ mod tests {
                 crate::identity::Session {
                     helper_session_id: None,
                     app_forwarding_limit: None,
+                    app_forwarding_seq: 0,
                     version: crate::PRODUCT_VERSION,
                     id,
                     user_id: id,

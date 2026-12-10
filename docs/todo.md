@@ -42,13 +42,6 @@ independent networks continue under [Next](#next).
   produced Constrained Baseline SPS and progressing local and independent
   Browser presentation on API 35 x86_64 with software MediaCodec; the affected
   hardware encoders remain unverified.
-- [ ] **Linked contribution reductions during channel loss.** Apply the App's
-  saved decrease to the participant's combined Browser/App forwarding while
-  channel signaling is unavailable. A reproduced Browser path retains third-party
-  voice, file and watch-byte grants after the linked App acknowledges Off.
-  Use one retained admission decision for a positive decrease too; independently
-  clipping each endpoint can exceed the shared limit. Preserve own sources,
-  approved internal carriage and fresh authority for increases.
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first

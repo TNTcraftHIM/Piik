@@ -202,9 +202,12 @@ The Domain admits the linked group's finite external assignments once per turn,
 deduplicated by kind and logical recipient across its rooms and linked pages.
 An explicitly linked recipient's App and Browser use one slot; unrelated
 endpoints remain distinct. Each admitted delivery keeps its physical endpoint
-and flow identities. When the App saves a lower limit, it withdraws its own
-excess outputs before sending that setting to the site. An older site snapshot
-cannot restore them; an increase waits for the Domain's updated admission.
+and flow identities. When the App saves a lower limit, it and its linked pages
+apply the same retained assignments before the site acknowledges the setting.
+This withdrawal remains available while site signaling is disconnected. An
+older snapshot cannot restore withdrawn outputs. A later reassignment also
+requires the affected endpoint's fresh admission, even if the setting itself
+has not changed. An increase waits for the Domain's updated admission.
 Runtimes apply the same decision and return refusals to the room writer through
 the existing media/file lifecycle; available capacity wakes waiting work.
 The planner's linked setting supersedes a stale standalone room hint without

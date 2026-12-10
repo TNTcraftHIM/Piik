@@ -67,11 +67,18 @@ export const nativeConnectionMetricsSchema = z.object({
 });
 /** SDK sample clocks belong to each Native connectionId, never Browser performance time. */
 export type NativeConnectionMetrics = z.infer<typeof nativeConnectionMetricsSchema>;
+const forwardingSenderSlotSchema = z.tuple([z.uuid(), z.enum(["file", "voice", "screen"]), z.uuid()]);
 const nativeRelayCapacitySchema = z.object({
   sessionId: z.uuid(),
   relayOverride: z.uint32().nullable(),
+  seq: z.number().int().nonnegative(),
+  minValidSeq: z.number().int().nonnegative(),
+  retained: z.array(forwardingSenderSlotSchema).nullable(),
 });
 export type NativeRelayCapacity = z.infer<typeof nativeRelayCapacitySchema>;
+const relayCapacityEventSchema = nativeRelayCapacitySchema.extend({
+  type: z.literal("relay_capacity"),
+});
 // Capture lists expose only choices this Browser can select.
 const captureDescriptions = nativeCaptureTargetSchema.options.map(target => target.strip());
 // The App names HEVC as its encoder does; the page names it by its RTP format.
@@ -419,6 +426,7 @@ type ChannelAppHandlers = {
   onExternalInput?: (event: NativeExternalInputState) => void;
   canReceiveVoiceShortcut?: () => boolean;
   onPreparationChanged?: () => void;
+  onRelayCapacity?: (capacity: NativeRelayCapacity) => void;
 };
 
 /** Hosting survives this link; captures selected through it belong to this page. */
@@ -561,6 +569,13 @@ export class ChannelApp {
           });
           failure = "consumer";
           handlers.onPreparationChanged?.();
+          return;
+        }
+        if (reply.type === "relay_capacity") {
+          if (this.lifetime.signal.aborted) return;
+          const { type: _type, ...capacity } = relayCapacityEventSchema.parse(reply);
+          failure = "consumer";
+          handlers.onRelayCapacity?.(capacity);
           return;
         }
         if (reply.type === "picker_ready") {

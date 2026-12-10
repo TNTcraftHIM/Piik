@@ -46,6 +46,7 @@ impl Fixture {
         let (stopped, mut stopping) = watch::channel(false);
         let host = Host {
             preparation: tokio::sync::watch::channel(Vec::new()).1,
+            relay_capacity: watch::channel(None).1,
             credential: "owned-credential".into(),
             commands: commands.clone(),
             ready: admitted,
