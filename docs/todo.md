@@ -61,7 +61,11 @@ independent networks continue under [Next](#next).
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Evaluate output-specific CPU return
+  execution changes for the first public release. Correct the loss of continuous
+  processing-restriction evidence when encoding drops take the exclusive
+  bandwidth reason at the source's configured ceiling. Preserve genuine
+  network-limited behavior and verify the selected output's compatible return.
+  Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
   Field-test Windows, Android, Linux and macOS processing feedback under
