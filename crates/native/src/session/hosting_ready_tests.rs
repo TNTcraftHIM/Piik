@@ -47,7 +47,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
     let task = tokio::spawn(run_host(
         Routing::OwnedListener,
         Config {
-            url: format!("ws://{}/prototype/channel", listener.local_addr()?),
+            url: format!("ws://{}/channel", listener.local_addr()?),
             origin: "http://owned.invalid".into(),
             name: "Owned readiness".into(),
             owner_key: Some("owned-ready".into()),

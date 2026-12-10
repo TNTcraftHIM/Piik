@@ -41,6 +41,8 @@ pub enum Command {
         can_prepare_udp: bool,
         #[serde(default)]
         can_receive_video_layers: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_receive_large_h264: bool,
         #[serde(default, deserialize_with = "nullable_patch", skip_serializing_if = "Option::is_none")]
         app_forwarding_limit: Option<Option<u32>>,
         #[serde(default, skip_serializing_if = "is_zero_u64")]
@@ -805,10 +807,12 @@ impl Signal {
                                 .as_ref()
                                 .is_some_and(|value| !value.trim().is_empty()))
             })
-            && self
-                .tracks
-                .as_ref()
-                .is_none_or(|tracks| tracks.iter().all(|track| valid_id(&track.stream_id)))
+            && self.tracks.as_ref().is_none_or(|tracks| {
+                tracks.iter().all(|track| {
+                    valid_id(&track.stream_id)
+                        && track.family.as_deref().is_none_or(short_wire_key)
+                })
+            })
     }
 }
 
@@ -1024,6 +1028,16 @@ impl TryFrom<String> for CandidateOrigin {
     }
 }
 
+fn optional_short_wire_key<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<String>, D::Error> {
+    let key = Option::<String>::deserialize(value)?;
+    if key.as_deref().is_some_and(|key| !short_wire_key(key)) {
+        return Err(serde::de::Error::custom("invalid_wire_key"));
+    }
+    Ok(key)
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
@@ -1031,8 +1045,22 @@ pub struct Track {
     pub stream_id: String,
     /// Codec family fixed for a carrier supply declaration, including while paused.
     /// Changing the family requires a new stream declaration.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub family: Option<CarrierFamily>,
+    #[serde(
+        default,
+        deserialize_with = "optional_short_wire_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub family: Option<String>,
+}
+
+impl Track {
+    pub fn carrier_family(&self) -> Option<CarrierFamily> {
+        match self.family.as_deref() {
+            Some("av1") => Some(CarrierFamily::Av1),
+            Some("h265") => Some(CarrierFamily::H265),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -1042,6 +1070,15 @@ pub enum CarrierFamily {
     H265,
 }
 
+impl CarrierFamily {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Av1 => "av1",
+            Self::H265 => "h265",
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn carrier_supply_family_round_trips_on_track_bindings() {
@@ -1049,16 +1086,54 @@ fn carrier_supply_family_round_trips_on_track_bindings() {
     let ordinary = serde_json::json!({"flowId": flow, "streamId": "ordinary"});
     let track: Track = serde_json::from_value(ordinary.clone()).unwrap();
     assert_eq!(track.family, None);
+    assert_eq!(track.carrier_family(), None);
     assert_eq!(serde_json::to_value(track).unwrap(), ordinary);
 
     for (name, family) in [("av1", CarrierFamily::Av1), ("h265", CarrierFamily::H265)] {
         let declared = serde_json::json!({"flowId": flow, "streamId": "supply", "family": name});
         let track: Track = serde_json::from_value(declared.clone()).unwrap();
-        assert_eq!(track.family, Some(family));
+        assert_eq!(track.family.as_deref(), Some(name));
+        assert_eq!(track.carrier_family(), Some(family));
         assert_eq!(serde_json::to_value(track).unwrap(), declared);
     }
-    let invalid = serde_json::json!({"flowId": flow, "streamId": "supply", "family": "h264"});
-    assert!(serde_json::from_value::<Track>(invalid).is_err());
+
+    for unfamiliar in ["vp9", "av2", "h264"] {
+        let declared =
+            serde_json::json!({"flowId": flow, "streamId": "supply", "family": unfamiliar});
+        let track: Track = serde_json::from_value(declared.clone()).unwrap();
+        assert_eq!(track.family.as_deref(), Some(unfamiliar));
+        assert_eq!(track.carrier_family(), None);
+        assert_eq!(serde_json::to_value(&track).unwrap(), declared);
+        let signal = Signal {
+            picture: None,
+            udp: None,
+            resync: None,
+            exchange_id: None,
+            description: None,
+            candidate: None,
+            tracks: Some(vec![track]),
+        };
+        assert!(signal.valid());
+    }
+
+    for malformed in ["", "bad key", &"a".repeat(SHORT_KEY_BYTES + 1)] {
+        let invalid = serde_json::json!({"flowId": flow, "streamId": "supply", "family": malformed});
+        assert!(serde_json::from_value::<Track>(invalid).is_err());
+        let signal = Signal {
+            picture: None,
+            udp: None,
+            resync: None,
+            exchange_id: None,
+            description: None,
+            candidate: None,
+            tracks: Some(vec![Track {
+                flow_id: flow,
+                stream_id: "supply".into(),
+                family: Some(malformed.into()),
+            }]),
+        };
+        assert!(!signal.valid());
+    }
 }
 
 /// An operation a person may ask for, named by the authority that decides it:
@@ -1394,6 +1469,8 @@ pub struct PairInfo {
     pub udp_preparation: Option<UdpPreparation>,
     pub peer_id: Uuid,
     pub can_receive_video_layers: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_receive_large_h264: bool,
     pub rooms: Vec<String>,
     pub outgoing: Vec<FlowBinding>,
     pub incoming: Vec<FlowBinding>,

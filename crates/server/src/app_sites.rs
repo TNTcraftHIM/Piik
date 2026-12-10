@@ -44,7 +44,7 @@ pub(super) enum StartupIntent {
 // Approval covers room hosting and device capture. A narrower saved consent
 // must be approved again; its room-data namespace remains the same.
 const APPROVAL_SCOPE: i64 = 2;
-pub(super) const FORMAT_VERSION: u32 = 0;
+pub(super) const FORMAT_VERSION: u32 = 1;
 
 #[derive(Deserialize, Serialize)]
 struct LocalNamespace {
@@ -123,16 +123,33 @@ impl Sites {
         // Resolve the directory so SQLite can create journals beside long Windows paths.
         let db = Connection::open(std::fs::canonicalize(directory)?.join("app.sqlite"))?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version != FORMAT_VERSION {
-            bail!("unsupported_storage_version");
+        match version {
+            FORMAT_VERSION => {}
+            0 => {
+                let tables: u32 = db.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if tables != 0 {
+                    bail!(
+                        "unsupported_storage_version: app.sqlite uses the private version 0 format. \
+                         Keep this profile for the App build that created it, or start with a separate PIIK_APP_DATA_DIR."
+                    );
+                }
+                db.execute_batch(&format!(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE app_site (
+                       origin TEXT PRIMARY KEY, data_id TEXT NOT NULL, allowed INTEGER NOT NULL);
+                     CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                     CREATE TABLE app_bookmark (
+                       id TEXT PRIMARY KEY, origin TEXT NOT NULL UNIQUE, name TEXT NOT NULL);
+                     PRAGMA user_version = {FORMAT_VERSION};
+                     COMMIT;"
+                ))?;
+            }
+            _ => bail!("unsupported_storage_version"),
         }
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS app_site (
-               origin TEXT PRIMARY KEY, data_id TEXT NOT NULL, allowed INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS app_bookmark (
-               id TEXT PRIMARY KEY, origin TEXT NOT NULL UNIQUE, name TEXT NOT NULL);",
-        )?;
         Ok(Self(db))
     }
     pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
@@ -361,12 +378,43 @@ mod tests {
     }
 
     #[test]
+    fn fresh_app_format_writes_current_version_and_rejects_unversioned_tables() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let sites = Sites::open(directory.path())?;
+        assert_eq!(sites.schema_version()?, FORMAT_VERSION);
+        assert_eq!(FORMAT_VERSION, 1);
+        drop(sites);
+        let reopened = Sites::open(directory.path())?;
+        assert_eq!(reopened.schema_version()?, FORMAT_VERSION);
+        drop(reopened);
+
+        let stale = tempfile::tempdir()?;
+        let path = stale.path().join("app.sqlite");
+        let db = Connection::open(&path)?;
+        db.execute_batch("CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
+        drop(db);
+        let before = std::fs::read(&path)?;
+        let error = Sites::open(stale.path())
+            .err()
+            .expect("unversioned populated database opened")
+            .to_string();
+        assert!(error.starts_with(
+            "unsupported_storage_version: app.sqlite uses the private version 0 format"
+        ));
+        assert!(error.contains("PIIK_APP_DATA_DIR"));
+        assert_eq!(std::fs::read(&path)?, before);
+        Ok(())
+    }
+
+    #[test]
     fn newer_app_format_is_rejected_without_changing_data_or_schema() -> Result<()> {
+        let future_version = FORMAT_VERSION + 1;
         for populated in [false, true] {
             let directory = tempfile::tempdir()?;
             let path = directory.path().join("app.sqlite");
             if populated {
                 let mut sites = Sites::open(directory.path())?;
+                assert_eq!(sites.schema_version()?, FORMAT_VERSION);
                 let site = "https://approved.example";
                 sites.approve(site, true, false)?;
                 sites.local_namespace()?;
@@ -379,10 +427,10 @@ mod tests {
                 })?;
             }
             let db = Connection::open(&path)?;
-            db.execute_batch(
+            db.execute_batch(&format!(
                 "CREATE TABLE future_setting (value TEXT NOT NULL);
-                INSERT INTO future_setting VALUES('retained'); PRAGMA user_version=1;",
-            )?;
+                INSERT INTO future_setting VALUES('retained'); PRAGMA user_version={future_version};"
+            ))?;
             drop(db);
             let before = std::fs::read(&path)?;
             assert_eq!(
@@ -403,7 +451,7 @@ mod tests {
             )?;
             let value: String =
                 db.query_row("SELECT value FROM future_setting", [], |row| row.get(0))?;
-            assert_eq!(version, 1);
+            assert_eq!(version, future_version);
             assert_eq!(tables, if populated { 3 } else { 0 });
             assert_eq!(value, "retained");
         }

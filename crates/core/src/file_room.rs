@@ -338,6 +338,7 @@ mod tests {
             outgoing: vec![],
             incoming: vec![],
             udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
         });
         raw.files = first.plans("first", relay);

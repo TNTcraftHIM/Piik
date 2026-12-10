@@ -116,7 +116,9 @@ it.each(["clean", "dirty", "revision", "docker-failure", "archive-failure", "arc
       const packaging = import("../scripts/package-server-release.mjs");
       if (scenario === "clean" || scenario === "shared-web" || scenario === "shared-replaced") {
         await packaging;
-        const descriptor = JSON.parse(readFileSync(join(output, "piik-aaaaaaa.release.json"), "utf8"));
+        const descriptor = JSON.parse(readFileSync(join(output, "piik-server-linux-amd64.release.json"), "utf8"));
+        expect(descriptor.artifact).toBe("piik-server-linux-amd64.tar.gz");
+        expect(descriptor.manifest).toBe("piik-server-linux-amd64.manifest.tsv");
         expect(descriptor.revision).toBe(source.revision);
         expect(descriptor.fileCount).toBe(hasWebInput ? 8 : 7);
         expect(source.stagedWeb).toBe(source.revision);

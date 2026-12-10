@@ -212,6 +212,7 @@ pub async fn run() -> Result<serde_json::Value> {
         OutputStreams::default(),
         true,
         false,
+        false,
     )
     .await?;
     let sibling_id = Uuid::new_v4();

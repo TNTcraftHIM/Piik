@@ -9,8 +9,7 @@ use anyhow::{Context, Result};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use piik_core::wire::CarrierFamily;
 use rtc_rtp as rtp;
-use std::sync::Arc;
-use std::sync::Weak;
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Weak};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -46,6 +45,7 @@ struct RetainedVideo {
     output: Uuid,
     packets: Packetizer,
     report: super::SourceReport,
+    can_receive_large_h264: Arc<AtomicBool>,
     formats: Vec<RtpCodecParameters>,
     active: bool,
 }
@@ -61,11 +61,11 @@ impl Reader {
                 .recv()
                 .await
                 .map(|packet| Ok((None, codec.clone(), vec![packet], None))),
-            Self::Video(input, packetizer) => {
+            Self::Video(input, packetizer) => loop {
                 let Some((video, frame)) = input.recv_with_source().await else {
                     return input.closed_error().map(Err);
                 };
-                Some((|| {
+                let result = (|| {
                     let codec = video
                         .codec()
                         .ok_or_else(|| {
@@ -74,9 +74,14 @@ impl Reader {
                         .clone();
                     let packetizer = packetizer.packets.as_mut().unwrap();
                     let packets = packetizer.packetize_source(&video, &frame)?;
-                    Ok((Some(video), codec, packets, packetizer.dimensions))
-                })())
-            }
+                    Ok((codec, packets, packetizer.dimensions))
+                })();
+                if result.is_ok() && packetizer.packets.as_ref().unwrap().h264_rejected() {
+                    input.discarded_picture(&video);
+                    continue;
+                }
+                return Some(result.map(|(codec, packets, dimensions)| (Some(video), codec, packets, dimensions)));
+            },
         }
     }
 }
@@ -188,6 +193,7 @@ pub(crate) struct Output {
     external_packetizer: Option<tokio::sync::oneshot::Receiver<Packetizer>>,
 
     source_codec: RtpCodec,
+    can_receive_large_h264: Arc<AtomicBool>,
     carrier_supply: Option<RtpCodec>,
     pub(crate) carrier_picture: Option<video::Video>,
     rejected_carrier: Option<(video::Video, Vec<CarrierFamily>)>,
@@ -210,9 +216,10 @@ impl Output {
         events: mpsc::Sender<crate::peer::Event>,
         reports: OutputStreams,
         preserve_layers: bool,
+        can_receive_large_h264: bool,
         paused: bool,
     ) -> Result<Self> {
-        Self::attach(pc, source, stream, pair, key, events, reports, preserve_layers, paused, None, None).await
+        Self::attach(pc, source, stream, pair, key, events, reports, preserve_layers, can_receive_large_h264, paused, None, None).await
     }
 
     #[cfg(feature = "capture")]
@@ -224,16 +231,20 @@ impl Output {
         key: TrackKey,
         events: mpsc::Sender<crate::peer::Event>,
         reports: OutputStreams,
+        can_receive_large_h264: bool,
     ) -> Result<Self> {
         Self::attach(pc, source, Uuid::new_v4().to_string(), pair, key, events, reports,
-            false, true, None, Some(codec)).await
+            false, can_receive_large_h264, true, None, Some(codec)).await
     }
 
     async fn attach(
         pc: &Transport, source: &Source, stream: String, pair: Uuid, key: TrackKey,
         events: mpsc::Sender<crate::peer::Event>, reports: OutputStreams,
-        preserve_layers: bool, paused: bool, retained: Option<RetainedVideo>, carrier_supply: Option<RtpCodec>,
+        preserve_layers: bool, can_receive_large_h264: bool, paused: bool, retained: Option<RetainedVideo>, carrier_supply: Option<RtpCodec>,
     ) -> Result<Self> {
+        let can_receive_large_h264 = retained.as_ref()
+            .map(|old| old.can_receive_large_h264.clone())
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(can_receive_large_h264)));
         let adaptive = source.video().is_some()
             && match &source.origin {
                 #[cfg(any(feature = "capture", test))]
@@ -288,7 +299,9 @@ impl Output {
                         saved
                     } else {
                         let report: super::SourceReport = Default::default();
-                        let packets = Packetizer::new(source.codec(), 0, ssrc, video.time(), report.clone())?;
+                        let packets = Packetizer::for_output(
+                            source.codec(), 0, ssrc, video.time(), report.clone(), Some(can_receive_large_h264.clone()),
+                        )?;
                         (report, packets)
                     };
                     let return_to = source.is_external_video().then(|| {
@@ -405,6 +418,7 @@ impl Output {
             stream,
             external_packetizer,
             source_codec: source.codec().clone(),
+            can_receive_large_h264,
             carrier_supply,
             carrier_picture: None,
             rejected_carrier: None,
@@ -438,9 +452,12 @@ impl Output {
                 .await.context("external reader did not return its RTP clock")?;
             let ssrc = self.encodings[0].ssrc;
             let report = self.reports.0.lock().unwrap().get(&ssrc).context("missing retained SSRC")?.report.clone();
-            let retained = RetainedVideo { output: self.id, packets, report, formats: self.codecs(), active };
+            let retained = RetainedVideo {
+                output: self.id, packets, report, can_receive_large_h264: self.can_receive_large_h264.clone(),
+                formats: self.codecs(), active,
+            };
             Self::attach(pc, source, self.stream.clone(), pair, key, events,
-                self.reports.clone(), false, paused, Some(retained), None).await
+                self.reports.clone(), false, self.can_receive_large_h264(), paused, Some(retained), None).await
         }.await;
         if next.is_err() { self.retire(pc).await; }
         next
@@ -532,7 +549,7 @@ impl Output {
             if ordinary_return {
                 self.has_floor(video)
             } else {
-                self.can_forward(video.codec().unwrap_or(&self.source_codec))
+                self.can_forward_video(video)
             }
         });
         if let Some(input) = input {
@@ -664,6 +681,10 @@ impl Output {
     }
 
     pub fn has_floor(&self, source: &video::Video) -> bool {
+        source.fits_receiver(self.can_receive_large_h264()) && self.floor_format_negotiated(source)
+    }
+
+    pub(crate) fn floor_format_negotiated(&self, source: &video::Video) -> bool {
         source.codec().is_some_and(|codec| {
             self.codecs()
                 .iter()
@@ -674,6 +695,19 @@ impl Output {
         self.video_input()
             .and_then(|i| i.upgrade())
             .is_some_and(|i| i.wants_picture())
+    }
+
+    pub(crate) fn set_large_h264_capability(&self, can_receive: bool) {
+        self.can_receive_large_h264.store(can_receive, Ordering::Relaxed);
+    }
+
+    pub(crate) fn can_receive_large_h264(&self) -> bool {
+        self.can_receive_large_h264.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn can_forward_video(&self, video: &video::Video) -> bool {
+        video.fits_receiver(self.can_receive_large_h264())
+            && self.can_forward(video.codec().unwrap_or(&self.source_codec))
     }
 
     pub fn can_forward(&self, codec: &RtpCodec) -> bool {
@@ -819,6 +853,48 @@ pub(crate) fn diagnostic_format(codec: &RtpCodec) -> serde_json::Value {
             .and_then(|value| value.parse::<u8>().ok()));
     }
     format
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+    use crate::media::{clock::SourceTime, EncodedFrame};
+    use rtc_shared::time::SystemInstant;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn large_h264_reader_waits_for_independent_recovery() -> Result<()> {
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let video = video::Video::new(time.clone(), Default::default());
+        let codec = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        video.set_codec(codec.clone())?;
+        let input = video.subscribe();
+        input.set_active(true);
+        let mut reader = Reader::Video(input, VideoPackets {
+            packets: Some(Packetizer::for_output(
+                &codec, 96, 7, time, Default::default(), Some(Arc::new(AtomicBool::new(false))),
+            )?),
+            return_to: None,
+        });
+        let frame = |ms, keyframe, bytes| EncodedFrame {
+            bytes, keyframe, presentation_time: epoch + Duration::from_millis(ms), vp8: None,
+        };
+        let mut oversized = vec![0x65];
+        oversized.resize(3_000_000, 0xa5);
+        video.write(frame(0, true, oversized));
+        video.write(frame(20, false, vec![0x61, 0xa5, 0xa5]));
+        let mut next = std::pin::pin!(reader.recv());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        assert!(!video.fits_receiver(false));
+
+        video.write(frame(40, false, vec![0x61, 0xa5, 0xa5]));
+        assert!(futures_util::poll!(&mut next).is_pending());
+        video.write(frame(60, true, vec![0x65, 0xa5, 0xa5]));
+        let (_, _, packets, _) = next.await.context("missing compatible picture")??;
+        assert_eq!(&packets[0].payload[..], &[0x65, 0xa5, 0xa5]);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

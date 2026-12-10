@@ -2,14 +2,14 @@
 set -Eeuo pipefail
 umask 022
 
-local_port="${PIIK_CHANNEL_PORT:-8787}"
+local_port="${PIIK_PORT:-8787}"
 if ! [[ "$local_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$local_port < 1 || 10#$local_port > 65535 )); then
-  printf 'PIIK_CHANNEL_PORT must be a TCP port between 1 and 65535\n' >&2
+  printf 'PIIK_PORT must be a TCP port between 1 and 65535\n' >&2
   exit 2
 fi
 local_origin="http://127.0.0.1:$local_port"
 proxy_service=nginx
-old_asset_origin="${PIIK_PUBLIC_ORIGIN:-}"
+old_asset_origin="${PIIK_WEB_ORIGIN:-}"
 if [ "${1:-}" = '--demo-caddy' ]; then
   proxy_service=caddy
   old_asset_origin="$local_origin"
@@ -17,7 +17,7 @@ if [ "${1:-}" = '--demo-caddy' ]; then
 fi
 
 if [ "$#" -ne 1 ]; then
-  printf 'usage: PIIK_PUBLIC_ORIGIN=https://share.example.com %s [--demo-caddy] /opt/piik3/uploads/<release>.release.json\n' "$0" >&2
+  printf 'usage: PIIK_WEB_ORIGIN=https://share.example.com %s [--demo-caddy] /opt/piik3/uploads/<release>.release.json\n' "$0" >&2
   exit 2
 fi
 
@@ -25,7 +25,7 @@ upload_root='/opt/piik3/uploads'
 release_root='/opt/piik3/releases'
 current='/opt/piik3/current'
 lock='/opt/piik3/deploy.lock'
-public_origin="${PIIK_PUBLIC_ORIGIN:-}"
+public_origin="${PIIK_WEB_ORIGIN:-}"
 descriptor="$(realpath -e -- "$1")"
 stage=''
 release_owned=0
@@ -58,11 +58,11 @@ test "$release_id" = "${revision:0:7}"
 validate_artifact_names() {
   local stem
   case "$(uname -m)" in
-    x86_64) stem="piik-${release_id}" ;;
-    aarch64|arm64) stem="piik-${release_id}-linux-arm64" ;;
+    x86_64) stem='piik-server-linux-amd64' ;;
+    aarch64|arm64) stem='piik-server-linux-arm64' ;;
     *) printf 'unsupported Server architecture\n' >&2; return 2 ;;
   esac
-  test "$artifact_name" = "${stem}-runtime.tar.gz" &&
+  test "$artifact_name" = "${stem}.tar.gz" &&
     test "$manifest_name" = "${stem}.manifest.tsv"
 }
 validate_artifact_names
@@ -117,7 +117,7 @@ wait_for_health() {
   local body=''
   for _ in $(seq 1 120); do
     body="$(curl -fsS --max-time 2 "$local_origin/healthz" 2>/dev/null || true)"
-    if [ "$body" = 'piik-channel-prototype' ]; then
+    if [ "$body" = 'piik-channel' ]; then
       return 0
     fi
     sleep 0.25
@@ -275,8 +275,8 @@ test "$(readlink -f -- "$current")" = "$release"
 pid="$(systemctl show piik3.service -p MainPID --value)"
 test "$pid" -gt 1
 test "$(readlink -f "/proc/${pid}/cwd")" = "$release"
-test "$(curl -fsS --max-time 5 "$local_origin/healthz")" = 'piik-channel-prototype'
-test "$(curl -fsS --max-time 8 "$public_origin/healthz")" = 'piik-channel-prototype'
+test "$(curl -fsS --max-time 5 "$local_origin/healthz")" = 'piik-channel'
+test "$(curl -fsS --max-time 8 "$public_origin/healthz")" = 'piik-channel'
 curl -fsS --max-time 5 "$local_origin/" | grep -Fq "$main_asset"
 curl -fsS --max-time 8 "$public_origin/" | grep -Fq "$main_asset"
 test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$public_origin/$main_asset")" = '200'

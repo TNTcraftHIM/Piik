@@ -247,7 +247,7 @@ fn render(state: &Value, notice: Option<&str>, error: Option<&str>, width: usize
     }
     if let Some(port) = state["controlPort"].as_u64() {
         lines.push("Launcher / 启动页".into());
-        lines.push(format!("  http://127.0.0.1:{port}/client"));
+        lines.push(format!("  http://127.0.0.1:{port}/app"));
     }
     if state["target"].is_string() {
         // The launcher projects ownedSites as [local origin, invitation origin].
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn view_uses_launcher_truth_without_exposing_private_entry() {
         let state = json!({"version":"v3.0.0-beta.test","revision":"a".repeat(40),"controlPort":39721,
-            "target":"http://127.0.0.1:8787/?piik-client-port=39721#owner=secret&piik-client=1",
+            "target":"http://127.0.0.1:8787/?piik-app-port=39721#owner=secret&piik-app=1",
             "localSite":"http://127.0.0.1:8787",
             "ownedSites":["http://127.0.0.1:8787/","https://192.0.2.1:8787/"]});
         let view = render(&state, Some("System WebView unavailable"), None, 32);
@@ -297,7 +297,7 @@ mod tests {
         assert!(view.contains("[aaaaaaaa]"));
         assert!(view.contains("S + Enter"));
         assert!(!view.contains("secret"));
-        assert!(!view.contains("piik-client"));
+        assert!(!view.contains("piik-app"));
         assert!(!view.contains("owner="));
         assert!(view.contains(&"─".repeat(32)));
         let starting = render(&json!({"starting":true}), None, None, 20);
@@ -321,7 +321,7 @@ mod tests {
             "publicOrigin":"https://fixture.invalid/"
         });
         assert!(!render(&state, None, None, 32).contains("fixture.invalid"));
-        state["target"] = json!("http://127.0.0.1:8787/?piik-client-port=39721#owner=secret&piik-client=1");
+        state["target"] = json!("http://127.0.0.1:8787/?piik-app-port=39721#owner=secret&piik-app=1");
         let view = render(&state, None, None, 32);
         assert!(view
             .contains("Configured public address / 已配置的公开地址\n  https://fixture.invalid"));
@@ -336,7 +336,7 @@ mod tests {
         assert!(failed.contains("Piik  3.0.0"));
         assert!(failed.contains("Launcher status unavailable"));
         assert!(failed.contains("Settings temporarily unavailable"));
-        assert!(failed.contains("http://127.0.0.1:39721/client"));
+        assert!(failed.contains("http://127.0.0.1:39721/app"));
         assert!(failed.contains("O + Enter  Open launcher / 打开启动页"));
         assert!(failed.contains("Q + Enter"));
         assert!(!failed.contains("S + Enter"));

@@ -31,7 +31,7 @@ afterEach(() => {
 });
 const site = "https://site.example/";
 const invitation = `${site}#room=private&invite=original-secret`;
-const local = `http://127.0.0.1:${NATIVE_CLIENT_PORT_START}/client`;
+const local = `http://127.0.0.1:${NATIVE_CLIENT_PORT_START}/app`;
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
 type ButtonProps = Pick<ComponentProps<typeof Btn>, "onClick" | "disabled">;
@@ -62,7 +62,7 @@ test("one click hands the original invitation to local confirmation without appr
   expect(page.discovery.navigation).toHaveBeenCalledOnce();
   await settle();
   const destination = new URL(page.popup.location.replace.mock.calls[0]![0]);
-  expect(destination.pathname).toBe("/client");
+  expect(destination.pathname).toBe("/app");
   expect(destination.search).toBe("");
   expect(new URLSearchParams(destination.hash.slice(1)).get("open")).toBe(invitation);
   expect(page.popup.opener).toBeNull();
@@ -138,8 +138,8 @@ test("page memory survives admission cleanup, and another room receives no priva
 test.each([true, false])("navigation discovers verified capability without health or site approval (window: %s)", async windowNavigation => {
   vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL(site) });
   const fetcher = vi.fn(async (raw: string) => {
-    if (raw !== `${local.replace("/client", "")}/connect-discovery`) return new Response(null, { status: 404 });
-    return Response.json({ service: "piik-channel-app", ...PRODUCT_VERSION,
+    if (raw !== `${local.replace("/app", "")}/connect-discovery`) return new Response(null, { status: 404 });
+    return Response.json({ service: "piik-app", ...PRODUCT_VERSION,
       port: NATIVE_CLIENT_PORT_START, connectURL: local, windowNavigation });
   });
   vi.stubGlobal("fetch", fetcher);

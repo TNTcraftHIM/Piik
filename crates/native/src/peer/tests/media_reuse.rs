@@ -183,6 +183,7 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
         id: pair,
         peer_id: Uuid::from_u128(1),
         udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
         rooms: vec![],
         incoming: vec![],
@@ -202,6 +203,7 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
             (first_flow, MediaKind::Audio),
             driver.events.clone(),
             driver.pairs[&pair].reports.clone(),
+            false,
             false,
             false,
         )
@@ -254,6 +256,7 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
             (next_flow, MediaKind::Audio),
             driver.events.clone(),
             driver.pairs[&pair].reports.clone(),
+            false,
             false,
             false,
         )
@@ -691,6 +694,7 @@ async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result
                 (Uuid::new_v4(), MediaKind::Video),
                 events.clone(),
                 Default::default(),
+                false,
                 false,
                 false,
             ).await?;

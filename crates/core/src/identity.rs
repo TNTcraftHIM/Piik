@@ -96,6 +96,7 @@ pub(crate) struct PeerCapabilities {
     pub can_use_peer_transport: bool,
     pub can_prepare_udp: bool,
     pub can_receive_video_layers: bool,
+    pub can_receive_large_h264: bool,
 }
 
 #[derive(Clone)]

@@ -70,6 +70,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
         OutputStreams::default(),
         true,
         false,
+        false,
     )
     .await?;
     let ordinary = media::Output::new(
@@ -80,6 +81,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
         (Uuid::new_v4(), MediaKind::Video),
         failures,
         OutputStreams::default(),
+        false,
         false,
         false,
     )
@@ -268,6 +270,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
                     encoder_bps: 0,
                 },
                 &ordinary.codecs(),
+                ordinary.can_receive_large_h264(),
                 Instant::now(),
             )
         };

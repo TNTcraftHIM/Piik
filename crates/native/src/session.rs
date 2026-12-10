@@ -1264,6 +1264,9 @@ impl Session {
                         version: PRODUCT_VERSION,
                         can_use_peer_transport: true,
                         can_prepare_udp: self.config.server_udp.is_none(),
+                        can_receive_large_h264: crate::media::derived_codec(
+                            &crate::media::RtpCodec::h264([0x42, 0xe0, 0x1f]),
+                        ).is_some(),
                         can_receive_video_layers: true,
                         app_forwarding_limit: self.hosting.as_ref().filter(|_| self.service_admission.is_none()).map(|_| self.forwarding_limit),
                         app_forwarding_seq: if self.hosting.is_some() && self.service_admission.is_none() { self.forwarding_seq } else { 0 },

@@ -245,6 +245,7 @@ impl WeakVideo {
 struct Encoding {
     time: SourceTime,
     codec: OnceLock<RtpCodec>,
+    large_h264: std::sync::atomic::AtomicBool,
     requests: watch::Sender<u64>,
     outputs: Mutex<Vec<Weak<Input>>>,
     changed: Arc<Notify>,
@@ -260,6 +261,7 @@ impl Video {
         Self(Arc::new(Encoding {
             time,
             codec: OnceLock::new(),
+            large_h264: Default::default(),
             requests: watch::channel(0).0,
             outputs: Mutex::new(Vec::new()),
             changed,
@@ -328,6 +330,24 @@ impl Video {
         }
         Ok(())
     }
+    pub(crate) fn observe_initial_h264(&self, frame: &EncodedFrame) {
+        if self.codec().is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/H264"))
+            && super::packetizer::large_initial_h264(&frame.bytes)
+        {
+            self.observe_large_h264();
+        }
+    }
+
+    pub(super) fn observe_large_h264(&self) {
+        if !self.0.large_h264.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.0.changed.notify_one();
+        }
+    }
+
+    pub(crate) fn fits_receiver(&self, can_receive_large_h264: bool) -> bool {
+        can_receive_large_h264 || !self.0.large_h264.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn bitrate(&self, now: Instant) -> Option<u64> {
         self.rates(now).full
     }
@@ -888,7 +908,7 @@ impl Input {
         let super::encodings::EncodingRequest::Encode(codec, rate) = demand.encoding else {
             return self.select(video, true);
         };
-        self.select_format(video, true, None, Some((&demand.codecs, (codec, rate))))
+        self.select_format(video, true, None, Some((&demand.codecs, (codec, rate), demand.can_receive_large_h264)))
     }
 
     fn select_format(
@@ -899,6 +919,7 @@ impl Input {
         constraints: Option<(
             &Arc<[super::RtpCodecParameters]>,
             (crate::capture::VideoCodec, std::num::NonZeroU32),
+            bool,
         )>,
     ) -> Result<()> {
         let mut state = self.state.lock().unwrap();
@@ -927,7 +948,7 @@ impl Input {
             self.changed.notify_one(); self.available.notify_waiters();
             anyhow::bail!("the selected encoding was replaced");
         }
-        let required = if let Some((formats, request)) = constraints {
+        let required = if let Some((formats, request, can_receive_large_h264)) = constraints {
             let trial = state.trial.is_some();
             let accepts = |actual: &RtpCodec| {
                 formats
@@ -936,7 +957,7 @@ impl Input {
             };
             // Encode already carries this RID's positive share of the Output grant.
             let retained = state.current.as_ref().and_then(|old| {
-                if !old.codec().is_some_and(accepts) {
+                if !old.fits_receiver(can_receive_large_h264) || !old.codec().is_some_and(accepts) {
                     return None;
                 }
                 old.rates(Instant::now())
@@ -983,7 +1004,7 @@ impl Input {
         if video.codec().is_some() && constraints.is_some() {
             state.rejected_format = None;
         }
-        let formats = constraints.map(|(formats, request)| (formats.clone(), request));
+        let formats = constraints.map(|(formats, request, _)| (formats.clone(), request));
         if state
             .current
             .as_ref()
@@ -1071,6 +1092,15 @@ impl Input {
             self.available.notify_waiters();
         }
     }
+    pub(super) fn discarded_picture(&self, video: &Video) {
+        let mut state = self.state.lock().unwrap();
+        if state.current.as_ref().is_some_and(|current| current.same(video))
+            && !state.queue.front().is_some_and(|frame| frame.keyframe)
+        {
+            state.recover_queue();
+        }
+    }
+
     fn write(&self, video: &Video, frame: Arc<EncodedFrame>) {
         let mut state = self.state.lock().unwrap();
         if state.closed || !state.active {
@@ -1597,7 +1627,7 @@ mod tests {
         assert!(input.promote_trial());
 
         shared.set_codec(actual.clone())?;
-        input.select_format(&shared, true, None, Some((&formats, request)))?;
+        input.select_format(&shared, true, None, Some((&formats, request, false)))?;
         shared.write(temporal_frame(epoch, 2, None, true, false, 10));
         assert_ne!(input.permits_write(&shared), Some(true));
         shared.write(temporal_frame(epoch, 3, None, true, true, 10));
@@ -1606,7 +1636,7 @@ mod tests {
         assert_eq!(input.permits_write(&first), None);
 
         // An unstarted worker's actual sequence header becomes known only at its first AU.
-        input.select_format(&fresh, true, None, Some((&formats, request)))?;
+        input.select_format(&fresh, true, None, Some((&formats, request, false)))?;
         fresh.set_codec(format(9))?;
         fresh.write(temporal_frame(epoch, 4, None, true, true, 10));
         assert!(!input.wants_picture());

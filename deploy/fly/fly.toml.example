@@ -10,19 +10,19 @@ kill_timeout = 20
   image = "ghcr.io/tntcrafthim/piik:replace-with-matching-3.0-tag"
 
 [env]
-  PIIK_CHANNEL_BIND_ADDRESS = "0.0.0.0"
-  PIIK_CHANNEL_PORT = "8787"
-  PIIK_CHANNEL_DATA_DIR = "/home/nonroot"
-  PIIK_CHANNEL_WEB_ORIGIN = "https://share.example.com"
-  PIIK_CHANNEL_UDP_BIND_ADDRESS = "fly-global-services"
-  PIIK_CHANNEL_UDP_PORT = "8787"
-  PIIK_CHANNEL_UDP_PUBLIC_ADDRESS = "203.0.113.10:8787"
-  PIIK_CHANNEL_SERVICE_TRANSIT = "off"
+  PIIK_BIND_ADDRESS = "0.0.0.0"
+  PIIK_PORT = "8787"
+  PIIK_DATA_DIR = "/home/nonroot"
+  PIIK_WEB_ORIGIN = "https://share.example.com"
+  PIIK_UDP_BIND_ADDRESS = "fly-global-services"
+  PIIK_UDP_PORT = "8787"
+  PIIK_UDP_PUBLIC_ADDRESS = "203.0.113.10:8787"
+  PIIK_SERVICE_TRANSIT = "off"
   # Each kind inherits the main mode unless explicitly overridden.
-  # PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN = "required"
-  # PIIK_CHANNEL_SERVICE_TRANSIT_VOICE = "required"
-  # PIIK_CHANNEL_SERVICE_TRANSIT_FILES = "auto"
-  # Supply PIIK_CHANNEL_OWNER_KEY through Fly secrets before first startup.
+  # PIIK_SERVICE_TRANSIT_SCREEN = "required"
+  # PIIK_SERVICE_TRANSIT_VOICE = "required"
+  # PIIK_SERVICE_TRANSIT_FILES = "auto"
+  # Supply PIIK_OWNER_KEY through Fly secrets before first startup.
 
 [mounts]
   source = "piik_data"

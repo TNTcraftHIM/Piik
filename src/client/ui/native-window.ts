@@ -14,7 +14,7 @@ declare global {
 }
 
 export const nativeBookmarkWindow = window.piikNativeWindow === "system"
-  && location.pathname === "/client" && new URLSearchParams(location.search).has("bookmarks");
+  && location.pathname === "/app" && new URLSearchParams(location.search).has("bookmarks");
 
 // The Windows host supplies these capabilities. Content requests bar gestures
 // and describes appearance and the slot for the separately trusted caption controls.

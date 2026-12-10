@@ -43,7 +43,7 @@ describe("App connection entry", () => {
   }
 
   it("rechecks an already approved App on return after its first control handshake fails", async () => {
-    const url = "http://127.0.0.1:39721/client";
+    const url = "http://127.0.0.1:39721/app";
     const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
     const onConnected = vi.fn().mockRejectedValueOnce(new Error("app_disconnected")).mockResolvedValue(undefined);
     const page = await mount({ connected: false, onConnected, discovery });
@@ -57,7 +57,7 @@ describe("App connection entry", () => {
     } finally { await page.close(); }
   });
   it("requires site admission, then verifies approval from the opened App before the owner reports ready", async () => {
-    const site = "https://site.example", url = "http://127.0.0.1:39721/client";
+    const site = "https://site.example", url = "http://127.0.0.1:39721/app";
     const health = vi.fn<() => Promise<{ managementURL: string } | null>>().mockResolvedValue(null);
     const discovery = { health, connect: vi.fn(async () => url), compatibilityIssue: () => null };
     const handshake = deferred<void>();
@@ -100,7 +100,7 @@ describe("App connection entry", () => {
   });
 
   it("keeps an automatic miss quiet and offers approval after permission is requested", async () => {
-    const url = "http://127.0.0.1:39721/client";
+    const url = "http://127.0.0.1:39721/app";
     const connect = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(url);
     const discovery = { health: vi.fn(async () => null), connect, compatibilityIssue: () => null };
     const page = await mount({ connected: false, discovery });
@@ -119,7 +119,7 @@ describe("App connection entry", () => {
   });
 
   it("wakes the Android App in the original tab and verifies approval on focus without a popup message", async () => {
-    const url = "http://127.0.0.1:39721/client", wakeURL = "intent://app#Intent;scheme=piik;package=tv.piik.android;end";
+    const url = "http://127.0.0.1:39721/app", wakeURL = "intent://app#Intent;scheme=piik;package=tv.piik.android;end";
     const connect = vi.fn().mockResolvedValue(null);
     const health = vi.fn().mockResolvedValue(null), onConnected = vi.fn().mockResolvedValue(undefined);
     const page = await mount({ connected: false, wakeURL, onConnected, discovery: { connect, health, compatibilityIssue: () => null } });
@@ -148,7 +148,7 @@ describe("App connection entry", () => {
   });
 
   it("a failed automatic control handshake offers a retry without claiming an App connection", async () => {
-    const url = "http://127.0.0.1:39721/client";
+    const url = "http://127.0.0.1:39721/app";
     const health = { managementURL: url };
     const discovery = { health: vi.fn(async () => health), connect: vi.fn(async () => url), compatibilityIssue: () => null };
     const first = deferred<void>();
@@ -181,7 +181,7 @@ describe("App connection entry", () => {
   });
 
   it("recovers a remembered App on return after a transient automatic handshake failure", async () => {
-    const url = "http://127.0.0.1:39721/client";
+    const url = "http://127.0.0.1:39721/app";
     const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
     const onConnected = vi.fn().mockImplementationOnce(async () => {
       Object.assign(window, { localStorage: { getItem: () => "1", setItem() {} } });
@@ -211,7 +211,7 @@ describe("App connection entry", () => {
       expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
     expect(connect.mock.calls.at(-1)?.[0]?.signal?.aborted).toBe(true);
-    pending.resolve("http://127.0.0.1:39721/client");
+    pending.resolve("http://127.0.0.1:39721/app");
     await pending.promise;
     expect(page.open).not.toHaveBeenCalled();
   });

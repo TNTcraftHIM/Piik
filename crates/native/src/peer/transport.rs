@@ -439,6 +439,13 @@ pub(crate) enum TrackEvent {
     Report(Vec<(SourceClockReport, Instant)>),
     End,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclaredFamily {
+    Floor,
+    Carrier(CarrierFamily),
+    Unsupported,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CarrierSupply {
     pub mid: Mid,
@@ -1619,7 +1626,7 @@ impl Transport {
         &self,
         kind: String,
         sdp: String,
-        bindings: HashMap<String, (Uuid, Option<CarrierFamily>)>,
+        bindings: HashMap<String, (Uuid, DeclaredFamily)>,
     ) -> Result<Option<Description>> {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
@@ -1674,7 +1681,7 @@ impl Transport {
                     publisher_directions.push((mid, local));
                 }
                 if !has_local_output && line.typ.to_string() == "video" {
-                    if let (Some(msid), Some((flow_id, Some(family)))) = (&msid, binding) {
+                    if let (Some(msid), Some((flow_id, DeclaredFamily::Carrier(family)))) = (&msid, binding) {
                         let previous_supply = e.remote_media.values()
                             .find(|remote| remote.family.is_some() && remote.stream == msid.stream_id);
                         if previous_supply.is_none_or(|remote| remote.flow_id == Some(flow_id) && remote.family == Some(family)) {
@@ -1697,7 +1704,11 @@ impl Transport {
                         && msid.as_ref().is_none_or(|msid|
                             msid.stream_id == remote.stream && msid.track_id == remote.id)
                         && bindings.get(&remote.stream).is_some_and(|(flow, family)|
-                            Some(*flow) == remote.flow_id && *family == remote.family))
+                            Some(*flow) == remote.flow_id && match family {
+                                DeclaredFamily::Floor => remote.family.is_none(),
+                                DeclaredFamily::Carrier(family) => remote.family == Some(*family),
+                                DeclaredFamily::Unsupported => false,
+                            }))
                         .cloned();
                 }
 
@@ -1708,10 +1719,13 @@ impl Transport {
                     }
                     remote_media.insert(mid, declared);
                 } else {
-                    if previous.is_some_and(|remote| remote.family.is_some()) {
+                    if previous.is_some_and(|remote| remote.family.is_some())
+                        || (!has_local_output && direction.is_sending()
+                            && matches!(binding, Some((_, DeclaredFamily::Unsupported))))
+                    {
                         directions.insert(mid, Direction::Inactive);
                     }
-                    if direction.is_sending() && !binding.is_some_and(|(_, family)| family.is_some()) {
+                    if direction.is_sending() && !matches!(binding, Some((_, DeclaredFamily::Carrier(_) | DeclaredFamily::Unsupported))) {
                         if let Some(msid) = msid {
                             let flow_id = binding.map(|(flow, _)| flow);
                             let receive_requested = previous.filter(|remote| remote.stream == msid.stream_id

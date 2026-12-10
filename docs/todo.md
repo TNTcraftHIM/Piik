@@ -127,6 +127,8 @@ independent networks continue under [Next](#next).
 - [ ] **Current candidate priority: NAT connectivity.** Field-test scoped preparation
   regrant on retained pairs across signaling recovery and the first attempt
   after a network change, preserving the working RTC and current demand.
+  Correlate the fresh retained-socket mapping observation with selected-path
+  recovery and actual media on independent networks.
   Field-test the corrected usable STUN reply admission and later-starting survey
   sockets' observation lifetime. Keep prediction-age policy with preparation
   resource research, without adding an outer connection deadline.
@@ -291,18 +293,19 @@ independent networks continue under [Next](#next).
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network.
-  Field-test the allocation-specific retry backoff and establish the cause of
+  Field-test the shared creation retry backoff and establish the cause of
   frequent Quick Tunnel HTTP 429s on the reporting networks.
   Prepare matching final 2.x packages for the next maintenance release, including
   the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
   verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
   Both 2.x and 3.0 have recorded failed first allocations;
   existing failure-selected reports cannot compare their first-attempt success
-  rates. Compare complete launcher/channel-owner lifetimes and upstream cooldown
-  behavior with Neon and Claude; the scoped 2.9.0/3.0 comparison found serial
-  acquisition, but 3.0 continues after 2.x would end startup. Verify whether
-  repeated rejections prolong the provider's limit. Keep allocation failures
-  separate from edge registration and manual address checks.
+  rates. Use complete per-attempt records, including success and cancellation,
+  to distinguish first-request refusal from refusal after child restarts.
+  The independent lifecycle reviews found serial acquisition; the provider's
+  creation quota and cooldown remain undocumented. Keep allocation failures
+  separate from edge registration and manual address checks, and verify the
+  invitation panel exposes the existing retry state and cancellation.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer

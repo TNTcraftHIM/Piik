@@ -8,11 +8,11 @@ const version = "v1.2.1", revision = "a".repeat(40), digest = "b".repeat(64);
 const repository = "TNTcraftHIM/Piik", image = `piik-candidate:${revision}`;
 const tag = `ghcr.io/tntcrafthim/piik:${version}`;
 const linuxServers = ["amd64", "arm64"].map(arch => ({
-  name: `piik-aaaaaaa-${arch}-runtime.tar.gz`, sha256: arch === "amd64" ? digest : "d".repeat(64), arch,
+  name: `piik-server-linux-${arch}.tar.gz`, sha256: arch === "amd64" ? digest : "d".repeat(64), arch,
   goos: "linux",
 }));
 const servers = [...linuxServers, {
-  name: "piik-aaaaaaa-windows-amd64-runtime.zip", sha256: "e".repeat(64), arch: "amd64", goos: "windows",
+  name: "piik-server-windows-amd64.zip", sha256: "e".repeat(64), arch: "amd64", goos: "windows",
 }];
 type Scenario = { existing?: boolean; draft?: boolean; badArchive?: boolean;
   wrongSource?: boolean; wrongImage?: boolean; remoteMismatch?: boolean;

@@ -179,12 +179,12 @@ language uses concise copy.
 | Standalone application | `Piik App` | Window title, documentation, shortcuts |
 | Hosted service in prose | `Piik Server` | Deployment instructions |
 | Executables | Lowercase, hyphen-separated | `piik-app[.exe]`, `piik-server[.exe]` |
-| App download archives | Lowercase, fixed target name within each release | `piik-app-windows-amd64.zip` |
+| Download archives | Lowercase, fixed target name within each release | `piik-app-windows-amd64.zip`, `piik-server-linux-amd64.tar.gz` |
 | Package/build directory names | Lowercase and target suffix | `piik-app-windows-amd64` |
 | macOS application bundle | Display name, standard extension | `Piik App.app` |
 | Linux desktop entry | Lowercase file/Exec, display Name | `piik-app.desktop`, `Exec=piik-app`, `Name=Piik App` |
 | Package and service identifiers | Lowercase | npm `piik`, systemd `piik3.service`, `tv.piik.app` |
-| Environment variables | Uppercase snake case | `PIIK_DEBUG`, `PIIK_LOG_DIR` |
+| Environment variables | Uppercase snake case | `PIIK_WEB_ORIGIN`, `PIIK_DIAGNOSTIC_PROBES` |
 
 Use the same lowercase binary names across platforms for predictable commands.
 `Piik App.app` is the user-facing macOS bundle. The packager owns archive contents

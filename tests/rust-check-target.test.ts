@@ -56,7 +56,7 @@ function setup(target?: string) {
   build.calls = []; build.paths = {};
   vi.stubEnv("CARGO_TARGET_DIR", join(process.cwd(), "shared-cache"));
   vi.stubEnv("CARGO_BUILD_TARGET", target);
-  vi.stubEnv("PIIK_CHANNEL_WEB_DIR", undefined);
+  vi.stubEnv("PIIK_WEB_DIR", undefined);
   vi.spyOn(process.stdout, "write").mockImplementation(() => true);
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   vi.resetModules();
@@ -75,7 +75,7 @@ test.each([undefined, "x86_64-pc-windows-msvc"])(
     expect(protocol.env.CHANNEL_EXECUTABLE).toBe(build.paths["piik-server"]);
     expect(protocol.env.CHANNEL_NATIVE_EXECUTABLE).toBe(build.paths["piik-native"]);
     expect(protocol.args).toContain("--built-server");
-    expect(protocol.env.PIIK_CHANNEL_WEB_DIR).toBe("matched-web");
+    expect(protocol.env.PIIK_WEB_DIR).toBe("matched-web");
     expect(cargo.filter(call => call.args[1] === "build").every(call => call.args.includes("--message-format=json-render-diagnostics"))).toBe(true);
     expect(process.stderr.write).toHaveBeenCalledWith("fixture compiler warning\n");
   },

@@ -212,7 +212,7 @@ if (!tunnelOnly) {
       'verify', '--verbose', '--print-certs', apk], { encoding: 'utf8', windowsHide: true });
     if (/CN=Android Debug\b/i.test(signing)) throw new Error('A release APK cannot use an Android debug signing key.');
     const badging = execFileSync(join(sdkTools, `aapt${exe}`), ['dump', 'badging', apk], { encoding: 'utf8', windowsHide: true });
-    if (!badging.includes(`package: name='tv.piik.android.channel3' versionCode='${versionCode}' versionName='${versionName}'`) ||
+    if (!badging.includes(`package: name='tv.piik.app' versionCode='${versionCode}' versionName='${versionName}'`) ||
         /application-debuggable/.test(badging) || !badging.includes("native-code: 'arm64-v8a' 'x86_64'"))
       throw new Error('Android release identity, ABIs or debuggable flag differs from the package contract.');
     assertCleanRevision(root, revision);

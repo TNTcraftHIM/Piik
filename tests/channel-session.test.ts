@@ -372,7 +372,7 @@ test("media cleanup reaches dormant Native rooms, merges host aliases and skips 
     socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
     await expect(session.hostMediaTargets()).resolves.toEqual(["domain"]);
     await expect(session.clearHostMedia("domain")).resolves.toEqual(result);
-    expect(fetcher).toHaveBeenCalledWith("/prototype/channel/rooms/media/clear",
+    expect(fetcher).toHaveBeenCalledWith("/channel/rooms/media/clear",
       { method: "POST", headers: { Authorization: "Bearer credential" } });
   } finally { session.close(); }
 });
@@ -1081,6 +1081,48 @@ test("unsupported peer signals preserve the socket and its pending command throu
   } finally { session.close(); }
 });
 
+test("unfamiliar track carrier families keep the socket open without binding as a floor stream", async () => {
+  RoomPeerConnection.instances = [];
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const { session, socket } = await setup();
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const flow = { id: "flow", publicationId: "picture", selected: true, inputFlowId: null };
+    state.publications = [{
+      id: "picture", roomId: "first", sessionId: "z", userId: "other", kind: "screen",
+      paused: false, audience: [], source: { kind: "screen", name: null }, title: null,
+    }];
+    state.subscriptions = ["picture"];
+    state.pairs = [{ id: "pair", peerId: "z", canReceiveVideoLayers: false, rooms: ["first"], incoming: [flow], outgoing: [] }];
+    socket.receive({ type: "state", state });
+    const pc = RoomPeerConnection.instances.at(-1)!;
+    const supplyStream = remoteStream("supply-vp9", [remoteTrack("video")]);
+    const floorStream = remoteStream("floor-stream", [remoteTrack("video")]);
+    socket.receive({
+      type: "signal",
+      pairId: "pair",
+      payload: {
+        exchangeId: crypto.randomUUID(),
+        description: { type: "offer", sdp: "vp9-supply-offer" },
+        tracks: [
+          { flowId: flow.id, streamId: floorStream.id },
+          { flowId: flow.id, streamId: supplyStream.id, family: "vp9" },
+        ],
+      },
+    });
+    await vi.waitFor(() => expect(pc.remoteDescription?.sdp).toBe("vp9-supply-offer"));
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    expect(session.getSnapshot().connection).toBe("connected");
+    expect(session.getSnapshot().error).toBeNull();
+
+    pc.ontrack?.({ streams: [supplyStream] });
+    expect(session.getSnapshot().screenInputs.get("picture")).toBeUndefined();
+
+    pc.ontrack?.({ streams: [floorStream] });
+    expect(session.getSnapshot().screenInputs.get("picture")?.[0].stream).toBe(floorStream);
+  } finally { session.close(); }
+});
+
 test.each([
   { udp: null, candidate: {} }, { udp: false, resync: false }, { udp: {}, tracks: [] },
   { udp: {}, exchangeId: crypto.randomUUID(), candidate: {} }, { udp: {}, description: {} },
@@ -1171,7 +1213,7 @@ test("a saved owner credential retires only the consumed owner URL parameter and
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "personal-owner-credential", sessionId: "endpoint", state });
     expect(replaceState).toHaveBeenCalledWith(previousHistory, "", "/?theme=dark#room=first&invite=friend-link&other=keep");
     await vi.waitFor(() => expect(session.getSnapshot().siteURL).toBe("https://channel.test/"));
-    expect(values.get("piik.channel.prototype.credential")).toBe("personal-owner-credential");
+    expect(values.get("piik.channel.credential")).toBe("personal-owner-credential");
     vi.useFakeTimers();
     socket.close(); await vi.advanceTimersByTimeAsync(1000);
     const resumed = ChannelSocket.current;
@@ -1459,7 +1501,7 @@ test("rejected saved identity automatically joins anew once and a fresh rejectio
     const fresh = ChannelSocket.current;
     expect(fresh).not.toBe(retry);
     expect(session.getSnapshot()).toMatchObject({ connection: "connecting", sessionId: null, state: null, error: null });
-    expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
+    expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
     await fresh.onopen?.();
     const join = fresh.sent.find(command => command.type === "join")!;
     for (const field of ["credential", "ownerKey", "sessionId"]) expect(join).not.toHaveProperty(field);
@@ -1484,7 +1526,7 @@ test.each(["rejection", "disconnect"])("automatic new identity %s retains storag
     const joining = ChannelSocket.current; await joining.onopen?.();
     const join = joining.sent.find(command => command.type === "join")!;
     for (const field of ["credential", "ownerKey", "sessionId"]) expect(join).not.toHaveProperty(field);
-    expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
+    expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
     vi.useFakeTimers();
     if (failure === "rejection") {
       joining.receive({ type: "error", code: "invalid_name" });
@@ -1499,7 +1541,7 @@ test.each(["rejection", "disconnect"])("automatic new identity %s retains storag
       expect(retry).not.toBe(joining);
     }
     expect(ChannelSocket.current.sent.find(command => command.type === "join")).not.toHaveProperty("credential");
-    expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
+    expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
     expect(location.href).toBe(invitation);
     state.users = [{ id: "new-user", name: "New user", version: profileVersion }];
     state.sessions = [{ id: "new-session", userId: "new-user", online: true, ...PRODUCT_VERSION }];
@@ -1507,7 +1549,7 @@ test.each(["rejection", "disconnect"])("automatic new identity %s retains storag
     for (const room of state.channel.rooms) { room.can = []; room.hasPassword = true; room.reading = false; }
     ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "new-credential", sessionId: "new-session", state });
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", self: { id: "new-user" } });
-    expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("new-credential");
+    expect(localStorage.getItem("piik.channel.credential")).toBe("new-credential");
     expect(location.href).toBe(invitation);
     expect(session.getSnapshot().state?.channel.rooms[0]).toMatchObject({ can: [], hasPassword: true });
     expect(ChannelSocket.current.sent.find(command => command.type === "enter_room"))
@@ -2144,7 +2186,7 @@ test("room invitation rotations stay pending until their own final reply and kee
 test("site addresses and room invitations follow the address the site states, and there is none while it states none", async () => {
   const { session, peer } = await setup();
   const { invitationOrigin: _stated, ...unaddressed } = session.getSnapshot().state!;
-  vi.stubGlobal("location", new URL("http://127.0.0.1:8790/?piik-client-port=39721#owner=local-owner&piik-client=1&piik-client-port=39721"));
+  vi.stubGlobal("location", new URL("http://127.0.0.1:8790/?piik-app-port=39721#owner=local-owner&piik-app=1&piik-app-port=39721"));
   try {
     session.reconnect();
     const socket = ChannelSocket.current;
@@ -2178,7 +2220,7 @@ test("site addresses and room invitations follow the address the site states, an
 });
 
 test("App hosting uses its own participant while Browser rooms retain their page lifetime", async () => {
-  const discovery = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const discovery = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const localRoom = { ...roomDefaults, id: "saved-browser-room", name: "Browser room", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false };
   const host = {
     roomId: localRoom.id, summary: () => localRoom,
@@ -2360,7 +2402,7 @@ test("an authorized App can assist a background file receiver without a picture 
     for (const room of state.channel.rooms) { room.reading = false; room.participantSessionIds = []; }
     state.channel.rooms[0].fileActivity = [{ sessionId: "endpoint", receiving: true, sending: false }];
     socket.receive({ type: "state", state });
-    const connecting = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const connecting = session.activateApp({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
@@ -2384,7 +2426,7 @@ test("an authorized App can assist a background file receiver without a picture 
 });
 
 test.each([false, true])("App viewing assistance withdraws without ending the watch (Domain recovery: %s)", async recovering => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
@@ -2424,7 +2466,7 @@ test.each([false, true])("App viewing assistance withdraws without ending the wa
 });
 
 test("an own App preview subscribes independently of the authenticated App binding", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
@@ -2450,7 +2492,7 @@ test("an own App preview subscribes independently of the authenticated App bindi
 });
 
 test.each(["friend", "self"])("remote App rewatch preserves its single App binding (source user: %s)", async userId => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
@@ -2495,7 +2537,7 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   socket.receive({ type: "state", state });
   try {
-    const connecting = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const connecting = session.activateApp({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeSessionId } }); await connecting;
@@ -2520,7 +2562,7 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
 test.each(["resume", "replacement", "cancel"] as const)("a verified App approval during reconnect follows its site session (%s)", async mode => {
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
-  const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
+  const approval = { service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
   const controller = new AbortController();
   const settled = vi.fn();
   try {
@@ -2559,7 +2601,7 @@ test.each(["resume", "replacement", "cancel"] as const)("a verified App approval
 
 
 test.each(["replacement", "resume", "ready-first", "coalesced-resume"])("a retained watch re-associates on Native admission (%s)", async mode => {
-  const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
+  const approval = { service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
   const previous = crypto.randomUUID();
   const current = mode === "resume" || mode === "coalesced-resume" ? previous : crypto.randomUUID();
   const { session, socket } = await setup();
@@ -2637,7 +2679,7 @@ test.each(["replacement", "resume", "ready-first", "coalesced-resume"])("a retai
 });
 
 test.each([false, true])("local Native playback provenance follows endpoint lifetime, without ownership or user inference (endpoint absent: %s)", async absent => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const native = crypto.randomUUID(), remote = crypto.randomUUID();
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockRejectedValue(new Error("hosting_unavailable"));
   const { session, socket, media: unused, state } = await setupRoomMedia();
@@ -2702,7 +2744,7 @@ test.each([{ error: "hosting_unavailable" }, { result: { sessionId: "invalid" } 
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ] } });
   try {
-    const connecting = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const connecting = session.activateApp({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
@@ -2718,7 +2760,7 @@ test.each([{ error: "hosting_unavailable" }, { result: { sessionId: "invalid" } 
 });
 
 test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local-source lookup follows %s cancellation without trapping the watch", async ending => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "self", kind: "screen", source: { kind: "screen", name: null }, title: null,
@@ -2763,7 +2805,7 @@ test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local
 });
 
 test("temporary helper unavailability cannot retire a retained watch on Domain recovery", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
@@ -2804,7 +2846,7 @@ test("temporary helper unavailability cannot retire a retained watch on Domain r
 });
 
 test("Native endpoint readmission after unwatch cannot recreate a subscription", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   socket.receive({ type: "state", state: { ...session.getSnapshot().state!, publications: [
@@ -2850,7 +2892,7 @@ test("verified App approval connects while loopback permission stays prompt and 
     if (Number(url.port) !== port) throw new TypeError("No fixture App");
     if (url.pathname === "/rooms/domain/self/hosting") return Response.json({ sessionId: nativeId, roomIds: [] });
     expect(url.pathname).toBe("/health");
-    return Response.json({ service: "piik-channel-app", ...PRODUCT_VERSION, port, token });
+    return Response.json({ service: "piik-app", ...PRODUCT_VERSION, port, token });
   });
   vi.stubGlobal("fetch", fetcher);
   try {
@@ -4074,7 +4116,7 @@ test.each([
   vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [receivingH264
     ? { mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }
     : { mimeType: "video/VP8", clockRate: 90000 }] }) });
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   session.setVideoCodecMode(mode);
@@ -4105,7 +4147,7 @@ test.each([
 });
 
 test("Native capability catalog retains known choices without echoing future descriptions", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   const target = { kind: "window" as const, sourceId: "1", title: "Owned fixture", pid: 42, creationTime: "10" };
@@ -4153,7 +4195,7 @@ test("Native capability catalog retains known choices without echoing future des
 });
 
 test("closing the source picker retires its reader without cancelling another reader's list", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -4188,7 +4230,7 @@ test("source discovery uses the connection approved while its passive permission
   vi.spyOn(appLink, "discoverChannelAppHealth").mockReturnValue(new Promise(resolve => { finishDiscovery = resolve; }));
   const listing = session.nativeSources().catch(error => error);
   try {
-    const activating = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const activating = session.activateApp({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     const app = ChannelSocket.current;
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
@@ -4205,7 +4247,7 @@ test("source discovery uses the connection approved while its passive permission
 
 test("cancelling one native source picker during App admission leaves the other reader connected", async () => {
   const { session } = await setup();
-  const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
+  const approval = { service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
   const firstReader = new AbortController(), nextReader = new AbortController();
   const connecting = session.activateApp(approval).catch(error => error);
   const app = ChannelSocket.current;
@@ -4239,7 +4281,7 @@ test("a slow source catalog resolves for its readers and reports Native failures
   const original = browserDiagnostics.debugOperation;
   const operation = vi.spyOn(browserDiagnostics, "debugOperation").mockImplementation((scope, name, details) =>
     scope === "native" && name === "capture-targets" ? completed : original(scope, name, details));
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -4851,7 +4893,7 @@ test("stopping the publication releases both Browser replacement streams before 
 });
 
 test.each(["transfer", "commit", "stop"] as const)("Native selection retains its commit boundary during %s", async stage => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app",
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app",
     ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
@@ -4925,7 +4967,7 @@ test.each(["transfer", "commit", "stop"] as const)("Native selection retains its
 });
 
 test.each(["live", "prepare-rejected", "metadata-rejected", "native-stop-rejected", "stop-before-reply", "candidate-ended-before-reply", "app-close-before-state", "app-close-after-state", "transfer-rejected", "audio-stop-before-reply", "browser-inherits-pending-mute", "mute-during-native-prepare", "mute-during-native-commit", "mute-rejected-during-native-prepare"])("Browser and Native handoffs keep one publication and use the current Native capture lease (%s)", async outcome => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const old = remoteTrack("video"), next = remoteTrack("video");
@@ -5575,7 +5617,7 @@ test("a late source-ceiling rejection cannot configure a stopped capture or its 
 
 test("a catalog reply cannot publish sources after its App connection retires", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
+    service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
   });
   const { session } = await setup();
   try {
@@ -5593,7 +5635,7 @@ test("a catalog reply cannot publish sources after its App connection retires", 
 });
 test("Native capture previews before its snapshot, keeps picture on audio failure, and stops through its App owner", async () => {
   vi.stubGlobal("navigator", { userAgent: "test", userActivation: { isActive: false } });
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -6012,7 +6054,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
 });
 
 test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committed Native preview resumes its watch intent after Domain recovery (%s)", async interrupted => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const nativeSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
@@ -6066,7 +6108,7 @@ test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committe
 test.each([
   ["domain-first", false], ["domain-first", true], ["app-first", false], ["app-first", true],
 ] as const)("Native completion preserves replacement ownership and reports only current failures (%s, failed=%s)", async (order, failed) => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   vi.spyOn(appLink.ChannelApp.prototype, "describeHosting").mockRejectedValue(new Error("Assistance unavailable"));
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
@@ -6183,7 +6225,7 @@ test.each(["track ended", "explicit stop"] as const)("a synchronized video loadi
 });
 
 test.each(["native", "obs", "refused"] as const)("committed %s capture reports local preview failure on the new picture", async source => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup(1000, false);
   const app = await startFixtureApp(session);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
@@ -6251,7 +6293,7 @@ test.each(["native", "obs", "refused"] as const)("committed %s capture reports l
 });
 
 test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows the captured Native lease when %s", async outcome => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const target = { kind: "display" as const, sourceId: "1", title: "Monitor" };
@@ -6291,7 +6333,7 @@ test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows
   } finally { session.close(); }
 });
 test.each([false, true])("switching to a room video retires waiting OBS with Browser capture %s", async browser => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup(1000, false);
   const app = await startFixtureApp(session);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
@@ -6333,7 +6375,7 @@ test.each([false, true])("switching to a room video retires waiting OBS with Bro
 });
 
 test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserves its same-room siblings on %s", async outcome => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   vi.stubGlobal("document", { createElement: () => new WatchTestVideo() });
@@ -6391,7 +6433,7 @@ test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserve
 
 test("a rejected Native retirement rolls back the newly announced forwarding watch", async () => {
   localProviderVideo();
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const pageId = crypto.randomUUID(), candidateId = crypto.randomUUID(), captureId = crypto.randomUUID();
@@ -6440,7 +6482,7 @@ test("a rejected Native retirement rolls back the newly announced forwarding wat
   } finally { session.close(); }
 });
 test("Native encoding edits report the exact App capture result and disregard a retired reply", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   vi.spyOn(session, "watch").mockResolvedValue();
@@ -6495,7 +6537,7 @@ test("Native encoding edits report the exact App capture result and disregard a 
 });
 
 test.each(["supported", "unsupported", "capture_cancelled", "malformed"] as const)("Native capture commit (%s) preserves Stop and preview ownership", async outcome => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -6541,7 +6583,7 @@ test.each(["supported", "unsupported", "capture_cancelled", "malformed"] as cons
 });
 
 test("cancelling Native selection allows a new preparation before the old App reply", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const start = (sourceId: string) => session.startNativeScreen("first", fixtureAdd, {
@@ -6580,7 +6622,7 @@ test("cancelling Native selection allows a new preparation before the old App re
 });
 
 test("cancelling OBS authorization lets a new request arm the same source", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -6610,7 +6652,7 @@ test("cancelling OBS authorization lets a new request arm the same source", asyn
 });
 
 test.each(["Native", "OBS"] as const)("room retirement cancels a pending %s preparation before its reply", async source => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const native = source === "Native";
@@ -6671,7 +6713,7 @@ test.each(["Native", "OBS"] as const)("room retirement cancels a pending %s prep
 });
 
 test("pending Native capture stays page-owned through same-page stop and close", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -6754,7 +6796,7 @@ test("pending Native capture stays page-owned through same-page stop and close",
 });
 
 test.each(["h264", "av1"])("external input handles prepared codec %s within its own capture", async codec => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const watch = vi.spyOn(session, "watch").mockResolvedValue();
@@ -6800,7 +6842,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
 });
 
 test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %s without transferring an absent producer", async source => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   const watch = vi.spyOn(session, "watch").mockResolvedValue();
@@ -6892,7 +6934,7 @@ test.each(["browser", "camera", "native"] as const)("waiting OBS can switch to %
 });
 
 test("closing the App connection preserves a pending Browser source selection", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session), video = remoteTrack("video");
   let grant!: (stream: MediaStream) => void;
@@ -6915,7 +6957,7 @@ test("closing the App connection preserves a pending Browser source selection", 
 });
 
 test.each([false, true])("next capture uses current preferences with an OBS permission armed=%s", async armed => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   const first = { ...QUALITY_PROFILES["720p30"], maxAudioBitrate: 64_000 };
@@ -6949,7 +6991,7 @@ test.each([false, true])("next capture uses current preferences with an OBS perm
 });
 
 test("arming OBS preserves the current capture controls until the external source commits", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session } = await setup();
   const app = await startFixtureApp(session);
   vi.spyOn(session, "watch").mockResolvedValue();
@@ -7381,7 +7423,7 @@ test.each(["policy", "open"])("Browser room creation cancels its reservation aft
 
 test("room creation uses the declared Browser writer while App control awaits Native admission", async () => {
   const { session, socket, nextHost } = await setupRoomBackup();
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const runtime = await hosting.loadRoomHosting();
   vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...runtime, createRoomPolicy: async input => JSON.stringify(input) });
   const app = await startFixtureApp(session);
@@ -7471,7 +7513,7 @@ test("hosted room allocation does not report a commit when its socket cannot sen
 });
 
 test.each(["control", "Native admission"])("App room creation fails if %s is lost before dispatch", async loss => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const browserOpen = vi.fn();
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
     BrowserRoomHost: { open: browserOpen },
@@ -7496,7 +7538,7 @@ test.each(["control", "Native admission"])("App room creation fails if %s is los
 });
 
 test.each(["settings", "registration", "disconnect", "unknown_tag", "malformed_rejection"])("App room creation handles a %s outcome after reservation", async outcome => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -13212,7 +13254,7 @@ test("Browser applies the shared per-kind budget before dispatching assignments 
 });
 
 test("App forwarding settings target the connected endpoint independently of rooms and the webpage", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
@@ -13250,7 +13292,7 @@ test("App forwarding settings target the connected endpoint independently of roo
 });
 
 test("Linked App Off, split decrease, stale revival, bridge reconnect, and Auto screen copies enforce canonical withdrawal on Browser", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const { session, socket } = await setup(1000, false, "", true, ["first"]);
   const core = await import("../crates/browser/pkg/piik_browser.js");
@@ -13360,7 +13402,7 @@ test("Linked App Off, split decrease, stale revival, bridge reconnect, and Auto 
 });
 
 test("Linked App missed Off partial same-recipient voice handoff retires stale pre-Off publication on slow Browser", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const { session, socket } = await setup(1000, false, "", true, ["first"]);
   const core = await import("../crates/browser/pkg/piik_browser.js");
@@ -13436,7 +13478,7 @@ test("Linked App missed Off partial same-recipient voice handoff retires stale p
 });
 
 test("open LinkedForwardingLimit panel updates value and pending status from App broadcasts while site signaling is down", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup(1000, false, "", true, ["first"]);
   const { container, root } = mountReactDOM();
   try {
@@ -14031,7 +14073,7 @@ test("domain backup uses its actual service owner and validates kind before reti
   try {
     expect(await (await session.exportDomainBackup()).text()).toBe("domain-checkpoint");
     expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch.mock.calls[0][0]).toBe("/prototype/channel/backup");
+    expect(fetch.mock.calls[0][0]).toBe("/channel/backup");
     expect(new Headers(fetch.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer credential");
     await expect(page.channel.restoreDomainBackup(archive)).rejects.toThrow("expected_domain_backup");
     expect(read).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
@@ -14086,9 +14128,9 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
   const inspect = vi.spyOn(backupArchive, "readBackup").mockResolvedValue(metadata);
   let answer!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(resolve => { answer = resolve; })); vi.stubGlobal("fetch", fetch);
-  const values = new Map([["piik.channel.prototype.credential", "old-account"]]);
+  const values = new Map([["piik.channel.credential", "old-account"]]);
   const saved = vi.fn((key: string, value: string) => {
-    if (outcome === "quota" && key === "piik.channel.prototype.credential") throw new DOMException("Storage full", "QuotaExceededError");
+    if (outcome === "quota" && key === "piik.channel.credential") throw new DOMException("Storage full", "QuotaExceededError");
     values.set(key, value);
   });
   vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null, setItem: saved });
@@ -14134,8 +14176,8 @@ test.each(["quota", "success", "committed with hosting failure"] as const)("doma
     expect(await conflictingExport).toMatchObject({ message: "operation_pending" });
     expect(page.current().getSnapshot().self?.id).toBe(ownerId); expect(page.current().getSnapshot().state?.channel.id).toBe(domainId);
     expect(page.current().getSnapshot().error).toBe(outcome === "quota" ? "backup_identity_not_saved" : null);
-    expect(values.get("piik.channel.prototype.credential")).toBe(outcome === "quota" ? "old-account" : "restored-personal-credential");
-    expect(saved).toHaveBeenCalledWith("piik.channel.prototype.credential", "restored-personal-credential");
+    expect(values.get("piik.channel.credential")).toBe(outcome === "quota" ? "old-account" : "restored-personal-credential");
+    expect(saved).toHaveBeenCalledWith("piik.channel.credential", "restored-personal-credential");
     expect(saved.mock.calls.some(call => call[1] === metadata.ownerKey)).toBe(false);
     document.dispatchEvent(new Event("pointerdown"));
     await Promise.resolve();
@@ -14508,7 +14550,7 @@ test.each(["success", "app-awaiting-admission", "create-failed", "registration-f
   const encoded = new Blob(["encoded"]);
   let admitApp: (() => void) | undefined;
   if (native || outcome === "app-awaiting-admission") {
-    vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     const app = await startFixtureApp(session);
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
@@ -14604,7 +14646,7 @@ test.each(["success", "app-awaiting-admission", "create-failed", "registration-f
 test("room copy preserves the archive conversion failure when staging cleanup rejects", async () => {
   const { session, socket, stage, read, metadata } = await setupRoomBackup();
   try {
-    vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     const app = await startFixtureApp(session);
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
@@ -14804,7 +14846,7 @@ test("Native room restore preserves the explicit committed failure from its stor
   try {
     await expect(page.channel.restoreRoomBackup(participantArchive, "first")).rejects.toThrow("room_restored_connection_failed");
     expect(fetch.mock.calls[1][1].body).toBe(writerArchive);
-    expect(fetch.mock.calls.map(call => call[0])).toEqual(["/prototype/channel/hosting", "/prototype/channel/rooms/backup"]);
+    expect(fetch.mock.calls.map(call => call[0])).toEqual(["/channel/hosting", "/channel/rooms/backup"]);
     expect(stage.replace).not.toHaveBeenCalled();
     expect(stage.append).not.toHaveBeenCalled();
     expect(stage.close).not.toHaveBeenCalled();
@@ -14827,7 +14869,7 @@ test.each([true, false])("Native backup uses its described live host without Bro
   try {
     const result = await session.exportRoomBackup("first", includeFiles); expect(await result.text()).toBe("native-snapshot");
     expect(retained).toHaveBeenCalledTimes(includeFiles ? 1 : 0);
-    expect(fetch.mock.calls.map(call => call[0])).toEqual(["/prototype/channel/hosting", "/prototype/channel/rooms/first/backup"]);
+    expect(fetch.mock.calls.map(call => call[0])).toEqual(["/channel/hosting", "/channel/rooms/first/backup"]);
     expect(open).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: crypto.randomUUID(), roomIds: ["first"] })));
     await expect(session.exportRoomBackup("first")).rejects.toThrow("room_host_unavailable");
@@ -14942,7 +14984,7 @@ test("portable import validates the full archive before switching accounts and r
 });
 
 test("an approved App exports only rooms positively matched to its Native session", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup(); const appSocket = await startFixtureApp(session);
   const nativeId = crypto.randomUUID();
   const description = () => Response.json({ sessionId: nativeId, roomIds: ["first"] });
@@ -14968,7 +15010,7 @@ test("an approved App exports only rooms positively matched to its Native sessio
       .mockResolvedValueOnce(new Response(new Blob(["server-snapshot"])));
     expect(await (await session.exportRoomBackup("first")).text()).toBe("server-snapshot");
     expect(fetch.mock.calls.slice(-3).map(call => call[0])).toEqual([
-      "http://127.0.0.1:8793/rooms/domain/self/hosting", "/prototype/channel/hosting", "/prototype/channel/rooms/first/backup",
+      "http://127.0.0.1:8793/rooms/domain/self/hosting", "/channel/hosting", "/channel/rooms/first/backup",
     ]);
   } finally { session.close(); }
 });
@@ -15020,7 +15062,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
     expect(stage.replace).not.toHaveBeenCalled(); expect(saved).not.toHaveBeenCalled();
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "accepted-credential", sessionId: "new-endpoint",
       state: { ...state, channel: { ...state.channel, rooms: [offline] } } });
-    expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
+    expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
     expect(await competing).toEqual([new Error("operation_pending"), new Error("operation_pending")]);
     expect.soft(page.current().getSnapshot().messagesByRoom.first).toBeUndefined();
     await vi.waitFor(() => expect(admission.sent.some(command => command.type === "admit_room")).toBe(true));
@@ -15030,7 +15072,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
       admission.receive({ type: "reply", requestId: admissionRequest.requestId, result: { type: "error", code: "hosting_unavailable" } });
       await failed;
       expect(stage.replace).not.toHaveBeenCalled();
-      expect(localStorage.getItem("piik.channel.prototype.credential")).toBe("credential");
+      expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
       const resumed = ChannelSocket.current; expect(resumed).not.toBe(admission); await resumed.onopen?.();
       expect(resumed.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
       return;
@@ -15059,7 +15101,7 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
     await vi.waitFor(() => expect(admission.sent.at(-1)).toMatchObject({ type: "accept_room_installation", roomId: "imported", installation: nextHost.installation }));
     admission.receive({ type: "reply", requestId: admission.sent.at(-1)!.requestId, result: { type: "done" } });
     await vi.waitFor(() => expect(admission.sent.some(command => command.type === "host_register")).toBe(true));
-    expect(read).toHaveBeenCalledOnce(); expect(stage.replace).toHaveBeenCalledOnce(); expect(saved).toHaveBeenCalledWith("piik.channel.prototype.credential", "accepted-credential");
+    expect(read).toHaveBeenCalledOnce(); expect(stage.replace).toHaveBeenCalledOnce(); expect(saved).toHaveBeenCalledWith("piik.channel.credential", "accepted-credential");
     const registration = admission.sent.find(command => command.type === "host_register")!;
     expect(registration).toMatchObject({ installation: nextHost.installation });
     if (outcome === "registration-failed") {
@@ -15067,8 +15109,8 @@ test.each(["registered", "registration-failed", "account-storage-failed", "admis
       await failed;
       expect(ChannelSocket.current).toBe(admission);
       expect(page.current().getSnapshot().self?.id).toBe("archived-user");
-      expect(saved.mock.calls.filter(call => call[0] === "piik.channel.prototype.credential").at(-1))
-        .toEqual(["piik.channel.prototype.credential", "accepted-credential"]);
+      expect(saved.mock.calls.filter(call => call[0] === "piik.channel.credential").at(-1))
+        .toEqual(["piik.channel.credential", "accepted-credential"]);
       expect(cache).not.toHaveBeenCalled();
       return;
     }
@@ -17107,7 +17149,7 @@ test('MPD preparation failure preserves the selected page and incumbent; cancell
   localProviderVideo();
   const { candidate, catalog, selected } = mpdSelectionFixture();
   const { session, socket } = await setup(1000, false);
-  const connecting = session.activateApp({ service: 'piik-channel-app', ...PRODUCT_VERSION, port: 8793, token: 'approved', pagePlayer: true });
+  const connecting = session.activateApp({ service: 'piik-app', ...PRODUCT_VERSION, port: 8793, token: 'approved', pagePlayer: true });
   const app = ChannelSocket.current;
   await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
   const incumbent = new WatchPlayer('first', true, new HTMLVideoMedia('https://fixture.test/old.mp4', 'file'), () => {});
@@ -17140,7 +17182,7 @@ test('MPD preparation failure preserves the selected page and incumbent; cancell
 test('a late MPD inspection cannot replace a newer page selection catalog', async () => {
   const { candidate, catalog } = mpdSelectionFixture();
   const { session, socket } = await setup(1000, false);
-  const connecting = session.activateApp({ service: 'piik-channel-app', ...PRODUCT_VERSION, port: 8793, token: 'approved', pagePlayer: true });
+  const connecting = session.activateApp({ service: 'piik-app', ...PRODUCT_VERSION, port: 8793, token: 'approved', pagePlayer: true });
   const app = ChannelSocket.current;
   await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
   try {
@@ -18900,7 +18942,7 @@ test('shared live seek controls select available content while pause keeps its o
 
 test("App preparation ignores empty scoped updates and publishes running, selected and clear transitions", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
+    service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
   });
   const { session, socket } = await setup();
   const bindingId = crypto.randomUUID(), publicationId = crypto.randomUUID();
@@ -18938,7 +18980,7 @@ test("App preparation ignores empty scoped updates and publishes running, select
 });
 
 test("capability changes retain Native execution intent and replace a different App catalog", async () => {
-  const health = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "strong", pagePlayer: true, externalScreenInputAvailable: true });
+  const health = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "strong", pagePlayer: true, externalScreenInputAvailable: true });
   const { session } = await setup(); const app = await startFixtureApp(session);
   vi.spyOn(session, "watch").mockResolvedValue();
   const target = { kind: "display" as const, sourceId: "1", title: "Owned display" };
@@ -18974,7 +19016,7 @@ test("capability changes retain Native execution intent and replace a different 
     expect(session.getSnapshot().appConnected).toBe(true); expect(session.getSnapshot().error).toBeNull();
     app.close(); expect(session.getSnapshot().appConnected).toBe(false); expect(session.getSnapshot().pagePlayer).toBe(false);
     expect(session.getSnapshot().externalScreenInputAvailable).toBe(false);
-    health.mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8794, token: "weak" });
+    health.mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8794, token: "weak" });
     const connecting=session.activateApp(); await vi.waitFor(()=>expect(ChannelSocket.current).not.toBe(app)); const next=ChannelSocket.current;
     await next.onopen?.(); next.receive({id:next.sent.at(-1)!.id,result:null}); await connecting;
     expect(session.getSnapshot().pagePlayer).toBe(false); expect(session.getSnapshot().externalScreenInputAvailable).toBe(false);
@@ -18992,7 +19034,7 @@ test("capability changes retain Native execution intent and replace a different 
 });
 
 test("review pending Native picker disconnect retires only that attempt and a new App can retry", async () => {
-  vi.spyOn(appLink,"discoverChannelAppHealth").mockResolvedValue({service:"piik-channel-app",...PRODUCT_VERSION,port:8793,token:"approved"});
+  vi.spyOn(appLink,"discoverChannelAppHealth").mockResolvedValue({service:"piik-app",...PRODUCT_VERSION,port:8793,token:"approved"});
   const {session}=await setup();const app = await startFixtureApp(session);vi.spyOn(session,"watch").mockResolvedValue();
   const target={kind:"picker" as const,sourceId:"0",title:"System picker"};
   const catalog={sources:[target],codecs:["h264"],softwareEncodingCodecs:[],videoAdaptation:true,processAudio:false,processAudioExclusion:false,systemAudio:true,captureBorderControl:false,activationURL:"intent://media#Intent;scheme=piik;package=tv.piik.android.test;end"};
@@ -19111,7 +19153,7 @@ test("discovering the App clears a watched publication's remote playback error w
     session.screenPresentation("one-flow", streams[0], "failed", 3);
     expect(session.screenPlaybackError("one")).toBe(3);
 
-    const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const activation = session.activateApp({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: localEndpoint } }); await activation;
@@ -19128,7 +19170,7 @@ test.each([false, true])("manual picture retry restores Browser viewing before A
   try {
     state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
-    const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const activation = session.activateApp({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helper } }); await activation;
@@ -19367,7 +19409,7 @@ test.each(["leave", "revoke"])("%s ends one pending room's join before its sibli
 
 test("an approved App keeps its diagnostic port while waiting for Native admission, and cancelling permits retry", async () => {
   const { session, socket } = await setup();
-  const approved = { service: "piik-channel-app", ...PRODUCT_VERSION, token: "owned", port: 8793 };
+  const approved = { service: "piik-app", ...PRODUCT_VERSION, token: "owned", port: 8793 };
   const attempt = new AbortController();
   try {
     vi.useFakeTimers();
@@ -19402,7 +19444,7 @@ test("an approved App keeps its diagnostic port while waiting for Native admissi
 
 test.each(["sources", "share-page", "watch-page", "external", "capture"] as const)("cancelling %s during App admission releases the caller and permits retry", async kind => {
   const { session, socket } = await setup(1000, false);
-  const approved = { service: "piik-channel-app", ...PRODUCT_VERSION, token: "owned", port: 8793, pagePlayer: true, externalScreenInputAvailable: true } as const;
+  const approved = { service: "piik-app", ...PRODUCT_VERSION, token: "owned", port: 8793, pagePlayer: true, externalScreenInputAvailable: true } as const;
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue(approved);
   const reader = new AbortController();
   const activity = { id: "website-one", roomId: "first", viewers: [], sessionId: "other", userId: "other",
@@ -19732,7 +19774,7 @@ test.each([
   { kind: "first_frame_failed", error: "external_input_failed", format: undefined },
 ])("OBS pending candidate $kind error remains local while incumbent Browser sharing stays live", async (value) => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -19793,7 +19835,7 @@ test.each([
 });
 test("cancelled pending OBS prepare ignores its late acknowledgement and Native events while incumbent remains", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -19847,7 +19889,7 @@ test("cancelled pending OBS prepare ignores its late acknowledgement and Native 
 });
 test("stopping an uncommitted OBS permit must leave its incumbent Browser picture intact", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -19917,7 +19959,7 @@ test("stopping an uncommitted OBS permit must leave its incumbent Browser pictur
 });
 test("cancelling an armed OBS B retains the exact active Native capture A", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -19975,7 +20017,7 @@ test("cancelling an armed OBS B retains the exact active Native capture A", asyn
 });
 test("committing OBS B rejects user cancellation and a failed Native commit retains active OBS A", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -20067,7 +20109,7 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
 test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
   "OBS becomes ready while the Browser screen picker is open: %s", async outcome => {
     vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-      service: "piik-channel-app", ...PRODUCT_VERSION,
+      service: "piik-app", ...PRODUCT_VERSION,
       port: 8793, token: "owned-approved",
     });
     const { session, socket } = await setup();
@@ -20123,7 +20165,7 @@ test.each(["dismiss", "cancel picker", "use browser", "retire OBS"] as const)(
 test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as const)(
   "an armed OBS input survives a different Native screen preparation: %s", async order => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -20179,7 +20221,7 @@ test.each(["cancel screen", "reject then OBS ready", "OBS ready then reject"] as
 });
 test("explicit OBS input cancellation leaves a different Native screen preparation owned and committable", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -20225,7 +20267,7 @@ test("explicit OBS input cancellation leaves a different Native screen preparati
 
 test("OBS commit blocks candidate cancellation across both source-transfer confirmations", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -20360,7 +20402,7 @@ test("OBS commit blocks candidate cancellation across both source-transfer confi
 });
 test("external commit failure retires its committing selection while preserving the incumbent source", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app",
+    service: "piik-app",
     ...PRODUCT_VERSION,
     port: 8793,
     token: "owned-approved",
@@ -20658,7 +20700,7 @@ test("hosted room copy waits for the server's new room and restores originals un
     const imported = session.importRoomCopy(source, settings);
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(6));
     const [url, request] = fetch.mock.calls[5];
-    expect(url).toBe("/prototype/channel/rooms/copy");
+    expect(url).toBe("/channel/rooms/copy");
     expect(request.method).toBe("POST");
     const headers = new Headers(request.headers);
     expect(headers.get("Authorization")).toBe("Bearer credential");
@@ -20690,12 +20732,12 @@ test("hosted room archives use the room creator credential independently of App 
     expect(await session.roomBackupAvailable("first")).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
     expect(await (await session.exportRoomBackup("first", false)).text()).toBe("room archive");
-    expect(fetch.mock.calls[0][0]).toBe("/prototype/channel/rooms/first/backup");
+    expect(fetch.mock.calls[0][0]).toBe("/channel/rooms/first/backup");
     fetch.mockResolvedValueOnce(Response.json({error:"room_restored_connection_failed"},{status:409}));
     const participantArchive = new Blob(["with participant contents"]), writerArchive = new Blob(["validated stripped ZIP"]);
     vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValueOnce({ metadata, archive: writerArchive, contents: new Map() });
     await expect(page.channel.restoreRoomBackup(participantArchive,"first")).rejects.toThrow("room_restored_connection_failed");
-    expect(fetch.mock.calls[1][0]).toBe("/prototype/channel/rooms/first/backup");
+    expect(fetch.mock.calls[1][0]).toBe("/channel/rooms/first/backup");
     expect(fetch.mock.calls[1][1].method).toBe("PUT");
     expect(fetch.mock.calls[1][1].body).toBe(writerArchive);
     // The site keeps the data of a room that is not live. Its creator's restore reaches the site, and the room
@@ -20710,7 +20752,7 @@ test("hosted room archives use the room creator credential independently of App 
     const sent = socket.sent.length;
     const restoring = page.channel.restoreRoomBackup(participantArchive, "first");
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
-    expect(fetch.mock.calls[2][0]).toBe("/prototype/channel/rooms/first/backup");
+    expect(fetch.mock.calls[2][0]).toBe("/channel/rooms/first/backup");
     state.channel.rooms[0] = { ...live, delivery: { hostSessionId: crypto.randomUUID(), bindingId: crypto.randomUUID() } };
     socket.receive({ type: "state", state });
     const browse = () => socket.sent.slice(sent).find(command => command.type === "browse" && command.roomId === "first");
@@ -20738,7 +20780,7 @@ test("the site tells a closed room's reason to its operator and to the creator o
   state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
   socket.receive({ type: "state", state });
   expect(await read()).toBe("installation_mismatch");
-  expect(fetch.mock.calls.map(call => call[0])).toEqual(["/prototype/channel/hosting?room=first"]);
+  expect(fetch.mock.calls.map(call => call[0])).toEqual(["/channel/hosting?room=first"]);
   state.channel.can = ["create_room"];
   socket.receive({ type: "state", state });
   expect(await read()).toBeUndefined();
@@ -22045,7 +22087,7 @@ test("a replacement inherits the confirmed peer while direct media is pending af
 });
 
 test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "same publication"], [21_000, "denied"], [21_000, "control loss"]] as const)("a lost site carrier leaves a committed App capture stoppable from its control page after %i ms (%s)", async (elapsed, outcome) => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const originalState = session.getSnapshot().state!;
   const app = await startFixtureApp(session);
@@ -22152,7 +22194,7 @@ test.each([[1_000, "stop"], [21_000, "stop"], [21_000, "rebound"], [21_000, "sam
 });
 
 test("an idle App connection survives a site outage and starts a capture under a fresh admission", async () => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const original = session.getSnapshot().state!;
   const app = await startFixtureApp(session);
@@ -23002,7 +23044,7 @@ test.each(["Native failure", "Native cancel", "OBS reader failure"] as const)(
   "Browser publication survives %s before source readiness",
   async (outcome) => {
     vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-      service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
+      service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
     });
     const { session, socket } = await setup();
     const app = await startFixtureApp(session);
@@ -23065,7 +23107,7 @@ test.each(["Native failure", "Native cancel", "OBS reader failure"] as const)(
 
 test("a late OBS transfer rejection leaves retired candidate feedback local and allows another selection", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-    service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
+    service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved",
   });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);

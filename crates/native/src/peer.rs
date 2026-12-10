@@ -33,7 +33,7 @@ use tokio::{
     sync::{mpsc, oneshot, watch, Notify},
     task::JoinHandle,
 };
-use transport::{BandwidthDemand, Channel, ChannelEvent, Track, TrackEvent, Transport};
+use transport::{BandwidthDemand, Channel, ChannelEvent, DeclaredFamily, Track, TrackEvent, Transport};
 use uuid::Uuid;
 #[path = "peer/metrics.rs"]
 mod metrics;
@@ -948,7 +948,7 @@ impl Pair {
                 .map(|supply| WireTrack {
                     flow_id: supply.flow,
                     stream_id: supply.output.stream.clone(),
-                    family: Some(supply.family),
+                    family: Some(supply.family.as_str().into()),
                 }))
             .collect()
     }
@@ -2926,6 +2926,14 @@ impl Driver {
         }
         let retired_room_data = !p.plan.rooms.is_empty() && plan.rooms.is_empty();
         p.reported.retain(|r| plan.rooms.contains(r));
+        if p.plan.can_receive_large_h264 != plan.can_receive_large_h264 {
+            for output in p.outputs.values()
+                .chain(p.picture.iter().map(|trial| &trial.output))
+                .chain(p.carriers.outputs.iter().map(|supply| &supply.output))
+            {
+                output.set_large_h264_capability(plan.can_receive_large_h264);
+            }
+        }
         p.plan = plan;
         p.latest.retain(|(flow_id, _), _| {
             p.plan.incoming.iter().any(|flow| {
@@ -3288,8 +3296,14 @@ impl Driver {
                 .accept_flows(
                     description.kind,
                     description.sdp.unwrap_or_default(),
-                    admitted.iter().map(|track|
-                        (track.stream_id.clone(), (track.flow_id, track.family))).collect(),
+                    admitted.iter().map(|track| {
+                        let family = match (&track.family, track.carrier_family()) {
+                            (None, _) => DeclaredFamily::Floor,
+                            (Some(_), Some(family)) => DeclaredFamily::Carrier(family),
+                            (Some(_), None) => DeclaredFamily::Unsupported,
+                        };
+                        (track.stream_id.clone(), (track.flow_id, family))
+                    }).collect(),
                 )
                 .await?;
             let mut supplies: HashMap<_, _> = p.pc.carrier_supplies().await?.into_iter()
@@ -3325,7 +3339,7 @@ impl Driver {
                 p.confirm_outputs(offered, capture_source).await?;
                 if let Some(trial) = p.picture.as_ref().filter(|trial| trial.exchange == Some(exchange)) {
                     let picture_received = signal.picture.is_some();
-                    let has_floor = trial.has_floor();
+                    let has_floor = trial.floor_format_negotiated();
                     let has_trial_codec = trial.output.has_trial_codec();
                     if !picture_received || !has_floor || !has_trial_codec {
                         let trial = p.picture.take().unwrap();
@@ -4458,6 +4472,9 @@ impl Driver {
                 source.feed = SourceFeed::Carrier { floor, pictures };
             }
         }
+        if let InitialMedia::Video(frame, _) = &media {
+            if let Some(video) = source.video() { video.observe_initial_h264(frame); }
+        }
         let replaced = self.sources.insert(source.id, source.clone()).is_some();
         #[cfg(feature = "capture")]
         if replaced && matches!(source.origin, SourceOrigin::Capture(_)) {
@@ -4598,6 +4615,7 @@ impl Driver {
                             self.events.clone(),
                             p.reports.clone(),
                             p.plan.can_receive_video_layers,
+                            p.plan.can_receive_large_h264,
                             self.publications[publication].paused,
                         )
                         .await

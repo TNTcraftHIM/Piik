@@ -73,7 +73,7 @@ describe("App-default visible profile", () => {
     stubStorage();
     vi.spyOn(appLaunch, "clientRuntimePort").mockReturnValue(8793);
     const discover = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-      service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
+      service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
     });
     const readDefault = vi.spyOn(appLink, "readAppDefaultProfile").mockResolvedValue({
       name: "Ada", avatar: samplePng,
@@ -94,8 +94,8 @@ describe("App-default visible profile", () => {
 
   test("saved channel credential or origin-local name is preserved without querying App default", async () => {
     const cases: Array<Record<string, string>> = [
-      { "piik.channel.prototype.credential": "existing-cred" },
-      { "piik.channel.prototype.name": "BrowserLocal" },
+      { "piik.channel.credential": "existing-cred" },
+      { "piik.channel.name": "BrowserLocal" },
     ];
     for (const initial of cases) {
       stubStorage(initial);
@@ -108,7 +108,7 @@ describe("App-default visible profile", () => {
         expect(discover).not.toHaveBeenCalled();
         expect(FakeSocket.current.sent[0]).toMatchObject({
           type: "join",
-          name: initial["piik.channel.prototype.name"] ?? "",
+          name: initial["piik.channel.name"] ?? "",
         });
         expect(FakeSocket.current.sent[0]).not.toHaveProperty("avatar");
       } finally { session.close(); }
@@ -156,7 +156,7 @@ describe("App-default visible profile", () => {
         state: makeState(""),
       });
       const activate = session.activateApp({
-        service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
+        service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
       });
       await vi.waitFor(() => expect(FakeSocket.current).not.toBe(siteSocket));
       const appSocket = FakeSocket.current;
@@ -178,7 +178,7 @@ describe("App-default visible profile", () => {
       stubStorage();
       vi.spyOn(appLaunch, "clientRuntimePort").mockReturnValue(8793);
       vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({
-        service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
+        service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
       });
       let resolveProfile!: (value: appLink.AppDefaultProfile | null) => void;
       let capturedSignal: AbortSignal | undefined;
@@ -260,7 +260,7 @@ describe("App-default visible profile", () => {
         state,
       });
       const activate = session.activateApp({
-        service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
+        service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
       });
       await vi.waitFor(() => expect(FakeSocket.current).not.toBe(siteSocket));
       const appSocket = FakeSocket.current;
@@ -316,7 +316,7 @@ describe("App-default visible profile", () => {
         state,
       });
       const activate = session.activateApp({
-        service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
+        service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved-token",
       });
       await vi.waitFor(() => expect(FakeSocket.current).not.toBe(siteSocket));
       const appSocket = FakeSocket.current;

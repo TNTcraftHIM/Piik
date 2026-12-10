@@ -351,6 +351,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
         .skip(1)
         .map(|peer| PairInfo {
             udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
             id: Uuid::new_v4(),
             peer_id: *peer,
@@ -750,8 +751,8 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
     page_snap.publications.push(pub_info);
     let flow_a = crate::wire::FlowBinding { id: Uuid::new_v4(), publication_id: pub_id, input_flow_id: Some(Uuid::new_v4()), presentation: false, selected: false };
     let flow_b = crate::wire::FlowBinding { id: Uuid::new_v4(), publication_id: pub_id, input_flow_id: Some(Uuid::new_v4()), presentation: false, selected: true };
-    page_snap.pairs = vec![crate::wire::PairInfo { id: Uuid::new_v4(), peer_id: peer_a, rooms: vec!["r".into()], incoming: vec![], outgoing: vec![flow_a], udp_preparation: None, can_receive_video_layers: false }];
-    app_snap.pairs = vec![crate::wire::PairInfo { id: Uuid::new_v4(), peer_id: peer_b, rooms: vec!["r".into()], incoming: vec![], outgoing: vec![flow_b], udp_preparation: None, can_receive_video_layers: false }];
+    page_snap.pairs = vec![crate::wire::PairInfo { id: Uuid::new_v4(), peer_id: peer_a, rooms: vec!["r".into()], incoming: vec![], outgoing: vec![flow_a], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false }];
+    app_snap.pairs = vec![crate::wire::PairInfo { id: Uuid::new_v4(), peer_id: peer_b, rooms: vec!["r".into()], incoming: vec![], outgoing: vec![flow_b], udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false }];
     page_snap.linked_forwarding.as_mut().unwrap().admitted = [(ForwardingKind::Voice, peer_a)].into();
     let app_lf = app_snap.linked_forwarding.as_mut().unwrap();
     app_lf.admitted = [(ForwardingKind::Voice, peer_b)].into();

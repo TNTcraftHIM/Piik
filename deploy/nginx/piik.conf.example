@@ -38,6 +38,7 @@ server {
     add_header Permissions-Policy "camera=(self), microphone=(self), geolocation=()" always;
 
     location / {
+        client_max_body_size 0;
         proxy_pass http://127.0.0.1:8787;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -48,5 +49,6 @@ server {
         proxy_read_timeout 5h;
         proxy_send_timeout 5h;
         proxy_buffering off;
+        proxy_request_buffering off;
     }
 }

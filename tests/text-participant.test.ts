@@ -16,7 +16,7 @@ test('Node text conversation ignores unrelated media descriptions and retains de
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Expected loopback port');
-  const client = new TextParticipant({ url: `ws://127.0.0.1:${address.port}/prototype/channel`,
+  const client = new TextParticipant({ url: `ws://127.0.0.1:${address.port}/channel`,
     origin: 'http://127.0.0.1', roomId: 'room', name: 'Text fixture' });
   const commands: string[] = [], live: ChannelMessage[] = [], errors: unknown[] = [];
   const storedMessage = { ...message, reactions: { revision: 0, counts: {} } };
@@ -196,7 +196,7 @@ test('a rejected room selection can be retried without exposing or mixing unconf
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Expected loopback port');
   const origin = 'http://127.0.0.1:' + address.port;
-  const client = new TextParticipant({ url: origin.replace('http:', 'ws:') + '/prototype/channel', origin, name: 'Text fixture' });
+  const client = new TextParticipant({ url: origin.replace('http:', 'ws:') + '/channel', origin, name: 'Text fixture' });
   const ready: ReturnType<typeof client.summary>[] = [];
   client.on('ready', summary => ready.push(summary));
   const credentialOwners: ReturnType<typeof client.summary>[] = [];

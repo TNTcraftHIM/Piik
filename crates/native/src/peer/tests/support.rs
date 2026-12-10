@@ -160,6 +160,7 @@ impl Fixture {
                 id: pair,
                 peer_id: Uuid::new_v4(),
                 udp_preparation: None,
+                can_receive_large_h264: false,
                 can_receive_video_layers: false,
                 rooms: vec!["room".into()],
                 incoming: vec![FlowBinding {
@@ -176,6 +177,7 @@ impl Fixture {
             id: f.sink,
             peer_id: Uuid::new_v4(),
             udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
             rooms: vec!["room".into()],
             incoming: vec![],

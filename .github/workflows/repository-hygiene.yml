@@ -403,7 +403,7 @@ jobs:
           - os: linux
             arch: amd64
             runner: ubuntu-24.04
-            artifact: piik-server
+            artifact: piik-server-linux-amd64
           - os: linux
             arch: arm64
             runner: ubuntu-24.04-arm

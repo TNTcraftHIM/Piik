@@ -41,7 +41,7 @@ import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
 import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../crates/browser/src/hosting-contract";
 import { AppPage, ChannelApp, RoomSettingsRejected, discoverChannelAppHealth, readAppDefaultProfile, type AppPageMediaSelection, type ChannelStopShortcut, type NativeCaptureSources, type NativeConnectionMetrics, type NativeExternalInputState, type NativeRelayCapacity } from "./app-link";
 import { clientRuntimePort } from "../lib/app-launch";
-import { nativeVideoCodecSchema, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
+import { captureCodec, type NativeCaptureTarget, type EncodingExecution, type NativePageMpdSelection, type NativePageMpdCatalog } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
 import { CHANNEL_EVENT_BYTES, U32_MAX, PROFILE_PAGE_SIZE } from "../../shared/core-limits";
@@ -65,8 +65,8 @@ import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./h
 import type { RetainedFile } from "./file-store";
 import { floorVideoCodecs, isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 
-const credentialKey = "piik.channel.prototype.credential";
-const nameKey = "piik.channel.prototype.name";
+const credentialKey = "piik.channel.credential";
+const nameKey = "piik.channel.name";
 
 
 
@@ -161,12 +161,6 @@ function withoutRoomPictures(state: ChannelSnapshot): ChannelSnapshot {
     return rest;
   });
   return { ...state, channel: { ...state.channel, rooms } };
-}
-
-function captureCodec(name: string) {
-  const codec = nativeVideoCodecSchema.safeParse(name);
-  if (!codec.success) throw new Error("capture_codec_unsupported");
-  return codec.data;
 }
 
 class ChannelCommandRejected extends Error {}
@@ -641,7 +635,7 @@ export class ChannelSession {
         pairs: state.pairs.map(({ id, peerId, rooms, incoming, outgoing }) => ({ pairId: id, peerId, rooms, incoming, outgoing })),
       }));
     });
-    const url = new URL("/prototype/channel", location.href);
+    const url = new URL("/channel", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
     const decoder = new ChannelEventDecoder();
@@ -2244,7 +2238,7 @@ export class ChannelSession {
     };
     if (hosted) {
       if (!this.credential) throw new Error("room_host_unavailable");
-      const native = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${this.credential}` });
+      const native = new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${this.credential}` });
       return { current, native: { snapshot: (signal?: AbortSignal) => native.snapshot(roomId, signal), restore: (blob: Blob) => native.restore(blob, roomId) } };
     }
     if (!delivery) throw new Error("room_unavailable");
@@ -2259,7 +2253,7 @@ export class ChannelSession {
       }
     }
     if (can(state.channel, "manage_site") && this.credential) {
-      const native = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${this.credential}` }, "/prototype/channel/hosting");
+      const native = new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${this.credential}` }, "/channel/hosting");
       const description = await native.describe().catch(() => undefined); current();
       if (description && description.sessionId === delivery.hostSessionId && description.roomIds.includes(roomId)) {
         return { current, native: { snapshot: (signal?: AbortSignal) => native.snapshot(roomId, signal), restore: (blob: Blob) => native.restore(blob) } };
@@ -2282,7 +2276,7 @@ export class ChannelSession {
     const app = this.app;
     const credential = this.credential;
     const native = operator === "domain" && credential
-      ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
+      ? new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${credential}` }, "/channel/hosting")
       : undefined;
     const description = operator === "app" && app?.connected ? await app.describeHosting(signal)
       : await native?.describe(signal, roomId);
@@ -2402,7 +2396,7 @@ export class ChannelSession {
     if (metadata.policy.creatorId === this.view.self?.id) return;
     const check = this.sessionContext(), archived = metadata.ownCredential;
     if (!archived || archived.userId !== metadata.policy.creatorId) throw new Error("backup_identity_required");
-    const response = await fetch("/prototype/channel/identity", { headers: { Authorization: `Bearer ${archived.credential}` }, cache: "no-store" });
+    const response = await fetch("/channel/identity", { headers: { Authorization: `Bearer ${archived.credential}` }, cache: "no-store" });
     if (!response.ok) throw new Error("backup_identity_required");
     const identity = z.object({ domainId: z.string(), user: userSchema }).parse(await response.json()); check();
     if (identity.domainId !== metadata.domainId || identity.user.id !== archived.userId) throw new Error("backup_identity_required");
@@ -2450,7 +2444,7 @@ export class ChannelSession {
     const current = this.sessionContext(), { state } = this.view, credential = this.credential;
     const hosted = state!.channel.hostingMode === "hosted";
     const site = can(state!.channel, "manage_site") && credential
-      ? new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` }, "/prototype/channel/hosting")
+      ? new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${credential}` }, "/channel/hosting")
       : undefined;
     const app = target !== "domain" && !hosted && this.app?.connected ? this.app : undefined;
     const [siteDescription, appDescription] = await Promise.all([
@@ -2572,7 +2566,7 @@ export class ChannelSession {
     const creatorId = this.view.self!.id;
     const command = createRoomCommand(settings, true);
     const { metadata, archive: writerArchive, contents } = await prepareHostedRoomArchive(archive, { kind: "room_copy", settings: command }, current);
-    const hosted = new NativeRoomHosting("/prototype/channel/rooms", { Authorization: `Bearer ${credential}` });
+    const hosted = new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${credential}` });
     const room = await hosted.importCopy(writerArchive, creatorId, sessionId);
     try {
       current();

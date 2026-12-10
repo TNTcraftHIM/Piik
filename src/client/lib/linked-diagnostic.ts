@@ -17,7 +17,7 @@ const reportMessage = "piik-diagnostic-report";
 const resultMessage = "piik-diagnostic-result";
 
 export function openLinkedDiagnostic(port: number, signal: AbortSignal, update: (state: DownloadOutcome, partial: boolean) => void) {
-  const launcher = new URL(`http://127.0.0.1:${port}/client`);
+  const launcher = new URL(`http://127.0.0.1:${port}/app`);
   launcher.hash = new URLSearchParams({ [linkedDiagnosticParameter]: location.origin }).toString();
   const opened = window.open(launcher, "_blank", "popup,width=420,height=260");
   if (!opened) return null;

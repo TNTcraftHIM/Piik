@@ -14,7 +14,7 @@ async function main(): Promise<void> {
       'identity-file': { type: 'string' },
     } });
   if (!values.url || !values.origin || !values.room)
-    throw new Error('Required: --url ws://host/prototype/channel --origin http://host --room ROOM_ID');
+    throw new Error('Required: --url ws://host/channel --origin http://host --room ROOM_ID');
   const identityFile = values['identity-file'];
   if (identityFile === '') throw new Error('identity_file_path_required');
   let credential: string | undefined;

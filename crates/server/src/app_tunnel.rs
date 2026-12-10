@@ -1,6 +1,8 @@
 //! A Quick Tunnel is one owned cloudflared child; cloudflared owns reconnection.
 //! A site's public address is a [`Link`]: the site outlives the child that carries it.
 use anyhow::{Context, Result};
+use piik_native::diagnostics::public_address_fact;
+use serde_json::json;
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -20,13 +22,10 @@ use uuid::Uuid;
 /// A terminated child may leave its last pipe open in a descendant. Only drain buffered diagnostics.
 const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
 
-// Match cloudflared's default edge backoff window: https://github.com/cloudflare/cloudflared/blob/dc57315806d5faa8715f728fd37b5302c81c467b/retry/backoffhandler.go
-const RETRY_FIRST: Duration = Duration::from_secs(2);
-const RETRY_MAX: Duration = Duration::from_secs(32);
-// Quick Tunnel creation rate limits use the window from cloudflared's component tests:
+// Restarting a child creates a new Quick Tunnel. Use the creation window from cloudflared's component tests:
 // https://github.com/cloudflare/cloudflared/commit/11136385a2
-const RATE_LIMIT_RETRY_FIRST: Duration = Duration::from_secs(10);
-const RATE_LIMIT_RETRY_MAX: Duration = Duration::from_secs(60);
+const CREATION_RETRY_FIRST: Duration = Duration::from_secs(10);
+const CREATION_RETRY_MAX: Duration = Duration::from_secs(60);
 const MAX_LOG_LINE: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -53,28 +52,25 @@ pub struct Ended {
 }
 impl Ended {
     pub fn provider(self) -> Option<serde_json::Value> {
-        let stage = match self.progress {
-            Progress::NotObserved => return None,
-            Progress::RequestingAddress => "requesting-address",
-            Progress::AddressRequestFailed => "address-request-failed",
-            Progress::AddressResponseInvalid => "address-response-invalid",
-            Progress::AllocationHttpStatus(status) => return Some(serde_json::json!({
-                "stage": "allocation-http-status", "httpStatus": status
-            })),
-            Progress::AddressRejected => "address-rejected",
-            Progress::AwaitingEdgeRegistration => "awaiting-edge-registration",
-            Progress::EdgeRegistered => "edge-registered",
-        };
-        Some(serde_json::json!({"stage": stage}))
-    }
-
-    fn record(self) {
-        piik_native::diagnostics::public_address_ended(self.reason, self.status, self.provider().as_ref());
+        self.progress.provider()
     }
 
     const fn of(reason: &'static str) -> Self {
         Self { reason, status: None, progress: Progress::NotObserved }
     }
+}
+
+fn record_attempt_result(attempt: u64, outcome: &'static str, ended: Option<Ended>) {
+    let provider = ended.map_or(Progress::EdgeRegistered, |ended| ended.progress).provider();
+    let level = if outcome == "failed" { log::Level::Warn } else { log::Level::Info };
+    public_address_fact(level, json!({
+        "event": "public_address_attempt_finished",
+        "attempt": attempt,
+        "outcome": outcome,
+        "reason": ended.map(|ended| ended.reason),
+        "status": ended.and_then(|ended| ended.status),
+        "provider": provider,
+    }));
 }
 /// Printed by the pinned provider as JSON progress and a plain final CLI error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +86,22 @@ enum Progress {
 }
 
 impl Progress {
+    fn provider(self) -> Option<serde_json::Value> {
+        let stage = match self {
+            Self::NotObserved => return None,
+            Self::RequestingAddress => "requesting-address",
+            Self::AddressRequestFailed => "address-request-failed",
+            Self::AddressResponseInvalid => "address-response-invalid",
+            Self::AllocationHttpStatus(status) => return Some(json!({
+                "stage": "allocation-http-status", "httpStatus": status
+            })),
+            Self::AddressRejected => "address-rejected",
+            Self::AwaitingEdgeRegistration => "awaiting-edge-registration",
+            Self::EdgeRegistered => "edge-registered",
+        };
+        Some(json!({"stage": stage}))
+    }
+
     fn allocation(message: &str) -> Option<Self> {
         let message = message.trim_end();
         if message == "Requesting new quick Tunnel on trycloudflare.com..." {
@@ -202,7 +214,7 @@ impl Link {
         let mut link = Self {
             executable,
             local_origin,
-            retry: RETRY_FIRST,
+            retry: CREATION_RETRY_FIRST,
             carrier: Carrier::Unavailable(Ended::of("tunnel-stopped")),
         };
         link.acquire(1);
@@ -229,7 +241,16 @@ impl Link {
     pub async fn changed(&mut self) -> Address {
         self.carrier = match &mut self.carrier {
             Carrier::Unavailable(_) => std::future::pending().await,
-            Carrier::Published { tunnel, .. } => Carrier::Unavailable(tunnel.wait().await),
+            Carrier::Published { tunnel, .. } => {
+                let ended = tunnel.wait().await;
+                public_address_fact(log::Level::Warn, json!({
+                    "event": "public_address_ended",
+                    "reason": ended.reason,
+                    "status": ended.status,
+                    "provider": ended.provider(),
+                }));
+                Carrier::Unavailable(ended)
+            }
             Carrier::Waiting { attempt, retry_at, .. } => {
                 tokio::time::sleep_until(*retry_at).await;
                 let attempt = *attempt + 1;
@@ -237,31 +258,24 @@ impl Link {
                 return self.address();
             }
             Carrier::Acquiring { attempt, task, .. } => match task.await {
-                Ok(Ok(tunnel)) => Carrier::Published { tunnel, reachable: None },
+                Ok(Ok(tunnel)) => {
+                    record_attempt_result(*attempt, "succeeded", None);
+                    Carrier::Published { tunnel, reachable: None }
+                }
                 result => {
                     let ended = match result {
                         Ok(Err(ended)) => ended,
                         _ => Ended::of("tunnel-failed"),
                     };
+                    record_attempt_result(*attempt, "failed", Some(ended));
                     if ended.reason != "tunnel-unavailable" {
-                        ended.record();
-                        let rate_limited = ended.progress == Progress::AllocationHttpStatus(429);
-                        let (first, max) = if rate_limited {
-                            (RATE_LIMIT_RETRY_FIRST, RATE_LIMIT_RETRY_MAX)
-                        } else {
-                            (RETRY_FIRST, RETRY_MAX)
-                        };
-                        // An acquisition keeps one backoff window even if its failures change.
-                        let window = self.retry.clamp(first, max);
-                        self.retry = window.saturating_mul(2).min(max);
-                        let backoff = if rate_limited {
-                            let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
-                            window.mul_f64(0.5 + random * 0.5)
-                        } else {
-                            window
-                        };
+                        let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
+                        let backoff = self.retry.mul_f64(0.5 + random * 0.5);
+                        self.retry = self.retry.saturating_mul(2).min(CREATION_RETRY_MAX);
                         let retry_at = Instant::now() + backoff;
-                        log::info!(target: "piik.app", "{}", serde_json::json!({"event":"public_address_retry","delayMs":backoff.as_millis()}));
+                        public_address_fact(log::Level::Info, json!({
+                            "event": "public_address_retry", "attempt": *attempt, "delayMs": backoff.as_millis(),
+                        }));
                         Carrier::Waiting { attempt: *attempt, failure: ended, retry_at }
                     } else {
                         Carrier::Unavailable(ended)
@@ -269,9 +283,6 @@ impl Link {
                 }
             },
         };
-        if let Carrier::Unavailable(ended) = &self.carrier {
-            ended.record();
-        }
         self.address()
     }
 
@@ -279,7 +290,7 @@ impl Link {
     pub async fn replace(&mut self) -> Address {
         if !matches!(self.carrier, Carrier::Acquiring { .. } | Carrier::Waiting { .. }) {
             self.retire().await;
-            self.retry = RETRY_FIRST;
+            self.retry = CREATION_RETRY_FIRST;
             self.acquire(1);
         }
         self.address()
@@ -310,11 +321,15 @@ impl Link {
     fn acquire(&mut self, attempt: u64) {
         let (cancel, mut cancelled) = watch::channel(false);
         let (executable, local_origin) = (self.executable.clone(), self.local_origin.clone());
+        // The App owns one Link at a time. Attempt one starts a new acquisition in the session.
+        public_address_fact(log::Level::Info, json!({
+            "event": "public_address_attempt_started", "attempt": attempt,
+        }));
         let task = tokio::spawn(async move {
             let stopped = async move {
                 let _ = cancelled.wait_for(|cancelled| *cancelled).await;
             };
-            start(&executable, &local_origin, stopped)
+            start(&executable, &local_origin, attempt, stopped)
                 .await
                 .map_err(|failure| failure.ended)
         });
@@ -326,23 +341,32 @@ impl Link {
             Carrier::Published { tunnel, .. } => {
                 tunnel.close().await;
             }
-            Carrier::Acquiring { cancel, task, .. } => {
+            Carrier::Acquiring { attempt, cancel, task } => {
                 cancel.send_replace(true);
                 // An acquisition that had just finished hands its carrier over to be closed.
-                if let Ok(Ok(tunnel)) = task.await {
-                    tunnel.close().await;
-                }
+                let ended = match task.await {
+                    Ok(Ok(tunnel)) => tunnel.close().await,
+                    Ok(Err(ended)) => ended,
+                    Err(_) => Ended::of("tunnel-stopped"),
+                };
+                record_attempt_result(attempt, "cancelled", Some(ended));
             }
-            Carrier::Waiting { .. } | Carrier::Unavailable(_) => {}
+            Carrier::Waiting { attempt, .. } => {
+                public_address_fact(log::Level::Info, json!({
+                    "event": "public_address_retry_cancelled", "attempt": attempt,
+                }));
+            }
+            Carrier::Unavailable(_) => {}
         }
     }
 }
 
 /// The provider owns registration and transport fallback until the caller cancels. A returned tunnel is closed
 /// after the caller has drained its local service, preserving ordered App shutdown.
-pub async fn start(
+async fn start(
     executable: &Path,
     local_origin: &str,
+    attempt: u64,
     cancelled: impl Future<Output = ()>,
 ) -> std::result::Result<Tunnel, Failure> {
     let config = TemporaryConfig::new().map_err(|error| Failure::new("tunnel-start", error))?;
@@ -382,7 +406,7 @@ pub async fn start(
     let job = piik_native::windows_job::Job::new()
         .map_err(|error| Failure::new("tunnel-start", error))?;
     let mut child = command.spawn().map_err(|error| {
-        log::warn!(target: "piik.app", "{}", serde_json::json!({"event":"tunnel_spawn_failed","kind":format!("{:?}",error.kind()), "osError":error.raw_os_error()}));
+        log::warn!(target: "piik.app", "{}", json!({"event":"tunnel_spawn_failed","attempt":attempt,"kind":format!("{:?}",error.kind()), "osError":error.raw_os_error()}));
         Failure::new(
             if matches!(
                 error.kind(),
@@ -422,7 +446,7 @@ pub async fn start(
         #[cfg(windows)]
         let _job = job;
         let _config = config;
-        let result = supervise(&mut child, stdout, stderr, ready, stopped).await;
+        let result = supervise(&mut child, stdout, stderr, ready, stopped, attempt).await;
         // Join the child before releasing its temporary configuration.
         if child.try_wait()?.is_none() {
             child.kill().await.context("public tunnel could not stop")?;
@@ -460,6 +484,7 @@ async fn supervise(
     stderr: impl AsyncRead + Unpin,
     ready: oneshot::Sender<String>,
     mut stopped: oneshot::Receiver<()>,
+    attempt: u64,
 ) -> Result<Ended> {
     let (mut stdout, mut stderr) = (BufReader::new(stdout), BufReader::new(stderr));
     // Each pipe keeps its partial line, or None while skipping an oversized one.
@@ -516,8 +541,9 @@ async fn supervise(
                 progress = observed;
             }
             if progress != previous {
-                let provider = Ended { progress, ..Ended::of("tunnel-progress") }.provider();
-                log::info!(target: "piik.app", "{}", serde_json::json!({"event":"tunnel_progress","provider":provider}));
+                public_address_fact(log::Level::Info, json!({
+                    "event": "tunnel_progress", "attempt": attempt, "provider": progress.provider(),
+                }));
             }
             // Dependency output is consumed, not forwarded: it may include
             // credentials and private path identifiers as structured fields.
@@ -746,7 +772,7 @@ mod tests {
             let (ready, _registered) = oneshot::channel();
             let (stop, stopped) = oneshot::channel();
             let mut owner = tokio::spawn(async move {
-                supervise(&mut child, tokio::io::empty(), pipe, ready, stopped).await.unwrap()
+                supervise(&mut child, tokio::io::empty(), pipe, ready, stopped, 1).await.unwrap()
             });
             tokio::task::yield_now().await;
             if drain {
@@ -771,7 +797,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_provider_rejection_reaches_the_existing_report_without_its_message() {
+    async fn quick_tunnel_attempts_reach_the_report_without_provider_text_or_addresses() {
         use std::io::Read;
 
         let directory = tempfile::tempdir().unwrap();
@@ -782,43 +808,118 @@ mod tests {
         let script = "#!/bin/sh\nprintf '%s\\n' 'quick tunnel provisioning failed with status 429: opaque-mock-content' >&2\nexit 1\n";
         std::fs::write(&program, script).unwrap();
         piik_native::diagnostics::install().unwrap();
+        let baseline = piik_native::diagnostics::current_sequence();
         let mut link = Link::acquiring(program.clone(), LOCAL.into());
         let before = Instant::now();
         let waiting = next(&mut link).await;
         let Address::Waiting { attempt: 1, failure: ended, retry_at } = waiting else { panic!("expected the provider failure") };
         assert!(retry_at >= before + Duration::from_secs(5));
         assert!(retry_at <= Instant::now() + Duration::from_secs(10));
-        // Read at once: the tail is bounded, and the process's other tests write to it too.
-        let facts = serde_json::to_string(&piik_native::diagnostics::session_tail(0)).unwrap();
         assert_eq!(ended.status, Some(1));
+        assert_eq!(ended.provider(), Some(json!({"stage":"allocation-http-status","httpStatus":429})));
         assert_eq!(link.replace().await, waiting, "another request shares the scheduled retry");
         assert!(timeout(Duration::from_millis(100), link.changed()).await.is_err(), "retry waits for backoff");
+        tokio::time::pause();
         assert_eq!(next(&mut link).await, Address::Acquiring { attempt: 2 });
+        tokio::time::resume();
         assert!(Instant::now() >= retry_at);
         let before = Instant::now();
         let Address::Waiting { attempt: 2, retry_at, .. } = next(&mut link).await else { panic!("expected a second provider failure") };
         assert!(retry_at >= before + Duration::from_secs(10));
         assert!(retry_at <= Instant::now() + Duration::from_secs(20));
+
+        stand_in::create(directory.path(), "recovered-address");
+        tokio::time::pause();
+        assert_eq!(tokio::time::timeout_at(retry_at + Duration::from_secs(1), link.changed()).await.unwrap(), Address::Acquiring { attempt: 3 });
+        tokio::time::resume();
+        assert_eq!(next(&mut link).await, published("recovered-address", None));
+
+        stand_in::end(directory.path());
+        assert!(matches!(next(&mut link).await, Address::Unavailable(_)));
+        std::fs::write(&program, script).unwrap();
+        assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
+        let Address::Waiting { attempt: 1, retry_at, .. } = next(&mut link).await else { panic!("expected a failed replacement") };
+        assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
         assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
         tokio::time::pause();
         let after_retry = retry_at + Duration::from_secs(1);
         assert!(tokio::time::timeout_at(after_retry, link.changed()).await.is_err(), "cancelled backoff never starts another child");
         tokio::time::resume();
 
-        stand_in::create(directory.path(), "recovered-address");
+        let hold = directory.path().join("hold.txt");
+        std::fs::write(&hold, "").unwrap();
+        std::fs::remove_file(directory.path().join("starts.txt")).unwrap();
+        stand_in::create(directory.path(), "held-address");
         assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
-        assert_eq!(next(&mut link).await, published("recovered-address", None));
+        stand_in::wait_for_start(directory.path()).await;
+        assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
         link.close().await;
+
+        stand_in::create(directory.path(), "first-attempt-address");
+        std::fs::remove_file(hold).unwrap();
+        let mut link = Link::acquiring(program, LOCAL.into());
+        assert_eq!(next(&mut link).await, published("first-attempt-address", None));
+        link.close().await;
+
         let mut output = std::io::Cursor::new(Vec::new());
         piik_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", Default::default()).unwrap();
         let mut zip = zip::ZipArchive::new(output).unwrap();
         let mut events = String::new();
         zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
-        assert_eq!(ended.provider(), Some(serde_json::json!({"stage":"allocation-http-status","httpStatus":429})));
-        assert!(events.contains("public_address_ended"));
-        assert!(facts.contains("allocation-http-status"));
-        assert!(!facts.contains("opaque-mock-content"));
-        assert!(!events.contains("opaque-mock-content"));
+        let facts: Vec<serde_json::Value> = events.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record["sequence"].as_u64().unwrap() > baseline)
+            .filter_map(|record| serde_json::from_str(record["message"].as_str()?).ok())
+            .collect();
+        let relevant = facts.iter().filter_map(|fact| {
+            let event = fact["event"].as_str()?;
+            event.starts_with("public_address_").then_some((event, fact))
+        }).collect::<Vec<_>>();
+        let expected = [
+            ("public_address_attempt_started", 1, None),
+            ("public_address_attempt_finished", 1, Some("failed")),
+            ("public_address_retry", 1, None),
+            ("public_address_attempt_started", 2, None),
+            ("public_address_attempt_finished", 2, Some("failed")),
+            ("public_address_retry", 2, None),
+            ("public_address_attempt_started", 3, None),
+            ("public_address_attempt_finished", 3, Some("succeeded")),
+            ("public_address_attempt_started", 1, None),
+            ("public_address_attempt_finished", 1, Some("failed")),
+            ("public_address_retry", 1, None),
+            ("public_address_retry_cancelled", 1, None),
+            ("public_address_attempt_started", 1, None),
+            ("public_address_attempt_finished", 1, Some("cancelled")),
+            ("public_address_attempt_started", 1, None),
+            ("public_address_attempt_finished", 1, Some("succeeded")),
+        ];
+        // Other tests can write to the same recorder. Only this test schedules a 429 retry or
+        // reaches attempts two and three.
+        let mut remaining = relevant.iter();
+        for (event, attempt, outcome) in expected {
+            let (_, fact) = remaining.find(|(kind, fact)| {
+                *kind == event && fact["attempt"] == attempt && fact["outcome"].as_str() == outcome
+                    && (outcome != Some("failed") || fact["provider"]["httpStatus"] == 429)
+            }).unwrap_or_else(|| panic!("missing {event} {attempt} {outcome:?} in {relevant:?}"));
+            if outcome == Some("failed") {
+                assert_eq!(fact["provider"]["stage"], "allocation-http-status");
+                assert_eq!(fact["status"], 1);
+            } else if outcome == Some("succeeded") {
+                assert_eq!(fact["provider"]["stage"], "edge-registered");
+            } else if event == "public_address_retry" {
+                let delay = fact["delayMs"].as_u64().unwrap();
+                assert!(if attempt == 1 { (5000..=10000).contains(&delay) } else { (10000..=20000).contains(&delay) });
+            }
+        }
+        assert_eq!(relevant.iter().filter(|(kind, fact)| *kind == "public_address_retry_cancelled" && fact["attempt"] == 1).count(), 1);
+        assert_eq!(relevant.iter().filter(|(kind, fact)| *kind == "public_address_attempt_finished" && fact["provider"]["httpStatus"] == 429).count(), 3);
+        assert!(facts.iter().any(|fact| {
+            fact["event"] == "tunnel_progress" && fact["attempt"] == 2
+                && fact["provider"] == json!({"stage":"allocation-http-status","httpStatus":429})
+        }));
+        for private in ["opaque-mock-content", "recovered-address", "held-address", "first-attempt-address"] {
+            assert!(!events.contains(private));
+        }
     }
 
     #[tokio::test]
@@ -867,6 +968,26 @@ mod tests {
         assert_eq!(next(&mut link).await, published("late-address", None));
         assert_eq!(std::fs::read_to_string(directory.path().join("starts.txt")).unwrap().lines().count(), 1);
         link.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_exit_before_edge_registration_uses_creation_backoff() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = stand_in::create(directory.path(), "unregistered-address");
+        #[cfg(windows)]
+        let script = "@echo off\r\ntype \"%~dp0origin.txt\"\r\nexit /b 1\r\n";
+        #[cfg(unix)]
+        let script = "#!/bin/sh\ncat \"$(dirname \"$0\")/origin.txt\"\nexit 1\n";
+        std::fs::write(&program, script).unwrap();
+        let mut link = Link::acquiring(program, LOCAL.into());
+        let before = Instant::now();
+        let Address::Waiting { attempt: 1, failure, retry_at } = next(&mut link).await else {
+            panic!("expected the acquisition to wait after edge registration failed");
+        };
+        assert_eq!(failure.status, Some(1));
+        assert_eq!(failure.progress, Progress::AwaitingEdgeRegistration);
+        assert!(retry_at >= before + Duration::from_secs(5));
+        assert!(retry_at <= Instant::now() + Duration::from_secs(10));
     }
 
     #[tokio::test]

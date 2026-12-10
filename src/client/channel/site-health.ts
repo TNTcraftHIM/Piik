@@ -7,7 +7,7 @@ export async function currentSiteResponds(signal: AbortSignal): Promise<boolean>
       signal: anySignal([signal, AbortSignal.timeout(5000)]),
     });
     if (!response.body) return false;
-    const expected = new TextEncoder().encode("piik-channel-prototype"), reader = response.body.getReader();
+    const expected = new TextEncoder().encode("piik-channel"), reader = response.body.getReader();
     let offset = 0;
     try {
       if (response.status !== 200) return false;

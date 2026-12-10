@@ -378,14 +378,11 @@ pub fn launcher_open_completed(status: u16, duration_ms: u128, milestones: &Laun
     RECORDER.launcher_open_completed(status, duration_ms, milestones);
 }
 
-/// Records the App tunnel exit without provider output or the public address.
-pub fn public_address_ended(reason: &'static str, status: Option<i32>, provider: Option<&serde_json::Value>) {
+/// Records a fixed App tunnel lifecycle fact without provider output or the public address.
+pub fn public_address_fact(level: log::Level, fact: serde_json::Value) {
     if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
-        let fact = serde_json::json!({
-            "event": "public_address_ended", "reason": reason, "status": status, "provider": provider
-        });
         buffer.note_session(fact.clone());
-        buffer.push(&Record::builder().level(log::Level::Warn)
+        buffer.push(&Record::builder().level(level)
             .args(format_args!("{fact}")).build(), "piik.app");
     }
 }

@@ -38,7 +38,7 @@ npm run dev
 ```
 
 In a second terminal, follow [Rust Server startup](../crates/server/README.md#run)
-with `PIIK_CHANNEL_WEB_ORIGIN=http://127.0.0.1:8787` for this development UI.
+with `PIIK_PORT=8791` and `PIIK_WEB_ORIGIN=http://127.0.0.1:8787` for this development UI.
 It describes the private startup keys and listener configuration;
 [saved data and files](../crates/server/README.md#saved-data-and-files)
 covers storage.

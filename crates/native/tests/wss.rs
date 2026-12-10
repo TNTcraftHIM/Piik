@@ -9,7 +9,7 @@ async fn hosting_starts_wss_tls_and_cancels_an_unfinished_handshake() {
     let (stop, stopped) = oneshot::channel();
     let hosting = tokio::spawn(run(
         Config {
-            url: format!("wss://{address}/prototype/channel"),
+            url: format!("wss://{address}/channel"),
             origin: format!("https://{address}"),
             name: "TLS fixture".into(),
             owner_key: None,

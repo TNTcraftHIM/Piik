@@ -133,7 +133,7 @@ test("hash invitation admission cannot replay an older room after navigation", a
 });
 
 test("a room switch writes an address for the selected room and discards the previous room invite", () => {
-  const location = new URL("https://channel.test/?debug=1#room=first&invite=old-key&owner=owner-key&launch=launch-key&piik-client=1");
+  const location = new URL("https://channel.test/?debug=1#room=first&invite=old-key&owner=owner-key&launch=launch-key&piik-app=1");
   const page = { piikChannelRoom: "remembered", piikRoomPane: "chat" };
   const entry = { state: page };
   const replaceState = vi.fn((state, _title, url) => { entry.state = state; location.href = String(url); });
@@ -143,11 +143,11 @@ test("a room switch writes an address for the selected room and discards the pre
   rememberRoom("first");
   expect(new URLSearchParams(location.hash.slice(1)).get("invite")).toBe("old-key");
   rememberRoom("second room");
-  expect(location.href).toBe("https://channel.test/?debug=1#room=second+room&owner=owner-key&launch=launch-key&piik-client=1");
+  expect(location.href).toBe("https://channel.test/?debug=1#room=second+room&owner=owner-key&launch=launch-key&piik-app=1");
   expect(history.state).toEqual({ ...page, piikChannelRoom: "second room" });
   expect(selectedRoom()).toBe("second room");
   rememberRoom("");
-  expect(location.href).toBe("https://channel.test/?debug=1#owner=owner-key&launch=launch-key&piik-client=1");
+  expect(location.href).toBe("https://channel.test/?debug=1#owner=owner-key&launch=launch-key&piik-app=1");
   expect(selectedRoom()).toBe("");
 });
 

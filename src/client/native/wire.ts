@@ -4,7 +4,7 @@ import { watchFormatSchema } from "../../shared/watch-format";
 
 const utf8Bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 
-const voiceShortcutStatusSchema = z.enum(["registered", "unavailable", "unbound"]);
+const voiceShortcutStatusSchema = z.string().min(1);
 export const nativeVoiceShortcutsReportSchema = z.object({
   microphone: voiceShortcutStatusSchema, listening: voiceShortcutStatusSchema,
 });
@@ -165,6 +165,12 @@ export type EncodingExecution = "auto" | "hardware" | "software";
 
 export const nativeVideoCodecSchema = z.enum(["h264", "vp8"]);
 
+export function captureCodec(name: string) {
+  const codec = nativeVideoCodecSchema.safeParse(name);
+  if (!codec.success) throw new Error("capture_codec_unsupported");
+  return codec.data;
+}
+
 const remoteControlRequestSchema = z.object({
   id: opaqueIdentifierSchema,
   peerId: opaqueIdentifierSchema,
@@ -173,4 +179,11 @@ const remoteControlRequestSchema = z.object({
 
 export type RemoteControlRequest = z.infer<typeof remoteControlRequestSchema>;
 
-export const remoteControlStateSchema = z.object({ mode: remoteControlModeSchema, platform: z.string().min(1), requests: z.array(remoteControlRequestSchema), gamepad: z.boolean().optional(), simultaneous: z.boolean().optional() });
+const remoteControlRequestsSchema = z.array(z.union([
+  remoteControlRequestSchema,
+  z.object({
+    state: z.string().min(1).refine(state => !Object.hasOwn(remoteControlRequestSchema.shape.state.enum, state)),
+  }).transform(() => null),
+])).transform(requests => requests.filter(request => request !== null));
+
+export const remoteControlStateSchema = z.object({ mode: remoteControlModeSchema, platform: z.string().min(1), requests: remoteControlRequestsSchema, gamepad: z.boolean().optional(), simultaneous: z.boolean().optional() });

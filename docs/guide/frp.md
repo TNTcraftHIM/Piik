@@ -35,7 +35,7 @@ Apply the settings for your Server version to its existing configuration and res
 | Version | Local web port | Public HTTPS address |
 | --- | --- | --- |
 | 2.x Server | `PORT=8787` | `PUBLIC_BASE_URL=https://piik.example.nyat.app:21080` |
-| 3.0 Server | `PIIK_CHANNEL_PORT=8787` | `PIIK_CHANNEL_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |
+| 3.0 Server | `PIIK_PORT=8787` | `PIIK_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |
 
 Enter the origin through the port. Piik adds the room path and any private invitation details when you copy the invitation.
 
@@ -52,6 +52,6 @@ Copy the **full invitation** from the room or show its QR code. Ask a friend to 
 Create a separate UDP tunnel and note the public IP and UDP port assigned by the provider. Keep the existing address for the web tunnel.
 
 - **2.x Server.** Set both the tunnel's local port and `SFU_UDP_PORT` to its assigned public UDP port. Set `SFU_PUBLIC_IP` to the node's public IPv4 address. [2.x media forwarding settings](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md#using-a-managed-frp-provider)
-- **3.0 Server.** Forward the tunnel to `PIIK_CHANNEL_UDP_PORT` and set `PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` to the actual public `IP:port`. Then enable [server forwarding](../../crates/server/README.md#server-forwarding) on the Server.
+- **3.0 Server.** Forward the tunnel to `PIIK_UDP_PORT` and set `PIIK_UDP_PUBLIC_ADDRESS` to the actual public `IP:port`. Then enable [server forwarding](../../crates/server/README.md#server-forwarding) on the Server.
 
 </details>

@@ -91,7 +91,7 @@ fn fixture_with_diagnostic_hosts(sites: &[&str]) -> (
     );
     let router = routes()
         .route("/health", get(health))
-        .route("/api/client-launcher/debug/export", post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)))
+        .route("/api/app-launcher/debug/export", post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(middleware::from_fn_with_state(app.clone(), access))
         .with_state(app);
@@ -427,7 +427,7 @@ async fn post_and_delete_keep_existing_authenticated_page_requests_and_expose_on
 async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_exact_scope() {
     const OTHER: &str = "https://another-site.example";
     let (_dir, router, _permit, _snapshot, _requests) = fixture_with_diagnostic_hosts(&[ORIGIN, OTHER]);
-    let path = "/api/client-launcher/debug/export";
+    let path = "/api/app-launcher/debug/export";
     let report = |source| json!({"source":source,"page":{"partial":true},"options":{"includeNetworkAddresses":true}}).to_string();
     let linked = report(json!({"mode":"linked","scope":ORIGIN}));
     for remote in [ORIGIN, OTHER] {

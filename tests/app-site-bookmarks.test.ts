@@ -43,7 +43,7 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     addEventListener: focusEvents.addEventListener.bind(focusEvents),
     removeEventListener: focusEvents.removeEventListener.bind(focusEvents),
   });
-  vi.stubGlobal("location", new URL("https://launcher.example/client"));
+  vi.stubGlobal("location", new URL("https://launcher.example/app"));
   const fetchBookmarks = vi.fn()
     .mockResolvedValueOnce(Response.json({ bookmarks: [{ id: "1", name: "Evening", origin: "https://evening.example" }] }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
@@ -87,7 +87,7 @@ test("canceling Open leaves a newer attempt in charge of Browser navigation", as
   const events = new EventTarget();
   Object.assign(window, { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
   const assign = vi.fn();
-  vi.stubGlobal("location", Object.assign(new URL("https://launcher.example/client"), { assign }));
+  vi.stubGlobal("location", Object.assign(new URL("https://launcher.example/app"), { assign }));
   let finishFirst!: (result: { opened: boolean }) => void;
   let finishRetry!: (result: Response) => void;
   const fetchSite = vi.fn()
@@ -123,7 +123,7 @@ test("bookmark writes wait for the invitation request to release its certificate
   const { root, container, dispatch } = mountReactDOM();
   const events = new EventTarget();
   Object.assign(window, { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
-  vi.stubGlobal("location", new URL("https://launcher.example/client"));
+  vi.stubGlobal("location", new URL("https://launcher.example/app"));
   const bookmark = { id: "1", name: "Friday", origin: "https://saved.example" };
   const fetchLauncher = vi.fn()
     .mockResolvedValueOnce(Response.json({ bookmarks: [] }))
@@ -149,7 +149,7 @@ test("bookmark writes wait for the invitation request to release its certificate
     await act(() => dispatch("change", Object.assign(invitation.getElementsByTagName("input")[0], { type: "text", value: "https://invite.example" })));
     await act(() => dispatch("submit", invitation));
     expect(container.textContent).toContain("Checking the channel address");
-    expect(fetchLauncher.mock.calls[1][0]).toBe("/api/client-launcher/open");
+    expect(fetchLauncher.mock.calls[1][0]).toBe("/api/app-launcher/open");
     const saveBlocked = save().hasAttribute("disabled");
     await act(() => dispatch("submit", bookmarkForm));
     expect(fetchLauncher).toHaveBeenCalledTimes(2);
@@ -159,7 +159,7 @@ test("bookmark writes wait for the invitation request to release its certificate
     expect(fetchLauncher.mock.calls[1][1].signal.aborted).toBe(true);
     expect(save().hasAttribute("disabled")).toBe(false);
     await act(async () => dispatch("submit", bookmarkForm));
-    expect(fetchLauncher.mock.calls[2][0]).toBe("/api/client-launcher/bookmarks");
+    expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/bookmarks");
     expect(container.textContent).toContain(bookmark.name);
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

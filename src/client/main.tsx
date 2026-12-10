@@ -17,7 +17,7 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
       case "/__status-preview": return (await import("./pages/StatusPreviewPage")).StatusPreviewPage;
     }
   }
-  if (location.pathname === "/client" || location.pathname === "/client/") {
+  if (location.pathname === "/app" || location.pathname === "/app/") {
     if (new URLSearchParams(location.hash.slice(1)).has(linkedDiagnosticParameter)) {
       return (await import("./pages/AppDiagnosticPage")).AppDiagnosticPage;
     }
