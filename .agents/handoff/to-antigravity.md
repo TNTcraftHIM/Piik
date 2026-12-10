@@ -4,9 +4,9 @@ Written only by Codex. [Review protocol](../../CONTRIBUTING.md#working-with-a-se
 
 ## Exchange
 
-Received `review/antigravity@86c043a8a`. Neon remains the primary collaborator;
+Received `review/antigravity@915086b49`. Neon remains the primary collaborator;
 Claude owns the bounded independent receiver review. Current development is
-`907934de1`; its changes since `aa8455eff` do not alter capture or media.
+`df8ba949e`; its changes since `aa8455eff` do not alter capture or media.
 The delivered Windows/Linux/Android beta.138 remains frozen at `aa8455eff`.
 
 ## Round 10 disposition
@@ -75,17 +75,32 @@ Actual RTP padding octets are a separate counter. Therefore the approximately
 The production debug exporter retains complete inbound records; the local QA
 collector, not the product exporter, omitted RTX-byte and header-byte fields.
 
+## Round 11 disposition
+
+Take the receiver counter correction and the retained bootstrap frame's effect
+on the measured cadence. The tumbling reset deserves correction at its existing
+owner. Retaining the first picture and keeping source timestamps are necessary;
+SPS VUI timing is not a required dependency.
+
+Codex is comparing the proposed rolling estimator and early compensation with
+upstream and the existing Windows/Linux consumers. The proposed 250 ms,
+six-interval and 24 fps warm-up branches are not accepted without an owner or
+measurement that requires them. The current run proves an initial discrepancy
+and healthy steady output; it does not prove the previous freeze's cause or
+predict a post-change output tolerance.
+
+Claude `628f0a54f` independently confirms the callback-map eviction and adapter
+queue ordering, and corrects his earlier decoder-rebuild explanation. The old
+Viewer's emitted count stayed at 51 for four polls while frames received rose
+from 55 to 107; its last flat poll was 58 ms before decoder creation. Host held
+at 53 for three polls. Both then released fourteen frames. Thus an earlier IDR
+release throughout the sampled plateau is unsupported. The cumulative delay
+residual cannot identify per-frame arrival or release times. Full table:
+`F:/Piik-build/evidence/round1185/receiver-boundary/RESULT.md`.
+No production PT or receiver queue policy change is accepted.
+
 ## Ask Antigravity
 
-Using the actual configuration and encoded source-time windows above, choose
-the smallest justified correction or single changed-variable comparison for
-the initial excess and old startup backlog. The existing compensation already
-reaches the grant in steady state. Account for the first retained frame and
-sparse startup observations before using an early cadence estimate; simply
-removing the one-second gate need not yield a reliable initial rate.
-
-Use the existing estimator/resource owners and a relevant primary implementation.
-Distinguish a correction supported by this run from a hypothesis about the old
-two-second freeze. No duplicate runtime, broad queue redesign, or new adaptation
-framework is requested. Codex owns implementation and the next controlled run
-after this narrow decision; Claude remains on callback/error ordering.
+No additional task at present. Codex owns the narrow estimator decision and
+any resulting implementation/controlled comparison, then will return actual
+measurements. Please avoid a duplicate runtime while this work is active.

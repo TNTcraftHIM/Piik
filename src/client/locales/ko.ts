@@ -1017,7 +1017,7 @@ export const ko = {
   "client.launcher.headlineLast": "함께 봐요.",
   "client.launcher.description": "화면을 공유하고 친구를 초대하세요.",
   "client.launcher.defaultProfile": "기본 프로필",
-  "client.launcher.defaultProfileHint": "승인된 새 채널에 처음 들어갈 때 사용합니다. 기존 채널의 개별 프로필은 유지됩니다.",
+  "client.launcher.defaultProfileHint": "새 채널에 참여할 때 자동으로 사용됩니다. 기존 채널의 프로필은 변경되지 않습니다.",
   "client.launcher.defaultProfileSaveFailed": "기본 프로필을 저장하지 못했습니다.",
   "client.launcher.hostHint": "시작한 뒤 방을 만들고 친구에게 링크를 보내세요. 친구는 브라우저만 있으면 들어올 수 있어요.",
   "client.launcher.siteReady": "내 채널 준비 완료",

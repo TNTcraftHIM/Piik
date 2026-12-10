@@ -202,7 +202,20 @@ describe("Offline-list directory cleanup", () => {
       expect(hideButtons).toHaveLength(1);
       expect(hideButtons[0].getAttribute("aria-label")).toBe("Hide OfflineFriend from offline list");
 
-      // The button hides at once; bumped directoryVersion refreshes directory and drops OfflineFriend.
+      const panel = container.getElementsByTagName("aside")[0] as unknown as HTMLElement;
+      const heading = container.getElementsByTagName("h2")[0] as unknown as HTMLElement;
+      const trigger = hideButtons[0] as unknown as HTMLButtonElement;
+      const control = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class") === "c3-person-hide-control") as unknown as HTMLDivElement;
+      const body = document.createElement("body");
+      Object.assign(document, { body, activeElement: trigger });
+      Object.assign(control, { closest: () => panel });
+      Object.assign(panel, { isConnected: true, querySelectorAll: () => [trigger], querySelector: () => heading });
+      const headingFocus = vi.spyOn(heading, "focus");
+      let acknowledgeHide!: () => void;
+      const reply = new Promise<void>(resolve => { acknowledgeHide = resolve; });
+      hideOfflineMember.mockImplementationOnce(() => { hidden = true; return reply; });
+
+      // The authority broadcasts the updated directory before acknowledging the command.
       await act(async () => {
         dispatch("click", hideButtons[0]);
         await Promise.resolve();
@@ -217,6 +230,10 @@ describe("Offline-list directory cleanup", () => {
       });
       expect(container.textContent).not.toContain("OfflineFriend");
       expect(container.textContent).toContain("Users2");
+      expect(headingFocus).not.toHaveBeenCalled();
+      Object.assign(document, { activeElement: body });
+      await act(async () => { acknowledgeHide(); });
+      expect(headingFocus).toHaveBeenCalledOnce();
 
       // Error handling when member comes online right before hide.
       hidden = false;

@@ -468,8 +468,9 @@ Each reusable component loads the styles required for its own appearance and
 state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
-Channel's More opens personal settings and help, plus People on a phone. In the App launcher, More
-contains language, theme and help.
+Channel personal settings open beside the user's profile. More contains help,
+diagnostic export and available media cleanup, plus People on a phone. In the
+App launcher, More contains language, theme and help.
 `segmented-control.css` owns the sliding treatment for language, mode selection,
 tabs and native radio groups. Consumers supply selection and layout; they do
 not duplicate the selected colours or press animation. Language choices keep
