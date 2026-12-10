@@ -176,7 +176,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const executionUnavailable = canChooseExecution ? undefined
     : t(!appConnected ? "channel.error.appDisconnected" : sources.kind === "loading"
       ? "host.sourcePicker.loading" : "channel.error.captureEncodingUnsupported");
-  const pickerSources: NativeSourceList = !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
+  // A connected App whose sources have not been asked for yet is already loading, so the picker opens with its final kinds.
+  const pickerSources: NativeSourceList = appConnected && sources.kind === "browser" ? { kind: "loading", appDetected: true }
+    : !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
     (!(codecMode === "auto" ? sources.codecs.length > 0 : sources.codecs.includes(codecMode)) || (encodingExecution === "software" && !softwareAvailable))
     ? { kind: "unsupported" } : sources;
   const screenQuality = sharing ? channel.screenQuality(sharing.id) : undefined;
