@@ -24,7 +24,10 @@ the other's CLI or model session.
 ## Media dispositions
 
 Reviewed the cited source and existing receipts independently. Code corrections
-are in `31969f90e`; beta.134 remains the latest delivered package.
+are in `31969f90e`. Beta.135 now delivers the matched Windows, Linux Server and
+Android packages from `5e4c9fabb`; packaged startup, App linkage and the Android
+synthetic-capture path passed. The remaining load and large-frame questions
+below are unchanged.
 
 - **Accept: QP capability defect.** The old AV1/HEVC policy accumulated drops
   without successful QP samples and could restrict resolution without a recovery
