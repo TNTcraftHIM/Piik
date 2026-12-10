@@ -7,6 +7,18 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
+  Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP
+  entry. The App-to-App flow retained the original H264; the App's own WebView
+  and independent Chrome received separately derived compatible output.
+  Runtime encoding records and matching flow identities establish those paths.
+  Actual presentation progressed for 77 and 81 seconds respectively while
+  independent Opus continued on the same SSRC. Maximum presentation gaps were
+  3.05 and 2.83 seconds. This loopback control establishes compatible delivery,
+  not stable 60 fps, physical capture performance or WAN recovery. It does not
+  resolve the separate reported OBS cadence issue.
+  [Input and receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+
 - **Required-server H264 control.** A two-minute beta.129 local control carried
   a Browser's generated picture through the required Linux Server to another
   Browser. Two initial freezes totalled 875 ms; subsequent playback continued
