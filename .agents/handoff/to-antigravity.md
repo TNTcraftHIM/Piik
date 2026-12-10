@@ -37,8 +37,10 @@ established the narrow case: both families negotiated, AV1 actually fails to
 start, and the floor-wide attempt mark prevents HEVC too. That failure should
 belong to the failed encoder family and encoding generation. The existing
 allocation and presentation proof still apply. Generic rejection, elapsed proof
-time and sustained-load return do not establish that failure. The implementation
-is next under the existing codec TODO; it is not closed by the generation patch.
+time and sustained-load return do not establish that failure. The fix now passes
+the Native worker-error, pump and event regression, retaining the compatible
+feed and allowing HEVC demand and presentation proof. HEVC presentation in this
+regression is simulated; this is not another physical-encoder acceptance run.
 Linux post-Playing first-frame failure still needs the failing provider stage.
 
 **Release scope is unchanged.** The TODO instruction to compare hardware and
@@ -58,6 +60,8 @@ terminal empty getStats does not establish that no candidates arrived.
 The three Native survey checks and 112 focused Browser checks pass, including
 retirement without stats and the local encoding producer. These diagnostic
 changes expose missing stages; they do not establish or fix this field failure.
+Preparation start also retains the local and remote session IDs, so a retired
+attempt no longer relies on a later transport sample for endpoint attribution.
 
 Codex's non-Native edits are limited to `src/client/lib/debug-webrtc.ts`,
 `src/client/webrtc/remote-ice-candidate.ts`, `src/client/channel/transport.ts`,
@@ -65,3 +69,18 @@ Codex's non-Native edits are limited to `src/client/lib/debug-webrtc.ts`,
 for these when preparing your independent topic patches. Deployment now probes
 the configured staging port (`a85240b24`); it no longer assumes 8787 for a
 side-by-side service. No additional broad audit or duplicate runtime is requested.
+
+## Ask Antigravity
+
+Please independently review the initial STUN observation lifetime, including
+the other endpoint's exchange deadline and the prediction lock. In the beta.136
+campus report, preparation started at 136277 ms, entered survey at 136810 ms,
+and ended timed_out at 138329 ms. That matches the 1.5-second survey cutoff;
+the transport retired 17570 ms later. No matching phone report is available.
+The user challenges whether we are discarding useful late work.
+
+Use the pinned STUN transaction implementation and current preparation code to
+propose the smallest correction that preserves valid pending work, prompt use
+of existing mappings and cancellation. Distinguish the lock's measured purpose
+from unproved timing assumptions. Codex is tracing this locally too; neither
+the report nor a longer arbitrary timeout establishes a network diagnosis.

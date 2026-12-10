@@ -180,6 +180,8 @@ pub(crate) struct Output {
     pub source: Uuid,
     #[cfg(feature = "capture")]
     pub trial_attempt: Option<video::Video>,
+    #[cfg(feature = "capture")]
+    pub failed_picture_encoders: Vec<CarrierFamily>,
     /// Whether the latest video batch actually sent was a compatible floor for another AV1 trial.
     pub delivered: Arc<std::sync::atomic::AtomicBool>,
     pub stream: String,
@@ -396,6 +398,8 @@ impl Output {
             id,
             #[cfg(feature = "capture")]
             trial_attempt: None,
+            #[cfg(feature = "capture")]
+            failed_picture_encoders: Vec::new(),
             delivered,
             source: source.id,
             stream,
@@ -548,6 +552,14 @@ impl Output {
     pub fn codecs(&self) -> Vec<RtpCodecParameters> {
         self.negotiated.borrow().clone().unwrap_or_default()
     }
+    #[cfg(feature = "capture")]
+    pub fn encoding_codecs(&self) -> Vec<RtpCodecParameters> {
+        let mut codecs = self.codecs();
+        if self.wants_picture() {
+            codecs.retain(|format| self.picture_encoder_available(&format.rtp_codec));
+        }
+        codecs
+    }
     pub async fn prepare_picture(&mut self, pc: &Transport) -> Result<()> {
         for encoding in &self.encodings {
             if let Input::Video(input) = &encoding.input {
@@ -587,6 +599,7 @@ impl Output {
         if self.same_capture_encoding(source) { return; }
         self.encoder_formats = source.encoder_snapshot();
         self.trial_attempt = None;
+        self.failed_picture_encoders.clear();
         self.rejected_carrier = None;
         if let Some(input) = self.video_input().and_then(|i| i.upgrade()) {
             if let Some(feed) = input.presented_feed() {
@@ -601,8 +614,15 @@ impl Output {
         if let Some(picture) = &self.carrier_picture {
             return picture.codec().is_some_and(|actual| super::picture_compatible(actual, codec));
         }
+        #[cfg(feature = "capture")]
+        if !self.picture_encoder_available(codec) { return false; }
         self.encoder_formats.iter().any(|family| family.is_picture_candidate()
             && family.matching_format().mime_type.eq_ignore_ascii_case(&codec.mime_type))
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn picture_encoder_available(&self, codec: &RtpCodec) -> bool {
+        codec.carrier_family().is_none_or(|family| !self.failed_picture_encoders.contains(&family))
     }
 
     pub(crate) fn reject_carrier(&mut self, floor: &video::Video, family: CarrierFamily) {

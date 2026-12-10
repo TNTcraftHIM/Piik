@@ -675,7 +675,7 @@ impl Driver {
                         output.id,
                         output.video_inputs(),
                         *encoding,
-                        &output.codecs(),
+                        &output.encoding_codecs(),
                         Instant::now(),
                     ));
             }

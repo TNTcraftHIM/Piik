@@ -180,6 +180,8 @@ pub(crate) enum RtcPairEvent {
     PreparationStarted {
         initiator: bool,
         connection_id: Uuid,
+        session_id: Uuid,
+        peer_id: Uuid,
     },
     Preparation {
         step: PreparationStep,
@@ -981,7 +983,11 @@ mod tests {
     fn a_pair_keeps_the_last_fact_of_each_stage_and_the_oldest_pair_gives_its_place() {
         let mut pairs = Pairs::new();
         let first = Uuid::new_v4();
-        pairs.note(first, RtcPairEvent::PreparationStarted { initiator: true, connection_id: first });
+        let session = Uuid::new_v4();
+        let peer = Uuid::new_v4();
+        pairs.note(first, RtcPairEvent::PreparationStarted {
+            initiator: true, connection_id: first, session_id: session, peer_id: peer,
+        });
         pairs.note(
             first,
             RtcPairEvent::Mappings {
@@ -1008,7 +1014,7 @@ mod tests {
         assert_eq!(
             state,
             serde_json::json!([
-                {"stage":"preparation_started","initiator":true,"connection_id":first},
+                {"stage":"preparation_started","initiator":true,"connection_id":first,"session_id":session,"peer_id":peer},
                 {"stage":"mappings","local":"stable","remote":"irregular"},
                 {"stage":"preparation_finished","outcome":"succeeded"},
                 {"stage":"selected_pair","ipv6":false},

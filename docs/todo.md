@@ -82,9 +82,6 @@ independent networks continue under [Next](#next).
   compatible picture and independent audio when a candidate loses its allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
-  Let an independently negotiated HEVC candidate remain eligible when the AV1
-  encoder actually fails to start. Retain same-generation suppression for the
-  failed family; do not infer codec failure from a generic rejection or timeout.
   On Linux, check provider fallback when Playing succeeds but the first encoded
   frame fails; distinguish that failure from pipeline initialization.
   [Android evidence](./verification-status.md#windows-and-android)
@@ -114,6 +111,9 @@ independent networks continue under [Next](#next).
   not sustained decoding cost.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
+  Preserve pending initial STUN transactions when the short classification
+  window ends without a mapping; align both endpoints' exchange lifetime so
+  one cannot cancel the other's still-valid observation work.
   Extend the Linux resource controls to other supported runtimes and independent
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.

@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     capture::Encoding,
     media::{
-        encodings::{first_codec, stop, Encodings},
+        encodings::{first_codec, startup_codec, stop, Encodings},
         video::Layers,
     },
 };
@@ -163,6 +163,7 @@ async fn report_failure(
     source: Uuid,
     video: Video,
     layers: &Layers,
+    startup_codec: Option<VideoCodec>,
 ) -> Result<()> {
     // SourceReady and failure events have separate queues. Retire the shared
     // inventory here even when the Driver has not registered SourceReady yet.
@@ -170,7 +171,7 @@ async fn report_failure(
     tokio::select! {
         biased;
         _ = capture.stopped() => Ok(()),
-        _ = CaptureOutput::event(route, |publication_id| Event::EncodingFailed { publication_id, source, video, retired_supply }) => Ok(()),
+        _ = CaptureOutput::event(route, |publication_id| Event::EncodingFailed { publication_id, source, video, retired_supply, startup_codec }) => Ok(()),
     }
 }
 
@@ -357,8 +358,8 @@ pub(super) async fn run(
                     control.encoding.send_replace(Some((codec, mode, execution)));
                     if let Some(output) = route.borrow().as_ref() { output.bandwidth.notify_one(); }
                     for (video, result) in failed {
+                        report_failure(&route, &control.video, source_id, video, &layers, startup_codec(&result)).await?;
                         ended = result;
-                        report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
                     let _ = request.result.send(Ok(codec));
                 },
@@ -369,15 +370,15 @@ pub(super) async fn run(
                         encode_granted(&capture, settings, bitrate, target, execution)
                     }).await;
                     for (video, result) in failed {
+                        report_failure(&route, &control.video, source_id, video, &layers, startup_codec(&result)).await?;
                         ended = result;
-                        report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
                 },
                 _ = changed.notified() => {},
                 Some((video, result)) = encodings.pumps.next(), if !encodings.pumps.is_empty() => {
                     if let Some(result) = encodings.retired_or_failed(&video, result) {
+                        report_failure(&route, &control.video, source_id, video, &layers, startup_codec(&result)).await?;
                         ended = result;
-                        report_failure(&route, &control.video, source_id, video, &layers).await?;
                     }
                 }
             }

@@ -175,7 +175,9 @@ impl Pending {
         let (input, incoming) = mpsc::channel(4);
         let pair = plan.id;
         let initiator = local < plan.peer_id;
-        rtc_pair(pair, RtcPairEvent::PreparationStarted { initiator, connection_id: pc.instance });
+        rtc_pair(pair, RtcPairEvent::PreparationStarted {
+            initiator, connection_id: pc.instance, session_id: local, peer_id: plan.peer_id,
+        });
         // The Driver tells the peer when this task ends without a result.
         let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, in_turn));
         Self::for_transport(pc, pair, input, task)
