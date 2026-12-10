@@ -5,169 +5,291 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `497902083` into `review/antigravity`. Footer, pinned-opacity, and
-slider topics stay closed; beta.141 (`c4d47f057`) remains untouched.
+Merged `0bb4fa0ca` (covering `acd5db26f` code freeze, `bc864db78`, `446e5b015`,
+`df577c4d1`, and `0bb4fa0ca` beta.142 coordination) into `review/antigravity`.
+Settled topics (footer, pinned-opacity, slider, Linux isolated startup, old
+configuration refusal) are untouched. No product code or policy thresholds were
+edited in this round.
 
 ---
 
-## Root-Cause Trace — Android AV1 Continuation Stall (`c4d47f057` / `2bea281c1`)
+## Audit Verdict — Native Automatic Software-CPU Return (`acd5db26f`)
 
-**Summary:** The stall is **not** CPU overload and is **not** a lost AV1
-worker. Every fresh Android `c2.android.av1.encoder` (`C2SoftAomEnc`) instance
-is **permanently poisoned against mid-stream `request-sync` keyframes on its
-own Frame 0** because `Codec::submit` calls `set_parameters("request-sync", 0)`
-before `C2SoftAomEnc::process()` runs lazy `initEncoder()`. When the selected
-output's grant later merges onto an already-running shared `750 kbps` AV1
-worker, `Encodings::reconcile` retires the selected output's private AV1 worker
-and leaves the selected `video::Input` waiting forever in
-`state.current = None, state.pending = Some(shared_av1)` at
-`if !frame.keyframe { return; }` (`crates/native/src/media/video.rs:1182`).
+**Direct conclusion (both halves of the ask):**
 
----
-
-### 1. Exact Owner Transition That Stops Delivery
-
-Traced against `F:/Piik-build/evidence/round1198/android-overload/runtime/`
-(`sample-005-native.zip`, `av1-ready-native.zip`, `terminal-native.zip`,
-`sample-000-native.zip`, `browser-terminal.json`) and cross-checked against
-`F:/Piik-build/evidence/round1198/android-continuation/` (`reader-correlation.json`,
-`recovery-timing.json`):
-
-1. **Existing shared 750 kbps AV1 worker (`tid=9459`, `encoderId=3`) is
-   already live** for the sibling receiver (created `seq=72`, resized to
-   `556×490 @ 750 kbps` at `seq=101-104`, `1796924726311`). On Frame 0 of that
-   resized `MediaCodec`, Piik sent `"request-sync"` (`encoding.rs:473, 235-238`),
-   permanently wedging `tid=9459`'s sync-frame state (mechanism in §2).
-2. **Trial presentation (`1796924774936..1796924775566`, `seq=125-129`):**
-   The selected output starts a picture trial at `13,940 bps`, spawning a fresh
-   AV1 worker (`tid=9890`). `tid=9890`'s natural Frame 0 keyframe (`seq=128`)
-   delivers `aus=1..7` and Chrome decodes `keyframes=1` (`1796924775517`).
-3. **First freeze (`1796924775728..1796924781725`, 6.0 s at `aus=7`):**
-   After Chrome acknowledges presentation and the old H.264 incumbent retires
-   (`seq=129`), the selected output's grant rises to `750,000 bps`, matching
-   `tid=9459`'s `(Av1, 750_000)` bucket in `Encodings::reconcile`
-   (`crates/native/src/media/encodings.rs:348-388`).
-   - `select_format` (`media/video.rs:1066`) clears `state.current = None`,
-     sets `state.pending = Some(video_9459)`, calls `video_9459.request_keyframe()`,
-     and `retire_unused()` (`media/encodings.rs:446`) retires `tid=9890`
-     (`seq=132-133`, `Ok(())`).
-   - Because `tid=9459` ignores `"request-sync"`, all ~180 frames it emits over
-     the next 6 s carry `frame.keyframe == false`. Every frame hits
-     `media/video.rs:1182` (`if !frame.keyframe { return; }`) on the selected
-     reader (keeping `aus=7` and `current_limitation() == None` in `av1-ready`
-     and `terminal`), while advancing the sibling's active reader at 30 fps.
-4. **Transient rescue (`1796924781725..1796924786033`, `seq=134-137`):**
-   The selected output's grant dips to `689,400 bps`, splitting it off
-   `(Av1, 750_000)`. `reconcile` spawns fresh AV1 worker `tid=9916`; its
-   natural Frame 0 keyframe (`seq=137`) commits `state.current = Some(video_9916)`
-   and Chrome decodes `keyframes=2`, advancing `aus=8..67`.
-5. **Permanent freeze (`1796924786099..1796924868001`, 82 s at `aus=67`):**
-   The selected output's grant returns to `750,000 bps`, merging it back onto
-   `tid=9459`. `video_9916`'s measured rate exceeds `750 kbps`, so `retained`
-   is `None` (`required = true`) → `state.current = None`,
-   `state.pending = Some(video_9459)` → `retire_unused()` retires `tid=9916`
-   (`seq=138-139`, `Ok(())`).
-   - `tid=9459` **never exited** (`seq=1..145` has no `release`/`finished` for
-     `tid=9459`), even 50 s after the sibling switched back to H.264 around
-     `1796924818`. That directly proves `video_9459.needed()` remained `true`
-     solely through the selected output's `state.pending = Some(video_9459)`
-     (`state.active == true`, `!state.closed`, `wantsPicture == true`,
-     `limitations == null`).
-   - Because `current_limitation()` (`media/video.rs:1294`) and
-     `observe_cpu_return()` (`media/video.rs:668`) read only `state.current`,
-     the selected output exposed `limitations: null` and could not trigger
-     compatible return; the later H.264 baseline resize (`tid=9163`,
-     `seq=140-145`) served only the sibling because the selected output still
-     held `PictureTrial::Presented`.
-
-**Corroborating secondary proof in the same logs (why `tid=9459`'s `pending_keyframe` wedged):**
-- In `crates/native/src/capture/android/encoding.rs:455, 464, 497`,
-  `pending_keyframe = force && !frame.keyframe` stays `true` whenever a forced
-  keyframe request produces a non-keyframe. That sets `force = true` on every
-  subsequent frame, bypassing `cadence.accept()` and `dropper.drop_frame()`.
-- In `android-overload`, right at `1796924775.7`, `tid=9459`'s `bandwidth`
-  limitation froze permanently at `88,153 ms` (both `av1-ready` and `terminal`),
-  its output rate locked to an unthrottled `30.0 fps` (`+60` AUs per 2 s for
-  38 s straight), and its `cpu` counter climbed 1:1 with wall time
-  (`0 → 9,512 → 12,335 ms`) until the sibling hit `CPU_RETURN_MS`.
-
-**Cross-check against `android-continuation` (`2bea281c1`):**
-- All 3 Chrome-decoded AV1 keyframes (`recovery-timing.json`, `keyframes: 3`)
-  came strictly from Frame 0 of fresh/resized `MediaCodec` instances
-  (`tid=9080`, `tid=9112@720×634`, `tid=9112@556×490`) — zero mid-stream
-  `request-sync` keyframes.
-- Notably, the `2,215 ms` longest visible gap (`1796925912227 → 1796925914442`,
-  `recovery-timing.json`) matches the exact window after `tid=9080` retired
-  (`1796925911570`, merging onto sibling `tid=8761`) until a grant drop to
-  `546,319 bps` spawned fresh `tid=9112` (`1796925912955`) and rescued it.
+1. **Keep the return criterion unchanged.** `Input::observe_cpu_return`,
+   `CpuReturn::continues` (`40,000 ms`, strict zero-`bandwidth` and zero-`none`
+   deltas, same `encoderId`), `EncodeUsage` (`85/42%`, `MIN_SAMPLES = 120`,
+   `INITIAL_CHECKS = 3`, `HIGH_CHECKS = 2`, `FRAME_TIMEOUT_US = 1,500 ms`), and
+   `Limitation::advance` (`Bandwidth` preempts `Cpu` at `>= 20%` frame drops)
+   all align with Browser `watchLoad` (`src/client/webrtc/stats.ts:244-277`,
+   `312-355`; `src/client/channel/transport.ts:1005-1047`) and pinned upstream
+   WebRTC (`video/send_statistics_proxy.cc`). Do **not** tune thresholds or
+   weaken the criterion.
+2. **One demonstrated code-level owner mismatch on Android and macOS** that a
+   control alone cannot reliably hide under sustained multi-step overload:
+   `android/encoding.rs:480` and `macos/encoding.rs:405` unconditionally call
+   `shared.retire_implementation()` (`state.implementation = None`) on every
+   resolution resize — **including same-provider CPU-overuse step-downs** — and
+   do not re-publish `implementation` until after the resized codec's first
+   output (`android/encoding.rs:531-535`, `macos/encoding.rs:502-504`). Measured
+   unloaded blackout on `acd5db26f`: **`435–556 ms`** (longer under CPU load),
+   during which `peer.rs`'s 1 s `Turn::Tick` / `Turn::Bandwidth` polls
+   `observe_cpu_return()`, reads `software_limitation() == None`, and executes
+   `state.cancel_cpu_return()` — wiping `cpu_ms` back to `0` on step-downs that
+   fire roughly every `~20–30 s < 40 s`.
+3. **Why `beta.136` (`9.831 s`) and `round1199` (`enc=12`: `9,909 ms cpu / 67,740 ms bw`;
+   `enc=19`: `0 ms cpu / 15,576 ms bw`; `enc=27`: `0 ms cpu / 24,812 ms bw`)
+   failed before 40 s:** Primarily **control confounders** — specifically the
+   `0.75 Mbps` ceiling colliding with `FrameDropper` (`accumulator_max = 0.5 * R = 46.875 KB`)
+   and AOSP `C2SoftAomEnc`'s microsecond-PTS-delta CBR allocation, plus
+   shared-guest Chrome / two-viewer BWE & `unsent_rtp` backlogs causing
+   `encoderId` churn (`12 → 19 → 27`).
+4. **One bounded next acceptance control** (existing user/runtime interfaces
+   only; **recommended after fixing the 4-line same-provider resize
+   `retire_implementation` mismatch** on Android/macOS): single viewer on
+   **Windows host Chrome** (off the emulator), direct host UDP, **`4–6 Mbps`
+   video ceiling** (`720p30`, Auto/Auto), unloaded baseline first then
+   calibrated sender-only guest load keeping encode cadence `> 2 fps`
+   (`dt < 500 ms`).
 
 ---
 
-### 2. Primary-Source Mechanism (Piik + AOSP Android 15 Codec2)
+### 1. Demonstrated Owner Mismatch: Same-Provider Resize Blackout (`android/encoding.rs:480`, `macos/encoding.rs:405`)
 
-1. **`crates/native/src/capture/android/encoding.rs:473, 234-240`:**
-   After `Codec::new()` starts a fresh `MediaCodec` (`first_output: true`,
-   `i-frame-interval = 3600`), Piik sets `force = true` and calls
-   `self.codec.set_parameters("request-sync", 0)` **before** Frame 0 enters the
-   encoder.
-2. **AOSP `android-15.0.0_r1` (also unchanged on AOSP `main`):**
-   - `CCodec.cpp:2633-2650` + `CCodecConfig.cpp:607-610`: With an input surface,
-     `"request-sync"` is sent immediately to the component as
-     `C2StreamRequestSyncFrameTuning::output(0u, C2_TRUE)`.
-   - `C2SoftAomEnc.cpp:834, 623, 1024-1044`: `initEncoder()` is deferred until
-     Frame 0 enters `process()` (`:834`). Inside `initEncoder()` (`:623`),
-     `mRequestSync = mIntf->getRequestSync_l()` snapshots that already-pending
-     `ptr_A (C2_TRUE)`. Later in the same Frame 0 `process()` (`:1033`),
-     `if (requestSync != mRequestSync)` evaluates `ptr_A != ptr_A` (`false`),
-     so `clearSync` (`C2_FALSE`) **never runs**. Frame 0 emits a keyframe
-     anyway (`frame_number == 0`), hiding the poisoned state.
-   - `C2InterfaceHelper.cpp:688-693`: Every subsequent `request-sync` passes
-     `C2_TRUE` against `*param->value() == C2_TRUE` and hits
-     `if (!last && !dirty && ix == paramIx && *param->value() == *p) continue;`,
-     silently dropping the update without replacing `ptr_A`. `requestSync != mRequestSync`
-     stays `false` and `AOM_EFLAG_FORCE_KF` can never fire for 3,600 s
-     (108,000 frames).
-   - **Same AOSP bug affects `C2SoftHevcEnc.cpp:829, 1105, 1194-1209` (HEVC).**
-     `C2SoftAvcEnc.cpp` (H.264) does **not** snapshot `mRequestSync` in
-     `initEncoder()`, which is why H.264 mid-stream sync requests still worked.
-   - Verified in `libaom` (`av1/encoder/ratectrl.c:3851`,
-     `av1/encoder/encode_strategy.c:1501, 1599-1603`): once `C2SoftAomEnc`
-     passes `AOM_EFLAG_FORCE_KF`, `libaom` honors it unconditionally even with
-     `kf_min_dist == kf_max_dist == 108,000`.
+#### Exact code path
+
+In `crates/native/src/capture/android/encoding.rs:476-498` and `531-535`:
+
+```rust
+if codec
+    .as_ref()
+    .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
+{
+    shared.retire_implementation(); // sets state.implementation = None unconditionally
+    let previous = codec.take().and_then(|mut codec| codec.implementation.take());
+    let next = Codec::new(shared, &frames, fitted, video_codec, execution)?;
+    if previous != next.implementation {
+        if previous.is_some() {
+            policy.clear_processing(epoch.elapsed().as_millis() as u64);
+            shared.publish_limitation(&policy);
+        }
+        usage = ...;
+    }
+    codec = Some(next);
+    force = true;
+}
+...
+if first_output {
+    if let Some(implementation) = &codec.implementation {
+        shared.publish_implementation(implementation.clone());
+    }
+}
+```
+
+Identical structure in `crates/native/src/capture/macos/encoding.rs:402-435, 502-504`
+(including `VideoCodec::Av1`, where `SoftwareAv1::new(fitted)` is
+unconditionally `libaom` Software).
+
+#### Measured runtime evidence (`acd5db26f`)
+
+From `F:/Piik-build/evidence/round1199/android-sync-runtime/build/acd5db26f/android/runtime/continuity-correlation.json`
+(unloaded emulator, same provider `c2.android.av1.encoder` stepping `720×634 → 556×490`):
+
+| Thread (`tid`) | `release` (`720×634`) | `first output` (`556×490`) | `implementation == None` blackout |
+| --- | ---: | ---: | ---: |
+| `9894` (`enc=12`) | `251,105 ms` | `251,661 ms` | **`556 ms`** |
+| `11620` (`enc=19`) | `369,434 ms` | `369,885 ms` | **`451 ms`** |
+| `12623` (`enc=27`) | `406,770 ms` | `407,205 ms` | **`435 ms`** |
+
+Under CPU contention, recreate + first AV1 keyframe takes longer still.
+
+#### Why this breaks the existing owner contract
+
+- `Driver::reconcile_encodings()` → `update_pictures()` →
+  `Output::consider_software_return()` → `Input::observe_cpu_return()` runs on
+  every **1 s `Turn::Tick`** (`crates/native/src/peer.rs:1172, 1200, 1414`),
+  every **`Turn::Bandwidth`** (`peer.rs:1199, 1414`), and every pair event; and
+  `Input::write()` re-checks `run.av1.software_limitation()` while a return is
+  pending (`crates/native/src/media/video.rs:1145`).
+- `Video::software_limitation()` (`video.rs:286-290`) requires
+  `self.implementation()?.execution == ActualEncoderExecution::Software`.
+  Whenever any tick lands inside the `435–556+ ms` resize blackout,
+  `observe_cpu_return()` (`video.rs:679`) hits
+  `let Some((av1, reading)) = reading else { state.cancel_cpu_return(); return };`
+  and **wipes `cpu_ms` back to `0`**.
+- **Commit `31969f90e`** (`fix(media): retain valid encoder adaptation state`)
+  already recognized that a same-provider resize (`previous == next.implementation`)
+  is **not** an implementation change and preserved `policy.processing` and
+  `usage` across it, matching `docs/standards/media-quality.md:393-400` and
+  matching **Linux** (`crates/native/src/capture/linux/encoding.rs:85`) and
+  **Windows** (`crates/native/src/capture/software.rs:213-220`,
+  `crates/native/src/capture/process.rs:54-56`), neither of which clears
+  `implementation` during an in-worker resize. Leaving
+  `shared.retire_implementation()` unconditional before `Codec::new()` /
+  `SoftwareAv1::new()` contradicts that same owner boundary.
+- **Multi-step timing impact:** Starting from `720×634`, CPU overuse steps
+  pixels by `3/5` (`720×634 → 556×490 → 430×378 → 332×292 → 256×226` before
+  `MIN_PIXELS = 320×180 = 57,600`). After each resize, `EncodeUsage::admitted`
+  resets `usage.count = 0` and `process_count = 0` (`encode_usage.rs:209-224`);
+  at `10–30 fps`, `MIN_SAMPLES = 120` + `INITIAL_CHECKS = 3` + `HIGH_CHECKS = 2`
+  (`CHECK_INTERVAL_US = 5 s`) triggers the next step-down in **`~20–30 s < 40 s`**.
+  Thus sustained overload repeatedly triggers a same-provider resize that wipes
+  its own `cpu_ms` counter before reaching `40,000 ms` (until hitting
+  `MIN_PIXELS`, where `256×226` may fall below `42%` `Underuse` and ramp back
+  up — triggering `retire_implementation()` again).
+
+#### Exact fix boundary (not applied in this review)
+
+Retire `shared` implementation on resize **only when `previous != next.implementation`**
+(inside the existing `if previous != next.implementation` branch alongside
+`policy.clear_processing` and `usage` reset), and publish on `first_output`
+only when implementation is initial or changed:
+
+- `None → Some(X)` (initial startup): unchanged (`None` until first valid AU).
+- `Some(Sw) → Some(Sw)` (same software provider resize): stays `Some(Sw)`
+  continuously across recreate + first AU; no spurious `cancel_cpu_return()`.
+- `Some(Hw) → Some(Sw)` (resize fallback): stays `Some(Hw)` during `Codec::new()`
+  (cannot accumulate software CPU return), then retires to `None`, clears
+  processing, resets `usage`, and waits for `first_output` to publish `Some(Sw)`.
+- `Some(Sw) → Some(Hw | None)`: immediately retires to `None` and clears
+  processing (`LimitationReason::None`), canceling any software run.
+- `Codec::new()` error: `run()` returns `Err`, `Shared::finish()` sets
+  `state.stop = true`, and `implementation_reader()` (`capture/encoding.rs:172`)
+  immediately returns `None`.
+
+An unpatched control on `acd5db26f` can only reach `40,000 ms` if the workload
+happens to trigger **zero** resizes during a 40 s window (e.g., sits in the
+`42%–84%` band at `556×490`, or stays `>= 42%` after hitting `MIN_PIXELS`
+`256×226`), which would mask rather than prove resize-surviving CPU return.
 
 ---
 
-### 3. Smallest Correction & Verification Discriminator
+### 2. Five-Axis Separation of `beta.136` and `round1199` Evidence
 
-1. **Smallest root fix (1-line change, no policy change):**
-   In `crates/native/src/capture/android/encoding.rs:234-240`, do not call
-   `set_parameters("request-sync", 0)` before a fresh `MediaCodec` has
-   completed Frame 0 (`initEncoder()`):
-   ```rust
-   fn submit(&self, raw: &RawFrame, nanos: i64, force: bool) -> Result<()> {
-       if force && !self.first_output {
-           let mut params = MediaFormat::new();
-           params.set_i32("request-sync", 0);
-           self.codec.set_parameters(params)?;
-       }
-       self.graphics.submit(&raw.image, self.size, nanos)
-   }
-   ```
-   - Keep `force = true` at `:473` and `pending_keyframe = true` at `:413` so
-     Frame 0 still bypasses `cadence`/`dropper` and verifies `frame.keyframe`;
-     if any encoder ever emits a non-keyframe on Frame 0, `first_output` flips
-     to `false` at `:309` and Frame 1 sends `"request-sync"` safely after
-     `initEncoder()`.
-   - Also covers resized `MediaCodec` instances (`Codec::new()` resets
-     `first_output: true`, the exact state of `tid=9459` at `seq=102`) and
-     protects `c2.android.hevc.encoder` identically.
-2. **Direct verification / optional discriminator:**
-   - **Targeted proof:** Start a `c2.android.av1.encoder` worker, consume
-     Frame 0 plus ≥1 delta frame, call `control.force_keyframe()`, and assert a
-     subsequent frame returns `frame.keyframe == true` (fails deterministically
-     without `!self.first_output`, passes deterministically with it), then
-     re-run the two-viewer AV1 merge scenario.
-   - **Optional low-noise diagnostic:** Logging once per encoder when
-     `pending_keyframe` persists past e.g. 5–10 frames (while `force == true`
-     and `frame.keyframe == false`) would immediately flag any physical-device
-     hardware encoder that drops `request-sync` in the field.
+#### (1) Encoder service and waiting
+- `android/encoding.rs:514-530` measures Surface-submit → matching-output
+  elapsed time (`completed - started`), cleanly excluding downstream
+  `OUTPUT_FRAMES = 2` wait (`shared.next` checks `has_room` before pulling a
+  frame). Synchronous `codec.receive()` time does **not** trip
+  `FRAME_TIMEOUT_US = 1,500 ms` because `started` is captured before `submit()`
+  and compared against the previous frame's `last_completed_us`
+  (`encode_usage.rs:210-214`).
+- In `round1199`, even with **zero added guest load**, `c2.android.av1.encoder`
+  already triggered `UsageSignal::Overuse` and stepped `720×634 → 556×490` on
+  all three AV1 lifetimes (`tid=9894`, `tid=11620`, `tid=12623`). After step-down,
+  `durations.none` stayed flat (`+0 ms`) for **`62.9 s`** on `enc=12`
+  (`sample-080 → sample-100`), **`15.5 s`** on `enc=19` (`sample-150 → sample-165`),
+  and **`10.1 s`** on `enc=27` (`sample-175 → sample-190`) — proving
+  `processing_reduced == true` held continuously.
+- Downstream RTP waiting was **not** clean in `round1199`: `video-admission.ndjson`
+  in `sample-190-native.zip` shows `unsent_rtp` blocks on `282/282` samples for
+  the `enc=12` output (`max_queued_aus = 88`) and `164/164` samples for the
+  `enc=19/27` output (`max_queued_aus = 42`), driven by `64–104 KB` AV1 frames
+  entering a `0.75 Mbps` paced link (`680–1,100 ms` of wire time per AU).
+
+#### (2) Capture cadence
+- Single-app `MediaProjection` on the deterministic `720×635` ~30 fps fixture
+  keeps capture intervals well below `FRAME_TIMEOUT_US = 1,500 ms` as long as
+  `FrameDropper` / `OUTPUT_FRAMES` backpressure does not block `shared.next()`
+  for `> 1.5 s`.
+- **Critical AOSP `C2SoftAomEnc` cadence/CBR interaction:** In AOSP
+  [`C2SoftAomEnc.cpp`](https://android.googlesource.com/platform/frameworks/av/+/android-15.0.0_r1/media/codec2/components/aom/C2SoftAomEnc.cpp),
+  `g_timebase` is `1/1_000_000` and each frame passes
+  `frame_duration = input_timestamp - mLastTimestamp` directly to
+  `aom_codec_encode(...)`. Once `FrameDropper` drops frames or CPU encode time
+  stretches admitted intervals to `> 500 ms` (`< 2 fps`), CBR spends
+  `dt * bitrate` on that single frame. In `round1199` (`enc=19`, `grant = 750 kbps`),
+  `sample-135 → sample-140` ran `1.45 fps` at **`103,980 B/frame` (`832 kbits/frame`)**
+  and `1,204 kbps` actual; `sample-140 → sample-150` ran `1.34–2.06 fps` at
+  `51,360–56,192 B/frame` (`411–450 kbits/frame`).
+
+#### (3) Allocation (`0.75 Mbps` ceiling → `FrameDropper` preemption)
+- For `VideoCodec::Av1`, `QualityPolicy::new` sets `qp_thresholds = None`
+  (`crates/native/src/capture/adaptation.rs:341`), so `quality_reduced` is
+  permanently `false`. The **sole** writer of `durations.bandwidth` on AV1 is
+  `Limitation::advance()`'s `starved` check (`dropped >= 20%` of the 1 s window,
+  `adaptation.rs:301-305`, matching pinned WebRTC `send_statistics_proxy.cc`
+  `kIsBandwidthLimitedFrameDropThreshold = 0.2`), which strictly preempts
+  `LimitationReason::Cpu`.
+- At `0.75 Mbps`, `FrameDropper::accumulator_max = 0.5 * target_bitrate`
+  (`crates/native/src/capture/frame_dropper.rs:201`) is only **`375 kbits`
+  (`46.875 KB`)**. Every logged AV1 resize/startup keyframe (`63,797 B`,
+  `70,160 B`, `92,611 B`, `64,530 B`) exceeded `accumulator_max` by `1.36×–1.98×`,
+  and `enc=12` delta CBR averaged `760.3 kbps` against a `750 kbps` grant.
+- Result in `round1199` **despite `grant == 750,000 == ceiling` and
+  `feedbackBps = 0.82–1.48 Mbps`**: `FrameDropper` drops locked
+  `LimitationReason::Bandwidth` on for **`84%–100%`** of CPU-reduced time:
+  - `enc=12` (`sample-080 → sample-100`, `62.9 s`): `+53,109 ms bw`, `+9,909 ms cpu`, `+0 ms none`.
+  - `enc=19` (`sample-150 → sample-165`, `15.5 s` post-resize): `+15,576 ms bw`, **`+0 ms cpu`**, `+0 ms none`.
+  - `enc=27` (`sample-175 → sample-190`, `24.7 s`, `10.1 s` post-resize): `+24,812 ms bw`, **`+0 ms cpu`**, `+0 ms none`.
+- Because `CpuReturn::continues()` (`video.rs:530`, matching Browser `watchLoad`)
+  requires zero `bandwidth` delta, every `starved` tick wiped `cpu_ms` to `0`.
+  By contrast, the passing Linux `beta.129` control (`docs/research/webrtc-encoder-pool.md:583-590`)
+  used a **`2 Mbps` ceiling** (`0 ms` bandwidth, `0` output-queue waits →
+  `40.989 s` continuous CPU → clean H264 return).
+
+#### (4) Feed lifetime
+- In `round1199`, two Chrome viewers + `0.75 Mbps` congestion caused grant
+  splits and collapses (`750k → 0 → 2.5k → 74.7k → 238k → 750k`), causing
+  `Encodings::reconcile` (`crates/native/src/media/encodings.rs:352-386`) to
+  spawn new AV1 workers (`encoderId` `12 → 19 → 27`), each resetting
+  `CpuReturn::continues()` (`self.last.encoder == reading.encoder`, `video.rs:528`).
+- In `beta.136`, running both App and Chrome inside one 2-vCPU emulator under
+  whole-guest saturation produced the same BWE/encoder replacement churn.
+
+#### (5) Actual receiver presentation
+- Co-locating Chrome inside the saturated 2-vCPU Android guest (`beta.136`)
+  starves Chrome's own decoder, compositor callbacks, and RTCP/TWCC feedback,
+  confounding sender CPU limitation with receiver/feedback collapse and leaving
+  post-return playback cadence uninterpretable.
+
+---
+
+### 3. Recommended Next Step & Bounded Acceptance Control
+
+**Sequencing:** Land the scoped Android/macOS same-provider resize fix in
+`android/encoding.rs:480` and `macos/encoding.rs:405` (with a focused unit/state
+regression verifying `implementation_reader()` stays `Some(Software)` across a
+same-provider resize while still retiring on `previous != next.implementation`
+or worker stop), **then** run one bounded Android control using only existing
+user/runtime interfaces:
+
+1. **Topology (isolate receiver & network):**
+   - Android App on API 35 x86_64 emulator (2 vCPUs, 3,072 MiB) sharing the
+     existing deterministic `720×635` ~30 fps motion + 440 Hz tone fixture via
+     single-app `MediaProjection`.
+   - **Single independent viewer: Windows host Chrome** on direct host UDP
+     (same host-viewer separation proven in `beta.141`), keeping receiver
+     decoding, `requestVideoFrameCallback`, and TWCC feedback completely off
+     the guest CPUs and eliminating multi-viewer `Encodings::reconcile` splits.
+2. **Existing user settings (isolate CPU from `FrameDropper` starvation):**
+   - Auto format, Auto execution, `720p30` Balanced, **`4 Mbps` (or `6 Mbps`)
+     video ceiling** — well above `c2.android.av1.encoder`'s `720×634` output
+     rate so `grant == ceiling`, `feedbackBps > ceiling`, `FrameDropper` drops
+     stay `< 20%` (target `0%`), `durations.bandwidth == 0`, and `unsent_rtp`
+     queues stay clear.
+3. **Workload calibration (stay in `>= 85%` overuse while keeping `> 2 fps`):**
+   - First observe the **unloaded** `4 Mbps` run after AV1 promotion (`round1199`
+     already hit `720×634 → 556×490` CPU overuse with zero added load).
+   - Apply moderate **Android-guest-only** CPU load only if `556×490` drops
+     below `42%` (`Underuse`) or fails to enter `Overuse`, calibrated to keep
+     encode cadence `> 2 fps` (`dt < 500 ms` so neither `FRAME_TIMEOUT_US = 1,500 ms`
+     nor `C2SoftAomEnc` CBR `dt > 500 ms` frame bursts trigger `FrameDropper`).
+4. **Required correlated pass receipts (all 5 axes):**
+   - **Encoder service & waiting:** One logical AV1 `encoderId` accumulates
+     `>= 40,000 ms` `durations.cpu` with `+0 ms` `durations.bandwidth` and
+     `+0 ms` `durations.none` after overuse, `implementation.execution == "software"`
+     uninterrupted across any same-provider `MediaCodec` resize, and no
+     sustained `unsent_rtp` queue stall in `video-admission.ndjson`.
+   - **Capture cadence:** Fixture continues steady ~30 fps without `> 1.5 s`
+     stalls; actual encoded cadence stays `> 2 fps`.
+   - **Allocation:** `grant` remains steady at ceiling (`4–6 Mbps`) with
+     `feedbackBps > ceiling` throughout the 40 s window and return handoff.
+   - **Feed lifetime:** Single AV1 `encoderId` until return; H264 floor
+     delivers a fresh independent frame (`Video::write` returning transition)
+     on the same selected `Output` without trial re-offer.
+   - **Receiver presentation:** Host Chrome retains the **same inbound video
+     track, MID, and SSRC**, transitions codec `video/AV1 → video/H264`, and
+     advances decoded frames and visible `requestVideoFrameCallback` callbacks
+     post-return while Opus continues cleanly.
