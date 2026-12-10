@@ -190,10 +190,18 @@ authenticated return-path checking reached the new address in both trials,
 and both unchanged-address controls still passed. A wrong key received no reply.
 An authenticated but unanswered challenge on one socket did not prevent another
 socket from winning. A follow-up transferred generated data in both directions
-over DTLS/SCTP on the original RTC identities and adopted sockets. This verifies
-the changed-address mechanism, not an Internet success rate or audio/video
-performance. The [network model](./channel-network-design.md#reachability-and-repair)
-owns its authentication and adoption rules.
+over DTLS/SCTP on the original RTC identities and adopted sockets. These controls
+demonstrate changed-address recovery for the pool role in that fixture.
+
+Local Windows UDP controls for retained single-target checks, Meet, directed
+multi-target checks and Search after Ready timed out before the change and
+completed on both peers with the change. After handoff, both peers exchanged
+UDP markers on the same sockets. These local controls do not measure Internet
+success rates.
+
+Recovery requires an authenticated request to reach a preparation socket.
+The [network model](./channel-network-design.md#reachability-and-repair) owns
+the authentication and adoption rules.
 
 ### Native NAT64 Assessment
 
