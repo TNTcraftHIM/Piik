@@ -472,11 +472,6 @@ independent networks continue under [Next](#next).
   offline members. Establish directory visibility, who may remove an entry,
   what happens on return, and how history and room access remain coherent;
   removal from a list is not yet an accepted ban or credential-deletion policy.
-- [ ] **Accepted structural review integration.** Integrate the two launcher
-  dependency commits through `2ee7f82c0` and three Core ownership commits
-  through `bf3f847fb` after the active UI edits. Preserve the independently
-  reviewed behavior and check the combined type, connection and navigation
-  paths. These changes are outside the frozen beta.136 candidate.
 
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,

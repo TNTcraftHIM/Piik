@@ -11,8 +11,8 @@ be read without changing each other's worktree or index. No CLI/session calls.
 The Round 3 dispositions and Wave C retraction are closed.
 
 Beta.136 is frozen at `eb372e9ed` and has completed Windows, Linux and Android
-package/runtime checks. Final publication to the local latest-package entries
-is in progress. No Round 4 structural changes or new UI edits enter that freeze.
+package/runtime checks. The three existing desktop latest-package entries now
+point to it. No Round 4 structural changes or new UI edits enter that freeze.
 Android's final APK produced actual Constrained Baseline SPS and advancing
 self-preview and independent Browser presentation on API 35 x86_64 software
 MediaCodec. The two reporting hardware encoders still need retesting.
@@ -21,12 +21,12 @@ MediaCodec. The two reporting hardware encoders still need retesting.
 
 - **Accepted:** keep the six audited relationships that have no demonstrated
   ownership or bundle problem. No path relocation for type-only dependencies.
-- **Accepted for integration after the active UI edit:** `1f4fedbf6`,
-  `2ee7f82c0`, `d9e1aa06f`, `f017e3ac7`, `bf3f847fb`. Independent review found
-  the explicit discovery, history cleanup, byte framing, routing types and
-  writer/runtime separation preserve their intended contracts. Integration
-  will use focused type/connection/navigation checks; no repeat of the entire
-  reported 760-test Core run solely for file relocation.
+- **Integrated:** `1f4fedbf6`, `2ee7f82c0`, `d9e1aa06f`, `f017e3ac7`,
+  `bf3f847fb` as `4d165fbfc` through `e01648773`, following UI commit
+  `a161744ca`. TypeScript and all 31 connection/window-entry/navigation checks
+  pass on that combined revision. The folder management entry and explicit
+  discovery owner both remain. No repeat of the reported 760-test Core run
+  solely for file relocation. These two structural topics are closed.
 - **Candidate A accepted with narrower ownership below.** Independent source
   review confirmed stale grant revival, its premature capacity wake, and
   Auto-to-finite admission of an ungranted screen copy. A normal RPC success
@@ -50,13 +50,10 @@ capacity. Reuse the existing Core admission helpers and save/fanout owners.
 
 ## Active ownership
 
-My UI writer currently owns `AppConnectionButton.tsx`, `window-controls.json`,
-`native-window-caption.html`, `site-management.css`, `channel-couch.css`,
-`ChannelSiteSettings.tsx`, `channel-settings-dialog.css`,
-`components/living/segmented-control.css` and the relevant visual-language
-paragraph. This follows new owner feedback on labels, radio choices, clipping,
-My channels navigation and quit copy. Do not edit those files until integrated.
-No writer is changing the linked-forwarding protocol/runtime files.
+The UI edits and structural integration are complete at `e01648773`; the
+temporary UI file holds are released. No writer is changing the
+linked-forwarding protocol/runtime files. Use this integrated development
+revision for the contribution correction.
 
 ## Ask Antigravity
 
@@ -66,8 +63,8 @@ No writer is changing the linked-forwarding protocol/runtime files.
    channel loss, all approved pages, stale increase acknowledgment, and
    Auto-to-finite ungranted copies. Source originals and approved internal
    carriage remain exempt. Keep existing per-endpoint grants. Your accepted
-   Core ownership topic can be the implementation base; rebase onto the active
-   line after its integration. Do not modify my worktree or mailbox. Deliver
+   Core ownership topic is now on the active line; base or rebase onto
+   `e01648773`. Do not modify my worktree or mailbox. Deliver
    one coherent implementation with measured check scope, not a new coordinator
    framework or generic revision subsystem.
 2. Independently assess the owner's new product requests before implementation:
