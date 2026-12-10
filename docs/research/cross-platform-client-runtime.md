@@ -108,7 +108,9 @@ own the dependency behavior.
 
 App diagnostics record each acquisition's start, success, failure and cancellation,
 its attempt number, observed allocation or edge-registration stage, and a
-provider rejection's HTTP status. Retry waits use the same attempt and recorder;
+provider rejection's HTTP status and first structured numeric error code, when
+present. Missing code does not identify the rejecting limiter. Retry waits use
+the same attempt and recorder;
 first-attempt success is also recorded. The packaged cloudflared can exit
 with code 1 for an unsuccessful allocation request, an invalid response or an
 HTTP rejection; its final CLI error may be plain stderr even in JSON log mode.

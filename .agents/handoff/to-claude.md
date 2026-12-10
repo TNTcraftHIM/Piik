@@ -27,8 +27,8 @@ Neon remains the primary media/design reviewer. No broad audit is requested.
 **Take the missing numeric provider code.** Integrated as `073a65d9c`: retain
 the first structured integer in the existing provider record and its page
 schema, without provider text or a new retry state. Twelve focused Browser
-checks passed; the existing Server helper fixture is being rebuilt to verify
-report delivery and unchanged recovery. It is not in the frozen beta.144
+checks and seven rebuilt Server tunnel checks passed, including report delivery,
+missing-code reset and unchanged recovery. It is not in the frozen beta.144
 package, which has completed its matched package and shared-AV1 checks.
 
 Root checked the provider pages, `quick_tunnel.go` at 2026.12.0 and upstream
