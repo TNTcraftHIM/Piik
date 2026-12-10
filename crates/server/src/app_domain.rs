@@ -156,22 +156,12 @@ impl AddressControl {
 pub(super) struct Launch {
     progress: watch::Receiver<Progress>,
     stop: watch::Sender<bool>,
-    address_requests: mpsc::Sender<Asked>,
     /// The carrier's state, for a site published at a temporary address. The address itself is
     /// the site's, and is read there.
-    address: watch::Receiver<Option<tunnel::Address>>,
-    probe: Probe,
+    control: AddressControl,
     task: JoinHandle<()>,
 }
 impl Launch {
-    fn address_control(&self) -> AddressControl {
-        AddressControl {
-            address: self.address.clone(),
-            requests: self.address_requests.clone(),
-            probe: self.probe.clone(),
-        }
-    }
-
     pub async fn close(self) {
         self.stop.send_replace(true);
         if let Err(error) = self.task.await {
@@ -286,7 +276,7 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
             }
         }
         // A temporary public address can be on its way, there, or gone while its site runs.
-        if let Some(address) = &*launch.address.borrow() {
+        if let Some(address) = &*launch.control.address.borrow() {
             state["invitation"] = address_value(address);
         }
     }
@@ -320,7 +310,7 @@ pub(super) async fn diagnostic_state(app: &App) -> Value {
         Progress::Ready(_) => json!({"state":"ready"}),
         Progress::Failed(failure) => failure.diagnostic(),
     };
-    if let Some(address) = launch.address.borrow().as_ref() {
+    if let Some(address) = launch.control.address.borrow().as_ref() {
         status["invitation"] = address_value(address);
     }
     status
@@ -369,7 +359,7 @@ async fn cancel_address(State(app): State<Arc<App>>) -> ApiResult {
 
 async fn launcher_address(app: &App, action: AddressAction) -> ApiResult {
     let control = app.launch.lock().await.as_ref()
-        .map(Launch::address_control)
+        .map(|launch| launch.control.clone())
         .ok_or_else(|| match action {
             AddressAction::Check => no_public_address(),
             _ => no_temporary_address(),
@@ -384,15 +374,12 @@ async fn check_address(State(app): State<Arc<App>>) -> ApiResult {
 }
 
 pub(super) async fn channel_address(app: &App, site: &str, channel: Uuid) -> Option<AddressControl> {
-    if !app.registry.lock().await.can_manage_site_address(site) {
+    let registry = app.registry.lock().await;
+    if !registry.can_manage_site_address(site) {
         return None;
     }
-    let guard = app.launch.lock().await;
-    let launch = guard.as_ref()?;
-    let progress = launch.progress.borrow();
-    let Progress::Ready(ready) = &*progress else { return None };
-    (ready.domain.origin() == site && ready.domain.identity().0 == channel)
-        .then(|| launch.address_control())
+    let local = registry.local.as_ref()?;
+    (local.domain.identity().0 == channel).then(|| local.address.clone()).flatten()
 }
 
 /// The production probe: this site's health marker, asked for at its public address.
@@ -551,6 +538,7 @@ async fn begin_with_probe(
         let (address_requests, requests) = mpsc::channel(4);
         let (address_state, address) = watch::channel(None);
         let address_state = Arc::new(address_state);
+        let control = AddressControl { address, requests: address_requests, probe };
         let console = Arc::new(Console::new(request.language.as_deref()));
         let site = Arc::new(Mutex::new(None));
         let mode = request.mode.clone();
@@ -566,7 +554,7 @@ async fn begin_with_probe(
                 owner,
                 request,
                 stopped,
-                (requests, address_state),
+                (requests, address_state, control.clone()),
                 progress,
                 console,
                 site,
@@ -575,9 +563,7 @@ async fn begin_with_probe(
         *current = Some(Launch {
             progress: receiver,
             stop,
-            address_requests,
-            address,
-            probe,
+            control,
             task,
         });
     }
@@ -673,9 +659,10 @@ async fn run(
     app: Arc<App>,
     request: Request,
     mut stopped: watch::Receiver<bool>,
-    (mut address_requests, address_state): (
+    (mut address_requests, address_state, control): (
         mpsc::Receiver<Asked>,
         Arc<watch::Sender<Option<tunnel::Address>>>,
+        AddressControl,
     ),
     progress: Arc<watch::Sender<Progress>>,
     console: Arc<Console>,
@@ -813,6 +800,7 @@ async fn run(
             domain: domain.clone(),
             mode: request.mode.clone(),
             permission: permission.clone(),
+            address: matches!(request.mode, Mode::Link).then_some(control),
         });
     }
     console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
@@ -1082,7 +1070,14 @@ mod tests {
         app.registry.lock().await.grant(remote).unwrap();
         assert!(channel_address(&app, remote, channel).await.is_none());
         assert!(channel_address(&app, domain.origin(), Uuid::new_v4()).await.is_none());
+        // A reconnecting tab can see the registered local channel before the
+        // launcher publishes Ready. Its address subscription must already work.
+        let ready_progress = {
+            let mut launch = app.launch.lock().await;
+            std::mem::replace(&mut launch.as_mut().unwrap().progress, watch::channel(Progress::Starting).1)
+        };
         let mut control = channel_address(&app, domain.origin(), channel).await.unwrap();
+        app.launch.lock().await.as_mut().unwrap().progress = ready_progress;
 
         if missing["state"] == "acquiring" { assert_eq!(ask("cancel").await.0, StatusCode::OK); }
 
@@ -1638,7 +1633,7 @@ mod tests {
         assert_eq!(diagnostic_state(&app).await["state"], "ready");
 
         // Trigger a panic inside the real run loop while OwnedSite holds the active tunnel::Link.
-        let requests = app.launch.lock().await.as_ref().unwrap().address_requests.clone();
+        let requests = app.launch.lock().await.as_ref().unwrap().control.requests.clone();
         let ask_err = ask(requests, AddressRequest::Panic).await.unwrap_err();
         assert_eq!(ask_err.0, StatusCode::CONFLICT);
 

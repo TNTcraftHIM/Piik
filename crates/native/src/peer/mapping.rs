@@ -170,18 +170,25 @@ mod tests {
     #[tokio::test]
     async fn resume_admits_one_gateway_mapping_for_two_existing_pairs() -> Result<()> {
         use netwatch::interfaces::State;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use piik_core::wire::{PairInfo, UdpPreparation};
 
         let (leases, mut starts) = mpsc::unbounded_channel();
+        let first_start = AtomicBool::new(true);
         let mut runtime = Runtime::with_mapping(None, move |host, transport| {
-            let (updates, addresses) = watch::channel(None);
+            let waiting_for_base = first_start.swap(false, Ordering::Relaxed);
+            let (updates, mut addresses) = watch::channel(None);
             let (candidates, _observations) = mpsc::channel(4);
             leases.send((host.addr(), updates)).unwrap();
             Some(Mapping {
-                base: Arc::new(OnceLock::from(host.addr())),
+                base: Arc::new(if waiting_for_base { OnceLock::new() } else { OnceLock::from(host.addr()) }),
                 client: Arc::new(OnceLock::new()),
                 candidates,
-                watcher: tokio::spawn(forward(host.clone(), addresses, transport)),
+                watcher: if waiting_for_base {
+                    tokio::spawn(async move { let _ = addresses.changed().await; })
+                } else {
+                    tokio::spawn(forward(host.clone(), addresses, transport))
+                },
             })
         });
         let late = State::fake();
@@ -191,13 +198,16 @@ mod tests {
         let (mut driver, mut events, _signals, _stop) = crate::peer::tests::driver();
         std::mem::replace(&mut driver.transport, runtime).close().await;
         let mut pairs = std::collections::HashMap::new();
-        for _ in 0..2 {
-            let id = Uuid::new_v4();
+        let ordinary = Uuid::new_v4();
+        for id in [Uuid::new_v4(), Uuid::new_v4(), ordinary] {
             driver.create_pair(&PairInfo {
                 id, peer_id: Uuid::new_v4(), rooms: vec![], incoming: vec![], outgoing: vec![],
-                udp_preparation: Some(UdpPreparation(Uuid::nil())), can_receive_large_h264: false, can_receive_video_layers: false,
+                udp_preparation: (id != ordinary).then_some(UdpPreparation(Uuid::nil())),
+                can_receive_large_h264: false, can_receive_video_layers: false,
             }).await?;
-            pairs.insert(id, driver.pairs[&id].pc.instance);
+            if id != ordinary {
+                pairs.insert(id, driver.pairs[&id].pc.instance);
+            }
         }
         assert!(starts.try_recv().is_err());
         // Give this one-shot snapshot a new address while the prior watcher
@@ -205,7 +215,13 @@ mod tests {
         driver.transport.test_interfaces = Some(n0_watcher::Watchable::new(late));
         driver.resumed().await;
         driver.resync().await;
-        let updates = tokio::time::timeout(Duration::from_secs(3), async {
+        let (_, pending) = tokio::time::timeout(Duration::from_secs(3), starts.recv()).await?
+            .expect("missing gateway waiting for base selection");
+        driver.resumed().await;
+        driver.resync().await;
+        tokio::time::timeout(Duration::from_secs(3), pending.closed()).await?;
+
+        let (updates, mapped) = tokio::time::timeout(Duration::from_secs(3), async {
             let (base, updates) = starts.recv().await.unwrap();
             let mapped = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, base.port());
             updates.send(Some(mapped)).unwrap();
@@ -218,7 +234,7 @@ mod tests {
                 }
             }
             assert!(starts.try_recv().is_err());
-            updates
+            (updates, mapped)
         }).await?;
 
         driver.resumed().await;
@@ -228,6 +244,11 @@ mod tests {
         }
         assert!(!updates.is_closed(), "a still-present base was retired");
         assert!(starts.try_recv().is_err());
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Candidate(pair, candidate, _)
+                if pair == ordinary && candidate.addr() == SocketAddr::V4(mapped)),
+                "resume replayed the shared gateway mapping to an ordinary pair");
+        }
 
         driver.transport.test_interfaces = Some(n0_watcher::Watchable::new(initial));
         driver.resumed().await;
