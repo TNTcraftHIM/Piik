@@ -484,7 +484,11 @@ configurations and cross-NAT OBS delivery remain open.
 Generated Linux frames also passed the actual x264/x265 encoding owners,
 independent-first-frame checks, live bitrate writes and forced keyframes;
 an independent decoder read both outputs. The short control does not measure
-bitrate convergence. The Linux software AV1 worker also produced initial and
+bitrate convergence. An injected post-Playing input failure retired that pipeline
+before another provider produced an independent H264 picture from the same
+capture frame. Failure after usable output terminated the worker without trying
+a third provider. This exercised software GStreamer pipelines, not a physical
+hardware-provider failure. The Linux software AV1 worker also produced initial and
 requested independent Main pictures through the system AOM plugin. A separate
 equal-content control confirmed smaller output after a live bitrate reduction;
 it did not establish convergence to the requested rate. Explicit I420 input

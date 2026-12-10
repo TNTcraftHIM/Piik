@@ -50,11 +50,6 @@ independent networks continue under [Next](#next).
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
-- [ ] **Domain replacement and shutdown settlements.** Bind pending hosted-room
-  operations to the authority they started under and drain owned tasks on shutdown.
-  A completed Native deletion must not clear a restored authority's pending
-  deletion with the same room ID. Verify the stored result after reopening,
-  keeping backup authorization and App permission publication atomic with storage.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -97,10 +92,6 @@ independent networks continue under [Next](#next).
   compatible picture and independent audio when a candidate loses its allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
-  On Linux, retain the remaining same-format providers until the first usable
-  frame. Playing can succeed before the selected provider fails on input;
-  the current worker then has no candidate left to try. Exercise that transition
-  separately from synchronous pipeline initialization failure.
   [Android evidence](./verification-status.md#windows-and-android)
   Compare the switching viewer's selected picture, handoff gap and visible
   detail with compatible-only playback under constrained uplink contention.
@@ -136,9 +127,8 @@ independent networks continue under [Next](#next).
 - [ ] **Current candidate priority: NAT connectivity.** Field-test scoped preparation
   regrant on retained pairs across signaling recovery and the first attempt
   after a network change, preserving the working RTC and current demand.
-  Correct usable STUN reply admission and give later-starting survey sockets
-  their own existing observation lifetime; count admitted destinations rather
-  than unusable resolved addresses. Keep prediction-age policy with preparation
+  Field-test the corrected usable STUN reply admission and later-starting survey
+  sockets' observation lifetime. Keep prediction-age policy with preparation
   resource research, without adding an outer connection deadline.
   Verify relay discovery
   and early relay preparation on independent networks and during concurrent
