@@ -826,8 +826,8 @@ impl Runtime {
                                     && engine.handle.shares_ipv4() && engine.rtc.is_alive())
                             });
                             if shared_survives && gateway.as_ref().is_some_and(|mapping| {
-                                mapping.finished() || mapping.base().is_some_and(|base| {
-                                    !addresses().any(|address| address.addr() == base.ip())
+                                mapping.finished() || !mapping.base().is_some_and(|base| {
+                                    addresses().any(|address| address.addr() == base.ip())
                                 })
                             }) {
                                 if let Some(mut retired) = gateway.take() { retired.close().await; }
@@ -862,7 +862,7 @@ impl Runtime {
                                     }
                                     engine.admit_resumed_candidate(host);
                                 }
-                                if let Some(candidate) = &mapped {
+                                if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
                                     engine.admit_gateway(candidate.clone());
                                 }
                                 engine.drain();

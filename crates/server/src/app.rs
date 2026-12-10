@@ -191,6 +191,7 @@ struct LocalSite {
     domain: crate::domain::Domain,
     mode: hosted::Mode,
     permission: Arc<Permission>,
+    address: Option<hosted::AddressControl>,
 }
 impl LocalSite {
     /// Where people outside are invited to, or nowhere for now.
@@ -4511,6 +4512,7 @@ mod lifecycle_tests {
             origin: site_origin.clone(), domain: domain.clone(),
             mode: hosted::Mode::Local,
             permission: Arc::new(Permission::new(Uuid::new_v4())),
+            address: None,
         });
         available.store(true, Ordering::Relaxed);
         for (route, body) in [(&endpoint, json!({"origin":lan_origin,"name":"LAN"})), (&open, json!({"url":lan_origin}))] {
@@ -4828,6 +4830,7 @@ mod lifecycle_tests {
                 domain: test_site("http://127.0.0.1:8787", live),
                 mode,
                 permission: Arc::new(Permission::new(Uuid::new_v4())),
+                address: None,
             });
             let state = launcher_state(&registry, port).unwrap();
             assert_eq!(state["startupSite"], live);
@@ -4853,6 +4856,7 @@ mod lifecycle_tests {
                 domain: test_site("http://127.0.0.1:8787", invitation),
                 mode: hosted::Mode::Link,
                 permission,
+                address: None,
             });
             Arc::new(app)
         };
