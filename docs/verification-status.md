@@ -449,6 +449,12 @@ The selected output remained AV1 and its allocation recovered after pressure.
 Sustained software-overload return remains open. Opus samples continued with zero
 measured energy, so this control does not verify audible source sound.
 
+An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
+output and Chrome decoder while capture continued. A reader-instrumented
+follow-up recovered on the same AV1 track after a queued-RTP wait and a codec
+resize, with a longest visible gap of 2.215 seconds. It did not repeat the
+persistent stop or establish its cause. Sustained CPU return remains open.
+
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated
 outputs. Native Driver checks cover those decisions. A matching Android build

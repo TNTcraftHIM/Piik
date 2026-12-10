@@ -34,3 +34,9 @@ CPU-pressure phase: the selected Native output and Browser both stopped at
 the correlated raw records. Codex is tracing that owner transition; the CPU
 return check remains incomplete. Evidence:
 `F:/Piik-build/evidence/round1198/android-overload/result-summary.json`.
+
+One follow-up using the already-added reader diagnostics recovered on the
+same AV1 track after a transient `unsent_rtp` wait. It did not repeat the
+persistent stop and does not establish its cause. No adaptation policy changed.
+The diagnostic APK is private, exact `2bea281c1`; delivered beta.141 is unchanged.
+Evidence: `F:/Piik-build/evidence/round1198/android-continuation/RESULT.md`.

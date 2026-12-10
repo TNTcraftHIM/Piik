@@ -60,9 +60,21 @@ The compact correlated facts are in `../result-summary.json`; source identities
 are synthetic and remain in these local records. The original APK and Web
 identity are in `../package.json`.
 
-The follow-up local diagnostic build uses exact `2bea281c1` and the existing
-reader-state observations added in `6cfa7f28a`, absent from beta.141. It will
-repeat only the unloaded source to locate the retirement; no CPU pressure.
+The one follow-up local diagnostic build used exact `2bea281c1` and the existing
+reader-state observations added in `6cfa7f28a`, absent from beta.141. It did not
+repeat the persistent stop. Its selected reader remained active and open with
+one ready AU blocked by `unsent_rtp`, with neither a feed change nor keyframe
+wait. The same AV1 track later recovered without another Watch action, reaching
+1,265 decoded frames. The visible gap near that wait was 1,665 ms, with a
+longest gap of 2,215 ms across the run. MediaCodec resized during that interval;
+the data does not assign the wait's cause to the resize. A different AV1
+worker's retirement did not stop the selected output.
+
+The new records are in
+`F:/Piik-build/evidence/round1198/android-continuation/RESULT.md`, including
+the same-output reader correlation and original ZIPs. No CPU pressure was
+applied, no policy changed and no further repeated control is planned. The
+fixed source slots retain clean `2bea281c1`; delivered beta.141 remains untouched.
 
 Identify the owner transition that stops delivery and the smallest correction
 or missing discriminator. Do not infer CPU overload from the freeze or replace
