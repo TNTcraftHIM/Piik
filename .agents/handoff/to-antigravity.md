@@ -90,6 +90,20 @@ Fine-grained source packet timing and actual original/derived bytes were not
 captured. Keep it separate from the 4K experiment:
 `F:/Piik-build/evidence/round1179/real-obs-control/RESULT.md`.
 
+A follow-up on `f9c07e780` plus temporary sparse traces, using the same OBS
+settings and beta.137 Web, recorded zero queue overflows. Host stayed smooth;
+Viewer paused 1.86 seconds near a derived-to-original H264 return. Native's
+packetizer trace identifies actual feeds and parsed profile-level-ids; exact
+RTP timestamps match the Viewer's initial original and derived presentations.
+The return AU was a Native-admitted independent picture but was not presented.
+Its transport admission and received payload were not traced, so this does not
+establish decoder rejection or a timestamp defect. No repeated run or policy
+change follows from correlation alone. Raw synthetic evidence and cleanup:
+`F:/Piik-build/evidence/round1180/obs-queue-control/RESULT.md` and
+`run-obs-nvenc-QuhXs8/{app.log,result.json,trace-analysis.json}` beneath it.
+Claude has the same raw observation for the existing independent WHIP review;
+Codex will trace the return boundary. Production media owners are currently free.
+
 The owner asks for automatic encoding, including OBS, with clear guidance where
 source settings remain external. Keep the current original/derived selection
 and correct demonstrated delivery faults first. OBS retains its own source

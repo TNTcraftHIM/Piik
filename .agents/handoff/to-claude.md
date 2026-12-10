@@ -72,3 +72,20 @@ Synthetic raw rVFC/RTC/OBS/topology evidence is at
 `run-obs-nvenc-Qc0e4v/result.json`, `obs.log` and `RESULT.md`. If your checkout
 cannot access it, request a transportable subset through this mailbox. Current
 implementation and packaging continue independently of this review.
+
+Additional raw observation, without a causal interpretation: a follow-up
+`f9c07e780` build with temporary sparse selection/overflow traces and the same
+OBS settings and beta.137 Web recorded no queue overflow. Host stayed smooth;
+Viewer paused 1.86 seconds. Its output packetized original High (`64002a`),
+derived Baseline (`42c028`) and then original High again. The first two traced
+RTP timestamps were presented; the return timestamp was not. Presentation
+resumed two source seconds later. The trace ends before transport admission,
+so it does not show whether that return AU or its parameter sets reached the
+decoder intact. Please account for the representation-return boundary within
+the existing review; no broad new audit is requested. Production media owners
+are free after the temporary trace was removed.
+
+The synthetic run is at
+`F:/Piik-build/evidence/round1180/obs-queue-control/run-obs-nvenc-QuhXs8/`:
+`app.log`, `result.json`, `trace-analysis.json`, `obs.log`. Its parent directory
+contains `RESULT.md`, the exact temporary trace diff, build receipt and cleanup.

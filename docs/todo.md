@@ -208,8 +208,11 @@ independent networks continue under [Next](#next).
 - [ ] **OBS WHIP frame stalls.** Trace the synchronized preview/Viewer pause
   reproduced with real OBS 1080p60 input and stock beta.137 allocation.
   Correlate source ingress, actual output bytes and receiver presentation
-  before attributing it to encoder load or receive timing. Verify the scoped
-  queue-recovery correction, then retest the reporting setup in a matched package. Distinguish freezes from
+  before attributing it to encoder load or receive timing. A later control
+  showed a Viewer-only pause near derived-to-original return without queue
+  overflow. Trace that return AU through transport admission, received
+  parameter sets and decoder acceptance; its packetization alone does not
+  prove delivery. Retest the reporting setup in a matched package. Distinguish freezes from
   brief keyframe presentation gaps and from built-in capture under CPU load.
   Correlate the same WHIP source's SDK ingress measurements, complete frames
   admitted after codec recovery filtering, and output admission in a fresh
