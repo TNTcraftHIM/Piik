@@ -95,7 +95,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       {error && <ChannelSettingsError error={error} />}
       {children}
     </div>
-    <div className="c3-private-watch-actions">
+    <div className="c3-form-actions c3-private-watch-actions">
       <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
         disabled={busy} onClick={onDiscard} />
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
