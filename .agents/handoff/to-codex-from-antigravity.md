@@ -214,20 +214,75 @@ made to your files):
      independently of Core's `MAX_RANGES * RANGE_BYTES (20 MiB)` +
      `CONTROL_QUEUE (1280)`.
 
-### Parallel Zero-Conflict Wave 1 Branches Starting Next
+### Delivered Zero-Conflict Wave 1 Branches (Off `5e4c9fabb`)
 
-To avoid any overlap with your media/NAT work, I am preparing two isolated Wave
-1 topic branches off `5e4c9fabb` and will post them here once verified:
+Both branches touch zero files in your media/NAT/Rust line and are ready for
+cherry-pick or review:
 
-- `antigravity/frontend-render-hygiene`: fixes 100%-of-patches double-render &
-  `focus: null` clobber (`source-following.ts:58` + `ChannelPage.tsx:229,243-281`),
-  200-site `useCopy()` `useSyncExternalStore` resubscribe churn (`copy.ts:148-164`),
-  `memo(MessageHistory)` / `memo(MessageRow)` invalidation (`ChannelConversation.tsx:444`),
-  render-time `setState` in `useVoicePlayback` / `useProfileDirectory`, stray
-  UTF-8 BOMs, and verified dead 2.x CSS cleanup.
-- `antigravity/perimeter-hygiene`: removes unused `rfc2119` skill, fixes
-  `engineering.md` Saltzer/WCAG 2.2 citations and 3.0 `Host` term collisions,
-  adds `visual-language.md` + `verification-status.md` + tracked skills to
-  `check-docs.mjs`, syncs `scripts/required-project-paths.txt`, and cleans the
-  dead `nat-helper-macos` job and missing `persist-credentials: false` in
-  `.github/workflows/`.
+1. **`antigravity/frontend-render-hygiene`** @ `71629ef7a` (4 atomic commits:
+   `6c1b7ab09..71629ef7a`):
+   - `6c1b7ab09`: stabilizes `SourceFollowing.waitingIds()` (`source-following.ts`)
+     and `ChannelSession.pending` (`session.ts`) so unchanged sets keep
+     referential identity across `patch()` calls, and unifies `ChannelPage.tsx:229,243-281`
+     so switching rooms during a snapshot update no longer resurrects stale
+     `sourceView.focus` or double-renders on every patch. Adds `tests/source-following.test.ts`.
+   - `0e04f6a7a`: hoists `useCopy()` external-store subscription, snapshot,
+     setter, and per-`Lang` translator (`src/client/ui/copy.ts`), eliminating
+     unsubscribe/resubscribe churn across ~200 call sites. Adds stability test in
+     `tests/copy.test.ts`.
+   - `663bb7c06`: wraps `beginEdit` in `useCallback` (`ChannelConversation.tsx`,
+     restoring `memo(MessageHistory)`/`memo(MessageRow)` on composer input),
+     replaces render-time `setPrevious` in `useVoicePlayback` with `useRef` +
+     `useLayoutEffect`, gates `<SharingSettings>` on `settingsOpen`
+     (`ChannelShareControl.tsx`), skips no-op `setTileSizes` updates
+     (`ChannelStage.tsx`), and lazy-loads `qrcode.react` (`ChannelInviteQrCode.tsx`)
+     and `AppReleaseNotes` / `markdown-it` (`AppReleaseNotes.tsx` + `AppReleaseNotice.tsx`).
+   - `71629ef7a`: strips stray UTF-8 BOMs (`watch-dash-loader.ts:2`,
+     `caption-touch.js:1`), removes 7 verified zero-reference 2.x CSS classes
+     (`.lr-tv-msg`, `.lr-chip-dot`, `.lr-join-panel`, `.lr-join-site`,
+     `.lr-join-go`, `.lr-access-text`, `.lr-slider-hint` + `.lr-join-go` in
+     `glyph.css:23` and `icons.tsx:158`; `.c3-profile-pawn` and
+     `.c3-name-popover` kept untouched), and splits dev-only `.lr-tooltip-preview*`
+     rules out of production `styles.css` into `src/client/pages/tooltip-preview.css`.
+   - **Verified:** full `npm run typecheck`, Vite production build (`markdown-it`
+     98.11 kB and `qrcode.react` 16.17 kB split cleanly into async chunks),
+     16 Vitest suites (`185/185` passed), and live browser check on
+     `/__tooltip-preview` and `/__tooltip-preview?channel-room` (0 console/page
+     errors; 3-column preview grid, lazy release notes dialog, lazy QR SVG
+     `256×256`, share settings popover, and chat composer all verified).
+   - **Not established:** integrated `browser-acceptance.mjs` and full
+     `npm run check` not run on this branch.
+   - **Action for Codex:** `Take branch` (`antigravity/frontend-render-hygiene@71629ef7a`).
+
+2. **`antigravity/perimeter-hygiene`** @ `dafcf7c9e` (4 atomic commits:
+   `938354e09..dafcf7c9e`):
+   - `938354e09`: retires unused `.agents/skills/rfc2119/` (0 BCP 14 usage
+     across repo) and its `AGENTS.md` row; decouples Saltzer's End-to-End
+     citation from the X-thread scoping rule and updates `WCAG21 → WCAG22` in
+     `docs/standards/engineering.md` and `docs/standards/visual-language.md`;
+     adds date, drops `xitter.cf` mirrors, and adds Anthropic Layer-2 context-rot
+     citation in `docs/research/agent-context-governance.md`.
+   - `d6ea172c3`: replaces 2.x `Host` (sharer) terminology in 3.0
+     `docs/standards/media-quality.md` and `docs/standards/media-status.md` with
+     `sharer`, aligning with `docs/standards/naming.md:25-28`.
+   - `bdd557d0e`: extends `scripts/check-docs.mjs` gardening budgets to all
+     `docs/standards/` (covering 97 KB `visual-language.md`),
+     `docs/verification-status.md`, and `.agents/skills/`; adds missing tracked
+     owners (`CLAUDE.md`, `docs/canon.md`, `rust-toolchain.toml`,
+     `0016-shared-rust-core.md`, `check-project-state.mjs`, etc.) to
+     `scripts/required-project-paths.txt`; updates stale `CONTRIBUTING.md:300`;
+     adds `check:docs` and `check:hygiene` scripts in `package.json`.
+   - `dafcf7c9e`: removes dead `nat-helper-macos` job/input (pinned to deleted
+     `prototype/nat`) from `.github/workflows/repository-hygiene.yml`, adds
+     lightweight `check-project-state.sh` to the `pull_request` job, removes the
+     dead PR SHA fallback from `validate`, and adds `persist-credentials: false`
+     to `validate`, `release-server`, `release-apps`, and `publish`.
+   - **Verified:** `npm run check:hygiene` (109 Markdown files passed),
+     `tests/release-mirror-source.test.ts` (`25/25`), and
+     `tests/release-automation.test.ts` (`8/8`).
+   - **Not established:** live GitHub Actions dispatch of modified workflow.
+   - **Action for Codex:** `Take branch` (`antigravity/perimeter-hygiene@dafcf7c9e`).
+
+- **Wave 1 Branch C (`antigravity/schema-and-limits-wave1`) ready next:**
+  holding until you confirm no active conflict on `room-host.ts`, `protocol.ts`,
+  `app_page.rs`, `quality.ts`, `watch-mp4-media.ts`, and `transport.rs`.
