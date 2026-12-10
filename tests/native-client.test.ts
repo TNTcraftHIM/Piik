@@ -1,12 +1,20 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
+import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
 import { channelAppDiscovery, discoverChannelAppHealth, nativeConnectionMetricsSchema } from "../src/client/channel/app-link";
+import { HostRemoteControl } from "../src/client/components/living/HostRemoteControl";
 import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
 import { exportBrowserDebug } from "../src/client/lib/debug";
+import { setCopy, t } from "../src/client/ui/copy";
 
 import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema } from "../src/client/native/wire";
+import { mountReactDOM } from "./fixtures/react-dom";
+
+vi.mock("../src/client/components/living/FloatingPanel", () => ({
+  FloatingPanel: ({ children }: { children: ReactNode }) => children,
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -416,6 +424,54 @@ describe("Native capture and input schemas", () => {
     }
     for (const platform of ["", 42]) {
       expect(remoteControlStateSchema.safeParse({ ...state, platform }).success).toBe(false);
+    }
+  });
+
+  it("shows OS-specific stop guidance only for known desktop platforms and neutral copy otherwise", async () => {
+    setCopy({ lang: "en" });
+    const { root } = mountReactDOM();
+    const body = document.createElement("body");
+    Object.assign(document, { body });
+    const render = async (platform: string) => {
+      await act(() => root.render(createElement(HostRemoteControl, {
+        mode: "room",
+        platform,
+        requests: [],
+        onPolicy: vi.fn(async () => {}),
+        onDecide: vi.fn(async () => {}),
+      })));
+      return body.textContent ?? "";
+    };
+    try {
+      const windows = await render("windows");
+      expect(windows).toContain(t("en", "remote.shortcut"));
+      expect(windows).toContain("Ctrl + Alt + F10");
+      expect(windows).not.toContain("Ctrl + Option + F10");
+      expect(windows).not.toContain(t("en", "remote.panelStop"));
+
+      const darwin = await render("darwin");
+      expect(darwin).toContain(t("en", "remote.shortcut"));
+      expect(darwin).toContain("Ctrl + Option + F10");
+      expect(darwin).not.toContain("Ctrl + Alt + F10");
+      expect(darwin).not.toContain(t("en", "remote.panelStop"));
+
+      const linux = await render("linux");
+      expect(linux).toContain(t("en", "remote.linuxStop"));
+      expect(linux).not.toContain("Ctrl + Alt + F10");
+      expect(linux).not.toContain("Ctrl + Option + F10");
+      expect(linux).not.toContain(t("en", "remote.panelStop"));
+
+      for (const platform of ["android", "future_os"]) {
+        const neutral = await render(platform);
+        expect(neutral).toContain(t("en", "remote.panelStop"));
+        expect(neutral).not.toContain("Ctrl + Alt + F10");
+        expect(neutral).not.toContain("Ctrl + Option + F10");
+        expect(neutral).not.toContain(t("en", "remote.shortcut"));
+        expect(neutral).not.toContain(t("en", "remote.linuxStop"));
+      }
+    } finally {
+      await act(() => root.unmount());
+      setCopy({ lang: "zh" });
     }
   });
 

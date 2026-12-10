@@ -1939,9 +1939,19 @@ pub struct WatchActivity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub byte_source: Option<WatchByteSource>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(try_from = "String", rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WatchViewing {
+    Joined,
+    Preparing,
+    Active,
+    Failed,
+}
+
+/// A watch viewer's observed playback state, projected alongside the activity.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(try_from = "String", rename_all = "snake_case")]
+pub enum WatchViewingState {
     Joined,
     Preparing,
     Active,
@@ -1950,7 +1960,18 @@ pub enum WatchViewing {
     Other(String),
 }
 
-impl TryFrom<String> for WatchViewing {
+impl From<WatchViewing> for WatchViewingState {
+    fn from(value: WatchViewing) -> Self {
+        match value {
+            WatchViewing::Joined => Self::Joined,
+            WatchViewing::Preparing => Self::Preparing,
+            WatchViewing::Active => Self::Active,
+            WatchViewing::Failed => Self::Failed,
+        }
+    }
+}
+
+impl TryFrom<String> for WatchViewingState {
     type Error = &'static str;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
@@ -1969,7 +1990,7 @@ impl TryFrom<String> for WatchViewing {
 #[serde(rename_all = "camelCase")]
 pub struct WatchViewer {
     pub session_id: Uuid,
-    pub state: WatchViewing,
+    pub state: WatchViewingState,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

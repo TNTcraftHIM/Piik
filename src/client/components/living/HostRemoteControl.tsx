@@ -210,7 +210,9 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
         </>}
         {!onShortcut && (mode === "room" || mode === "password" || requests.some(request => request.state !== "pending")) && <p className="lr-remote-note">
           {platform === "linux" ? <><Glyph name="mouse" size={14} /> <span>{t("remote.linuxStop")}</span></>
-            : <>{t("remote.shortcut")} <kbd>{platform === "darwin" ? "Ctrl + Option + F10" : "Ctrl + Alt + F10"}</kbd></>}
+            : platform === "windows" || platform === "darwin"
+              ? <>{t("remote.shortcut")} <kbd>{platform === "darwin" ? "Ctrl + Option + F10" : "Ctrl + Alt + F10"}</kbd></>
+              : <><Glyph name="mouse" size={14} /> <span>{t("remote.panelStop")}</span></>}
         </p>}
       </div>
     </FloatingPanel>, document.body)}

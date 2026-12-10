@@ -827,25 +827,64 @@ fn watch_audience_projects_all_modes_and_sessions_without_peer_demand() {
             json!({"type":"join_watch","roomId":room,"id":activity,"mode":mode}),
         );
     }
-    use piik_core::wire::WatchViewing;
-    let report = |mode: &str, state: &str| json!({"type":"report_watch_viewing","roomId":room,"id":activity,"mode":mode,"state":state});
+    use piik_core::wire::{Request, WatchViewingState};
+    let report = |mode: &str, state: serde_json::Value| {
+        json!({"type":"report_watch_viewing","roomId":room,"id":activity,"mode":mode,"state":state})
+    };
     let observed = |net: &RoomNetwork| net.state(owner).watch_activities[0].viewers.iter()
         .find(|viewer| viewer.session_id == other_session).unwrap().state.clone();
-    assert_eq!(observed(&net), WatchViewing::Joined);
-    net.command(other, report("direct", "active"));
-    assert_eq!(observed(&net), WatchViewing::Joined);
+    assert_eq!(observed(&net), WatchViewingState::Joined);
+    net.command(other, report("direct", json!("active")));
+    assert_eq!(observed(&net), WatchViewingState::Joined);
     for (state, expected) in [
-        ("preparing", WatchViewing::Preparing),
-        ("active", WatchViewing::Active),
-        ("future_viewing", WatchViewing::Other("future_viewing".into())),
-        ("failed", WatchViewing::Failed),
+        ("preparing", WatchViewingState::Preparing),
+        ("active", WatchViewingState::Active),
+        ("failed", WatchViewingState::Failed),
     ] {
-        net.command(other, report("peer", state));
+        net.command(other, report("peer", json!(state)));
         assert_eq!(observed(&net), expected);
         assert_eq!(serde_json::to_value(&expected).unwrap(), json!(state));
     }
-    for invalid in ["", "not a key", &"x".repeat(65)] {
-        assert!(piik_core::wire::Request::parse(&report("peer", invalid).to_string()).is_err());
+    for invalid in [
+        json!("completed"),
+        json!(""),
+        json!("not a key"),
+        json!("x".repeat(65)),
+        json!(7),
+        json!({"active": true}),
+    ] {
+        assert_eq!(
+            Request::parse(&report("peer", invalid).to_string()).err(),
+            Some((None, "invalid_request")),
+        );
+    }
+    assert_eq!(observed(&net), WatchViewingState::Failed);
+
+    let mut unfamiliar = serde_json::to_value(Event::State { state: net.state(owner).clone() }).unwrap();
+    let viewer_index = unfamiliar["state"]["watchActivities"][0]["viewers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|viewer| viewer["sessionId"] == json!(other_session))
+        .unwrap();
+    unfamiliar["state"]["watchActivities"][0]["viewers"][viewer_index]["state"] = json!("completed");
+    let mut decoder = piik_core::wire_images::StateImageDecoder::default();
+    let decoded = decoder.decode(&unfamiliar.to_string()).unwrap();
+    let Event::State { state } = &decoded else {
+        panic!("expected decoded state event");
+    };
+    assert_eq!(
+        state.watch_activities[0].viewers[viewer_index].state,
+        WatchViewingState::Other("completed".into()),
+    );
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), unfamiliar);
+    for invalid in [json!(1), json!(""), json!("not a key"), json!("x".repeat(65)), json!({"joined": true})] {
+        let mut malformed = unfamiliar.clone();
+        malformed["state"]["watchActivities"][0]["viewers"][viewer_index]["state"] = invalid;
+        assert_eq!(
+            decoder.decode(&malformed.to_string()).err(),
+            Some("invalid_channel_event"),
+        );
     }
     for connection in [owner, viewer, other, other_page] {
         let state = net.state(connection);
