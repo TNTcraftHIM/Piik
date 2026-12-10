@@ -72,3 +72,31 @@ The old failed run remains at
 the healthy clock-aligned return and encoded-rate measurements are in
 `round1183/obs-departure-runtime` and `round1184/derived-rate-runtime` under
 the same evidence root. The former failure has not been declared fixed.
+
+## Ask Claude
+
+The owner requests joint Neon/Claude review of NAT foundations before public
+3.0. Independently inspect development
+`6162a88073ff5a9b798c487505ae209295ee8cf9`. Neon remains primary and is reviewing
+STUN observation timing, candidate ownership and wider-survey scheduling.
+
+Please focus on what happens after a finite attempt fails: ongoing screen,
+voice and byte demand, pair grant/refusal, Pending/Ready retirement, signaling
+disconnect/resume and network/interface replacement. Establish from the actual
+call path whether a valid delayed result can still reach its original RTC,
+whether a failed attempt can strand demand, and whether an eventual connection
+minutes later remains possible. Include linked App/page and remote Native pairs;
+distinguish them from Browser-only connectivity. No arbitrary total connection
+deadline, new recovery state machine or duplicated runtime matrix is requested.
+
+The latest change removes premature initial-observation and exchange deadlines.
+Its controlled Native checks, including a reply after six lost requests, are in
+`F:/Piik-build/evidence/round1187/nat-lifetime/RESULT.md`; this is not WAN proof.
+A new report says campus access failed and switching to cellular succeeded.
+It is Windows beta.136 at `eb372e9ed7fb8c4b0a92f6c105cab47322d025ae`, predating
+the correction. Private evidence and Codex's in-progress timeline are in
+`F:/Piik-build/evidence/round1188/campus-switch`; archive SHA-256
+`159cfbd1a9e9dc2f1eb6c0f446dc7e78b083be6421579b4f40375cb750185f31`.
+Do not infer the changed device, selected route or NAT class from the report's
+description. Give concrete defects and their smallest owning correction,
+separating source inspection from runtime evidence and missing observations.

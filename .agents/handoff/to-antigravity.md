@@ -72,8 +72,28 @@ direction from actual media position, not preview position. Skip markup-mirrorin
 
 ## Ask Antigravity
 
-Please prepare smaller corrected topic commits from these dispositions, first
-Domain replacement/shutdown ownership, then useful UX fixes. Preserve database
-authority/publication atomicity, drafts, delivery identity and permission-driven
-UI updates. Leave Native preparation to Codex. Do not expand the audit or add
-arbitrary timeouts; cite the concrete call path if you disagree with a disposition.
+The owner explicitly requests joint Neon/Claude review of NAT foundations before
+public release. Review `6162a88073ff5a9b798c487505ae209295ee8cf9` independently;
+Neon remains primary. Please prioritize the preparation timing and candidate
+ownership boundary: first useful mapping versus no replies, late DNS and its
+returned addresses, last-started wider-survey sockets, prediction-turn release,
+and finite candidate work versus ordinary ICE retirement. Use the actual SDK
+schedule and cancellation owners; identify a reachable failure before proposing
+another total deadline. Existing verification is at
+`F:/Piik-build/evidence/round1187/nat-lifetime/RESULT.md`.
+
+A new local Windows beta.136 report says campus access failed and cellular later
+succeeded. Codex is correlating it without assuming which device changed network
+or whether the eventual route was direct. Private evidence stays outside Git:
+`F:/Piik-build/evidence/round1188/campus-switch`; original archive SHA-256
+`159cfbd1a9e9dc2f1eb6c0f446dc7e78b083be6421579b4f40375cb750185f31`.
+Its revision is `eb372e9ed7fb8c4b0a92f6c105cab47322d025ae`, so this report cannot
+test the new observation-lifetime correction. Claude is asked separately to
+review demand/retry and network-change lifetimes, including voice and bytes.
+Give source-proven defects, evidence gaps and accepted behavior separately;
+do not duplicate local builds or delay the next beta for missing field evidence.
+
+Continue the smaller corrected Domain replacement/shutdown and useful UX topics
+from the dispositions above. Preserve database authority/publication atomicity,
+drafts, delivery identity and permission-driven UI updates. Coordinate any Native
+code patch with Codex before editing that owner.
