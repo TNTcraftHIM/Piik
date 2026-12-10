@@ -967,8 +967,11 @@ impl Input {
         }
         // Only the encoder pool can replace a proved worker within this capture configuration.
         // A fresh worker publishes its actual format before delivering its first independent AU.
-        if matches!(&state.trial, Some(PictureTrial::Presented(prior, _)) if !prior.same(video)
-            && (constraints.is_none() || video.codec().is_some_and(|codec| Some(codec) != prior.codec()))) {
+        if matches!(
+            &state.trial,
+            Some(PictureTrial::Pending(Some((prior, _))) | PictureTrial::Presented(prior, _))
+                if !prior.same(video) && (constraints.is_none() || video.codec().is_some_and(|codec| Some(codec) != prior.codec()))
+        ) {
             state.clear_presentation();
             drop(state);
             self.changed.notify_one(); self.available.notify_waiters();
@@ -1149,7 +1152,11 @@ impl Input {
             }
             let candidate = state.pending.as_ref().unwrap();
             if let Some((formats, request)) = &candidate.formats {
-                if let Some(PictureTrial::Presented(proved, receiver)) = &state.trial {
+                if let Some(
+                    PictureTrial::Pending(Some((proved, receiver)))
+                    | PictureTrial::Presented(proved, receiver),
+                ) = &state.trial
+                {
                     if !proved.same(video) && !video.codec().is_some_and(|actual| {
                         Some(actual) == proved.codec()
                             && formats.iter().any(|p| accepts_presented_format(actual, receiver, &p.rtp_codec))
@@ -1249,7 +1256,9 @@ impl Input {
                 state.trial = None;
                 state.cpu_return = None;
             }
-            if let Some(PictureTrial::Presented(proved, _)) = &mut state.trial {
+            if let Some(PictureTrial::Pending(Some((proved, _))) | PictureTrial::Presented(proved, _)) =
+                &mut state.trial
+            {
                 *proved = video.clone();
             }
             state.current = Some(video.clone());
@@ -1631,43 +1640,61 @@ mod tests {
     #[cfg(feature = "capture")]
     #[tokio::test]
     async fn proved_av1_output_adopts_same_format_pool_worker_at_its_keyframe() -> Result<()> {
-        let epoch = Instant::now();
-        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
-        let changed = Arc::new(Notify::new());
-        let first = Video::new(time.clone(), changed.clone());
-        let shared = Video::new(time.clone(), changed.clone());
-        let fresh = Video::new(time, changed);
-        let format = |level| super::super::av1::OperatingPoint { profile: 0, level, tier: 0 }.rtp();
-        let actual = format(8);
-        let remote = format(5);
-        let formats: Arc<[super::super::RtpCodecParameters]> = vec![super::super::RtpCodecParameters {
-            rtp_codec: remote.clone(), payload_type: 45,
-        }].into();
-        let request = (crate::capture::VideoCodec::Av1, std::num::NonZeroU32::new(5_000_000).unwrap());
-        let input = first.subscribe();
-        first.set_codec(actual.clone())?;
-        input.mark_trial();
-        first.write(temporal_frame(epoch, 1, None, true, true, 10));
-        input.recv_with_source().await.unwrap();
-        input.sent_trial_packet(&first, remote.clone());
-        assert!(input.promote_trial());
+        enum Receipt {
+            BeforeHandoff,
+            AfterHandoff,
+            Unacknowledged,
+        }
+        for receipt in [Receipt::BeforeHandoff, Receipt::AfterHandoff, Receipt::Unacknowledged] {
+            let epoch = Instant::now();
+            let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+            let changed = Arc::new(Notify::new());
+            let first = Video::new(time.clone(), changed.clone());
+            let shared = Video::new(time.clone(), changed.clone());
+            let fresh = Video::new(time, changed);
+            let format = |level| super::super::av1::OperatingPoint { profile: 0, level, tier: 0 }.rtp();
+            let actual = format(8);
+            let remote = format(5);
+            let formats: Arc<[super::super::RtpCodecParameters]> = vec![super::super::RtpCodecParameters {
+                rtp_codec: remote.clone(), payload_type: 45,
+            }].into();
+            let request = (crate::capture::VideoCodec::Av1, std::num::NonZeroU32::new(5_000_000).unwrap());
+            let input = first.subscribe();
+            first.set_codec(actual.clone())?;
+            input.mark_trial();
+            first.write(temporal_frame(epoch, 1, None, true, true, 10));
+            input.recv_with_source().await.unwrap();
+            input.sent_trial_packet(&first, remote.clone());
+            if matches!(receipt, Receipt::BeforeHandoff) {
+                assert!(input.promote_trial());
+            }
 
-        shared.set_codec(actual.clone())?;
-        input.select_format(&shared, true, None, Some((&formats, request, false)))?;
-        shared.write(temporal_frame(epoch, 2, None, true, false, 10));
-        assert_ne!(input.permits_write(&shared), Some(true));
-        shared.write(temporal_frame(epoch, 3, None, true, true, 10));
-        assert!(input.recv_with_source().await.unwrap().0.same(&shared));
-        assert!(input.accepts_trial_packet(&shared, &actual, &remote));
-        assert_eq!(input.permits_write(&first), None);
+            shared.set_codec(actual.clone())?;
+            input.select_format(&shared, true, None, Some((&formats, request, false)))?;
+            shared.write(temporal_frame(epoch, 2, None, true, false, 10));
+            assert_ne!(input.permits_write(&shared), Some(true));
+            shared.write(temporal_frame(epoch, 3, None, true, true, 10));
+            assert_eq!(input.permits_write(&shared), Some(true));
+            assert!(input.recv_with_source().await.unwrap().0.same(&shared));
+            assert!(input.accepts_trial_packet(&shared, &actual, &remote));
+            if matches!(receipt, Receipt::AfterHandoff) {
+                assert!(input.promote_trial());
+            }
+            if matches!(receipt, Receipt::Unacknowledged) {
+                assert!(input.is_optional_trial());
+            } else {
+                assert!(input.presented_feed().is_some_and(|feed| feed.same(&shared)));
+            }
+            assert_eq!(input.permits_write(&first), None);
 
-        // An unstarted worker's actual sequence header becomes known only at its first AU.
-        input.select_format(&fresh, true, None, Some((&formats, request, false)))?;
-        fresh.set_codec(format(9))?;
-        fresh.write(temporal_frame(epoch, 4, None, true, true, 10));
-        assert!(!input.wants_picture());
-        assert!(!input.is_closed());
-        assert_eq!(input.permits_write(&fresh), None);
+            // An unstarted worker's actual sequence header becomes known only at its first AU.
+            input.select_format(&fresh, true, None, Some((&formats, request, false)))?;
+            fresh.set_codec(format(9))?;
+            fresh.write(temporal_frame(epoch, 4, None, true, true, 10));
+            assert!(!input.wants_picture());
+            assert!(!input.is_closed());
+            assert_eq!(input.permits_write(&fresh), None);
+        }
         Ok(())
     }
     #[tokio::test]
