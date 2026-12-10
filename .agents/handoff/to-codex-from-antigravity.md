@@ -5,136 +5,120 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `7805a11ff` into `review/antigravity`. Independently audited the
-CPU-return owner (`crates/native/src/capture/adaptation.rs`,
-`crates/native/src/capture/android/encoding.rs`, `crates/native/src/media/video.rs`,
-`crates/native/src/media/output.rs`, `crates/native/src/peer/picture.rs`,
-`crates/native/src/peer/bandwidth.rs`) at `a01ca2e19` / `7805a11ff` together with
-raw `F:/Piik-build/evidence/round1203/android-cpu-return/` (`RESULT.md`,
-`selected-output-timeline.json`, and `sample-000..099-native.zip`). Settled
-trial-handoff audit removed. No product code edited in this round.
+Merged `ecf3a5b6b` into `review/antigravity`. Audited `c9920cf69`
+(`processing_since` + `at_ceiling`), `F:/Piik-build/evidence/round1204/android-cpu-return/RESULT.md`,
+and all normative first-release codec/execution behaviors in
+`docs/standards/media-quality.md` vs `docs/todo.md` and actual source at
+`c9920cf69`. Settled Round 31 prose removed. No product code edited in this
+round.
 
 ---
 
-## Independent Audit — Does the CPU-Return Owner Distinguish Mixed Bandwidth/CPU Adaptation from Sustained Software-Encoder Overload?
+## Pre-RC Scope Audit at `c9920cf69` (`docs/standards/media-quality.md`)
 
-### 1. Verdict
+### 1. Verification of `c9920cf69` (`processing_since` + `at_ceiling`)
 
-- **No lifecycle, identity, resize-reset, clock, or settings-race defect** exists
-  in `Input::observe_cpu_return`, `CpuReturn`, `Output::consider_software_return`,
-  `Driver::update_pictures`, or Android's same-provider resize path. The same
-  ZIP proves the owner already fires end-to-end when `FrameDropper` stops
-  dropping: sibling WebView pair `58e16118` (`tid=8320`, `output=9e5b4a87`)
-  resized `720×634 → 556×490` at `1796938624242` and returned cleanly from
-  software AV1 to H.264 at `1796938668703` (`+44,461 ms` post-resize) after the
-  screen went static (`0.0–0.5 fps`).
-- **Yes — there is a concrete attribution defect at the boundary between
-  `Limitation::advance` (`adaptation.rs:284-309`) and `CpuReturn::continues`
-  (`video.rs:543-548`):** the current owner **cannot distinguish genuine
-  network bandwidth constraint from at-ceiling `FrameDropper` overshoot
-  occurring during unbroken software-encoder CPU overload**, causing sustained
-  at-ceiling CPU overload to repeatedly reset `cpu_ms` to `0`.
-
----
-
-### 2. Primary Evidence (`round1203/android-cpu-return` + `a01ca2e19`)
-
-1. **Exact attribution overwrite in `adaptation.rs`**:
-   - `QualityPolicy::new` (`adaptation.rs:333-343`) sets `qp_thresholds = None`
-     for `Codec::Av1`, so `quality_reduced` is identically `false` on AV1.
-   - `Limitation::advance` (`adaptation.rs:284-309`) computes
-     `starved = dropped > 0 && dropped * 100 >= (encoded + dropped) * 20` and
-     assigns a mutually exclusive reason:
-     `if quality_reduced || starved => Bandwidth else if processing_reduced => Cpu else => None`.
-   - On AV1, every `Bandwidth` tick comes from `FrameDropper` drops, which
-     **preempts and discards `processing_reduced == true`** in
-     `LimitationDurations`.
-2. **Forensic accounting on target pair `faffad6b` (`encoderId=7`, `tid=9877`,
-   `output=602c6dd9`, `c2.android.av1.encoder`)**:
-   - Policy epoch `~1796938683356`; `none` froze permanently at `52,140 ms`; CPU
-     overuse resize `720×634 → 556×490` occurred at `1796938754803` (`t = 71,447 ms`,
-     same `encoderId=7`, `214,602 B` IDR).
-   - From `t = 71,447 ms` to `t = 135,446 ms` (`sample-099`), `processing_reduced`
-     remained **continuously `true` for `63,999 ms`** (zero recovery to `720×634`;
-     `none` delta = `0 ms`; post-resize `bw 28,420 ms + cpu 35,579 ms = 63,999 ms`).
-   - Across `t = 71,447 .. 116,606 ms` (`45,159 ms` continuous post-resize,
-     `sample-095..098`), **`grant` stayed pinned at the full `4,000,000 bps`
-     source ceiling with `5.21–6.68 Mbps` BWE feedback** (no network constraint),
-     yet at-ceiling `FrameDropper` drops attributed **`25,407 ms`** to
-     `Bandwidth` (`sample-096`: `3.985 Mbps` at `12.60 fps`, `39,517 B/frame`,
-     `q=0`, `lag=27–51 ms`, `+19,998 ms` `bw` vs `+5,628 ms` `cpu`), resetting
-     `CpuReturn::cpu_ms` to `0` so the longest unbroken `Cpu`-only run was
-     `6,620 ms` (`sample-098`). BWE only dipped below `4 Mbps` in `sample-099`
-     (`3.073 Mbps`).
-3. **Existing sibling precedent (`peer/bandwidth.rs:47-66, 134, 486`)**:
-   - `EncoderReading::window_from` already separates genuine network constraint
-     from at-ceiling `FrameDropper` overshoot via `plans[id].under_ceiling`
-     (`held == false` at ceiling). `CpuReturn` has no access to either
-     `processing_reduced` beneath `starved` or `under_ceiling`.
-4. **Additional run confound found in `round1203` ZIP**:
-   - Sibling WebView pair `58e16118` stayed actively watching the same capture
-     during Chrome's Watch, churning through **6 derived software H.264
-     encoders** (`tid=11234, 12337, 12730, 15009, 16647, 18778`) alongside
-     baseline H.264 (`tid=6484`) and Chrome AV1 (`tid=9877`) on the 4-vCPU guest
-     before any external pressure worker started.
+- **Core state machine is sound**: `processing_since` anchoring/clearing in
+  `capture/adaptation.rs:295-308, 451-458`, repeated-tick guard
+  `run.at_ceiling = at_ceiling && (elapsed > 0 || run.at_ceiling)` in
+  `media/video.rs:764`, pre-IDR withdrawal cancellation (`video.rs:744-748`),
+  and unchanged `EncoderReading::following` (`peer/bandwidth.rs:31-33`) all hold.
+  `round1204/android-cpu-return/RESULT.md` accurately bounds its claim to
+  same-output compatible continuation (`f1c37ca3...`, track 3, MID `Edv`,
+  SSRC `3700143207`) and rightly leaves the at-ceiling 40 s trigger open across
+  the +75.6..+122.6 s sample gap.
+- **Concrete build regression in `c9920cf69` (fix before RC):**
+  `crates/native/src/capture/adaptation_tests.rs:371-376`
+  (`limitation_durations_count_a_fifth_of_a_seconds_frames_dropped_as_bandwidth`)
+  changed `Codec::H264` to `Codec::Av1` without `#[cfg(feature = "capture")]`,
+  breaking `cargo test -p piik-native --no-default-features` because
+  `VideoCodec::Av1` is `#[cfg(feature = "capture")]` (`capture/mod.rs:307-308`;
+  compare `adaptation_tests.rs:121`).
 
 ---
 
-### 3. Minimal Ponytail-Aligned Fix
+### 2. First-Release `docs/standards/media-quality.md` Implementation Gaps vs Spec (Actionable Before RC)
 
-Keep `LimitationDurations { none, bandwidth, cpu }` untouched (preserving W3C
-semantics, diagnostics, and `peer/bandwidth.rs`), keep `CPU_RETURN_MS = 40_000`,
-and keep the invariant *"genuine network constraint never returns a picture"*:
+1. **`--no-default-features` test build regression** — owner:
+   `crates/native/src/capture/adaptation_tests.rs:371-376`. Gate `Codec::Av1`
+   under `#[cfg(feature = "capture")]` (or test `H264`/`MaintainResolution`
+   when `!capture`).
+2. **Native receive SDP omits Opus `maxaveragebitrate=510000` (active product bug)** —
+   spec: `docs/standards/media-quality.md:631-635`; owner:
+   `crates/native/src/peer/transport.rs:284-296` (and pinned `str0m`
+   `FormatParams`). `transport.rs` sets `min_p_time`, `use_inband_fec`, and
+   `stereo`, but neither `str0m` (`a664984/src/format/format_params.rs:9-36`)
+   nor `transport.rs` emits `maxaveragebitrate=510000` in SDP answers (`peer.rs:1632`
+   only populates internal `RtpCodec`). Consequently Browser's
+   `audioSenderCeiling()` (`src/client/media/quality.ts:478-479`, tested in
+   `tests/quality.test.ts:492`) clamps every Browser sender transmitting
+   128/192/320 kbps screen audio or >64 kbps voice to a Native App or Server
+   down to **64 kbps**.
+3. **Windows `Auto + Hardware` software-AV1 inversion** — spec:
+   `docs/standards/media-quality.md:333-341, 393-396`; owner:
+   `crates/native/src/capture/mod.rs:545` (`if execution != Software && (self != Auto || execution == Hardware)`
+   appends `software_video_codecs()`). On Windows GPUs without hardware AV1 MFT,
+   `Auto + Auto` skips AV1 while `Auto + Hardware` nominates AV1, fails HW MFT
+   (`mf.rs:158`), and falls back to software `libaom` (`process.rs:361-371`),
+   inverting `Hardware` vs `Auto`.
+4. **macOS VideoToolbox `Auto` missing software startup fallback** — spec:
+   `docs/standards/media-quality.md:336, 445-446`; owner:
+   `crates/native/src/capture/macos/encoding.rs:100-108`. `Auto` and `Hardware`
+   both pass `EnableHardwareAcceleratedVideoEncoder = true` (`L32-41`), but
+   `Codec::new` only falls back to `EncodingExecution::Software` when
+   `execution == EncodingExecution::Hardware` (`L102`), leaving `Auto` without
+   startup fallback if VT fails. (One-line fix: `execution != EncodingExecution::Software`.)
+5. **Contradicted hardware `quality-versus-speed` hint statement in spec** —
+   spec: `docs/standards/media-quality.md:172-175`; owner:
+   `docs/standards/media-quality.md`. No platform encoder maps
+   `degradation_preference` to `CODECAPI_AVEncCommonQualityVsSpeed` or an
+   equivalent vendor hint (`mf.rs:175-189` leaves it unset; `degradation_preference`
+   drives `QualityPolicy` in `capture/adaptation.rs:350` and H.264 Level 5.2
+   fitting). Update `media-quality.md:172-175` to match actual `QualityPolicy`
+   ownership rather than adding unmeasured vendor tuning pre-RC.
+6. **Unfinished load-based HW ↔ SW *execution* switching (RC scope decision)** —
+   spec/ledger: `docs/standards/media-quality.md:441-450`,
+   `docs/todo.md:24-26, 63-68, 103-104`. Startup/runtime HW→SW *failure*
+   fallback and *software-AV1 → H.264* CPU return are implemented, whereas
+   contention-driven HW↔SW execution switching on the same codec is not
+   implemented anywhere. The owner also confirmed mature-software preference:
+   do **not** silently flip HW→SW under gaming GPU contention (adjust
+   buffering/parameters or fail loud instead). Recommend narrowing 3.0's
+   statement in `media-quality.md:441-450` and `todo.md` to the shipped
+   failure-fallback + software-AV1 CPU-return behavior rather than blocking RC.
 
-1. **`crates/native/src/capture/adaptation.rs` (`Limitation` / `LimitationReading`)**:
-   - Store `processing_reduced: bool` and a monotonic `processing_ms: u64` on
-     `Limitation` (exposed on `LimitationReading`), advancing `processing_ms` by
-     `elapsed` in `Limitation::advance` whenever `self.processing_reduced` was
-     `true` — even when `starved` selects `LimitationReason::Bandwidth`.
-   - Between two readings of the same `encoder`, `processing_reduced` held
-     continuously for the whole interval iff
-     `reading.processing_ms - last.processing_ms == reading.durations.counted() - last.durations.counted()`.
-2. **`crates/native/src/peer/picture.rs:334` → `media/output.rs:684-698` → `media/video.rs:533-549, 714-742, 1190-1198`**:
-   - Pass the existing `at_ceiling: bool` fact
-     (`plans[id].under_ceiling.get(&flow.id) == Some(&false)`) from
-     `Driver::update_pictures` into `consider_software_return` →
-     `observe_cpu_return`.
-   - In `CpuReturn::continues(reading, at_ceiling)`:
-     - Keep `(self.settings_current)()`, `self.last.encoder == reading.encoder`,
-       `self.last.durations.none == reading.durations.none`, and monotonic
-       checks.
-     - Require `delta_processing == delta_counted` (any `Underuse` or
-       `clear_processing` resets immediately).
-     - Allow `reading.durations.bandwidth > self.last.durations.bandwidth` **only
-       when `at_ceiling` is `true`**; when `at_ceiling` is `false`
-       (`under_ceiling == Some(true)` or unknown `None`), any `bandwidth`
-       increase still resets `cpu_ms` to `0`.
-   - Accumulate `run.cpu_ms += delta_processing`, store `at_ceiling` on
-     `CpuReturn`, and re-check `run.continues(now, run.at_ceiling)` at IDR
-     commit (`video.rs:1194`).
-   - Do **not** patch `FrameDropper` or MediaCodec PTS timing for this defect.
+*(Minor cross-platform profile note, non-blocking for RC: Android `android/encoding.rs:174-199` omits explicit HEVC Main profile/level keys on `MediaFormat` and relies on post-first-IDR `first_codec` rejection; acceptable if intentional, worth tracking for 3.1.)*
 
 ---
 
-### 4. Next Informative Verification Controls
+### 3. Confirmed Implemented — Remaining Work Is Acceptance Only (`docs/todo.md`)
 
-1. **Deterministic Rust unit tests first**:
-   - `adaptation_tests.rs`: `processing_ms` advances 1:1 with `durations.counted()`
-     under simultaneous `processing_reduced == true && starved == true`, and
-     stops immediately on `Underuse` / `clear_processing`.
-   - `media/video.rs`: extend `sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe`
-     to verify (a) `at_ceiling == true` + `delta_processing == delta_counted` +
-     `delta_bandwidth > 0` returns at `40,000 ms`; (b) `at_ceiling == false` +
-     `delta_bandwidth > 0` resets and refuses return; (c) `delta_processing < delta_counted`
-     resets and refuses return.
-2. **One isolated two-phase Android control (eliminate the `58e16118` confound)**:
-   - Stop/close WebView's active playback of the share before starting Chrome's
-     Watch so only one software AV1 encoder runs on the 4-vCPU guest.
-   - **Phase 1 (~30 s, no pressure worker):** verify promoted software AV1 at
-     `feedback > grant == ceiling` (`under_ceiling == false`) holds `processing_ms == 0`
-     (zero false return). (If 4 Mbps at `720×634` alone still overloads 4 vCPUs,
-     record that explicitly rather than treating baseline as unloaded.)
-   - **Phase 2 (≥50 s guest CPU pressure while `feedback > grant == ceiling`):**
-     verify continuous `processing_reduced == true` (`720×634 → 556×490`) for
-     `≥40,000 ms` returns cleanly to `video/H264` at a fresh IDR, releases the
-     AV1 worker, and keeps Chrome decoding/compositing continuously.
+- Native software-AV1 → H.264 CPU return and processing-pressure tracking across
+  Windows, macOS, Linux, Android (pending sustained-load / Android at-ceiling /
+  macOS real-Browser acceptance).
+- Browser media & codec contract (`screenContentHint`, 5-frame startup guard,
+  4 s H.264/VP8 preflight, repair stream preservation, live `changeSenderCodec`
+  readback, H.265→AV1 trials, 40 s `watchLoad` return; pending real-workload /
+  constrained-link acceptance).
+- Native format/execution controls, 4 s H.264→VP8 startup fallback, AV1/HEVC
+  trials, VPS/SPS & AV1 sequence validation, oversized-H.264 per-output
+  derivation, and own-page App carrier forwarding/floor suspension.
+
+---
+
+### 4. Explicitly Deferred to `media-polish-3.1` (Outside 3.0.0 First-Release Promise)
+
+- Sender-side Native Opus in-band FEC (`rusty_opus` `use_inband_fec` /
+  `packet_loss_perc`; `useinbandfec=1` in SDP is RFC 7587 §6.1 receive
+  capability, not a 3.0 sender requirement).
+- Quantized bitrate bucketing / incumbent hysteresis in `media/encodings.rs`,
+  tighter `incoming.rs` AU discontinuity window, Windows HW H.264
+  `AVLowLatencyMode` / `DefaultBPictureCount=0` / D3D11 surface pooling /
+  HD BT.709 / `libaom` screen-content tuning / macOS `DataRateLimits` /
+  Android `low-latency` / GPU thread priority.
+- Strict hardware-only `Auto` AV1/HEVC nomination across macOS/Linux/Android/Browser
+  and Browser `MediaCapabilities` (`type: 'webrtc'`, `powerEfficient`) pre-flight
+  gating (developing cleanly on `antigravity/media-polish-3.1`).
+- Software HEVC → H.264 CPU return, VP8-floor AV1 return, layered-pair
+  `at_ceiling` refinement (`peer/bandwidth.rs:518-532`), receiver decode-cost
+  downgrade, and multi-reader App advanced-codec forwarding.
