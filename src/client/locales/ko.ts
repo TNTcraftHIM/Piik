@@ -852,6 +852,7 @@ export const ko = {
   "remote.decisionFailed": "선택을 적용하지 못했어요. 다시 시도하세요.",
   "remote.macPermission": "제어를 켜지 못했어요. 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 Piik을 허용한 뒤 다시 시도하세요.",
   "remote.linuxStop": "여기서 제어를 끝내거나 시스템 표시에서 공유를 중지하세요.",
+  "remote.panelStop": "언제든 여기서 제어를 끝내거나 공유를 중지할 수 있어요.",
   "remote.linuxEnable": "제어를 켤 때 시스템 대화상자에서 제어할 화면을 선택하세요.",
   "remote.consent": "제어를 허용하면 이 시청자가 이 컴퓨터의 마우스와 키보드를 사용할 수 있어요.",
   "remote.waiting": "제어 요청 중",

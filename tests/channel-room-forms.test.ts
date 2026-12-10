@@ -5,6 +5,7 @@ import { ChannelSiteSettings } from "../src/client/channel/components/ChannelSit
 import * as identityImages from "../src/client/channel/identity-image";
 import { BackupControls } from "../src/client/channel/components/BackupControls";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
+import { LanguageControl } from "../src/client/components/living/LanguageControl";
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
@@ -468,4 +469,137 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
     expect(setRoomCreationPolicy).toHaveBeenCalledExactlyOnceWith("invite_only");
     expect(tab(say("channel.siteSettings.rooms"))).toBeUndefined();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("room settings saves edits from the records tab through form submission and closes", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const updateRoom = vi.fn().mockResolvedValue(undefined);
+  const onClose = vi.fn();
+  const room = {
+    id: "garden", name: "Garden", icon: "couch", access: "public",
+    can: ["read", "manage"], available: true, voiceBitrate: 64000, relayCapacity: 2,
+  } as ChannelRoom;
+  const channel = {
+    connection: "connected", pending: new Set(), roomOpenFailures: new Map(),
+    messagesByRoom: {}, profiles: new Map(), updateRoom,
+    roomBackupAvailable: vi.fn().mockResolvedValue(false),
+  } as unknown as ChannelController;
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const tab = (label: string) => buttons().find(node => node.getAttribute("aria-label") === label);
+  try {
+    await act(() => root.render(createElement(ChannelRoomSettingsDialog, {
+      channel, room, onClose, async onDelete() {},
+    })));
+    // Unchanged draft hides footer Save on the Records tab.
+    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))!));
+    expect(buttons().find(node => node.textContent === say("room.action.save"))).toBeUndefined();
+
+    // Edit room name on the Room tab, then switch to Records tab: Save stays wired to the room form.
+    await act(() => dispatch("click", tab(say("room.settings.roomTab"))!));
+    const name = Array.from(container.getElementsByTagName("input")).find(node => node.hasAttribute("required"))!;
+    await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Patio" })));
+    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))!));
+    const save = buttons().find(node => node.textContent === say("room.action.save"));
+    expect(save).toBeDefined();
+    expect(save?.getAttribute("type")).toBe("submit");
+    const form = container.getElementsByTagName("form")[0];
+    expect(save?.getAttribute("form")).toBe(form.getAttribute("id"));
+    await act(() => dispatch("submit", form));
+    expect(updateRoom).toHaveBeenCalledExactlyOnceWith("garden", expect.objectContaining({ name: "Patio" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each(["", "   "])("room settings returns from the records tab to validate a cleared or blank room name (%j)", async invalidName => {
+  const { root, container, dispatch } = mountReactDOM();
+  const updateRoom = vi.fn().mockResolvedValue(undefined);
+  const onClose = vi.fn();
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  const room = {
+    id: "garden", name: "Garden", icon: "couch", access: "public",
+    can: ["read", "manage"], available: true, voiceBitrate: 64000, relayCapacity: 2,
+  } as ChannelRoom;
+  const channel = {
+    connection: "connected", pending: new Set(), roomOpenFailures: new Map(),
+    messagesByRoom: {}, profiles: new Map(), updateRoom,
+    roomBackupAvailable: vi.fn().mockResolvedValue(false),
+  } as unknown as ChannelController;
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const tab = (label: string) => buttons().find(node => node.getAttribute("aria-label") === label)!;
+  try {
+    await act(() => root.render(createElement(ChannelRoomSettingsDialog, {
+      channel, room, onClose, async onDelete() {},
+    })));
+    const name = Array.from(container.getElementsByTagName("input")).find(node => node.hasAttribute("required"))!;
+    const focus = vi.fn();
+    const reportValidity = vi.fn(() => false);
+    Object.assign(name, { focus, reportValidity });
+
+    await act(() => dispatch("change", Object.assign(name, { type: "text", value: invalidName })));
+    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))));
+    expect(tab(say("room.settings.recordsTab")).getAttribute("aria-selected")).toBe("true");
+    expect(tab(say("room.settings.roomTab")).getAttribute("aria-selected")).toBe("false");
+    const roomPanel = Array.from(container.getElementsByTagName("section")).find(node => node.getAttribute("id")?.endsWith("-room"))!;
+    expect(roomPanel.hasAttribute("hidden")).toBe(true);
+
+    const save = buttons().find(node => node.textContent === say("room.action.save"));
+    expect(save).toBeDefined();
+    expect(save?.hasAttribute("disabled")).toBe(false);
+    const form = container.getElementsByTagName("form")[0];
+    expect(save?.getAttribute("form")).toBe(form.getAttribute("id"));
+
+    await act(() => dispatch("submit", form));
+    expect(updateRoom).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(tab(say("room.settings.roomTab")).getAttribute("aria-selected")).toBe("true");
+    expect(roomPanel.hasAttribute("hidden")).toBe(false);
+    expect((name as unknown as HTMLInputElement).value).toBe("");
+    expect(frames).toHaveLength(1);
+    frames[0](0);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(reportValidity).toHaveBeenCalledOnce();
+
+    // Entering a valid trimmed name recovers and saves from the Records tab.
+    await act(() => dispatch("change", Object.assign(name, { type: "text", value: "  Patio  " })));
+    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))));
+    await act(() => dispatch("submit", form));
+    expect(updateRoom).toHaveBeenCalledExactlyOnceWith("garden", expect.objectContaining({ name: "Patio" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("language control restores focus to the newly pinned marker when choosing an extra language replaces its trigger", async () => {
+  setCopy({ lang: "zh" });
+  const { root, container, dispatch } = mountReactDOM();
+  let focusedTarget: unknown = null;
+  const createSpy = document.createElement as unknown as ReturnType<typeof vi.fn>;
+  const prevCreate = createSpy.getMockImplementation() as (name: string) => HTMLElement & { hidePopover?: () => void };
+  createSpy.mockImplementation((name: string) => {
+    const node = prevCreate(name);
+    node.focus = () => { focusedTarget = node; };
+    node.hidePopover = vi.fn();
+    return node;
+  });
+  try {
+    await act(() => root.render(createElement(LanguageControl)));
+    const combined = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("class")?.includes("is-combined"))!;
+    expect(combined).toBeDefined();
+    await act(() => dispatch("click", combined));
+    const jaOption = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("lang") === "ja")!;
+    expect(jaOption).toBeDefined();
+    await act(() => dispatch("click", jaOption));
+    const marker = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("class")?.includes("lr-lang-marker"))!;
+    expect(marker).toBeDefined();
+    expect(marker.getAttribute("lang")).toBe("ja");
+    expect(focusedTarget).toBe(marker);
+  } finally {
+    await act(() => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    setCopy({ lang: "zh" });
+  }
 });

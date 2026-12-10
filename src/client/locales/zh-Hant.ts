@@ -852,6 +852,7 @@ export const zhHant = {
   "remote.decisionFailed": "操作未完成，請重試",
   "remote.macPermission": "無法開啟控制。請到「系統設定 → 隱私權與安全性 → 輔助使用」允許 Piik，再試一次。",
   "remote.linuxStop": "可在本面板結束控制，也可透過系統指示圖示停止共享。",
+  "remote.panelStop": "可隨時在本面板結束控制，或停止共享。",
   "remote.linuxEnable": "開啟時，需在系統視窗中選擇要控制的螢幕。",
   "remote.consent": "允許後，對方可以操作這台電腦的滑鼠和鍵盤。",
   "remote.waiting": "請求控制",

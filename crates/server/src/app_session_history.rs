@@ -1,4 +1,4 @@
-//! One desktop profile owns its two checkpoint files for the duration of the App service.
+//! One App profile owns its two checkpoint files for the duration of the App service.
 use super::{BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
 use piik_native::diagnostics;
 use std::{
@@ -31,6 +31,7 @@ pub(super) fn previous(directory: &Path) -> io::Result<Option<Vec<u8>>> {
 struct Checkpoint {
     directory: PathBuf,
     started_at_ms: u128,
+    baseline: u64,
     sequence: u64,
     events: Vec<diagnostics::SessionEvent>,
     trimmed_events: usize,
@@ -43,13 +44,15 @@ impl Checkpoint {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             result => result?,
         }
+        let baseline = diagnostics::current_sequence();
         let mut session = Self {
             directory,
             started_at_ms: SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis(),
-            sequence: 0,
+            baseline,
+            sequence: baseline,
             events: Vec::new(),
             trimmed_events: 0,
         };
@@ -58,7 +61,7 @@ impl Checkpoint {
     }
 
     fn write(&mut self, status: &str, force: bool) -> io::Result<()> {
-        if let Some(events) = diagnostics::session_tail(self.sequence) {
+        if let Some(events) = diagnostics::session_tail_after(self.baseline, self.sequence) {
             self.events = events;
             self.trimmed_events = 0;
         } else if !force {
@@ -239,6 +242,7 @@ mod tests {
         let upstream = uuid::Uuid::from_u128(6);
         let voice_flow = uuid::Uuid::from_u128(7);
         let voice_publication = uuid::Uuid::from_u128(8);
+        let failed_pair = uuid::Uuid::from_u128(9);
         const CHILD: &str = "PIIK_TEST_CLEAN_RECEIVER_PROFILE";
         if let Some(profile) = std::env::var_os(CHILD) {
             diagnostics::install()?;
@@ -267,6 +271,7 @@ mod tests {
             diagnostics::page_receiver_observed(owner, pair, second, Observation::InboundStats {
                 kind: diagnostics::ReceiverMediaKind::Video, bytes_received: Some(123), packets_received: None, frames_decoded: Some(0)
             });
+            diagnostics::rtc_pair_setup_failed(failed_pair);
             for _ in 0..150 { diagnostics::app_retired(owner, None, "control_closed"); }
             session.finish("clean");
             return Ok(());
@@ -283,6 +288,12 @@ mod tests {
         let record: serde_json::Value = serde_json::from_reader(zip.by_name(PREVIOUS)?)?;
         assert_eq!(record["outcome"], "clean");
         assert!(!record.to_string().contains("private-capability"));
+        let pair_failure = record["events"].as_array().unwrap().iter()
+            .map(|row| &row["detail"])
+            .find(|fact| fact["pairId"] == failed_pair.to_string())
+            .expect("typed RTC failure survived routine close churn");
+        assert_eq!(pair_failure["event"], serde_json::json!({"stage":"pair_setup_failed"}));
+        assert_eq!(pair_failure["level"], "WARN");
         let observed = |flow: uuid::Uuid| record["events"].as_array().unwrap().iter()
             .map(|row| &row["detail"]).filter(|fact| fact["pairId"] == pair.to_string() && fact["flowId"] == flow.to_string())
             .map(|fact| fact["observation"].clone()).collect::<Vec<_>>();
@@ -402,6 +413,53 @@ mod tests {
             .env(PROFILE, directory.path()).env(STAGE, stage).status();
         assert_eq!(stage("interrupt")?.code(), Some(43));
         assert!(stage("restart")?.success());
+        Ok(())
+    }
+
+    #[test]
+    fn same_pid_restart_isolates_new_session_tail_from_earlier_run() -> anyhow::Result<()> {
+        const CHILD: &str = "PIIK_TEST_SAME_PID_SESSION_ISOLATION";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let profile = PathBuf::from(path);
+            let records = profile.join("diagnostics");
+            diagnostics::install()?;
+
+            // Run 1 records a failure and WebView exit, then ends with service_error.
+            let first = Session::start(&profile)?;
+            diagnostics::webview_process_exited("workspace", "render_process_crashed");
+            log::error!(target: "piik.app", "run1 fatal failure errno=11");
+            first.finish("service_error");
+            assert!(records.join(CURRENT).exists());
+
+            // Run 2 starts in the same PID: Run 1 rotates into previous-session.json,
+            // and a clean Run 2 with only ordinary lifecycle events removes current-session.json.
+            let second = Session::start(&profile)?;
+            let run1_previous = previous(&records)?.expect("run 1 rotated to previous");
+            let run1_text = String::from_utf8_lossy(&run1_previous);
+            assert!(run1_text.contains("run1 fatal failure errno=11"));
+            assert!(run1_text.contains("render_process_crashed"));
+            diagnostics::app_retired(uuid::Uuid::new_v4(), None, "control_closed");
+            second.finish("clean");
+            assert!(!records.join(CURRENT).exists(), "clean run 2 must not inherit run 1 failures");
+            assert_eq!(previous(&records)?, Some(run1_previous.clone()));
+
+            // Run 3 starts in the same PID and records its own warning; it keeps ONLY Run 3's events.
+            let third = Session::start(&profile)?;
+            log::warn!(target: "piik.app", "run3 isolated warning errno=22");
+            third.finish("clean");
+            let run3_current = fs::read(records.join(CURRENT))?;
+            let run3_text = String::from_utf8_lossy(&run3_current);
+            assert!(run3_text.contains("run3 isolated warning errno=22"));
+            assert!(!run3_text.contains("run1 fatal failure errno=11"));
+            assert!(!run3_text.contains("render_process_crashed"));
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::same_pid_restart_isolates_new_session_tail_from_earlier_run", "--nocapture"])
+            .env(CHILD, directory.path())
+            .output()?;
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         Ok(())
     }
 }

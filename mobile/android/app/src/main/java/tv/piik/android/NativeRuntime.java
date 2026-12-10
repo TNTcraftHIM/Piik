@@ -94,4 +94,6 @@ final class NativeRuntime implements AutoCloseable {
       String helper, String manufacturer, String model, String release, int sdk);
   private static native String nativeEntryURL(long handle);
   private static native void nativeStop(long handle);
+  static native void nativeWebViewExited(String role, String kind);
+  static native void nativeWebViewSslError(int primaryError, boolean mainFrame);
 }

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type CSSProper
 import { createPortal } from "react-dom";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import type { RemoteControlRequest, RemoteStopShortcut } from "../../native/wire";
-import { controlPasswordFits, type RemoteControlMode, type RemoteInputPlatform } from "../../remote-control/protocol";
+import { controlPasswordFits, type RemoteControlMode } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
@@ -19,7 +19,7 @@ type HostStopShortcut = RemoteStopShortcut & { stopShortcutLabel?: string | null
 // Form drafts stay here; the App snapshot owns applied authorization.
 export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly = false, size, onPolicy, onDecide, onShortcut, stopShortcut, stopShortcutLabel, gamepad, simultaneous, onSimultaneous }: {
   mode: RemoteControlMode;
-  platform: RemoteInputPlatform;
+  platform: string;
   requests: (RemoteControlRequest & { name: string })[];
   disabled?: boolean;
   iconOnly?: boolean;
@@ -52,6 +52,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   const policyAction = mode !== "off" ? "remote.apply" : draft === "room" ? "remote.enableRoom" : "remote.enable";
   const [shortcut, setShortcut] = useState<HostStopShortcut | null>(null);
   const shortcutUnavailable = mode === "off" && Boolean(onShortcut) && !shortcut;
+  const knownShortcutPlatform = platform === "windows" || platform === "darwin" || platform === "linux";
   useEffect(() => {
     if (!open || !onShortcut) return;
     let current = true;
@@ -200,17 +201,22 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
         {onShortcut && shortcut && <>
           <RemoteShortcutSelect host mac={platform === "darwin"} value={shortcut.key} disabled={busy || disabled}
             actualLabel={shortcut.stopShortcutLabel}
-            modifierLabel={platform === "linux" ? "Super + Alt" : undefined}
+            modifierLabel={platform === "linux" ? "Super + Alt" : knownShortcutPlatform ? undefined : null}
             onChange={key => void perform("shortcut", async () => {
               setShortcut(await onShortcut(key));
               saveRoomPreferences({ remoteStopKey: key });
             })} />
+          {!knownShortcutPlatform && !shortcut.stopShortcutLabel && <p className="lr-remote-note">
+            <Glyph name="mouse" size={14} /> <span>{t("remote.panelStop")}</span>
+          </p>}
           {((!shortcut.available && shortcut.stopShortcutLabel === undefined) || failedId === "shortcut") && <p role="alert"><Glyph name="alert" size={14} />
             <span>{t("remote.shortcutFailed")}</span></p>}
         </>}
         {!onShortcut && (mode === "room" || mode === "password" || requests.some(request => request.state !== "pending")) && <p className="lr-remote-note">
           {platform === "linux" ? <><Glyph name="mouse" size={14} /> <span>{t("remote.linuxStop")}</span></>
-            : <>{t("remote.shortcut")} <kbd>{platform === "darwin" ? "Ctrl + Option + F10" : "Ctrl + Alt + F10"}</kbd></>}
+            : platform === "windows" || platform === "darwin"
+              ? <>{t("remote.shortcut")} <kbd>{platform === "darwin" ? "Ctrl + Option + F10" : "Ctrl + Alt + F10"}</kbd></>
+              : <><Glyph name="mouse" size={14} /> <span>{t("remote.panelStop")}</span></>}
         </p>}
       </div>
     </FloatingPanel>, document.body)}

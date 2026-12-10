@@ -122,7 +122,7 @@ it("leaves a failed App entry available for manual retry", async () => {
   const fresh = target + "&launch=fresh";
   const fetcher = vi.fn<typeof fetch>(async url => {
     if (url === "/api/client-launcher") return Response.json(running);
-    if (url === "/api/client-launcher/owner-entry") return Response.json({ target: fresh });
+    if (url === "/api/client-launcher/owner-entry") return Response.json({ target: fresh, futureField: "ignored" });
     throw new Error("Unexpected request: " + url);
   });
   fetcher.mockResolvedValueOnce(Response.json(running)).mockResolvedValueOnce(Response.json({}, { status: 503 }));

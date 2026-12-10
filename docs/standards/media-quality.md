@@ -351,6 +351,10 @@ the requested format; it does not silently select hardware instead.
 Android Auto and Hardware can retry a distinct eligible software provider when
 the chosen provider cannot initialize. The format, fitted settings and capture
 grant stay the same; a capture or graphics failure remains with that owner.
+Linux retains eligible same-format providers until the first usable picture,
+including when a pipeline reaches Playing but fails on its first input. A
+failed pipeline retires before the next provider uses the existing capture;
+failure after usable output stays with the running encoder's failure path.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. macOS reports software

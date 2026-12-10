@@ -105,6 +105,7 @@
 }
 .lr-lang button { min-width: 0; padding: 0; }
 .lr-lang-extra { display: grid; grid-template-columns: var(--selection-item-size) 24px; gap: 0; }
+.lr-lang-more.is-combined { grid-column: 1 / -1; gap: 3px; }
 .lr-toggle button, .lr-lang button { cursor: pointer; }
 .lr-toggle button:disabled, .lr-lang button:disabled { cursor: default; }
 .lr-toggle > label { position: relative; min-width: 0; }

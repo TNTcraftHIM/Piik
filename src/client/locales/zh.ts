@@ -864,6 +864,7 @@ export const zh = {
   "remote.decisionFailed": "操作未完成，请重试",
   "remote.macPermission": "未能开启控制。请在系统设置 → 隐私与安全性 → 辅助功能中允许 Piik，然后重试。",
   "remote.linuxStop": "可在本面板结束控制，也可通过系统指示器停止共享。",
+  "remote.panelStop": "可随时在本面板结束控制，或停止共享。",
   "remote.linuxEnable": "开启时，需在系统窗口中选择要控制的屏幕。",
   "remote.consent": "允许后，对方可以操作这台电脑的鼠标和键盘。",
   "remote.waiting": "请求控制",

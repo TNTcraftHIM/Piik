@@ -23397,3 +23397,71 @@ test("the source picker's switches are remembered one change at a time", async (
     expect(session.getSnapshot().captureOptions).toEqual({ showCursor: false, showCaptureBorder: true });
   } finally { session.close(); }
 });
+
+test("an exception during local event receive or acceptWelcome logs message-receive-failed and closes cleanly without reconnecting", async () => {
+  const { session, socket } = await setup(1000, false);
+  const errors = vi.spyOn(browserDiagnostics, "debugError");
+  const state = structuredClone(session.getSnapshot().state!);
+  let admission: ChannelSession | undefined;
+  vi.useFakeTimers();
+  try {
+    const boom = new Error("broken subscriber invariant");
+    let armed = true;
+    const unsubscribe = session.subscribe(() => {
+      if (armed) {
+        armed = false;
+        throw boom;
+      }
+    });
+    state.users[0] = { ...state.users[0], name: "Triggered" };
+    socket.receive({ type: "state", state });
+    unsubscribe();
+
+    expect(errors).toHaveBeenCalledWith("channel", "message-receive-failed", boom, { type: "state" });
+    expect(errors).not.toHaveBeenCalledWith("channel", "message-decode-failed", expect.anything());
+    expect(socket.readyState).toBe(3);
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", state: null, sessionId: null, error: "disconnected" });
+    expect(channelErrorPresentation(session.getSnapshot().error, key => en[key])).toEqual({
+      message: en["channel.error.disconnected"],
+      connectionHelp: true,
+    });
+
+    // Confirm no reconnect storm is scheduled after a local receive crash.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ChannelSocket.current).toBe(socket);
+    expect(session.getSnapshot().connection).toBe("closed");
+
+    // An exception thrown by acceptWelcome runs outside wire decode and closes cleanly without reconnecting.
+    errors.mockClear();
+    admission = new ChannelSession();
+    const admitting = admission.admitArchive({
+      domainId: "expected-domain",
+      userId: "expected-user",
+      credential: "archived-credential",
+      skipRoom: "imported",
+    });
+    const rejected = expect(admitting).rejects.toThrow("backup_identity_required");
+    const admissionSocket = ChannelSocket.current;
+    await admissionSocket.onopen?.();
+    admissionSocket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "wrong-credential", sessionId: "endpoint", state });
+    await rejected;
+
+    expect(errors).toHaveBeenCalledWith(
+      "channel",
+      "message-receive-failed",
+      expect.objectContaining({ message: "backup_identity_required" }),
+      { type: "welcome" },
+    );
+    expect(errors).not.toHaveBeenCalledWith("channel", "message-decode-failed", expect.anything());
+    expect(admissionSocket.readyState).toBe(3);
+    expect(admission.getSnapshot()).toMatchObject({ connection: "closed", state: null, sessionId: null, error: "disconnected" });
+    expect(channelErrorPresentation(admission.getSnapshot().error, key => en[key])).toEqual({
+      message: en["channel.error.disconnected"],
+      connectionHelp: true,
+    });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ChannelSocket.current).toBe(admissionSocket);
+    expect(admission.getSnapshot().connection).toBe("closed");
+  } finally { admission?.close(); session.close(); vi.useRealTimers(); }
+});

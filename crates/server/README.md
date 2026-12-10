@@ -586,7 +586,7 @@ events since the last write. Recording begins after the profile lock is acquired
 configuration and capture-runtime failures before that point have no checkpoint.
 If startup cannot reach the launcher, retain the displayed startup error and the
 profile's existing diagnostic files; the export controls require a running App.
-Android retains in-process history but does not write desktop session checkpoints.
+Android writes the same session checkpoints under its profile's `diagnostics` directory, isolating each service start in the same process while retaining in-process history.
 WebView player exits appear as page events.
 
 UDP send failures are summarized against the most recent ICE path observation,

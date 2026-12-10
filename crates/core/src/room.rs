@@ -549,7 +549,7 @@ impl RoomRuntime {
                         .filter(|(_, view)| view.reads())
                         .filter_map(|(session, _)| {
                             let (_, state) = self.activity.get(session)?.watch_subscriptions.get(id)?;
-                            Some(crate::wire::WatchViewer { session_id: *session, state: *state })
+                            Some(crate::wire::WatchViewer { session_id: *session, state: (*state).into() })
                         })
                         .collect(),
                 })

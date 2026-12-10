@@ -2,7 +2,7 @@ import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { LedStrip } from "../components/living/Header";
+import { AppHeader, DiagnosticsButton, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
@@ -819,6 +819,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     </div>
     {!bar && identity}
   </div>;
+  if (!state) {
+    return <div className="lr-app c3-app">
+      <AppHeader appControl={appControl} personalControls={previewOptions}
+        diagnosticControl={<DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />} />
+      <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")}
+        failure={failure} diagnosticControl={null} />
+    </div>;
+  }
   return <div className="lr-app c3-app c3-living-app-frame">
     {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={onLayoutChange}
       shortcuts={voiceShortcuts} entry={personalSettings} onClose={closePersonalSettings} />}
@@ -920,7 +928,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
           {!roomListCompact && <div className="c3-room-list-actions">
               {interfaceMenu}
-              {canCreateRoom && <Btn icon="plus" size="dense" quiet hint="hint-create-room"
+              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet hint="hint-create-room"
               title={{ text: t("channel.previewPage.createRoom") }}
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
@@ -1008,7 +1016,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             </div>;
           })}
         </div>}
-          {!state ? <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")} failure={failure} diagnosticAppPort={diagnosticAppPort} /> : unlistedRoom
+          {unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             {quickShare ? <div className="c3-living-tv"><StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">

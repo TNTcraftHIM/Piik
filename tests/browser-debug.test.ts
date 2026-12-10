@@ -887,6 +887,58 @@ describe("Browser diagnostics", () => {
     }]);
     expect(JSON.stringify(sample.details.ice)).not.toContain("192.0.2.");
   });
+
+  it("redacts underscore credentials, truncated quoted secrets, content URIs, proxy auth and inline endpoints without corrupting versions", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    debug.debugEvent("auth", "failed", {
+      sourceAddress: "198.51.100.1",
+      destinationHost: "dest.example",
+      bindPort: 4444,
+      message: [
+        "access_token=secret-access-val refresh_token=secret-refresh-val room_grant=secret-grant-val",
+        "Proxy-Authorization: Basic secret-proxy-creds",
+        "open content://media/external_private/downloads/314159",
+        "inline turn:relay.example:3478?transport=tcp and 192.0.2.8:4567: refused [2001:db8::1]:443 [fe80::2%eth0]:5353 fe80::1",
+        "keep version 157.0.0.0 and 3.0.0.1 at NativeRuntime.java:60 std::io dead::beef time 12:34:56 errno=-19",
+      ].join("\n"),
+      truncatedQuote: 'token="my secret truncated value',
+    });
+    const ordinary = await debug.exportBrowserDebug();
+    const detailed = await debug.exportBrowserDebug({ includeNetworkAddresses: true });
+    for (const report of [ordinary, detailed]) {
+      for (const secret of [
+        "secret-access-val",
+        "secret-refresh-val",
+        "secret-grant-val",
+        "secret-proxy-creds",
+        "external_private",
+        "my secret truncated value",
+      ]) {
+        expect(report).not.toContain(secret);
+      }
+      for (const kept of [
+        "157.0.0.0",
+        "3.0.0.1",
+        "NativeRuntime.java:60",
+        "std::io",
+        "dead::beef",
+        "12:34:56",
+        "errno=-19",
+      ]) {
+        expect(report).toContain(kept);
+      }
+    }
+    for (const network of ["198.51.100.1", "dest.example", "4444", "relay.example", "3478", "192.0.2.8", "4567", "2001:db8::1", "fe80::2", "eth0", "fe80::1"]) {
+      expect(ordinary).not.toContain(network);
+    }
+    const parsedOrdinary = JSON.parse(ordinary);
+    expect(parsedOrdinary.events[0].details.message).toContain("inline turn:?transport=tcp and [endpoint]: refused [endpoint] [endpoint] [endpoint]");
+    expect(parsedOrdinary.events[0].details.truncatedQuote).toBe("[redacted credential]");
+    for (const network of ["198.51.100.1", "dest.example", "4444", "turn://relay.example:3478?transport=tcp", "192.0.2.8:4567", "[2001:db8::1]:443", "fe80::1"]) {
+      expect(detailed).toContain(network);
+    }
+  });
 });
 
 

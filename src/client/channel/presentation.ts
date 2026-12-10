@@ -1,7 +1,7 @@
 import { memberName } from "./member-name";
 import { say, type Copy, type CopyKey } from "../ui/copy";
 import type { GlyphName } from "../ui/icons";
-import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity } from "./protocol";
+import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
 
@@ -149,7 +149,7 @@ export interface AudiencePerson {
   avatar?: string;
   state: ParticipantViewing | "notWatching";
 }
-export type ParticipantViewing = WatchActivity["viewers"][number]["state"];
+export type ParticipantViewing = WatchViewing;
 export interface ParticipantActivity {
   sharing: boolean;
   controlling?: boolean;
@@ -217,7 +217,7 @@ export function roomSessionViewing(screens: readonly ChannelPublication[], watch
     if (watch.sessionId === sessionId) continue;
     const viewer = watchViewers(watch, local).find(value => value.sessionId === sessionId);
     if (!viewer) continue;
-    const status = viewer.state;
+    const status = screenAudienceViewing(viewer.state);
     if (takesViewingPriority(status, result)) result = status;
   }
   return result;
@@ -227,7 +227,7 @@ type VoiceAppearance = { microphone: boolean; deafened: boolean; level?: number 
 type RoomActivity = ParticipantActivity & { voice?: VoiceAppearance };
 const idleActivity = (): RoomActivity => ({ sharing: false, sendingFiles: false, receivingFiles: false });
 
-type AudienceEntry = { sessionId: string; state: string; helperSessionId?: string; waitingReason?: "capacity" };
+type AudienceEntry = { sessionId: string; state: string; helperSessionId?: string; waitingReason?: string };
 
 /** Each person's best receiving endpoint describes this source only. */
 function sourceViewers(endpoints: ReadonlyMap<string, string>, entries: readonly AudienceEntry[]) {

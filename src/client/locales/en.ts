@@ -866,6 +866,7 @@ export const en: Record<CopyKey, string> = {
   "remote.decisionFailed": "Couldn't apply this choice. Try again.",
   "remote.macPermission": "Couldn't enable control. Allow Piik in System Settings → Privacy & Security → Accessibility, then try again.",
   "remote.linuxStop": "End control here, or stop sharing from the system indicator.",
+  "remote.panelStop": "End control here, or stop sharing at any time.",
   "remote.linuxEnable": "Choose the screen to control in the system dialog when enabling.",
   "remote.consent": "Allowing control gives this Viewer access to this computer's mouse and keyboard.",
   "remote.waiting": "Requesting control",

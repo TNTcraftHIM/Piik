@@ -67,7 +67,7 @@ function retain(record: BrowserDebugEvent): void {
 // Match a secret value's field, not technical metadata such as grantCount or sdpLineNumber.
 const privateField = /(?:token|password|passwd|passwordhash|secret|credential|credentials|cookie|cookies|authorization|privatekey|icepwd|ufrag|usernamefragment|sdp|grant)$|^(?:ownerkey|invitekey|candidate|username|title|displayname|imei|serialnumber|filename|filecontent|mediacontent|inputevents|serial|__proto__|constructor)$/i;
 const contentField = /^(?:text|chattext|clipboard|clipboardtext|body|payload|data)$/i;
-const endpointField = /^(?:(?:local|remote|related|server|endpoint|peer|ip)?(?:address|host|hostname|ip|port)|url|urls|localCandidateUrl|remoteCandidateUrl)$/i;
+const endpointField = /^(?:(?:local|remote|related|server|endpoint|peer|ip|source|destination|bind)?(?:address|host|hostname|ip|port)|url|urls|localCandidateUrl|remoteCandidateUrl)$/i;
 const networkURL = /\b(?:(?:https?|wss?):\/\/|(?:stun|stuns|turn|turns):(?:\/\/)?)[^\s<>"')]+/gi;
 function endpointURL(text: string, includeAddress: boolean): string {
   try {
@@ -79,18 +79,106 @@ function endpointURL(text: string, includeAddress: boolean): string {
   } catch { return "[redacted URL]"; }
 }
 
+function isValidPort(text: string): boolean {
+  if (!/^\d{1,5}$/.test(text)) return false;
+  const port = Number(text);
+  return port >= 1 && port <= 65535;
+}
+
+function isValidIPv4(text: string): boolean {
+  const parts = text.split(".");
+  return parts.length === 4 && parts.every(part => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+}
+
+function isValidIPv6(text: string): boolean {
+  if (!text.includes(":")) return false;
+  const halves = text.split("::");
+  if (halves.length > 2) return false;
+  const parseGroups = (part: string, allowIPv4: boolean): number | null => {
+    if (part === "") return 0;
+    const groups = part.split(":");
+    let count = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i]!;
+      if (allowIPv4 && i === groups.length - 1 && group.includes(".")) {
+        if (!isValidIPv4(group)) return null;
+        count += 2;
+      } else if (/^[0-9a-fA-F]{1,4}$/.test(group)) {
+        count += 1;
+      } else {
+        return null;
+      }
+    }
+    return count;
+  };
+  const left = parseGroups(halves[0]!, halves.length === 1);
+  if (left === null) return false;
+  if (halves.length === 1) return left === 8;
+  const right = parseGroups(halves[1]!, true);
+  return right !== null && left + right < 8;
+}
+
+function trailingEndpointBoundaryOk(source: string, end: number): boolean {
+  const next = source[end];
+  if (next === undefined) return true;
+  if (/[A-Za-z0-9_.]/.test(next)) return false;
+  if (next === ":" && source[end + 1] !== undefined && /[A-Za-z0-9_:]/.test(source[end + 1]!)) return false;
+  return true;
+}
+
+function redactInlineEndpoints(text: string): string {
+  let out = text.replace(networkURL, match => endpointURL(match, false));
+  out = out.replace(/\[([0-9A-Fa-f:.]+)(?:%[A-Za-z0-9_.-]+)?\](?::(\d+))?/g, (match, addr: string, port: string | undefined, offset: number, source: string) => {
+    if (!isValidIPv6(addr)) return match;
+    if (port !== undefined) {
+      return isValidPort(port) && trailingEndpointBoundaryOk(source, offset + match.length) ? "[endpoint]" : match;
+    }
+    return /\d/.test(addr) ? "[endpoint]" : match;
+  });
+  out = out.replace(/\d+\.\d+\.\d+\.\d+:\d+/g, (match, offset: number, source: string) => {
+    const before = source[offset - 1];
+    if (before !== undefined && /[A-Za-z0-9_.:]/.test(before)) return match;
+    if (!trailingEndpointBoundaryOk(source, offset + match.length)) return match;
+    const colon = match.lastIndexOf(":");
+    return isValidIPv4(match.slice(0, colon)) && isValidPort(match.slice(colon + 1)) ? "[endpoint]" : match;
+  });
+  out = out.replace(/[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9_.-]+)?/g, (match, offset: number, source: string) => {
+    const before = source[offset - 1];
+    const after = source[offset + match.length];
+    if (before !== undefined && /[A-Za-z0-9_:]/.test(before)) return match;
+    if (after !== undefined && /[A-Za-z0-9_:]/.test(after)) return match;
+    const zoneIndex = match.indexOf("%");
+    let body: string;
+    let suffix = "";
+    if (zoneIndex >= 0) {
+      body = match.slice(0, zoneIndex);
+      if (match.endsWith(".")) suffix = ".";
+    } else if (match.endsWith(".")) {
+      body = match.slice(0, -1);
+      suffix = ".";
+    } else if (match.endsWith(":") && !match.endsWith("::")) {
+      body = match.slice(0, -1);
+      suffix = ":";
+    } else {
+      body = match;
+    }
+    return /\d/.test(body) && isValidIPv6(body) ? `[endpoint]${suffix}` : match;
+  });
+  return out;
+}
+
 function safeText(value: string): string {
   return value
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted private key]")
     .replace(/\bv=0\r?\n[\s\S]*/g, "[redacted SDP]")
     .replace(/(?:a=)?candidate:[^\r\n]+/gi, "[redacted ICE candidate]")
-    .replace(/\b(?:set-cookie|cookie|authorization)\s*:[^\r\n]*/gi, "[redacted credential header]")
+    .replace(/\b(?:set-cookie|cookie|authorization|proxy-authorization)\s*:[^\r\n]*/gi, "[redacted credential header]")
     .replace(/\b(?:Bearer|Basic)\s+[^\s,;"']+/gi, "[redacted authorization]")
     .replace(/piik-(?:client-v\d+|channel-rooms)\.[A-Za-z0-9_-]+/g, "[redacted App capability]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[redacted token]")
     .replace(networkURL, text => endpointURL(text, true))
-    .replace(/\b(?:[a-z]*token|[a-z]*grant|password|passwd|secret|authorization|cookie|ice-pwd|ice-ufrag|credential)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "[redacted credential]")
-    .replace(/(?:blob|data|file):[^\s<>"')]+/gi, "[redacted resource]");
+    .replace(/\b(?:[a-z0-9_-]*token|[a-z0-9_-]*grant|password|passwd|secret|authorization|cookie|ice-pwd|ice-ufrag|credential)["']?\s*[=:]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi, "[redacted credential]")
+    .replace(/\b(?:(?:blob|data|file):|content:\/\/)[^\s<>"')]+/gi, "[redacted resource]");
 }
 
 function sanitize(value: unknown): { value: DebugValue; truncated: boolean } {
@@ -238,12 +326,13 @@ export async function exportBrowserDebug({ includeNetworkAddresses = false }: Ex
 export function stringifyDebugValue(value: unknown, includeNetworkAddresses: boolean): string {
   return JSON.stringify(value, function(key, value) {
     if (includeNetworkAddresses) return value;
+    const normalized = key.replace(/[-_]/g, "");
     if (key.toLowerCase() === "url" && typeof value === "string" && /^(?:stun|turn)s?:/i.test(value)) return endpointURL(value, false);
     if (key.toLowerCase() === "urls" && Array.isArray(value) && value.every(url => typeof url === "string"))
       return value.filter(url => /^(?:stun|turn)s?:/i.test(url)).map(url => endpointURL(url, false));
     if (key.toLowerCase() === "host" && typeof value === "string" && typeof this.port !== "number" && !/^(?:https?|wss?|stuns?|turns?):/i.test(value)) return value;
-    if (endpointField.test(key) && (typeof value === "string" || typeof value === "number" && /port$/i.test(key))) return undefined;
-    if (typeof value === "string") return value.replace(networkURL, "[endpoint]");
+    if (endpointField.test(normalized) && (typeof value === "string" || typeof value === "number" && /port$/i.test(normalized))) return undefined;
+    if (typeof value === "string") return redactInlineEndpoints(value);
     return value;
   }, 2);
 }

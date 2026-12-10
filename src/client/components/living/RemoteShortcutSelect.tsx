@@ -7,10 +7,11 @@ import { Tooltip } from "./Tooltip";
 export function RemoteShortcutSelect({ value, onChange, host = false, mac = false, disabled, actualLabel, modifierLabel }: {
   value: number; onChange: (value: number) => void; host?: boolean; mac?: boolean; disabled?: boolean;
   actualLabel?: string | null;
-  modifierLabel?: string;
+  modifierLabel?: string | null;
 }) {
   const { t } = useCopy();
   const id = useId();
+  const modifiers = modifierLabel === undefined ? `Ctrl + ${mac ? "Option" : "Alt"}` : modifierLabel;
   const label = t(actualLabel !== undefined ? "remote.preferredStopKey" : host ? "remote.hostStopKey" : "remote.releaseKey");
   return <><div className="lr-capture-device lr-remote-shortcut">
     <Tooltip kind="hint-remote-stop" text={t(actualLabel !== undefined ? "remote.preferredStopKeyHelp" : host ? "remote.hostStopKeyHelp" : "remote.releaseKeyHelp")}>
@@ -18,7 +19,7 @@ export function RemoteShortcutSelect({ value, onChange, host = false, mac = fals
     </Tooltip>
     <div className="lr-capture-device-controls">
       <select id={id} aria-label={label} value={value} disabled={disabled} onChange={event => onChange(Number(event.target.value))}>
-        {REMOTE_SHORTCUT_KEYS.map(key => <option key={key} value={key}>{modifierLabel ?? `Ctrl + ${mac ? "Option" : "Alt"}`} + F{key}</option>)}
+        {REMOTE_SHORTCUT_KEYS.map(key => <option key={key} value={key}>{modifiers ? `${modifiers} + ` : ""}F{key}</option>)}
       </select>
     </div>
   </div>

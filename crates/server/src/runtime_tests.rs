@@ -8,6 +8,7 @@ struct Endpoint {
     id: Uuid,
     user: Uuid,
     session: Uuid,
+    credential: String,
     events: mpsc::UnboundedReceiver<EventBatch>,
 }
 
@@ -22,6 +23,7 @@ impl Endpoint {
             id,
             user: Uuid::nil(),
             session: Uuid::nil(),
+            credential: String::new(),
             events: queue,
         }
     }
@@ -49,6 +51,7 @@ impl Endpoint {
         )
         .unwrap();
         endpoint.session = Uuid::parse_str(welcome["sessionId"].as_str().unwrap()).unwrap();
+        endpoint.credential = welcome["credential"].as_str().unwrap().to_owned();
         endpoint
     }
 
@@ -277,6 +280,7 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
 fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let path = std::env::temp_dir().join(format!("piik-domain-metadata-{}.sqlite", Uuid::new_v4()));
     let mut hub = Hub {
+        generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
@@ -360,6 +364,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
 #[test]
 fn retired_or_closing_connections_cannot_execute_queued_requests() {
     let mut hub = Hub {
+        generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
@@ -467,6 +472,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     let directory_store = storage::DomainStorage::open(&directory_path).unwrap();
     let mut room_store = storage::Storage::open(&room_path).unwrap();
     let mut hub = Hub {
+        generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
@@ -4453,4 +4459,429 @@ fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
     drop(hub);
     drop(site);
     dir.close().unwrap();
+}
+
+#[tokio::test]
+async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pending_deletion_across_reopen() {
+    use piik_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let room_id = "offline-delete";
+    let policy = RoomState::new(
+        room_id.into(), "Offline".into(), Default::default(), owner.user,
+        piik_core::wire::RoomAccess::Public, false, None,
+    ).unwrap();
+    owner.request(&mut domain.hub.lock().unwrap(), json!({
+        "type": "admit_room", "room": piik_core::host::RoomSummary::from_policy(&policy)
+    }));
+    owner.drain();
+
+    let request = Request::parse(&json!({
+        "type": "delete_room", "roomId": room_id, "deleteData": true, "requestId": "delete-stale"
+    }).to_string()).unwrap();
+    let deleting = {
+        let domain = domain.clone();
+        tokio::spawn(async move { delete_room(&domain, owner.id, request, room_id.into()).await })
+    };
+    let HostCommand::DeleteRetired { id, creator, result } = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.recv(),
+    ).await.unwrap().expect("expected DeleteRetired command") else {
+        panic!("expected HostCommand::DeleteRetired");
+    };
+    assert_eq!((id.as_str(), creator), (room_id, owner.user));
+
+    // Export the backup carrying the same owner key and the same pending hosted deletion,
+    // then restore it while the pre-restore deletion settlement is still in flight.
+    let backup = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&backup).unwrap()["state"]["pendingRoomDeletions"][room_id],
+        json!(owner.user),
+    );
+    domain.restore(backup, &owner.credential).unwrap();
+
+    // Completing the stale pre-restore writer reply must not clear the restored backup's pending deletion.
+    result.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), deleting).await.unwrap().unwrap();
+    assert_eq!(
+        domain.hub.lock().unwrap().authority.offline_hosted_creator(room_id),
+        Some(owner.user),
+        "stale finish_hosted_deletion cleared restored pending deletion in memory",
+    );
+    let stored = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&stored).unwrap()["state"]["pendingRoomDeletions"][room_id],
+        json!(owner.user),
+        "stale finish_hosted_deletion cleared restored pending deletion in sqlite",
+    );
+    let owner_user = owner.user;
+    drop((owner, commands, domain));
+
+    let reopened = Domain::open_with_options(
+        folder.path(), None, "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    assert_eq!(
+        reopened.hub.lock().unwrap().authority.offline_hosted_creator(room_id),
+        Some(owner_user),
+        "restored pending deletion must survive reopening from disk",
+    );
+    let persisted = reopened.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(&persisted).unwrap()["state"]["pendingRoomDeletions"][room_id],
+        json!(owner_user),
+    );
+}
+
+#[tokio::test]
+async fn stale_hosted_creation_settlement_after_restore_does_not_mutate_restored_authority() {
+    use piik_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let preserved_room = "preserved-after-restore";
+    let policy = RoomState::new(
+        preserved_room.into(), "Preserved".into(), Default::default(), owner.user,
+        piik_core::wire::RoomAccess::Public, false, None,
+    ).unwrap();
+    owner.request(&mut domain.hub.lock().unwrap(), json!({
+        "type": "admit_room", "room": piik_core::host::RoomSummary::from_policy(&policy)
+    }));
+    owner.drain();
+    let backup = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+
+    let request = Request::parse(&json!({
+        "type": "create_room", "requestId": "create-stale", "room": {
+            "name": "Stale room", "icon": "couch", "access": "public", "hidden": false
+        }
+    }).to_string()).unwrap();
+    let creating = {
+        let domain = domain.clone();
+        tokio::spawn(async move { create_room(&domain, owner.id, request).await })
+    };
+    let HostCommand::Open(open) = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.recv(),
+    ).await.unwrap().expect("expected Open command") else {
+        panic!("expected HostCommand::Open");
+    };
+
+    domain.restore(backup, &owner.credential).unwrap();
+    assert_eq!(domain.hub.lock().unwrap().generation, 1);
+
+    let _ = open.result.send(Err("room_busy".into()));
+    tokio::time::timeout(Duration::from_secs(5), creating).await.unwrap().unwrap();
+    assert_eq!(domain.hub.lock().unwrap().generation, 1);
+    assert_eq!(
+        domain.hub.lock().unwrap().authority.offline_hosted_creator(preserved_room),
+        Some(owner.user),
+    );
+}
+
+#[tokio::test]
+async fn serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_directory_lock() {
+    use piik_native::session::HostCommand;
+
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let service = tokio::spawn(domain.serve(listener, Router::new(), async {
+        let _ = stopped.await;
+    }));
+
+    let (mut socket, _session, state) = connect(address, "owner", "Owner").await;
+    let owner_user = state.channel.owner_id.unwrap();
+    let room_id = "drain-room";
+    let policy = RoomState::new(
+        room_id.into(), "Drain".into(), Default::default(), owner_user,
+        piik_core::wire::RoomAccess::Public, false, None,
+    ).unwrap();
+    socket.send(Message::Text(json!({
+        "type": "admit_room",
+        "room": piik_core::host::RoomSummary::from_policy(&policy)
+    }).to_string().into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if matches!(event(&mut socket).await, Event::State { state }
+                if state.channel.rooms.iter().any(|room| room.id == room_id))
+            {
+                break;
+            }
+        }
+    }).await.unwrap();
+
+    socket.send(Message::Text(json!({
+        "type": "delete_room", "roomId": room_id, "deleteData": true, "requestId": "delete-drain"
+    }).to_string().into())).await.unwrap();
+    let HostCommand::DeleteRetired { id, creator, result: _held_result } = tokio::time::timeout(
+        Duration::from_secs(5),
+        commands.recv(),
+    ).await.unwrap().expect("expected DeleteRetired") else {
+        panic!("expected HostCommand::DeleteRetired");
+    };
+    assert_eq!((id.as_str(), creator), (room_id, owner_user));
+
+    // Close the requesting socket so the hosted deletion settlement is detached from the session,
+    // then stop the server while the writer command is still held open.
+    let _ = socket.close(None).await;
+    drop(socket);
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(5), service).await.unwrap().unwrap().unwrap();
+
+    // Directory lock must already be released once serve returns, and the uncommitted deletion stays pending.
+    let reopened = Domain::open_with_options(
+        folder.path(), None, "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    assert_eq!(
+        reopened.hub.lock().unwrap().authority.offline_hosted_creator(room_id),
+        Some(owner_user),
+    );
+}
+
+#[tokio::test]
+async fn serve_waits_for_accepted_upgrade_before_callback_entry_and_releases_directory_lock() {
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+
+    enum UpgradeGate {
+        Waiting(oneshot::Receiver<bool>),
+        Allow,
+        Fail,
+    }
+
+    struct GatedUpgradeIo {
+        inner: DuplexStream,
+        started: Option<oneshot::Sender<()>>,
+        gate: UpgradeGate,
+    }
+
+    impl AsyncRead for GatedUpgradeIo {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for GatedUpgradeIo {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
+            if let UpgradeGate::Waiting(release) = &mut self.gate {
+                match Pin::new(release).poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Ok(true)) => self.gate = UpgradeGate::Allow,
+                    Poll::Ready(_) => self.gate = UpgradeGate::Fail,
+                }
+            }
+            match self.gate {
+                UpgradeGate::Allow => Pin::new(&mut self.inner).poll_write(cx, buf),
+                UpgradeGate::Fail => Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "aborted upgrade",
+                ))),
+                UpgradeGate::Waiting(_) => unreachable!(),
+            }
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    struct OneShotListener(Option<GatedUpgradeIo>);
+
+    impl axum::serve::Listener for OneShotListener {
+        type Io = GatedUpgradeIo;
+        type Addr = std::net::SocketAddr;
+
+        async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+            match self.0.take() {
+                Some(io) => (io, std::net::SocketAddr::from(([127, 0, 0, 1], 0))),
+                None => std::future::pending().await,
+            }
+        }
+
+        fn local_addr(&self) -> std::io::Result<Self::Addr> {
+            Ok(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
+        }
+    }
+
+    for fulfill_upgrade in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let domain = Domain::open(
+            folder.path(),
+            Some("owner"),
+            "http://localhost".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+        let mut closing = domain.closing.subscribe();
+        let tasks = domain.tasks.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let mut service = tokio::spawn(domain.clone().serve(listener, Router::new(), async {
+            let _ = stopped.await;
+        }));
+
+        let (mut client_io, server_io) = tokio::io::duplex(4096);
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let (stop_upgrade_http, upgrade_http_stopped) = oneshot::channel();
+        // Move `Domain` out of the test router on entry so only `serve` and the
+        // upgrade task can retain `channel.lock` once the handler runs.
+        let domain_slot = Arc::new(Mutex::new(Some(domain)));
+        let upgrade_app = Router::new().route(
+            "/prototype/channel",
+            get(move |headers: HeaderMap, socket: WebSocketUpgrade| {
+                let state = domain_slot.lock().unwrap().take().expect("single upgrade");
+                upgrade(State(state), headers, socket)
+            }),
+        );
+        let upgrade_http = tokio::spawn(async move {
+            axum::serve(
+                OneShotListener(Some(GatedUpgradeIo {
+                    inner: server_io,
+                    started: Some(started_tx),
+                    gate: UpgradeGate::Waiting(release_rx),
+                })),
+                upgrade_app,
+            )
+            .with_graceful_shutdown(async {
+                let _ = upgrade_http_stopped.await;
+            })
+            .await
+        });
+
+        client_io
+            .write_all(
+                b"GET /prototype/channel HTTP/1.1\r\n\
+                  Host: localhost\r\n\
+                  Origin: http://localhost\r\n\
+                  Connection: Upgrade\r\n\
+                  Upgrade: websocket\r\n\
+                  Sec-WebSocket-Version: 13\r\n\
+                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                  \r\n",
+            )
+            .await
+            .unwrap();
+
+        // Wait until `upgrade` has returned 101 and hyper is blocked before fulfilling `OnUpgrade`,
+        // so Axum's spawned upgrade task has not entered the session callback yet.
+        tokio::time::timeout(Duration::from_secs(5), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(tasks.len(), 1);
+
+        // Shut down `Domain::serve` while the accepted upgrade is held before callback entry.
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(5), closing.wait_for(|closed| *closed))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !tasks.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // `Domain::serve` must not return while the accepted upgrade has not settled yet.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut service)
+                .await
+                .is_err(),
+            "serve returned before held upgrade settled (fulfill_upgrade={fulfill_upgrade})",
+        );
+        assert!(
+            Domain::open(folder.path(), None, "http://localhost".into(), None, vec![]).is_err(),
+            "directory lock must stay held while serve waits on held upgrade",
+        );
+
+        // Release the held upgrade (either fulfilling into the post-shutdown callback or failing it).
+        release_tx.send(fulfill_upgrade).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), &mut service)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        // Exclusive channel directory reopen must succeed immediately once `serve` returns.
+        let reopened = Domain::open(
+            folder.path(),
+            None,
+            "http://localhost".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+        drop(reopened);
+
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), client_io.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        if fulfill_upgrade {
+            let text = std::str::from_utf8(&response).unwrap();
+            assert!(
+                text.starts_with("HTTP/1.1 101 Switching Protocols\r\n"),
+                "expected 101 upgrade response before post-shutdown retirement, got: {text:?}",
+            );
+        } else {
+            assert!(
+                response.is_empty(),
+                "failed upgrade should not have delivered a 101 response",
+            );
+        }
+
+        let _ = stop_upgrade_http.send(());
+        tokio::time::timeout(Duration::from_secs(5), upgrade_http)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
 }

@@ -385,7 +385,11 @@ impl Delivery {
     }
     pub async fn close(self) {
         let _ = self.cancel.send(true);
-        let _ = self.task.await;
+        if let Err(error) = self.task.await {
+            if !error.is_cancelled() {
+                log::error!(target: "piik.app", "Native byte delivery task panicked: {error}");
+            }
+        }
     }
 }
 
@@ -437,5 +441,66 @@ mod tests {
         delivery.update(vec![], vec![], &[]).await;
         assert!(lifetime.upgrade().is_none());
         delivery.close().await;
+    }
+
+    struct PanicOnDrop(String);
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("{}", self.0);
+        }
+    }
+    impl Reader for PanicOnDrop {
+        fn read(
+            &self,
+            _: Uuid,
+            _: u64,
+            _: Option<usize>,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<ReadResult>> + Send + '_>> {
+            Box::pin(async { anyhow::bail!("unexpected_read") })
+        }
+    }
+
+    #[tokio::test]
+    async fn actor_panic_is_observed_and_logged_instead_of_silently_swallowed() {
+        use std::io::Read;
+
+        let _ = crate::diagnostics::install();
+        let session = Uuid::new_v4();
+        let resource = Uuid::new_v4();
+        let payload = format!("simulated_delivery_panic_{session}");
+        let delivery = Delivery::new(session);
+        let receiver = delivery.receiver();
+        let reader: Arc<dyn Reader> = Arc::new(PanicOnDrop(payload.clone()));
+        receiver.register(resource, reader).await.unwrap();
+
+        // Revoking the sole registered reference drops PanicOnDrop inside the actor task.
+        receiver.revoke(resource).await.unwrap();
+        // Waiting callers observe the stopped actor once the queued revoke panics.
+        assert!(receiver.register(Uuid::new_v4(), Arc::new(Unused)).await.is_err());
+        delivery.close().await;
+
+        let mut archive = Vec::new();
+        crate::diagnostics::snapshot()
+            .write_archive(
+                &mut archive,
+                "test",
+                "revision",
+                "fixture",
+                crate::diagnostics::ExportOptions::default(),
+            )
+            .unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
+        let mut events = String::new();
+        zip.by_name("events.ndjson")
+            .unwrap()
+            .read_to_string(&mut events)
+            .unwrap();
+        assert!(
+            events
+                .lines()
+                .any(|line| line.contains("Native byte delivery task panicked:")
+                    && line.contains(&payload)),
+            "expected close() to log JoinError panic payload {payload} in:\n{events}"
+        );
     }
 }

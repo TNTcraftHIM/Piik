@@ -1,16 +1,22 @@
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChannelSiteEntry } from "../src/client/channel/components/ChannelSiteEntry";
+import { ChannelRoomPage } from "../src/client/pages/ChannelPage";
+import type { ChannelController } from "../src/client/channel/types";
+import * as diagnosticExport from "../src/client/lib/diagnostic-export";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { currentSiteResponds } from "../src/client/channel/site-health";
 import { setCopy, t } from "../src/client/ui/copy";
+import { mountReactDOM } from "./fixtures/react-dom";
 
 // The hook's clock is held by the picture caption's test; here only what the entry shows on either side of it.
 const longWait = vi.hoisted(() => ({ reached: false }));
 vi.mock("../src/client/ui/long-wait", () => ({ useLongWait: (since: number | undefined) => since !== undefined && longWait.reached }));
+vi.mock("../src/client/channel/bootstrap", () => ({}));
+vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => undefined }));
 
-afterEach(() => { vi.unstubAllGlobals(); longWait.reached = false; });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); longWait.reached = false; });
 
 it("offers the site check and the matching 3.0 guide after a failed first connection", () => {
   setCopy({ lang: "en" });
@@ -117,4 +123,77 @@ it("stops reading a response as soon as it differs from the site marker", async 
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
   expect(await currentSiteResponds(new AbortController().signal)).toBe(false);
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsButton while waiting and on failure", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  vi.stubGlobal("location", new URL("https://site.invalid/"));
+  Object.assign(window, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  Object.assign(document, { defaultView: window, querySelectorAll: () => [], getElementById: () => null, hasFocus: () => true, title: "" });
+  const exportSpy = vi.spyOn(diagnosticExport, "exportDiagnostics").mockImplementation(async (_port, _launcher, _signal, onState) => {
+    onState?.("saved");
+  });
+  const makeChannel = (connection: ChannelController["connection"], error: string | null) => ({
+    state: null, self: null, sessionId: null, connection, error,
+    diagnosticAppPort: 43123,
+    pending: new Set<string>(), streams: new Map(), profiles: new Map(),
+    roomOpenFailures: new Map(), ownedScreens: new Set<string>(), localScreens: new Set<string>(),
+    watchPlayers: new Map(), interactionsByRoom: new Map(), sourceReactions: new Map(),
+    screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(),
+    readByRoom: {}, messagesByRoom: {},
+    voiceMicrophonePending: () => false, toggleVoiceShortcut: () => false,
+    voiceTransmission: { mode: "open" },
+    shareTargets: () => [], receiveStage: () => undefined,
+    sourceAudio: () => undefined, sourceMicrophone: () => undefined,
+    screenPreviewFailure: () => undefined, screenPlaybackError: () => undefined,
+    externalInput: () => undefined, browserCapturePreparation: () => undefined,
+    watchEmbedPreparation: () => undefined, sourceSelectionCommitting: () => false,
+    setConversationPopout: vi.fn(), reopenRoom: vi.fn().mockResolvedValue(undefined),
+    cancelScreenSelection: vi.fn().mockResolvedValue(undefined),
+    browse: vi.fn(), reconnect: vi.fn(), clearError: vi.fn(),
+  }) as unknown as ChannelController;
+  const exportButtons = () => Array.from(container.getElementsByTagName("button"))
+    .filter(button => button.getAttribute("aria-label") === t("en", "debug.exportHint"));
+  const diagnosticContainers = () => Array.from(container.getElementsByTagName("div"))
+    .filter(node => node.getAttribute("class") === "lr-diagnostic-export");
+  const render = (connection: ChannelController["connection"], error: string | null) => act(() => {
+    root.render(createElement(ChannelRoomPage, {
+      channel: makeChannel(connection, error),
+      selected: "", onSelect: () => {}, appControl: null, layout: "full", onLayoutChange: () => {},
+    }));
+  });
+  try {
+    // Waiting state: single port-aware DiagnosticsButton in AppHeader.
+    await render("connecting", null);
+    expect(diagnosticContainers()).toHaveLength(1);
+    expect(exportButtons()).toHaveLength(1);
+    const waitingButton = exportButtons()[0];
+    await act(() => dispatch("click", waitingButton));
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(exportSpy.mock.calls[0][0]).toBe(43123);
+
+    // Network failure (with SiteConnectionHelp): still strictly the same one port-aware DiagnosticsButton.
+    exportSpy.mockClear();
+    await render("closed", "disconnected");
+    expect(container.getElementsByTagName("details")).toHaveLength(1);
+    expect(diagnosticContainers()).toHaveLength(1);
+    expect(exportButtons()).toHaveLength(1);
+    expect(exportButtons()[0]).toBe(waitingButton);
+    await act(() => dispatch("click", exportButtons()[0]));
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(exportSpy.mock.calls[0][0]).toBe(43123);
+
+    // Non-network failure (without SiteConnectionHelp): still strictly one port-aware DiagnosticsButton.
+    exportSpy.mockClear();
+    await render("closed", "page_update_required");
+    expect(diagnosticContainers()).toHaveLength(1);
+    expect(exportButtons()).toHaveLength(1);
+    expect(exportButtons()[0]).toBe(waitingButton);
+    await act(() => dispatch("click", exportButtons()[0]));
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(exportSpy.mock.calls[0][0]).toBe(43123);
+  } finally {
+    await act(() => root.unmount());
+  }
 });
