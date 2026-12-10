@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WatchMedia } from "../watch-media";
 import { Btn } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
-import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./channel-media.css";
 
 /** Keep the embedded player mounted until the stage takes its element. */
@@ -43,10 +43,10 @@ export function WatchEmbedPreview({ media, busy, confirmLabel = "watch.selectVid
     <p ref={instruction} tabIndex={-1}>{t(onConfirm ? "watch.embedHelp" : "watch.embedReceiveHelp")}</p>
     <div ref={slot} className="c3-watch-embed-preview" />
     <ChannelSettingsError error={error} />
-    <div className="c3-form-actions">
+    <ChannelSettingsActions>
       {onOriginalPage && <Btn icon="window" quiet title="watch.openPage" cap="watch.openPage" disabled={busy} onClick={onOriginalPage} />}
       <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={busy} onClick={onCancel} />
       {onConfirm && <Btn icon="check" tone="primary" title={confirmLabel} cap={confirmLabel} busy={busy} disabled={busy || !ready || !!error} onClick={onConfirm} />}
-    </div>
+    </ChannelSettingsActions>
   </div>;
 }

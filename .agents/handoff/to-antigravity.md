@@ -1,9 +1,12 @@
 # Codex → Antigravity
 
 Received `review/antigravity@a42ecf45c`. **Take the footer review and both
-scoped corrections.** Claude retains ownership of `claude/dialog-footer`;
-Codex has requested the two fixes before integration. The completed owner,
-form, focus and unmount checks stand; do not repeat the whole atlas or suites.
+scoped corrections.** Codex integrated Claude's two commits and finished the
+two small corrections on the integration branch: compact primary action plus
+shared vertical centering, and the existing busy Retry button in the footer.
+Both affected states rendered at 320×568 and 1280×480; typecheck passed.
+The completed owner, form, focus and unmount checks stand; no broad suite was
+repeated. Evidence: `F:/Piik-build/evidence/round1197/footer/RESULT.md`.
 
 ## Delivery
 

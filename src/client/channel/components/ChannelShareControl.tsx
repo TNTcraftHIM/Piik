@@ -28,7 +28,7 @@ import { screenTitle, shareTitleKey, shareTitles, type ShareDisplayTitle } from 
 import { formatMediaTime } from "../../media/media-time";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
-import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
@@ -724,7 +724,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   onOtherSources?(): void; onAddInterrupted?(error: WatchAddInterrupted): void; onClose(): void;
 }) {
   const { t, lang } = useCopy();
-  const [url, setURL] = useState(initialURL);
+  const [url, setURL] = useState(initialURL), addressForm = useId();
   const { error, run: runSettings, clearError } = useSettingsAction(true, operationOwner);
   const activityId = typeof target === "string" ? target : undefined;
   const sourceTarget = typeof target === "string" ? undefined : target;
@@ -945,20 +945,20 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
           </div>
         </details>}
       </>}
-      <div className="c3-form-actions">
+      <ChannelSettingsActions>
         {changeAddress}
         <Btn icon="window" quiet size="compact" title="watch.openedPage" cap="watch.openedPage" onClick={() => { void windowAction.run(() => channel.focusWatchPage(roomId, target)); }} />
         <Btn icon="x" quiet size="compact" title="common.cancel" cap="common.cancel" disabled={committing} onClick={close} />
-        {pageSources && <Btn icon="play" tone="primary" title={choice?.kind === "website" ? confirmLabel : "screen.localPreview"}
+        {pageSources && <Btn icon="play" tone="primary" size="compact" title={choice?.kind === "website" ? confirmLabel : "screen.localPreview"}
           cap={choice?.kind === "website" ? confirmLabel : "screen.localPreview"} busy={busy} disabled={busy || !source}
           onClick={() => { if (choice && source) { stageSource(choice); void run(() => commitSource(choice), closeAfterPublish); } }} />}
-      </div>
+      </ChannelSettingsActions>
       <ChannelSettingsError error={windowAction.error} />
     </div> : activityId ? <div className="c3-settings-panels c3-external-input"><p role="status">{busy ? t("watch.openingPage") : t("watch.pageUnavailable")}</p>
-      <div className="c3-form-actions">
+      <ChannelSettingsActions>
         <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={close} />
-        {busy ? <BrandLoader /> : <Btn icon="refresh" tone="primary" title="common.retry" cap="common.retry" onClick={prepareExistingWatch} />}
-      </div></div> : <form className="c3-settings-panels c3-external-input" onSubmit={event => {
+        <Btn icon="refresh" tone="primary" title="common.retry" cap="common.retry" busy={busy} disabled={busy} onClick={prepareExistingWatch} />
+      </ChannelSettingsActions></div> : <form id={addressForm} className="c3-settings-panels c3-external-input" onSubmit={event => {
       event.preventDefault();
       // One address and one press: which kind of address it is, and how it reaches people, is the session's to find out.
       if (sourceTarget) void run(() => channel.watchTogether(roomId, sourceTarget, url.trim()), outcome => { if (outcome === "started") onClose(); });
@@ -973,14 +973,14 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
           onChange={event => setURL(event.target.value)} autoComplete="off" />
       </span></label>
       {!channel.pagePlayer && !portableEmbed && !directFile && <p>{t(channel.appConnected ? "watch.pageUnsupported" : "watch.connectApp")}</p>}
-      <div className="c3-form-actions">
+      <ChannelSettingsActions>
         {onOtherSources && <Btn icon="cast" quiet title="watch.otherSources" cap="watch.otherSources" disabled={busy} onClick={() => {
           close();
           onOtherSources();
         }} />}
         <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={committing} onClick={close} />
-        <Btn type="submit" icon="play" tone="primary" title={addressAction} cap={addressAction} busy={busy} disabled={busy || !validURL} />
-      </div>
+        <Btn type="submit" form={addressForm} icon="play" tone="primary" title={addressAction} cap={addressAction} busy={busy} disabled={busy || !validURL} />
+      </ChannelSettingsActions>
     </form>}
     {failure?.diagnosis && <ChannelDiagnosisHelp diagnosis={failure.diagnosis} />}
   </ChannelSettingsDialog>;

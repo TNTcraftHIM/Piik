@@ -15,7 +15,7 @@ import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
-import { ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError, ChannelSettingsTabs } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { ChannelIdentityFields } from "./ChannelIdentity";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
@@ -241,9 +241,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
   const interruptedRoomId = interrupted?.roomId;
   const recovered = interruptedRoomId && connected && channel.state?.channel.rooms.some(room =>
     room.id === interruptedRoomId && can(room, "read") && room.available);
-  return <ChannelSettingsDialog connection={channel.connection} title={title} compact error={error} onClose={formResult.close}
-    footer={showCreateForm && <RoomFormActions form={formId} canSave={canSave} busy={creation.creating}
-      closeOnly={restoreStarted} createLabel={t(creation.copy ? "room.copy.create" : "room.action.create")} onCancel={formResult.close} />}>
+  return <ChannelSettingsDialog connection={channel.connection} title={title} compact error={error} onClose={formResult.close}>
       <div className="c3-settings-panels">
         {interrupted ? <div className="c3-backup-confirm">
           <p role="status">{recovered ? t("room.create.recovered") : channelErrorPresentation(interrupted.message, t).message}</p>
@@ -314,6 +312,8 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
         </details>}
         </>}
       </div>
+      {showCreateForm && <ChannelSettingsActions><RoomFormActions form={formId} canSave={canSave} busy={creation.creating}
+        closeOnly={restoreStarted} createLabel={t(creation.copy ? "room.copy.create" : "room.action.create")} onCancel={formResult.close} /></ChannelSettingsActions>}
     </ChannelSettingsDialog>;
 }
 
@@ -502,9 +502,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
   // One task is not a choice: its panel stands alone, without a tab strip.
   const panel = (value: RoomSettingsTask) => tasks.length > 1 ? { role: "tabpanel", "aria-labelledby": `${id}-${value}-tab` } : {};
   const formTab = selected === "room" || selected === "relay";
-  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} compact error={error} onClose={formResult.close}
-    footer={can(room, "manage") && (formTab || changed) &&
-      <RoomFormActions form={`${id}-${formTab ? selected : "room"}-form`} canSave={canSave} busy={busy} closeOnly={backupBusy} onCancel={formResult.close} />}>
+  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} compact error={error} onClose={formResult.close}>
     <div className="c3-settings-body">
       {tasks.length > 1 && <ChannelSettingsTabs<RoomSettingsTask> id={id} label={t("room.settings.title")} tasks={tasks} selected={selected ?? "room"} onSelect={setTask} />}
       <div className="c3-settings-panels">
@@ -590,5 +588,8 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
         </section>}
       </div>
     </div>
+    {can(room, "manage") && (formTab || changed) && <ChannelSettingsActions>
+      <RoomFormActions form={`${id}-${formTab ? selected : "room"}-form`} canSave={canSave} busy={busy} closeOnly={backupBusy} onCancel={formResult.close} />
+    </ChannelSettingsActions>}
   </ChannelSettingsDialog>;
 }

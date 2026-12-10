@@ -5,7 +5,7 @@ import { formatMediaTime } from "../../media/media-time";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { HTMLVideoMedia, watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
-import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsError } from "./ChannelSettingsDialog";
 
 export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, otherVideos, children }: {
   media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; otherVideos?: ReactNode; children?: ReactNode; onConfirm(): void; onDiscard(): void;
@@ -95,11 +95,11 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       {error && <ChannelSettingsError error={error} />}
       {children}
     </div>
-    <div className="c3-form-actions c3-private-watch-actions">
+    <ChannelSettingsActions className="c3-private-watch-actions">
       <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
         disabled={busy} onClick={onDiscard} />
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
         busy={busy} disabled={busy || !video || waiting} onClick={onConfirm} />
-    </div>
+    </ChannelSettingsActions>
   </div>;
 }

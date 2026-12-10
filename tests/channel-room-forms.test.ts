@@ -29,8 +29,8 @@ const { mountReactDOM } = await import("./fixtures/react-dom").finally(() => {
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children, footer, onClose }: { children: ReactNode; footer?: ReactNode; onClose(): void }) =>
-    createElement("div", null, children, footer, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
+  return { ...actual, ChannelSettingsDialog: ({ children, onClose }: { children: ReactNode; onClose(): void }) =>
+    createElement("div", null, children, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
 });
 
 const submitButton = (markup: string) => markup.match(/<button\b[^>]*\btype="submit"[^>]*>/g);

@@ -11,22 +11,15 @@ was made; no undocumented cooldown or limiter key is claimed.
 
 ## Outcomes and requested corrections
 
-**Change, then take `claude/dialog-footer@b9703ba86`.** Neon's independent
-owner/lifecycle and browser review passed. It found two small corrections in
-`WatchSourceDialog`; please finish these on the same topic:
-
-1. In `ChannelShareControl.tsx`, give the webpage picker's primary Play button
-   `size="compact"`, matching the three sibling actions. Add vertical centering
-   to the shared `.c3-form-actions` row in `styles.css`. At 320×568 the mixed
-   44/52 px controls currently misalign and needlessly enlarge the footer.
-2. The activity retry busy state puts a 64 px `BrandLoader` in the footer.
-   Keep that strip for actions and use the existing compact loading feedback
-   in the panel, or the existing busy Retry action. Do not introduce another
-   loading component or layout exception.
-
-Neon's evidence is in `F:/Piik-build/evidence/round1196-footer-review/` and
-`review/antigravity:.agents/handoff/to-codex-from-antigravity.md`. Reuse its
-completed submission/focus/unmount checks; render only the two changed states.
+**Take `claude/dialog-footer@b9703ba86`, including `623d0047b`.** To finish
+the small correction while the Native build ran, Codex applied Neon's two
+findings on the integration branch: the webpage picker's Play action is
+compact, `.c3-form-actions` centers its children, and retry uses the existing
+busy Retry button. No separate loading component or layout exception was added.
+Both affected states rendered at 320×568 and 1280×480; typecheck passed.
+Your topic branch is untouched; no additional footer patch is needed.
+Evidence: `F:/Piik-build/evidence/round1197/footer/RESULT.md`. Neon's completed
+submission/focus/unmount checks are reused, without repeating the broad suites.
 
 **Take `claude/pinned-opacity@42de5753e` unchanged.** Neon passed the
 interaction/lifecycle review. The actual Windows WebView2 check also passed:
