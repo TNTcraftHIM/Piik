@@ -17,9 +17,9 @@
 .c3-identity-error { margin: 5px 0 0; color: var(--danger-ink); font-size: 11px; }
 .c3-identity-image-preview { flex: none; width: 88px; height: 88px; object-fit: cover; }
 /* The stage clips its picture, so an automatic row would shrink beneath it: rows keep their content and the panel scrolls.
-   The stage takes what the dialog leaves beside its heading, hint, zoom and actions (14.5rem). */
+   The stage takes what the dialog leaves beside its heading, hint, zoom and actions (15.375rem). */
 .c3-identity-crop { display: grid; grid-auto-rows: max-content; gap: 12px; }
-.c3-identity-crop-stage { position: relative; justify-self: center; inline-size: min(100%, 19rem, max(10rem, calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter) - 14.5rem))); aspect-ratio: 1; overflow: hidden; touch-action: none; cursor: grab; background: var(--wall); }
+.c3-identity-crop-stage { position: relative; justify-self: center; inline-size: min(100%, 19rem, max(10rem, calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter) - 15.375rem))); aspect-ratio: 1; overflow: hidden; touch-action: none; cursor: grab; background: var(--wall); }
 .c3-identity-crop-stage:active { cursor: grabbing; }
 .c3-identity-crop-stage img { position: absolute; max-width: none; pointer-events: none; user-select: none; }
 .c3-identity-crop > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }

@@ -232,7 +232,9 @@ impl Codec {
         Ok(())
     }
     fn submit(&self, raw: &RawFrame, nanos: i64, force: bool) -> Result<()> {
-        if force {
+        // AOSP software AV1 and HEVC encoders can ignore later sync requests
+        // if one is already set when the first input initializes the codec.
+        if force && !self.first_output {
             let mut params = MediaFormat::new();
             params.set_i32("request-sync", 0);
             self.codec.set_parameters(params)?;

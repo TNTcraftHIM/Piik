@@ -22,7 +22,8 @@
   .c3-voice-mode .lr-toggle > label > span { justify-content: center; text-align: center; }
 }
 /* The meter shares the slider's scale; the inset keeps it under the thumb's travel. */
-.c3-voice-activation-meter { display: block; height: 6px; margin-inline: 8px; border-radius: 999px; background: var(--wall-2); overflow: hidden; }
+/* The meter spans the thumb's travel, so a level lines up with the threshold it is compared with. */
+.c3-voice-activation-meter { display: block; height: 6px; margin-inline: calc(var(--range-thumb-size) / 2); border-radius: 999px; background: var(--wall-2); overflow: hidden; }
 .c3-voice-activation-meter > span { display: block; height: 100%; background: var(--muted); }
 .c3-voice-activation-meter[data-passing] > span { background: var(--live); }
 :where(html:not([data-reduced-motion])) .c3-voice-activation-meter > span { transition: width 140ms linear; }

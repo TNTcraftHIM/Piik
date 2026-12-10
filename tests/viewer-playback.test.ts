@@ -110,7 +110,7 @@ describe("Playback audio controls", () => {
     const html = render();
     expect(html).toContain('aria-label="Own screen的分享控制"');
     expect(html.split("<footer>")[0]).not.toContain("所有观众");
-    expect(html).not.toContain('class="c3-mini-volume"');
+    expect(html).not.toContain('c3-mini-volume');
     expect(html.match(/<button\b[^>]*aria-label="分享源没有音频"[^>]*>/)?.[0]).toContain("disabled");
 
     const live = { ...sourceAudio, hasAudio: true, available: true };
@@ -203,7 +203,7 @@ describe("Local source playback", () => {
       stream, owned: false, localSource: true, label: "Local source", onPlaybackSettings: vi.fn(), theaterMode: false, onToggleTheater: vi.fn(),
     }));
     expect(html).toContain("<video");
-    expect(html).not.toContain('class="c3-mini-volume"');
+    expect(html).not.toContain('c3-mini-volume');
     expect(html).not.toContain("No audio in this share");
     const source = { kind: "screen" as const, id: "screen", userId: "self", name: "Me", roomName: "Room", source: { kind: "screen" as const, name: null },
       title: null, owned: false, localSource: true, audience: [], subscribed: true, paused: false, stream };
@@ -216,7 +216,7 @@ describe("Local source playback", () => {
     expect(local).not.toContain('aria-label="Stop sharing');
     const remote = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, localSource: false }] }));
     expect(remote).not.toContain("Local preview");
-    expect(remote).toContain('class="c3-mini-volume"');
+    expect(remote).toContain('c3-mini-volume');
     expect(remote).toContain('aria-label="Stop watching Shared screen"');
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useId, useSyncExternalStore, type CSSProperties, type Compon
 import { RoomInteractionSession } from "../../lib/room-interactions";
 import { CHAT_OVERLAY_LIMITS } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
-import { Btn, SwitchItem } from "./primitives";
+import { Btn, RangeSlider, SwitchItem } from "./primitives";
 import { participantColor } from "./participant-color";
 import "./room-chat-overlay.css";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -36,7 +36,7 @@ export function RoomChatOverlaySettings({ session }: { session: RoomInteractionS
           {label}
           <output className="lr-volume-value" htmlFor={`${id}-${property}`}>{percent}%</output>
         </label>
-        <input id={`${id}-${property}`} type="range" min={CHAT_OVERLAY_LIMITS[property][0] * 100}
+        <RangeSlider id={`${id}-${property}`} min={CHAT_OVERLAY_LIMITS[property][0] * 100}
           max={CHAT_OVERLAY_LIMITS[property][1] * 100} step={10} value={percent}
           aria-label={label} aria-valuetext={`${percent}%`}
           aria-describedby={property === "speed" ? id + "-speed-hint" : undefined}

@@ -117,6 +117,14 @@ Delivery readiness and published 2.x verification have separate records.
   Stop against the baseline Domain. These used headless Apps and local origins.
   Public entry, in-place storage upgrade and the first public baseline remain
   open. [Open work](./todo.md#now)
+- **Separate major-version startup.** The beta.141 Linux archive refused a 2.x
+  setting before creating its data directory and refused a synthetic
+  `rooms.sqlite` without changing that directory or file. A non-root instance
+  started with the service example's working directory, environment and umask,
+  using separate loopback TCP/UDP ports and fresh data while the old default
+  ports were occupied. SIGTERM exited normally and released its listeners.
+  This Alpine process control does not establish systemd hardening, proxy
+  configuration or public cutover.
 - **Capture during a site outage.** An owned Windows test window kept its capture
   through a site-session outage. After the Domain returned, the Host reused the
   selected window and a fresh Viewer subscription received frames. Local Stop
@@ -440,6 +448,12 @@ Shared-device load and low presentation cadence cannot establish that condition.
 The selected output remained AV1 and its allocation recovered after pressure.
 Sustained software-overload return remains open. Opus samples continued with zero
 measured energy, so this control does not verify audible source sound.
+
+An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
+output and Chrome decoder while capture continued. A reader-instrumented
+follow-up recovered on the same AV1 track after a queued-RTP wait and a codec
+resize, with a longest visible gap of 2.215 seconds. It did not repeat the
+persistent stop or establish its cause. Sustained CPU return remains open.
 
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated
