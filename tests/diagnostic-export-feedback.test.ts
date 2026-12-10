@@ -75,7 +75,7 @@ test("linked export sends page data only to its local window and reports dispatc
   const origin = "http://127.0.0.1:39721";
   const options = { includeNetworkAddresses: true };
   const exporting = exportDiagnostics(39721, false, new AbortController().signal, outcome, coverage, false, options);
-  expect(window.open).toHaveBeenCalledWith(expect.objectContaining({ origin }), "_blank");
+  expect(window.open).toHaveBeenCalledWith(expect.objectContaining({ origin }), "_blank", "popup,width=420,height=260");
   options.includeNetworkAddresses = false;
   receive(origin, {}, { type: "piik-diagnostic-ready" });
   receive("https://other.example", peer, { type: "piik-diagnostic-ready" });
