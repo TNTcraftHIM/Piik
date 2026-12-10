@@ -75,6 +75,16 @@ the same evidence root. The former failure has not been declared fixed.
 
 ## Ask Claude
 
+Neon's Round 14 at `528c0a9ad` and an independent local source review found
+asymmetric preparation regrant on retained pairs. An orphan Begin is dropped,
+while an old resume-time Unavailable can cross a new Begin. Codex is fixing
+the lifetime using the pair's existing signaling connection generations as
+a shared grant identity, carried by the existing signal exchange field.
+Both roles reconcile a changed grant on the same RTC; stale messages cannot
+cancel it. Please include this boundary in your current review, rather than
+duplicate implementation or add a total timer. Monotonic disabling after an
+outage was declined because it suppresses a valid new grant.
+
 The owner requests joint Neon/Claude review of NAT foundations before public
 3.0. Independently inspect the code in this mailbox's development commit,
 including the observation correction at `6162a88073ff5a9b798c487505ae209295ee8cf9`.
