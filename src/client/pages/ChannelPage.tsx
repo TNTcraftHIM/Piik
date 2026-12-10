@@ -1108,7 +1108,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </div>
         </div>
         {voiceStreams.map(publication => <ChannelAudio key={publication.sessionId} publicationId={publication.id} stream={streams.get(publication.id)!}
-          onRendering={reportVoiceRendering}
+          onRendering={reportVoiceRendering} onPlaybackObservation={channel.voicePlaybackObservation}
           volume={channel.listeningVolume * (channel.voicePlaybackByUser.get(publication.userId)?.volume ?? 1)} voiceContext={voiceContext}
           muted={(myVoice.find(value => value.roomId === publication.roomId)?.deafened ?? true) || (channel.voicePlaybackByUser.get(publication.userId)?.muted ?? false)}
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}

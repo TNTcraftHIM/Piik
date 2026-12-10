@@ -45,8 +45,8 @@ independent networks continue under [Next](#next).
   Correlate retained grant, flow and publication identities with terminal
   statistics and observed presentation, including Browser-owned receive paths.
   Distinguish unavailable measurement from zero and transport from presentation.
-  Retain voice element play rejection and subsequent retry/playing outcomes
-  across leave and export; received audio does not establish audible output.
+  Field-test the retained voice element play rejection and subsequent
+  retry/playing outcomes; received audio does not establish audible output.
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.

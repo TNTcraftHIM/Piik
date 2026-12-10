@@ -269,7 +269,8 @@ export function ControlsPreview() {
           : sourceState === "ready" ? systemSourcePicker
             ? { ...SOURCES, sources: sourceTargets, processAudio: false, processAudioExclusion: false, captureBorderControl: false, captureCursorControl: undefined }
             : { ...SOURCES, captureBorderControl: captureBorderAvailable }
-          : sourceState === "refreshing" ? { kind: "loading", appDetected: true, sources: sourceTargets } : { kind: sourceState }}
+          : sourceState === "refreshing" ? { kind: "loading", appDetected: true } : { kind: sourceState }}
+          systemPicker={systemSourcePicker}
           initialShowCaptureBorder={showCaptureBorder} initialShowCursor={showCursor}
           browserSupported={browserCaptureSupported}
           initialTab={displayPreview ? "display" : "window"}

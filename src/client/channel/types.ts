@@ -26,6 +26,7 @@ import type { loadCameraPreviews } from "../media/camera-previews";
 import type { CommentaryInput } from "../media/host-audio";
 import type { BrowserVideoCodec, BrowserVideoCodecMode, SenderVideoCodec } from "../webrtc/video-codec";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
+import type { ChannelMedia } from "./media";
 import type { ConnectionMetrics } from "../types";
 
 export interface ChannelMediaMetric {
@@ -91,6 +92,8 @@ export interface ChannelView {
   pagePlayer: boolean;
   canManageSiteAddress?: boolean;
   externalScreenInputAvailable: boolean;
+  /** The connected App offers the system's picker in place of windows and screens. */
+  captureSystemPicker?: boolean;
   screenBufferTargetMs: number | null;
   screenBufferStatus: ScreenBufferStatus;
   feedbackSound: RoomPreferences["feedbackSound"];
@@ -295,6 +298,7 @@ export interface ChannelActions {
   unwatch(publicationId: string): Promise<void>;
   retryPicture(publicationId: string): Promise<void>;
   screenPresentation(flowId: string, stream: MediaStream, state: ScreenPresentation, playbackError?: ScreenPlaybackError): void;
+  voicePlaybackObservation: ChannelMedia["voicePlaybackObservation"];
   screenPlaybackError(publicationId: string): ScreenPlaybackError | undefined;
   screenPreviewFailure(publicationId: string): string | undefined;
   clearScreenPreviewFailure(publicationId: string): void;

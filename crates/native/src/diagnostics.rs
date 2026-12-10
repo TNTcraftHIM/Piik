@@ -378,6 +378,8 @@ pub enum PageReceiverObservation {
     Decoded,
     Presented,
     PlaybackError { code: Option<u8> },
+    VoicePlaying,
+    VoicePlayRejected { exception_name: VoicePlayException },
     LastDecodeSample { frames_decoded: u64, observed_at_ms: u64 },
     InboundStats { kind: ReceiverMediaKind, bytes_received: Option<u64>, packets_received: Option<u64>, frames_decoded: Option<u64> },
 }
@@ -385,6 +387,15 @@ pub enum PageReceiverObservation {
 #[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceiverMediaKind { Audio, Video }
+
+#[derive(serde::Deserialize, Serialize)]
+pub enum VoicePlayException {
+    NotAllowedError,
+    NotSupportedError,
+    AbortError,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
 
 pub fn page_receiver_observed(owner: Uuid, pair: Uuid, flow: Uuid, observation: PageReceiverObservation) {
     retained_media_fact("piik.page", serde_json::json!({
