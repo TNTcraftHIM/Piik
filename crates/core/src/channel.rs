@@ -377,9 +377,9 @@ impl Channel {
                     if self.udp_preparation(pair_id, session_id, peer).map(|grant| grant.0) != payload.exchange_id
                         || !match udp {
                             UdpSignal::Offer { .. } => session_id < peer,
-                            UdpSignal::Answer { .. } => session_id > peer,
+                            UdpSignal::Answer { .. } | UdpSignal::Sync { .. } => session_id > peer,
                             UdpSignal::Begin {}
-                            | UdpSignal::Ready {}
+                            | UdpSignal::Ready { .. }
                             | UdpSignal::Unavailable {}
                             | UdpSignal::Complete
                             | UdpSignal::Unknown => true,
@@ -575,7 +575,9 @@ impl Channel {
     }
 
     pub(crate) fn retry_due_connections(&mut self, now: u64) -> bool {
-        if self.transports.take_due_retry(now) {
+        let retry = self.transports.take_due_retry(now);
+        let speculative = self.transports.take_due_speculative(now);
+        if retry || speculative {
             self.reconcile(now);
             return true;
         }

@@ -21,6 +21,7 @@ pub(crate) fn pair(a: Uuid, b: Uuid) -> PairKey {
 }
 
 const REQUIRED_RETRY_MS: u64 = 5_000;
+pub const SPECULATIVE_RELAY_MS: u64 = 3_500;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +91,7 @@ impl DiscoveryEdge {
 struct Pending {
     edge: DiscoveryEdge,
     restoring: bool,
+    started_at: u64,
 }
 
 #[derive(Clone, PartialEq)]
@@ -105,6 +107,7 @@ pub struct TransportBook {
     // Keep failures while the same demand and socket generations justify them.
     rejected: BTreeMap<DiscoveryEdge, Failure>,
     next_required_retry: Option<u64>,
+    next_speculative_relay: Option<u64>,
     pairs: BTreeMap<PairKey, Pair>,
 }
 
@@ -120,6 +123,20 @@ impl TransportBook {
             && self.pairs.get(&edge.endpoints).is_some_and(|pair| pair.interest == Interest::Spare)
     }
 
+    pub(crate) fn pending_elapsed(&self, edge: &DiscoveryEdge, now: u64) -> Option<u64> {
+        self.discovery
+            .get(&edge.endpoints)
+            .filter(|pending| pending.edge == *edge)
+            .map(|pending| now.saturating_sub(pending.started_at))
+    }
+
+    pub(crate) fn schedule_speculative_relay(&mut self, due_at: u64) {
+        self.next_speculative_relay = Some(
+            self.next_speculative_relay
+                .map_or(due_at, |old| old.min(due_at)),
+        );
+    }
+
     pub(crate) fn pending_edges(&self) -> impl Iterator<Item = &DiscoveryEdge> {
         self.discovery.values().map(|pending| &pending.edge)
     }
@@ -133,6 +150,7 @@ impl TransportBook {
         &mut self,
         online: &BTreeSet<Uuid>,
         identity: &crate::identity::Identity,
+        now: u64,
         changed: &mut BTreeSet<PairKey>,
     ) {
         let mut free = online.clone();
@@ -165,7 +183,7 @@ impl TransportBook {
             if let Some((b, edge)) = next {
                 free.remove(&b);
                 self.insert_pair(edge.endpoints, Interest::Idle, Directions::default());
-                self.start_discovery(&edge);
+                self.start_discovery(&edge, now);
                 changed.insert(edge.endpoints);
             }
         }
@@ -280,6 +298,7 @@ impl TransportBook {
             .filter_map(|edge| self.retry_after(edge))
             .filter(|&deadline| deadline > now)
             .min();
+        self.next_speculative_relay = None;
         let requests: BTreeMap<_, _> = interests
             .iter()
             .filter(|(edge, _)| {
@@ -356,14 +375,14 @@ impl TransportBook {
             }
             if !pending {
                 self.insert_pair(edge.endpoints, interest, Directions::default());
-                self.start_discovery(edge);
+                self.start_discovery(edge, now);
                 changed.insert(edge.endpoints);
             }
         }
         changed
     }
 
-    fn start_discovery(&mut self, edge: &DiscoveryEdge) {
+    fn start_discovery(&mut self, edge: &DiscoveryEdge, now: u64) {
         self.discovery.insert(
             edge.endpoints,
             Pending {
@@ -372,6 +391,7 @@ impl TransportBook {
                     .rejected
                     .remove(edge)
                     .is_some_and(|failure| failure.was_confirmed),
+                started_at: now,
             },
         );
     }
@@ -396,7 +416,7 @@ impl TransportBook {
                 return false;
             }
             self.insert_pair(edge.endpoints, interest, Directions::default());
-            self.start_discovery(edge);
+            self.start_discovery(edge, now);
             changed.insert(edge.endpoints);
         }
         if let Some(pair) = self.pairs.get_mut(&edge.endpoints) {
@@ -562,6 +582,12 @@ impl TransportBook {
 
     pub(crate) fn take_due_retry(&mut self, now: u64) -> bool {
         self.next_required_retry.take_if(|at| *at <= now).is_some()
+    }
+
+    pub(crate) fn take_due_speculative(&mut self, now: u64) -> bool {
+        self.next_speculative_relay
+            .take_if(|at| *at <= now)
+            .is_some()
     }
 
     pub fn retire(&mut self, id: Uuid, identity: &crate::identity::Identity, now: u64) {
@@ -1365,7 +1391,7 @@ mod tests {
         identity.sessions.extend(identity_for(&ef).sessions);
         let online = identity.sessions.keys().copied().collect();
         let mut changed = BTreeSet::new();
-        book.grow_idle(&online,&identity,&mut changed);
+        book.grow_idle(&online,&identity,0,&mut changed);
         assert_eq!(changed, [ab.endpoints,cd.endpoints,ef.endpoints].into());
         let ab_id = book.pairs[&ab.endpoints].id;
         let mut interests: BTreeMap<_,_> = book.idle_attempts().map(|e| (e.clone(), Interest::Idle)).collect();
@@ -1373,7 +1399,7 @@ mod tests {
         book.reconcile_with_standby([],[],&interests,&[],&Default::default(),&Default::default(),0);
         let ce = edge(3,5);
         assert!(book.try_completion(&ce,&Default::default(),Interest::Activity,0,&mut changed));
-        book.grow_idle(&online,&identity,&mut changed);
+        book.grow_idle(&online,&identity,0,&mut changed);
         assert!(book.pending(&ce));
         assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
         assert!(book.pairs[&ab.endpoints].interest == Interest::Activity);
@@ -1381,10 +1407,10 @@ mod tests {
         assert!(!book.has_pair(ef.endpoints) && !book.rejected(&ef));
         assert!(book.pending(&edge(4,6)));
         confirm(&mut book, &ab);
-        book.grow_idle(&online,&identity,&mut changed);
+        book.grow_idle(&online,&identity,0,&mut changed);
         // A healthy active transport continues to carry traffic while its endpoints fill other gaps.
         confirm(&mut book, &ce);
-        book.grow_idle(&online,&identity,&mut changed);
+        book.grow_idle(&online,&identity,0,&mut changed);
         assert!(book.pending(&edge(1,3)));
         assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
     }

@@ -20,6 +20,7 @@ mod identity;
 pub mod input;
 mod product_version;
 pub use publication::SCREEN_PREPARE_MS;
+pub use transport::SPECULATIVE_RELAY_MS;
 mod publication;
 mod remote;
 mod room;

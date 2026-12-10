@@ -467,7 +467,14 @@ pub(crate) fn activity_parents(
         neighbors,
         relays,
     };
-    plan.select_activity_paths(selected, &graph, &BTreeMap::new(), limits, |_, _, _| true)
+    plan.select_activity_paths(
+        selected,
+        &graph,
+        &BTreeMap::new(),
+        limits,
+        |_, _, _| true,
+        |_| true,
+    )
 }
 
 /// One byte activity's distribution tree: the root its branches were selected
@@ -601,64 +608,164 @@ impl Plan {
         };
         let mut plan = Plan::new(self.source);
         plan.failed_parents.clone_from(&self.failed_parents);
-        plan.select_activity_paths(&self.parents, &graph, helpers, limits, |receiver, child, parent| {
-            neighbors.get(&parent).is_some_and(|peers| peers.contains(&child))
-                || (self.ready.contains_key(&receiver) && self.ready.contains_key(&child))
-        })
+        plan.select_activity_paths(
+            &self.parents,
+            &graph,
+            helpers,
+            limits,
+            |receiver, child, parent| {
+                neighbors
+                    .get(&parent)
+                    .is_some_and(|peers| peers.contains(&child))
+                    || (self.ready.contains_key(&receiver) && self.ready.contains_key(&child))
+            },
+            |receiver| self.ready.get(&receiver) != Some(&Readiness::Decoded),
+        )
+    }
+
+    fn extend_plan(
+        mut self,
+        graph: &ScreenDemand<'_>,
+        helpers: &BTreeMap<Uuid, Uuid>,
+        limits: &RelayLimits,
+    ) -> Plan {
+        // A surviving assignment can serve its existing receiver through a signaling outage.
+        // The scratch plan carries no payload proofs, so BFS only extends confirmed prefixes.
+        // Participants serve first; the fallback reaches only receivers they leave waiting.
+        // The joint tree, where the fallback may take a scarce slot, wins only by serving more.
+        let first = limits
+            .fallback
+            .filter(|id| graph.relays.contains(id))
+            .map(|fallback| {
+                let mut participants = graph.relays.clone();
+                participants.remove(&fallback);
+                let mut first = self.clone();
+                first.extend_confirmed(
+                    &ScreenDemand {
+                        relays: &participants,
+                        ..*graph
+                    },
+                    helpers,
+                    limits,
+                );
+                first.extend_confirmed(graph, helpers, limits);
+                first
+            });
+        self.extend_confirmed(graph, helpers, limits);
+        let served = |plan: &Plan| {
+            graph
+                .order
+                .iter()
+                .filter(|r| plan.parents.contains_key(r))
+                .count()
+        };
+        match first {
+            Some(first) if served(&first) >= served(&self) => first,
+            _ => self,
+        }
     }
 
     fn select_activity_paths(
-        mut self,
+        self,
         selected: &BTreeMap<Uuid, Uuid>,
         graph: &ScreenDemand<'_>,
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
         keep_input: impl Fn(Uuid, Uuid, Uuid) -> bool,
+        upgrade_fallback: impl Fn(Uuid) -> bool,
     ) -> BTreeMap<Uuid, Uuid> {
-        // Keep complete incumbent paths first. A receiver that left can still be transit.
-        for &receiver in graph.order {
+        let incumbent_branch = |plan: &Plan, receiver: Uuid| -> Option<Vec<(Uuid, Uuid)>> {
             let mut child = receiver;
             let mut branch = Vec::new();
-            while child != self.source {
-                let Some(&parent) = selected.get(&child) else {
-                    break;
-                };
+            while child != plan.source {
+                let &parent = selected.get(&child)?;
                 if branch.len() >= selected.len()
-                    || (parent != self.source && !graph.relays.contains(&parent))
-                    || selected.get(&parent).is_some_and(|&input| self.presentation_leaf(input, parent, helpers, limits))
+                    || (parent != plan.source && !graph.relays.contains(&parent))
+                    || selected
+                        .get(&parent)
+                        .is_some_and(|&input| plan.presentation_leaf(input, parent, helpers, limits))
                     || !keep_input(receiver, child, parent)
-                    || self
+                    || plan
                         .failed_parents
                         .get(&child)
                         .is_some_and(|failed| failed.contains_key(&parent))
-                    || !self.admit_output_from(parent, child, selected.get(&parent).copied(), limits)
+                    || !plan.admit_output_from(
+                        parent,
+                        child,
+                        selected.get(&parent).copied(),
+                        limits,
+                    )
                 {
-                    break;
+                    return None;
                 }
                 branch.push((child, parent));
                 child = parent;
             }
-            if child == self.source {
-                self.parents.extend(branch);
+            Some(branch)
+        };
+        let direct_from_fallback = |receiver: Uuid, branch: &[(Uuid, Uuid)]| -> bool {
+            let Some(fallback) = limits.fallback.filter(|&id| id != self.source) else {
+                return false;
+            };
+            limits.activity_path == ActivityPath::PeerFirst
+                && receiver != self.source
+                && upgrade_fallback(receiver)
+                && !helpers.contains_key(&receiver)
+                && branch.iter().any(|&(_, parent)| parent == fallback)
+                && graph
+                    .neighbors
+                    .get(&self.source)
+                    .is_some_and(|peers| peers.contains(&receiver))
+                && !self.branch_refused(self.source, receiver)
+        };
+        // Keep complete incumbent paths first. A receiver that left can still be transit.
+        let mut baseline = self.clone();
+        let mut upgradeable = Vec::new();
+        for &receiver in graph.order {
+            if let Some(branch) = incumbent_branch(&baseline, receiver) {
+                if direct_from_fallback(receiver, &branch) {
+                    upgradeable.push(receiver);
+                }
+                baseline.parents.extend(branch);
             }
         }
-        // A surviving assignment can serve its existing receiver through a signaling outage.
-        // The scratch plan carries no payload proofs, so BFS only extends confirmed prefixes.
-        // Participants serve first; the fallback reaches only receivers they leave waiting.
-        // The joint tree, where the fallback may take a scarce slot, wins only by serving more.
-        let first = limits.fallback.filter(|id| graph.relays.contains(id)).map(|fallback| {
-            let mut participants = graph.relays.clone();
-            participants.remove(&fallback);
-            let mut first = self.clone();
-            first.extend_confirmed(&ScreenDemand { relays: &participants, ..*graph }, helpers, limits);
-            first.extend_confirmed(graph, helpers, limits);
-            first
-        });
-        self.extend_confirmed(graph, helpers, limits);
-        let served = |plan: &Plan| graph.order.iter().filter(|r| plan.parents.contains_key(r)).count();
-        match first {
-            Some(first) if served(&first) >= served(&self) => first.parents,
-            _ => self.parents,
+        let baseline = baseline.extend_plan(graph, helpers, limits);
+        if upgradeable.is_empty() {
+            return baseline.parents;
+        }
+        // Under PeerFirst, free fallback-relayed Voice/ByteTree receivers onto a newly
+        // confirmed direct path without regressing coverage or disturbing other incumbents.
+        let upgrade_set: BTreeSet<_> = upgradeable.iter().copied().collect();
+        let mut upgraded = self;
+        for &receiver in graph.order {
+            if !upgrade_set.contains(&receiver) {
+                if let Some(branch) = incumbent_branch(&upgraded, receiver) {
+                    upgraded.parents.extend(branch);
+                }
+            }
+        }
+        for receiver in upgradeable {
+            if upgraded.parents.contains_key(&receiver) {
+                continue;
+            }
+            if upgraded.admit_output_from(upgraded.source, receiver, None, limits) {
+                upgraded.parents.insert(receiver, upgraded.source);
+            } else if let Some(branch) = incumbent_branch(&upgraded, receiver) {
+                upgraded.parents.extend(branch);
+            }
+        }
+        let upgraded = upgraded.extend_plan(graph, helpers, limits);
+        let served = |plan: &Plan| {
+            graph
+                .order
+                .iter()
+                .filter(|r| plan.parents.contains_key(r))
+                .count()
+        };
+        if served(&upgraded) >= served(&baseline) {
+            upgraded.parents
+        } else {
+            baseline.parents
         }
     }
 
@@ -2309,5 +2416,152 @@ mod tests {
         assert_eq!(plan.parents[&id(4)], id(5));
         plan.retry_parent(id(2));
         assert!(!plan.failed_parents[&id(4)].contains_key(&id(2)));
+    }
+
+    #[test]
+    fn fallback_relayed_voice_and_bytes_upgrade_to_direct_without_regressing_coverage_or_screen() {
+        let [source, fallback, friend, r1, r2] = [1, 2, 3, 4, 5].map(id);
+        let relays = [fallback, friend].into();
+        let limits = RelayLimits {
+            fallback: Some(fallback),
+            ..Default::default()
+        };
+        let mut neighbors = confirmed_neighbors(&[(1, 2), (2, 4)]);
+        // 1. ByteTree starts on fallback, then upgrades immediately when direct connects.
+        let bytes = activity_parents(
+            source,
+            &[r1].into(),
+            &BTreeMap::new(),
+            &neighbors,
+            &relays,
+            &limits,
+            &BTreeSet::new(),
+        );
+        assert_eq!(bytes, [(fallback, source), (r1, fallback)].into());
+
+        neighbors = confirmed_neighbors(&[(1, 2), (2, 4), (1, 4)]);
+        assert_eq!(
+            activity_parents(
+                source,
+                &[r1].into(),
+                &bytes,
+                &neighbors,
+                &relays,
+                &limits,
+                &BTreeSet::new(),
+            ),
+            [(r1, source)].into()
+        );
+        // Refused direct pair keeps fallback; Required service mode keeps fallback.
+        assert_eq!(
+            activity_parents(
+                source,
+                &[r1].into(),
+                &bytes,
+                &neighbors,
+                &relays,
+                &limits,
+                &[(source, r1)].into(),
+            ),
+            bytes
+        );
+        assert_eq!(
+            activity_parents(
+                source,
+                &[r1].into(),
+                &bytes,
+                &neighbors,
+                &relays,
+                &limits.for_kind(TransitMode::Required),
+                &BTreeSet::new(),
+            ),
+            bytes
+        );
+
+        // 2. Voice (Forwardable) upgrades off fallback; playing Screen (Decoded) keeps
+        // its incumbent so Publication::reconcile performs make-before-break Switch.
+        let mut voice_plan = Plan::new(source);
+        voice_plan.parents = bytes.clone();
+        voice_plan.mark_ready(fallback, source, Readiness::Forwardable);
+        voice_plan.mark_ready(r1, fallback, Readiness::Forwardable);
+        assert_eq!(
+            voice_plan.activity_parents(
+                &[r1].into(),
+                &neighbors,
+                &neighbors,
+                &relays,
+                &limits,
+                &BTreeMap::new(),
+                &[],
+            ),
+            [(r1, source)].into()
+        );
+        let mut screen_plan = voice_plan.clone();
+        screen_plan.mark_ready(r1, fallback, Readiness::Decoded);
+        assert_eq!(
+            screen_plan.activity_parents(
+                &[r1].into(),
+                &neighbors,
+                &neighbors,
+                &relays,
+                &limits,
+                &BTreeMap::new(),
+                &[],
+            ),
+            bytes
+        );
+
+        // 3. Tight direct budget never drops another receiver behind fallback.
+        let shared_neighbors = confirmed_neighbors(&[(1, 2), (2, 4), (2, 5), (1, 4)]);
+        let shared_selected: BTreeMap<_, _> =
+            [(fallback, source), (r1, fallback), (r2, fallback)].into();
+        let tight = RelayLimits {
+            default: Some(1),
+            ..limits.clone()
+        };
+        assert_eq!(
+            activity_parents(
+                source,
+                &[r1, r2].into(),
+                &shared_selected,
+                &shared_neighbors,
+                &relays,
+                &tight,
+                &BTreeSet::new(),
+            ),
+            shared_selected
+        );
+        let room_for_two = RelayLimits {
+            default: Some(2),
+            ..limits.clone()
+        };
+        assert_eq!(
+            activity_parents(
+                source,
+                &[r1, r2].into(),
+                &shared_selected,
+                &shared_neighbors,
+                &relays,
+                &room_for_two,
+                &BTreeSet::new(),
+            ),
+            [(r1, source), (fallback, source), (r2, fallback)].into()
+        );
+
+        // 4. Participant-relayed incumbent stays sticky under PeerFirst.
+        let participant_neighbors = confirmed_neighbors(&[(1, 3), (3, 4), (1, 4)]);
+        let via_friend: BTreeMap<_, _> = [(friend, source), (r1, friend)].into();
+        assert_eq!(
+            activity_parents(
+                source,
+                &[r1].into(),
+                &via_friend,
+                &participant_neighbors,
+                &relays,
+                &limits,
+                &BTreeSet::new(),
+            ),
+            via_friend
+        );
     }
 }

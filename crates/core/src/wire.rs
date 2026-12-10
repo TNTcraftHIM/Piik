@@ -791,7 +791,14 @@ impl Signal {
                         (matches!(observation, UdpObservation::Unknown) || observation.valid())
                             && profile.as_ref().is_none_or(UdpNatProfile::valid)
                     }
-                    UdpSignal::Begin {} | UdpSignal::Ready {} | UdpSignal::Unavailable {} | UdpSignal::Complete | UdpSignal::Unknown => true,
+                    UdpSignal::Ready { anchor, bracket, .. } => {
+                        anchor.is_none_or(|port| port >= 1024)
+                            && bracket.as_ref().is_none_or(UdpWindow::valid)
+                    }
+                    UdpSignal::Sync { rtt_ms, meet_port } => {
+                        *meet_port >= 1024 && *rtt_ms <= 10_000
+                    }
+                    UdpSignal::Begin {} | UdpSignal::Unavailable {} | UdpSignal::Complete | UdpSignal::Unknown => true,
                 };
         }
         self.description.is_some() == self.exchange_id.is_some()
@@ -849,7 +856,20 @@ pub enum UdpSignal {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<UdpNatProfile>,
     },
-    Ready {},
+    Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        probe_ms: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bracket: Option<UdpWindow>,
+    },
+    Sync {
+        rtt_ms: u32,
+        meet_port: u16,
+    },
     Unavailable {},
     Complete,
     #[serde(other, skip_serializing)]
@@ -857,13 +877,26 @@ pub enum UdpSignal {
 }
 
 impl UdpSignal {
+    pub fn ready() -> Self {
+        Self::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: None,
+        }
+    }
+
     pub fn unsupported(&self) -> bool {
         match self {
             Self::Unknown => true,
             Self::Offer { observation, .. } | Self::Answer { observation, .. } => {
                 matches!(observation, UdpObservation::Unknown)
             }
-            Self::Begin {} | Self::Ready {} | Self::Unavailable {} | Self::Complete => false,
+            Self::Begin {}
+            | Self::Ready { .. }
+            | Self::Sync { .. }
+            | Self::Unavailable {}
+            | Self::Complete => false,
         }
     }
 }
@@ -943,6 +976,20 @@ pub struct UdpWindow {
     pub count: u16,
 }
 
+impl UdpWindow {
+    pub fn valid(&self) -> bool {
+        if self.count == 0
+            || usize::from(self.count) > UdpObservation::NAMED_PORTS
+            || self.first < 1024
+            || !UdpObservation::valid_step(i32::from(self.step))
+        {
+            return false;
+        }
+        let last = i32::from(self.first) + i32::from(self.step) * (i32::from(self.count) - 1);
+        (1024..=65535).contains(&last)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UdpObservation {
@@ -1017,13 +1064,7 @@ impl UdpObservation {
                 meet >= 1024
                     && (1..=Self::NAMED_WINDOWS).contains(&windows.len())
                     && windows.iter().map(|window| usize::from(window.count)).sum::<usize>() <= Self::NAMED_PORTS
-                    && windows.iter().all(|window| {
-                        let last = i32::from(window.first) + i32::from(window.step) * (i32::from(window.count) - 1);
-                        window.count > 0
-                            && window.first >= 1024
-                            && Self::valid_step(i32::from(window.step))
-                            && (1024..=65535).contains(&last)
-                    })
+                    && windows.iter().all(UdpWindow::valid)
             }
             Self::Irregular { .. } => true,
             Self::MultipleAddresses { .. } | Self::Unknown => false,
@@ -1196,6 +1237,98 @@ fn udp_nat_profile_is_additive_and_validates_bounds() {
             profile: Some(bad),
         })
         .valid());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn udp_ready_extensions_and_sync_validate_bounds_and_keep_3_0_wire_form() {
+    let wrap = |udp| Signal {
+        picture: None,
+        udp: Some(udp),
+        resync: None,
+        exchange_id: Some(Uuid::from_u128(1)),
+        description: None,
+        candidate: None,
+        tracks: None,
+    };
+    let legacy_ready = serde_json::json!({ "type": "ready" });
+    let decoded: UdpSignal = serde_json::from_value(legacy_ready.clone()).unwrap();
+    assert!(matches!(
+        &decoded,
+        UdpSignal::Ready { elapsed_ms: None, probe_ms: None, anchor: None, bracket: None }
+    ));
+    assert!(!decoded.unsupported());
+    assert!(wrap(decoded.clone()).valid());
+    assert_eq!(serde_json::to_value(decoded).unwrap(), legacy_ready);
+    assert_eq!(serde_json::to_value(UdpSignal::ready()).unwrap(), legacy_ready);
+
+    let extended_ready = UdpSignal::Ready {
+        elapsed_ms: Some(520),
+        probe_ms: Some(35),
+        anchor: Some(42_010),
+        bracket: Some(UdpWindow { first: 42_012, step: 2, count: 12 }),
+    };
+    let encoded = serde_json::to_value(&extended_ready).unwrap();
+    let round_trip: UdpSignal = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&round_trip).unwrap(), encoded);
+    assert!(wrap(round_trip).valid());
+
+    let sync = UdpSignal::Sync { rtt_ms: 48, meet_port: 42_040 };
+    let encoded_sync = serde_json::to_value(&sync).unwrap();
+    let round_trip_sync: UdpSignal = serde_json::from_value(encoded_sync.clone()).unwrap();
+    assert!(matches!(round_trip_sync, UdpSignal::Sync { rtt_ms: 48, meet_port: 42_040 }));
+    assert!(!round_trip_sync.unsupported());
+    assert!(wrap(round_trip_sync).valid());
+
+    for invalid in [
+        UdpSignal::Ready { elapsed_ms: None, probe_ms: None, anchor: Some(1023), bracket: None },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 40_000, step: 1, count: 0 }),
+        },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 40_000, step: 1, count: UdpObservation::NAMED_PORTS as u16 + 1 }),
+        },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 1023, step: 1, count: 4 }),
+        },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 40_000, step: 0, count: 4 }),
+        },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 40_000, step: 17, count: 4 }),
+        },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 65_530, step: 2, count: 4 }),
+        },
+        UdpSignal::Ready {
+            elapsed_ms: None,
+            probe_ms: None,
+            anchor: None,
+            bracket: Some(UdpWindow { first: 1025, step: -2, count: 2 }),
+        },
+        UdpSignal::Sync { rtt_ms: 48, meet_port: 1023 },
+        UdpSignal::Sync { rtt_ms: 10_001, meet_port: 42_040 },
+    ] {
+        assert!(!wrap(invalid).valid());
     }
 }
 

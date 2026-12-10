@@ -3,7 +3,7 @@ use super::Channel;
 use crate::host::{RoomProjection, TransitPolicy};
 use crate::routes::{ConfirmedTails, DeliveryFrontier, PairDemand, TransitMode};
 use crate::identity::{Endpoint, Identity};
-use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook};
+use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook, SPECULATIVE_RELAY_MS};
 use crate::remote::RemoteRoom;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -98,6 +98,7 @@ struct DiscoveryPlan {
     required_retries: BTreeSet<DiscoveryEdge>,
     advised: BTreeSet<(String, DiscoveryEdge)>,
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
+    speculative_due: Vec<(DiscoveryEdge, u64)>,
     temporary: BTreeSet<Pair>,
 }
 
@@ -210,6 +211,71 @@ fn confirmed_prefix(
         at = next;
     }
     Some(prefix)
+}
+
+fn service_allowed_for_pair(
+    projection: &RoomProjection,
+    policy: TransitPolicy,
+    target: Pair,
+) -> bool {
+    if !projection.allow_service_relay || policy == TransitPolicy::default() {
+        return false;
+    }
+    if policy.screen != TransitMode::Off
+        && policy.voice != TransitMode::Off
+        && policy.files != TransitMode::Off
+    {
+        return true;
+    }
+    let publishers: BTreeMap<_, _> = projection
+        .publications
+        .iter()
+        .filter(|publication| !publication.paused)
+        .map(|publication| (publication.id, publication))
+        .collect();
+    let selected: BTreeSet<_> = projection
+        .flows
+        .iter()
+        .filter(|flow| flow.selected)
+        .map(|flow| (flow.publication_id, flow.receiver))
+        .collect();
+    let mut found = false;
+    for (&receiver, view) in projection.views.iter().filter(|(_, view)| view.reads()) {
+        for id in &view.subscriptions {
+            let Some(publication) = publishers.get(id) else {
+                continue;
+            };
+            let upstream = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
+            if publication.session_id != upstream
+                && pair(publication.session_id, upstream) == target
+                && !selected.contains(&(*id, upstream))
+            {
+                found = true;
+                if policy.media(publication.kind) != TransitMode::Off {
+                    return true;
+                }
+            }
+        }
+        let files = view
+            .files
+            .iter()
+            .filter(|plan| plan.receiving && plan.upstream.is_none())
+            .filter_map(|plan| plan.source_id);
+        let watch = view
+            .watch_bytes
+            .iter()
+            .filter(|plan| plan.receiving && plan.upstream.is_none())
+            .map(|plan| plan.source.session_id);
+        for source in files.chain(watch) {
+            if source != receiver && pair(source, receiver) == target {
+                found = true;
+                if policy.files != TransitMode::Off {
+                    return true;
+                }
+            }
+        }
+    }
+    !found
 }
 
 impl Discovery<'_> {
@@ -420,11 +486,68 @@ impl Discovery<'_> {
         }
         suggestions
     }
+    fn speculative_relay(
+        &self,
+        projection: &RoomProjection,
+        scope: &BTreeSet<Uuid>,
+        policy: TransitPolicy,
+        selected_service: Option<Uuid>,
+        (source, viewer): Pair,
+    ) -> Option<(DiscoveryEdge, DiscoveryEdge)> {
+        let service = selected_service.filter(|id| {
+            scope.contains(id) && service_allowed_for_pair(projection, policy, (source, viewer))
+        });
+        let leg_usable = |edge: &DiscoveryEdge| {
+            !self.transports.rejected(edge)
+                && (!self.transports.has_pair(edge.endpoints)
+                    || self.transports.pending(edge)
+                    || self.confirmed.contains(&edge.endpoints))
+        };
+        let participants = projection
+            .relay_session_ids
+            .iter()
+            .copied()
+            .filter(|&id| scope.contains(&id) && Some(id) != selected_service)
+            .map(|id| (false, id));
+        let fallback = service.into_iter().map(|id| (true, id));
+        participants
+            .chain(fallback)
+            .filter(|&(_, relay)| relay != source && relay != viewer)
+            .filter_map(|(is_service, relay)| {
+                let first = DiscoveryEdge::current(pair(source, relay), self.identity)?;
+                let second = DiscoveryEdge::current(pair(relay, viewer), self.identity)?;
+                if !leg_usable(&first) || !leg_usable(&second) {
+                    return None;
+                }
+                let confirmed = usize::from(self.confirmed.contains(&first.endpoints))
+                    + usize::from(self.confirmed.contains(&second.endpoints));
+                if confirmed == 2 {
+                    return None;
+                }
+                let pending = usize::from(self.transports.pending(&first))
+                    + usize::from(self.transports.pending(&second));
+                Some((
+                    (
+                        is_service,
+                        std::cmp::Reverse(confirmed),
+                        std::cmp::Reverse(pending),
+                        relay,
+                    ),
+                    (first, second),
+                ))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, legs)| legs)
+    }
+
     fn repair(
         &self,
         projection: &RoomProjection,
         scope: &BTreeSet<Uuid>,
         requested: &BTreeMap<Pair, PairDemand>,
+        policy: TransitPolicy,
+        selected_service: Option<Uuid>,
+        now: u64,
         demand: &mut BTreeSet<Pair>,
         repairs: &mut Repairs,
         plan: &mut DiscoveryPlan,
@@ -433,8 +556,12 @@ impl Discovery<'_> {
         let mut suggestions = self.room_suggestions(projection, scope, requested);
         // A terminal direct failure opens one room-local recovery trial.
         for (&pair @ (source, viewer), request) in requested {
-            let allowed =
-                |id| id == viewer || id == source || projection.relay_session_ids.contains(&id);
+            let allowed = |id| {
+                id == viewer
+                    || id == source
+                    || projection.relay_session_ids.contains(&id)
+                    || selected_service == Some(id)
+            };
             plan.relevant_failures.extend(
                 self.transports
                     .failures()
@@ -512,8 +639,10 @@ impl Discovery<'_> {
             if !self.transports.rejected(&direct) && !confirmed_gap {
                 if !self.confirmed.contains(&pair) {
                     if request.waiting_route {
+                        let mut has_suggestion = false;
                         if let Some((missing, segments)) = suggestions.remove(&pair) {
                             if !segments.is_empty() && !self.transports.rejected(&missing) {
+                                has_suggestion = true;
                                 for segment in &segments {
                                     plan.keep(self.proposal(*segment), Interest::Activity);
                                 }
@@ -523,6 +652,37 @@ impl Discovery<'_> {
                                     plan.keep(missing.clone(), Interest::Activity);
                                 }
                                 plan.spare.push((direct.clone(), missing, segments));
+                            }
+                        }
+                        if !has_suggestion {
+                            if let Some((leg_a, leg_b)) = self.speculative_relay(
+                                projection,
+                                scope,
+                                policy,
+                                selected_service,
+                                pair,
+                            ) {
+                                match self.transports.pending_elapsed(&direct, now) {
+                                    Some(elapsed) if elapsed >= SPECULATIVE_RELAY_MS => {
+                                        for leg in [leg_a, leg_b] {
+                                            if self.transports.pending(&leg) {
+                                                plan.keep(leg.clone(), Interest::Spare);
+                                            } else if self.confirmed.contains(&leg.endpoints) {
+                                                plan.keep(leg.clone(), Interest::Activity);
+                                            }
+                                            plan.spare.push((direct.clone(), leg, BTreeSet::new()));
+                                        }
+                                    }
+                                    Some(elapsed) => {
+                                        let due_at =
+                                            now.saturating_add(SPECULATIVE_RELAY_MS - elapsed);
+                                        plan.speculative_due.push((direct.clone(), due_at));
+                                    }
+                                    None => {
+                                        let due_at = now.saturating_add(SPECULATIVE_RELAY_MS);
+                                        plan.speculative_due.push((direct.clone(), due_at));
+                                    }
+                                }
                             }
                         }
                         plan.completions.push((direct.clone(), BTreeSet::new()));
@@ -734,6 +894,9 @@ impl Channel {
                 projection,
                 &scope,
                 &requested,
+                self.transit_policy,
+                selected_service,
+                now,
                 &mut demand,
                 &mut self.repairs,
                 &mut plan,
@@ -795,8 +958,13 @@ impl Channel {
                 self.transports.try_completion(&missing, &segments, Interest::Spare, now, &mut changed);
             }
         }
+        for (direct, due_at) in plan.speculative_due {
+            if self.transports.pending(&direct) {
+                self.transports.schedule_speculative_relay(due_at);
+            }
+        }
         if peer_standby {
-            self.transports.grow_idle(&online, &self.identity, &mut changed);
+            self.transports.grow_idle(&online, &self.identity, now, &mut changed);
         }
         changed
     }
@@ -1071,6 +1239,7 @@ mod tests {
         let mut plan = DiscoveryPlan::default();
         discovery.repair(
             &projection, &[source, writer, relay, viewer].into(), &[(direct, PairDemand::routed(true))].into(),
+            TransitPolicy::default(), None, 0,
             &mut [direct].into(), &mut Repairs::new(), &mut plan,
         );
         let middle = DiscoveryEdge::current(pair(writer, relay), &identity).unwrap();
@@ -1102,7 +1271,7 @@ mod tests {
             let demand = PairDemand { waiting_route, waiting_direct };
             let mut plan = DiscoveryPlan::default();
             discovery.repair(&projection, &[source, writer, relay, viewer].into(),
-                &[(direct, demand)].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
+                &[(direct, demand)].into(), TransitPolicy::default(), None, 50_001, &mut [direct].into(), &mut Repairs::new(), &mut plan);
             assert_eq!(plan.required_retries.contains(&middle), waiting_route);
             assert_eq!(plan.required_retries.contains(&shortcut), waiting_direct);
         }
@@ -1134,7 +1303,7 @@ mod tests {
         };
         let mut plan = DiscoveryPlan::default();
         discovery.repair(&projection, &[source, writer, relay, viewer].into(),
-            &[(direct, PairDemand::routed(true))].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
+            &[(direct, PairDemand::routed(true))].into(), TransitPolicy::default(), None, 75_003, &mut [direct].into(), &mut Repairs::new(), &mut plan);
         assert!(plan.required_retries.contains(&last));
         assert!(plan.completions.iter().any(|(edge, prefix)|
             *edge == last && *prefix == discovery.confirmed));
@@ -1277,6 +1446,9 @@ mod tests {
                 &projection,
                 &peers.into(),
                 &projection.requested_pairs(Default::default(), None),
+                TransitPolicy::default(),
+                None,
+                3 + step,
                 &mut [direct].into(),
                 &mut repairs,
                 &mut plan,
@@ -1733,5 +1905,373 @@ mod tests {
         );
         assert_eq!(plan.interests.len(), 1);
         assert!(plan.interests.get(&discovery.proposal(direct)) == Some(&Interest::Activity));
+    }
+
+    #[test]
+    fn speculative_two_hop_relay_opens_at_deadline_keeps_direct_alive_and_upgrades_on_direct() {
+        use crate::{
+            access::RoomState,
+            host::ServiceEndpoint,
+            room::RoomRuntime,
+            wire::{FlowState, HostingMode, Kind, RoomAccess},
+        };
+
+        let mut ch = Channel::new(
+            String::new(),
+            vec![serde_json::json!({"urls":["stun:a.test","stun:b.test"]})],
+        );
+        let mut peers = join(&mut ch.identity, ["p0", "p1", "p2", "p3", "p4", "p5"]);
+        peers.sort();
+        // With 6 sorted peers, p4 is not ring-adjacent to p0 or p2.
+        let [source, writer, viewer, spacer_b, service, spacer_c] = peers;
+        for id in peers {
+            ch.identity.sessions.get_mut(&id).unwrap().capabilities.can_prepare_udp = true;
+        }
+        let service_endpoint = ServiceEndpoint {
+            session_id: service,
+            connection_id: ch.identity.sessions[&service].connection.unwrap(),
+        };
+        let auto_policy = TransitPolicy::uniform(TransitMode::Auto);
+        ch.transit_policy = auto_policy;
+        ch.service_transit = Some(service_endpoint);
+
+        let ep = ch.identity.endpoints();
+        let mut policy = RoomState::new(
+            "r".into(),
+            "Room".into(),
+            Default::default(),
+            ep[&writer].member.user_id,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        policy.allow_service_relay = true;
+        policy.grants.extend(ep.values().map(|e| e.member.user_id));
+        let mut room = RoomRuntime::new(policy);
+        room.set_writer(writer, HostingMode::Lightweight);
+        room.set_network_policy(&BTreeSet::new(), auto_policy);
+        room.service_endpoint(Some(service_endpoint), &ep, 100, &BTreeSet::new());
+        for id in peers {
+            if id != service {
+                room.browse(ep[&id].member, id, true).unwrap();
+                room.set_relay_capacity(ep[&id].member, id, Some(0)).unwrap();
+            }
+        }
+        for id in [source, viewer] {
+            room.set_voice(ep[&id].member, id, true, id != source, false)
+                .unwrap();
+        }
+        let screen = Uuid::new_v4();
+        room.publish(
+            ep[&source].member,
+            source,
+            screen,
+            Kind::Screen,
+            Some(crate::wire::VideoSettings {
+                degradation_preference: crate::wire::DegradationPreference::Balanced,
+                ceiling: crate::wire::VideoCeiling {
+                    resolution: crate::wire::VideoResolution {
+                        width: 640,
+                        height: 480,
+                    },
+                    max_framerate: 30.,
+                    max_bitrate: 1_000_000,
+                },
+            }),
+            Some(Default::default()),
+            None,
+        )
+        .unwrap();
+        room.subscribe(ep[&viewer].member, viewer, screen, true)
+            .unwrap();
+        let voice = Uuid::new_v4();
+        room.publish(ep[&source].member, source, voice, Kind::Voice, None, None, None)
+            .unwrap();
+        let item = crate::AttachmentDescriptor {
+            id: Uuid::new_v4(),
+            name: "spec.bin".into(),
+            size: 3,
+            media_type: "application/octet-stream".into(),
+            sha256: crate::attachment::sha256_hex(b"abc"),
+        };
+        room.finish_file(source, 1, ep[&source].member.user_id, item.clone(), true, true)
+            .unwrap();
+        room.finish_file(viewer, 1, ep[&source].member.user_id, item, false, true)
+            .unwrap();
+
+        let direct = pair(source, viewer);
+        let leg_a = pair(source, service);
+        let leg_b = pair(service, viewer);
+        let pair_info = |ch: &Channel, (left, right)| {
+            ch.snapshot(left)
+                .pairs
+                .into_iter()
+                .find(|p| p.peer_id == right)
+        };
+        let confirm = |ch: &mut Channel, key: Pair| {
+            let id = pair_info(ch, key).unwrap().id;
+            let edge = DiscoveryEdge::current(key, &ch.identity).unwrap();
+            assert!(!ch.transports.connected(key.0, edge.sockets.0, Some(edge.sockets.1), id));
+            assert!(ch.transports.connected(key.1, edge.sockets.1, Some(edge.sockets.0), id));
+        };
+
+        room.reconcile_with_pairs(&ep, 100, &BTreeSet::new());
+        ch.remote.insert(
+            "r".into(),
+            RemoteRoom::hosted_for_test(
+                crate::remote::Binding::for_test(
+                    Uuid::new_v4(),
+                    writer,
+                    ch.identity.sessions[&writer].connection.unwrap(),
+                    1,
+                    1,
+                ),
+                room.projection(&ep, Uuid::nil()),
+            ),
+        );
+        ch.reconcile(100);
+
+        // At t = 100 and before 3500 ms: direct is pending with UDP preparation; no speculative legs yet.
+        let direct_info = pair_info(&ch, direct).expect("direct pair admitted");
+        let direct_id = direct_info.id;
+        let direct_udp = direct_info.udp_preparation;
+        assert!(direct_udp.is_some());
+        assert!(pair_info(&ch, leg_a).is_none());
+        assert!(pair_info(&ch, leg_b).is_none());
+
+        assert!(!ch.retry_due_connections(100 + SPECULATIVE_RELAY_MS - 1));
+        assert!(pair_info(&ch, leg_a).is_none());
+        assert!(pair_info(&ch, leg_b).is_none());
+
+        // At started_at + 3500 ms: expire triggers reconcile and opens BOTH legs as Spare while keeping direct alive.
+        assert!(ch.retry_due_connections(100 + SPECULATIVE_RELAY_MS));
+        let leg_a_edge = DiscoveryEdge::current(leg_a, &ch.identity).unwrap();
+        let leg_b_edge = DiscoveryEdge::current(leg_b, &ch.identity).unwrap();
+        assert!(ch.transports.pending_spare(&leg_a_edge));
+        assert!(ch.transports.pending_spare(&leg_b_edge));
+        let kept_direct = pair_info(&ch, direct).expect("direct pair kept alive");
+        assert_eq!(kept_direct.id, direct_id);
+        assert_eq!(kept_direct.udp_preparation, direct_udp);
+        assert!(ch
+            .transports
+            .pending(&DiscoveryEdge::current(direct, &ch.identity).unwrap()));
+
+        // Both speculative legs connect while direct is still punching.
+        confirm(&mut ch, leg_a);
+        confirm(&mut ch, leg_b);
+        let sync = |ch: &mut Channel, room: &mut RoomRuntime, now| {
+            let confirmed: BTreeSet<_> = ch.transports.confirmed_pairs(&ch.identity).collect();
+            room.reconcile_with_pairs(&ep, now, &confirmed);
+            ch.remote
+                .get_mut("r")
+                .unwrap()
+                .replace_projection(room.projection(&ep, Uuid::nil()));
+            ch.reconcile(now);
+        };
+        sync(&mut ch, &mut room, 3_700);
+        // Screen, Voice and File all flow over service relay while direct stays alive untouched.
+        assert!(room
+            .flows()
+            .any(|f| f.publication_id == screen && f.sender == service && f.receiver == viewer && f.selected));
+        assert!(room
+            .flows()
+            .any(|f| f.publication_id == voice && f.sender == service && f.receiver == viewer && f.selected));
+        assert_eq!(
+            room.projection(&ep, Uuid::nil()).views[&viewer].files[0].upstream,
+            Some(service)
+        );
+        let still_direct = pair_info(&ch, direct).expect("direct stays alive during relay delivery");
+        assert_eq!(still_direct.id, direct_id);
+        assert_eq!(still_direct.udp_preparation, direct_udp);
+
+        // Prove active Screen (Decoded) and Voice (Forwardable) on the relay path.
+        for flow in room.flows().collect::<Vec<_>>() {
+            let state = if flow.publication_id == screen && flow.receiver == viewer {
+                FlowState::Decoded
+            } else {
+                FlowState::Forwardable
+            };
+            room.flow_state(flow.id, flow.receiver, flow.sender, state, 3_800, &BTreeSet::new())
+                .unwrap();
+        }
+        sync(&mut ch, &mut room, 3_800);
+
+        // Direct path finally connects: Voice & File upgrade immediately, Screen shadow-switches cleanly.
+        confirm(&mut ch, direct);
+        sync(&mut ch, &mut room, 4_200);
+        assert!(room
+            .flows()
+            .any(|f| f.publication_id == voice && f.sender == source && f.receiver == viewer && f.selected));
+        assert!(!room
+            .flows()
+            .any(|f| f.publication_id == voice && (f.sender == service || f.receiver == service)));
+        assert_eq!(
+            room.projection(&ep, Uuid::nil()).views[&viewer].files[0].upstream,
+            Some(source)
+        );
+        assert!(room.projection(&ep, Uuid::nil()).views[&service].files.is_empty());
+        let shadow = room
+            .flows()
+            .find(|f| f.publication_id == screen && f.sender == source && f.receiver == viewer && !f.selected)
+            .expect("playing screen prepares direct make-before-break shadow");
+        assert!(room
+            .flows()
+            .any(|f| f.publication_id == screen && f.sender == service && f.receiver == viewer && f.selected));
+        assert!(room
+            .flow_state(shadow.id, viewer, source, FlowState::SwitchReady, 4_300, &BTreeSet::new())
+            .unwrap());
+        sync(&mut ch, &mut room, 4_300);
+        assert!(room
+            .flows()
+            .any(|f| f.publication_id == screen && f.sender == source && f.receiver == viewer && f.selected));
+        assert!(!room
+            .flows()
+            .any(|f| f.publication_id == screen && (f.sender == service || f.receiver == service)));
+        let _ = (spacer_b, spacer_c);
+    }
+
+    #[test]
+    fn speculative_relay_skips_rejected_legs_falls_back_to_service_and_respects_transit_off() {
+        use crate::{
+            access::RoomState,
+            host::ServiceEndpoint,
+            room::RoomRuntime,
+            wire::{HostingMode, Kind, RoomAccess},
+        };
+
+        let mut ch = Channel::new(String::new(), vec![]);
+        let mut peers = join(&mut ch.identity, ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
+        peers.sort();
+        // With 8 sorted peers, p4, p5, p6 are not ring-adjacent to p0 (source) or p2 (viewer).
+        let [source, writer, viewer, spacer_b, relay_a, relay_b, service, spacer_c] = peers;
+        let service_endpoint = ServiceEndpoint {
+            session_id: service,
+            connection_id: ch.identity.sessions[&service].connection.unwrap(),
+        };
+        let auto_policy = TransitPolicy::uniform(TransitMode::Auto);
+        ch.transit_policy = auto_policy;
+        ch.service_transit = Some(service_endpoint);
+
+        let ep = ch.identity.endpoints();
+        let mut policy = RoomState::new(
+            "r".into(),
+            "Room".into(),
+            Default::default(),
+            ep[&writer].member.user_id,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        policy.allow_service_relay = true;
+        policy.grants.extend(ep.values().map(|e| e.member.user_id));
+        let mut room = RoomRuntime::new(policy);
+        room.set_writer(writer, HostingMode::Lightweight);
+        room.set_network_policy(&BTreeSet::new(), auto_policy);
+        room.service_endpoint(Some(service_endpoint), &ep, 100, &BTreeSet::new());
+        for id in peers {
+            if id != service {
+                room.browse(ep[&id].member, id, true).unwrap();
+                let cap = u32::from(id == relay_a || id == relay_b);
+                room.set_relay_capacity(ep[&id].member, id, Some(cap))
+                    .unwrap();
+            }
+        }
+        let screen = Uuid::new_v4();
+        room.publish(
+            ep[&source].member,
+            source,
+            screen,
+            Kind::Screen,
+            Some(crate::wire::VideoSettings {
+                degradation_preference: crate::wire::DegradationPreference::Balanced,
+                ceiling: crate::wire::VideoCeiling {
+                    resolution: crate::wire::VideoResolution {
+                        width: 640,
+                        height: 480,
+                    },
+                    max_framerate: 30.,
+                    max_bitrate: 1_000_000,
+                },
+            }),
+            Some(Default::default()),
+            None,
+        )
+        .unwrap();
+        room.subscribe(ep[&viewer].member, viewer, screen, true)
+            .unwrap();
+        room.reconcile_with_pairs(&ep, 100, &BTreeSet::new());
+        ch.remote.insert(
+            "r".into(),
+            RemoteRoom::hosted_for_test(
+                crate::remote::Binding::for_test(
+                    Uuid::new_v4(),
+                    writer,
+                    ch.identity.sessions[&writer].connection.unwrap(),
+                    1,
+                    1,
+                ),
+                room.projection(&ep, Uuid::nil()),
+            ),
+        );
+        let has_pair = |ch: &Channel, key: Pair| ch.transports.has_pair(key);
+        let pair_id = |ch: &Channel, key: Pair| {
+            ch.snapshot(key.0)
+                .pairs
+                .into_iter()
+                .find(|p| p.peer_id == key.1)
+                .unwrap()
+                .id
+        };
+
+        let direct = pair(source, viewer);
+        ch.reconcile(100);
+        assert!(has_pair(&ch, direct));
+        assert!(!has_pair(&ch, pair(source, relay_a)));
+        assert!(!has_pair(&ch, pair(source, service)));
+
+        // At 3.5 s, participant relay_a is chosen before relay_b and service fallback.
+        assert!(ch.retry_due_connections(100 + SPECULATIVE_RELAY_MS));
+        assert!(has_pair(&ch, pair(source, relay_a)));
+        assert!(has_pair(&ch, pair(relay_a, viewer)));
+        assert!(!has_pair(&ch, pair(source, relay_b)));
+        assert!(!has_pair(&ch, pair(source, service)));
+
+        // Rejecting one leg of relay_a advances to the next healthy participant relay_b.
+        let failed_a = pair_id(&ch, pair(source, relay_a));
+        ch.transports.retire(failed_a, &ch.identity, 3_700);
+        ch.reconcile(3_700);
+        assert!(has_pair(&ch, pair(source, relay_b)));
+        assert!(has_pair(&ch, pair(relay_b, viewer)));
+        assert!(!has_pair(&ch, pair(source, service)));
+
+        // Rejecting a leg of relay_b as well exhausts participant relays.
+        let failed_b = pair_id(&ch, pair(relay_b, viewer));
+        ch.transports.retire(failed_b, &ch.identity, 3_800);
+
+        // TransitMode::Off (uniform or per-kind for Screen) must NOT open service fallback legs.
+        for policy in [
+            TransitPolicy::uniform(TransitMode::Off),
+            TransitPolicy {
+                screen: TransitMode::Off,
+                voice: TransitMode::Auto,
+                files: TransitMode::Auto,
+            },
+        ] {
+            let mut off = ch.clone();
+            off.transit_policy = policy;
+            off.reconcile(3_800);
+            assert!(!has_pair(&off, pair(source, service)));
+            assert!(!has_pair(&off, pair(service, viewer)));
+            assert!(has_pair(&off, direct));
+        }
+
+        // Under TransitMode::Auto with room allow_service_relay, fallback opens both service legs.
+        ch.reconcile(3_800);
+        assert!(has_pair(&ch, pair(source, service)));
+        assert!(has_pair(&ch, pair(service, viewer)));
+        assert!(has_pair(&ch, direct));
+        let _ = (spacer_b, spacer_c);
     }
 }
