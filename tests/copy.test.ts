@@ -197,6 +197,37 @@ describe("copy catalog", () => {
     setCopy({ lang: "zh" });
     expect(documentElement.lang).toBe("zh-CN");
   });
+
+  it("keeps useCopy translator and setter referentially stable across re-renders", async () => {
+    const [{ mountReactDOM }, { act, createElement }, { useCopy }] = await Promise.all([
+      import("./fixtures/react-dom"),
+      import("react"),
+      import("../src/client/ui/copy.ts"),
+    ]);
+    setCopy({ lang: "en" });
+    const { root } = mountReactDOM();
+    const seen: ReturnType<typeof useCopy>[] = [];
+    function Probe({ tick }: { tick: number }) {
+      seen.push(useCopy());
+      return createElement("span", null, tick);
+    }
+    try {
+      await act(() => root.render(createElement(Probe, { tick: 1 })));
+      await act(() => root.render(createElement(Probe, { tick: 2 })));
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toBe(seen[0]);
+      expect(seen[1].t).toBe(seen[0].t);
+      expect(seen[1].setLang).toBe(seen[0].setLang);
+
+      await act(() => seen[0].setLang("zh"));
+      expect(seen.at(-1)!.lang).toBe("zh");
+      expect(seen.at(-1)!.t).not.toBe(seen[0].t);
+      expect(seen.at(-1)!.setLang).toBe(seen[0].setLang);
+    } finally {
+      await act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("website language", () => {

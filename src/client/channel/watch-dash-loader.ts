@@ -1,5 +1,5 @@
 import { anySignal } from "../lib/abort-signal";
-﻿import type shaka from "shaka-player";
+import type shaka from "shaka-player";
 import {
   mediaFragmentBytes,
   mediaManifestBytes,

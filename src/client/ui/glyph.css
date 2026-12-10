@@ -20,7 +20,7 @@
 @media (prefers-reduced-motion: no-preference) {
   :where(html:not([data-reduced-motion])) {
     .lr-glyph-draw:not(.lr-spin):not(:disabled *, [aria-disabled="true"] *),
-    :is(button, a):is(.lr-btn.is-primary, .lr-join-go, .lr-tv-overlay):not(:disabled):not([aria-disabled="true"]):is(:hover, :focus-visible) .lr-glyph:not(.lr-glyph-draw):not(.lr-spin) {
+    :is(button, a):is(.lr-btn.is-primary, .lr-tv-overlay):not(:disabled):not([aria-disabled="true"]):is(:hover, :focus-visible) .lr-glyph:not(.lr-glyph-draw):not(.lr-spin) {
       &.is-solid > g, & > :is(path, circle, rect, line) {
         stroke-dasharray: 1;
         stroke-dashoffset: 1;

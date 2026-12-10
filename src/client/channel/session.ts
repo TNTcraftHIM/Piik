@@ -472,15 +472,17 @@ export class ChannelSession {
     }
     let browserScreenActive = false;
     const ownedScreens = new Set(this.app?.screens);
-    const pending = new Set(this.pendingActions);
+    const nextPending = new Set(this.pendingActions);
     for (const stage of this.stages.values()) for (const share of stage.screens.values()) {
       ownedScreens.add(share.id);
       const capture = share.browser;
       if (capture && (capture.admitted || capture.readmission) && capture.stream.getVideoTracks()[0]?.readyState === "live") browserScreenActive = true;
-      if (share.audioChange) pending.add(`source-audio:${share.id}`);
-      if (share.microphoneChange?.current()) pending.add(`source-microphone:${share.id}`);
-      if (share.qualityEdit?.current()) pending.add(`quality:${share.id}`);
+      if (share.audioChange) nextPending.add(`source-audio:${share.id}`);
+      if (share.microphoneChange?.current()) nextPending.add(`source-microphone:${share.id}`);
+      if (share.qualityEdit?.current()) nextPending.add(`quality:${share.id}`);
     }
+    const pending = nextPending.size === this.view.pending.size && [...nextPending].every(key => this.view.pending.has(key))
+      ? this.view.pending : nextPending;
     const localScreens = new Set(ownedScreens);
     for (const publication of (patch.state ?? this.view.state)?.publications ?? []) {
       if (publication.kind === "screen" && this.localNativeEndpoints.has(publication.sessionId)) localScreens.add(publication.id);
