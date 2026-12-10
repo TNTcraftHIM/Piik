@@ -2490,7 +2490,7 @@ async fn room_transport_offer_distinguishes_no_change_pending_and_retired() -> R
 }
 
 #[tokio::test]
-async fn native_opus_offer_and_answer_request_stereo_receive() -> Result<()> {
+async fn native_opus_offer_and_answer_advertise_receive_preferences() -> Result<()> {
     let runtime = Runtime::new(None);
     let (left, _) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
     let (right, _) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
@@ -2507,7 +2507,17 @@ async fn native_opus_offer_and_answer_request_stereo_receive() -> Result<()> {
         let Description { kind, sdp: offer } = left.offer().await?.context("missing local offer")?;
         let offer = offer.unwrap();
         let answer = right.accept(kind, offer.clone()).await?.and_then(|answer| answer.sdp).context("missing local answer")?;
-        for (phase, sdp) in [("offer", offer), ("answer", answer)] {
+        left.accept("answer".into(), answer.clone()).await?;
+        right.create_channel("renegotiation").await?;
+        let reoffer = right.offer().await?.and_then(|description| description.sdp)
+            .context("missing renegotiation offer")?;
+        let reanswer = left.accept("offer".into(), reoffer.clone()).await?
+            .and_then(|description| description.sdp).context("missing renegotiation answer")?;
+        right.accept("answer".into(), reanswer.clone()).await?;
+        for (phase, sdp, receiving) in [
+            ("send-only offer", offer, false), ("receive answer", answer, true),
+            ("receive offer", reoffer, true), ("send-only answer", reanswer, false),
+        ] {
             let pt = sdp
                 .lines()
                 .find_map(|line| {
@@ -2525,6 +2535,10 @@ async fn native_opus_offer_and_answer_request_stereo_receive() -> Result<()> {
                 fmtp.split(';')
                     .any(|parameter| parameter.trim() == "stereo=1"),
                 "{phase} did not request stereo: {fmtp}"
+            );
+            assert_eq!(
+                fmtp.split(';').filter(|p| p.trim() == "maxaveragebitrate=510000").count(),
+                usize::from(receiving), "{phase}: {fmtp}"
             );
         }
         Ok::<_, anyhow::Error>(())
