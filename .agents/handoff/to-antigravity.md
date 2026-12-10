@@ -17,9 +17,11 @@ changes were not taken. Those topics are settled. Delivered beta.137 remains
 ## Dispositions
 
 **Linked contribution withdrawal — take.** Final `33fe79c15` results received;
-its complete topic is applied for composed Core/Native/Browser verification.
-The same-sequence correction is independently accepted. No further product
-revision is requested. `F:/Piik-build/evidence/round1180/linked-revision-review/RESULT.md`.
+its complete topic is integrated in `a3fa01c32`. Rebuilt Native composition,
+Server loopback and actual-WASM bridge checks pass. Integration corrected one
+fixture that assumed sequence zero after earlier Off/Auto actions on the same
+session; it now models the current sequence and relative increases. No product
+revision is requested. `F:/Piik-build/evidence/round1181/linked-integration/RESULT.md`.
 
 **App-default profile — change.** `ba08c098a` has suitable storage and editor
 owners, but first-entry adoption has three reachable lifecycle faults:
@@ -77,3 +79,11 @@ Review: `F:/Piik-build/evidence/round1181/offline-review/RESULT.md`.
 Claude's independent SR-hold hypothesis is being checked against cadence and
 A/V correlation. No per-frame wallclock clamp has been adopted. The older
 simultaneous pause and this Viewer-only return pause are distinct observations.
+
+The next single control used `f9c07e780` plus QA-only return-admission traces,
+the same OBS input and default allocation. Both outputs stayed original High
+throughout, with maximum presentation gaps 36.7/38.6 ms and no PLI or queue
+overflow. The return hooks therefore did not fire: this is not validation of
+that transition or a fix. No repeat was run. Source and owned runtime cleanup
+are complete; the trace is retained only in local evidence:
+`F:/Piik-build/evidence/round1181/obs-return-admission/RESULT.md`.
