@@ -199,13 +199,15 @@ independent networks continue under [Next](#next).
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** Trace the synchronized preview/Viewer pause
-  reproduced with real OBS 1080p60 input and stock beta.137 allocation.
-  Correlate source ingress, actual output bytes and receiver presentation
-  before attributing it to encoder load or receive timing. A later control
-  showed a Viewer-only pause near derived-to-original return without queue
-  overflow. Trace that return AU through transport admission, received
-  parameter sets and decoder acceptance; its packetization alone does not
-  prove delivery. Retest the reporting setup in a matched package. Distinguish freezes from
+  reproduced with real OBS 1080p60 input. The startup return's original IDR
+  reaches the Browser decoder path but its callback is discarded; playback
+  resumes on the next IDR. A later return with measured pacing headroom
+  presents the first IDR despite the same payload-type and profile change.
+  Locate the startup delay between transport admission and decoder scheduling,
+  then distinguish decoder failure from callback timestamp-map invalidation.
+  Neither a payload-type policy change nor matched-profile derived encoding
+  has a demonstrated remedy yet. Retest the reporting setup in a matched package.
+  Distinguish freezes from
   brief keyframe presentation gaps and from built-in capture under CPU load.
   Correlate the same WHIP source's SDK ingress measurements, complete frames
   admitted after codec recovery filtering, and output admission in a fresh

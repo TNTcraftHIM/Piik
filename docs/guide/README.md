@@ -3,13 +3,13 @@ layout: page
 pageClass: help-home
 sidebar: false
 search: false
-title: Piik Help Center
+title: Piik Documentation
 description: Join a room, share your screen, and fix common problems with Piik.
 ---
 
 <header class="help-hero">
 
-# Piik Help Center
+# Piik Documentation
 
 English · [简体中文](./README.zh-CN.md)
 
@@ -60,8 +60,8 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 ## In the room
 
 - [Share and watch pictures](./sharing.md)
-- [Chat and talk with friends](./room-tools.md)
-- [Room voice](./room-tools.md#join-and-control-room-voice)
+- [Send messages and reactions](./room-tools.md#send-messages-and-reactions)
+- [Join room voice](./room-tools.md#join-and-control-room-voice)
 - [Control a friend’s computer and play together](./remote-control.md)
 
 </section>
