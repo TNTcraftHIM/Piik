@@ -235,25 +235,19 @@ independent networks continue under [Next](#next).
   App capture control verifies the selected audio root; full-desktop exclusion
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
-- [ ] **OBS WHIP frame stalls.** Trace the synchronized preview/Viewer pause
-  reproduced with real OBS 1080p60 input. The startup return's original IDR
-  reaches the Browser decoder path but its callback is discarded; playback
-  resumes on the next IDR. A later return with measured pacing headroom
-  presents the first IDR despite the same payload-type and profile change.
-  Correlate complete-AU arrival and frame-buffer release with decoder scheduling
-  during a failed startup; aggregate emitted/decoded counters do not identify
-  each queued frame. Retest the corrected initial cadence compensation under
-  startup contention. It reaches the grant earlier in the controlled source-time
-  comparison, which did not reproduce the old pause. The higher Browser receive
-  counter includes RTX payload and is not encoded production.
-  Neither a payload-type policy change nor matched-profile derived encoding
-  has a demonstrated remedy yet. Retest the reporting setup in a matched package.
-  Distinguish freezes from
-  brief keyframe presentation gaps and from built-in capture under CPU load.
-  Correlate the same WHIP source's SDK ingress measurements, complete frames
-  admitted after codec recovery filtering, and output admission in a fresh
-  report. A flat admitted-frame count alone does not prove the sender stopped.
-  [Queue policy and control](./research/webrtc-encoder-pool.md)
+- [ ] **OBS WHIP frame stalls.** Retest the reported long freezes in the matched
+  package. The beta.141 real-OBS control did not reproduce repeated long stalls;
+  its separate 1.9-second viewing-start pause first appeared at one Native output
+  while the source, local output and audio continued. Correlate that output's
+  allocation/feed changes, independent-frame wait and first ready AU with its
+  send backpressure and submission. A flat admitted-frame count does not identify
+  the blocking stage. Keep the earlier synchronized startup-return pause separate:
+  correlate complete-AU arrival and frame-buffer release with decoder scheduling
+  when its first IDR callback is discarded. No payload-type or matched-profile
+  encoding policy has a demonstrated remedy. Distinguish these presentation gaps
+  from sustained freezes and capture under CPU load.
+  [Queue policy and control](./research/webrtc-encoder-pool.md) ·
+  [Current evidence](./verification-status.md#current-evidence)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
@@ -643,7 +637,8 @@ independent networks continue under [Next](#next).
 
 ### Non-blocking interface refinement
 
-- [ ] **Shared interface refinement.** Verify platform text selection and Copy,
+- [ ] **Shared interface refinement.** Finish the shared dialog footer's
+  compact-action alignment and retry feedback. Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.
 

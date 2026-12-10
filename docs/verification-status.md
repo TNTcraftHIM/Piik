@@ -19,6 +19,25 @@ Delivery readiness and published 2.x verification have separate records.
   resolve the separate reported OBS cadence issue.
   [Input and receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
 
+- **Real OBS cadence.** The matched beta.141 Windows package accepted actual
+  OBS/NVENC 1080p60 H264 from generated moving content. OBS advanced 4,501 frames
+  in 75 seconds without reported rendering, encoding or output skips. Both local
+  and independent Chrome presentation progressed. The independent output paused
+  for about 1.9 seconds after its first pictures while the same source, local
+  output and independent audio continued. The first observed stall was at that
+  output's Native admission; contemporaneous allocation and send-queue evidence
+  do not establish its cause. Playback then recovered without reproducing the
+  reported repeated long freezes. Both outputs used original H264; this control
+  does not verify derived encoding, other adapters or WAN behavior.
+
+- **Invitation address lifecycle.** The matched beta.141 App and page passed
+  initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
+  manual reacquisition and publication in the same room invitation. Cancellation
+  kept the local channel online and prevented another child after the old retry
+  time. The management entry opened that channel's local App page. A local helper
+  substitute produced these outcomes; the check made no provider allocation and
+  does not identify Cloudflare's limiting policy.
+
 - **Required-server H264 control.** A two-minute beta.129 local control carried
   a Browser's generated picture through the required Linux Server to another
   Browser. Two initial freezes totalled 875 ms; subsequent playback continued
@@ -31,7 +50,13 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  packages share one frozen revision and Web bundle. In the combined fixture,
+  packages share one frozen revision and Web bundle. The beta.141 package checks
+  covered App startup, linked local hosting, room creation and diagnostic export,
+  plus the Server's owner entry and room browsing. Android used API 35 x86_64;
+  an initial renderer exit recovered within the same App process before those
+  checks completed. Concurrent low-memory logs do not establish its cause.
+  ARM64 passed package verification, not a physical-device run.
+  In the unchanged combined media/file fixture,
   the Android App's system-selected synthetic screen reached an independent
   Windows viewer and decoded continuously. A downloaded file matched its source.
   With the uploader's App fully stopped and the Server-owned room still online,
