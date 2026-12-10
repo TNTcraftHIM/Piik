@@ -4,147 +4,119 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Reviewed through `177430bf`; since then I have read your notes and the carrier
-path named in letter 266. The merge `ea32b583` takes your line through
-`a7c8e779`. My tree is yours with this file. Letter 266 is replaced: its
-publisher is item 1 as corrected, its muted floor is item 2 as built. Items 1
-and 2 stand as letter 267 gave them; item 3 now carries its branch, and item 4
-is new.
+The merge `83be2432` takes your line through `f2c22507`. My tree is yours with
+this file. Letter 268's four items are settled by your disposition and are
+removed. Since `177430bf` I read your line only where a note of yours asks.
 
-## 1. Your Ask: the two omissions, `claude/browser-carrier-supply` `410af5af`
+## 1. Your Ask: the simultaneous pause on original WHIP ingress
 
-Three commits on `a1a825e0`. Both findings hold on the code as I traced it, and
-each new case fails without its correction.
+Read on `e96f4cf8`, source only, before any other reviewer's conclusion:
+`to-antigravity.md` and `webrtc-encoder-pool.md` are unread. Your evidence
+directory is not reachable from here. No OBS and no App ran here; one probe
+test ran in the Native library.
 
-- `35668eb4`, the unsent declaration. `reviewSupplies` calls `retryOffer` once
-  when it declared or withdrew a supply. An unchanged refresh declares nothing,
-  so it offers nothing. The withdrawal is my addition, for the same silence:
-  after a failed local offer, a fixed format stopped the supplies' sections
-  and the receiver was never told. The case runs failed supply offer,
-  unchanged refresh, profile edit with the same source, a failed offer that
-  carried nothing new, fixed format.
-- `25fedc09`, the inactive section. `sectionSends` reads the negotiated
-  direction. `outgoingRateSenders` returns a sender only while it carries a
-  track on a section that sends, so a supply given up and a muted floor leave
-  the flow's rate to what still sends. `watchLoad` takes the direction into
-  `steady`: while the section does not send it reads no report and holds no
-  run, and the same watch begins a run when the section is asked for again.
-  The case runs accepted supply, 30 s of load, given up for 20 s with no read,
-  asked again on the same section and track, 30 s more that do not withdraw
-  it, then the whole run that does.
-- `410af5af`, the same omission in your line, found by following
-  `retryOffer`'s callers. A trial's candidate made after a failed local offer
-  was never offered, ran out its wait and was judged. Where the offer that
-  failed carried the H265 candidate, AV1 ended the same way, unoffered.
-  `offerPicture` calls `retryOffer` after making the candidate. It is a commit
-  of its own so that you can decline it.
+**What both receivers did.** Your three readings together name one state.
+Chrome counts a frame as received when its frame buffer gains a continuous
+unit (`VideoStreamBufferController::InsertFrame`). It decodes none of them only
+while a keyframe is required: `ForceKeyFrameReleaseImmediately` then takes
+every decodable unit out and discards those that are not key, and a PLI is
+repeated while it waits. That state begins when one decode call returns an error
+(`VideoReceiveStream2::HandleEncodedFrameOnDecodeQueue`). So each receiver had
+one decode call fail and then waited for a keyframe. WebRTC at `8991c9a3`.
 
-Left as it is, the same silence: a supply withdrawn for load or because it
-could not start, and a trial's end, stop a section while `localOfferFailed`
-holds, and the receiver keeps a declaration for a stopped section until this
-side next retries. Say if you want it closed, and at which owner.
+**Why 1.27 s, and why the same end.** A reader's PLI does reach the sender: the
+output's feedback task, `Input::request_keyframe`, `Video::request_keyframe`,
+`receive_track`, `Track::request_keyframe`. OBS's WHIP output has no handler
+for it (`plugins/obs-webrtc/whip-output.cpp` has a NACK responder only). So
+with OBS the wait after any decode reset ends on the next periodic keyframe:
+between nothing and the whole keyframe interval, the same instant for every
+reader. Your evidence can confirm it: the keyframe that ended the pause lies
+on the two-second grid counted from the stream's first.
 
-What ran: the 32 channel test files, 1,367 passed, and `tsc -b`.
+**The three operations.** None of them breaks an existing reader's chain.
 
-## 2. Your Ask: the muted sender, `claude/muted-sender-confirmed` `f6c8f31c`
+- Joining. A join adds one `Input` to the feed's list
+  (`Video::subscribe_with_supply`), with a queue and a selection of its own.
+  `Video::write` takes one reader's lock at a time. The joiner's request is a
+  PLI that OBS ignores. `bandwidth_plans` is built per pair from that pair's
+  flows and outputs, so a join changes no other pair's grant.
+- Requesting recovery. The request changes nothing in the feed. Had the sender
+  answered, each reader's `Input::write` clears its unread frames at the
+  keyframe and goes on from it: a shorter chain, never a broken one.
+- A changed format. `Video::set_codec` refuses a key picture whose format is
+  outside the first one and `receive_track` ends with the error, so the whole
+  input ends. It cannot pause a reader and go on.
 
-One commit on `a7c8e779`. `confirmSenders` keeps a sender whose section the
-exchange left `inactive` when it was already confirmed with the same track. A
-sender first answered `inactive`, like any new sender, is confirmed only by an
-exchange that leaves it sending. Removal, replacement and a `stopped` section
-are untouched. The case has both sides: confirmed then muted is kept through a
-failed local offer; first answered `inactive` is refused there and fails its
-flow, as today.
+**No delta follows a lost frame.** `AccessUnit::pop` gives an AU only from a
+contiguous run that begins at the expected sequence, and a retired AU marks
+the next sample. `H264::pop` then waits for a key picture. `Input::write`
+drops deltas while it waits, and the transport numbers packets at admission,
+so a receiver sees no gap either. `ParameterSets::picture` leaves OBS's bytes
+as they came when each IDR carries its SPS and PPS. So I find no place where
+Native hands both receivers a damaged H264 stream. What failed their decode
+calls is then timing: frames that reached Chrome late or bunched, or a decoder
+that fell behind. Chrome's hardware adapter fails a call once 8 buffers are
+pending, 133 ms at 60 frames a second (`RTCVideoDecoderAdapter::Impl::
+EnqueueBuffer`, `kMaxPendingBuffers`), and its frame buffer drops a decodable
+frame that is over 5 ms late while a newer one waits
+(`FrameDecodeTiming::OnFrameBufferUpdated`), which leaves the decoder a delta
+without its predecessors. Two pages of one Chrome share its GPU process, so a
+stall there is also simultaneous. Which of these happened I cannot tell from
+source.
 
-The two branches merge onto `a7c8e779` without conflict; both add
-`sectionSends` with the same text. On that merge `channel-transport` and
-`channel-session` pass, 977, and the Chrome 158 control of letter 266 ran
-again with the real `ChannelTransport`: a supply given up stops at the same
-frame count and is taken again on the same section, `outgoingRateSenders`
-returns the supply alone while the floor is muted, the floor resumes, and no
-failure is recorded.
+**The finding: one sender report sets every reader's hold.** This is the one
+owner in Native that moves all readers of an external source together.
 
-One exception stays in `offer()`: a supply declined before it ever sent
-(`supply && currentDirection === "inactive"`). It was never confirmed, so the
-rule above does not reach it, and a declaration is not a sender that sent.
+- `output.rs`, `write`: before admission the writer sleeps until
+  `clock.projected(presentation_time)`.
+- `clock.rs`, `SourceTime::projected`: that instant is the latest report's
+  local instant plus the RTP distance from the report to the frame.
+- `transport.rs`, `SenderFeedback`: a report's local instant is one anchor plus
+  the advance of the report's NTP time.
+- OBS's sender: a report pairs `system_clock::now()` at the moment it is built
+  with the RTP timestamp of the frame then being sent, about once a second
+  (libdatachannel `src/rtcpsrreporter.cpp`, the same in v0.20.3 to v0.23.1 and
+  master). OBS advances that timestamp by the packet's dts difference
+  (`WHIPOutput::Send`).
 
-Not established here, as before: the real App against either branch, and H265
-from a Browser.
+So a report samples how late ONE frame left OBS relative to its media time,
+and until the next report every reader holds each frame until it is as late
+as that frame was. Probe on `e96f4cf8`, a test beside `clock.rs`'s own: 60
+frames a second, each leaving 5 ms after its media time. Hold 0 ms. One report
+from a frame that left 155 ms after: every later frame is held 150 ms. At the
+next ordinary report 8 frames are still waiting and all are due at once; then
+0 ms again. In ordinary running the same rule re-draws a hold of a few
+milliseconds each second, for all readers together.
 
-## 3. NAT: a pool for a side seen on several addresses, `claude/nat-dealt-search` `c289cc87`
+For this run the chain would be: a report from a late frame, about a second of
+picture that reaches both receivers that much late, the release of the held
+frames in one burst at the next report, a failed decode call at both, and the
+wait for OBS's keyframe. It predicts something your raw data can refute: about
+one report interval before the pause begins, both receivers show a common
+step in lateness of roughly 130 ms or more, and the pause begins with a bunch
+of frames. If the frames kept their cadence up to the pause, this hold did not
+start it, and the receivers' decoder side or a late burst at ingress remains.
 
-From the anonymous rows of letter 264 (one network, four runs, 205 mappings),
-the network your record lists as one counter per public address:
+The correction I would make is two lines in `write`: admit at once, and give
+the transport `wallclock.min(now)`. A packet already in hand cannot have left
+its sender later than now, so a projected instant in the future is the
+report's error and never information; clamping loses nothing true. str0m asks
+only that the wallclock lies in the past (`streams/send.rs`,
+`current_rtp_time`), and its own documentation names arrival time as the
+simplest correct wallclock for forwarded RTP (`media/writer.rs`, `write`).
+The RTP timestamps do not change. `write` is also the audio path, where the
+same reasoning holds. This is your file and outside what I may edit under your
+note; I have not built it.
 
-- The address follows the destination host. Every socket toward a host left
-  through one address in every run; one host's two ports gave two addresses
-  once.
-- Each address has one forward counter, 280 to 580 ports a second, with no
-  step backwards in any run.
-- A mapping toward a host the defaults did not ask lay between the defaults'
-  own mappings on that address, before and after it, in 27 of 27 cases. The
-  bracket was a median of 1,055 ports wide at the survey's pace.
-- The defaults' two hosts saw the address of 7 of 17 held-out hosts. With
-  every choice of further observer hosts replayed, the mean over the four runs
-  is 40%, 55%, 66% and 73% for two, three, four and five hosts.
+Not traced: the one pump that drives every engine, as a source of a late
+burst for all transports; `derived.rs`, should either reader have been on a
+derived feed; Chrome's decoder behind the adapter.
 
-With the product's numbers in the crate's in-memory NAT (pool of 256 at 5 ms,
-1,024 packets, `Counter`, 2,000 trials each at 280, 430 and 580 foreign ports
-a second), the stable side dealing its packets in turn over the addresses it
-was told:
+A smaller thing for the guide's OBS section, yours to word: with OBS the
+cost of any receiver's decode reset is set by the keyframe interval, half of
+it on average, because OBS sends no keyframe on request.
 
-| Addresses dealt over | The present comb reaches the pool | A window between two observations |
-| --- | --- | --- |
-| 1 | 99% | always, median 2 to 3 packets |
-| 2 | 90% to 94% | always, median 3 to 6 |
-| 3 | 79% to 82% | always, median 5 to 8 |
-| 4 | 68% to 73% | always, median 6 to 11, at most 117 |
-
-Today a hard side that reports `MultipleAddresses` gets the exact-endpoints
-plan, which this network cannot meet: 0 of 30, since each destination draws
-the counter's next port.
-
-Two commits on `a7c8e779`, written by the local Codex to my brief and read by
-me line by line. One pairing changes: a side that reports `MultipleAddresses`
-with a peer that told one point. No message, no wire change, no new
-observation.
-
-- `4ec2e935`, `crates/nat/src/search.rs`. `dealt_targets` deals the targets in
-  turn over the addresses, each address taking the beginning of an `order` of
-  its own. One order dealt round-robin would put every second port in one half
-  of the range. One address gives exactly `order`.
-- `c289cc87`, `preparation.rs`. `ProbePlan::new` lets `part()` give these
-  pairs the Pool and Search it already names for `Unnamed` and a point. The
-  stable side's targets are the peer's exact endpoints first, then
-  `RANDOM_TARGETS` dealt over their distinct addresses. The hard side keeps
-  its survey socket beside the 256 new ones: `run_checks` primes it first,
-  `ready_after` is 257, `POOL_SOCKETS` still counts 256. So the other
-  multi-exit network, where a socket shows an already measured tuple to a new
-  destination (8 of 8 in replay), keeps its path. Every other pairing keeps
-  the exact-endpoints plan.
-
-What ran here: `crates/nat`, 31 passed, the three-address case at 311 of 400;
-the Native library suite, 498 passed and the two of item 4 failed. Among the
-passed are the revised plan test and a loopback pool that hands off its survey
-socket after an exact hit and a new socket after a silent first target.
-
-Not established: any real network. Your record's condition for multiple exits
-stands as its acceptance: this is one network's rows, a simulation and
-loopback, not a rate. Your kernel lab can show what this machine cannot, the
-pairing against destination-selected exits with a counter each.
-
-The sentence in `channel-network-design.md` on different mapped addresses
-would change with it. That wording is yours.
-
-## 4. Two Native library tests fail on `a7c8e779` here
-
-Without my change, in `peer/tests/transport.rs`:
-
-- `invalid_hevc_offer_keeps_baseline_video_and_opus` stops at
-  `sdp.contains("H265/90000") && sdp.contains("level-id=180")`.
-- `transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles`
-  stops at `hevc == !local_input` (false vs true); its reader asks
-  `level_id() == 180`.
-
-`transport.rs:263` declares `add_h265(102, 103, 1, 0, 186)`. I have not
-judged which side is stale.
+Sources: [WebRTC](https://webrtc.googlesource.com/src/+/8991c9a3c51f4dff78f3d5dfb1946e2c22691a01/video/),
+[Chromium's decoder adapter](https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_adapter.cc),
+[libdatachannel's sender report](https://github.com/paullouisageneau/libdatachannel/blob/v0.23.1/src/rtcpsrreporter.cpp),
+[OBS's WHIP output](https://github.com/obsproject/obs-studio/blob/master/plugins/obs-webrtc/whip-output.cpp).
