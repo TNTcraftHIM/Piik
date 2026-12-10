@@ -95,8 +95,10 @@ independent networks continue under [Next](#next).
   compatible picture and independent audio when a candidate loses its allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
-  On Linux, check provider fallback when Playing succeeds but the first encoded
-  frame fails; distinguish that failure from pipeline initialization.
+  On Linux, retain the remaining same-format providers until the first usable
+  frame. Playing can succeed before the selected provider fails on input;
+  the current worker then has no candidate left to try. Exercise that transition
+  separately from synchronous pipeline initialization failure.
   [Android evidence](./verification-status.md#windows-and-android)
   Compare the switching viewer's selected picture, handoff gap and visible
   detail with compatible-only playback under constrained uplink contention.
@@ -520,6 +522,13 @@ independent networks continue under [Next](#next).
 
 ### Planned implementation and acceptance
 
+- [ ] **Original files held by the App.** The linked Native helper relays live
+  file transfers but does not originate a readable file; the uploader page
+  currently supplies the original. Implement App origination through an explicit
+  uploader-granted file lifetime and the existing room offer/read contract.
+  Verify another member can download while that App still holds the authorized
+  original after its upload page closes. Linking alone grants no file read,
+  and recipients' saved or cached copies remain local-use only.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
