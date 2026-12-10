@@ -1,6 +1,6 @@
 # 开始使用 Piik
 
-[English](./getting-started.md) · 简体中文 · [帮助中心](./README.zh-CN.md)
+[English](./getting-started.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 
 你可以用浏览器加入朋友的房间，也可以用 Piik App 在自己的房间分享。以下是开始使用的步骤。
 

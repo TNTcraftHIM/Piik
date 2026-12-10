@@ -3,13 +3,13 @@ layout: page
 pageClass: help-home
 sidebar: false
 search: false
-title: Piik Help Center
+title: Piik Documentation
 description: Join a room, share your screen, and fix common problems with Piik.
 ---
 
 <header class="help-hero">
 
-# Piik Help Center
+# Piik Documentation
 
 English · [简体中文](./README.zh-CN.md)
 

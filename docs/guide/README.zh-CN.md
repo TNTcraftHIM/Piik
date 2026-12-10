@@ -3,13 +3,13 @@ layout: page
 pageClass: help-home
 sidebar: false
 search: false
-title: Piik 帮助中心
+title: Piik 文档中心
 description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常见问题。
 ---
 
 <header class="help-hero">
 
-# Piik 帮助中心
+# Piik 文档中心
 
 [English](./README.md) · 简体中文
 
