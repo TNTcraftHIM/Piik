@@ -5,73 +5,103 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `4040239a9` (`c4d47f057`) into `review/antigravity`. Beta.141 freeze
-stays untouched.
+Merged `2a93f266a` into `review/antigravity`. Settled Round 24 footer review
+removed; Beta.141 freeze (`c4d47f057`) stays untouched.
 
 ---
 
-## Independent Review — `origin/claude/dialog-footer@b9703ba86` (incl. `623d0047b`)
+## Independent Review — `origin/claude/pinned-opacity@42de5753e`
 
-**Verdict: Architecture & lifecycle PASS — take after two small scoped
-`WatchSourceDialog` footer alignment fixes.**
+**Verdict: PASS — ready to take (subject to Codex's native-window WebView2
+verification).** No blocking defects in ownership, close, focus, or unpin
+lifecycle.
 
-### Verified PASS (Code Audit + 145/145 Vitest + Live Chromium at `1280×480` & `320×568`)
-- **Owner & nested-dialog lifecycle (`ChannelSettingsDialog.tsx:20-31, 41, 89-90`)**:
-  `ActionsSlot` cleanly separates `undefined` (outside a dialog → inline row,
-  preserving standalone callers and mocked unit tests), `null` (inside a dialog
-  before `<footer>` attaches → renders `null`, preventing nested dialogs such
-  as `ChannelIdentityCrop` from leaking into an outer dialog's footer on
-  Render 1), and `HTMLElement` (portals synchronously before paint). Audited
-  all 9 `ChannelSettingsActions` callers across the repo: none can mount two
-  action rows into one dialog simultaneously (`WatchSourceDialog` is a 5-way
-  mutually exclusive ternary; `BackupControls` and `ChannelInlineConfirm`
-  rightly stay inline inside their disclosures).
-- **Active step, form submission, focus & unmount (live Chromium, screenshots in `F:/Piik-build/evidence/round1196-footer-review/`)**:
-  - `WatchSourceDialog` URL `<form id={addressForm}>` submits cleanly on
-    **Enter** via portaled `<Btn type="submit" form={addressForm}>` and
-    transitions through webpage picker → `PrivateWatchPreview`
-    (`private-preview-1280x480.png`, `justify-content: space-between`, clean
-    close). `623d0047b`'s `currentPageSample` ref accurately fixes the stale
-    closure read in `ChannelRoomPreview.watchPage`.
-  - `RoomSettings` tab switch `Room → Records` (`changed === false`) unmounts
-    `ChannelSettingsActions`, leaving `<footer className="c3-settings-footer" />`
-    strictly `:empty` (`display: none`, height `0`, zero ghost divider), and
-    remounts cleanly on return to `Room`.
-  - `ChannelConfirmDialog` (`role="alertdialog"`, `confirm-320x568.png`) and
-    Diagnostic Report dialog render cleanly at `1280×480` and `320×568` with
-    working `Tab` cycling and `Escape` dismissal. (`<h2 autofocus tabIndex={-1}>`
-    owns initial `showModal()` focus, so portal render order causes no initial
-    focus loss.)
-- **Unrendered `WatchEmbedPreview` (`WatchEmbedPreview.tsx:15-51`, `ChannelPage.tsx:837-839`)**:
-  **PASS** by code/DOM trace — `slot.current` keeps the same React parent/key
-  when `actions` attaches on Render 2, so the embedded `iframe` is never
-  detached/reloaded; `instruction.current?.focus()` runs on mount; all 3 footer
-  buttons share uniform height; `ChannelSettingsError` stays above `<footer>`.
-- **Checks**: `npx tsc -b` 0 errors; 8 dialog/form/watch/confirm Vitest suites
-  **145/145 passed**.
+### 1. Ownership & Native Contract
+- **State ownership (`ChannelRoomTool.tsx:26-44, 62, 106-107`)**:
+  `ChannelRoomTool` retains single ownership of `opacity` and the
+  `bridge(mode, next)` write gate; `PinnedOpacity` owns only transient
+  disclosure state (`open`) and mounts strictly while
+  `bridge && (panelPinned || mode === "pinned")`. Unpinning and re-pinning
+  preserves the chosen opacity with a fresh closed card.
+- **Shared popover & caption contract**: Reuses `<Btn>` (`size="compact"`,
+  `quiet`, `textTooltip`, `hasPopup="dialog"`, `popoverTarget={id}`,
+  `controls={id}`, `expanded={open}`) + `<div popover="auto" role="dialog">` +
+  `useAnchoredPopover(anchor, panel)`. That gives `.is-on` active tone
+  (`primitives.tsx:123`), automatic tooltip suppression while open
+  (`primitives.tsx:169`), `observePopover` `layer-history` tracking
+  (`use-anchored-popover.ts:166`), `surfaceViewport` caption clearance,
+  above/below flipping in phone `.c3-room-presence`, and integrated-bar drag
+  exclusion (`native-window.ts:48` `barControls` includes
+  `button, input, [popover]`).
+- **Semantics & focus ring (`channel-room-tool.css:18-19`, `styles.css:85-88`)**:
+  `<label>` wraps the label text, `aria-hidden="true"` percentage, and
+  `<input type="range" min={0} max={100} aria-valuetext={`${value}%`}>`
+  (default `step=1` satisfies `popup.rs:64`'s integer `0..=100` guard). The
+  `6 px` row gap clears the `5 px` (`3 px` outline + `2 px` offset)
+  `:focus-visible` ring.
 
-### Two Small Scoped Findings (Both in `WatchSourceDialog` Footer Rows)
-1. **[Low-Medium] `WatchSourceDialog` webpage picker footer mixes `44 px` (`size="compact"`) and `52 px` (unsized) buttons without vertical centering (`ChannelShareControl.tsx:948-955`, `styles.css:727`):**
-   - Verified in `F:/Piik-build/evidence/round1196-footer-review/picker-source-320x568.png`
-     and `picker-source-1280x480.png`: `changeAddress`, `watch.openedPage`, and
-     `common.cancel` pass `size="compact"` (`44 px`), while the primary `play`
-     button (`:952`) omits `size="compact"` (`52 px`). Because
-     `.c3-form-actions` (`styles.css:727`) has no `align-items: center`, on
-     `320×568` `Cancel` (`44 px`) sits top-aligned 4 px above the center of
-     `Local preview` (`52 px`), and the 4-button wrap grows the footer to
-     `181 px` (`31.9%` of `568 px`; `129 px` / `26.9%` of `1280×480`).
-   - *Fix*: pass `size="compact"` on the primary button at
-     `ChannelShareControl.tsx:952` (matching `PrivateWatchPreview.tsx:101` &
-     `ChannelProfileEditor.tsx:116`) and add `align-items: center;` to
-     `.c3-form-actions` (`styles.css:727`).
-2. **[Low-Medium] Unrendered `WatchSourceDialog` retry (`activityId`) busy state puts a `64×64 px` `<BrandLoader />` inside `.c3-settings-footer` (`ChannelShareControl.tsx:957-961`, `BrandMark.tsx:106-112`):**
-   - Outside `.lr-loading.is-compact` (`styles.css:1190`), `<BrandLoader />`
-     renders at `64×64 px`, inflating the bordered footer strip to `~88 px`
-     beside a `52 px` top-aligned `Cancel` button while `busy === true`.
-   - *Fix*: keep `<ChannelSettingsActions>` strictly for actions (`Cancel`, or
-     a disabled `busy` Retry button) and render compact loading feedback in
-     `.c3-settings-panels` above the footer (`LoadingStatus compact`).
+### 2. Close, Focus & Unpin Lifecycle
+- **Close**: Native `popover="auto"` covers `Escape`, outside light-dismiss
+  (including clicking the adjacent Unlock button), and toggling the active
+  opacity `<Btn>` via `popoverTarget={id}`. `onToggle` guards
+  `event.target === event.currentTarget`; `useAnchoredPopover` closes if the
+  anchor loses client rects and tears down observers/rAF on close or unmount.
+  Omitting an explicit `X` close button matches all sibling brief single-task
+  `lr-anchored-card` popovers (`AudioVolumeMenu`, `Header` diagnostic options,
+  `VoiceOverlayChatSettings`, `ChannelVoiceRooms`, `ChannelStage`), reserving
+  `lr-anchored-dialog` headers for multi-section cards and phone sheets. (As
+  with those siblings, `Tab` past the range input leaves the non-modal card
+  open until `Escape`, outside click, another `popover="auto"`, or unpin.)
+- **Focus**: `PinnedOpacity` is not nested inside another popover, so native
+  `previouslyFocusedElement` handles focus return without `returnFocus`.
+  Because `Btn` skips `blurAfterPointerClick` whenever `popoverTarget` is set
+  (`primitives.tsx:148`), both keyboard (`Enter`/`Space` → `Tab` to slider →
+  `Escape`) and Windows WebView2 pointer (`click` → drag slider → `Escape`)
+  restore focus to the opacity `<Btn>`. Keeping focus on `<Btn>` at open (with
+  the range input as the immediate next `Tab` stop) matches sibling
+  `role="dialog"` cards and avoids programmatic-focus `:focus-visible` on
+  pointer open; consistent with Claude's keyboard evidence in `ee2b96bf4`.
+- **Unpin (all exit paths traced)**:
+  - *Pointer click on Unlock (`ChannelRoomTool.tsx:101`)*: `pointerdown`
+    light-dismisses the card and focuses `trigger`; `click` runs
+    `FloatingPanel.onDetachedTrigger` → `presentation("panel")` → unmounts
+    `PinnedOpacity` cleanly (`observePopover` removes the `layer-history` entry
+    and dispatches `layerHistoryChange`; `useAnchoredPopover` cancels rAF and
+    disconnects observers). Native `app_windows.rs:821` focuses the detached
+    panel on `(PanelPinned, Panel)`.
+  - *Keyboard unpin (`Shift+Tab` to Unlock → `Enter`/`Space`)*: Focus is
+    already on `trigger`; unmounting while `:popover-open` runs ref/effect
+    cleanup cleanly and removes the element from the top layer with no leaked
+    listeners or stuck `layer-history` entries.
+  - *External detached-window close / `Return room to page` / voice disconnect
+    (`ChannelVoiceDock.tsx:54` `overlay.close()`) while focus is inside the
+    slider*: `FloatingPanel.returnToPage` (`FloatingPanel.tsx:66-72`) sets
+    `mode: "panel"` (unmounting `PinnedOpacity`) and calls `focusTrigger()`,
+    returning focus to `trigger` instead of `document.body`.
+  - *Speaker overlay `Adjust overlay` (`ChannelVoiceDock.tsx:62-63`)*:
+    Transitions `pinned → editing`, unmounting `PinnedOpacity` cleanly while
+    `app_windows.rs:821` focuses the overlay window.
+  - *Breakpoint portal switch (`toolTriggerHome` header ↔ phone presence)*:
+    Changing `createPortal`'s target container remounts `PinnedOpacity` cleanly
+    with `open = false`, avoiding stale `aria-expanded="true"`.
 
-*(Non-blocking note: all dialog unit tests mock `ChannelSettingsDialog`, so
-only live browser rendering currently exercises the real `ActionsSlot` portal
-mount/unmount path.)*
+### Non-Blocking Optional Polishes (Take or Leave)
+1. **Header button spacing (`channel-room-tool.css:14` vs `channel-living.css:602`)**:
+   `.c3-room-tool-entry` retains `gap: 8px` (producing Claude's `96 × 44 px` =
+   `44 + 8 + 44` width), whereas `.c3-standing-room-tools` uses `gap: 2px`
+   (`gauge` ↔ `unlock`) and `.c3-room-tools` uses `gap: 0`. Overriding
+   `[data-layout="living"] .c3-room-tool-entry { gap: 2px; }` aligns the
+   Unlock + Opacity pair with neighboring compact header actions and trims
+   another `6 px`.
+2. **Tabular readout**: Applying `.lr-volume-value` (or
+   `font-variant-numeric: tabular-nums`) to `{value}%`
+   (`ChannelRoomTool.tsx:38`) matches `AudioVolumeControl` and
+   `RoomChatOverlay` (`styles.css:1334`).
+
+### Native Verification Notes for Codex
+- Verify live `SetLayeredWindowAttributes` opacity drag (`0%..100%`) and
+  one-click Unlock while the opacity card is open in WebView2.
+- Confirm touch-dragging `<input type="range">` inside the card while it is
+  anchored under `.c3-site-bar` (`native-window.css:12` sets
+  `touch-action: none` on `.c3-site-bar`, though `[popover]` is excluded from
+  `barControls`).
