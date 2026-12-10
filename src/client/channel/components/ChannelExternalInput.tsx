@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
-import type { NativeExternalInput } from "../app-link";
+import { externalInputError, type NativeExternalInput } from "../app-link";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
@@ -42,7 +42,7 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
   const state = input.state === "live" ? t("screen.obsLive")
     : input.state === "prepared" ? t("screen.obsConnecting")
       : t("screen.obsWaitingToStart");
-  const error = input.error ?? (input.state === "error" ? "external_input_failed" : null);
+  const error = externalInputError(input);
   return <FloatingPanel id={panelId} trigger={trigger} title="OBS / WHIP" compact
     onOpenChange={open => { if (!open) onClose(); }}>
     <div className="c3-external-input c3-obs-panel-body">
