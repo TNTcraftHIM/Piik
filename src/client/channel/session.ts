@@ -1162,7 +1162,9 @@ export class ChannelSession {
     } else if (command.type === "link_state") {
       debugEvent("channel", "link-state-sent", { pairId: command.pairId, state: command.state });
     } else if (command.type === "create_room" && command.requestId) {
-      debugEvent("channel", "create-room-sent", { requestId: command.requestId });
+      debugEvent("channel", "create-room-sent", {
+        requestId: command.requestId, hostingMode: this.view.state?.channel.hostingMode,
+      });
     }
   }
 

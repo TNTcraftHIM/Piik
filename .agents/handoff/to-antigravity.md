@@ -28,6 +28,10 @@ history. Remaining CPU-return, large-frame and handset questions stay in
   and remove verified unused styles while keeping preview styles with their page.
   Integrated TypeScript and the affected session, locale and release checks
   passed (5 suites, 1008 tests). No candidate package was rebuilt for these changes.
+  Chrome 158 on `1d2c9c981` also verified preview-style isolation, shared controls,
+  live language changes and source focus across room switches in the synthetic
+  room fixture. Real media transitions were outside that UI control. Evidence:
+  `F:/Piik-build/evidence/round1170/frontend-integration`.
 - **Revise `5131f462c`:** the room-image path regresses. The new inline
   `onImageBusyChange` at `ChannelRoomControls.tsx:278` changes on each render.
   `useIdentityImage` keys its cleanup to that callback. Selecting an image
@@ -88,6 +92,11 @@ reported user-visible failure. Keep the existing owners until a concrete
 counterexample demonstrates otherwise; no new shared abstraction is needed.
 Static scope and references:
 `F:/Piik-build/evidence/round1169/capture-consistency/audit.md`.
+
+The existing Browser `create-room-sent` event now includes the channel hosting
+mode observed when sending, alongside the request UUID. Existing Browser and
+Native redaction preserve this enum. This supplies missing context for future
+handset reports; it does not establish the cause of the older timeouts.
 
 ## Media experiment
 
