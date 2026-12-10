@@ -60,7 +60,7 @@ impl CarrierOutput {
     pub(super) fn matches_source(&self, source: &Source) -> bool {
         self.output.source == source.id
             && source.video().is_some_and(|floor| floor.same(&self.floor))
-            && self.output.same_picture_candidates(source)
+            && self.output.same_capture_encoding(source)
     }
 }
 

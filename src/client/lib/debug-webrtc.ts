@@ -1,11 +1,61 @@
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
-import type { NatTraversalPath } from "../../shared/nat-candidate";
+import { candidateSignalOrigin, type NatTraversalPath } from "../../shared/nat-candidate";
 import { debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
 
 const connections = new WeakMap<RTCPeerConnection, object>();
 // The path each connection last said it was on, so that the history records it when it changes.
 const paths = new WeakMap<RTCPeerConnection, string>();
 const linearCandidates = new WeakMap<RTCPeerConnection, RTCIceCandidateInit[]>();
+
+function trickleCounts() {
+  return { received: 0, ignoredGlare: 0, declinedLinear: 0, submitted: 0, resolved: 0, rejected: 0 };
+}
+
+function descriptionCounts() {
+  return { descriptions: 0, candidateLines: 0, endMarkers: 0 };
+}
+
+function iceProgress() {
+  return {
+    local: { candidates: 0, endMarkers: 0, gatheringCompletions: 0 },
+    remoteDescription: {
+      received: descriptionCounts(), submitted: descriptionCounts(), resolved: descriptionCounts(), rejected: descriptionCounts(),
+    },
+    remoteTrickle: { ordinary: trickleCounts(), linear: trickleCounts(), end: trickleCounts() },
+  };
+}
+
+const iceProgressByConnection = new WeakMap<RTCPeerConnection, ReturnType<typeof iceProgress>>();
+
+// Channel ingress and browser API outcomes describe different stages. A resolved
+// API call does not guarantee that a candidate is present in the ICE checklist.
+export function debugRemoteTrickle(connection: RTCPeerConnection, candidate: RTCIceCandidateInit | null,
+  origin: "linear" | undefined, stage: keyof ReturnType<typeof trickleCounts>): void {
+  const counts = iceProgressByConnection.get(connection)?.remoteTrickle;
+  if (counts) counts[origin ?? candidateSignalOrigin(candidate?.candidate ?? null)][stage]++;
+}
+
+export function receiveRemoteDescription(connection: RTCPeerConnection, description: RTCSessionDescriptionInit): () => Promise<void> {
+  const candidateLines = description.sdp?.match(/^a=candidate:/gm)?.length ?? 0;
+  const endMarkers = description.sdp?.match(/^a=end-of-candidates\r?$/gm)?.length ?? 0;
+  const count = (stage: keyof ReturnType<typeof iceProgress>["remoteDescription"]) => {
+    const counts = iceProgressByConnection.get(connection)?.remoteDescription[stage];
+    if (!counts) return;
+    counts.descriptions++;
+    counts.candidateLines += candidateLines;
+    counts.endMarkers += endMarkers;
+  };
+  count("received");
+  return async () => {
+    count("submitted");
+    try { await connection.setRemoteDescription(description); }
+    catch (error) {
+      count("rejected");
+      throw error;
+    }
+    count("resolved");
+  };
+}
 
 export function recordLinearCandidate(connection: RTCPeerConnection, candidate: RTCIceCandidateInit): void {
   const known = linearCandidates.get(connection) ?? [];
@@ -44,12 +94,19 @@ const statsTypes = new Set([
 // These listeners add no polling or transport actions.
 export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
   connections.set(connection, identity);
+  const progress = iceProgress();
+  iceProgressByConnection.set(connection, progress);
   const lifetime = new AbortController();
   let terminal: Promise<void> | undefined;
   const live = () => connection.connectionState !== "closed";
+  const states = () => ({
+    connectionState: connection.connectionState, iceConnectionState: connection.iceConnectionState,
+    iceGatheringState: connection.iceGatheringState, signalingState: connection.signalingState,
+  });
   const release = registerDebugCollector("webrtc", async current => {
     if (terminal) { await terminal; return; }
     if (lifetime.signal.aborted || !live()) return;
+    debugSample("webrtc", "ice-progress", () => ({ ...identity, ...states(), lifecycle: "live", progress }));
     const report = await connection.getStats();
     if (current() && !lifetime.signal.aborted && live()) debugRtcStats(connection, report);
     else if (terminal) await terminal;
@@ -57,9 +114,7 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
   const transports = new Set<RTCDtlsTransport>();
   const snapshot = (event: string) => {
     try {
-      debugEvent("webrtc", event, { ...identity,
-        connectionState: connection.connectionState, iceConnectionState: connection.iceConnectionState,
-        iceGatheringState: connection.iceGatheringState, signalingState: connection.signalingState });
+      debugEvent("webrtc", event, { ...identity, ...states() });
       for (const endpoint of [...connection.getSenders(), ...connection.getReceivers()]) {
         const transport = endpoint.transport;
         if (!transport || transports.has(transport)) continue;
@@ -75,6 +130,11 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
     for (const event of ["connectionstatechange", "iceconnectionstatechange", "icegatheringstatechange", "signalingstatechange", "track"]) {
       connection.addEventListener(event, () => snapshot(event), { signal: lifetime.signal });
     }
+    connection.addEventListener("icecandidate", ({ candidate }) => {
+      if (!candidate) progress.local.gatheringCompletions++;
+      else if (candidate.candidate === "") progress.local.endMarkers++;
+      else progress.local.candidates++;
+    }, { signal: lifetime.signal });
     connection.addEventListener("icecandidateerror", (event) => {
       // The shared recorder sanitizes the cause; endpoint fields follow export detail.
       debugEvent("webrtc", "ice-candidate-error", { ...identity,
@@ -86,12 +146,13 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
   return () => {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
+    iceProgressByConnection.delete(connection);
     let context: object = { lifecycle: "retired" };
     try {
       // Snapshot getters before the business owner clears its tracks; do not await its close.
       context = { ...identity, lifecycle: "retired", requestedAt: new Date().toISOString(),
-        connectionState: connection.connectionState, iceConnectionState: connection.iceConnectionState,
-        iceGatheringState: connection.iceGatheringState, signalingState: connection.signalingState };
+        ...states() };
+      debugEvent("webrtc", "ice-progress", { ...context, progress });
       const known = linearCandidates.get(connection);
       const current = new Set(known?.filter(candidate => currentCandidateGeneration(connection, candidate)));
       terminal = connection.getStats().then(report => {

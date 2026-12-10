@@ -1,6 +1,6 @@
 import { parse, write } from "sdp-transform";
 import { debugError, debugEvent } from "../lib/debug";
-import { debugRtcFailure, debugRtcStats, debugTrack, debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
+import { debugRemoteTrickle, debugRtcFailure, debugRtcStats, debugTrack, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../webrtc/video-codec";
 import { encodedStreams } from "./browser-encoding-output";
@@ -102,6 +102,7 @@ export class BrowserEncodingProducer {
         const pending: RTCIceCandidate[] = [];
         from.onicecandidate = ({ candidate }) => {
           if (!candidate || this.disposed) return;
+          debugRemoteTrickle(to, candidate, undefined, "received");
           if (!to.remoteDescription) pending.push(candidate);
           else void addRemoteIceCandidate(to, candidate).catch(this.fail);
         };
@@ -118,13 +119,13 @@ export class BrowserEncodingProducer {
       await this.serialize(() => this.applyCurrent());
       const offer = await waitForConnectionOperation(signal, () => send.createOffer());
       await waitForConnectionOperation(signal, () => send.setLocalDescription(offer));
-      await waitForConnectionOperation(signal, () => receive.setRemoteDescription({
+      await waitForConnectionOperation(signal, () => receiveRemoteDescription(receive, {
         type: "offer", sdp: withoutVideoOrientation(normalizeVideoOfferSdp(send.localDescription!.sdp)),
-      }));
+      })());
       await flushReceive();
       const answer = await waitForConnectionOperation(signal, () => receive.createAnswer());
       await waitForConnectionOperation(signal, () => receive.setLocalDescription(this.seedLocalAnswer(answer)));
-      await waitForConnectionOperation(signal, () => send.setRemoteDescription(receive.localDescription!));
+      await waitForConnectionOperation(signal, () => receiveRemoteDescription(send, receive.localDescription!)());
       await flushSend();
       this.checkAlive();
     } catch (error) {

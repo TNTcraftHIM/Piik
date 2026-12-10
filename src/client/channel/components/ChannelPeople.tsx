@@ -8,17 +8,50 @@ import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActi
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   name: string; busy: boolean; disabled: boolean; onHide(): Promise<void>;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
+  const submitted = useRef<{ trigger: HTMLButtonElement; result: Promise<void> } | null>(null);
+  const controlRef = useCallback((control: HTMLDivElement | null) => {
+    if (!control) return;
+    return () => {
+      const action = submitted.current;
+      submitted.current = null;
+      const page = control.ownerDocument;
+      if (!action || page.activeElement !== action.trigger) return;
+      const panel = control.closest<HTMLElement>("#c3-people");
+      if (!panel || panel.inert) return;
+      const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>(".c3-person-hide-control button"));
+      const following = buttons.slice(buttons.indexOf(action.trigger) + 1);
+      // The directory update can remove the row before the server replies.
+      const focus = new AbortController();
+      page.addEventListener("focusin", () => focus.abort(), { once: true, signal: focus.signal });
+      void action.result.then(() => {
+        if (focus.signal.aborted || page.activeElement !== page.body || !panel.isConnected || panel.inert) return;
+        const next = following.find(button => panel.contains(button) && !button.matches(':disabled, [aria-disabled="true"]'));
+        (next ?? panel.querySelector<HTMLElement>("#c3-people-heading"))?.focus();
+      }, () => {}).finally(() => focus.abort());
+    };
+  }, []);
   // Hiding keeps the member and ends when they return, so it acts at once.
-  return <div className="c3-person-hide-control">
+  return <div ref={controlRef} className="c3-person-hide-control">
     <Btn icon="eyeOff" size="dense" quiet textTooltip title={{ text: t("channel.people.hideOfflineLabel", { name }) }}
-      busy={busy} disabled={disabled || busy} onClick={() => { void run(onHide); }} />
+      busy={busy} disabled={disabled || busy} onClick={event => {
+        const trigger = event?.currentTarget;
+        void run(() => {
+          const result = onHide();
+          if (trigger && trigger.ownerDocument.activeElement === trigger) {
+            const action = { trigger, result };
+            submitted.current = action;
+            void result.catch(() => { if (submitted.current === action) submitted.current = null; });
+          }
+          return result;
+        });
+      }} />
     <ChannelSettingsError error={error} />
   </div>;
 }

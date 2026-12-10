@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-producer";
 import { BrowserEncodingPool } from "../src/client/media/browser-encoding-pool";
 import type { BrowserEncodingOutput } from "../src/client/media/browser-encoding-output";
@@ -236,6 +237,14 @@ describe("Browser encoding producer startup", () => {
     expect(failed).not.toHaveBeenCalled();
     expect(Connection.instances.every(connection => connection.close.mock.calls.length === 0)).toBe(true);
     expect(producer.track?.readyState).toBe("live");
+    producer.dispose();
+    const report = JSON.parse(await exportBrowserDebug());
+    const ice = report.events.find((record: { event: string; details: { producerId?: string; role?: string } }) =>
+      record.event === "ice-progress" && record.details.producerId === producer.id && record.details.role === "pool-local-receiver");
+    expect(ice?.details).toMatchObject({ lifecycle: "retired", progress: {
+      remoteDescription: { received: { descriptions: 1 }, submitted: { descriptions: 1 }, resolved: { descriptions: 1 } },
+      remoteTrickle: { ordinary: { received: 2, submitted: 2, resolved: 1, rejected: 1 } },
+    } });
   });
 
   it.each([false, true])("retires a stuck local transport once (one side connected: %s)", async (oneSide) => {

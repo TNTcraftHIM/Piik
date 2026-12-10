@@ -205,6 +205,20 @@ pub(crate) fn demands(
 }
 
 type Pump = Pin<Box<dyn Future<Output = (Video, Result<()>)> + Send>>;
+
+#[derive(Debug)]
+struct EncoderStartup(VideoCodec);
+
+impl std::fmt::Display for EncoderStartup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} encoder startup failed", self.0)
+    }
+}
+
+pub(crate) fn startup_codec(result: &Result<()>) -> Option<VideoCodec> {
+    result.as_ref().err()?.downcast_ref::<EncoderStartup>().map(|error| error.0)
+}
+
 /// The decoded source dimensions and adaptation intent used to start a worker.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DecodedFormat {
@@ -377,7 +391,7 @@ impl Encodings {
                         let entry = self.entry(encoding, video, request, codec, requests, external);
                         self.derived.push(entry);
                     }
-                    Err(error) => failed.push((video, Err(error))),
+                    Err(error) => failed.push((video, Err(error.context(EncoderStartup(codec))))),
                 }
             }
         }
@@ -560,7 +574,14 @@ fn pump(
             Ok(())
         }
         .await;
-        (video, result.and(stop(encoding).await))
+        // A worker can signal stopped before its receive future yields the error.
+        let result = result.and(stop(encoding).await);
+        let result = if video.codec().is_none() && video.needed() {
+            result.map_err(|error| error.context(EncoderStartup(codec)))
+        } else {
+            result
+        };
+        (video, result)
     })
 }
 

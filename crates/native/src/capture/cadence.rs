@@ -38,31 +38,109 @@ impl Cadence {
 #[cfg(feature = "capture")]
 #[derive(Default)]
 pub(super) struct AdmissionRate {
-    first: Option<i64>,
-    intervals: u32,
+    buckets: std::collections::VecDeque<AdmissionBucket>,
+    samples: usize,
     pub fps: Option<f32>,
 }
+
+#[cfg(feature = "capture")]
+struct AdmissionBucket {
+    first: i64,
+    samples: usize,
+}
+
 #[cfg(feature = "capture")]
 impl AdmissionRate {
     pub fn observe(&mut self, qpc: i64) -> Option<f32> {
-        if let Some(first) = self.first {
-            self.intervals += 1;
-            let elapsed = qpc - first;
-            self.fps = Some(self.intervals as f32 * 10_000_000.0 / elapsed as f32);
-            if elapsed >= 10_000_000 {
-                self.first = Some(qpc);
-                self.intervals = 0;
-            }
+        const TICKS_PER_MS: i64 = 10_000;
+        const TICKS_PER_SECOND: i64 = 1_000 * TICKS_PER_MS;
+
+        // Group counts per millisecond as in WebRTC RateStatistics, while
+        // keeping exact source timestamps for the observed interval.
+        // https://webrtc.googlesource.com/src/+/59947d28711f9ecec460e7ae83a769be5bd70794/rtc_base/rate_statistics.cc
+        let bucket = self
+            .buckets
+            .back_mut()
+            .filter(|bucket| bucket.first.div_euclid(TICKS_PER_MS) == qpc.div_euclid(TICKS_PER_MS));
+        if let Some(bucket) = bucket {
+            bucket.samples += 1;
         } else {
-            self.first = Some(qpc);
+            self.buckets.push_back(AdmissionBucket {
+                first: qpc,
+                samples: 1,
+            });
         }
+        self.samples += 1;
+
+        // Keep the interval crossing the window's start, including for
+        // sources whose frames arrive more than a second apart.
+        let cutoff = qpc - TICKS_PER_SECOND;
+        while self
+            .buckets
+            .get(1)
+            .is_some_and(|bucket| bucket.first <= cutoff)
+        {
+            self.samples -= self.buckets.pop_front().unwrap().samples;
+        }
+        let elapsed = qpc - self.buckets.front().unwrap().first;
+        self.fps = (elapsed > 0)
+            .then(|| (self.samples - 1) as f32 * TICKS_PER_SECOND as f32 / elapsed as f32);
         self.fps
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "capture")]
+    use super::AdmissionRate;
     use super::Cadence;
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn admission_rate_rolls_past_second_boundaries_without_reset_noise() {
+        let mut rate = AdmissionRate::default();
+        for frame in (28..240).filter(|&frame| frame != 89) {
+            let measured = rate.observe(frame * 10_000_000 / 60);
+            if frame == 28 {
+                assert_eq!(measured, None);
+            } else {
+                let measured = measured.unwrap();
+                assert!(
+                    (58.0..=60.001).contains(&measured),
+                    "frame {frame}: {measured}"
+                );
+                if frame == 29 || frame >= 150 {
+                    assert!((measured - 60.0).abs() < 0.001);
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn admission_rate_measures_sparse_sources() {
+        for (interval, expected) in [(2_000_000, 5.0), (5_000_000, 2.0), (20_000_000, 0.5)] {
+            let mut rate = AdmissionRate::default();
+            assert_eq!(rate.observe(0), None);
+            for frame in 1..10 {
+                assert_eq!(rate.observe(frame * interval), Some(expected));
+            }
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn admission_rate_counts_all_samples_in_a_millisecond_bucket() {
+        let mut rate = AdmissionRate::default();
+        assert_eq!(rate.observe(0), None);
+        assert_eq!(rate.fps, None);
+        for timestamp in 1..100 {
+            rate.observe(timestamp);
+        }
+        assert_eq!(rate.buckets.len(), 1);
+        assert_eq!(rate.observe(10_000_000), Some(100.0));
+        assert_eq!(rate.observe(20_000_000), Some(1.0));
+    }
 
     #[test]
     fn twenty_input_frames_per_second_produce_fifteen() {

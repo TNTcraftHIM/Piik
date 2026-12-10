@@ -1031,7 +1031,7 @@ export const en: Record<CopyKey, string> = {
   "client.launcher.headlineLast": "good stuff.",
   "client.launcher.description": "Share your screen and invite your friends.",
   "client.launcher.defaultProfile": "Default profile",
-  "client.launcher.defaultProfileHint": "Used when joining new channels approved for this App. Existing channel profiles stay separate.",
+  "client.launcher.defaultProfileHint": "Used when you join a new channel. Your profiles in existing channels stay unchanged.",
   "client.launcher.defaultProfileSaveFailed": "Could not save the default profile.",
   "client.launcher.hostHint": "Start, open a room and send friends the link. They join in a browser.",
   "client.launcher.siteReady": "Your channel is ready",

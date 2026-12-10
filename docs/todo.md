@@ -11,6 +11,10 @@ maintenance line.
 
 ## First public 3.0 release
 
+The owner targets 12–13 December 2026. Work toward a matched release candidate
+on 11 December, prioritizing the remaining first-release media work and
+reproducible failures of the supported core flows.
+
 The release waits for the public contract, the major-version cutover, the
 accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 and the [codec and adaptation contract](./standards/media-quality.md),
@@ -36,6 +40,11 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Domain replacement and shutdown settlements.** Bind pending hosted-room
+  operations to the authority they started under and drain owned tasks on shutdown.
+  A completed Native deletion must not clear a restored authority's pending
+  deletion with the same room ID. Verify the stored result after reopening,
+  keeping backup authorization and App permission publication atomic with storage.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -78,6 +87,8 @@ independent networks continue under [Next](#next).
   compatible picture and independent audio when a candidate loses its allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
   allocation; transient pauses and post-promotion recovery remain to be assessed.
+  On Linux, check provider fallback when Playing succeeds but the first encoded
+  frame fails; distinguish that failure from pipeline initialization.
   [Android evidence](./verification-status.md#windows-and-android)
   Compare the switching viewer's selected picture, handoff gap and visible
   detail with compatible-only playback under constrained uplink contention.
@@ -104,7 +115,8 @@ independent networks continue under [Next](#next).
   before choosing an automatic response; current promotion checks presentation,
   not sustained decoding cost.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
-  from measured process resources and validate the five-second active deadlines.
+  from measured process resources and validate the DNS, classification and
+  active-check windows, including late-starting wider-survey sockets.
   Extend the Linux resource controls to other supported runtimes and independent
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
@@ -125,6 +137,18 @@ independent networks continue under [Next](#next).
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
+  For the beta.136 campus Windows-to-cellular App failure, correlate the phone's
+  App/page linkage, assigned media path and candidate signaling with the
+  computer's Native preparation attempt, applied answer and subsequent ICE
+  failure. The computer's working local preview and terminal
+  candidate statistics do not establish the remote failure's cause.
+  Field-test retained-endpoint checks for Named/Irregular and
+  Irregular/Irregular with both peers updated. Separate prepared IPv4 success
+  and receiver presentation from ordinary IPv6 recovery. The beta.136 export
+  does not identify the network-switch instant or the remote filtering rule.
+  Exercise physical network handoff, including Android, with signaling alive:
+  positively removed source addresses should retire their preparation while
+  valid delayed work continues, using the existing retry owner.
 ### Reports awaiting field reproduction or retest
 
 - [ ] **Room writer replacement during sharing.** Identify what replaces the
@@ -203,11 +227,12 @@ independent networks continue under [Next](#next).
   reaches the Browser decoder path but its callback is discarded; playback
   resumes on the next IDR. A later return with measured pacing headroom
   presents the first IDR despite the same payload-type and profile change.
-  Locate the startup delay between transport admission and decoder scheduling,
-  then distinguish decoder failure from callback timestamp-map invalidation.
-  Measure the derived encoder's effective frame-rate and bitrate settings and
-  its output over source time; a controlled receiver interval exceeded the
-  granted bitrate, but does not identify production rate or the applied target.
+  Correlate complete-AU arrival and frame-buffer release with decoder scheduling
+  during a failed startup; aggregate emitted/decoded counters do not identify
+  each queued frame. Retest the corrected initial cadence compensation under
+  startup contention. It reaches the grant earlier in the controlled source-time
+  comparison, which did not reproduce the old pause. The higher Browser receive
+  counter includes RTX payload and is not encoded production.
   Neither a payload-type policy change nor matched-profile derived encoding
   has a demonstrated remedy yet. Retest the reporting setup in a matched package.
   Distinguish freezes from

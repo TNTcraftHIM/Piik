@@ -41,7 +41,7 @@ impl Picture {
             source
                 .video()
                 .is_some_and(|current| current.same(&self.source_feed))
-                && self.output.same_picture_candidates(source)
+                && self.output.same_capture_encoding(source)
         }
         #[cfg(not(feature = "capture"))]
         {
@@ -95,6 +95,7 @@ pub(super) fn picture_slot(
             return None;
         }
         let source = live_capture(producers, old.source)?;
+        if !old.same_capture_encoding(&source) { return None; }
         if source
             .video()
             .zip(old.trial_attempt.as_ref())
@@ -102,13 +103,31 @@ pub(super) fn picture_slot(
         {
             return None;
         }
-        let available = source.picture_candidates().next().is_some();
+        let available = source.picture_candidates()
+            .any(|codec| old.picture_encoder_available(&codec.matching_format()));
         available.then_some((flow.id, old.id))
     })
 }
 
 #[cfg(feature = "capture")]
 impl Pair {
+    pub(super) fn reject_picture_encoder(&mut self, trial: &mut Picture, source: &Source, codec: crate::capture::VideoCodec) {
+        if trial.output.carrier_picture.is_some() || !trial.source_is_current(source) {
+            return;
+        }
+        let Some(family) = codec.matching_format().carrier_family() else { return };
+        let Some(old) = self.outputs.get_mut(&(trial.flow, MediaKind::Video))
+            .filter(|output| output.id == trial.incumbent && output.same_capture_encoding(source))
+        else { return };
+        if !old.failed_picture_encoders.contains(&family) {
+            old.failed_picture_encoders.push(family);
+        }
+        trial.output.failed_picture_encoders.clone_from(&old.failed_picture_encoders);
+        if trial.output.has_trial_codec() {
+            old.trial_attempt = None;
+        }
+    }
+
     pub(super) fn clear_trial_attempt(&mut self, trial: &Picture) {
         if let Some(old) = self
             .outputs
@@ -395,6 +414,7 @@ impl Driver {
             };
             old.trial_attempt = source.video().cloned();
             let incumbent = old.id;
+            let failed_picture_encoders = old.failed_picture_encoders.clone();
             let stream = Uuid::new_v4().to_string();
             if let Ok(mut candidate) = Output::new(
                 &p.pc,
@@ -409,6 +429,7 @@ impl Driver {
             )
             .await
             {
+                candidate.failed_picture_encoders = failed_picture_encoders;
                 if candidate.prepare_picture(&p.pc).await.is_err() {
                     candidate.close(&p.pc).await;
                     continue;
@@ -428,7 +449,9 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         VideoCodec, VideoCodecMode,
     };
     use crate::media::{video::{EncodingDemand, Layers, Video, VideoAllocation}, RtpCodecParameters, SourceFeed};
+    use crate::media::encodings::{self, EncodingRequest, Encodings};
     use crate::peer::tests::support::{h264, vp8, Fixture};
+    use futures_util::StreamExt;
 
     let mut fixture = Fixture::new(h264()).await?;
     let result = async {
@@ -632,11 +655,30 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         }
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, id);
 
-        // A fresh source opportunity may present, then lose that worker after promotion.
-        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
-        pair.outputs.get_mut(&key).unwrap().trial_attempt = None;
-        let mut plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&mut plans).await;
+        // Reinstalling the same capture keeps the timeout. Rebuilding encoders under the
+        // same floor and negotiated families reopens proof and retires any pending receipt.
+        let attached = |source| SourceReady { source, media: InitialMedia::AttachedVideo };
+        fixture.driver.install_source(attached(source.clone())).await.unwrap();
+        assert!(picture_slot(&fixture.driver.pairs[&fixture.sink], &fixture.driver.local_producers,
+            &fixture.driver.publications).is_none());
+        for rebuild in 0..2 {
+            source.origin = SourceOrigin::Capture(source.encoder_candidates().into());
+            fixture.driver.local_producers[&source.id].producer.capture().unwrap()
+                .producer.source.send_replace(Some(source.clone()));
+            fixture.driver.install_source(attached(source.clone())).await.unwrap();
+            if rebuild == 1 {
+                let stale = fixture.driver.pairs[&fixture.sink].picture.as_ref().unwrap();
+                assert!(!stale.source_is_current(&source));
+                let mut plans = drive(&fixture.driver);
+                fixture.driver.update_pictures(&mut plans).await;
+                assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+            }
+            let mut plans = drive(&fixture.driver);
+            fixture.driver.update_pictures(&mut plans).await;
+            let pair = &fixture.driver.pairs[&fixture.sink];
+            assert_eq!(pair.outputs[&key].id, id);
+            assert!(pair.picture.as_ref().unwrap().source_is_current(&source));
+        }
         let trial = fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap();
         let exchange = Uuid::new_v4();
         trial.exchange = Some(exchange);
@@ -644,7 +686,7 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         let mut receipt = trial.binding(exchange);
         receipt.state = PictureState::Presented;
         let output = trial.output.id;
-        let floor = source.video().unwrap();
+        let floor = source.video().unwrap().clone();
         let av1 = crate::media::video::Video::new(floor.time(), floor.changed());
         let codec = VideoCodec::Av1.matching_format();
         av1.set_codec(codec.clone())?;
@@ -684,6 +726,7 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         assert_eq!(encoder["durationsMs"], serde_json::json!({"none":20, "bandwidth":300, "cpu":4000}));
         fixture.driver.event(Event::EncodingFailed {
             publication_id: scope.publication_id, source: source.id, video: av1, retired_supply: None,
+            startup_codec: None,
         }).await?;
         let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
         let selected = &pair.outputs[&key];
@@ -693,6 +736,81 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         let mut plans = drive(&fixture.driver);
         fixture.driver.update_pictures(&mut plans).await;
         assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+
+        // A real worker startup error reopens proof for the other negotiated family.
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 93 };
+        source.origin = SourceOrigin::Capture(vec![VideoCodec::Vp8, VideoCodec::Av1, hevc].into());
+        fixture.driver.local_producers[&source.id].producer.capture().unwrap()
+            .producer.source.send_replace(Some(source.clone()));
+        fixture.driver.install_source(attached(source.clone())).await.unwrap();
+        let pair = &fixture.driver.pairs[&fixture.sink];
+        let serving = pair.outputs[&key].video_input().unwrap().upgrade().unwrap();
+        serving.select(&floor, true)?;
+        serving.set_active(true);
+        floor.write(frame(74_256));
+
+        let formats = [source.codec().clone(), VideoCodec::Av1.matching_format(), hevc.matching_format()];
+        let prepare = |trial: &mut Picture| {
+            assert!(trial.output.confirm(Some(formats.iter().cloned().enumerate().map(|(n, rtp_codec)| {
+                RtpCodecParameters { rtp_codec, payload_type: 96 + n as u8 }
+            }).collect()), Some(&source)));
+            trial.accepted = true;
+            let exchange = Uuid::new_v4();
+            trial.exchange = Some(exchange);
+            let mut receipt = trial.binding(exchange);
+            receipt.state = PictureState::Presented;
+            receipt
+        };
+        async fn trial_demands(driver: &mut Driver, sink: Uuid, source: Uuid) -> Vec<encodings::VideoDemand> {
+            let trial = driver.pairs[&sink].picture.as_ref().unwrap().output.id;
+            let plans = driver.bandwidth_plans(Instant::now());
+            driver.reconcile_producers(&plans).await;
+            driver.local_producers[&source].producer.capture().unwrap()
+                .producer.diagnostics_demands().iter().filter(|demand| demand.output == trial).cloned().collect()
+        }
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
+        prepare(fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap());
+        let mut pool = Encodings::new(floor.time(), floor.changed());
+        let mut opened = Vec::new();
+        let next = trial_demands(&mut fixture.driver, fixture.sink, source.id).await;
+        assert!(pool.reconcile(&next, None, |codec, _| {
+            opened.push(codec);
+            Ok(crate::capture::Encoding::with_test_startup_failure())
+        }).await.is_empty());
+        assert_eq!(opened, [VideoCodec::Av1]);
+        let (failed, ended) = tokio::time::timeout(Duration::from_secs(1), pool.pumps.next())
+            .await?.unwrap();
+        let ended = pool.retired_or_failed(&failed, ended).unwrap();
+        let startup_codec = encodings::startup_codec(&ended);
+        assert_eq!(startup_codec, Some(VideoCodec::Av1));
+        fixture.driver.event(Event::EncodingFailed {
+            publication_id: scope.publication_id, source: source.id, video: failed,
+            retired_supply: None, startup_codec,
+        }).await?;
+        let pair = &fixture.driver.pairs[&fixture.sink];
+        assert!(pair.picture.is_none());
+        assert_eq!(pair.outputs[&key].id, output);
+        assert!(serving.current_unblocked_feed().is_some_and(|feed| feed.same(&floor)));
+
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
+        let trial = fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap();
+        let receipt = prepare(trial);
+        let retry = trial.output.id;
+        let input = trial.output.video_input().unwrap().upgrade().unwrap();
+        let next = trial_demands(&mut fixture.driver, fixture.sink, source.id).await;
+        assert!(matches!(next.as_slice(), [demand] if matches!(demand.encoding, EncodingRequest::Encode(codec, _) if codec == hevc)));
+        let candidate = Video::new(floor.time(), floor.changed());
+        let actual = hevc.matching_format();
+        candidate.set_codec(actual.clone())?;
+        input.select(&candidate, true)?;
+        input.set_active(true);
+        candidate.write(frame(1));
+        input.sent_trial_packet(&candidate, actual);
+        fixture.driver.picture_receipt(fixture.sink, receipt).await;
+        assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, retry);
+        pool.stop().await;
         Ok(())
     }
     .await;

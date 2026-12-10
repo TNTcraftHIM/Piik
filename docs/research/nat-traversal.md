@@ -51,6 +51,18 @@ Unknown observations and failed predictions retain ordinary fallback. This keeps
 mapping and filtering separate, as defined by [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787.html#section-4.1)
 and [RFC 5780](https://www.rfc-editor.org/rfc/rfc5780.html#section-4.3).
 
+Named/Irregular observations do not by themselves exclude a direct path. A
+controlled model using the existing allocator and planner found reciprocal
+retained-socket tuples with address-dependent mapping and endpoint-independent
+filtering, for both Named/Irregular and Irregular/Irregular. Address-dependent
+or address-and-port-dependent filtering on the same observer bindings blocked
+those checks. This establishes a possible path, not a field success rate or
+the filtering policy of a reported network. The
+[frp selector](https://github.com/fatedier/frp/blob/9a4fc85101251ca7795e28a95b50f3fc4919b50f/pkg/nathole/analysis.go#L209-L216)
+also tries a one-predictable-side strategy; its scanning and priming assumptions
+require a separate matched comparison before adoption. Piik reuses its measured
+endpoint checks without claiming that port prediction proves reachability.
+
 The named-port implementation was exercised in the owned Linux kernel lab with
 increasing and decreasing mappings. Both controls associated the prepared pair
 with the selected Native media route, actual Browser H264 decoding and Opus
