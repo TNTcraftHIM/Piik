@@ -1170,7 +1170,7 @@ mod tests {
             progress.wait_for(|state| !matches!(state, Progress::Starting)),
         ).await.expect("site starts").unwrap();
         assert!(matches!(&*progress.borrow(), Progress::Ready(_)));
-        let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
+        let mut address = app.launch.lock().await.as_ref().unwrap().control.address.clone();
         tokio::time::timeout(std::time::Duration::from_secs(10),
             address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { reachable: None, .. }))),
         ).await.expect("registration publishes the address").unwrap();
@@ -1585,7 +1585,7 @@ mod tests {
         .await
         .expect("launch becomes ready");
 
-        let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
+        let mut address = app.launch.lock().await.as_ref().unwrap().control.address.clone();
         tokio::time::timeout(
             Duration::from_secs(10),
             address.wait_for(|state| {
