@@ -5,7 +5,6 @@ import type { ChannelController } from "../types";
 import { useProfileDirectory } from "../use-channel";
 import { can, type ChannelUser as User } from "../protocol";
 import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
-import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
@@ -16,13 +15,10 @@ function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
+  // Hiding keeps the member and ends when they return, so it acts at once.
   return <div className="c3-person-hide-control">
-    <ChannelInlineConfirm icon="eyeOff" size="dense" triggerStyle="quiet-icon"
-      label={t("channel.people.hideOffline")}
-      accessibleLabel={t("channel.people.hideOfflineLabel", { name })}
-      question={t("channel.people.hideOfflineConfirm", { name })}
-      busy={busy} disabled={disabled}
-      onConfirm={() => { void run(onHide); }} />
+    <Btn icon="eyeOff" size="dense" quiet textTooltip title={{ text: t("channel.people.hideOfflineLabel", { name }) }}
+      busy={busy} disabled={disabled || busy} onClick={() => { void run(onHide); }} />
     <ChannelSettingsError error={error} />
   </div>;
 }
