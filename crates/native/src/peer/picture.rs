@@ -20,8 +20,8 @@ impl Picture {
             deadline: now + Duration::from_millis(piik_core::SCREEN_PREPARE_MS) }
     }
 
-    pub(super) fn has_floor(&self) -> bool {
-        self.output.has_floor(&self.source_feed)
+    pub(super) fn floor_format_negotiated(&self) -> bool {
+        self.output.floor_format_negotiated(&self.source_feed)
     }
 
     pub(super) fn binding(&self, exchange: Uuid) -> PictureSignal {
@@ -278,7 +278,7 @@ impl Driver {
             PictureState::Presented
                 if grant
                     && trial.accepted
-                    && trial.has_floor()
+                    && trial.floor_format_negotiated()
                     && trial
                         .output
                         .video_input()
@@ -801,6 +801,16 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         let receipt = prepare(trial);
         let retry = trial.output.id;
         let input = trial.output.video_input().unwrap().upgrade().unwrap();
+        // A large original needs a derived floor, but its negotiated format still
+        // supports promotion of this compatible picture.
+        trial.output.set_large_h264_capability(false);
+        let mut bytes = vec![0x65];
+        bytes.resize(3_000_000, 0xa5);
+        floor.observe_initial_h264(&crate::EncodedFrame {
+            bytes, presentation_time: Instant::now(), keyframe: true, vp8: None,
+        });
+        assert!(!trial.output.has_floor(&floor));
+        assert!(trial.floor_format_negotiated());
         let next = trial_demands(&mut fixture.driver, fixture.sink, source.id).await;
         assert!(matches!(next.as_slice(), [demand] if matches!(demand.encoding, EncodingRequest::Encode(codec, _) if codec == hevc)));
         let candidate = Video::new(floor.time(), floor.changed());

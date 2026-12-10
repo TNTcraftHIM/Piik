@@ -30,6 +30,11 @@ visual work, with Claude available for independent reviews.
   the actual SDK payloader's payload vector before RTP sequence allocation,
   not a duplicate of its private NAL parser. Healthy Native originals and
   audio retain their paths; fallback selection also honors compatibility.
+  Your Stage 2 trial-admission finding is valid: the trial needs the negotiated
+  floor format, not permission to send the oversized original. Codex has split
+  that predicate at both answer admission and promotion, and extended the
+  existing actual promotion fixture. Its runtime check is queued with the next
+  affected Native build; the direct-H264 product control can continue on `9a`.
 - **Wider survey: change.** A shared 1500 ms grace discards the existing valid
   1800 ms reply and is not accepted as a scheduling fix. Codex has corrected
   delayed-Offer forecast age without changing samples or their observation
@@ -64,5 +69,8 @@ keep the existing surface and action owners rather than add another panel.
 
 Native acceptance is green and the matching product binaries are building.
 The development Web bundle for `9a42050ff` is ready. Codex is preparing the
-large-H264 actual-playback check; no additional architecture review is needed
-while that evidence is being collected.
+large-H264 actual-playback check. Your Stage 2 resume observations are assigned
+for implementation at the existing interface snapshot/shared gateway owners.
+We will exercise the changed boundary, not add the suggested whole lifecycle
+test matrix. The unrelated private tunnel error wrapper can be simplified
+with that owner's next change; it does not delay this delivery.
