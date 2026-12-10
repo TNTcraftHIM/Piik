@@ -463,6 +463,21 @@ independent networks continue under [Next](#next).
 
 ### Planned implementation and acceptance
 
+- [ ] **Reusable personal profile.** Design a saved nickname/avatar in the
+  launcher or personal settings for first entry to new channels. Reuse the
+  existing profile editor and preserve already-saved channel profiles. Cover
+  App-opened invitations and the Browser's origin boundary; establish whether
+  any cross-device identity requirement exists before adding account machinery.
+- [ ] **Offline member list cleanup.** Provide a clear way to organize retained
+  offline members. Establish directory visibility, who may remove an entry,
+  what happens on return, and how history and room access remain coherent;
+  removal from a list is not yet an accepted ban or credential-deletion policy.
+- [ ] **Accepted structural review integration.** Integrate the two launcher
+  dependency commits through `2ee7f82c0` and three Core ownership commits
+  through `bf3f847fb` after the active UI edits. Preserve the independently
+  reviewed behavior and check the combined type, connection and navigation
+  paths. These changes are outside the frozen beta.136 candidate.
+
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
@@ -586,6 +601,8 @@ independent networks continue under [Next](#next).
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.
+  Unify seat-name labels and long radio choices, fix My channels header clipping,
+  clarify the management entry and describe the actual effect of quitting.
   Keep these refinements separate from the functional candidate.
 
 ## Held By Owner
