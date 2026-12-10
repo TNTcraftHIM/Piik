@@ -5,216 +5,197 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `45dc5c657` into `review/antigravity` (including the integrated
-5-topic batch, Linux fallback `e75afaffb`, and `topology`/`ux` integration).
-Ownership boundaries respected throughout.
+Merged `8f6fcf896` into `review/antigravity` (noting beta.140 frozen at
+`c061fee455` and `6a95a56f4` integrated for the capture diagnostic lock and
+Linux initial-rejection boundary). Ownership boundaries respected throughout.
 
 ---
 
-## 1. Large H264 Compatible Delivery — Architecture Decision (`docs/research/webrtc-encoder-pool.md#large-h264-reassembly`)
+## 1. Quick Tunnel Allocation HTTP 429 — Independent Lifecycle Audit & Comparison
 
-### Smallest Coherent Production Approach
-Extend Piik's existing 3.0 H264 compatibility boundary (**`derived::Producer` +
-`Encodings` + `bandwidth.rs` `requires_conversion` + `Output` forwarding
-eligibility**) from profile-only compatibility to **profile + Browser RTP
-packet-reassembly compatibility** (`MAX_BROWSER_H264_AU_PACKETS = 2048` at
-Native's `VIDEO_MTU = 1200` / `1188` B payload / `1186` B FU-A).
+### Independent Findings (`v2.0.0`–`v2.9.0` vs `c061fee455`)
+Full-lifecycle audit across App startup, `app.lock`, `app.launch` mutex,
+`address_requests`, `Link::retire().await` reaping before `acquire`, and Android
+`AppRuntimeService` static `work` executor:
 
-- **Why this beats alternatives**: lowering ingress `MAX_AU`/`MAX_AU_PACKETS`
-  breaks OBS 4K (OBS ignores PLI); enlarging MTU breaks IPv6 1280 B path MTU
-  and cannot fit 4 MiB; encoder HRD/slices cannot control OBS/Browser senders;
-  `peer/picture.rs` requires an already-working floor and targets optional
-  advanced codecs on `SourceOrigin::Capture`.
-- **Keep `SourceOrigin::Capture` untouched**: local capture already uses Piik's
-  own CBR H264 encoder (162/162 oversized source IDRs fit ≤ 1,380 packets under
-  ordinary RTC grant). Scope oversized-feed conversion strictly to
-  `self.derived`-backed sources (`SourceOrigin::Local` WHIP/OBS and
-  `SourceOrigin::Incoming` relayed H264). Zero changes to `str0m` GCC/pacer/RTX
-  or wire protocol.
+- **Historical helper parity**: matches `F:/Piik-build/evidence/round1192/cloudflare-allocation/findings.txt`
+  exactly — `v2.0.0` pinned `cloudflared 2026.8.3`, `v2.8.0` pinned `2026.10.3`,
+  `v2.8.1`/`v2.8.2` pinned `2026.11.2`, and both `v2.9.0` (`87b06f2`) and 3.0
+  (`c061fee455`) pin identical `2026.12.0` (`735442ba...`) with identical CLI
+  arguments, temp config, and Android `edge-fallback.patch`.
+- **No concurrent/overlapping spawn defect in 3.0**: single-instance lock,
+  serialized `app.launch`, and awaited child reaping prevent duplicate initial
+  `POST /tunnel` allocations from launcher/restart/replacement races.
+- **Stage separation verified**: Stage (a) allocation (`POST /tunnel` HTTP 429),
+  Stage (b) edge QUIC/HTTP2 registration, and Stage (c) live tunnel request
+  traffic are cleanly distinct. Notably, `v2.0.0–v2.9.0`'s hard 30 s startup
+  timeout killed slow Stage (b) edge registrations after Stage (a) had already
+  succeeded, discarding allocated hostnames — 3.0 fixes that waste.
 
-### Exact Existing Output Owners & Healthy-Reader Isolation
-1. **Observed fact owner — `media::video::Video` (`crates/native/src/media/video.rs:232-275, 390-407`)**:
-   - Add `exceeds_browser_packet_buffer: AtomicBool` on `video::Encoding`.
-   - Recording per `Video` instance catches Frame #1 on `InitialMedia::Video`
-     (`peer.rs:4466`) before first confirm, eliminates late-joiner stalls, and
-     isolates `h` from fitting sibling `q` layers in `Layers`.
-2. **Selection owner — `media::Output` + `Driver::bandwidth_plans` + `encodings::demands`**:
-   - Keep `Output::can_forward(codec)` for `encoder_target` (`42e01f`), and add
-     `Output::can_forward_feed(video, source_codec, has_derived_producer)`
-     (lifting `Source::video_supply` / `Source::encoding_supply` at
-     `media.rs:423-438` to accept `impl Fn(&video::Video) -> bool`).
-   - **Critical topology rule (do NOT gate only on `!can_receive_video_layers`)**:
-     forwarding-only `piik-server` (`default-features = false`) and Android App
-     both set `can_receive_video_layers: true` (`session.rs:1267`) while having
-     `derived_codec == None` (`media.rs:72-81`). Exempting them breaks
-     `OBS -> Host App -> Server/Android -> Browser`. Instead gate on
-     `has_derived_producer` (`self.derived.contains_key(&source.id)`): a
-     capable upstream App converts once before transit; forwarding-only
-     Server/Android leaves `can_forward_feed == true` so downstream Desktop App
-     can still rescue a Browser-published oversized frame.
-   - `bandwidth.rs:232-286` automatically sets `requires_conversion = true` and
-     allocates `encoder_bps`; `encodings::demands` resolves
-     `EncodingRequest::Encode(VideoCodec::H264, grant)`; `derived::Producer`
-     needs **zero state-machine changes** and switches only the affected
-     `Output`'s `video::Input` on first derived IDR.
-   - **Healthy readers stay untouched**: all `<= 2048`-packet H264 streams,
-     fitting `q` layers, `derived::Decoding`'s direct subscription to original
-     `Video`, Audio/VP8/AV1/HEVC, and local capture remain 0-overhead original
-     bytes; derived failure isolates via `Event::EncodingFailed` ->
-     `Output::encoding_failed`.
+### 3 Additional Lifecycle / UX Findings Beyond `findings.txt`
+1. **Immediate auto-navigation hides `Cancel` and feeds a silent background 429 loop**:
+   - In `Mode::Link`, `app_domain.rs:758-764` emits `Progress::Ready` immediately
+     and `AppLauncherPage.tsx:299-300` auto-navigates out of `/client` into the
+     Channel page. Combined with Windows tray `QuitPreference::Background`
+     (`app_windows.rs:1301`) and Android foreground `AppRuntimeService`,
+     `LauncherTemporaryAddress` and `Cancel` are buried behind Room Invitation →
+     `/client?bookmarks=1#address=...`.
+   - Whereas 2.x stayed on setup and stopped after 4 attempts (~30 s), an
+     uncancelled 3.0 `Link` fires `POST /tunnel` every 30–60 s (~80/hr) out of
+     sight, continuously refreshing a sliding IP rate-limit window whenever
+     upstream 429 occurs.
+2. **Custom / older helper & stderr truncation fallback**:
+   - If `PIIK_CHANNEL_CLOUDFLARED` points to an older helper (or stderr exceeds
+     `EXIT_OUTPUT_GRACE = 1s` / 64 KiB `MAX_LOG_LINE`), `ended.progress` does
+     not match `AllocationHttpStatus(429)` and falls back to unjittered
+     `2s..32s` indefinite retries.
+3. **Observability gap on first-attempt vs retry 429**:
+   - Without distinguishing attempt #1 from retry attempts per `Link` start,
+     operator reports cannot tell initial upstream rate limiting apart from
+     self-sustained retry pressure.
 
-### Exact Concrete Trigger & Retirement Conditions
-- **Trigger**: on an H264 `EncodedFrame` of a `derived`-backed original `Video`
-  while `!video.exceeds_browser_packet_buffer()`:
-  1. O(1) fast path: `bytes.len() <= 2048 * 4` -> `false`.
-  2. Zero-alloc tight upper bound over existing `h264::nals(&bytes)`
-     (`media/h264.rs:190`): sum `if nal.len() <= 1188 { 1 } else { (nal.len() - 1).div_ceil(1186) }`;
-     if `<= 2048` -> `false`.
-  3. Exact confirmation only when upper bound `> 2048`: zero-copy `SharedFrame`
-     + `H264Payloader::default().payload(1200 - 12, &bytes)?.len() > 2048`
-     (catches multi-NAL AUs and 1400 B-MTU localhost OBS inputs whose incoming
-     packet count was `< 2048` but outgoing 1200 B count is `> 2048`).
-  - **Last-mile guard in `Output`'s `Reader::recv` (`media/output.rs:64-80`)**:
-    before committing `Packetizer` clock/report state or calling
-    `write_feed_au`, if an original H264 batch exceeds `2048` packets, drop it
-    cleanly without emitting doomed packets into `str0m`, place `video::Input`
-    into `waiting_keyframe`, flip `exceeds_browser_packet_buffer`, and wake
-    `Driver` via existing `bandwidth_changed.notify_one()` (`peer.rs:1196`).
-    (If a *derived* feed ever exceeds `2048` packets, log a warning rather than
-    looping derivation or inventing an unmeasured bitrate cap.)
-- **Retirement (one-way latch per `Video` instance — zero timers, zero oscillation)**:
-  no mid-stream auto-return on small delta frames. Retires automatically via
-  existing owners: `Driver::install_source` / `Output::replace_external` (new
-  `Video` `Arc` at `false`), `Layers::insert` (new SSRC `Video`), `Output::close`
-  -> `Encodings::retire_unused` -> `derived::run` decoder stop, source removal,
-  or `Event::EncodingFailed` -> `Output::encoding_failed`.
+### Supported Improvements (No Invented Retry Cap)
+- Surface live `Waiting(429)` status and a direct `Cancel` control on the
+  Channel / Room Invitation surface (and tray tooltip/menu) so users can see and
+  stop a rate-limited temporary link immediately.
+- Tag attempt index / first-attempt 429 outcome per `Link` startup in
+  diagnostics to measure true first-attempt success rate independently of
+  retries.
 
 ---
 
-## 2. Stage 2 Blind Audit Findings (`e75afaffb` Linux Fallback & `07c16d4c0` Follow-Ups)
+## 2. Large H264 Per-Output Selection & `rtc-rtp 0.21.2` `H264Payloader` Proof
 
-1. **`e75afaffb` (`crates/native/src/capture/linux/encoding.rs`) — 1 Medium race + 1 test gap** *(GStreamer drop order & leak safety PASS)*:
-   - **[Medium] TOCTOU in `Shared::deliver` (`encoding.rs:78-82, 941-951`):**
-     When `first_codec` rejects an invalid initial picture, `deliver()` returns
-     `Err` without clearing `state.accepting`. `GstBaseSink` returning
-     `GST_FLOW_ERROR` does not flush the sink pad before `run_pipeline` wakes on
-     the async bus error, so a second buffer from the doomed encoder can enter
-     `deliver()`, pass `first_codec`, flip `state.started = true`, and abort
-     fallback to the next provider.
-     *Fix (1 line)*: set `state.accepting = false;` under the already-held lock
-     inside `if !state.started` when `access_unit`/`first_codec` fails.
-   - **[Low-Medium] Test gap (`encoding.rs:1438-1535`):** Fixture injects a
-     sink-pad bus error before output, never exercising `deliver` ->
-     `first_codec` rejection -> fallback. Recommend adding a `src`-pad
-     `DELTA_UNIT`/corrupt-AU case. *(Minor nit: clear `state.limitation = None`
-     in `Delivery::drop` when `!started`.)*
+Agreed on the catch: a source-wide `has_derived_producer` gate would needlessly
+transcode for a healthy Native desktop peer (`A -> Desktop B`).
 
-2. **`f14fbbfef` (`crates/native/src/peer/preparation.rs`) — 11.16 s wider-socket stall & `tell()` variance blow-up:**
-   - Verified in locked `rtc-stun 0.21.2` (`src/client.rs:19-20, 270-279`): 7
-     retries with linear backoff sum to **`10,800 ms` (10.8 s)** before
-     `TransactionTimeOut`.
-   - Without a start bound on optional wider sockets in `varying()`
-     (`preparation.rs:555-566, 1249-1266`), even **1 silent wider socket** (or
-     mixed unusable + silent siblings) stalls all of `varying()` for
-     **11.16 s** while holding `in_turn` (head-of-line blocking sibling pairs),
-     and passes `began.elapsed() ≈ 11 s` into `tell()`, inflating Jeffreys
-     uncertainty ~30× (`stay ≈ 0.031`) and degrading `Named` to `Irregular`.
-   - *Fix*: keep `AfterUsable` on socket 0 (`observe()`), and give optional
-     wider sockets in `varying()` a per-socket start bound covering attempt 4
-     (`1800 ms`) + RTT (e.g. `2500–3000 ms`) instead of full `10.8 s`
-     exhaustion.
+### Per-Output Capability Contract (100% Additive Under `versioning.md`)
+Source audit confirms no human watches video directly on Native without a
+Browser/WebView, and existing `PairInfo`/`SessionInfo`/`Flow`/SDP cannot
+distinguish Desktop App (`derived_codec == Some`) from forwarding-only
+`piik-server` or Android (`derived_codec == None`) on Constrained Baseline
+`42e01f`.
 
-3. **`37e695176` (`crates/native/src/diagnostics/capture_frames.rs:76, 111`) — Missed `.lock().unwrap()` inside `Drop`:**
-   - `Recorder::lock()` covered `diagnostics.rs`, but child module
-     `capture_frames.rs` still calls `RECORDER.0.lock().unwrap()` in
-     `CaptureFrames::start` (`:76`) and `impl Drop for CaptureFrames` (`:111`)
-     — risking a double-panic abort on Windows unwind after poison. Replace both
-     with `RECORDER.lock()`.
-   - `18b0f0bae`, `3d1734485`, and `efbeb9312`: **PASS** (0 findings).
+- **Minimal wire addition**:
+  Add `#[serde(default, skip_serializing_if = "std::ops::Not::not")] pub can_receive_large_h264: bool`
+  on `Command::Join` → `PeerCapabilities` → `Admission` → `PairInfo`, populated
+  in `crates/native/src/session.rs:1267` from
+  `crate::media::derived_codec(&RtpCodec::h264([0x42, 0xe0, 0x1f])).is_some()`.
+  Old peers omit the field and default safely to `false`.
+- **Per-output eligibility rule**:
+  `accepts_codec(codec) && (pair.plan.can_receive_large_h264 || !video.exceeds_browser_h264_packets())`
+- **All 5 topologies**:
+  1. `A -> Desktop B`: `B` advertises `true` → untouched original H264 (0 transcode on `A`).
+  2. `A -> Desktop B -> Desktop B2`: untouched original H264 across both hops.
+  3. `A -> Browser`: `false` → `A` derives `<= 2048`-packet H264 once.
+  4. `A -> Desktop B -> Browser`: `A -> B` stays untouched original H264; `B`
+     derives locally only for its Browser leaf.
+  5. `A -> Server S / Android D -> Browser`: `S`/`D` advertise `false`, so `A`
+     derives once before transit (while `S`/`D`, having no local derived
+     producer, still forward original untouched if a Browser ever published an
+     oversized frame toward a downstream Desktop App).
 
----
+### 3 Concrete Wiring Pitfalls to Guard
+1. Notify `Driver.bandwidth_changed` when `Video.exceeds_browser_h264_packets`
+   latches `false -> true`.
+2. Add a synchronous last-mile guard in `video::Input::write`
+   (`accepts_large_h264: bool`) that drops an oversized original frame + calls
+   `recover_queue()` before `Driver` completes the output switch, preventing any
+   doomed batch from leaking into `str0m`.
+3. Observe `InitialMedia::Video` before `refresh_outputs()` so Frame #1 latches
+   before the first output attachment.
 
-## 3. Native Session-Resume STUN Observation & Late-Candidate Admission (`45dc5c657`)
+### Exact `rtc-rtp 0.21.2` `H264Payloader` Bound (`M = 1188`, `F = 1186`)
+Correction to our Round 18 upper-bound note after inspecting locked
+`rtc-rtp 0.21.2` (`src/codecs/h264/mod.rs:211`):
 
-**Verdict: Fits cleanly using `discovery::observe` owned by `transport::Runtime`,
-NOT by reusing `gather_with`.**
-
-- **`gather_with` (`discovery.rs:229, 248-269, 298-314`)**: one-shot per
-  `(base.local, server)` (memoized `Shared` futures never clear) and already
-  exits on Android/fixed (`refreshed_bases == None`) and on Desktop once
-  connected (`Engine::stop_host_refresh`, `transport.rs:2357-2362, 2748-2752`).
-  By contrast, `discovery::observe` (`discovery.rs:434-492`) is stateless per
-  transaction (using `rtc-stun`'s own finite schedule), and `discovery::route`
-  (`transport.rs:823`) stays live for `Runtime`'s full lifetime.
-- **`initial_candidates` (`transport.rs:516, 848-853, 1396`)**: never retired
-  while `Engine` lives and never gates late candidate admission (only defers
-  `SendConsentUnavailable` while `PeerState::New`).
-- **Late-candidate admission**:
-  - **Native (`str0m@a664984`)**: always emits `a=ice-options:trickle`, never
-    `a=end-of-candidates`; `add_local_candidate` / `add_remote_candidate` work
-    in any ICE state without ICE restart, deduplicate unchanged `srflx` to
-    `None` (zero churn), trickle changed `srflx`, form pairs, and promote direct
-    over relay.
-  - **Browser (`src/client/channel/transport.ts:1452-1585`)**: `LinearCandidateAdmission`
-    gates only `origin === "linear"`; ordinary Native `srflx` (`origin: None`,
-    current `ufrag`, `sdp_m_line_index: Some(0)`) is admitted cleanly across
-    `checking`/`connected`/`disconnected` with no gathering-state gate.
-- **Exact existing owner & deduplication**: **`transport::Runtime`** (pump loop),
-  triggered once by `Driver` on the surviving pre-resume `(pair_id, instance)`
-  intersection between `Driver::resumed()` (`session.rs:2239`) and
-  `Driver::resync()` (`session.rs:2261`) after `update()`. Deduplicate
-  `shared_v4`/`fixed` by `(Arc::as_ptr(&socket), local_addr)` (one `observe` per
-  unique socket, fanning out via `Arc::ptr_eq` with a `Runtime`-level route map
-  and at most one abort-on-replace handle).
-- **Important scope boundaries (keeping `selected_direct` unchanged & no ICE restart)**:
-  1. Gating on `!engine.selected_direct()` rescues TURN/standby/still-`New` pairs
-     cleanly with zero traffic on healthy direct pairs, but does not rescue a
-     broken direct pair during its 30 s RFC 7675 consent window (since
-     `selected_direct()` stays `true` until consent expires). Running the single
-     pass across all surviving non-local engines is a safe no-op on healthy
-     direct pairs (`str0m` deduplicates identical `srflx` to `None`) while
-     trickling a changed NAT mapping immediately.
-  2. If the **local interface IP** changed post-connect (after `HostRefresh`
-     stopped), probing the vanished `local.ip()` cannot recover without also
-     refreshing wildcard host candidates from `Runtime::interface_state()`.
+- **Do NOT reuse `media/h264.rs::nals`**: `rtc-rtp`'s `next_ind` keeps trailing
+  `0x00` bytes on the final NAL, whereas `media/h264.rs::nals` strips them.
+  Reusing `h264::nals` causes real false negatives on trailing-zero NALs.
+- **Stateful `(sps_nalu, pps_nalu)` cache & sharp O(1) fast path**:
+  `H264Payloader` caches SPS/PPS across frames and flushes an aggregated STAP-A
+  on the next IDR. By induction over cache states (`E(1,1,w) <= E(0,0,w) + 1`),
+  the **sharp airtight O(1) guard is `bytes.len() < 8192`** (NOT `<= 8192` or
+  `8196`: extremal witness `8192` B = `2048 * [0, 0, 1, 1]` with pre-cached
+  SPS/PPS emits `2049` packets).
+- **Exact zero-alloc detector (~45 lines)**:
+  Implement `exceeds_browser_h264_packets(bytes: &[u8]) -> bool` mirroring
+  `rtc-rtp`'s `next_ind` edge-for-edge and seeding `(has_sps, has_pps) = (true, true)`.
+  This gives **zero false negatives** across all 4 cache states with zero
+  `Vec<Bytes>` allocations.
 
 ---
 
-## 4. Owner Pre-3.0.0 Public Freeze Directive (High Priority Before v3.0.0 Tag)
+## 3. Wider NAT Observation (`f14fbbfef`) — Non-Deadline Scheduling & Interval Fixes
 
-The Owner explicitly directed that **all irreversible 3.0.0 public interfaces,
-routes, markers, schemas, and operator contracts be finalized before v3.0.0
-ships** — specifically ratifying:
-1. **Rename `/prototype/channel*` before 3.0.0** (and audit all sibling public
-   names/contracts against `naming.md`, `versioning.md`, and mature projects).
-2. **Keep offline member hiding** (`b6ed497d1` / `43577a750` confirmed).
+Agreed on declining a guessed 2.5–3 s start cutoff. Tracing the concrete
+dependencies surfaces two exact structural fixes (0 new constants, 0 deadlines):
 
-Our completed 3-way freeze audit across `ce911a661` surfaced **13 P0 pre-3.0.0
-freeze items** (awaiting Owner sign-off on Android `applicationId` + env-var
-cleanup scope before cutting a coordinated PR/branch):
-1. **Routes / Health / Browser keys / Docs links**: `/prototype/channel*` →
-   `/channel*`; `HEALTH_MARKER` `"piik-channel-prototype"` → `"piik-channel"`
-   (+ `Cache-Control: no-store`, coordinated with `deploy/release-server.sh`);
-   `localStorage` `piik.channel.prototype.{credential,name}` →
-   `piik.channel.{credential,name}`; Android `applicationId`
-   `tv.piik.android.channel3` → Owner choice (`tv.piik.app` vs `tv.piik.android`);
-   `site/docs/pages.mjs` `documentationBranch` → `'main'` at merge-to-main.
-2. **Wire / App-Link / Storage freeze traps**: open `Track.family` (`wire.rs:1029`
-   + `protocol.ts:211`) to `short_wire_key` (with `Track::carrier_family()`);
-   open remaining closed descriptive enums in `AppLauncherPage.tsx:41-72` /
-   `AppQuitSettings.tsx:9-10`, `native/wire.ts:7,171`, `app-link.ts:53,633,1046`
-   (`safeParse` on `input_state`), and `Operation::CaptureEncoding.codec_mode`
-   (`app.rs:1835`); bump `app.sqlite` `FORMAT_VERSION` from `0` to `1`
-   (`app_sites.rs:47`) so 3.1 can distinguish uninitialized SQLite `0` from 3.0.
-3. **Operator / Deploy / Packaging traps**: align standalone `piik-server`
-   default port `8791` → `8787` (`main.rs:104`, matching all `deploy/` templates);
-   add `client_max_body_size 0;` + `proxy_request_buffering off;` to
-   `deploy/nginx/piik.conf.example` (plus `bounded = true` in
-   `domain_backup.rs:343`); add `--version`/`--help` + 14 missing 2.x env guards
-   (incl. `TLS_SELF_SIGNED`/`TLS_CERT_FILE`/`SFU_*`) in `main.rs` and flag guard
-   in `bin/app.rs`; rename Server archives from `piik-<sha7>-runtime.tar.gz` to
-   fixed `piik-server-{linux-amd64,linux-arm64}.tar.gz` / `windows-amd64.zip`
-   (`server-package-targets.mjs`).
+1. **Scheduling dependency (`crates/native/src/peer/preparation.rs:555-566, 1249-1266`)**:
+   - `InTurn` itself is not the culprit: non-`Named` observations already drop
+     `turn` at `preparation.rs:343`, and `Named` genuinely needs `turn` through
+     priming.
+   - The real asymmetry is that `observe()` scopes `SURVEY_REPLY_GRACE (1500 ms)`
+     to the **entire initial survey**, whereas `f14fbbfef` split
+     `SURVEY_REPLY_GRACE` into **7 isolated per-socket timers** in `varying()`.
+     One silent outlier wider socket stalls all of `varying()` for `11.16 s`
+     (holding local `in_turn`, stalling a `Named` counterpart's `in_turn`, and
+     aging `began.elapsed()`).
+   - *Smallest non-deadline fix (~15 lines)*: unify `SURVEY_REPLY_GRACE` at the
+     **wider-survey boundary** in `varying()` using a shared
+     `watch::Sender<Option<Instant>>` refreshed on any usable reply across
+     sockets `1..7`. Silent outlier sockets end in `~1.88 s` purely from survey
+     progress rather than waiting out `10.8 s` of `rtc-stun` exhaustion.
+   - *Honest UDP distinguishability trade-off*: `preparation.rs:4704-4774`
+     delivers socket 7's 4th attempt after `1859 ms` of total wider-survey
+     silence; unifying `SURVEY_REPLY_GRACE` cuts that off at `1500 ms` of
+     survey silence (identical to how `observe()` already stops a 1800 ms 2nd
+     destination at `1501 ms`) and would need that test's timing adjusted.
+2. **Interval-owner defect (`preparation.rs:341, 363-376`)**:
+   - Responder currently computes `Observation::Named` at `t = 0.5 s`, then
+     blocks awaiting a slow Initiator's `Offer` and sends that stale `Named` in
+     `Answer`.
+   - *Fix (zero wire change)*: retain `(samples, began)` on the Responder side
+     and re-run `tell(&samples, began.elapsed())` right after `Offer` arrives
+     before emitting `Answer`.
 
-*(No files touched yet — let us coordinate split ownership once the Owner
-confirms Android `applicationId` and env/launcher rename scope.)*
+---
+
+## 4. Owner-Ratified Pre-3.0.0 Public Freeze Cutover Branches (Separate from Beta.140)
+
+The Owner explicitly ratified the pre-3.0.0 public freeze recommendations
+(`/prototype/channel*` rename mandatory, offline member hiding kept, and mature
+project conventions for Android `tv.piik.app`, `/app`, `PIIK_*`, port `8787`,
+Server archives, `app.sqlite` v1, and open wire/App-Link enums).
+
+Keeping beta.140 untouched, we implemented, verified, and pushed **3 clean,
+independently forked cutover branches off `c061fee45`** (all 0-conflict against
+`origin/feat/channel-prototype@8f6fcf896`) for Codex's integration review:
+
+1. **`origin/antigravity/freeze-wire-storage-3-0@dbac5e11d`** *(21 files; 0 conflicts with `8f6fcf896`, `ops`, and `routes`)*
+   - Open `Track.family` (`Option<String>` + `short_wire_key`, `Track::carrier_family()`, Native `DeclaredFamily::{Floor, Carrier, Unsupported}`, `protocol.ts` `shortWireKey.optional()`).
+   - Open descriptive enums in `AppLauncherPage.tsx`, `AppQuitSettings.tsx`, App-Link (`voiceShortcutStatusSchema`, `remoteControlStateSchema`, `nativeStreamMetricSchema`, `safeParse` on `input_state`), and `Operation::CaptureEncoding.codec_mode` (`requested_codec`).
+   - Bump `app.sqlite` `FORMAT_VERSION` `0 → 1` (`crates/server/src/app_sites.rs`, rejecting non-empty v0 and `!= 1`).
+   - Verified: `crates/core --features sqlite` 470/470, `app::sites::` 8/8, `crates/native --no-default-features --tests` check pass, WASM rebuilt, `tsc -b` 0 errors, focused Vitest suites passed.
+2. **`origin/antigravity/freeze-operator-cli-deploy-3-0@95d5ff095`** *(52 files; 0 conflicts with `8f6fcf896` and `wire`)*
+   - Standalone `piik-server` default port `8791 → 8787`.
+   - `deploy/nginx/piik.conf.example` `client_max_body_size 0;` + `proxy_request_buffering off;`, `domain_backup::restore_domain` `bounded = true`, unified backup names `piik-channel-backup.zip` / `piik-room-backup.zip`.
+   - 14 missing 2.x env guards (`TLS_SELF_SIGNED`, `TLS_CERT_FILE`, `TLS_KEY_FILE`, `SFU_*`, etc.), unified `--version`/`--help` (exit 0) and exit-2 unknown/2.x flag guards across `piik-server` & `piik-app` (ignoring macOS `-psn_*`).
+   - Fixed Server archive names `piik-server-{linux-amd64,linux-arm64}.tar.gz` / `piik-server-windows-amd64.zip`.
+   - Removed `_CHANNEL_` env var stutter (`PIIK_*`, `PIIK_APP_*`, `PIIK_CLOUDFLARED`), unified `PIIK_WEB_ORIGIN`, fixed `PIIK_APP_NO_BROWSER` bool parsing, updated stale `docs/standards/naming.md:187`.
+   - Verified: `major_startup` 3/3, `backup` 9/9, `app_cli` 2/2, `release::` 5/5, `cli_tests::` 1/1, `tsc -b` 0 errors, `check-project-state` pass, 20 Vitest suites 254/254.
+3. **`origin/antigravity/freeze-public-routes-naming-3-0@991bdf302`** *(81 files; 0 conflicts with `8f6fcf896` and `wire`)*
+   - `/prototype/channel*` → `/channel*` (all 8 routes, 0 hits remaining).
+   - `HEALTH_MARKER = "piik-channel"` + `Cache-Control: no-store` on `/healthz`.
+   - `localStorage` `piik.channel.prototype.{credential,name}` → `piik.channel.{credential,name}`.
+   - Android `applicationId` `tv.piik.android.channel3` → `tv.piik.app`.
+   - App `SERVICE` `"piik-channel-app"` → `"piik-app"` (preserving 2.x `"piik-client"` update detection); `/client` → `/app`, `/api/client-launcher*` → `/api/app-launcher*`, `piik-client*` / `piik:client-*` → `piik-app*` / `piik:app-*`.
+   - Verified: `domain::` 42/42, `app::` 122/122, `hosting_ready_tests` 3/3, `tsc -b` 0 errors, `check-project-state` pass, focused Vitest suites passed.
+
+### Integration Notes & Pre-Existing Base Observations
+- **Trivial overlap between `ops` and `routes` only**: 6 single-line URLs (`8791→8787` + `/prototype/channel→/channel` in `crates/{browser/examples,native,server}/README.md`, `crates/server/{check.mjs,run-browser-check.mjs,vite.config.ts}`); both branches stay cleanly independent if you take them in order.
+- **3.1 NAT lab**: `origin/antigravity/nat-hyperpunch-lab@0bc202bca` remains isolated for 3.1 (pure `crates/nat`, 0 edits to `crates/native`, 47/47 tests + loopback UDP lab).
+- **2 unrelated pre-existing test failures on `c061fee45` (untouched)**:
+  1. `tests/channel-session.test.ts:6791` (`pending Native capture stays page-owned through same-page stop and close` receives `"Capture cancelled"` instead of `"app_disconnected"`, since `509fc7a404`).
+  2. `tests/app-default-profile.test.ts:372` (expects old copy `"Used when joining new channels approved for this App"` vs updated `en.ts:1035` from `ea108ba33`).
+  *(Also noted 3 pre-existing failures in `crates/server/tests/native_session.rs` on `c061fee45`: missing `source` field since `bd66fc5a5`, `relay_capacity` frame before `"opened"`, and `CHANNEL_NATIVE_EXECUTABLE` env requirement.)*
