@@ -4,7 +4,8 @@
 //! sockets and then from more when the answers differ, one request at a time, and prints a report
 //! to copy. It sends nothing else anywhere, and the report shows only half of the public address
 //! unless `--full` is given.
-use piik_nat::mapping::{made, replay, Allocator, Cursor, Holdout, Model, Sample};
+use piik_nat::mapping::{made, replay, Allocator, Cursor, Filtering, Holdout, Model, Sample};
+use piik_nat::plan::{profile, Allocation};
 use piik_nat::stun;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -367,12 +368,22 @@ fn cursors_line(cursors: &[Cursor]) -> String {
 }
 
 /// What the answers that show one public address say, read by themselves.
-fn read_address(samples: &[Sample], observers: &[(String, SocketAddrV4)]) {
+fn read_address(samples: &[Sample], observers: &[(String, SocketAddrV4)], filtering: Filtering) {
     match Model::read(samples).map(|model| model.allocator) {
         Err(unusable) => println!("model: unusable ({unusable:?})"),
         Ok(Allocator::Point { port, preserved }) => println!("model: POINT. One mapping per socket whatever the destination (port {port}); local port kept: {}", if preserved { "yes" } else { "no" }),
         Ok(Allocator::Cursors(cursors)) => println!("model: {}", cursors_line(&cursors)),
         Ok(Allocator::Drawn { low, high }) => println!("model: DRAWN. No port follows another; seen between {low} and {high}"),
+    }
+    let lead_ms = samples.iter().map(|s| s.sent_ms).max().unwrap_or(0) + 300;
+    if let Ok(prof) = profile(samples, filtering, lead_ms) {
+        let alloc = match prof.allocation {
+            Allocation::Point(port) => format!("Point({port})"),
+            Allocation::Cursors { meet, .. } => format!("Cursors(meet {meet})"),
+            Allocation::Block(block) => format!("Block({}..={}, observed {}..={})", block.low, block.high, block.observed_low, block.observed_high),
+            Allocation::Random => "Random".to_string(),
+        };
+        println!("profile: {:?} / {:?} / {alloc}", prof.granularity, prof.filtering);
     }
     // A socket that shows a port again is reading the mapping it already has.
     let made = made(samples);
@@ -444,8 +455,16 @@ fn report(survey: &Survey, observers: &[(String, SocketAddrV4)], questions: &Ask
     if let Some(by_port) = by_port {
         println!("same address, other port: {}", if by_port { "another mapping (depends on address and port)" } else { "the same mapping" });
     }
+    let from_other_address = survey.filtering.iter().find_map(|&(_, addr, _)| addr.filter(|&ok| ok))
+        .or_else(|| survey.filtering.iter().find_map(|&(_, addr, _)| addr));
+    let from_other_port = if survey.filtering.is_empty() {
+        None
+    } else {
+        Some(survey.filtering.iter().any(|&(_, _, port)| port))
+    };
+    let filtering = Filtering::from_probes(from_other_address, from_other_port);
     if addresses.len() == 1 {
-        read_address(&survey.samples, observers);
+        read_address(&survey.samples, observers, filtering);
     } else {
         // One socket that shows two addresses was sent out by its destination; otherwise each
         // socket keeps to one way out.
@@ -465,7 +484,7 @@ fn report(survey: &Survey, observers: &[(String, SocketAddrV4)], questions: &Ask
             toward.sort();
             toward.dedup();
             println!("-- address {} {}: seen by observers {}", letter(address), shown(*address), toward.iter().map(usize::to_string).collect::<Vec<_>>().join(" "));
-            read_address(&on_address, observers);
+            read_address(&on_address, observers, filtering);
         }
     }
     // What came in on this run, from which source. It is not a class of NAT: one run through one

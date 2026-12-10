@@ -18,7 +18,11 @@
 //! from the named ports to the whole range. A wrong name adds packets and time before that range;
 //! the active deadline still applies. Two sides that meet on named ports and miss have what they
 //! had before, no prepared path.
-use crate::mapping::{made, replay, Allocator, Holdout, Model, Sample, Unusable, Window};
+use crate::mapping::{
+    self, made, replay, Allocator, Filtering, Granularity, Holdout, Model, PortBlock, Sample,
+    Unusable, Window, PORT_SPAN,
+};
+use crate::search;
 
 /// The packets a searching side spends on named ports before the whole range, and the budget a
 /// survey's own mappings are judged with.
@@ -40,6 +44,16 @@ pub const READY_SOCKETS: u16 = 8;
 const KNOWN_BEFORE: usize = 4;
 /// Fewer judged mappings than this say nothing either way.
 const JUDGED: u16 = 4;
+/// Maximum per-side flows allowed for bounded collision plans (`BlockCollide`).
+pub const MAX_COLLIDE_FLOWS: u16 = 1024;
+/// Target expected symmetric 4-tuple collisions (`1 - exp(-4) ≈ 98.2%`) before capping at [`MAX_COLLIDE_FLOWS`].
+pub const TARGET_COLLISION_LAMBDA: f64 = 4.0;
+/// Minimum expected collisions required to attempt a bounded collision plan (`1 - exp(-0.5) ≈ 39.3%`).
+pub const MIN_COLLISION_LAMBDA: f64 = 0.5;
+/// Standard pool size for random / one-sided searches.
+pub const POOL_SOCKETS: u16 = 256;
+/// Maximum single-socket window width for `ADM+APDF(Cursors) × Random` weighted pooling.
+const ADM_CURSOR_MAX_WINDOW: u16 = 16;
 
 /// What a side tells its peer of where its sockets can be found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +108,382 @@ pub fn part(local: &Told, remote: &Told) -> Option<Part> {
         (Told::Named { .. }, Told::Named { meet, .. }) => Part::Meet { port: *meet },
         (Told::Named { .. }, Told::Unnamed) | (Told::Unnamed, _) => return None,
     })
+}
+
+/// Allocator summary carried in a [`Profile`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Allocation {
+    /// Endpoint-independent mapping: one external port per local socket.
+    Point(u16),
+    /// Predictable cursor(s) that passed cross-address holdout.
+    Cursors {
+        windows: Vec<Window>,
+        meet: u16,
+        model: Model,
+        lead_ms: u32,
+    },
+    /// Bounded CGNAT Port Block Allocation that passed cross-address holdout.
+    Block(PortBlock),
+    /// Unpredictable full-range allocation.
+    Random,
+}
+
+/// Complete RFC 4787/5780 NAT profile inferred from a survey and filtering probes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub granularity: Granularity,
+    pub filtering: Filtering,
+    pub allocation: Allocation,
+}
+
+/// Builds a [`Profile`] from survey samples, measured [`Filtering`], and target `lead_ms`.
+pub fn profile(samples: &[Sample], filtering: Filtering, lead_ms: u32) -> Result<Profile, Unusable> {
+    let granularity = mapping::granularity(samples)?;
+    let model = Model::read(samples)?;
+    if granularity == Granularity::EndpointIndependent {
+        let port = match model.allocator {
+            Allocator::Point { port, .. } => port,
+            _ => samples.iter().min_by_key(|s| s.sent_ms).ok_or(Unusable::TooFew)?.mapped.port(),
+        };
+        return Ok(Profile { granularity, filtering, allocation: Allocation::Point(port) });
+    }
+    if matches!(model.allocator, Allocator::Cursors(_)) {
+        let judged = replay(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS);
+        let all = judged.held + judged.missed + judged.no_aim;
+        let windows = model.aim(lead_ms, NAMED_PACKETS);
+        if let Some(meet) = model.meet(lead_ms, MEET_SOCKETS) {
+            if all >= JUDGED && judged.held * 3 >= all * 2 && !windows.is_empty() {
+                return Ok(Profile {
+                    granularity,
+                    filtering,
+                    allocation: Allocation::Cursors { windows, meet, model, lead_ms },
+                });
+            }
+        }
+    }
+    if let Some(block) = mapping::port_block(samples) {
+        return Ok(Profile { granularity, filtering, allocation: Allocation::Block(block) });
+    }
+    Ok(Profile { granularity, filtering, allocation: Allocation::Random })
+}
+
+/// Action chosen by [`hyperplan`] for one side of a peer pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Keep one socket and send directly to the peer's known external port.
+    Send { port: u16 },
+    /// Keep one socket, send one priming packet to the peer's IP (any port) to open an ADF/EIF
+    /// pinhole, and accept + reply to the peer's incoming packet on the same socket.
+    PrimeAndAccept,
+    /// Keep one socket and probe `focused` ports first, optionally followed by a full-range search.
+    Search { focused: Vec<u16>, fallback_full_range: bool },
+    /// Open `sockets` sockets, sending from each toward `targets` (`targets[i % targets.len()]`,
+    /// or a dummy port on the peer's IP when `targets` is empty).
+    Pool { targets: Vec<u16>, sockets: u16 },
+    /// Open [`MEET_SOCKETS`] sockets toward the peer's predicted meet port.
+    Meet { port: u16 },
+    /// Open `sockets` sockets sending `total_flows` distinct `(socket, target_port)` probes over
+    /// `targets` (via [`search::block_flows`]).
+    BlockCollide { targets: Vec<u16>, sockets: u16, total_flows: u16 },
+}
+
+fn is_relaxed_filter(filtering: Filtering) -> bool {
+    matches!(filtering, Filtering::EndpointIndependent | Filtering::AddressDependent)
+}
+
+fn window_ports(windows: &[Window]) -> Vec<u16> {
+    let mut ports = Vec::new();
+    for port in windows.iter().flat_map(Window::ports) {
+        if !ports.contains(&port) {
+            ports.push(port);
+        }
+    }
+    ports
+}
+
+fn adm_block_eligible(block: &PortBlock) -> bool {
+    block.observed_len() <= MAX_COLLIDE_FLOWS
+}
+
+/// Allocates `sockets` pool targets across single-socket landing probabilities via greedy concave
+/// marginal-gain water-filling to maximize expected collision against a 1,024-port search.
+fn weighted_pool_targets(model: &Model, lead_ms: u32, windows: &[Window], sockets: u16) -> Vec<u16> {
+    let mut dist = model.landing_ports(lead_ms, 1, ADM_CURSOR_MAX_WINDOW);
+    if dist.is_empty() {
+        let ports = window_ports(windows);
+        if ports.is_empty() {
+            return Vec::new();
+        }
+        let p = 1.0 / ports.len() as f64;
+        dist = ports.into_iter().map(|port| (port, p)).collect();
+    }
+    let q = f64::from(MAX_COLLIDE_FLOWS) / f64::from(PORT_SPAN);
+    let mut marginals: Vec<f64> = dist.iter().map(|&(_, p)| p * q).collect();
+    let mut counts = vec![0u16; dist.len()];
+    for _ in 0..sockets {
+        let Some((best, _)) = marginals.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)) else {
+            break;
+        };
+        counts[best] += 1;
+        marginals[best] *= 1.0 - q;
+    }
+    let mut out = Vec::with_capacity(usize::from(sockets));
+    for (&(port, _), &count) in dist.iter().zip(&counts) {
+        for _ in 0..count {
+            out.push(port);
+        }
+    }
+    out
+}
+
+/// Symmetric RFC 4787-sound planning ladder for `(initiator = a, responder = b)`.
+fn hyperplan_pair(a: &Profile, b: &Profile) -> Option<(Action, Action)> {
+    // 1. Point x Point -> Send
+    if let (Allocation::Point(pa), Allocation::Point(pb)) = (&a.allocation, &b.allocation) {
+        return Some((Action::Send { port: *pb }, Action::Send { port: *pa }));
+    }
+
+    // 2. Point+(ADF|EIF) x non-Point -> PrimeAndAccept / Send (1-RTT, 100%)
+    if let Allocation::Point(pa) = a.allocation {
+        if is_relaxed_filter(a.filtering) {
+            return Some((Action::PrimeAndAccept, Action::Send { port: pa }));
+        }
+    }
+    if let Allocation::Point(pb) = b.allocation {
+        if is_relaxed_filter(b.filtering) {
+            return Some((Action::Send { port: pb }, Action::PrimeAndAccept));
+        }
+    }
+
+    // 3. Point+APDF x Cursors|Block|Random -> Search(focused + full-range fallback) / Pool
+    let point_vs_hard = |point_port: u16, hard: &Profile| {
+        let focused = match &hard.allocation {
+            Allocation::Cursors { windows, .. } => window_ports(windows),
+            Allocation::Block(block) => search::focused_block_prefix(*block, NAMED_PACKETS, 0),
+            Allocation::Random | Allocation::Point(_) => Vec::new(),
+        };
+        (
+            Action::Search { focused, fallback_full_range: true },
+            Action::Pool { targets: vec![point_port], sockets: POOL_SOCKETS },
+        )
+    };
+    if let Allocation::Point(pa) = a.allocation {
+        return Some(point_vs_hard(pa, b));
+    }
+    if let Allocation::Point(pb) = b.allocation {
+        let (act_b, act_a) = point_vs_hard(pb, a);
+        return Some((act_a, act_b));
+    }
+
+    // 4. ADM+(ADF|EIF) x non-Point
+    let is_adm_relaxed = |p: &Profile| p.granularity == Granularity::AddressDependent && is_relaxed_filter(p.filtering);
+    let adm_relaxed_rank = |p: &Profile| match &p.allocation {
+        Allocation::Cursors { .. } => 2u8,
+        Allocation::Block(block) if adm_block_eligible(block) => 1u8,
+        _ => 0u8,
+    };
+    let adm_relaxed_actions = |adm: &Profile| match &adm.allocation {
+        Allocation::Cursors { windows, .. } => (
+            Action::PrimeAndAccept,
+            Action::Search { focused: window_ports(windows), fallback_full_range: false },
+        ),
+        Allocation::Block(block) if adm_block_eligible(block) => (
+            Action::PrimeAndAccept,
+            Action::Search {
+                focused: search::focused_block_prefix(*block, MAX_COLLIDE_FLOWS, 0),
+                fallback_full_range: false,
+            },
+        ),
+        _ => (
+            Action::Pool { targets: Vec::new(), sockets: POOL_SOCKETS },
+            Action::Search { focused: Vec::new(), fallback_full_range: true },
+        ),
+    };
+    match (is_adm_relaxed(a), is_adm_relaxed(b)) {
+        (true, true) => {
+            if adm_relaxed_rank(a) >= adm_relaxed_rank(b) {
+                return Some(adm_relaxed_actions(a));
+            } else {
+                let (act_b, act_a) = adm_relaxed_actions(b);
+                return Some((act_a, act_b));
+            }
+        }
+        (true, false) => return Some(adm_relaxed_actions(a)),
+        (false, true) => {
+            let (act_b, act_a) = adm_relaxed_actions(b);
+            return Some((act_a, act_b));
+        }
+        (false, false) => {}
+    }
+
+    // 5. ADM+APDF x non-Point (Cursors/Block leverage ADM's single-port multi-pinhole property)
+    // 5c. ADM+APDF(Cursors) x Block (B <= 1024) -> BlockCollide(1 sock x B) / BlockCollide(1 sock x W)
+    let adm_cursors_vs_block = |adm: &Profile, peer: &Profile| -> Option<(Action, Action)> {
+        if adm.granularity != Granularity::AddressDependent {
+            return None;
+        }
+        let Allocation::Cursors { windows, .. } = &adm.allocation else { return None };
+        let Allocation::Block(block) = &peer.allocation else { return None };
+        if !adm_block_eligible(block) {
+            return None;
+        }
+        let w = window_ports(windows);
+        let b_targets = search::focused_block_prefix(*block, MAX_COLLIDE_FLOWS, 0);
+        if w.is_empty() || b_targets.is_empty() {
+            return None;
+        }
+        Some((
+            Action::BlockCollide { total_flows: b_targets.len() as u16, sockets: 1, targets: b_targets },
+            Action::BlockCollide { total_flows: w.len() as u16, sockets: 1, targets: w },
+        ))
+    };
+    if let Some(pair) = adm_cursors_vs_block(a, b) {
+        return Some(pair);
+    }
+    if let Some((act_b, act_a)) = adm_cursors_vs_block(b, a) {
+        return Some((act_a, act_b));
+    }
+
+    // 5b. ADM+APDF(Block) x Block (both <= 1024) -> BlockCollide(1 sock x B_peer) each
+    if let (Allocation::Block(ba), Allocation::Block(bb)) = (&a.allocation, &b.allocation) {
+        if (a.granularity == Granularity::AddressDependent || b.granularity == Granularity::AddressDependent)
+            && adm_block_eligible(ba)
+            && adm_block_eligible(bb)
+        {
+            let ta = search::focused_block_prefix(*bb, MAX_COLLIDE_FLOWS, 0);
+            let tb = search::focused_block_prefix(*ba, MAX_COLLIDE_FLOWS, 0);
+            if !ta.is_empty() && !tb.is_empty() {
+                return Some((
+                    Action::BlockCollide { total_flows: ta.len() as u16, sockets: 1, targets: ta },
+                    Action::BlockCollide { total_flows: tb.len() as u16, sockets: 1, targets: tb },
+                ));
+            }
+        }
+    }
+
+    // 5a. ADM+APDF(Cursors, |W| <= 16) x Random -> Search(1024) (1 sock) / Pool(256 -> weighted W)
+    let adm_cursors_vs_random = |adm: &Profile, peer: &Profile| -> Option<(Action, Action)> {
+        if adm.granularity != Granularity::AddressDependent || peer.allocation != Allocation::Random {
+            return None;
+        }
+        let Allocation::Cursors { windows, model, lead_ms, .. } = &adm.allocation else { return None };
+        let w_len: u32 = windows.iter().map(|w| u32::from(w.count)).sum();
+        if w_len == 0 || w_len > u32::from(ADM_CURSOR_MAX_WINDOW) {
+            return None;
+        }
+        let targets = weighted_pool_targets(model, *lead_ms, windows, POOL_SOCKETS);
+        if targets.is_empty() {
+            return None;
+        }
+        Some((
+            Action::Search { focused: Vec::new(), fallback_full_range: true },
+            Action::Pool { targets, sockets: POOL_SOCKETS },
+        ))
+    };
+    if let Some(pair) = adm_cursors_vs_random(a, b) {
+        return Some(pair);
+    }
+    if let Some((act_b, act_a)) = adm_cursors_vs_random(b, a) {
+        return Some((act_a, act_b));
+    }
+
+    // 6. Cursors x Cursors -> Meet
+    if let (Allocation::Cursors { meet: meet_a, .. }, Allocation::Cursors { meet: meet_b, .. }) =
+        (&a.allocation, &b.allocation)
+    {
+        return Some((Action::Meet { port: *meet_b }, Action::Meet { port: *meet_a }));
+    }
+
+    // 7. Block x Block -> 2D BlockCollide (lambda_max >= 0.5, scaled to lambda = 4.0, capped at 1024)
+    if let (Allocation::Block(ba), Allocation::Block(bb)) = (&a.allocation, &b.allocation) {
+        let la = f64::from(ba.len());
+        let lb = f64::from(bb.len());
+        let max_f = f64::from(MAX_COLLIDE_FLOWS);
+        let lambda_max = (max_f * max_f) / (la * lb);
+        if lambda_max < MIN_COLLISION_LAMBDA {
+            return None;
+        }
+        let total_flows = (TARGET_COLLISION_LAMBDA * la * lb).sqrt().ceil().clamp(1.0, max_f) as u16;
+        let ta = search::focused_block_prefix(*bb, total_flows, 0);
+        let tb = search::focused_block_prefix(*ba, total_flows, 0);
+        if ta.is_empty() || tb.is_empty() {
+            return None;
+        }
+        let sockets_a = total_flows.div_ceil(ta.len() as u16);
+        let sockets_b = total_flows.div_ceil(tb.len() as u16);
+        return Some((
+            Action::BlockCollide { targets: ta, sockets: sockets_a, total_flows },
+            Action::BlockCollide { targets: tb, sockets: sockets_b, total_flows },
+        ));
+    }
+
+    // 8. Cursors x Block -> Asymmetric BlockCollide
+    let cursors_vs_block = |cursors_prof: &Profile, block_prof: &Profile| -> Option<(Action, Action)> {
+        if cursors_prof.granularity != Granularity::AddressAndPortDependent {
+            return None;
+        }
+        let Allocation::Cursors { model, lead_ms, .. } = &cursors_prof.allocation else { return None };
+        let Allocation::Block(block) = &block_prof.allocation else { return None };
+        let max_landing = model.landing_ports(*lead_ms, MAX_COLLIDE_FLOWS, MAX_COLLIDE_FLOWS);
+        if max_landing.is_empty() {
+            return None;
+        }
+        let b_len = f64::from(block.len());
+        let covered_max = f64::from(block.len().min(MAX_COLLIDE_FLOWS)) / b_len;
+        let expected_max: f64 = max_landing.iter().map(|&(_, p)| p).sum();
+        let lambda_max = (expected_max * covered_max) / b_len;
+        if lambda_max < MIN_COLLISION_LAMBDA {
+            return None;
+        }
+        let mut t = (TARGET_COLLISION_LAMBDA * b_len).ceil().clamp(1.0, f64::from(MAX_COLLIDE_FLOWS)) as u16;
+        let landing = if t == MAX_COLLIDE_FLOWS {
+            max_landing
+        } else {
+            let candidate = model.landing_ports(*lead_ms, t, t);
+            let exp_c: f64 = candidate.iter().map(|&(_, p)| p).sum();
+            if exp_c / b_len < TARGET_COLLISION_LAMBDA.min(lambda_max * 0.9) {
+                t = MAX_COLLIDE_FLOWS;
+                max_landing
+            } else {
+                candidate
+            }
+        };
+        let block_targets = search::focused_block_prefix(*block, t, 0);
+        if block_targets.is_empty() || landing.is_empty() {
+            return None;
+        }
+        let cursors_sockets = t.div_ceil(block_targets.len() as u16);
+        let landing_targets: Vec<u16> = landing.into_iter().map(|(port, _)| port).collect();
+        Some((
+            Action::BlockCollide { targets: block_targets, sockets: cursors_sockets, total_flows: t },
+            Action::BlockCollide {
+                total_flows: landing_targets.len() as u16,
+                sockets: 1,
+                targets: landing_targets,
+            },
+        ))
+    };
+    if let Some(pair) = cursors_vs_block(a, b) {
+        return Some(pair);
+    }
+    if let Some((act_b, act_a)) = cursors_vs_block(b, a) {
+        return Some((act_a, act_b));
+    }
+
+    // 9. Physically non-symmetric or infeasible pairs (including APDM+APDF x APDM+ADF and PBA-2048 x PBA-2048).
+    None
+}
+
+/// Computes this side's RFC 4787-sound HyperPunch [`Action`] toward `remote`.
+///
+/// `initiator` breaks ties symmetrically when both profiles qualify for the same asymmetric role
+/// (such as `ADM+ADF x ADM+ADF`). Returns `None` when no bounded symmetric 4-tuple strategy exists.
+pub fn hyperplan(local: &Profile, remote: &Profile, initiator: bool) -> Option<Action> {
+    if initiator {
+        hyperplan_pair(local, remote).map(|(action_a, _)| action_a)
+    } else {
+        hyperplan_pair(remote, local).map(|(_, action_b)| action_b)
+    }
 }
 
 #[cfg(test)]
@@ -350,6 +740,106 @@ mod tests {
             assert!(with.0 * 100 >= without.0 * 97, "{name}: {} against {}", with.0, without.0);
             if expected == Some(true) {
                 assert!(with.1.is_some_and(|packets| packets <= 16) && with.2.is_some_and(|sockets| sockets <= 16), "{name}: {with:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hyperplan_ladder_symmetry_and_rfc4787_bounds() {
+        let model_quiet = Model {
+            address: HERE,
+            allocator: Allocator::Cursors(vec![crate::mapping::Cursor {
+                last: 40_000,
+                at_ms: 1_000,
+                step: 1,
+                landings: 8,
+                foreign: 0,
+                watched_ms: 1_000,
+            }]),
+        };
+        let cursors_alloc = Allocation::Cursors {
+            windows: model_quiet.aim(1_300, NAMED_PACKETS),
+            meet: model_quiet.meet(1_300, MEET_SOCKETS).unwrap(),
+            model: model_quiet.clone(),
+            lead_ms: 1_300,
+        };
+        let block_256 = Allocation::Block(PortBlock { observed_low: 20_010, observed_high: 20_245, low: 20_000, high: 20_255 });
+        let block_1024 = Allocation::Block(PortBlock { observed_low: 30_040, observed_high: 30_980, low: 30_000, high: 31_023 });
+        let block_2048 = Allocation::Block(PortBlock { observed_low: 40_100, observed_high: 41_900, low: 40_000, high: 42_047 });
+
+        let prof = |granularity, filtering, allocation| Profile { granularity, filtering, allocation };
+        let eim_adf = prof(Granularity::EndpointIndependent, Filtering::AddressDependent, Allocation::Point(50_000));
+        let eim_apdf = prof(Granularity::EndpointIndependent, Filtering::AddressAndPortDependent, Allocation::Point(50_001));
+        let adm_adf_rand = prof(Granularity::AddressDependent, Filtering::AddressDependent, Allocation::Random);
+        let adm_adf_cur = prof(Granularity::AddressDependent, Filtering::AddressDependent, cursors_alloc.clone());
+        let adm_apdf_cur = prof(Granularity::AddressDependent, Filtering::AddressAndPortDependent, cursors_alloc.clone());
+        let adm_apdf_b1024 = prof(Granularity::AddressDependent, Filtering::AddressAndPortDependent, block_1024.clone());
+        let apdm_adf_rand = prof(Granularity::AddressAndPortDependent, Filtering::AddressDependent, Allocation::Random);
+        let apdm_apdf_rand = prof(Granularity::AddressAndPortDependent, Filtering::AddressAndPortDependent, Allocation::Random);
+        let apdm_apdf_cur = prof(Granularity::AddressAndPortDependent, Filtering::AddressAndPortDependent, cursors_alloc.clone());
+        let apdm_apdf_b256 = prof(Granularity::AddressAndPortDependent, Filtering::AddressAndPortDependent, block_256.clone());
+        let apdm_apdf_b1024 = prof(Granularity::AddressAndPortDependent, Filtering::AddressAndPortDependent, block_1024.clone());
+        let apdm_apdf_b2048 = prof(Granularity::AddressAndPortDependent, Filtering::AddressAndPortDependent, block_2048.clone());
+
+        // Step 1: Point x Point -> Send
+        assert_eq!(hyperplan(&eim_adf, &eim_apdf, true), Some(Action::Send { port: 50_001 }));
+        assert_eq!(hyperplan(&eim_apdf, &eim_adf, false), Some(Action::Send { port: 50_000 }));
+
+        // Step 2: Point+ADF x APDM+APDF(Random) -> PrimeAndAccept / Send
+        assert_eq!(hyperplan(&eim_adf, &apdm_apdf_rand, true), Some(Action::PrimeAndAccept));
+        assert_eq!(hyperplan(&apdm_apdf_rand, &eim_adf, false), Some(Action::Send { port: 50_000 }));
+
+        // Step 3: Point+APDF x Block -> Search(focused, fallback=true) / Pool
+        assert!(matches!(hyperplan(&eim_apdf, &apdm_apdf_b256, true), Some(Action::Search { focused, fallback_full_range: true }) if !focused.is_empty()));
+        assert_eq!(hyperplan(&apdm_apdf_b256, &eim_apdf, false), Some(Action::Pool { targets: vec![50_001], sockets: POOL_SOCKETS }));
+
+        // Step 4: ADM+ADF(Cursors) x APDM+APDF(Random) -> PrimeAndAccept / Search(focused, fallback=false)
+        assert_eq!(hyperplan(&adm_adf_cur, &apdm_apdf_rand, true), Some(Action::PrimeAndAccept));
+        assert!(matches!(hyperplan(&apdm_apdf_rand, &adm_adf_cur, false), Some(Action::Search { focused, fallback_full_range: false }) if !focused.is_empty()));
+
+        // Step 4b: ADM+ADF(Random) x APDM+APDF(Random) -> Pool(dummy, 256) / Search(1024)
+        assert_eq!(hyperplan(&adm_adf_rand, &apdm_apdf_rand, true), Some(Action::Pool { targets: Vec::new(), sockets: POOL_SOCKETS }));
+        assert_eq!(hyperplan(&apdm_apdf_rand, &adm_adf_rand, false), Some(Action::Search { focused: Vec::new(), fallback_full_range: true }));
+
+        // Step 5a: ADM+APDF(Cursors, |W|<=16) x Random -> Search / Pool(weighted 256)
+        assert_eq!(hyperplan(&adm_apdf_cur, &apdm_apdf_rand, true), Some(Action::Search { focused: Vec::new(), fallback_full_range: true }));
+        assert!(matches!(hyperplan(&apdm_apdf_rand, &adm_apdf_cur, false), Some(Action::Pool { targets, sockets: POOL_SOCKETS }) if targets.len() == usize::from(POOL_SOCKETS)));
+
+        // Step 5b: ADM+APDF(PBA-1024) x APDM+APDF(PBA-1024) -> BlockCollide(1 sock x <=1024) each
+        assert!(matches!(hyperplan(&adm_apdf_b1024, &apdm_apdf_b1024, true), Some(Action::BlockCollide { sockets: 1, total_flows, .. }) if total_flows <= MAX_COLLIDE_FLOWS));
+        assert!(matches!(hyperplan(&apdm_apdf_b1024, &adm_apdf_b1024, false), Some(Action::BlockCollide { sockets: 1, total_flows, .. }) if total_flows <= MAX_COLLIDE_FLOWS));
+
+        // Step 6: Cursors x Cursors -> Meet
+        assert!(matches!(hyperplan(&apdm_apdf_cur, &apdm_apdf_cur, true), Some(Action::Meet { .. })));
+
+        // Step 7: Block x Block -> 2D BlockCollide, and PBA-2048 x PBA-2048 declines!
+        assert!(matches!(hyperplan(&apdm_apdf_b256, &apdm_apdf_b256, true), Some(Action::BlockCollide { sockets: 2, total_flows: 512, .. })));
+        assert_eq!(hyperplan(&apdm_apdf_b2048, &apdm_apdf_b2048, true), None);
+
+        // Step 8: Cursors x Block -> Asymmetric BlockCollide
+        assert!(matches!(hyperplan(&apdm_apdf_cur, &apdm_apdf_b256, true), Some(Action::BlockCollide { sockets: 4, total_flows: 1024, .. })));
+        assert!(matches!(hyperplan(&apdm_apdf_b256, &apdm_apdf_cur, false), Some(Action::BlockCollide { sockets: 1, total_flows, .. }) if total_flows <= MAX_COLLIDE_FLOWS));
+
+        // Step 9: Explicit RFC 4787 negative controls: APDM+APDF x APDM+ADF and Random x Random return None.
+        assert_eq!(hyperplan(&apdm_apdf_rand, &apdm_adf_rand, true), None);
+        assert_eq!(hyperplan(&apdm_adf_rand, &apdm_apdf_rand, false), None);
+        assert_eq!(hyperplan(&apdm_apdf_rand, &apdm_apdf_rand, true), None);
+
+        // Symmetry and flow-budget invariant across the full Cartesian product of profiles.
+        let all = [
+            eim_adf, eim_apdf, adm_adf_rand, adm_adf_cur, adm_apdf_cur, adm_apdf_b1024,
+            apdm_adf_rand, apdm_apdf_rand, apdm_apdf_cur, apdm_apdf_b256, apdm_apdf_b1024, apdm_apdf_b2048,
+        ];
+        for a in &all {
+            for b in &all {
+                let act_a = hyperplan(a, b, true);
+                let act_b = hyperplan(b, a, false);
+                assert_eq!(act_a.is_some(), act_b.is_some(), "asymmetric plan for {a:?} x {b:?}");
+                for act in [act_a, act_b].into_iter().flatten() {
+                    if let Action::BlockCollide { sockets, total_flows, targets } = act {
+                        assert!(sockets >= 1 && total_flows <= MAX_COLLIDE_FLOWS && !targets.is_empty());
+                    }
+                }
             }
         }
     }

@@ -4,7 +4,7 @@
 //! subscribers take ports meanwhile, and decides what may come back in. Nothing here opens a
 //! socket or sends a packet: a test asks it where a packet would leave from, and whether one
 //! arriving would get through.
-use crate::mapping::LOWEST_PORT;
+use crate::mapping::{wrap_port, LOWEST_PORT, PORT_SPAN};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// How much of a destination a mapping or a filter is tied to.
@@ -25,6 +25,8 @@ pub enum Ports {
     Kept,
     /// One counter for every mapping.
     Counter { step: u16 },
+    /// One counter advancing by a signed step, wrapping across `[LOWEST_PORT..=u16::MAX]`.
+    CounterSigned { step: i16 },
     /// Several counters. Each walks a block of `block` ports and moves on `stride` blocks at the
     /// block's end. A destination uses a few of them, the first half the time, the second a
     /// quarter and so on, and which one a mapping takes does not follow its socket from one
@@ -41,6 +43,9 @@ pub enum Ports {
     /// 120 ports that other traffic moved by less than a port a second, and a mobile network six
     /// that moved by sixteen.
     Shared { counters: u16 },
+    /// CGNAT Port Block Allocation: uniform 5-tuple collision-free draws from an unaligned
+    /// contiguous block of `size` ports inside `[LOWEST_PORT..=u16::MAX]`.
+    Block { size: u16 },
     /// A draw from all ports.
     Drawn,
 }
@@ -63,11 +68,13 @@ pub struct Nat {
     random: u64,
     /// The port each counter gives next.
     counters: Vec<u16>,
+    /// Start port for [`Ports::Block`].
+    block_base: u16,
     now_ms: u32,
     mappings: Vec<Mapped>,
 }
 
-const SPAN: u32 = u16::MAX as u32 - LOWEST_PORT as u32 + 1;
+const SPAN: u32 = PORT_SPAN;
 /// The local port of socket `socket`, which a NAT that keeps ports shows.
 pub fn local_port(socket: u32) -> u16 {
     50_000 + (socket % 10_000) as u16
@@ -90,6 +97,7 @@ impl Nat {
             secret: mix(seed),
             random: mix(seed.wrapping_add(1)) | 1,
             counters: Vec::new(),
+            block_base: LOWEST_PORT,
             now_ms: 0,
             mappings: Vec::new(),
         };
@@ -98,7 +106,62 @@ impl Nat {
             _ => 1,
         };
         nat.counters = (0..counters).map(|_| LOWEST_PORT + (nat.draw() % u64::from(SPAN)) as u16).collect();
+        if let Ports::Block { size } = ports {
+            assert!(size >= 1 && u32::from(size) <= SPAN, "block size {size}");
+            let max_base = u16::MAX - size;
+            let choices = u32::from(max_base - LOWEST_PORT) + 1;
+            nat.block_base = LOWEST_PORT + (nat.draw() % u64::from(choices)) as u16;
+        }
         nat
+    }
+
+    /// Sets the next port emitted by counter `index` (clamped to `[LOWEST_PORT..=u16::MAX]`).
+    pub fn set_counter(&mut self, index: usize, port: u16) {
+        if let Some(counter) = self.counters.get_mut(index) {
+            *counter = port.max(LOWEST_PORT);
+        }
+    }
+
+    /// The inclusive `[low, high]` range of a [`Ports::Block`] allocator, if any.
+    pub fn block_range(&self) -> Option<(u16, u16)> {
+        match self.ports {
+            Ports::Block { size } => Some((self.block_base, self.block_base + size - 1)),
+            _ => None,
+        }
+    }
+
+    /// Moves a [`Ports::Block`] allocator's base to `base` (when `[base..base+size)` fits in
+    /// `[LOWEST_PORT..=u16::MAX]`).
+    pub fn set_block_base(&mut self, base: u16) {
+        if let Ports::Block { size } = self.ports {
+            assert!(base >= LOWEST_PORT && u32::from(base) + u32::from(size) - 1 <= u32::from(u16::MAX));
+            self.block_base = base;
+        }
+    }
+
+    /// Shifts a [`Ports::Block`] allocator to a disjoint block elsewhere in `[LOWEST_PORT..=u16::MAX]`
+    /// to model a carrier reassigning a subscriber's port block between survey and punch.
+    pub fn shift_block(&mut self) {
+        let Ports::Block { size } = self.ports else { return };
+        let old_low = self.block_base;
+        let old_high = old_low + size - 1;
+        let max_base = u16::MAX - size;
+        let choices = u32::from(max_base - LOWEST_PORT) + 1;
+        for _ in 0..64 {
+            let candidate = LOWEST_PORT + (self.draw() % u64::from(choices)) as u16;
+            let cand_high = candidate + size - 1;
+            if cand_high < old_low || candidate > old_high {
+                self.block_base = candidate;
+                return;
+            }
+        }
+        // Deterministic fallback if random attempts overlapped.
+        let shifted = if u32::from(old_high) + u32::from(size) + 16 <= u32::from(u16::MAX) {
+            old_high + 16
+        } else {
+            LOWEST_PORT
+        };
+        self.block_base = shifted;
     }
 
     fn draw(&mut self) -> u64 {
@@ -112,6 +175,7 @@ impl Nat {
     fn after(&self, port: u16) -> u16 {
         let next = match self.ports {
             Ports::Counter { step } => u32::from(port) + u32::from(step),
+            Ports::CounterSigned { step } => return wrap_port(port, i64::from(step)),
             Ports::Lanes { block, stride, .. } => {
                 let offset = (u32::from(port) - u32::from(LOWEST_PORT)) % u32::from(block);
                 match offset + 1 < u32::from(block) {
@@ -119,7 +183,7 @@ impl Nat {
                     false => u32::from(port) + 1 + u32::from(stride - 1) * u32::from(block),
                 }
             }
-            Ports::Kept | Ports::Drawn | Ports::Destinations { .. } | Ports::Shared { .. } => u32::from(port) + 1,
+            Ports::Kept | Ports::Drawn | Ports::Block { .. } | Ports::Destinations { .. } | Ports::Shared { .. } => u32::from(port) + 1,
         };
         (u32::from(LOWEST_PORT) + (next - u32::from(LOWEST_PORT)) % SPAN) as u16
     }
@@ -177,7 +241,7 @@ impl Nat {
         }
         let port = match self.ports {
             Ports::Kept => local_port(socket),
-            Ports::Counter { .. } => self.take(0),
+            Ports::Counter { .. } | Ports::CounterSigned { .. } => self.take(0),
             Ports::Lanes { counters, .. } => self.take(self.lane(socket, to, counters)),
             Ports::Destinations { counters } => {
                 let group = mix(self.secret ^ (u64::from(u32::from(*to.ip())) << 16) ^ u64::from(to.port() >> 1)) % u64::from(counters);
@@ -186,6 +250,24 @@ impl Nat {
             Ports::Shared { counters } => {
                 let flow = mix(self.secret ^ (u64::from(socket) << 48) ^ (u64::from(u32::from(*to.ip())) << 16) ^ u64::from(to.port()));
                 self.take((flow % u64::from(counters)) as usize)
+            }
+            Ports::Block { size } => {
+                let start = (self.draw() % u64::from(size)) as u16;
+                let filtering = self.filtering;
+                let conflicts = |candidate: u16| {
+                    self.mappings.iter().any(|mapped| {
+                        mapped.port == candidate
+                            && match (mapping, filtering) {
+                                (Scope::Any, _) | (_, Scope::Any) => true,
+                                (Scope::Address, _) | (_, Scope::Address) => mapped.to.ip() == to.ip(),
+                                (Scope::AddressAndPort, Scope::AddressAndPort) => mapped.to == to,
+                            }
+                    })
+                };
+                (0..size)
+                    .map(|offset| self.block_base + (start + offset) % size)
+                    .find(|&candidate| !conflicts(candidate))
+                    .unwrap_or(self.block_base + start)
             }
             Ports::Drawn => LOWEST_PORT + (self.draw() % u64::from(SPAN)) as u16,
         };

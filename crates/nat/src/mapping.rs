@@ -3,12 +3,25 @@
 //! A survey is a table of samples: which socket asked which observer when, and the address the
 //! observer saw. This module reads one of three allocators from it: a point (one mapping whatever
 //! the destination), cursors (a new mapping lands one step past one of a few counters, which other
-//! traffic advances too), or draws. For cursors [`Model::aim`] gives the ports a peer should send
-//! to, and [`replay`] says how often such aims would have held the survey's own mappings.
+//! traffic advances too), or draws. It also infers RFC 4787 mapping granularity, filtering behavior
+//! from RFC 5780 probes, and bounded CGNAT port blocks. For cursors [`Model::aim`] gives the ports
+//! a peer should send to, [`Model::landing_ports`] ranks where a peer's flows are likeliest to
+//! land, and [`replay`] says how often aims would have held the survey's own mappings.
+use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// The lowest port a mapping is expected on; lower ports are not aimed at.
 pub const LOWEST_PORT: u16 = 1024;
+/// Number of ports in the allocatable range `[LOWEST_PORT..=u16::MAX]` (`64,512`).
+pub const PORT_SPAN: u32 = (u16::MAX - LOWEST_PORT) as u32 + 1;
+/// Maximum inferred width for a CGNAT port block (`PortBlock`).
+const MAX_PORT_BLOCK_WIDTH: u32 = 2048;
+/// Minimum new mappings required to infer a bounded CGNAT port block.
+const PORT_BLOCK_MIN_SAMPLES: usize = 8;
+/// Minimum earlier cross-address samples before a port-block holdout judgement counts.
+const PORT_BLOCK_KNOWN_BEFORE: usize = 4;
+/// Minimum judged cross-address holdout samples to accept a port block.
+const PORT_BLOCK_MIN_JUDGED: u32 = 4;
 /// A cursor's step is at most this.
 const MAX_STEP: u32 = 16;
 /// A port joins a run when it lies at most this far past one of the run's ends.
@@ -28,6 +41,35 @@ const LATE: f64 = 0.1;
 const TAIL: f64 = 0.0005;
 /// A cursor whose traffic could carry it over more ports than this has no ports to aim at.
 const WIDEST_WINDOW: u32 = 512;
+
+/// Advances `base` by `delta` modulo [`PORT_SPAN`] within `[LOWEST_PORT..=u16::MAX]`.
+pub fn wrap_port(base: u16, delta: i64) -> u16 {
+    let span = i64::from(PORT_SPAN);
+    let offset = i64::from(base) - i64::from(LOWEST_PORT);
+    LOWEST_PORT + (offset + delta).rem_euclid(span) as u16
+}
+
+/// Signed shortest modular distance from `from` to `to` on `[LOWEST_PORT..=u16::MAX]`.
+/// Falls back to a plain signed difference if either port lies below [`LOWEST_PORT`].
+fn port_delta(from: u16, to: u16) -> i32 {
+    if from < LOWEST_PORT || to < LOWEST_PORT {
+        return i32::from(to) - i32::from(from);
+    }
+    let span = PORT_SPAN as i32;
+    let half = span / 2;
+    let raw = (i32::from(to) - i32::from(from)).rem_euclid(span);
+    if raw >= half { raw - span } else { raw }
+}
+
+/// Applies an unrolled offset `rel` to `anchor`, wrapping on `[LOWEST_PORT..=u16::MAX]` when
+/// `anchor >= LOWEST_PORT`.
+fn port_at(anchor: u16, rel: i64) -> u16 {
+    if anchor >= LOWEST_PORT {
+        wrap_port(anchor, rel)
+    } else {
+        (i64::from(anchor) + rel).clamp(0, i64::from(u16::MAX)) as u16
+    }
+}
 
 /// One answer of a survey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,9 +97,14 @@ pub struct Cursor {
     pub watched_ms: u32,
 }
 impl Cursor {
-    /// The port `steps` allocations past the last one seen, when it is a port that is aimed at.
+    /// The port `steps` allocations past the last one seen, wrapping across `[LOWEST_PORT..=u16::MAX]`.
     fn port(&self, steps: u32) -> Option<u16> {
-        u16::try_from(i64::from(self.last) + i64::from(self.step) * i64::from(steps)).ok().filter(|port| *port >= LOWEST_PORT)
+        let delta = i64::from(self.step) * i64::from(steps);
+        if self.last >= LOWEST_PORT {
+            Some(wrap_port(self.last, delta))
+        } else {
+            u16::try_from(i64::from(self.last) + delta).ok().filter(|port| *port >= LOWEST_PORT)
+        }
     }
     /// The traffic the survey saw, in mappings a second.
     pub fn per_second(&self) -> f64 {
@@ -111,6 +158,182 @@ pub enum Unusable {
     AddressesDiffer,
 }
 
+/// How finely a NAT keys its outgoing port mappings (RFC 4787 section 4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Granularity {
+    /// Endpoint-Independent Mapping (EIM): one external port per socket regardless of destination IP.
+    EndpointIndependent,
+    /// Address-Dependent Mapping (ADM): external port depends on destination IP, not destination port.
+    AddressDependent,
+    /// Address- and Port-Dependent Mapping (APDM): external port depends on destination IP and port.
+    AddressAndPortDependent,
+}
+
+/// Infers RFC 4787 mapping granularity from survey samples.
+///
+/// Requires at least two distinct observer IPs queried by the same socket before asserting
+/// [`Granularity::EndpointIndependent`] so an address-dependent NAT surveyed against only one IP
+/// is never promoted to a point. Detects [`Granularity::AddressDependent`] when same-socket,
+/// same-IP, distinct-port pairs preserve the external port, and otherwise falls back conservatively
+/// to [`Granularity::AddressAndPortDependent`].
+pub fn granularity(samples: &[Sample]) -> Result<Granularity, Unusable> {
+    let first = samples.first().ok_or(Unusable::TooFew)?;
+    let address = *first.mapped.ip();
+    if samples.iter().any(|sample| *sample.mapped.ip() != address) {
+        return Err(Unusable::AddressesDiffer);
+    }
+    let compared = samples.iter().any(|sample| samples.iter().any(|other| other.socket == sample.socket && other.observer != sample.observer));
+    if !compared {
+        return Err(Unusable::TooFew);
+    }
+    let has_cross_ip = samples.iter().any(|sample| {
+        samples.iter().any(|other| other.socket == sample.socket && other.observer.ip() != sample.observer.ip())
+    });
+    let all_same_per_socket = samples.iter().all(|sample| {
+        samples.iter().all(|other| other.socket != sample.socket || other.mapped == sample.mapped)
+    });
+    if has_cross_ip && all_same_per_socket {
+        return Ok(Granularity::EndpointIndependent);
+    }
+    let mut saw_same_ip_diff_port = false;
+    let mut all_same_ip_same_mapped = true;
+    for (i, sample) in samples.iter().enumerate() {
+        for other in &samples[i + 1..] {
+            if other.socket == sample.socket && other.observer.ip() == sample.observer.ip() && other.observer.port() != sample.observer.port() {
+                saw_same_ip_diff_port = true;
+                if other.mapped != sample.mapped {
+                    all_same_ip_same_mapped = false;
+                }
+            }
+        }
+    }
+    if saw_same_ip_diff_port && all_same_ip_same_mapped {
+        Ok(Granularity::AddressDependent)
+    } else {
+        Ok(Granularity::AddressAndPortDependent)
+    }
+}
+
+/// How a NAT filters incoming packets toward an existing mapping (RFC 4787 section 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filtering {
+    /// Endpoint-Independent Filtering (EIF): admits packets from any remote address and port.
+    EndpointIndependent,
+    /// Address-Dependent Filtering (ADF): admits packets from any port of an address sent to.
+    AddressDependent,
+    /// Address- and Port-Dependent Filtering (APDF): admits packets only from an exact tuple sent to.
+    AddressAndPortDependent,
+}
+
+impl Filtering {
+    /// Classifies filtering from RFC 5780 CHANGE-REQUEST probe outcomes.
+    /// Unmeasured or unanswered probes default conservatively to [`Filtering::AddressAndPortDependent`].
+    pub fn from_probes(from_other_address: Option<bool>, from_other_port: Option<bool>) -> Self {
+        if from_other_address == Some(true) {
+            Self::EndpointIndependent
+        } else if from_other_port == Some(true) {
+            Self::AddressDependent
+        } else {
+            Self::AddressAndPortDependent
+        }
+    }
+}
+
+/// A bounded CGNAT Port Block Allocation (RFC 6431) inferred from survey samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortBlock {
+    pub observed_low: u16,
+    pub observed_high: u16,
+    pub low: u16,
+    pub high: u16,
+}
+
+impl PortBlock {
+    /// Number of ports in the estimated `[low..=high]` block.
+    pub fn len(&self) -> u16 {
+        self.high - self.low + 1
+    }
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+    /// Number of ports in the observed `[observed_low..=observed_high]` core.
+    pub fn observed_len(&self) -> u16 {
+        self.observed_high - self.observed_low + 1
+    }
+    pub fn contains(&self, port: u16) -> bool {
+        (self.low..=self.high).contains(&port)
+    }
+    pub fn contains_observed(&self, port: u16) -> bool {
+        (self.observed_low..=self.observed_high).contains(&port)
+    }
+}
+
+/// Distribution-free German Tank block estimator with margin `ceil(2 * span / (n - 1))`
+/// on each end, clamped to `[LOWEST_PORT, u16::MAX]` and bounded by [`MAX_PORT_BLOCK_WIDTH`].
+fn estimate_port_block(ports: &[u16]) -> Option<PortBlock> {
+    if ports.len() < 2 {
+        return None;
+    }
+    let observed_low = *ports.iter().min()?;
+    let observed_high = *ports.iter().max()?;
+    if observed_high < LOWEST_PORT {
+        return None;
+    }
+    let span = u32::from(observed_high - observed_low);
+    let margin = (2 * span).div_ceil((ports.len() - 1) as u32);
+    let low = u32::from(observed_low).saturating_sub(margin).max(u32::from(LOWEST_PORT)) as u16;
+    let high = (u32::from(observed_high) + margin).min(u32::from(u16::MAX)) as u16;
+    if low > high || u32::from(high - low) + 1 > MAX_PORT_BLOCK_WIDTH {
+        return None;
+    }
+    Some(PortBlock { observed_low, observed_high, low, high })
+}
+
+/// Infers a bounded CGNAT port block from survey samples using a German Tank margin and a
+/// cross-address holdout gate (`>= 8` new mappings, `>= 2` observer IPs, `>= 4` earlier cross-IP
+/// samples per judgement, `>= 4` judged, `>= 75%` held, final width `<= 2048`).
+pub fn port_block(samples: &[Sample]) -> Option<PortBlock> {
+    let address = *samples.first()?.mapped.ip();
+    if samples.iter().any(|sample| *sample.mapped.ip() != address) {
+        return None;
+    }
+    let made = made(samples);
+    if made.len() < PORT_BLOCK_MIN_SAMPLES {
+        return None;
+    }
+    let mut observer_ips: Vec<Ipv4Addr> = Vec::new();
+    for sample in &made {
+        if !observer_ips.contains(sample.observer.ip()) {
+            observer_ips.push(*sample.observer.ip());
+        }
+    }
+    if observer_ips.len() < 2 {
+        return None;
+    }
+    let (mut judged, mut held) = (0u32, 0u32);
+    for (index, target) in made.iter().enumerate() {
+        let earlier: Vec<u16> = made[..index]
+            .iter()
+            .filter(|sample| sample.observer.ip() != target.observer.ip())
+            .map(|sample| sample.mapped.port())
+            .collect();
+        if earlier.len() < PORT_BLOCK_KNOWN_BEFORE {
+            continue;
+        }
+        judged += 1;
+        if let Some(block) = estimate_port_block(&earlier) {
+            if block.contains(target.mapped.port()) {
+                held += 1;
+            }
+        }
+    }
+    if judged < PORT_BLOCK_MIN_JUDGED || held * 4 < judged * 3 {
+        return None;
+    }
+    let ports: Vec<u16> = made.iter().map(|sample| sample.mapped.port()).collect();
+    estimate_port_block(&ports)
+}
+
 impl Model {
     /// Reads the allocator from a survey. Samples may come in any order.
     pub fn read(samples: &[Sample]) -> Result<Self, Unusable> {
@@ -137,41 +360,107 @@ impl Model {
         Ok(Self { address, allocator: Allocator::of(&allocations) })
     }
 
+    /// Ranks up to `max_targets` ports by the probability that at least one of `own_flows` new
+    /// mappings opened toward a destination `lead_ms` after the survey began lands on that port.
+    ///
+    /// Uses [`spread`] for foreign-allocation drift and a log-space binomial tail around the mode
+    /// so large `own_flows` (e.g. `1024`) never underflows.
+    pub fn landing_ports(&self, lead_ms: u32, own_flows: u16, max_targets: u16) -> Vec<(u16, f64)> {
+        if own_flows == 0 || max_targets == 0 {
+            return Vec::new();
+        }
+        let cursors = match &self.allocator {
+            Allocator::Cursors(cursors) => cursors,
+            Allocator::Drawn { low, high } => {
+                if u32::from(high - low) >= WIDEST_WINDOW || *high < LOWEST_PORT {
+                    return Vec::new();
+                }
+                let lo = (*low).max(LOWEST_PORT);
+                let hi = *high;
+                let width = f64::from(hi - lo) + 1.0;
+                let prob = -((f64::from(own_flows)) * (-1.0 / width).ln_1p()).exp_m1();
+                let mid = low + (high - low) / 2;
+                let mut out = Vec::new();
+                if mid >= lo && mid <= hi {
+                    out.push((mid, prob));
+                }
+                let max_offset = (hi - lo).max(1);
+                for offset in 1..=max_offset {
+                    if out.len() >= usize::from(max_targets) {
+                        break;
+                    }
+                    if let Some(up) = mid.checked_add(offset) {
+                        if up >= lo && up <= hi {
+                            out.push((up, prob));
+                        }
+                    }
+                    if out.len() >= usize::from(max_targets) {
+                        break;
+                    }
+                    if let Some(down) = mid.checked_sub(offset) {
+                        if down >= lo && down <= hi {
+                            out.push((down, prob));
+                        }
+                    }
+                }
+                out.truncate(usize::from(max_targets));
+                return out;
+            }
+            Allocator::Point { .. } => return Vec::new(),
+        };
+        let total: f64 = cursors.iter().map(|cursor| f64::from(cursor.landings)).sum();
+        if total <= 0.0 {
+            return Vec::new();
+        }
+        // Track per-port `(miss_prob, best_steps)` so multiple cursors predicting the same port
+        // combine cleanly and exact probability ties prefer the furthest step (matching `meet`).
+        let mut by_port: BTreeMap<u16, (f64, u32)> = BTreeMap::new();
+        for cursor in cursors {
+            let Some((low, terms)) = spread(cursor.foreign, cursor.watched_ms, lead_ms.saturating_sub(cursor.at_ms)) else {
+                continue;
+            };
+            let landed = at_least(own_flows, f64::from(cursor.landings) / total);
+            let max_steps = low + terms.len() as u32 + u32::from(own_flows);
+            for steps in (low + 1)..=max_steps {
+                let start_before = low.max(steps.saturating_sub(u32::from(own_flows)));
+                let end_before = (low + terms.len() as u32).min(steps);
+                if start_before >= end_before {
+                    continue;
+                }
+                let mut chance = 0.0;
+                for before in start_before..end_before {
+                    let term = terms[(before - low) as usize];
+                    let need = (steps - before) as usize;
+                    chance += term * landed[need];
+                }
+                if chance <= 0.0 {
+                    continue;
+                }
+                let Some(port) = cursor.port(steps) else { continue };
+                let clamped = chance.min(1.0);
+                by_port
+                    .entry(port)
+                    .and_modify(|(miss, best_steps)| {
+                        *miss *= 1.0 - clamped;
+                        *best_steps = (*best_steps).max(steps);
+                    })
+                    .or_insert((1.0 - clamped, steps));
+            }
+        }
+        let mut ranked: Vec<(u16, f64, u32)> = by_port
+            .into_iter()
+            .map(|(port, (miss, steps))| (port, (1.0 - miss).clamp(0.0, 1.0), steps))
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0)));
+        ranked.truncate(usize::from(max_targets));
+        ranked.into_iter().map(|(port, prob, _)| (port, prob)).collect()
+    }
+
     /// The port likeliest to be taken when `sockets` new sockets are opened toward one destination
     /// `lead_ms` after the survey began: where a peer that has no one port of its own to give
     /// sends from all of its sockets. `None` when no port can be named.
-    ///
-    /// The sockets that land on a cursor take the ports after whatever other traffic took first.
-    /// So the port `k` steps on is taken when fewer than `k` foreign mappings came before and
-    /// enough sockets landed on the cursor to reach it. Among draws from a block every port is as
-    /// likely, and the middle of what was seen is the surest to lie inside the block.
     pub fn meet(&self, lead_ms: u32, sockets: u16) -> Option<u16> {
-        let cursors = match &self.allocator {
-            Allocator::Cursors(cursors) => cursors,
-            Allocator::Drawn { low, high } => return Some(low + (high - low) / 2).filter(|port| u32::from(high - low) < WIDEST_WINDOW && *port >= LOWEST_PORT),
-            Allocator::Point { .. } => return None,
-        };
-        let total: f64 = cursors.iter().map(|cursor| f64::from(cursor.landings)).sum();
-        cursors
-            .iter()
-            .filter_map(|cursor| {
-                let (low, terms) = spread(cursor.foreign, cursor.watched_ms, lead_ms.saturating_sub(cursor.at_ms))?;
-                let landed = at_least(sockets, f64::from(cursor.landings) / total);
-                (1..=low + terms.len() as u32 + u32::from(sockets))
-                    .filter_map(|steps| {
-                        let chance: f64 = terms
-                            .iter()
-                            .enumerate()
-                            .map(|(index, term)| (low + index as u32, term))
-                            .filter(|(before, _)| *before < steps)
-                            .map(|(before, term)| term * landed.get((steps - before) as usize).copied().unwrap_or(0.0))
-                            .sum();
-                        Some((chance, cursor.port(steps)?))
-                    })
-                    .max_by(|a, b| a.0.total_cmp(&b.0))
-            })
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, port)| port)
+        self.landing_ports(lead_ms, sockets, 1).first().map(|&(port, _)| port)
     }
 
     /// The ports a peer allowed `packets` should send to for a mapping made `lead_ms` after the
@@ -246,13 +535,46 @@ impl Model {
         cursors
             .iter()
             .zip(reaches)
-            .filter_map(|(cursor, reach)| {
-                let reach = reach?;
-                let (first, last) = reach.taken?;
-                Some(Window { first: cursor.port(reach.low + first as u32 + 1)?, step: cursor.step, count: (last - first + 1) as u16 })
+            .flat_map(|(cursor, reach)| {
+                let Some(reach) = reach else { return Vec::new() };
+                let Some((first, last)) = reach.taken else { return Vec::new() };
+                split_window(cursor, reach.low + first as u32 + 1, (last - first + 1) as u16)
             })
             .collect()
     }
+}
+
+/// Splits a possibly wrapped cursor range into 1–2 strictly linear non-wrapping [`Window`]s
+/// inside `[LOWEST_PORT..=u16::MAX]` so wire invariants remain satisfied.
+fn split_window(cursor: &Cursor, steps_start: u32, count: u16) -> Vec<Window> {
+    let mut windows = Vec::new();
+    let mut start_port: Option<u16> = None;
+    let mut prev_port = 0u16;
+    let mut run_len = 0u16;
+    for offset in 0..u32::from(count) {
+        let Some(port) = cursor.port(steps_start + offset) else { break };
+        match start_port {
+            None => {
+                start_port = Some(port);
+                prev_port = port;
+                run_len = 1;
+            }
+            Some(_) if i32::from(port) == i32::from(prev_port) + i32::from(cursor.step) => {
+                prev_port = port;
+                run_len += 1;
+            }
+            Some(first) => {
+                windows.push(Window { first, step: cursor.step, count: run_len });
+                start_port = Some(port);
+                prev_port = port;
+                run_len = 1;
+            }
+        }
+    }
+    if let Some(first) = start_port {
+        windows.push(Window { first, step: cursor.step, count: run_len });
+    }
+    windows
 }
 
 /// `count` ports from `first` in steps of `step`.
@@ -332,7 +654,22 @@ fn cursors(allocations: &[(u32, u16)]) -> Option<Vec<Cursor>> {
     if odds <= 0.0 {
         return None;
     }
-    let mut cursors: Vec<Cursor> = runs.iter().map(|run| cursor(run)).collect();
+    let mut cursors: Vec<Cursor> = Vec::with_capacity(runs.len());
+    let mut multi_port_valid = false;
+    for run in &runs {
+        let mut unique_rels: Vec<i64> = run.iter().map(|&(_, _, rel)| rel).collect();
+        unique_rels.sort_unstable();
+        unique_rels.dedup();
+        if let Some(c) = cursor(run) {
+            if unique_rels.len() >= 2 {
+                multi_port_valid = true;
+            }
+            cursors.push(c);
+        }
+    }
+    if !multi_port_valid {
+        return None;
+    }
     // A port seen once may be a cursor of its own. It is kept with the step the believed ones
     // have and the traffic they showed together.
     let believed = |cursor: &&Cursor| usize::from(cursor.landings) >= BELIEVED;
@@ -345,21 +682,12 @@ fn cursors(allocations: &[(u32, u16)]) -> Option<Vec<Cursor>> {
     Some(cursors)
 }
 
-/// The runs of ports that follow one another, and the logarithm of how many times likelier the
-/// ports are as followers of cursors than as draws.
-///
-/// As a follower a port belongs to one of the runs so far, each as likely as another. Most often
-/// it lies past one of the run's two ends, `g` ports out with a chance that falls as `1/g` up to
-/// [`MAX_GAP`], which favours no step and no direction; now and then ([`LATE`]) it is a port
-/// between the ends that no mapping holds yet. As the first of a cursor it may be any port. A
-/// port joins the run that gives it the larger chance. As a draw, a port is one of those left in
-/// a set as large as the span the ports cover, and no smaller than [`SMALLEST_SET`].
-fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16)>>, f64) {
+fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16, i64)>>, f64) {
     let ports = || allocations.iter().map(|&(_, port)| f64::from(port));
     let set = (ports().fold(f64::MIN, f64::max) - ports().fold(f64::MAX, f64::min) + 1.0).max(SMALLEST_SET);
-    let every = f64::from(u16::MAX - LOWEST_PORT) + 1.0;
+    let every = f64::from(PORT_SPAN);
     let gaps: f64 = (1..=MAX_GAP).map(|gap| 1.0 / f64::from(gap)).sum();
-    let mut runs: Vec<Vec<(u32, u16)>> = Vec::new();
+    let mut runs: Vec<Vec<(u32, u16, i64)>> = Vec::new();
     let mut odds = 0.0;
     for (index, &(at_ms, port)) in allocations.iter().enumerate() {
         // The chance of this port as a follower of each run, and the run that gives the most.
@@ -367,32 +695,39 @@ fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16)>>, f64) {
             .iter()
             .enumerate()
             .filter_map(|(run_index, run)| {
-                let members = || run.iter().map(|&(_, member)| i32::from(member));
-                let (low, high, port) = (members().min()?, members().max()?, i32::from(port));
-                let beyond = (low - port).max(port - high);
+                let anchor = run[0].1;
+                let low = run.iter().map(|&(_, _, rel)| rel).min()?;
+                let high = run.iter().map(|&(_, _, rel)| rel).max()?;
+                let mid = (low + high) / 2;
+                let mid_port = port_at(anchor, mid);
+                let rel = mid + i64::from(port_delta(mid_port, port));
+                let beyond = (low - rel).max(rel - high);
                 let chance = match beyond {
-                    1..=MAX_GAP => (1.0 - LATE) / 2.0 / (f64::from(beyond) * gaps),
+                    1..=32 if beyond <= i64::from(MAX_GAP) => (1.0 - LATE) / 2.0 / (beyond as f64 * gaps),
                     // A port a mapping already holds cannot be given again.
-                    _ if beyond < 0 && members().all(|member| member != port) => LATE / f64::from(high - low + 1),
+                    _ if beyond < 0 && run.iter().all(|&(_, member, _)| member != port) => LATE / (high - low + 1) as f64,
                     _ => return None,
                 };
-                Some((chance, run_index))
+                Some((chance, run_index, rel))
             })
             .max_by(|a, b| a.0.total_cmp(&b.0));
         let drawn = 1.0 / (set - index as f64).max(1.0);
         match follows {
-            Some((chance, run_index)) => {
+            Some((chance, run_index, rel)) => {
                 odds += ((1.0 - NEW_CURSOR) / runs.len() as f64 * chance / drawn).ln();
-                runs[run_index].push((at_ms, port));
+                runs[run_index].push((at_ms, port, rel));
             }
             None => {
                 if !runs.is_empty() {
                     odds += (NEW_CURSOR / every / drawn).ln();
                 }
                 // A port seen twice stays with the run that has it; any other begins one.
-                match runs.iter().position(|run| run.iter().any(|&(_, member)| member == port)) {
-                    Some(held) => runs[held].push((at_ms, port)),
-                    None => runs.push(vec![(at_ms, port)]),
+                match runs.iter().position(|run| run.iter().any(|&(_, member, _)| member == port)) {
+                    Some(held) => {
+                        let rel = runs[held].iter().find(|&&(_, member, _)| member == port).unwrap().2;
+                        runs[held].push((at_ms, port, rel));
+                    }
+                    None => runs.push(vec![(at_ms, port, 0)]),
                 }
             }
         }
@@ -400,29 +735,42 @@ fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16)>>, f64) {
     (runs, odds)
 }
 
-/// The cursor a run of ports shows. It moves the way its ports did between the earliest and the
-/// latest of them, upward when they do not say, and it stands on the port furthest that way.
-fn cursor(run: &[(u32, u16)]) -> Cursor {
-    let times = || run.iter().map(|&(at_ms, _)| at_ms);
+/// The cursor a run of unrolled `(at_ms, port, rel)` samples shows, or `None` when its gaps
+/// violate `MAX_STEP` consistency (`divisor > MAX_STEP`) or a 3-sample run has ambiguous unequal
+/// non-unit gaps.
+fn cursor(run: &[(u32, u16, i64)]) -> Option<Cursor> {
+    let anchor = run.first()?.1;
+    let times = || run.iter().map(|&(at_ms, _, _)| at_ms);
     let (first_ms, at_ms) = (times().min().unwrap_or(0), times().max().unwrap_or(0));
-    let earliest = run.iter().filter(|(at, _)| *at == first_ms).map(|&(_, port)| port).min().unwrap_or(0);
-    let latest = run.iter().filter(|(at, _)| *at == at_ms).map(|&(_, port)| port).max().unwrap_or(0);
-    let mut ports: Vec<u16> = run.iter().map(|&(_, port)| port).collect();
-    ports.sort_unstable();
-    ports.dedup();
-    let divisor = ports.windows(2).fold(0, |divisor, pair| gcd(divisor, u32::from(pair[1] - pair[0])));
-    let step = if (1..=MAX_STEP).contains(&divisor) { divisor as i32 } else { 1 };
-    let (low, high) = (ports[0], ports[ports.len() - 1]);
-    let foreign = u32::from(high - low) / step as u32 + 1 - ports.len() as u32;
-    let downward = latest < earliest;
-    Cursor {
-        last: if downward { low } else { high },
+    let earliest_rel = run.iter().filter(|(at, _, _)| *at == first_ms).map(|&(_, _, rel)| rel).min().unwrap_or(0);
+    let latest_rel = run.iter().filter(|(at, _, _)| *at == at_ms).map(|&(_, _, rel)| rel).max().unwrap_or(0);
+    let mut rels: Vec<i64> = run.iter().map(|&(_, _, rel)| rel).collect();
+    rels.sort_unstable();
+    rels.dedup();
+    let (low_rel, high_rel) = (rels[0], rels[rels.len() - 1]);
+    let (step, foreign) = if rels.len() == 1 {
+        (1i32, 0u32)
+    } else {
+        let gaps: Vec<u32> = rels.windows(2).map(|pair| (pair[1] - pair[0]) as u32).collect();
+        let divisor = gaps.iter().copied().fold(0, gcd);
+        if divisor == 0 || divisor > MAX_STEP {
+            return None;
+        }
+        if rels.len() == 3 && gaps[0] != gaps[1] && gaps[0].min(gaps[1]) > 1 {
+            return None;
+        }
+        let foreign = ((high_rel - low_rel) as u32) / divisor + 1 - rels.len() as u32;
+        (divisor as i32, foreign)
+    };
+    let downward = latest_rel < earliest_rel;
+    Some(Cursor {
+        last: port_at(anchor, if downward { low_rel } else { high_rel }),
         at_ms,
         step: if downward { -step } else { step } as i16,
         landings: run.len() as u16,
         foreign: foreign.min(u32::from(u16::MAX)) as u16,
         watched_ms: at_ms - first_ms,
-    }
+    })
 }
 
 /// The chance of each count of foreign allocations `lead_ms` after a cursor showed `foreign` of
@@ -457,24 +805,50 @@ fn spread(foreign: u16, watched_ms: u32, lead_ms: u32) -> Option<(u32, Vec<f64>)
 }
 
 /// For each count up to `trials`, the chance that at least so many of `trials` land where each
-/// lands with chance `share`.
+/// lands with chance `share`, computed in log space around the mode so large `trials` never underflow.
 fn at_least(trials: u16, share: f64) -> Vec<f64> {
-    let trials = usize::from(trials);
-    let mut exactly = vec![0.0; trials + 1];
+    let n = usize::from(trials);
+    let mut tail = vec![0.0; n + 1];
+    if n == 0 || share <= 0.0 {
+        tail[0] = 1.0;
+        return tail;
+    }
     if share >= 1.0 {
-        exactly[trials] = 1.0;
-    } else {
-        exactly[0] = (1.0 - share).powi(trials as i32);
-        for count in 0..trials {
-            exactly[count + 1] = exactly[count] * (trials - count) as f64 / (count + 1) as f64 * share / (1.0 - share);
+        tail.fill(1.0);
+        return tail;
+    }
+    let mut ln_fact = vec![0.0f64; n + 1];
+    for k in 1..=n {
+        ln_fact[k] = ln_fact[k - 1] + (k as f64).ln();
+    }
+    let (ln_p, ln_q) = (share.ln(), (1.0 - share).ln());
+    let mode = (((n + 1) as f64) * share).floor().clamp(0.0, n as f64) as usize;
+    let log_pmf = |k: usize| {
+        ln_fact[n] - ln_fact[k] - ln_fact[n - k] + (k as f64) * ln_p + ((n - k) as f64) * ln_q
+    };
+    let mut pmf = vec![0.0; n + 1];
+    pmf[mode] = log_pmf(mode).exp();
+    for k in (mode + 1)..=n {
+        let lp = log_pmf(k);
+        if lp < -745.0 {
+            break;
         }
+        pmf[k] = lp.exp();
+    }
+    for k in (0..mode).rev() {
+        let lp = log_pmf(k);
+        if lp < -745.0 {
+            break;
+        }
+        pmf[k] = lp.exp();
     }
     let mut total = 0.0;
-    for chance in exactly.iter_mut().rev() {
-        total += *chance;
-        *chance = total;
+    for k in (0..=n).rev() {
+        total += pmf[k];
+        tail[k] = total.min(1.0);
     }
-    exactly
+    tail[0] = 1.0;
+    tail
 }
 
 fn gcd(a: u32, b: u32) -> u32 {
@@ -613,8 +987,12 @@ mod tests {
         let busy = model(2, &[40_000, 40_003, 40_004, 40_008, 40_010, 40_012]);
         let (low, high) = range(7, 2_000, 300).unwrap();
         assert_eq!(busy.aim(lead(6), 1_024), [Window { first: 40_012 + 1 + low as u16, step: 1, count: (high - low + 1) as u16 }]);
-        // A counter that would run past the last port, and draws, give nothing to aim at.
-        assert!(model(1, &[65_533, 65_534, 65_535]).aim(lead(3), 1_024).is_empty());
+        // A counter past the last port wraps cleanly to `LOWEST_PORT..`, while draws give nothing.
+        let wrapped = model(1, &[65_533, 65_534, 65_535]).aim(lead(3), 1_024);
+        assert_eq!(wrapped.len(), 1);
+        assert_eq!(wrapped[0].first, LOWEST_PORT);
+        assert_eq!(wrapped[0].step, 1);
+        assert!(wrapped[0].count >= 3);
         assert!(model(2, &[51_200, 60_011, 50_333, 64_100, 57_000, 52_048]).aim(lead(6), 1_024).is_empty());
 
         // Sixty foreign allocations in a tenth of a second: a tenth of a second on, the cursor may
@@ -654,7 +1032,123 @@ mod tests {
         assert_eq!(Model { address: WAN, allocator: Allocator::Drawn { low: 5_150, high: 64_100 } }.meet(0, 8), None);
         assert_eq!(model(1, &[40_000, 40_000, 40_000]).meet(0, 8), None);
         // The chances of at least none, one, two and three of three at a half each.
-        assert_eq!(at_least(3, 0.5), [1.0, 0.875, 0.5, 0.125]);
+        let tail = at_least(3, 0.5);
+        for (got, want) in tail.iter().zip([1.0, 0.875, 0.5, 0.125]) {
+            assert!((got - want).abs() < 1e-12, "got {tail:?}");
+        }
+        // Large trial count never underflows around the mode.
+        let big = at_least(1024, 0.5);
+        assert!((big[0] - 1.0).abs() < 1e-12);
+        assert!((big[512] - 0.51247).abs() < 0.01, "big[512] = {}", big[512]);
+        assert!(big[1024] >= 0.0 && big[1024] < 1e-100);
+    }
+
+    #[test]
+    fn wrap_around_and_step_hygiene() {
+        assert_eq!(wrap_port(65_535, 1), LOWEST_PORT);
+        assert_eq!(wrap_port(LOWEST_PORT, -1), u16::MAX);
+        // Upward wrap across 65535 -> 1024 stays one cursor with zero foreign count.
+        assert_eq!(
+            model(1, &[65_534, 65_535, 1_024, 1_025]).allocator,
+            counter(1_025, 1_200, 1, 4, 0)
+        );
+        // Downward wrap across 1024 -> 65535 stays one cursor with zero foreign count.
+        assert_eq!(
+            model(1, &[1_025, 1_024, 65_535, 65_534]).allocator,
+            counter(65_534, 1_200, -1, 4, 0)
+        );
+        // Aim that straddles the wrap splits into two strictly linear windows inside [1024..=65535].
+        let straddle = model(1, &[65_532, 65_533, 65_534]).aim(lead(3), 1_024);
+        assert_eq!(straddle.len(), 2, "{straddle:?}");
+        assert_eq!(straddle[0], Window { first: 65_535, step: 1, count: 1 });
+        assert_eq!(straddle[1].first, LOWEST_PORT);
+        assert_eq!(straddle[1].step, 1);
+        for w in &straddle {
+            let last = i32::from(w.first) + i32::from(w.step) * (i32::from(w.count) - 1);
+            assert!(w.count > 0 && w.first >= LOWEST_PORT && (i32::from(LOWEST_PORT)..=i32::from(u16::MAX)).contains(&last));
+        }
+        // MAX_STEP hygiene: 16 < divisor <= MAX_GAP must NOT force step = 1 with fake foreign.
+        assert!(matches!(
+            Allocator::of(&timed(&[10_000, 40_000, 40_020, 40_040])),
+            Allocator::Drawn { .. }
+        ));
+        // A 3-sample run with unequal non-unit gaps must NOT invent step = 1 and fake foreign.
+        assert!(matches!(
+            Allocator::of(&timed(&[10_000, 40_000, 40_020, 40_039])),
+            Allocator::Drawn { .. }
+        ));
+        assert!(matches!(
+            Allocator::of(&timed(&[10_000, 40_000, 40_005, 40_008])),
+            Allocator::Drawn { .. }
+        ));
+    }
+
+    #[test]
+    fn granularity_filtering_and_port_block_inference() {
+        // 1-IP dual-port survey must NOT claim EndpointIndependent (fixes ADM-as-Point bug).
+        let one_ip = [
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.1:3478".parse().unwrap(), sent_ms: 0, mapped: SocketAddrV4::new(WAN, 40_000) },
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.1:3479".parse().unwrap(), sent_ms: 10, mapped: SocketAddrV4::new(WAN, 40_000) },
+        ];
+        assert_eq!(granularity(&one_ip), Ok(Granularity::AddressDependent));
+
+        // Multi-IP same port -> EndpointIndependent.
+        assert_eq!(granularity(&survey(1, &[40_000, 40_000, 40_000])), Ok(Granularity::EndpointIndependent));
+
+        // Multi-IP differing + same-IP dual-port preserving -> AddressDependent.
+        let adm = [
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.1:3478".parse().unwrap(), sent_ms: 0, mapped: SocketAddrV4::new(WAN, 40_000) },
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.1:3479".parse().unwrap(), sent_ms: 10, mapped: SocketAddrV4::new(WAN, 40_000) },
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.2:3478".parse().unwrap(), sent_ms: 20, mapped: SocketAddrV4::new(WAN, 40_001) },
+        ];
+        assert_eq!(granularity(&adm), Ok(Granularity::AddressDependent));
+
+        // Same-IP dual-port differing -> AddressAndPortDependent.
+        let apdm = [
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.1:3478".parse().unwrap(), sent_ms: 0, mapped: SocketAddrV4::new(WAN, 40_000) },
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.1:3479".parse().unwrap(), sent_ms: 10, mapped: SocketAddrV4::new(WAN, 40_001) },
+            Sample { socket: 0, local_port: 50_000, observer: "198.51.100.2:3478".parse().unwrap(), sent_ms: 20, mapped: SocketAddrV4::new(WAN, 40_002) },
+        ];
+        assert_eq!(granularity(&apdm), Ok(Granularity::AddressAndPortDependent));
+
+        // RFC 5780 filtering probes.
+        assert_eq!(Filtering::from_probes(Some(true), Some(true)), Filtering::EndpointIndependent);
+        assert_eq!(Filtering::from_probes(Some(true), None), Filtering::EndpointIndependent);
+        assert_eq!(Filtering::from_probes(Some(false), Some(true)), Filtering::AddressDependent);
+        assert_eq!(Filtering::from_probes(None, Some(true)), Filtering::AddressDependent);
+        assert_eq!(Filtering::from_probes(Some(false), Some(false)), Filtering::AddressAndPortDependent);
+        assert_eq!(Filtering::from_probes(None, None), Filtering::AddressAndPortDependent);
+
+        // Unaligned real-world block 60523..=60579 across 3 observer IPs.
+        let mut state = 42u64;
+        let block_samples: Vec<Sample> = (0..24u32)
+            .map(|i| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let port = 60_523 + ((state >> 33) % 57) as u16;
+                Sample {
+                    socket: (i / 3) as u16,
+                    local_port: 50_000 + (i / 3) as u16,
+                    observer: SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 1 + (i % 3) as u8), 3478),
+                    sent_ms: i * 50,
+                    mapped: SocketAddrV4::new(WAN, port),
+                }
+            })
+            .collect();
+        let pb = port_block(&block_samples).expect("real-world unaligned block");
+        assert!(pb.observed_low >= 60_523 && pb.observed_high <= 60_579);
+        assert!(pb.low <= 60_523 && pb.high >= 60_579 && pb.len() <= 128);
+
+        // Full-range draws do not produce a PortBlock.
+        let wide = survey(2, &[51_200, 60_011, 50_333, 64_100, 57_000, 52_048, 9_100, 23_456, 31_000, 44_777, 12_345, 38_080]);
+        assert!(port_block(&wide).is_none());
+
+        // landing_ports with 1024 flows on 2 shared cursors ranks without underflow.
+        let two = |last| Cursor { last, at_ms: 1_000, step: 1, landings: 6, foreign: 0, watched_ms: 1_000 };
+        let shared = Model { address: WAN, allocator: Allocator::Cursors(vec![two(40_000), two(50_000)]) };
+        let ranked = shared.landing_ports(1_300, 1024, 1024);
+        assert_eq!(ranked.len(), 1024);
+        assert!(ranked[0].1 > 0.99, "top prob = {}", ranked[0].1);
+        assert!(ranked.iter().all(|&(_, p)| p.is_finite() && (0.0..=1.0).contains(&p)));
     }
 
     #[test]

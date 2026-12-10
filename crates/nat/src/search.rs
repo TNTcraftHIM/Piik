@@ -4,7 +4,7 @@
 //! The side that cannot say opens a pool of sockets and sends from each to the one endpoint of
 //! the side that can. The side that can then sends to ports of the pool's address until a packet
 //! reaches a pool mapping. Which ports it sends to, and in which order, is this module.
-use crate::mapping::LOWEST_PORT;
+use crate::mapping::{PortBlock, LOWEST_PORT};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// `parts` ports, one drawn from `draw` inside each of `parts` equal parts of the range from
@@ -62,6 +62,121 @@ pub fn dealt_targets<E>(
         }
     }
     Ok(targets)
+}
+
+/// Bit-reversed stratified permutation covering `[low..=high]` exactly once with even early density.
+pub fn block_order(low: u16, high: u16, start: u16) -> Vec<u16> {
+    if low > high {
+        return Vec::new();
+    }
+    let len = u32::from(high - low) + 1;
+    if len == 1 {
+        return vec![low];
+    }
+    let pow2 = len.next_power_of_two();
+    let shift = u32::BITS - pow2.trailing_zeros();
+    let rot = u32::from(start) % len;
+    let mut out = Vec::with_capacity(len as usize);
+    for index in 0..pow2 {
+        let slot = index.reverse_bits() >> shift;
+        if slot < len {
+            out.push(low + ((slot + rot) % len) as u16);
+        }
+    }
+    out
+}
+
+/// Stratified target order for a [`PortBlock`]: visits `[observed_low..=observed_high]` in
+/// bit-reversed order first, then interleaves the lower `[low..observed_low)` and upper
+/// `(observed_high..=high]` margins in bit-reversed order, capped at `max_ports`.
+pub fn focused_block_prefix(block: PortBlock, max_ports: u16, start: u16) -> Vec<u16> {
+    let cap = usize::from(max_ports);
+    if cap == 0 || block.low > block.high {
+        return Vec::new();
+    }
+    let obs_low = block.observed_low.max(block.low).min(block.high);
+    let obs_high = block.observed_high.max(obs_low).min(block.high);
+    let mut out = block_order(obs_low, obs_high, start);
+    if out.len() >= cap {
+        out.truncate(cap);
+        return out;
+    }
+    let left = if block.low < obs_low {
+        block_order(block.low, obs_low - 1, start.wrapping_add(1))
+    } else {
+        Vec::new()
+    };
+    let right = if obs_high < block.high {
+        block_order(obs_high + 1, block.high, start.wrapping_add(2))
+    } else {
+        Vec::new()
+    };
+    let (mut li, mut ri) = (0usize, 0usize);
+    while out.len() < cap && (li < left.len() || ri < right.len()) {
+        if li < left.len() {
+            out.push(left[li]);
+            li += 1;
+        }
+        if out.len() < cap && ri < right.len() {
+            out.push(right[ri]);
+            ri += 1;
+        }
+    }
+    out
+}
+
+/// One `(socket, target_port)` flow emitted by [`block_flows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Flow {
+    pub socket: u16,
+    pub target_port: u16,
+}
+
+/// Emits `total_flows` distinct `(socket, target_port)` pairs over `targets` using the minimum
+/// socket count `ceil(total_flows / unique_targets.len())`.
+///
+/// Interleaves bit-reversed permutations with golden-ratio per-socket phase offsets so every early
+/// prefix spreads evenly across both sockets and target ports.
+pub fn block_flows(targets: &[u16], total_flows: u16, seed: u16) -> Vec<Flow> {
+    if targets.is_empty() || total_flows == 0 {
+        return Vec::new();
+    }
+    let mut unique = targets.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    let len = unique.len();
+    let total = usize::from(total_flows);
+    let sockets = total.div_ceil(len);
+    let base: Vec<usize> = if len == 1 {
+        vec![0]
+    } else {
+        let pow2 = (len as u32).next_power_of_two();
+        let shift = u32::BITS - pow2.trailing_zeros();
+        (0..pow2)
+            .map(|i| (i.reverse_bits() >> shift) as usize)
+            .filter(|&slot| slot < len)
+            .collect()
+    };
+    let seed_offset = usize::from(seed) % len;
+    let offsets: Vec<usize> = (0..sockets)
+        .map(|s| {
+            let step = ((s as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize % len;
+            (seed_offset + step) % len
+        })
+        .collect();
+    let mut flows = Vec::with_capacity(total);
+    for &slot in &base {
+        for (socket, &offset) in offsets.iter().enumerate() {
+            if flows.len() == total {
+                return flows;
+            }
+            flows.push(Flow {
+                socket: socket as u16,
+                target_port: unique[(slot + offset) % len],
+            });
+        }
+    }
+    flows
 }
 
 #[cfg(test)]
@@ -206,5 +321,58 @@ mod tests {
         // 256 mappings and 1,024 ports among 64,512: about 98 in 100 whatever the ports.
         let reached = (0..400).filter(|seed| packets_until_reached(*seed, Ports::Drawn, 0.0).is_some()).count();
         assert!(reached >= 380, "{reached} of 400");
+    }
+
+    #[test]
+    fn block_order_covers_range_once_with_even_early_density() {
+        let order = block_order(60_523, 60_579, 7);
+        assert_eq!(order.len(), 57);
+        let unique: HashSet<u16> = order.iter().copied().collect();
+        assert_eq!(unique.len(), 57);
+        assert!(order.iter().all(|&p| (60_523..=60_579).contains(&p)));
+        // First 4 probes span both halves of the block.
+        let mid = 60_551;
+        assert!(order[..4].iter().any(|&p| p < mid) && order[..4].iter().any(|&p| p >= mid));
+        assert!(block_order(200, 100, 0).is_empty());
+        assert_eq!(block_order(5000, 5000, 9), vec![5000]);
+    }
+
+    #[test]
+    fn focused_block_prefix_prioritizes_observed_core_then_interleaves_margins() {
+        let block = PortBlock { observed_low: 20_020, observed_high: 20_079, low: 20_000, high: 20_099 };
+        let full = focused_block_prefix(block, 200, 3);
+        assert_eq!(full.len(), 100);
+        // First 60 are strictly inside the observed range.
+        assert!(full[..60].iter().all(|&p| (20_020..=20_079).contains(&p)));
+        // Remaining 40 are margins, interleaved from both sides.
+        assert!(full[60..64].iter().any(|&p| p < 20_020) && full[60..64].iter().any(|&p| p > 20_079));
+        let capped = focused_block_prefix(block, 70, 3);
+        assert_eq!(capped.len(), 70);
+        assert_eq!(&capped[..60], &full[..60]);
+        assert_eq!(capped[60..].iter().filter(|&&p| p < 20_020).count(), 5);
+        assert_eq!(capped[60..].iter().filter(|&&p| p > 20_079).count(), 5);
+    }
+
+    #[test]
+    fn block_flows_uses_minimal_sockets_with_distinct_2d_flows() {
+        let targets: Vec<u16> = (20_000..20_256).collect();
+        let flows = block_flows(&targets, 600, 11);
+        assert_eq!(flows.len(), 600);
+        let max_socket = flows.iter().map(|f| f.socket).max().unwrap();
+        assert_eq!(max_socket, 2); // ceil(600 / 256) = 3 sockets: 0, 1, 2.
+        let unique: HashSet<Flow> = flows.iter().copied().collect();
+        assert_eq!(unique.len(), 600);
+        // Early 2D spread: first 3 flows hit all 3 sockets and 3 distinct ports.
+        assert_eq!(flows[0].socket, 0);
+        assert_eq!(flows[1].socket, 1);
+        assert_eq!(flows[2].socket, 2);
+        let first_ports: HashSet<u16> = flows[..3].iter().map(|f| f.target_port).collect();
+        assert_eq!(first_ports.len(), 3);
+        // Immune to double-bit-reversal when fed `focused_block_prefix`.
+        let block = PortBlock { observed_low: 20_000, observed_high: 20_255, low: 20_000, high: 20_255 };
+        let focused = focused_block_prefix(block, 256, 0);
+        let from_focused = block_flows(&focused, 512, 0);
+        let first_step = (i32::from(from_focused[2].target_port) - i32::from(from_focused[0].target_port)).abs();
+        assert!(first_step >= 64, "expected stratified jump, got {first_step}");
     }
 }
