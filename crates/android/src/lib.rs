@@ -5,7 +5,7 @@ use jni::{
     jni_mangle, jni_sig, jni_str,
     objects::{JClass, JObject, JString},
     refs::Global,
-    sys::{jint, jlong},
+    sys::{jboolean, jint, jlong},
     Env, EnvUnowned,
 };
 use piik_server::app::{self, Config};
@@ -43,6 +43,48 @@ pub fn nativeProjectionEvent<'local>(
         log::info!(target: "piik.capture", "Android capture={capture} {event}");
         Ok(())
     }).resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni_mangle("tv.piik.android.NativeRuntime")]
+pub fn nativeWebViewExited<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    role: JString<'local>,
+    kind: JString<'local>,
+) {
+    let _ = unowned
+        .with_env(|env| -> jni::errors::Result<()> {
+            let role = role.mutf8_chars(env)?.to_string();
+            let kind = kind.mutf8_chars(env)?.to_string();
+            let role = match role.as_str() {
+                "workspace" => "workspace",
+                _ => "other",
+            };
+            let kind = match kind.as_str() {
+                "render_process_crashed" => "render_process_crashed",
+                "render_process_killed" => "render_process_killed",
+                "webview_unavailable" => "webview_unavailable",
+                _ => "webview_error",
+            };
+            piik_native::diagnostics::webview_process_exited(role, kind);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni_mangle("tv.piik.android.NativeRuntime")]
+pub fn nativeWebViewSslError<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    primary_error: jint,
+    main_frame: jboolean,
+) {
+    let _ = unowned
+        .with_env(|_env| -> jni::errors::Result<()> {
+            piik_native::diagnostics::webview_ssl_error(primary_error, main_frame);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 fn java_result<T>(env: &mut Env, result: Result<T>) -> jni::errors::Result<T> {

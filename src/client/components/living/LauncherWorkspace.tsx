@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
 import { AppHeader } from "./Header";
@@ -48,6 +48,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
   const { t } = useCopy();
   const main = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const drawerHeading = useRef<HTMLHeadingElement>(null);
   const sidebarId = useId();
   const toggleId = useId(), sidebar = useRef<HTMLElement>(null);
   const [workspace, { narrow }] = useElementWidthLayout(() => window.innerWidth, launcherLayout);
@@ -55,6 +56,9 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
   const [drawerOpen, setDrawerOpen] = useState(false);
   if (!narrow && drawerOpen) setDrawerOpen(false);
   const sidebarOpen = narrow ? drawerOpen : sidebarExpanded;
+  useEffect(() => {
+    if (narrow && drawerOpen) drawerHeading.current?.focus({ preventScroll: true });
+  }, [narrow, drawerOpen]);
   useLayer(narrow && drawerOpen, () => {
     setDrawerOpen(false);
     sidebar.current?.ownerDocument.getElementById(toggleId)?.focus({ preventScroll: true });
@@ -65,20 +69,20 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
     main.current?.scrollIntoView({ block: "start" });
     heading.current?.focus({ preventScroll: true });
   }
-  const toggle = <SidebarToggle id={toggleId} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
+  const toggle = <SidebarToggle id={toggleId} size={narrow ? "compact" : "dense"} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
           onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />;
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
     data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
     <AppHeader {...header} homeHref="/client" leadingControl={<div className="lr-launcher-identity lr-embedded-actions">
       {narrow && toggle}
-      <SidebarHome label={t("brand.home")} onClick={goHome} />
+      <SidebarHome compact={narrow} label={t("brand.home")} onClick={goHome} />
       <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>
     </div>} />
     <WorkspaceSidebar inert={narrow && !drawerOpen || undefined} ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         {!narrow && toggle}
-        <h2 className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
-        {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="sliders" quiet size="dense" title="client.sites.manage" cap="client.sites.manage"
+        <h2 ref={drawerHeading} tabIndex={-1} className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
+        {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="sliders" quiet size={narrow ? "compact" : "dense"} title="client.sites.manage" cap="client.sites.manage"
           onClick={() => onManageBookmarks()} />}
       </SidebarHeading>
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>

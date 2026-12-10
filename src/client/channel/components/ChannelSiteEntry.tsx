@@ -37,9 +37,10 @@ export function SiteConnectionHelp({ checkSite, children }: { checkSite: boolean
 }
 
 /** Site connection precedes Welcome; room access stays with the room entry. */
-export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restoring = false }: {
+export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, diagnosticControl, restoring = false }: {
   restoring?: boolean;
   diagnosticAppPort?: number;
+  diagnosticControl?: React.ReactNode;
   channel: Pick<ChannelController, "connection" | "error" | "reconnect">;
   failure: ChannelErrorPresentation;
 }) {
@@ -54,20 +55,26 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, restorin
   const checkSite = unknownFailure && (retried || slow || channel.connection === "closed");
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
   const showFailure = !connecting || channel.error === "session_expired";
+  const reloadRequired = channel.error === "page_update_required" || channel.error === "room_runtime_unavailable";
+  const browserBlocked = channel.error === "webassembly_unavailable" || channel.error === "secure_context_required";
+  const nonNetworkError = reloadRequired || browserBlocked
+    || channel.error === "domain_update_required" || channel.error === "invalid_credential";
   const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
-  const report = <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />;
+  const report = diagnosticControl === undefined
+    ? <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />
+    : diagnosticControl;
   return <main className="c3-site-entry" aria-labelledby="c3-site-entry-title">
-    <PageStatus titleId="c3-site-entry-title" title={title} scene="signal-failed" waiting={connecting ? <WaitingGame /> : undefined}
+    <PageStatus titleId="c3-site-entry-title" title={title} scene={!connecting && nonNetworkError ? "warning" : "signal-failed"} waiting={connecting ? <WaitingGame /> : undefined}
       help={showConnectionHelp ? <SiteConnectionHelp key={String(checkSite)} checkSite={checkSite}>
         {report}
       </SiteConnectionHelp> : !connecting && report}>
       <p className="c3-site-entry-address">{location.host}</p>
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
       {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
-        : <Btn icon="refresh" tone="primary"
-            title={channel.error === "page_update_required" ? "common.refresh" : "channel.siteEntry.reconnect"}
-            cap={channel.error === "page_update_required" ? "common.refresh" : "channel.siteEntry.reconnect"}
-            onClick={channel.error === "page_update_required" ? () => window.location.reload() : channel.reconnect} />}
+        : !browserBlocked && <Btn icon="refresh" tone="primary"
+            title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
+            cap={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
+            onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />}
     </PageStatus>
   </main>;
 }

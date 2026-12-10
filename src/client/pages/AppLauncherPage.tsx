@@ -76,7 +76,7 @@ const launcherStateSchema = z.object({
     selected: z.string(),
   }).optional(),
 });
-const launcherResultSchema = z.object({ target: z.string().url(), localCertificate: localCertificateSchema.optional() }).strict();
+const launcherResultSchema = z.object({ target: z.string().url(), localCertificate: localCertificateSchema.optional() });
 const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
 
 export function AppLauncherPage() {

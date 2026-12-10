@@ -76,7 +76,7 @@ function readPredecessor(value: unknown) {
 const publicationBaseSchema = z.object({
   id, roomId: id, sessionId: id, userId: id,
   paused: z.boolean(),
-  audience: z.array(z.object({ sessionId: id, state: shortWireKey, controlling: z.boolean().optional(), helperSessionId: id.optional(), waitingReason: z.literal("capacity").optional() })),
+  audience: z.array(z.object({ sessionId: id, state: shortWireKey, controlling: z.boolean().optional(), helperSessionId: id.optional(), waitingReason: shortWireKey.optional() })),
 });
 export const publicationSchema = z.preprocess(readPredecessor, z.discriminatedUnion("kind", [
   publicationBaseSchema.extend({ kind: z.literal("screen"), predecessor: viewSourceSchema.optional(), directLimit: z.uint32().optional(), videoSettings: videoSettingsSchema.optional(), source: screenSourceSchema, title: z.string().nullable() }),
@@ -141,7 +141,8 @@ export type WatchByteSource = z.infer<typeof watchByteSourceSchema>;
 export type WatchMode = "direct" | "peer";
 export const watchBytePlanSchema = z.object({ roomId: id, activityId: z.uuid(), source: watchByteSourceSchema, upstream: z.uuid().nullable(), downstream: z.array(z.uuid()), receiving: z.boolean() });
 export type WatchBytePlan = z.infer<typeof watchBytePlanSchema>;
-export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewers: z.array(z.object({ sessionId: id, state: z.enum(["joined", "preparing", "active", "failed"]) })), byteSource: watchByteSourceSchema.optional() }));
+export type WatchViewing = "joined" | "preparing" | "active" | "failed";
+export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewers: z.array(z.object({ sessionId: id, state: shortWireKey })), byteSource: watchByteSourceSchema.optional() }));
 export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 const forwardingKinds = ["file", "voice", "screen"] as const;
@@ -433,7 +434,7 @@ export function createRoomCommand(settings: RoomSettings, serverHosted: boolean)
 export type ChannelCommand =
   | { type: "start_watch"; replaceId?: string; previousId?: string; roomId: string; id: string; source: WatchSource; playback: WatchPlayback; byteSource?: WatchByteSource }
   | { type: "update_watch"; roomId: string; id: string; playback: WatchPlayback }
-  | { type: "report_watch_viewing"; roomId: string; id: string; mode: WatchMode; state: WatchActivity["viewers"][number]["state"] }
+  | { type: "report_watch_viewing"; roomId: string; id: string; mode: WatchMode; state: WatchViewing }
   | { type: "join_watch"; roomId: string; id: string; mode: WatchMode | null }
   | { type: "set_watch_byte_source"; roomId: string; id: string; byteSource: WatchByteSource | null }
   | { type: "stop_watch"; successorScreenId?: string; roomId: string; id: string }

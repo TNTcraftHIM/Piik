@@ -2835,7 +2835,7 @@ impl Driver {
             .await;
             if let Err(error) = result {
                 log::warn!("Native pair update failed: {error}");
-                crate::diagnostics::rtc_pair(id, crate::diagnostics::RtcPairEvent::PairSetupFailed);
+                crate::diagnostics::rtc_pair_setup_failed(id);
                 self.fail(id, RetirementReason::SetupFailed).await;
             }
         }
@@ -4651,11 +4651,10 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
         }
         let normal = matches!(reason, RetirementReason::ProjectionRemoved | RetirementReason::DriverShutdown);
         let record = |fact| {
-            if normal {
-                crate::diagnostics::retired_rtc_sample(fact);
-            } else {
-                log::warn!(target: "piik.rtc", "{fact}");
-            }
+            crate::diagnostics::retired_rtc_sample(
+                if normal { log::Level::Info } else { log::Level::Warn },
+                fact,
+            );
         };
         match pair.pc.connection_metrics().await {
             Ok(measured) => {

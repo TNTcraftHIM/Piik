@@ -25,6 +25,8 @@ use tokio::sync::Notify;
 struct State {
     stop: bool,
     done: bool,
+    accepting: bool,
+    started: bool,
     limitation: Option<crate::capture::adaptation::LimitationDurations>,
     implementation: Option<EncoderImplementation>,
     output: VecDeque<gst::Sample>,
@@ -53,20 +55,40 @@ impl Shared {
         self.changed.notify_waiters();
     }
     /// Called by the sole appsink streaming callback, after pulling its sample.
-    fn deliver(&self, sample: gst::Sample) -> bool {
+    fn deliver(
+        &self,
+        sample: gst::Sample,
+        clock: &Clock,
+        family: VideoCodec,
+        implementation: Option<&EncoderImplementation>,
+    ) -> Result<bool> {
         let mut state = self.state.lock().unwrap();
-        if state.output.len() == 2 && !state.stop {
+        let accepting = |state: &State| state.accepting && !state.stop;
+        if state.output.len() == 2 && accepting(&state) {
             self.output_wait.fetch_add(1, Ordering::Release);
-            state = self.space.wait_while(state, |state| state.output.len() == 2 && !state.stop).unwrap();
+            state = self
+                .space
+                .wait_while(state, |state| state.output.len() == 2 && accepting(state))
+                .unwrap();
             self.output_wait.fetch_add(1, Ordering::Release);
         }
-        if state.stop {
-            return false;
+        if !accepting(&state) {
+            return Ok(false);
+        }
+        if !state.started {
+            let first = access_unit(&sample, clock)
+                .and_then(|frame| crate::media::encodings::first_codec(family, &frame));
+            if let Err(error) = first {
+                state.accepting = false;
+                return Err(error);
+            }
+            state.implementation = implementation.cloned();
+            state.started = true;
         }
         state.output.push_back(sample);
         drop(state);
         self.available.notify_one();
-        true
+        Ok(true)
     }
     fn supervise(&self, work: impl FnOnce() -> Result<()>) -> Result<()> {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
@@ -161,39 +183,28 @@ impl Encoding {
         settings: Settings,
         encoder: gst::Element,
     ) -> Result<Self> {
-        Self::start_inner(frames, settings, VideoCodec::H264, EncodingExecution::Auto, Some(encoder))
+        Self::start_inner(frames, settings, VideoCodec::H264, EncodingExecution::Auto, Some(vec![encoder]))
     }
     fn start_inner(
         frames: Frames,
         settings: Settings,
         codec: VideoCodec,
         execution: EncodingExecution,
-        encoder: Option<gst::Element>,
+        encoders: Option<Vec<gst::Element>>,
     ) -> Result<Self> {
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
         let clock = frames.clock();
-        // The callback pulls immediately; Shared::deliver owns the two queued AUs.
-        let sink = gst_app::AppSink::builder()
-            .caps(&encoded_caps(codec))
-            .sync(false)
-            .async_(false)
-            .wait_on_eos(false)
-            .build();
         let shared = Arc::new(Shared {
             encoder: super::super::adaptation::next_encoder_id(),
-            state: Mutex::new(State {
-                force: true,
-                ..State::default()
-            }),
             ..Shared::default()
         });
         let worker = shared.clone();
         let thread = thread::Builder::new()
             .name("piik-linux-encoding".into())
             .spawn(move || {
-                worker.supervise(|| runtime.block_on(run(&worker, frames, settings, codec, execution, sink, encoder)))
+                worker.supervise(|| runtime.block_on(run(&worker, frames, settings, codec, execution, encoders)))
             })?;
         Ok(Self {
             shared,
@@ -457,59 +468,6 @@ struct Codec {
 }
 impl Codec {
     fn new(
-        clock: &Clock,
-        settings: Settings,
-        codec: VideoCodec,
-        execution: EncodingExecution,
-        sink: gst_app::AppSink,
-        encoder: Option<gst::Element>,
-    ) -> Result<(Self, gst::bus::BusStream)> {
-        if let Some(encoder) = encoder {
-            return Self::attempt(clock, settings, codec, &sink, encoder);
-        }
-        let mut error = None::<anyhow::Error>;
-        for factory in encoder_factories(codec, execution) {
-            if let Some(previous) = error.take() {
-                log::info!(target: "piik.encoder", "Linux encoder initialization skipped: {previous:#}");
-            }
-            let attempt = factory
-                .create()
-                .build()
-                .map_err(anyhow::Error::from)
-                .and_then(|encoder| Self::attempt(clock, settings, codec, &sink, encoder));
-            match attempt {
-                Ok(codec) => return Ok(codec),
-                Err(failure) => {
-                    error =
-                        Some(failure.context(format!("{} initialization failed", factory.name())))
-                }
-            }
-        }
-        Err(error.unwrap_or_else(|| anyhow!("no {codec:?} encoder with live bitrate control")))
-    }
-    fn attempt(
-        clock: &Clock,
-        settings: Settings,
-        codec: VideoCodec,
-        sink: &gst_app::AppSink,
-        encoder: gst::Element,
-    ) -> Result<(Self, gst::bus::BusStream)> {
-        let result = Self::with_encoder(clock, settings, codec, sink, encoder);
-        if result.is_err() {
-            // with_encoder's Pipeline RAII has already moved the failed
-            // pipeline to NULL. Remove its sink before the next device attempt.
-            if let Some(parent) = sink
-                .parent()
-                .and_then(|parent| parent.downcast::<gst::Bin>().ok())
-            {
-                if let Err(error) = parent.remove(sink) {
-                    log::warn!("Linux encoder sink cleanup: {error}");
-                }
-            }
-        }
-        result
-    }
-    fn with_encoder(
         clock: &Clock,
         settings: Settings,
         codec: VideoCodec,
@@ -841,20 +799,82 @@ fn install_encoder_probes(
 async fn run(
     shared: &Arc<Shared>,
     frames: Frames,
-    settings: Settings,
+    mut settings: Settings,
     family: VideoCodec,
     execution: EncodingExecution,
-    sink: gst_app::AppSink,
-    encoder: Option<gst::Element>,
+    encoders: Option<Vec<gst::Element>>,
 ) -> Result<()> {
+    let factories = encoders
+        .is_none()
+        .then(|| encoder_factories(family, execution));
+    let mut candidates =
+        encoders
+            .into_iter()
+            .flatten()
+            .map(Ok)
+            .chain(factories.into_iter().flatten().map(|factory| {
+                factory
+                    .create()
+                    .build()
+                    .with_context(|| format!("{} initialization failed", factory.name()))
+            }));
+    let source = frames.control();
+    let mut error: Option<anyhow::Error> = None;
+    loop {
+        if source.is_stopped() {
+            return source.stopped().await;
+        }
+        if shared.state.lock().unwrap().stop {
+            return Ok(());
+        }
+        let Some(encoder) = candidates.next() else {
+            return Err(
+                error.unwrap_or_else(|| anyhow!("no {family:?} encoder with live bitrate control"))
+            );
+        };
+        if let Some(previous) = error.take() {
+            log::info!(target: "piik.encoder", "Linux encoder startup skipped: {previous:#}");
+        }
+        let failure = match encoder {
+            Ok(encoder) => {
+                let provider = encoder.name();
+                match run_pipeline(shared, &frames, &mut settings, family, encoder).await? {
+                    Some(error) => error.context(format!("{provider} encoding failed")),
+                    None => return Ok(()),
+                }
+            }
+            Err(error) => error,
+        };
+        if shared.state.lock().unwrap().started {
+            return Err(failure);
+        }
+        error = Some(failure);
+    }
+}
+
+/// Returns an encoder failure separately from capture termination or failure.
+async fn run_pipeline(
+    shared: &Arc<Shared>,
+    frames: &Frames,
+    settings: &mut Settings,
+    family: VideoCodec,
+    encoder: gst::Element,
+) -> Result<Option<anyhow::Error>> {
     let clock = frames.clock();
     let capture_timing = frames.timing() == FrameTiming::Capture;
     let requested_max = capture_timing.then_some(settings.fps);
     let source = frames.control();
-    let output_pad = sink
-        .static_pad("sink")
-        .context("encoded sink pad missing")?;
-    let (codec, messages) = Codec::new(&clock, settings, family, execution, sink.clone(), encoder)?;
+    let sink = gst_app::AppSink::builder()
+        .caps(&encoded_caps(family))
+        .sync(false)
+        .async_(false)
+        .wait_on_eos(false)
+        .build();
+    let output_pad = sink.static_pad("sink").context("encoded sink pad missing")?;
+    let (codec, messages) = match Codec::new(&clock, *settings, family, &sink, encoder) {
+        Ok(pipeline) => pipeline,
+        Err(error) => return Ok(Some(error)),
+    };
     let implementation = codec.encoder.factory().and_then(|factory| {
         let name = factory.name();
         let (provider, execution) = if factory
@@ -894,21 +914,46 @@ async fn run(
         }),
     }));
     if implementation.is_some() {
-        install_encoder_probes(&codec.encoder, &feedback, started, shared)?;
+        if let Err(error) = install_encoder_probes(&codec.encoder, &feedback, started, shared) {
+            return Ok(Some(error));
+        }
     }
-    // The pipeline destructor waits for streaming callbacks even on a bus error
-    // or panic. Release a full output handoff before that destructor can run.
+    // Close this handoff before dropping the pipeline. Its streaming callback
+    // can be waiting for space, and a retired attempt must not publish a frame.
     struct Delivery<'a>(&'a Shared);
     impl Drop for Delivery<'_> {
-        fn drop(&mut self) { self.0.stop(); }
+        fn drop(&mut self) {
+            let mut state = self.0.state.lock().unwrap();
+            state.accepting = false;
+            let started = state.started;
+            drop(state);
+            if started {
+                self.0.stop();
+            } else {
+                self.0.space.notify_all();
+            }
+        }
     }
     let _delivery = Delivery(shared);
+    {
+        let mut state = shared.state.lock().unwrap();
+        state.accepting = true;
+        state.force = true;
+        state.limitation = None;
+    }
     let handoff = shared.clone();
+    let output_clock = clock.clone();
     sink.set_callbacks(gst_app::AppSinkCallbacks::builder().new_sample(move |sink| {
         let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
-        if handoff.deliver(sample) { Ok(gst::FlowSuccess::Ok) } else { Err(gst::FlowError::Flushing) }
+        match handoff.deliver(sample, &output_clock, family, implementation.as_ref()) {
+            Ok(true) => Ok(gst::FlowSuccess::Ok),
+            Ok(false) => Err(gst::FlowError::Flushing),
+            Err(error) => {
+                gst::element_error!(sink, gst::StreamError::Encode, ("invalid initial picture: {error:#}"));
+                Err(gst::FlowError::Error)
+            }
+        }
     }).build());
-    let worker = Arc::downgrade(shared);
     let completed = feedback.clone();
     output_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
         if let Some(buffer) = info.buffer() {
@@ -922,15 +967,9 @@ async fn run(
                 buffer.size(),
                 buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
             );
-            if let Some(implementation) = &implementation {
-                if let Some(worker) = worker.upgrade() {
-                    worker.state.lock().unwrap().implementation.get_or_insert_with(|| implementation.clone());
-                }
-            }
         }
         gst::PadProbeReturn::Ok
     });
-    shared.available.notify_waiters();
     let mut input = codec.input.sink();
     let mut messages = messages.filter(|message| {
         futures_util::future::ready(matches!(
@@ -943,7 +982,7 @@ async fn run(
     let mut admission_rate = AdmissionRate::default();
     let mut input_rate = None;
     let mut last_rate_update_ms = 0;
-    let mut current = settings;
+    let mut current = *settings;
     let mut previous = None;
     let mut submitted: Option<(Instant, Instant)> = None;
     loop {
@@ -953,12 +992,15 @@ async fn run(
         let (force, next_bitrate) = {
             let mut state = shared.state.lock().unwrap();
             if state.stop {
-                return Ok(());
+                return Ok(None);
             }
             (state.force, state.bitrate.take())
         };
         if let Some(next) = next_bitrate {
-            codec.bitrate(next)?;
+            settings.bitrate = next;
+            if let Err(error) = codec.bitrate(next) {
+                return Ok(Some(error));
+            }
             current.bitrate = next;
             feedback.lock().unwrap().dropper.set_rates(
                 current.bitrate as f32 / 1_000.0,
@@ -967,18 +1009,15 @@ async fn run(
         }
         let raw = tokio::select! {
             biased;
-            _ = source.stopped() => {
-                frames.recv_after(None).await?;
-                return Ok(());
-            },
+            stopped = source.stopped() => return stopped.map(|()| None),
             message = messages.next() => {
-                return Err(message.as_deref().and_then(message_error)
-                    .unwrap_or_else(|| anyhow!("encoder bus closed")));
+                return Ok(Some(message.as_deref().and_then(message_error)
+                    .unwrap_or_else(|| anyhow!("encoder bus closed"))));
             },
             _ = &mut changed => continue,
             raw = frames.recv_after(if force && capture_timing { None } else { previous }) => match raw? {
                 Some(raw) => raw,
-                None => return Ok(()),
+                None => return Ok(None),
             },
         };
         let force = shared.state.lock().unwrap().force
@@ -1019,7 +1058,7 @@ async fn run(
         let next = restrictions.apply(
             Settings {
                 bitrate: current.bitrate,
-                ..settings
+                ..*settings
             }
             .fitted(f64::from(raw.info.width()), f64::from(raw.info.height())),
             requested_max,
@@ -1075,7 +1114,10 @@ async fn run(
             _ => gst::Fraction::new(settings.fps as i32, 1),
         });
         let rate = frame_limit.map_or(rate, |limit| rate.min(gst::Fraction::new(limit as i32, 1)));
-        let sample = codec.sample(raw, time, current, rate, duration, &clock, force)?;
+        let sample = match codec.sample(raw, time, current, rate, duration, &clock, force) {
+            Ok(sample) => sample,
+            Err(error) => return Ok(Some(error)),
+        };
         loop {
             let changed = shared.changed.notified();
             tokio::pin!(changed);
@@ -1083,12 +1125,15 @@ async fn run(
             let next_bitrate = {
                 let mut state = shared.state.lock().unwrap();
                 if state.stop {
-                    return Ok(());
+                    return Ok(None);
                 }
                 state.bitrate.take()
             };
             if let Some(next) = next_bitrate {
-                codec.bitrate(next)?;
+                settings.bitrate = next;
+                if let Err(error) = codec.bitrate(next) {
+                    return Ok(Some(error));
+                }
                 current.bitrate = next;
                 feedback.lock().unwrap().dropper.set_rates(
                     current.bitrate as f32 / 1_000.0,
@@ -1097,17 +1142,16 @@ async fn run(
             }
             tokio::select! {
                 biased;
-                _ = source.stopped() => {
-                    frames.recv_after(None).await?;
-                    return Ok(());
-                },
+                stopped = source.stopped() => return stopped.map(|()| None),
                 message = messages.next() => {
-                    return Err(message.as_deref().and_then(message_error)
-                        .unwrap_or_else(|| anyhow!("encoder bus closed")));
+                    return Ok(Some(message.as_deref().and_then(message_error)
+                        .unwrap_or_else(|| anyhow!("encoder bus closed"))));
                 },
                 _ = &mut changed => {},
                 sent = input.send(sample.clone()) => {
-                    sent?;
+                    if let Err(error) = sent {
+                        return Ok(Some(error.into()));
+                    }
                     break;
                 },
             }
@@ -1393,6 +1437,106 @@ mod tests {
             .and_then(|caps| caps.structure(0))
             .context("missing encoded caps")?;
         Ok((info.get("width")?, info.get("height")?))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn encoder_failure_retries_only_before_first_usable_picture() -> Result<()> {
+        use std::sync::atomic::AtomicBool;
+
+        gst::init()?;
+        let frames = Frames::new(FrameTiming::Capture)?;
+        let settings = Settings {
+            degradation_preference: piik_core::wire::DegradationPreference::Balanced,
+            width: 160,
+            height: 96,
+            fps: 30,
+            bitrate: 600_000,
+        };
+        let failing = software_encoder()?;
+        let winning = software_encoder()?;
+        let unused = software_encoder()?;
+        let first_failed_while_playing = Arc::new(AtomicBool::new(false));
+        let fail_winner = Arc::new(AtomicBool::new(false));
+        let unused_received_input = Arc::new(AtomicBool::new(false));
+        for (encoder, inject, observed) in [
+            (
+                &failing,
+                Arc::new(AtomicBool::new(true)),
+                first_failed_while_playing.clone(),
+            ),
+            (
+                &winning,
+                fail_winner.clone(),
+                Arc::new(AtomicBool::new(false)),
+            ),
+            (
+                &unused,
+                Arc::new(AtomicBool::new(false)),
+                unused_received_input.clone(),
+            ),
+        ] {
+            let pad = encoder
+                .static_pad("sink")
+                .context("missing fixture input pad")?;
+            let encoder = encoder.downgrade();
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                let encoder = encoder.upgrade().unwrap();
+                observed.store(
+                    encoder.current_state() == gst::State::Playing,
+                    Ordering::Release,
+                );
+                if inject.load(Ordering::Acquire) {
+                    gst::element_error!(
+                        encoder,
+                        gst::StreamError::Encode,
+                        ("injected encoder input failure")
+                    );
+                    gst::PadProbeReturn::Drop
+                } else {
+                    gst::PadProbeReturn::Ok
+                }
+            })
+            .context("could not inject encoder input failure")?;
+        }
+        let mut encoding = Encoding::start_inner(
+            frames.clone(),
+            settings,
+            VideoCodec::H264,
+            EncodingExecution::Auto,
+            Some(vec![failing.clone(), winning.clone(), unused.clone()]),
+        )?;
+        let implementation = encoding.control().implementation_reader();
+        assert_eq!(implementation(), None);
+        let captured = publish(&frames, 160, 96, 0)?;
+        let first = next(&mut encoding).await?;
+        assert!(first_failed_while_playing.load(Ordering::Acquire));
+        assert_eq!(failing.current_state(), gst::State::Null);
+        crate::media::encodings::first_codec(VideoCodec::H264, &first)?;
+        assert_eq!(dimensions(&first)?, (160, 96));
+        assert_eq!(first.presentation_time, captured);
+        assert_eq!(
+            implementation(),
+            Some(EncoderImplementation {
+                provider: Some("x264enc".into()),
+                execution: ActualEncoderExecution::Software,
+            })
+        );
+
+        fail_winner.store(true, Ordering::Release);
+        encoding.control().force_keyframe()?;
+        let error = next(&mut encoding).await.unwrap_err();
+        assert!(format!("{error:#}").contains("injected encoder input failure"));
+        let error = tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::task::spawn_blocking(move || encoding.stop()),
+        )
+        .await??
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("injected encoder input failure"));
+        assert_eq!(winning.current_state(), gst::State::Null);
+        assert!(!unused_received_input.load(Ordering::Acquire));
+        assert_eq!(implementation(), None);
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

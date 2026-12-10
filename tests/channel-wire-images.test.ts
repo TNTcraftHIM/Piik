@@ -5,6 +5,7 @@ import * as coreLimits from "../src/shared/core-limits";
 import { CHANNEL_EVENT_BYTES } from "../src/shared/core-limits";
 import { REACTION_IDS } from "../src/shared/room-interactions";
 import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, HISTORY_INLINE_IMAGES, messageSchema, sharableWatchURL, signalSchema, snapshotSchema, watchSourceSchema } from "../src/client/channel/protocol";
+import { roomSessionViewing } from "../src/client/channel/presentation";
 
 const picture = "data:image/png;base64,YWJj";
 const version = "a".repeat(64);
@@ -40,10 +41,17 @@ it("retains an unfamiliar original type in a file plan and rejects malformed nam
   expect(() => decode(new ChannelEventDecoder(), event)).toThrow();
 });
 
-it("rejects malformed or missing audience readiness", () => {
+it("rejects malformed or missing audience readiness and waiting reasons while keeping unfamiliar keys", () => {
+  const valid = { id: "screen", roomId: "room", sessionId: "host", userId: "user", kind: "screen", paused: false,
+    source: { kind: "screen", name: null }, title: null, audience: [{ sessionId: "endpoint", state: "future_state", waitingReason: "future_reason" }] };
+  expect(decode(new ChannelEventDecoder(), { type: "state", state: { ...snapshot(), publications: [valid] } }))
+    .toMatchObject({ state: { publications: [{ audience: [{ sessionId: "endpoint", state: "future_state", waitingReason: "future_reason" }] }] } });
   for (const state of [7, undefined, "", "not a wire key", "a".repeat(65)]) {
-    const publication = { id: "screen", roomId: "room", sessionId: "host", userId: "user", kind: "screen", paused: false,
-      source: { kind: "screen", name: null }, title: null, audience: [{ sessionId: "endpoint", state }] };
+    const publication = { ...valid, audience: [{ sessionId: "endpoint", state }] };
+    expect(() => decode(new ChannelEventDecoder(), { type: "state", state: { ...snapshot(), publications: [publication] } })).toThrow();
+  }
+  for (const waitingReason of [7, "", "not a wire key", "a".repeat(65)]) {
+    const publication = { ...valid, audience: [{ sessionId: "endpoint", state: "preparing", waitingReason }] };
     expect(() => decode(new ChannelEventDecoder(), { type: "state", state: { ...snapshot(), publications: [publication] } })).toThrow();
   }
 });
@@ -166,6 +174,14 @@ it("ignores extra members in watch state while validating known values", () => {
   expect(() => read(activity, { ...subscription, mode: "automatic" })).toThrow();
   expect(() => read(activity, subscription, { ...plan, source: { ...source, format: "playlist" } })).toThrow();
   expect(() => read(activity, subscription, { ...plan, receiving: "yes" })).toThrow();
+  const unfamiliarViewer = { ...activity, viewers: [{ sessionId: "viewer", state: "buffering_ahead" }] };
+  const decodedViewer = read(unfamiliarViewer);
+  expect(decodedViewer).toHaveProperty("state.watchActivities.0.viewers", [{ sessionId: "viewer", state: "buffering_ahead" }]);
+  if (decodedViewer?.type !== "state") throw new Error("Unexpected event");
+  expect(roomSessionViewing([], decodedViewer.state.watchActivities, [], { sessionId: "viewer", watchPlayers: new Map() })).toBe("joined");
+  for (const state of [7, undefined, "", "not a wire key", "a".repeat(65)]) {
+    expect(() => read({ ...activity, viewers: [{ sessionId: "viewer", state }] })).toThrow();
+  }
 });
 
 it("only a reply can carry a result, with a validated request ID and known payload", () => {

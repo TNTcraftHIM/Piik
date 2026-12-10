@@ -1319,9 +1319,25 @@ pub struct PublicationAudience {
     pub waiting_reason: Option<WaitingReason>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WaitingReason { Capacity }
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String", rename_all = "snake_case")]
+pub enum WaitingReason {
+    Capacity,
+    #[serde(untagged)]
+    Other(String),
+}
+
+impl TryFrom<String> for WaitingReason {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "capacity" => Ok(Self::Capacity),
+            key if short_wire_key(key) => Ok(Self::Other(value)),
+            _ => Err("invalid_waiting_reason"),
+        }
+    }
+}
 
 /// A viewer's observed delivery state, published alongside the subscription.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -1924,13 +1940,57 @@ pub struct WatchActivity {
     pub byte_source: Option<WatchByteSource>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WatchViewing { Joined, Preparing, Active, Failed }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchViewing {
+    Joined,
+    Preparing,
+    Active,
+    Failed,
+}
+
+/// A watch viewer's observed playback state, projected alongside the activity.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(try_from = "String", rename_all = "snake_case")]
+pub enum WatchViewingState {
+    Joined,
+    Preparing,
+    Active,
+    Failed,
+    #[serde(untagged)]
+    Other(String),
+}
+
+impl From<WatchViewing> for WatchViewingState {
+    fn from(value: WatchViewing) -> Self {
+        match value {
+            WatchViewing::Joined => Self::Joined,
+            WatchViewing::Preparing => Self::Preparing,
+            WatchViewing::Active => Self::Active,
+            WatchViewing::Failed => Self::Failed,
+        }
+    }
+}
+
+impl TryFrom<String> for WatchViewingState {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "joined" => Ok(Self::Joined),
+            "preparing" => Ok(Self::Preparing),
+            "active" => Ok(Self::Active),
+            "failed" => Ok(Self::Failed),
+            key if short_wire_key(key) => Ok(Self::Other(value)),
+            _ => Err("invalid_watch_viewing"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchViewer {
     pub session_id: Uuid,
-    pub state: WatchViewing,
+    pub state: WatchViewingState,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

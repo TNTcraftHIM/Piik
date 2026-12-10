@@ -54,7 +54,7 @@ const RANDOM_PACKET_INTERVAL: Duration = Duration::from_millis(2);
 // New mappings use the 5 ms baseline discussed in RFC 8445 Appendix B.1.
 const POOL_PRIMING_INTERVAL: Duration = Duration::from_millis(5);
 // Classify the initial mappings and, when useful, sample more sockets.
-const SURVEY_BOUND: Duration = Duration::from_millis(1500);
+const SURVEY_REPLY_GRACE: Duration = Duration::from_millis(1500);
 const SOURCE_BOUND: Duration = Duration::from_secs(5);
 // Sockets toward the peer open about this long after the survey: the observations cross first.
 const OPENING_LEAD: Duration = Duration::from_millis(300);
@@ -405,16 +405,14 @@ where
             // Each authority contributes at most one distinct IPv4 destination.
             if let Some(address) = addresses.into_iter().find_map(|address| match address {
                 SocketAddr::V4(address)
-                    if !address.ip().is_unspecified()
+                    if address.port() != 0
+                        && !address.ip().is_unspecified()
                         && !address.ip().is_multicast()
                         && !address.ip().is_broadcast()
                         && !selected.contains(&address) => Some(address),
                 _ => None,
             }) {
                 selected.push(address);
-                if selected.len() == Observation::SURVEY_DESTINATIONS {
-                    queries.clear();
-                }
                 return Some((address, (queries, selected)));
             }
         }
@@ -508,12 +506,12 @@ async fn observe(
     let destinations = stream::iter([first]).chain(servers);
     bindings(
         &socket, destinations, &mut diagnostics.asked, &mut diagnostics.observations,
-        Some(&mut diagnostics.sends), Some(SURVEY_BOUND),
+        Some(&mut diagnostics.sends), Some(SURVEY_REPLY_GRACE),
     ).await?;
     let observations = &diagnostics.observations;
     let mut endpoints = Vec::new();
     for endpoint in observations.iter().flatten() {
-        if usable_mapping(endpoint) && !endpoints.contains(endpoint) {
+        if !endpoints.contains(endpoint) {
             endpoints.push(*endpoint);
         }
     }
@@ -554,11 +552,18 @@ async fn varying(
         sleep_until((wider + Duration::from_millis(u64::from(SURVEY_EVERY_MS)) * index as u32).into()).await;
         let socket = UdpSocket::bind((local, 0)).await?;
         *port = socket.local_addr()?.port();
-        bindings(&socket, stream::iter(answered.iter().copied()), sent, seen, None, None).await
+        bindings(
+            &socket,
+            stream::iter(answered.iter().copied()),
+            sent,
+            seen,
+            None,
+            Some(SURVEY_REPLY_GRACE),
+        ).await
     }).collect();
-    // What answered in time is read, and a socket that could not ask adds nothing: with too few
-    // mappings the ports are not named.
-    let _ = timeout_at((wider + SURVEY_BOUND).into(), asking.for_each(|_| async {})).await;
+    // Each wider socket waits for its first usable reply or transaction exhaustion.
+    // A socket that could not ask adds nothing: with too few mappings the ports are not named.
+    asking.for_each(|_| async {}).await;
     let read = |socket: usize, local_port: u16, sent: &[(SocketAddrV4, Instant)], seen: &[Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS]| {
         sent.iter().zip(seen).filter_map(|(&(observer, at), mapped)| Some(Sample {
             socket: socket as u16,
@@ -1252,8 +1257,9 @@ async fn bindings(
                     let mut address = XorMappedAddress::default();
                     if message.typ == BINDING_SUCCESS && address.get_from(&message).is_ok() {
                         if let std::net::IpAddr::V4(ip) = address.ip {
-                            *observation = Some(SocketAddrV4::new(ip, address.port));
-                            if observation.as_ref().is_some_and(usable_mapping) {
+                            let mapped = SocketAddrV4::new(ip, address.port);
+                            if usable_mapping(&mapped) {
+                                *observation = Some(mapped);
                                 if let Some(grace) = sample_grace {
                                     sample_until.get_or_insert_with(|| Instant::now() + grace);
                                 }
@@ -2375,7 +2381,7 @@ pub(super) mod tests {
     async fn preparation_dns_fallback_does_not_wait_for_failed_or_stalled_authorities() -> Result<()>
     {
         let cancelled = Arc::new(AtomicUsize::new(0));
-        let resolving = resolve_servers(
+        let mut resolving = Box::pin(resolve_servers(
                 fixture_servers(&["failed", "stalled", "one", "alias", "three"]),
                 |server| {
                     let cancelled = cancelled.clone();
@@ -2395,13 +2401,13 @@ pub(super) mod tests {
                         }
                     }
                 },
-            );
-        tokio::pin!(resolving);
+            ));
         tokio::time::timeout(Duration::from_secs(5), async {
             for index in 1..=3 {
                 assert_eq!(resolving.next().await, Some(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, index), 3478)));
             }
         }).await?;
+        drop(resolving);
         assert_eq!(
             cancelled.load(Ordering::SeqCst),
             1,
@@ -4526,6 +4532,309 @@ pub(super) mod tests {
         for source in sources {
             if source != answered { UdpSocket::bind(source).await?; }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unusable_stun_replies_stay_out_of_classification_and_grace() -> Result<()> {
+        let public = Ipv4Addr::new(203, 0, 113, 5);
+        let reply_once = |socket: UdpSocket, ip: Ipv4Addr, port: u16| async move {
+            let mut bytes = [0; 1024];
+            let (n, peer) = socket.recv_from(&mut bytes).await?;
+            let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+            request.decode()?;
+            let mut response = Message::new();
+            response.build(&[
+                Box::new(BINDING_SUCCESS),
+                Box::new(request.transaction_id),
+                Box::new(XorMappedAddress { ip: ip.into(), port }),
+            ])?;
+            socket.send_to(&response.raw, peer).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+
+        // Only unusable replies: fail immediately without accepting or fabricating a zero sample.
+        let mut addresses = Vec::new();
+        let mut responders = tokio::task::JoinSet::new();
+        for (ip, port) in [(Ipv4Addr::new(10, 0, 0, 1), 42000), (public, 0), (public, 80)] {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            addresses.push(address);
+            responders.spawn(reply_once(socket, ip, port));
+        }
+        let pair = Uuid::new_v4();
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            observe(Exchange::fixture(pair), stream::iter(addresses), Default::default()),
+        ).await?;
+        assert_eq!(result.err().context("unusable replies succeeded")?.to_string(), "no usable observed endpoint");
+        while let Some(done) = responders.join_next().await { done??; }
+        let summary = exported_initial_survey(pair)?;
+        assert_eq!(summary["destinations_attempted"], 3);
+        assert_eq!(summary["responses_accepted"], 0);
+
+        // An immediate unusable reply does not start the usable-reply grace prematurely.
+        let bad = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let delayed = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let (SocketAddr::V4(bad_addr), SocketAddr::V4(delayed_addr)) = (bad.local_addr()?, delayed.local_addr()?) else {
+            unreachable!()
+        };
+        let pair = Uuid::new_v4();
+        // Three lost requests delay the usable reply until rtc-stun's 1800 ms attempt (> SURVEY_REPLY_GRACE).
+        let ((_, observation, retained), (), _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::try_join!(
+                observe(Exchange::fixture(pair), stream::iter([bad_addr, delayed_addr]), Default::default()),
+                reply_once(bad, Ipv4Addr::new(10, 0, 0, 1), 42000),
+                reply_after_retries(delayed, 42000, 3),
+            )
+        }).await??;
+        assert!(matches!(observation, Observation::Observed { address, port: 42000 } if address == public));
+        assert!(retained.is_some());
+        let summary = exported_initial_survey(pair)?;
+        assert_eq!(summary["destinations_attempted"], 2);
+        assert_eq!(summary["responses_accepted"], 1);
+
+        // An unusable third reply on socket 0 stays out of wider-survey targets and classification.
+        let bad_requests = Arc::new(AtomicUsize::new(0));
+        let mut addresses = Vec::new();
+        let mut destinations = tokio::task::JoinSet::<Result<()>>::new();
+        let assigned = Arc::new(std::sync::Mutex::new(HashMap::<(SocketAddr, usize), u16>::new()));
+        for destination in 0..3 {
+            let socket = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 1 + destination as u8), 0)).await?;
+            let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            addresses.push(address);
+            let bad_requests = bad_requests.clone();
+            let assigned = assigned.clone();
+            destinations.spawn(async move {
+                let mut bytes = [0; 1024];
+                loop {
+                    let (n, asking) = recv_datagram(&socket, &mut bytes).await?;
+                    let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+                    request.decode()?;
+                    let (ip, port) = if destination == 2 {
+                        bad_requests.fetch_add(1, Ordering::SeqCst);
+                        (Ipv4Addr::new(10, 0, 0, 1), 42004)
+                    } else {
+                        let mut map = assigned.lock().unwrap();
+                        let next = 42000 + 2 * map.len() as u16;
+                        let port = *map.entry((asking, destination)).or_insert(next);
+                        (public, port)
+                    };
+                    let mut response = Message::new();
+                    response.build(&[
+                        Box::new(BINDING_SUCCESS),
+                        Box::new(request.transaction_id),
+                        Box::new(XorMappedAddress { ip: ip.into(), port }),
+                    ])?;
+                    socket.send_to(&response.raw, asking).await?;
+                }
+            });
+        }
+        let pair = Uuid::new_v4();
+        let (_, observation, _) = tokio::time::timeout(
+            Duration::from_secs(4),
+            observe(Exchange::fixture(pair), stream::iter(addresses), Default::default()),
+        ).await??;
+        destinations.shutdown().await;
+        assert!(matches!(&observation, Observation::Named { address, observed_ports, windows, meet }
+            if *address == public && observed_ports.len() == 2
+                && observed_ports.contains(&42000) && observed_ports.contains(&42002)
+                && *meet >= 1024 && windows.iter().all(|w| w.first >= 1024)), "{observation:?}");
+        assert_eq!(bad_requests.load(Ordering::SeqCst), 1, "wider survey queried an unusable observer");
+        assert_eq!(exported_initial_survey(pair)?["responses_accepted"], 2);
+
+        // Unusable replies during the wider survey (private, loopback, port 0, port < 1024) stay out of tell().
+        let mut addresses = Vec::new();
+        let mut destinations = tokio::task::JoinSet::<Result<()>>::new();
+        let state = Arc::new(std::sync::Mutex::new((HashMap::<(SocketAddr, usize), (Ipv4Addr, u16)>::new(), 0usize, 0usize)));
+        for destination in 0..3 {
+            let socket = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 1 + destination as u8), 0)).await?;
+            let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            addresses.push(address);
+            let state = state.clone();
+            destinations.spawn(async move {
+                let mut bytes = [0; 1024];
+                loop {
+                    let (n, asking) = recv_datagram(&socket, &mut bytes).await?;
+                    let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+                    request.decode()?;
+                    let (ip, port) = {
+                        let mut guard = state.lock().unwrap();
+                        if let Some(&mapped) = guard.0.get(&(asking, destination)) {
+                            mapped
+                        } else {
+                            let seen = guard.1;
+                            guard.1 += 1;
+                            let mapped = match seen {
+                                4 => (Ipv4Addr::new(10, 0, 0, 1), 42008),
+                                8 => (Ipv4Addr::LOCALHOST, 42016),
+                                12 => (public, 0),
+                                16 => (public, 80),
+                                _ => {
+                                    let port = 42000 + 2 * guard.2 as u16;
+                                    guard.2 += 1;
+                                    (public, port)
+                                }
+                            };
+                            guard.0.insert((asking, destination), mapped);
+                            mapped
+                        }
+                    };
+                    let mut response = Message::new();
+                    response.build(&[
+                        Box::new(BINDING_SUCCESS),
+                        Box::new(request.transaction_id),
+                        Box::new(XorMappedAddress { ip: ip.into(), port }),
+                    ])?;
+                    socket.send_to(&response.raw, asking).await?;
+                }
+            });
+        }
+        let (_, observation, _) = tokio::time::timeout(
+            Duration::from_secs(4),
+            observe(Exchange::fixture(Uuid::new_v4()), stream::iter(addresses), Default::default()),
+        ).await??;
+        destinations.shutdown().await;
+        assert!(matches!(&observation, Observation::Named { address, windows, meet, .. }
+            if *address == public && *meet >= 1024 && windows.iter().all(|w| w.first >= 1024)), "{observation:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn later_wider_survey_socket_keeps_its_own_observation_window() -> Result<()> {
+        let public = Ipv4Addr::new(203, 0, 113, 5);
+        let last_socket = usize::from(SURVEY_SOCKETS) - 1;
+
+        // The last socket receives an unusable reply immediately and its first usable reply
+        // on rtc-stun's 1800 ms attempt. The other usable reply follows within its grace.
+        let sockets = Arc::new(std::sync::Mutex::new(Vec::<SocketAddr>::new()));
+        let mut addresses = Vec::new();
+        let mut responders = tokio::task::JoinSet::<Result<()>>::new();
+        for destination in 0..3 {
+            let socket = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 1 + destination as u8), 0)).await?;
+            let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+            addresses.push(address);
+            let sockets = sockets.clone();
+            responders.spawn(async move {
+                let mut requests = HashMap::<SocketAddr, usize>::new();
+                let mut bytes = [0; 1024];
+                loop {
+                    let (n, asking) = recv_datagram(&socket, &mut bytes).await?;
+                    let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
+                    request.decode()?;
+                    let socket_index = {
+                        let mut seen = sockets.lock().unwrap();
+                        if let Some(pos) = seen.iter().position(|addr| *addr == asking) {
+                            pos
+                        } else {
+                            let pos = seen.len();
+                            seen.push(asking);
+                            pos
+                        }
+                    };
+                    let received = requests.entry(asking).or_default();
+                    *received += 1;
+                    let delayed = socket_index == last_socket && destination < 2;
+                    let reply_attempt = if delayed { 4 } else { 1 };
+                    if *received != reply_attempt {
+                        continue;
+                    }
+                    let ip = if socket_index == last_socket && destination == 2 {
+                        Ipv4Addr::LOCALHOST
+                    } else {
+                        public
+                    };
+                    let port = 42000 + 2 * (socket_index * 3 + destination) as u16;
+                    let mut response = Message::new();
+                    response.build(&[
+                        Box::new(BINDING_SUCCESS),
+                        Box::new(request.transaction_id),
+                        Box::new(XorMappedAddress { ip: ip.into(), port }),
+                    ])?;
+                    if delayed && destination == 1 {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    socket.send_to(&response.raw, asking).await?;
+                }
+            });
+        }
+        let (_, observation, retained) = tokio::time::timeout(
+            Duration::from_secs(5),
+            observe(Exchange::fixture(Uuid::new_v4()), stream::iter(addresses), Default::default()),
+        ).await??;
+        responders.shutdown().await;
+        assert!(retained.is_some());
+        let Observation::Named { address, windows, .. } = &observation else {
+            bail!("expected Named with delayed last socket, got {observation:?}");
+        };
+        assert_eq!(*address, public);
+        // Both late mappings (42042 and 42044) must inform the next aimed port.
+        assert_eq!(windows.first().map(|w| w.first), Some(42046), "{windows:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn survey_counts_admitted_destinations_rather_than_unusable_resolved_addresses() -> Result<()> {
+        let mut servers = Vec::new();
+        let mut good = Vec::new();
+        for _ in 0..3 {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            good.push(socket.local_addr()?);
+            servers.push(socket);
+        }
+        let unroutable = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 99), 3478);
+        let cancelled = Arc::new(AtomicUsize::new(0));
+        let (release_tx, release_rx) = tokio::sync::watch::channel(false);
+        let destinations = resolve_servers(
+            fixture_servers(&["zero_port", "broadcast", "unroutable", "one", "two", "three", "stalled"]),
+            |server| {
+                let good = good.clone();
+                let stalled = (server.host == "stalled").then(|| PendingLookup(cancelled.clone()));
+                let mut release = release_rx.clone();
+                async move {
+                    match server.host.as_str() {
+                        "zero_port" => Ok(vec![SocketAddr::from(([192, 0, 2, 9], 0))]),
+                        "broadcast" => Ok(vec![SocketAddr::from((Ipv4Addr::BROADCAST, server.port))]),
+                        "unroutable" => Ok(vec![unroutable.into()]),
+                        "stalled" => {
+                            let _pending = stalled;
+                            std::future::pending::<std::io::Result<Vec<SocketAddr>>>().await
+                        }
+                        name => {
+                            let _ = release.wait_for(|&ready| ready).await;
+                            let index = match name {
+                                "one" => 0,
+                                "two" => 1,
+                                _ => 2,
+                            };
+                            Ok(vec![good[index]])
+                        }
+                    }
+                }
+            },
+        );
+        let mut destinations = Box::pin(destinations);
+        // Port-0 and broadcast addresses are filtered before yielding; simulate route rejection on the first yielded IP.
+        assert_eq!(destinations.next().await, Some(unroutable));
+        assert_eq!(cancelled.load(Ordering::SeqCst), 0);
+        release_tx.send(true)?;
+
+        let pair = Uuid::new_v4();
+        let mut responders = tokio::task::JoinSet::new();
+        for server in servers {
+            responders.spawn(reply_with_mapping(server, 42000));
+        }
+        let (_, observation, retained) = tokio::time::timeout(
+            Duration::from_secs(4),
+            observe(Exchange::fixture(pair), destinations, Default::default()),
+        ).await??;
+        while let Some(done) = responders.join_next().await { done??; }
+        assert!(matches!(observation, Observation::Stable { address, port: 42000 } if address == Ipv4Addr::new(203, 0, 113, 5)));
+        assert!(retained.is_some());
+        assert_eq!(cancelled.load(Ordering::SeqCst), 1, "bindings did not cancel unused lookup after admitting three destinations");
+        let summary = exported_initial_survey(pair)?;
+        assert_eq!(summary["destinations_attempted"], 3);
+        assert_eq!(summary["responses_accepted"], 3);
         Ok(())
     }
 }

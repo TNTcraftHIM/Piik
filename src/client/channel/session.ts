@@ -686,13 +686,26 @@ export class ChannelSession {
     };
     socket.onmessage = ({ data }) => {
       if (this.socket !== socket) return;
+      let event: ChannelEvent | undefined;
       try {
         const text = String(data), wireBytes = new TextEncoder().encode(text).byteLength;
         if (wireBytes > CHANNEL_EVENT_BYTES) throw new Error("Channel event exceeds frame limit");
         const raw = JSON.parse(text);
         checkDomainVersion(raw, PRODUCT_VERSION);
-        const event = decoder.decode(raw, wireBytes);
-        if (!event) return;
+        event = decoder.decode(raw, wireBytes);
+      } catch (error) {
+        if (error instanceof DomainVersionMismatch) {
+          this.closeConnection(error.update === "participant" ? "page_update_required" : "domain_update_required");
+          return;
+        }
+        debugError("channel", "message-decode-failed", error);
+        this.patch({ error: "invalid_response" });
+        // Later frames may omit pictures; recovery must start with a complete Welcome.
+        socket.close();
+        return;
+      }
+      if (!event) return;
+      try {
         if (event.type === "error" && event.code === "invalid_credential" && credential !== undefined
           && this.view.connection !== "connected" && !acceptWelcome) {
           this.close();
@@ -705,8 +718,7 @@ export class ChannelSession {
           const restored = sentBootstrap?.restoredOwner;
           if (restored && (event.state.channel.id !== restored.domainId || event.state.channel.ownerId !== restored.userId
             || event.state.sessions.find(value => value.id === event.sessionId)?.userId !== restored.userId)) {
-            this.closeConnection();
-            this.patch({ error: "domain_restored_connection_failed" });
+            this.closeConnection("domain_restored_connection_failed");
             return;
           }
           const skipRoom = acceptWelcome?.(event);
@@ -716,14 +728,9 @@ export class ChannelSession {
           this.receive(event, skipRoom, bootstrap);
         } else this.receive(event);
       } catch (error) {
-        if (error instanceof DomainVersionMismatch) {
-          this.closeConnection();
-          this.patch({ error: error.update === "participant" ? "page_update_required" : "domain_update_required" });
-          return;
-        }
-        this.patch({ error: "invalid_response" });
-        // Later frames may omit pictures; recovery must start with a complete Welcome.
-        socket.close();
+        debugError("channel", "message-receive-failed", error, { type: event.type });
+        try { this.closeConnection("disconnected"); }
+        catch (closeError) { debugError("channel", "message-receive-close-failed", closeError, { type: event.type }); }
       }
     };
     socket.onclose = () => {
@@ -4581,7 +4588,7 @@ export class ChannelSession {
     this.closeConnection();
   };
 
-  private closeConnection(): void {
+  private closeConnection(error?: string): void {
     this.retireAppDefaultAdoption();
     this.releaseDebug?.(); this.releaseDebug = undefined;
     this.feedbackImports.clear();
@@ -4602,6 +4609,6 @@ export class ChannelSession {
     this.releaseApp();
     this.conversation.close();
     this.profileLoads.clear(); this.missingProfiles.clear();
-    this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined });
+    this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined, ...(error !== undefined && { error }) });
   }
 }

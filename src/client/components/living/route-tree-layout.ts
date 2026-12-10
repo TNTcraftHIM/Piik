@@ -1,3 +1,6 @@
+export const CARD_WIDTH = 122;
+export const HEADER_HEIGHT = 38;
+
 export interface TopologyLayout {
   baseWidth: number;
   hostX: number;
@@ -25,6 +28,22 @@ export interface RouteGraphEdge {
   route?: "p2p" | "sfu";
 }
 
+export interface RoutePoint {
+  x: number;
+  y: number;
+}
+
+export interface RouteLayoutResult {
+  points: Map<string, RoutePoint>;
+  width: number;
+  height: number;
+  outline: boolean;
+  depths: Map<string, number>;
+  parents: Map<string, string>;
+}
+
+const round1 = (value: number) => Math.round(value * 10) / 10;
+
 /** One line between two ends. A selected route wins; several selected routes are ready together, a room link when any is. */
 export function mergeRouteEdges(edges: readonly RouteGraphEdge[], undirected: boolean,
   end: (id: string) => string | undefined): RouteGraphEdge[] {
@@ -43,53 +62,83 @@ export function mergeRouteEdges(edges: readonly RouteGraphEdge[], undirected: bo
   return [...links.values()];
 }
 
-interface RoutePoint {
-  x: number;
-  y: number;
-}
-
+/** Single layout owner: computes aligned orthogonal card centers for rooms, layered trees, and narrow vertical outlines. */
 export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: string | null,
-  edges: readonly RouteGraphEdge[], containerWidth: number) {
+  edges: readonly RouteGraphEdge[], containerWidth: number): RouteLayoutResult {
   const config = topologyLayoutForWidth(containerWidth);
+  const points = new Map<string, RoutePoint>();
+  const depths = new Map<string, number>();
+  const parents = new Map<string, string>();
+  if (!nodes.length) return { points, width: config.baseWidth, height: 0, outline: false, depths, parents };
+
+  const hasEdges = edges.length > 0;
+  const marginX = hasEdges ? 18 : 14;
+  const marginY = hasEdges ? 24 : 14;
+
   if (rootId === null) {
     const outline = nodes.length > (config.baseWidth < 420 ? 6 : 8);
     const width = outline && Number.isFinite(containerWidth)
       ? Math.max(config.baseWidth, Math.min(1080, Math.round(containerWidth))) : config.baseWidth;
-    const spacing = outline ? 56 : 60;
-    const fittedGap = Math.min(136, width / 3);
-    const order = nodes.map(node => node.id);
+    const minColGap = 28;
+    const maxCols = Math.max(1, Math.floor((width - 2 * marginX + minColGap) / (CARD_WIDTH + minColGap)));
+
     if (outline) {
-      const left = Math.min(132, width / 2 - 44, width * .36);
-      const right = width - left;
-      const columns = Math.min(Math.floor(nodes.length / 4), Math.floor((right - left) / 96));
-      const sideCount = nodes.length - 2 * columns;
-      const rows = Math.ceil(sideCount / 2);
-      const top = columns ? 58 : 34;
-      const bottom = top + (rows - 1 + (columns ? 2 : 0)) * spacing;
-      const topSideRow = top + (columns ? spacing : 0);
-      const columnX = (index: number) => left + (index + .5) * (right - left) / columns;
-      const rim: RoutePoint[] = [
-        ...Array.from({ length: columns }, (_, i) => ({ x: columnX(i), y: top })),
-        ...Array.from({ length: rows }, (_, i) => ({ x: right, y: topSideRow + i * spacing })),
-        ...Array.from({ length: columns }, (_, i) => ({ x: columnX(columns - 1 - i), y: bottom })),
-        ...Array.from({ length: sideCount - rows }, (_, i) => ({ x: left, y: topSideRow + (sideCount - rows - 1 - i) * spacing })),
-      ];
-      const points = new Map(order.map((id, index) => [id, rim[index]]));
-      return { points, width, outline };
+      const rowGap = hasEdges ? 26 : 16;
+      const cols = Math.min(maxCols, Math.max(1, Math.min(Math.floor(nodes.length / 2), Math.ceil(nodes.length / 4))));
+      if (cols === 1) {
+        const cx = round1(width / 2);
+        nodes.forEach((node, index) => points.set(node.id, {
+          x: cx,
+          y: round1(marginY + HEADER_HEIGHT / 2 + index * (HEADER_HEIGHT + rowGap)),
+        }));
+      } else if (cols === 2) {
+        const colGap = Math.min(124, Math.max(minColGap, Math.floor(width - 2 * marginX - 2 * CARD_WIDTH)));
+        const startX = (width - (2 * CARD_WIDTH + colGap)) / 2 + CARD_WIDTH / 2;
+        nodes.forEach((node, index) => points.set(node.id, {
+          x: round1(startX + (index % 2) * (CARD_WIDTH + colGap)),
+          y: round1(marginY + HEADER_HEIGHT / 2 + Math.floor(index / 2) * (HEADER_HEIGHT + rowGap)),
+        }));
+      } else {
+        const colGap = Math.floor((width - 2 * marginX - cols * CARD_WIDTH) / (cols - 1));
+        const colX = (col: number) => round1(marginX + CARD_WIDTH / 2 + col * (CARD_WIDTH + colGap));
+        const rowY = (row: number) => round1(marginY + HEADER_HEIGHT / 2 + row * (HEADER_HEIGHT + rowGap));
+        const sideCount = Math.max(0, nodes.length - 2 * cols);
+        const rightSide = Math.ceil(sideCount / 2);
+        const leftSide = sideCount - rightSide;
+        const bottomRow = rightSide + 1;
+        const slots: RoutePoint[] = [
+          ...Array.from({ length: cols }, (_, c) => ({ x: colX(c), y: rowY(0) })),
+          ...Array.from({ length: rightSide }, (_, r) => ({ x: colX(cols - 1), y: rowY(r + 1) })),
+          ...Array.from({ length: cols }, (_, c) => ({ x: colX(cols - 1 - c), y: rowY(bottomRow) })),
+          ...Array.from({ length: leftSide }, (_, r) => ({ x: colX(0), y: rowY(leftSide - r) })),
+        ];
+        nodes.forEach((node, index) => points.set(node.id, slots[index]));
+      }
+    } else {
+      const rowGap = hasEdges ? 42 : 20;
+      const n = nodes.length;
+      const cols = n <= 1 ? 1
+        : n === 2 ? Math.min(2, maxCols)
+        : n === 3 ? (maxCols >= 3 ? 3 : Math.min(2, maxCols))
+        : n === 4 ? Math.min(2, maxCols)
+        : n <= 6 ? (maxCols >= 3 ? 3 : Math.min(2, maxCols))
+        : maxCols >= 4 ? 4 : maxCols >= 3 ? 3 : Math.min(2, maxCols);
+      const preferredGap = cols === 2 ? 124 : cols === 3 ? 72 : 42;
+      const maxAvailGap = cols > 1 ? Math.floor((width - 2 * marginX - cols * CARD_WIDTH) / (cols - 1)) : 0;
+      const colGap = Math.max(0, Math.min(preferredGap, maxAvailGap));
+      const startX = (width - (cols * CARD_WIDTH + Math.max(0, cols - 1) * colGap)) / 2 + CARD_WIDTH / 2;
+      nodes.forEach((node, index) => points.set(node.id, {
+        x: round1(startX + (index % cols) * (CARD_WIDTH + colGap)),
+        y: round1(marginY + HEADER_HEIGHT / 2 + Math.floor(index / cols) * (HEADER_HEIGHT + rowGap)),
+      }));
     }
-    const height = nodes.length <= 2 ? 124 : 196;
-    const points = new Map<string, RoutePoint>(order.map((id, index) => {
-      const angle = (index + .5) * 2 * Math.PI / nodes.length;
-      return [id, {
-        x: width / 2 + (nodes.length < 2 ? 0 : Math.sin(angle) * (width - fittedGap) / 2),
-        y: height / 2 - 4 - (nodes.length < 3 ? 0 : Math.cos(angle) * (height / 2 - 51)),
-      }];
-    }));
-    return { points, width, outline };
+
+    const maxBottom = Math.max(0, ...[...points.values()].map(point => point.y + HEADER_HEIGHT / 2));
+    return { points, width, height: round1(maxBottom + marginY), outline, depths, parents };
   }
+
+  // Directed media tree: selected edges claim preferred layout parents first; every actual edge is still drawn.
   const ids = new Set(nodes.map(node => node.id));
-  const parents = new Map<string, string>();
-  // Only the layout chooses a preferred parent. Every actual edge is rendered.
   for (const edge of [...edges.filter(edge => edge.selected), ...edges.filter(edge => !edge.selected)]) {
     if (edge.to !== rootId && ids.has(edge.from) && ids.has(edge.to) && !parents.has(edge.to)) parents.set(edge.to, edge.from);
   }
@@ -98,57 +147,100 @@ export function routeGraphLayout(nodes: readonly RouteGraphNode[], rootId: strin
     const parent = parents.get(node.id);
     if (parent) children.set(parent, [...children.get(parent) ?? [], node.id]);
   }
-  const spacing = nodes.length > 11 ? 58 : 60;
-  const points = new Map<string, RoutePoint>();
-  const depths = new Map<string, number>();
   const order: string[] = [];
-  let row = 0;
-  function place(id: string, depth: number): void {
+  function visit(id: string, depth: number): void {
     if (depths.has(id)) return;
     depths.set(id, depth);
     order.push(id);
-    const placedChildren: string[] = [];
-    for (const child of children.get(id) ?? []) {
-      if (depths.has(child)) continue;
-      place(child, depth + 1);
-      placedChildren.push(child);
-    }
-    const y = placedChildren.length
-      ? placedChildren.reduce((sum, child) => sum + points.get(child)!.y, 0) / placedChildren.length
-      : 40 + (id === rootId ? 0 : row++) * spacing;
-    points.set(id, { x: config.hostX + depth * config.columnGap, y });
+    for (const child of children.get(id) ?? []) visit(child, depth + 1);
   }
-  if (ids.has(rootId)) place(rootId, 0);
+  if (ids.has(rootId)) visit(rootId, 0);
   const detached: string[] = [];
-  for (const node of nodes) if (!depths.has(node.id)) {
-    place(node.id, 1);
-    detached.push(node.id);
+  for (const node of nodes) {
+    if (!depths.has(node.id)) {
+      visit(node.id, 1);
+      detached.push(node.id);
+    }
   }
-  const root = points.get(rootId);
-  if (root && detached.length) {
-    const roots = [...children.get(rootId) ?? [], ...detached];
-    root.y = roots.reduce((sum, id) => sum + points.get(id)!.y, 0) / roots.length;
+
+  const width = config.baseWidth;
+  const maxDepth = Math.max(0, ...depths.values());
+  const numCols = maxDepth + 1;
+  const minColGap = 30;
+  const fitsHorizontal = numCols * CARD_WIDTH + Math.max(0, numCols - 1) * minColGap + 2 * marginX <= width;
+  const outline = !fitsHorizontal;
+
+  if (fitsHorizontal) {
+    const preferredGap = numCols === 2 ? 104 : numCols === 3 ? 72 : 44;
+    const maxAvailGap = numCols > 1 ? Math.floor((width - 2 * marginX - numCols * CARD_WIDTH) / (numCols - 1)) : 0;
+    const colGap = Math.max(0, Math.min(preferredGap, maxAvailGap));
+    const startX = (width - (numCols * CARD_WIDTH + Math.max(0, numCols - 1) * colGap)) / 2 + CARD_WIDTH / 2;
+    const rowStep = HEADER_HEIGHT + (hasEdges ? 28 : 18);
+
+    const ys = new Map<string, number>();
+    const placed = new Set<string>();
+    let leafRow = 0;
+    const placeY = (id: string): void => {
+      if (placed.has(id)) return;
+      placed.add(id);
+      const placedChildren: string[] = [];
+      for (const child of children.get(id) ?? []) {
+        if (placed.has(child)) continue;
+        placeY(child);
+        placedChildren.push(child);
+      }
+      const cy = placedChildren.length
+        ? (ys.get(placedChildren[0])! + ys.get(placedChildren[placedChildren.length - 1])!) / 2
+        : marginY + HEADER_HEIGHT / 2 + (id === rootId && order.length > 1 ? 0 : leafRow++) * rowStep;
+      ys.set(id, cy);
+    };
+    if (ids.has(rootId)) placeY(rootId);
+    for (const id of detached) placeY(id);
+    if (ids.has(rootId) && detached.length) {
+      const roots = [...children.get(rootId) ?? [], ...detached].filter(id => ys.has(id));
+      if (roots.length) ys.set(rootId, (Math.min(...roots.map(id => ys.get(id)!)) + Math.max(...roots.map(id => ys.get(id)!))) / 2);
+    }
+
+    const byDepth = new Map<number, string[]>();
+    for (const id of order) {
+      const depth = depths.get(id) ?? 0;
+      byDepth.set(depth, [...byDepth.get(depth) ?? [], id]);
+    }
+    const tops = new Map<string, number>();
+    for (const column of byDepth.values()) {
+      column.sort((a, b) => (ys.get(a) ?? 0) - (ys.get(b) ?? 0));
+      let minTop = marginY;
+      for (const id of column) {
+        const top = Math.max(minTop, (ys.get(id) ?? marginY + HEADER_HEIGHT / 2) - HEADER_HEIGHT / 2);
+        tops.set(id, top);
+        minTop = top + rowStep;
+      }
+    }
+    const shift = marginY - Math.min(...tops.values());
+    for (const id of order) {
+      const depth = depths.get(id) ?? 0;
+      const x = nodes.length === 1 ? width / 2 : startX + depth * (CARD_WIDTH + colGap);
+      points.set(id, { x: round1(x), y: round1(tops.get(id)! + shift + HEADER_HEIGHT / 2) });
+    }
+  } else {
+    const leftMargin = 16;
+    const rightGutter = hasEdges ? 28 : 16;
+    const availableIndent = Math.max(0, width - leftMargin - rightGutter - CARD_WIDTH);
+    const indent = maxDepth > 0 ? Math.min(34, availableIndent / maxDepth) : 0;
+    const usedW = CARD_WIDTH + maxDepth * indent;
+    const baseLeft = leftMargin + Math.max(0, width - leftMargin - rightGutter - usedW) / 2;
+    const rowStep = HEADER_HEIGHT + (hasEdges ? 24 : 16);
+    order.forEach((id, index) => {
+      const left = baseLeft + (depths.get(id) ?? 0) * indent;
+      points.set(id, {
+        x: round1(left + CARD_WIDTH / 2),
+        y: round1(marginY + HEADER_HEIGHT / 2 + index * rowStep),
+      });
+    });
   }
-  const height = Math.max(140, row * spacing + 64);
-  if (root && nodes.length === 1) { root.x = config.baseWidth / 2; root.y = height / 2; }
-  let width = Math.max(config.baseWidth, ...[...points.values()].map(point => point.x + config.rightLabelReserve));
-  const allY = [...points.values()].map(point => point.y);
-  const minY = Math.min(...allY) - 26, maxY = Math.max(...allY) + 34;
-  const shift = Math.max(0, (height - (maxY - minY)) / 2 - minY + 4);
-  for (const point of points.values()) point.y += shift;
-  const maxDepth = Math.max(1, ...depths.values());
-  if (width > config.baseWidth && (config.baseWidth - 120) / maxDepth >= 104) {
-    const fittedGap = (config.baseWidth - 120) / maxDepth;
-    for (const [id, point] of points) point.x = 60 + depths.get(id)! * fittedGap;
-    width = config.baseWidth;
-  }
-  const outline = width > config.baseWidth;
-  if (outline) {
-    const indent = Math.min(36, (config.baseWidth - 196) / maxDepth);
-    order.forEach((id, index) => points.set(id, { x: 40 + depths.get(id)! * indent, y: 36 + index * spacing }));
-    width = config.baseWidth;
-  }
-  return { points, width, outline };
+
+  const maxBottom = Math.max(0, ...[...points.values()].map(point => point.y + HEADER_HEIGHT / 2));
+  return { points, width, height: round1(maxBottom + marginY), outline, depths, parents };
 }
 
 const MIN_LAYOUT_WIDTH = 260;

@@ -112,7 +112,7 @@ export const nativePageEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("page_closed"), pageId: z.uuid() }),
   z.object({ type: z.literal("page_blocked"), pageId: z.uuid(), candidateId: z.uuid() }),
 ]);
-import { remoteControlModeSchema, remoteInputPlatformSchema, remoteShortcutKeySchema } from "../remote-control/protocol";
+import { remoteControlModeSchema, remoteShortcutKeySchema } from "../remote-control/protocol";
 
 const decimalIdentifierSchema = z.string().regex(/^[1-9]\d{0,19}$/);
 
@@ -173,4 +173,4 @@ const remoteControlRequestSchema = z.object({
 
 export type RemoteControlRequest = z.infer<typeof remoteControlRequestSchema>;
 
-export const remoteControlStateSchema = z.object({ mode: remoteControlModeSchema, platform: remoteInputPlatformSchema, requests: z.array(remoteControlRequestSchema), gamepad: z.boolean().optional(), simultaneous: z.boolean().optional() });
+export const remoteControlStateSchema = z.object({ mode: remoteControlModeSchema, platform: z.string().min(1), requests: z.array(remoteControlRequestSchema), gamepad: z.boolean().optional(), simultaneous: z.boolean().optional() });

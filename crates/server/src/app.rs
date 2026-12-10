@@ -627,8 +627,8 @@ fn host_task(task: JoinHandle<Result<()>>) -> HostTask {
     async move {
         match task.await {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!("App hosting ended: {error:#}"),
-            Err(error) => eprintln!("App hosting task ended: {error}"),
+            Ok(Err(error)) => log::error!(target: "piik.app", "App hosting ended: {error:#}"),
+            Err(error) => log::error!(target: "piik.app", "App hosting task ended: {error}"),
         }
     }.boxed().shared()
 }
@@ -684,19 +684,15 @@ pub async fn serve_with_quit_check(
     quit: Option<QuitCheck>,
 ) -> Result<()> {
     let _owner = lock_directory(&config.data_root)?;
-    #[cfg(not(target_os = "android"))]
     let session = session_history::Session::for_profile(&config.data_root);
-    let service = serve_owned(listener, config, stop, ready, quit);
-    #[cfg(not(target_os = "android"))]
-    if let Some(session) = session {
-        let result = service.await;
-        if let Err(error) = &result {
-            log::error!(target: "piik.app", "App service ended: {error:#}");
-        }
-        session.finish(if result.is_ok() { "clean" } else { "service_error" });
-        return result;
+    let result = serve_owned(listener, config, stop, ready, quit).await;
+    if let Err(error) = &result {
+        log::error!(target: "piik.app", "App service ended: {error:#}");
     }
-    service.await
+    if let Some(session) = session {
+        session.finish(if result.is_ok() { "clean" } else { "service_error" });
+    }
+    result
 }
 
 pub(crate) async fn serve_owned(
@@ -2791,7 +2787,6 @@ mod lifecycle_tests {
         assert!(catalog[2].get("audioGroup").is_none());
     }
 
-    #[cfg(not(target_os = "android"))]
     #[tokio::test]
     async fn startup_service_failure_is_exportable_after_reopening_its_profile() -> Result<()> {
         let directory = tempfile::tempdir()?;

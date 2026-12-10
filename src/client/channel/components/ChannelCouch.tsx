@@ -129,11 +129,11 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
         </div>
         {overflow && <>
           <span className="c3-couch-browse is-previous">
-            <ChannelAction icon="arrowLeft" iconOnly label={t("channel.couch.seeFriendsToTheLeft")} hint="hint-reaction-picker"
+            <ChannelAction icon="arrowLeft" iconOnly label={t("channel.couch.seeFriendsToTheLeft")} textTooltip
               disabled={offset < 1} onClick={() => browse(-1)} />
           </span>
           <span className="c3-couch-browse is-next">
-            <ChannelAction icon="arrowRight" iconOnly label={t("channel.couch.seeFriendsToTheRight")} hint="hint-reaction-picker"
+            <ChannelAction icon="arrowRight" iconOnly label={t("channel.couch.seeFriendsToTheRight")} textTooltip
               disabled={offset >= others.length * seatWidth - guestWidth - 1} onClick={() => browse(1)} />
           </span>
         </>}

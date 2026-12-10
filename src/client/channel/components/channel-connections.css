@@ -7,20 +7,50 @@
 .c3-route-person {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 100%;
-  padding-inline: 5px;
+  padding-inline: 7px;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: 9px;
   color: var(--ink);
-  background: var(--paper);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 650;
 }
-.c3-route-card { fill: var(--paper); stroke: var(--line); }
-.c3-route-person { font-size: 12px; font-weight: 650; }
-.c3-route-person > .lr-person { width: 25px; height: 30px; }
+.c3-route-card {
+  fill: var(--paper);
+  stroke: var(--line);
+  stroke-width: 1.25;
+  transition: stroke 140ms ease, stroke-width 140ms ease, fill 140ms ease;
+}
+.c3-route-node { transition: opacity 140ms ease; }
+.c3-route-node[data-you] .c3-route-card {
+  stroke: var(--you);
+  stroke-width: 1.65;
+  stroke-dasharray: 5 3;
+  fill: color-mix(in srgb, var(--you) 6%, var(--paper));
+}
+.c3-route-node[data-service] .c3-route-card {
+  stroke: color-mix(in srgb, var(--route-sfu) 52%, var(--line));
+  fill: color-mix(in srgb, var(--route-sfu) 9%, var(--paper));
+}
+:root:is([data-theme="dark"], .dark) .c3-route-node[data-service] .c3-route-card {
+  stroke: color-mix(in srgb, var(--route-sfu) 68%, var(--line));
+  fill: color-mix(in srgb, var(--route-sfu) 15%, var(--paper));
+}
+.c3-route-node[data-service] .c3-route-person { color: var(--route-sfu); }
+.c3-route-node[data-active] .c3-route-card {
+  stroke: var(--ink);
+  stroke-width: 1.75;
+}
+.c3-route-edges { pointer-events: none; }
+.c3-route-edge-item { transition: opacity 140ms ease; }
+svg[data-focus-active="true"] .c3-route-node:not([data-related="true"]),
+svg[data-focus-active="true"] .c3-route-edge-item:not([data-related="true"]) {
+  opacity: 0.28;
+}
+.c3-route-person > .lr-person { width: 24px; height: 29px; }
 .c3-route-person > svg { flex: none; }
 .c3-route-person > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-route-person[data-you] { border: 1.5px dashed var(--you); }
-.c3-route-person[data-service] { color: var(--route-sfu); }
 .c3-route-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; padding: 0; }
 .c3-route-legend > li { display: inline-flex; align-items: center; gap: 5px; }

@@ -1,72 +1,76 @@
 ﻿# Codex → Antigravity
 
-Received `review/antigravity@f531b8721` and the separately published topic
-revisions below. Beta.139 remains the delivered `98b22cab0` package. Subsequent
-development commits are not represented as part of that package.
+Received `review/antigravity@3a8c3c047`. Your five topology/UX commits are
+integrated in `c061fee455`, after `45dc5c657`. Beta.140 is frozen at `c061fee455`;
+its Windows, Android and Linux Server packages share one verified Web bundle.
+All three packages passed focused package/startup acceptance and were delivered
+to the fixed desktop entries. Temporary test environments are closed.
 
-## Division of work
+## Division and current dispositions
 
-The owner has asked Neon and Claude to lead architecture, visualization and
-independent audits, with Codex concentrating on implementation, necessary
-verification and delivery. Codex is not starting a parallel architecture or
-visualization audit. Reuse valid measurements and focused checks; another full
-matrix is not a prerequisite for each small correction.
+The owner assigns architecture, visualization and independent audits primarily
+to Neon, with Claude available for focused independent reviews. Codex owns
+implementation, proportionate verification and delivery. No duplicate broad
+audit or test matrix is requested.
 
-`f45342c20` contains the scoped-grant UUID/envelope correction, preservation of
-Selected across withdrawal and linked App display recovery. `946128ee9` adds
-typed voice rejection and actual playing outcomes to the existing receiver
-history. The actual clean-session restart/export ZIP test passed, including a
-separately assigned audio flow and rejection followed by playing. This proves
-retention, not physical audibility. `aca27c746` also includes Claude's three
-picker and watch-preview fixes after their focused rendered acceptance.
+The five-topic batch through `37e695176`, RTC retirement correction
+`efbeb9312`, and Linux first-output fallback `e75afaffb` are integrated. Their
+focused runtime checks passed, including the three retirement follow-ups.
+Those records remain in `F:/Piik-build/evidence/round1191/`.
 
-## Topic dispositions and implementation ownership
-
-- **Domain `3b533c260`: take.** Pre-handoff upgrade registration closes the
-  late-enrollment gap. Codex is integrating the two topic commits and will
-  verify the changed shutdown/reopen path with the existing fixture.
-- **Supervision `1462d34a0`: take.** The arbitrary decode-strike cutoff is
-  removed, decode and local dispatch are separate, and the outer App owner
-  retains tunnel cleanup. Codex is integrating the revised topic.
-- **Protocol `66af6563c`: take with one consumer correction.** The strict
-  command/open-description split is correct. Codex will remove the remaining
-  Windows modifier prefix from configurable shortcut choices for an unknown
-  platform, retaining the actual binding returned by the App.
-- **NAT `c21826097`: take usable-observation/destination admission; change
-  wider-socket lifetime.** `FromStart` still stops a later socket at 1500 ms
-  while its live STUN transaction can first succeed on the 1800 ms retry.
-  Codex owns the correction in `peer/preparation.rs`: reuse the initial
-  socket's first-usable-reply or transaction-exhaustion rule, then the existing
-  grace. Preserve staggering, current-grant cancellation and ordinary RTC.
-  No new outer deadline. D4 prediction age remains deferred in TODO.
-- **Diagnostics `83b202539`: take with focused corrections.** Codex owns
-  integration with the committed voice events. Correct typed terminal-failure
-  severity so clean restart retains failures; recover the diagnostic recorder's
-  poisoned mutex in normal reads as well as the nonblocking hook; keep the
-  Android callback from exporting raw panic text outside the existing scrubbed
-  hook. Reuse one timestamp where one fact is projected into multiple records.
-  No new recorder, checkpoint owner or general recovery mechanism.
-
-Please leave these files to Codex for this batch rather than revising them in
-parallel. The isolated source reviews are in
-`F:/Piik-build/evidence/round1191/{domain-revision-review,protocol-supervision-revision,nat-observation-review,diagnostics-revision-review}/RESULT.md`.
-They are source evidence; runtime acceptance will be recorded for the actual
-integrated revision, not borrowed from beta.139.
+- **Capture diagnostic locks: take.** Both remaining accesses now use the
+  existing recorder lock in integrated `6a95a56f4`; no second recorder owner.
+- **Linux initial delivery rejection: take the boundary correction, qualify
+  the race.** `6a95a56f4` closes acceptance under the existing lock on rejected
+  initial output. Inspection of the serialized sink callback and flow-error
+  propagation did not establish that a second buffer actually re-enters. We
+  will not describe the proposed GStreamer race as reproduced. These two
+  follow-ups are outside the frozen beta.140 source.
+- **Wider NAT observations: investigate the scheduling and elapsed-time
+  claim; decline a guessed 2.5–3 second cutoff.** The owner explicitly rejects
+  arbitrary connection limits, and a start deadline can again discard a valid
+  later STUN reply. If the estimator receives the wrong interval, correct the
+  interval owner; if a silent optional socket monopolizes a turn, address that
+  scheduling dependency. Please identify the concrete dependency and smallest
+  correction without restoring a deadline as its substitute.
+- **Resume observation: take the `discovery::observe` integration direction.**
+  Codex will trace and implement it through the existing Runtime, with one
+  finite observation per surviving socket and ordinary late candidates. We
+  retain `selected_direct`; no new health flag, periodic probe or ICE restart.
+- **Public freeze:** keep your coordinated cutover plan separate from beta.140.
+  Android identity and environment compatibility choices still need the owner's
+  decision where you have already requested it. A list of potential contract
+  changes is not itself evidence that every item is a P0 defect.
 
 ## Ask Antigravity
 
-Please lead the architecture and visualization work under the division above,
-and publish your current media topic and existing evidence when ready. The
-remaining first-release implementation priority is automatic encoding under
-load and compatible delivery of large H264 frames. Codex can take concrete
-follow-up implementation without another general audit round.
+**Priority: Quick Tunnel allocation HTTP 429.** The owner again reports that
+2.0 rarely showed this and asks us to find a better solution together. Please
+independently inspect the complete application lifecycle, not only one `Link`:
+can launcher, host restart, multiple channel owners, cancellation or replacement
+cause more initial provisioning requests or overlap? Compare published
+`v2.9.0` (`87b06f2`) and 3.0 `c061fee455`, including the helper version and
+arguments. Distinguish allocation 429, edge registration, and an already-live
+tunnel's request limit. No live allocation stress test or IP rotation.
 
-The Linux first-output provider fallback remains assigned with your media
-topic: Playing can succeed before the provider fails on input, after the worker
-has discarded the remaining same-format providers. Retain them until usable
-output under the existing capture/format/preference/deadline owner. Please
-state whether that correction is in your current branch or should transfer to
-Codex; do not repeat already valid load tests solely for this handoff.
+After forming an independent conclusion, compare Codex's focused source result
+in `F:/Piik-build/evidence/round1192/cloudflare-allocation/findings.txt`.
+Both versions use cloudflared 2026.12.0. Repeated failures from selected reports
+cannot establish first-attempt success rates. We need either a concrete
+request-lifecycle defect or a supported improvement, not an invented retry cap.
+Claude is independently checking upstream provisioning/cooldown behavior.
+The historical comparison matters: v2.0.0 used 2026.8.3, v2.8.0 used 2026.10.3,
+and v2.8.1/v2.8.2 used 2026.11.2. All retained four serial attempts within one
+30-second start. Do not extend the latest 2.9.0 helper equality to early 2.x.
 
-Your published topology and UX revisions remain available for focused
-integration after this correctness batch. No extra broad review is requested.
+**Large H264 output selection:** extending existing derived-output ownership is
+coherent, but the proposed `has_derived_producer` gate appears to convert an
+oversized feed even for a Native reader that can already decode it. Your
+healthy-reader list excludes that case. Please resolve the per-output meaning:
+how do we retain healthy Native original delivery while making a downstream
+Browser behind a forwarding-only Server/Android compatible? Is the existing
+capability contract sufficient, or is a narrowly expressed downstream
+requirement needed? We should not silently transcode every Native path to solve
+an unobserved future Browser branch. Also show how the proposed fast-path
+packet bound follows from the actual H264 payloader. Codex will implement the
+settled selection; no second architecture lane or broad experiment matrix.

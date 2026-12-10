@@ -1,12 +1,23 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
+import { act, createElement, useEffect, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
 import { channelAppDiscovery, discoverChannelAppHealth, nativeConnectionMetricsSchema } from "../src/client/channel/app-link";
+import { HostRemoteControl } from "../src/client/components/living/HostRemoteControl";
 import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
 import { exportBrowserDebug } from "../src/client/lib/debug";
+import { setCopy, t } from "../src/client/ui/copy";
 
 import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema } from "../src/client/native/wire";
+import { mountReactDOM } from "./fixtures/react-dom";
+
+vi.mock("../src/client/components/living/FloatingPanel", () => ({
+  FloatingPanel: ({ children, onOpenChange }: { children: ReactNode; onOpenChange: (open: boolean, owner: Document) => void }) => {
+    useEffect(() => { onOpenChange(true, document); }, [onOpenChange]);
+    return children;
+  },
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -408,13 +419,75 @@ describe("current App discovery", () => {
 });
 
 describe("Native capture and input schemas", () => {
-  it("requires the controlled App platform in remote-control state", () => {
+  it("requires a non-empty controlled App platform in remote-control state while allowing future platforms", () => {
     const state = { mode: "off", requests: [] };
     expect(remoteControlStateSchema.safeParse(state).success).toBe(false);
-    for (const platform of ["windows", "darwin", "linux"]) {
+    for (const platform of ["windows", "darwin", "linux", "android"]) {
       expect(remoteControlStateSchema.parse({ ...state, platform })).toMatchObject({ platform });
     }
-    expect(remoteControlStateSchema.safeParse({ ...state, platform: "unknown" }).success).toBe(false);
+    for (const platform of ["", 42]) {
+      expect(remoteControlStateSchema.safeParse({ ...state, platform }).success).toBe(false);
+    }
+  });
+
+  it("shows OS-specific stop guidance only for known desktop platforms and neutral copy otherwise", async () => {
+    setCopy({ lang: "en" });
+    const { root } = mountReactDOM();
+    const body = document.createElement("body");
+    Object.assign(document, { body });
+    const render = async (platform: string, onShortcut?: () => Promise<{ key: number; available: boolean; stopShortcutLabel?: string }>) => {
+      await act(() => root.render(createElement(HostRemoteControl, {
+        mode: "room",
+        platform,
+        requests: [],
+        onPolicy: vi.fn(async () => {}),
+        onDecide: vi.fn(async () => {}),
+        onShortcut,
+      })));
+      return body.textContent ?? "";
+    };
+    try {
+      const windows = await render("windows");
+      expect(windows).toContain(t("en", "remote.shortcut"));
+      expect(windows).toContain("Ctrl + Alt + F10");
+      expect(windows).not.toContain("Ctrl + Option + F10");
+      expect(windows).not.toContain(t("en", "remote.panelStop"));
+
+      const darwin = await render("darwin");
+      expect(darwin).toContain(t("en", "remote.shortcut"));
+      expect(darwin).toContain("Ctrl + Option + F10");
+      expect(darwin).not.toContain("Ctrl + Alt + F10");
+      expect(darwin).not.toContain(t("en", "remote.panelStop"));
+
+      const linux = await render("linux");
+      expect(linux).toContain(t("en", "remote.linuxStop"));
+      expect(linux).not.toContain("Ctrl + Alt + F10");
+      expect(linux).not.toContain("Ctrl + Option + F10");
+      expect(linux).not.toContain(t("en", "remote.panelStop"));
+
+      for (const platform of ["android", "future_os"]) {
+        const neutral = await render(platform);
+        expect(neutral).toContain(t("en", "remote.panelStop"));
+        expect(neutral).not.toContain("Ctrl + Alt + F10");
+        expect(neutral).not.toContain("Ctrl + Option + F10");
+        expect(neutral).not.toContain(t("en", "remote.shortcut"));
+        expect(neutral).not.toContain(t("en", "remote.linuxStop"));
+      }
+
+      const configurable = await render("future_os", async () => ({
+        key: 10, available: true, stopShortcutLabel: "Meta + Shift + F10",
+      }));
+      expect(configurable).toContain("Meta + Shift + F10");
+      const options = Array.from(body.getElementsByTagName("option"), option => option.textContent);
+      expect(options).toContain("F10");
+      expect(options.every(label => /^F\d+$/.test(label ?? ""))).toBe(true);
+
+      const unbound = await render("future_os", async () => ({ key: 10, available: false }));
+      expect(unbound).toContain(t("en", "remote.panelStop"));
+    } finally {
+      await act(() => root.unmount());
+      setCopy({ lang: "zh" });
+    }
   });
 
   it("uses one controller identity in the current source approval view", () => {

@@ -46,7 +46,7 @@ export function ChannelImageDialog({ src, name, description, progress, original,
       </button>}
     </div>
     <div className="c3-image-detail">
-      {!failed && <ChannelAction icon="expand" quiet label={zoomLabel} onClick={() => setZoomed(value => !value)} />}
+      {!failed && <ChannelAction icon={zoomed ? "contract" : "expand"} quiet label={zoomLabel} onClick={() => setZoomed(value => !value)} />}
       {description && <p role="status">{description}</p>}
       {original && <ChannelAction icon={original.busy ? "x" : "eye"} quiet
         disabled={original.disabled && !original.busy}
