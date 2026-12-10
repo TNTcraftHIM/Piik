@@ -501,13 +501,6 @@ fn cursor(run: &[(u32, u16, i32)]) -> Option<Cursor> {
     if !(1..=MAX_STEP).contains(&divisor) {
         return None;
     }
-    // Two unequal gaps with no adjacent ports can be skips or unrelated allocations.
-    if let [a, b, c] = offsets.as_slice() {
-        let (left, right) = (b - a, c - b);
-        if left != right && left.min(right) > 1 {
-            return None;
-        }
-    }
     let (low, high) = (offsets[0], offsets[offsets.len() - 1]);
     let foreign = (high - low) as u32 / divisor + 1 - offsets.len() as u32;
     let end = if downward { low } else { high };
@@ -750,6 +743,19 @@ mod tests {
     }
 
     #[test]
+    fn unequal_gaps_with_a_supported_step_count_foreign_traffic() {
+        for (ports, step, next) in [
+            ([10_000, 10_002, 10_006], 2, 10_008),
+            ([65_532, 65_534, 1_026], 2, 1_028),
+            ([1_027, 1_025, 65_533], -2, 65_531),
+        ] {
+            let model = model(1, &ports);
+            assert_eq!(model.allocator, counter(ports[2], 800, step, 3, 1));
+            assert_eq!(model.aim(800, 1), [Window { first: next, step, count: 1 }]);
+        }
+    }
+
+    #[test]
     fn named_windows_use_the_limit_before_ports_are_selected() {
         let mut cursors = vec![Cursor { last: 65_532, at_ms: 800, step: 2, landings: 20, foreign: 0, watched_ms: 800 }];
         for last in [12_000, 16_000, 20_000, 24_000, 28_000, 32_000, 36_000] {
@@ -768,11 +774,9 @@ mod tests {
 
     #[test]
     fn a_cursor_needs_a_supported_step_and_direction() {
-        for ports in [[65_500, 65_520, 1_028], [65_529, 65_533, 1_027]] {
-            let model = model(1, &ports);
-            assert!(matches!(model.allocator, Allocator::Drawn { .. }));
-            assert!(model.aim(lead(3), 256).is_empty());
-        }
+        let model = model(1, &[65_500, 65_520, 1_028]);
+        assert!(matches!(model.allocator, Allocator::Drawn { .. }));
+        assert!(model.aim(lead(3), 256).is_empty());
         assert!(matches!(Allocator::of(&[(0, 65_534), (0, 1_024), (0, 1_026)]), Allocator::Drawn { .. }));
     }
 
