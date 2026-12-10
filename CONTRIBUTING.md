@@ -297,4 +297,10 @@ On native PowerShell, this equivalent is available:
 ./scripts/install-hooks.ps1
 ```
 
-The pre-commit hook runs the POSIX repository hygiene check. The PowerShell entry implements the same checks for native Windows use, and CI runs the POSIX entry. Both read the tracked path manifest in `scripts/required-project-paths.txt`; changes to checker behavior must update and verify both in the same pull request.
+The pre-commit hook runs the POSIX repository hygiene entry (`scripts/check-project-state.sh`),
+and CI runs the same entry. Both `scripts/check-project-state.sh` and the
+PowerShell wrapper (`scripts/check-project-state.ps1`) delegate to the shared
+Node implementation in `scripts/check-project-state.mjs`, which reads the
+tracked path manifest in `scripts/required-project-paths.txt`. Changes to
+checker behavior belong in `scripts/check-project-state.mjs` and must verify
+both wrappers when their invocation interface changes.
