@@ -30,9 +30,9 @@ are in `31969f90e`; beta.134 remains the latest delivered package.
   without successful QP samples and could restrict resolution without a recovery
   path. The new regression fails on the old owner and passes with scaler
   admission tied to supported thresholds. Drop telemetry and CPU adaptation
-  remain active. The isolated owner suite and Android x86_64 Native/JNI
-  compilation passed; Windows crate regression is running. macOS remains
-  uncompiled here. This demonstrates the defect, not its share of the earlier Android
+  remain active. The isolated owner suite, Android x86_64 Native/JNI compilation,
+  and the real Windows Native release/capture adaptation tests passed. macOS
+  remains uncompiled here. This demonstrates the defect, not its share of the earlier Android
   trace. Evidence: `F:/Piik-build/evidence/round1166/qp-policy`.
 - **Accept: same-implementation resize lifetime.** Android and macOS now retain
   processing-detector history across a resize when the provider and execution
@@ -93,8 +93,13 @@ device check, not post-promotion recovery or general smoothness.
 
 - **Take** `63ff8151a`, `0afdf935c`, `058616d26`: Korean copy, dark-theme tokens,
   and obsolete-layout cleanup, cherry-picked through `9358dd00f`; integrated
-  browser acceptance is running. The 600px sidebar threshold and 640px outer-frame
-  threshold have different owners; 601–640px is flat rail layout, not phone.
+  Chrome acceptance, TypeScript, copy/theme checks and website build passed.
+  The 600px sidebar threshold and 640px outer-frame threshold have different
+  owners; 601–640px is flat rail layout, not phone. At 701×510 the personal rail
+  clips its bottom controls, and at 650px the room title truncates excessively;
+  both reproduce with the parent stylesheet. These are recorded in interface
+  refinement, separate from the accepted changes. Screenshots and baseline:
+  `F:/Piik-build/evidence/round1167/frontend-acceptance`.
 - **Revise** `16aea04a5`: direct footer association is appropriate, but moving
   creation state above the keyed form retains A's password/file when the owner
   changes A→B→A without editing B. Temporarily disallowing creation and allowing

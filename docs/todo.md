@@ -571,7 +571,10 @@ independent networks continue under [Next](#next).
 
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
-  physical phones. Keep these refinements separate from the functional candidate.
+  physical phones. Keep personal-rail controls reachable in short windows;
+  the existing 701×510 layout clips its bottom controls. Revisit room-title
+  allocation in the 650px rail layout, where a short name already truncates.
+  Keep these refinements separate from the functional candidate.
 
 ## Held By Owner
 
