@@ -30,7 +30,7 @@ pub(super) struct State {
     pub event: Option<windows::core::Result<u32>>,
     pub force_keyframe: bool,
     /// The encoder loop's record, as of its last turn.
-    pub limitation: super::adaptation::LimitationDurations,
+    pub limitation: super::adaptation::LimitationObservation,
     pub bitrate: Option<u32>,
     raw_requested: bool,
     implementation: Option<EncoderImplementation>,

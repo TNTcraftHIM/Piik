@@ -510,7 +510,8 @@ impl Output {
                     "encoderId": reading.encoder,
                     "format": video.codec().map(diagnostic_format),
                     "implementation": video.implementation(),
-                    "durationsMs": reading.durations,
+                    "durationsMs": reading.observation.durations,
+                    "processingSinceMs": reading.observation.processing_since,
                 }))
             }).collect()
         }
@@ -681,8 +682,13 @@ impl Output {
             .any(|p| self.permits_picture_family(&p.rtp_codec) && super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
     }
     #[cfg(feature = "capture")]
-    pub(crate) fn consider_software_return(&self, floor: &video::Video, control: &crate::media::local::Control,
-        connected: impl Fn() -> bool + Send + Sync + 'static) {
+    pub(crate) fn consider_software_return(
+        &self,
+        floor: &video::Video,
+        control: &crate::media::local::Control,
+        at_ceiling: bool,
+        connected: impl Fn() -> bool + Send + Sync + 'static,
+    ) {
         let Some(input) = self.video_input().and_then(|i| i.upgrade()) else { return };
         if self.trial_attempt.as_ref().is_some_and(|old| old.same(floor))
             && floor.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/H264"))
@@ -690,7 +696,7 @@ impl Output {
             && input.presented_feed().is_some_and(|feed| feed.codec()
                 .is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/AV1"))) {
             if let Some(current) = control.auto_h264_settings() {
-                input.observe_cpu_return(floor, move || current() && connected());
+                input.observe_cpu_return(floor, at_ceiling, move || current() && connected());
                 return;
             }
         }

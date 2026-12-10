@@ -221,6 +221,14 @@ impl LimitationDurations {
     }
 }
 
+/// One encoder tick's diagnostics and the start of its current processing restriction,
+/// measured on the same clock as the durations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LimitationObservation {
+    pub durations: LimitationDurations,
+    pub processing_since: Option<u64>,
+}
+
 /// One reading of an encoding's record, and which of the encoding's encoders kept it. An
 /// encoder that replaces another begins its own record, so a reader subtracts only the
 /// readings of one encoder.
@@ -228,7 +236,7 @@ impl LimitationDurations {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LimitationReading {
     pub encoder: u64,
-    pub durations: LimitationDurations,
+    pub observation: LimitationObservation,
 }
 
 /// Identifies one record writer across replacement encodings and supervised child restarts.
@@ -256,7 +264,7 @@ struct Limitation {
     reason: LimitationReason,
     /// Up to when the durations hold the time under the reason in force.
     accounted_ms: u64,
-    durations: LimitationDurations,
+    observation: LimitationObservation,
 }
 
 impl Limitation {
@@ -266,7 +274,7 @@ impl Limitation {
             newest: start_ms / RATE_BUCKET_MS,
             reason: LimitationReason::None,
             accounted_ms: start_ms,
-            durations: LimitationDurations::default(),
+            observation: LimitationObservation::default(),
         }
     }
 
@@ -285,9 +293,15 @@ impl Limitation {
         let elapsed = now_ms.saturating_sub(self.accounted_ms);
         self.accounted_ms += elapsed;
         match self.reason {
-            LimitationReason::None => self.durations.none += elapsed,
-            LimitationReason::Bandwidth => self.durations.bandwidth += elapsed,
-            LimitationReason::Cpu => self.durations.cpu += elapsed,
+            LimitationReason::None => self.observation.durations.none += elapsed,
+            LimitationReason::Bandwidth => self.observation.durations.bandwidth += elapsed,
+            LimitationReason::Cpu => self.observation.durations.cpu += elapsed,
+        }
+        if processing_reduced {
+            let counted = self.observation.durations.counted();
+            self.observation.processing_since.get_or_insert(counted);
+        } else {
+            self.observation.processing_since = None;
         }
         let buckets = self.frames.len() as u64;
         let newest = (now_ms / RATE_BUCKET_MS).max(self.newest);
@@ -387,8 +401,8 @@ impl QualityPolicy {
     }
 
     /// What has held this encoding's picture down, through its last tick.
-    pub fn limitation(&self) -> LimitationDurations {
-        self.limitation.durations
+    pub fn limitation(&self) -> LimitationObservation {
+        self.limitation.observation
     }
 
     pub fn restrictions(&self) -> Restrictions {
