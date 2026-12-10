@@ -30,8 +30,6 @@ independent networks continue under [Next](#next).
 
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
-  Reconcile the development line with current `main`, retaining applicable
-  maintenance fixes before the release pull request.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
   for the owner's review of the first share. Ending 2.x maintenance is not decided.

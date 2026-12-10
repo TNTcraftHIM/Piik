@@ -43,8 +43,10 @@ same-output compatible continuation, not the at-ceiling 40-second trigger.
 The 35 published-main-only commits were reviewed before formal integration.
 Applicable fixes are represented in 3.0; the shared npm high/critical advisory
 gate was missing and is restored in the existing validation job. The current
-lockfile audit reports no advisories. Main ancestry reconciliation, the final
-release matrix, public deployment and publication remain pending.
+lockfile audit reports no advisories. The development line now records
+published main `87b06f2f2` as an ancestor while preserving the reviewed 3.0
+implementation. Canonical `main` is unchanged. The final release matrix,
+public deployment and publication remain pending.
 
 ## Ask Antigravity
 
