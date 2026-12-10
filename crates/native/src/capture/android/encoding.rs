@@ -477,10 +477,10 @@ fn run(
             .as_ref()
             .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
         {
-            shared.retire_implementation();
             let previous = codec.take().and_then(|mut codec| codec.implementation.take());
             let next = Codec::new(shared, &frames, fitted, video_codec, execution)?;
             if previous != next.implementation {
+                shared.retire_implementation();
                 if previous.is_some() {
                     policy.clear_processing(epoch.elapsed().as_millis() as u64);
                     shared.publish_limitation(&policy);
