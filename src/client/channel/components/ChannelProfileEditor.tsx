@@ -10,6 +10,7 @@ import type { ChannelView } from "../types";
 import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSettingsAction } from "../../ui/use-settings-action";
+import { protectFormComposition } from "../../ui/shortcut-key";
 import { layerHistoryChange } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
@@ -100,7 +101,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
       const changedName = trimmed === name ? undefined : trimmed;
       if (changedName === undefined && pictureDraft === undefined) { onSaved(!trimmed); return; }
       void run(() => onSave({ name: changedName, avatar: pictureDraft }), () => onSaved(!trimmed));
-    }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
+    }} onKeyDownCapture={protectFormComposition}>
       <label htmlFor={`${id}-name`}>{t("channel.profileEditor.nickname")}</label>
       <span className="lr-input"><input ref={input} id={`${id}-name`} name="nickname" maxLength={MAX_USER_NAME_UNITS} autoComplete="nickname"
         value={draft} onChange={event => setDraft(event.target.value)} disabled={!editable} /></span>

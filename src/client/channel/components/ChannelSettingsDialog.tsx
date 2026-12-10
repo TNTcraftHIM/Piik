@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { Cap } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import type { HintKind } from "../../components/living/hints";
-import { useCopy } from "../../ui/copy";
+import { useCopy, type CopyKey } from "../../ui/copy";
+import type { UnsupportedVideoFormat } from "../../native/wire";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
@@ -120,7 +121,9 @@ export function ChannelSettingsTabs<T extends string>({ id, label, tasks, select
 }
 
 /** The action owner supplies its failure; error copy stays shared with the page. */
-export function ChannelSettingsError({ error }: { error: ChannelErrorInput }) {
+export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat }: {
+  error: ChannelErrorInput; fallback?: CopyKey; unsupportedVideoFormat?: UnsupportedVideoFormat;
+}) {
   const { t } = useCopy();
   const code = typeof error === "string" ? error : error?.code;
   if (code === "deferred_module_load_failed") {
@@ -129,6 +132,6 @@ export function ChannelSettingsError({ error }: { error: ChannelErrorInput }) {
       <ChannelAction icon="refresh" quiet label={t("common.refresh")} onClick={() => reloadFromRoomLayer(window.location.href)} />
     </div>;
   }
-  const { message } = channelErrorPresentation(error, t);
+  const { message } = channelErrorPresentation(error, t, fallback, unsupportedVideoFormat);
   return message && <p className="c3-settings-error" role="alert">{message}</p>;
 }

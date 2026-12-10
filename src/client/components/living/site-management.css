@@ -30,8 +30,6 @@
 .lr-site-consent { justify-content: space-between; flex-wrap: wrap; }
 .lr-site-consent > .c3-inline-confirm:has(.c3-inline-confirm-panel) { flex-basis: 100%; }
 .lr-site-empty { padding: 20px 0; }
-.cp-bookmark-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 20px; font-size: 12px; }
-.cp-bookmark-tools > label { display: flex; align-items: center; gap: 6px; }
 @media (max-width: 480px) {
   .lr-site-list-header { align-items: flex-start; gap: 12px; }
 }

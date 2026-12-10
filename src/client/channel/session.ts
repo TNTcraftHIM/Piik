@@ -905,7 +905,8 @@ export class ChannelSession {
     if (!sameChannel) this.clearReadings();
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
     const freshBindings = new Set(state.channel.rooms.filter(room => room.delivery
-      && previousRooms?.find(previous => previous.id === room.id)?.delivery?.bindingId !== room.delivery.bindingId).map(room => room.id));
+      && (previousRooms ? previousRooms.find(previous => previous.id === room.id)?.delivery?.bindingId : this.readers.get(room.id)?.bindingId)
+        !== room.delivery.bindingId).map(room => room.id));
     for (const id of freshBindings) this.readers.get(id)?.close(new Error("room_unavailable"));
     for (const [id, request] of this.requests) if (request.bindingId
       && !state.channel.rooms.some(room => room.id === request.roomId && can(room, "read")

@@ -138,6 +138,9 @@
 }
 
 .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-dense-size); --button-padding: 0; min-width: var(--button-size); height: var(--button-size); gap: 2px; }
+@media (pointer: coarse) {
+  .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-compact-size); }
+}
 :is(.c3-monitor-wait, .c3-mini-player[data-screen-wait] > .c3-mini-message) {
   --ink: var(--piik-dark-ink);
   --muted: var(--piik-dark-muted);

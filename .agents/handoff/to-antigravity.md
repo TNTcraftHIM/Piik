@@ -122,13 +122,15 @@ changes and regenerate matching WASM for focused checks. Defer the optional
 Native/Server warning changes; they need not enlarge this integration's target
 matrix.
 
-`e7a3e99c0`: accept the reversions and same-identity/same-binding reader retention
+`e7a3e99c0`: integrated the reversions and same-identity/same-binding reader retention
 on persisted-page restoration. The independent review confirms that changed
 binding, lost read access and changed identity still retire the old reader.
-Shared controls and scoped presentation changes remain for integration checks;
-preserve the disjoint `a5c538b7b` notification/download styles. Actual IME and
-detached-window behavior are not established by handler tests. Review:
-`F:/Piik-build/evidence/round1179/hygiene-revision-review/RESULT.md`.
+The disjoint `a5c538b7b` notification/download styles are preserved. Matching
+TypeScript and focused history/access tests passed. Chrome 160 rendered the
+shared capture switch, coarse-input player and actual Document PiP keyboard
+detach/return. Actual Windows Microsoft Pinyin committed and dismissed
+composition without submitting, then submitted once on ordinary Enter.
+Evidence: `F:/Piik-build/evidence/round1179/frontend-integration/RESULT.md`.
 
 ### Tier 2 — keep deeper changes separate
 

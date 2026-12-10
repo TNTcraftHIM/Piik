@@ -1,6 +1,6 @@
 /* The figure of a wait. Its box in the flow is the same at rest and in play, so what the host shows around it stays where it is. */
 .c3-waiting-game { display: grid; place-items: center; max-inline-size: 100%; pointer-events: auto; }
-.c3-waiting-piika { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--c3-inset-radius); background: none; color: inherit; cursor: pointer; transition: transform .4s ease-out; }
+.c3-waiting-piika { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--c3-inset-radius); background: none; color: inherit; cursor: pointer; transition: transform var(--motion-emphasis) ease-out; }
 /* The waiting figure remains a status illustration when play is unavailable. */
 .c3-waiting-piika:disabled { cursor: default; opacity: 1; }
 /* The host's drawing and Piika stand in one place, and the drawing keeps its room while a round runs. */
@@ -21,7 +21,7 @@
 .c3-waiting-game[data-playing] .lr-brand-loader { display: grid; }
 
 /* The field lies over the figure at the loader's own height, centred on it, and takes its width from the host: the host centres its figure and is the field's containing block. */
-.c3-couch-jump { position: absolute; inset-inline-start: 50%; translate: -50% 0; inline-size: min(360px, 100% - 24px); block-size: 88px; touch-action: manipulation; animation: c3-couch-jump-open .4s ease-out; }
+.c3-couch-jump { position: absolute; inset-inline-start: 50%; translate: -50% 0; inline-size: min(360px, 100% - 24px); block-size: 88px; touch-action: manipulation; animation: c3-couch-jump-open var(--motion-emphasis) ease-out; }
 :is(.lr-page-status, .c3-monitor-wait):has(> .c3-waiting-game) { position: relative; }
 @keyframes c3-couch-jump-open { from { opacity: 0; } }
 /* The couch runs past both ends of the field with its seat on the line of Piika's feet, and a jump may leave the field upwards. */

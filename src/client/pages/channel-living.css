@@ -81,10 +81,9 @@
 .c3-room-name .c3-room-title { min-width: 0; }
 .c3-room-name h2 { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-room-name > .c3-room-invitation-entry { border-inline-start: 1px solid var(--line); padding-inline-start: 8px; }
-.c3-room-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.c3-room-tools { display: flex; align-items: center; gap: 4px; flex: none; }
 .c3-room-toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; flex: none; max-width: 100%; }
 .c3-room-tools .lr-cap:where(:not([popover] .lr-cap)) { display: none; }
-.c3-room-tools { gap: 4px; }
 .c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }
 /* Stable content slots also move into the room tool without recreating players. */
 .c3-main-body { grid-column: 2 / 3; grid-row: 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: channel-room / size; }

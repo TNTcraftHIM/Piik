@@ -5,6 +5,7 @@ import type { RemoteControlRequest, RemoteStopShortcut } from "../../native/wire
 import { controlPasswordFits, type RemoteControlMode, type RemoteInputPlatform } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
+import { protectFormComposition } from "../../ui/shortcut-key";
 import { Glyph } from "../../ui/icons";
 import { Btn, SwitchItem } from "./primitives";
 import { RemoteControlRequestCard } from "./RemoteControlRequestCard";
@@ -158,7 +159,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
               onStop={() => void perform(`stop:${request.id}`, () => onDecide(request.id, false))} />)}
           {requests.some(request => request.state === "pending") && <p className="lr-remote-note">{t("remote.consent")}</p>}
         </div>}
-        {(mode !== "off" || preparing) && <form className="lr-remote-settings" onSubmit={event => {
+        {(mode !== "off" || preparing) && <form className="lr-remote-settings" onKeyDownCapture={protectFormComposition} onSubmit={event => {
             event.preventDefault();
             void applyPolicy(draft, draft === "password" ? password : undefined);
           }}>

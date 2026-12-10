@@ -6,10 +6,10 @@ import { Glyph } from "../../ui/icons";
 import { currentThemePreference } from "../../ui/theme";
 import { clientLaunchURL, clientRuntimePort } from "../../lib/app-launch";
 import { isLoopbackPage } from "../../native/discovery";
-import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { InvitationLink } from "./InvitationLink";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-room-invitation.css";
@@ -83,7 +83,6 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const passwordLink = room.access === "private" && room.hasPassword && !includeInvite;
   const invite = room.access === "public" || passwordLink ? roomURL?.href ?? ""
     : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";
-  const { message } = channelErrorPresentation(error, t);
   let manageAddress;
   const reconnectApp = !channel.appConnected && isLoopbackPage();
   const addressPort = channel.canManageSiteAddress ? channel.appPort
@@ -143,6 +142,6 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     {can(room, "manage") && onManageAccess && <ChannelAction icon="lock" quiet
       label={t("invite.room.accessSettings")} disabled={!available || busy}
       onClick={() => { onClose(); onManageAccess(); }} />}
-    {message && <p className="c3-settings-error" role="alert">{message}</p>}
+    <ChannelSettingsError error={error} />
   </>;
 }
