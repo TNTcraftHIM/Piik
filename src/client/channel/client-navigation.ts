@@ -39,9 +39,3 @@ function incomingClientURL(value: string): URL {
   url.hash = hash.toString();
   return url;
 }
-
-export function clientNavigationURL(managementURL: string, targetURL: string): string {
-  const url = new URL(managementURL);
-  url.hash = new URLSearchParams({ open: targetURL }).toString();
-  return url.href;
-}

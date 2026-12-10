@@ -20,15 +20,14 @@
   margin-block-start: 7px;
   padding-inline: 3px;
   border-radius: 7px;
-  background: var(--paper);
+  background: var(--surface-frame);
   color: var(--ink);
-  font-size: calc(var(--type-label-size) / var(--c3-couch-zoom, 1));
-  line-height: calc(var(--type-label-line) / var(--c3-couch-zoom, 1));
+  font-size: calc(var(--type-caption-size) / var(--c3-couch-zoom, 1));
+  line-height: calc(var(--type-caption-line) / var(--c3-couch-zoom, 1));
   font-weight: var(--type-weight-strong);
   text-align: center;
   overflow: hidden;
   overflow-wrap: anywhere;
-  box-shadow: 0 1px 0 rgb(0 0 0 / .12);
 }
 .c3-couch-browse { position: absolute; top: 50px; }
 .c3-couch-browse.is-previous { left: calc(var(--control-compact-size) / -2); }

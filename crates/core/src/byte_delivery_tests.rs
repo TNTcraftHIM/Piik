@@ -1,8 +1,12 @@
 //! The engine's rules on watch keys, where a reply describes itself. The file reader
 //! and file keys are exercised across peers in `tests/byte_delivery.rs`.
 use super::*;
-use crate::conversation::{decode_control, encode_control};
 use crate::wire::WatchFormat;
+
+#[test]
+fn oversized_control_frame_is_rejected() {
+    assert!(decode_control(&vec![0; CONTROL_FRAME_BYTES + 1]).is_err());
+}
 
 fn id(value: u128) -> Uuid {
     Uuid::from_u128(value)

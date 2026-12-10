@@ -190,10 +190,18 @@ authenticated return-path checking reached the new address in both trials,
 and both unchanged-address controls still passed. A wrong key received no reply.
 An authenticated but unanswered challenge on one socket did not prevent another
 socket from winning. A follow-up transferred generated data in both directions
-over DTLS/SCTP on the original RTC identities and adopted sockets. This verifies
-the changed-address mechanism, not an Internet success rate or audio/video
-performance. The [network model](./channel-network-design.md#reachability-and-repair)
-owns its authentication and adoption rules.
+over DTLS/SCTP on the original RTC identities and adopted sockets. These controls
+demonstrate changed-address recovery for the pool role in that fixture.
+
+Local Windows UDP controls for retained single-target checks, Meet, directed
+multi-target checks and Search after Ready timed out before the change and
+completed on both peers with the change. After handoff, both peers exchanged
+UDP markers on the same sockets. These local controls do not measure Internet
+success rates.
+
+Recovery requires an authenticated request to reach a preparation socket.
+The [network model](./channel-network-design.md#reachability-and-repair) owns
+the authentication and adoption rules.
 
 ### Native NAT64 Assessment
 
@@ -493,15 +501,23 @@ sequential peers remained unreachable. If the retained endpoint's mapping
 varies toward the peer, the bounded search can exhaust its targets. Ordinary
 ICE keeps its independently gathered candidates.
 
-Preparation across multiple exits is not adopted. In a kernel NAT control with
+Internal beta preparation across multiple exits uses the existing Pool/Search
+roles when paired with a fixed observed endpoint. Known tuples stay eligible
+while the additional pool waits or opens, and search is distributed across the
+observed public addresses. Ordinary ICE remains active. Field feedback is
+collected through the beta, rather than required before including this path.
+
+In the earlier kernel NAT control with
 destination-selected, port-preserving exits and endpoint-dependent filtering,
 the stable endpoint completed authenticated preparation and an unknown exit
 returned Unavailable after about five seconds. In matched media runs, ordinary
 ICE and the multi-exit candidate each decoded 30 more frames at 640×360, and
 the candidate's media traveled on a competing ordinary ICE tuple, leaving the
-value of the prepared tuple unproved. It is worth revisiting if it recovers
-decoded media through a selected prepared tuple on a field pair where ordinary
-ICE fails, or shows a repeatable first-picture gain under matched conditions.
+value of the prepared tuple unproved. Field acceptance compares decoded media
+through the selected prepared tuple on a pair where ordinary ICE fails, or
+repeatable first-picture improvement under matched conditions. Until those
+observations are available, the beta does not establish an improved field
+success rate.
 
 ### External Forwarding And Participant Relays
 

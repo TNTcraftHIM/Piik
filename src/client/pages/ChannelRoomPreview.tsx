@@ -109,7 +109,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
   const nativeEncodingSample = query.has("native-encoding");
-  const nativeEncodingFormats = ["h265"] as const;
+  const nativeEncodingLimited = query.get("native-encoding") === "limited";
+  const nativeEncodingFormats = nativeEncodingLimited ? ["h264", "av1"] as const : ["h264", "vp8", "h265"] as const;
   const appApproval = query.get("app-link") === "approval";
   const appHandshakeFailed = query.get("app-link") === "handshake-failed";
   const browserOnly = query.has("browser-only") || appApproval || appHandshakeFailed;
@@ -457,7 +458,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     appConnected: !browserOnly && sample.channel.appConnected,
     nativeSources: nativeEncodingSample ? async signal => {
       const sources = await sample.channel.nativeSources(signal);
-      return { ...sources, codecs: [...sources.codecs, ...nativeEncodingFormats] };
+      return { ...sources, codecs: [...nativeEncodingFormats], softwareEncodingCodecs: nativeEncodingLimited ? ["av1"] : sources.softwareEncodingCodecs };
     } : sample.channel.nativeSources,
     ...(addressSample && addressSample !== "none" ? { canManageSiteAddress: true, appPort: 8787 } : {}),
     pending,

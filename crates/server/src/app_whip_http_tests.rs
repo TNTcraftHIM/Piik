@@ -12,6 +12,16 @@ fn fixture() -> (
     watch::Sender<Option<piik_core::wire::Snapshot>>,
     mpsc::Receiver<Request>,
 ) {
+    fixture_with_diagnostic_hosts(&[])
+}
+
+fn fixture_with_diagnostic_hosts(sites: &[&str]) -> (
+    tempfile::TempDir,
+    Router,
+    Arc<Permit>,
+    watch::Sender<Option<piik_core::wire::Snapshot>>,
+    mpsc::Receiver<Request>,
+) {
     let directory = tempfile::tempdir().unwrap();
     let app = Arc::new(App {
         quit_settings: false,
@@ -33,7 +43,16 @@ fn fixture() -> (
         registry: Mutex::new(Registry {
             sites: sites::Sites::open(directory.path()).unwrap(),
             approvals: BTreeMap::from([(ORIGIN.into(), Arc::new(Permission::new(Uuid::new_v4())))]),
-            hosts: BTreeMap::new(),
+            hosts: sites.iter().map(|&site| {
+                ((site.to_owned(), Uuid::new_v4(), Uuid::new_v4()), Host {
+                    preparation: watch::channel(vec![]).1,
+                    credential: String::new(),
+                    commands: mpsc::channel(1).0,
+                    ready: watch::channel(None).1,
+                    stop: watch::channel(true).0,
+                    task: futures_util::future::pending().boxed().shared(),
+                })
+            }).collect(),
             local: None,
         }),
         closing: watch::channel(false).0,
@@ -71,7 +90,7 @@ fn fixture() -> (
     );
     let router = routes()
         .route("/health", get(health))
-        .route("/diagnostics/export", post(diagnostics::save_page_report).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)))
+        .route("/api/client-launcher/debug/export", post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(middleware::from_fn_with_state(app.clone(), access))
         .with_state(app);
@@ -404,17 +423,44 @@ async fn post_and_delete_keep_existing_authenticated_page_requests_and_expose_on
 }
 
 #[tokio::test]
-async fn diagnostics_export_checks_origin_and_report_size_before_saving() {
-    let (_dir, router, _permit, _snapshot, _requests) = fixture();
-    let path = "/diagnostics/export";
-    for headers in [vec![], vec![("origin", "https://unapproved.example")]] {
-        assert_eq!(call(&router, "POST", path, &headers, "{}").await.status(), StatusCode::FORBIDDEN);
+async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_exact_scope() {
+    const OTHER: &str = "https://another-site.example";
+    let (_dir, router, _permit, _snapshot, _requests) = fixture_with_diagnostic_hosts(&[ORIGIN, OTHER]);
+    let path = "/api/client-launcher/debug/export";
+    let report = |source| json!({"source":source,"page":{"partial":true},"options":{"includeNetworkAddresses":true}}).to_string();
+    let linked = report(json!({"mode":"linked","scope":ORIGIN}));
+    for remote in [ORIGIN, OTHER] {
+        let response = call(&router, "POST", path, &[("origin", remote), ("content-type", "application/json")], &linked).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!response.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        assert_eq!(call(&router, "POST", "/diagnostics/export", &[("origin", remote)], &linked).await.status(), StatusCode::NOT_FOUND);
     }
-    let headers = [("origin", ORIGIN)];
-    let response = call(&router, "OPTIONS", path, &headers, "").await;
-    assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS], "POST, OPTIONS");
+    let headers = [("origin", "http://127.0.0.1:39721"), ("content-type", "application/json")];
+    for invalid in [json!({"mode":"linked"}), json!({"mode":"linked","scope":null}), Value::Null] {
+        assert_eq!(call(&router, "POST", path, &headers, &report(invalid)).await.status(), StatusCode::BAD_REQUEST);
+    }
+    for stale in [OTHER, "https://approved.example:9443", "https://approved.example/path"] {
+        let denied = report(json!({"mode":"linked","scope":stale}));
+        assert_eq!(call(&router, "POST", path, &headers, &denied).await.status(), StatusCode::FORBIDDEN);
+    }
     let malformed = format!("{}{{", " ".repeat(MAX_REQUEST_BYTES));
     assert_eq!(call(&router, "POST", path, &headers, &malformed).await.status(), StatusCode::BAD_REQUEST);
     let oversized = " ".repeat(MAX_PAGE_REPORT_BYTES + 1);
     assert_eq!(call(&router, "POST", path, &headers, &oversized).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    for (body, expected) in [(linked, vec![ORIGIN]), (report(json!({"mode":"local"})), vec![OTHER, ORIGIN])] {
+        let response = call(&router, "POST", path, &headers, &body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-piik-diagnostic-partial"], "true");
+        assert!(!response.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        let bytes = to_bytes(response.into_body(), MAX_PAGE_REPORT_BYTES).await.unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(serde_json::from_reader::<_, Value>(archive.by_name("page-report.json").unwrap()).unwrap(), json!({"partial":true}));
+        let state: Value = serde_json::from_reader(archive.by_name("app-state.json").unwrap()).unwrap();
+        let mut origins: Vec<_> = state["nativeHosts"].as_array().unwrap().iter()
+            .map(|host| url::Url::parse(host["origin"].as_str().unwrap()).unwrap().origin().ascii_serialization())
+            .collect();
+        origins.sort_unstable();
+        assert_eq!(origins, expected);
+    }
 }

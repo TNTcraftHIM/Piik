@@ -151,20 +151,8 @@ impl Driver {
                             && failed == *supply
                     })
             })
-            .min_by(|a, b| {
-                let priority = |supply: &CarrierSupply| {
-                    (
-                        !active.is_some_and(|current| current.supply == *supply),
-                        match supply.family {
-                            CarrierFamily::Av1 => 0,
-                            CarrierFamily::H265 => 1,
-                        },
-                    )
-                };
-                priority(a)
-                    .cmp(&priority(b))
-                    .then_with(|| a.stream_id.cmp(&b.stream_id))
-            })
+            // Keep a valid active supply; otherwise use the sender's first choice.
+            .min_by_key(|supply| !active.is_some_and(|current| current.supply == **supply))
     }
 
     pub(super) fn carrier_slot(&self, page: &Pair) -> Option<(Uuid, Uuid)> {
@@ -200,25 +188,47 @@ impl Driver {
         let Some((upstream, input, target_page, target_flow)) = self.carrier_page(source) else {
             return false;
         };
-        (page, flow) == (target_page, target_flow)
-            && self.pairs[&upstream]
-                .carriers
-                .receiving
-                .get(&input)
-                .is_some_and(|receiving| {
-                    receiving.source == source.id
-                        && source
-                            .video()
-                            .is_some_and(|floor| floor.same(&receiving.floor))
-                        && self.pairs[&upstream]
-                            .carriers
-                            .supplies
-                            .contains(&receiving.supply)
-                        && receiving
-                            .pictures
-                            .video(&receiving.supply.stream_id)
-                            .is_some_and(|feed| feed.same(video))
+        (page, flow) == (target_page, target_flow) && self.live_carrier(source, video).is_some()
+    }
+
+    fn live_carrier(&self, source: &Source, video: &Video) -> Option<(Uuid, Uuid, &CarrierInput)> {
+        let (upstream, flow) = self.incoming_source_flow(source)?;
+        let pair = &self.pairs[&upstream];
+        let receiving = pair.carriers.receiving.get(&flow)?;
+        (pair.connected() && receiving.source == source.id
+            && source.video().is_some_and(|floor| floor.same(&receiving.floor))
+            && pair.carriers.supplies.contains(&receiving.supply)
+            && receiving.pictures.video(&receiving.supply.stream_id)
+                .is_some_and(|feed| feed.same(video)))
+            .then_some((upstream, flow, receiving))
+    }
+
+    pub(super) async fn update_floor_receiving(&self, plans: &HashMap<Uuid, bandwidth::BandwidthPlan>) {
+        let mut held: HashMap<Uuid, HashSet<_>> = HashMap::new();
+        for source in self.sources.values() {
+            let Some((upstream, input, page, flow)) = self.carrier_page(source) else { continue };
+            let Some(output) = self.pairs[&page].outputs.get(&(flow, MediaKind::Video)) else { continue };
+            let Some(picture) = output.carrier_picture.as_ref() else { continue };
+            if output.source != source.id || self.live_carrier(source, picture).is_none()
+                || !plans[&page].video.get(&flow).is_some_and(|grant| {
+                    !matches!(grant.forwarding, crate::media::video::EncodingDemand::Paused | crate::media::video::EncodingDemand::Limited(0))
                 })
+                || !output.video_input().and_then(|input| input.upgrade()).is_some_and(|input| {
+                    !input.returning_ordinary() && input.presented_feed().is_some_and(|feed| feed.same(picture))
+                })
+            {
+                continue;
+            }
+            let pair = &self.pairs[&upstream];
+            if let Some(reader) = pair.latest.get(&(input, MediaKind::Video)).and_then(|id| pair.tasks.get(id)) {
+                held.entry(upstream).or_default().insert((reader.mid, reader.track.clone()));
+            }
+        }
+        for (&id, pair) in &self.pairs {
+            if !pair.plan.incoming.is_empty() {
+                let _ = pair.pc.set_floor_receiving(held.remove(&id).unwrap_or_default()).await;
+            }
+        }
     }
 
     pub(super) async fn finish_carrier_reader(
@@ -281,24 +291,19 @@ impl Driver {
                         .collect::<Vec<_>>()
                 })
                 .collect();
-            let mut next = Vec::new();
-            for existing in std::mem::take(&mut pair.carriers.outputs) {
-                if expected.iter().any(|(flow, incumbent, family, _, source)| {
-                    existing.flow == *flow
-                        && existing.incumbent == *incumbent
-                        && existing.family == *family
-                        && existing.matches_source(source)
-                }) {
-                    next.push(existing);
-                } else {
-                    existing.output.close(&pair.pc).await;
-                }
-            }
+            let mut previous = std::mem::take(&mut pair.carriers.outputs);
+            let mut next: Vec<CarrierOutput> = Vec::new();
             for (flow, incumbent, family, codec, source) in expected {
-                if next
-                    .iter()
-                    .any(|existing| existing.flow == flow && existing.family == family)
-                {
+                if next.iter().any(|existing| existing.flow == flow && existing.family == family) {
+                    continue;
+                }
+                if let Some(index) = previous.iter().position(|existing| {
+                    existing.flow == flow
+                        && existing.incumbent == incumbent
+                        && existing.family == family
+                        && existing.matches_source(&source)
+                }) {
+                    next.push(previous.swap_remove(index));
                     continue;
                 }
                 match Output::new_carrier_supply(
@@ -321,6 +326,9 @@ impl Driver {
                     }),
                     Err(error) => log::warn!("Native carrier declaration failed: {error}"),
                 }
+            }
+            for retired in previous {
+                retired.output.close(&pair.pc).await;
             }
             pair.carriers.outputs = next;
         }
@@ -345,6 +353,9 @@ impl Driver {
             else {
                 continue;
             };
+            if floor.video_input().and_then(|input| input.upgrade()).is_some_and(|input| input.returning_ordinary()) {
+                continue;
+            }
             let trial = page
                 .picture
                 .as_ref()
@@ -369,7 +380,9 @@ impl Driver {
             let demand = if floor.carrier_picture.is_some() {
                 plans[&page_id].video.get(&flow)
             } else if let Some(trial) = trial {
+                // A trial created this turn still has its preflight grant on the incumbent.
                 plans[&page_id].video.get(&trial.output.id)
+                    .or_else(|| plans[&page_id].video.get(&trial.incumbent))
             } else if self.carrier_slot(page) == Some((flow, floor.id)) && page.picture.is_none() {
                 plans[&page_id].video.get(&floor.id)
             } else {
@@ -377,7 +390,7 @@ impl Driver {
             };
             let granted = demand.is_some_and(|grant| {
                 if floor.carrier_picture.is_some() {
-                    grant.forwarding != crate::media::video::EncodingDemand::Paused
+                    !matches!(grant.forwarding, crate::media::video::EncodingDemand::Paused | crate::media::video::EncodingDemand::Limited(0))
                 } else {
                     grant.encoder_bps > 0
                 }
@@ -397,6 +410,23 @@ impl Driver {
                     supply.clone(),
                 ),
             );
+        }
+        // A previously promoted page may finish its return while the new
+        // consumer receives only the compatible source.
+        for page in self.pairs.values().filter(|pair| pair.connected()) {
+            for (key, output) in &page.outputs {
+                let Some(picture) = output.carrier_picture.as_ref() else { continue };
+                let Some(source) = self.sources.get(&output.source) else { continue };
+                let Some((upstream, flow, receiving)) = self.live_carrier(source, picture) else { continue };
+                if plans[&page.plan.id].video.get(&key.0).is_some_and(|grant| {
+                    !matches!(grant.forwarding, crate::media::video::EncodingDemand::Paused | crate::media::video::EncodingDemand::Limited(0))
+                }) && output.video_input().and_then(|input| input.upgrade()).is_some_and(|input| {
+                    input.returning_ordinary() && input.presented_feed().is_some_and(|feed| feed.same(picture))
+                }) {
+                    expected.insert((upstream, flow), (source.id, receiving.floor.clone(),
+                        receiving.pictures.clone(), receiving.supply.clone()));
+                }
+            }
         }
         for (upstream, source, floor, supply) in failed {
             self.pairs
@@ -472,17 +502,29 @@ impl Driver {
         let now = Instant::now();
         for id in self.pairs.keys().copied().collect::<Vec<_>>() {
             let pair = &self.pairs[&id];
-            let retired = pair
-                .outputs
-                .iter()
-                .filter_map(|(key, output)| {
-                    let picture = output.carrier_picture.as_ref()?;
-                    (!self.carrier_picture_current(id, key.0, output.source, picture)
-                        || !output.has_trial_codec()
-                        || !output.wants_picture())
-                    .then_some(*key)
-                })
-                .collect::<Vec<_>>();
+            let retired = pair.outputs.iter().filter_map(|(key, output)| {
+                let picture = output.carrier_picture.as_ref()?;
+                let input = output.video_input().and_then(|input| input.upgrade());
+                if input.as_ref().and_then(|input| input.presented_feed()).is_none() {
+                    return Some(*key);
+                }
+                if self.carrier_picture_current(id, key.0, output.source, picture)
+                    && output.has_trial_codec() && output.wants_picture()
+                {
+                    return None;
+                }
+                let input = input.unwrap();
+                if let Some(source) = self.sources.get(&output.source) {
+                    let live = self.live_carrier(source, picture).is_some() && output.has_trial_codec();
+                    if let Some(floor) = source.video().filter(|floor| output.has_floor(floor)) {
+                        if input.select_ordinary_return(picture, floor, live).is_ok() {
+                            return None;
+                        }
+                    }
+                }
+                input.resume_ordinary(Some(picture));
+                Some(*key)
+            }).collect::<Vec<_>>();
             let end_trial = pair.picture.as_ref().and_then(|trial| {
                 let picture = trial.output.carrier_picture.as_ref()?;
                 let current =
@@ -497,9 +539,6 @@ impl Driver {
             let pair = self.pairs.get_mut(&id).unwrap();
             for key in retired {
                 let output = pair.outputs.get_mut(&key).unwrap();
-                if let Some(input) = output.video_input().and_then(|input| input.upgrade()) {
-                    input.resume_ordinary(output.carrier_picture.as_ref());
-                }
                 output.carrier_picture = None;
             }
             if let Some(expired) = end_trial {
@@ -567,6 +606,61 @@ impl Driver {
             ));
         }
     }
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[tokio::test]
+async fn carrier_selection_preserves_sender_order_and_an_active_supply() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+
+    let mut fixture = Fixture::new(vp8()).await?;
+    let result = async {
+        let upstream = fixture.plans[0].id;
+        let input = fixture.plans[0].incoming[0].id;
+        let key = (fixture.plans.last().unwrap().outgoing[0].id, MediaKind::Video);
+        fixture.until(|f| f.driver.pairs[&f.sink].outputs.contains_key(&key)
+            && f.driver.pairs.values().all(|pair| pair.pending_offer.is_none())).await?;
+        let remote = &fixture.remote[&upstream];
+        let mut tracks = vec![WireTrack {
+            flow_id: input,
+            stream_id: fixture.parents.iter().find(|parent| parent.pair == upstream).unwrap().stream.clone(),
+            family: None,
+        }];
+        // The wire preference deliberately differs from the SDP creation order.
+        for (family, mime) in [(CarrierFamily::Av1, "video/AV1"), (CarrierFamily::H265, "video/H265")] {
+            let stream = Uuid::new_v4().to_string();
+            remote.add_carrier_output(Uuid::new_v4(), RtpCodec {
+                mime_type: mime.into(), clock_rate: 90_000, ..Default::default()
+            }, stream.clone()).await?;
+            tracks.insert(1, WireTrack { flow_id: input, stream_id: stream, family: Some(family) });
+        }
+        let offer = remote.offer().await?.context("missing publisher declaration")?;
+        fixture.driver.signal(upstream, Signal {
+            description: Some(offer), exchange_id: Some(Uuid::new_v4()), tracks: Some(tracks),
+            picture: None, udp: None, candidate: None, resync: None,
+        }).await?;
+
+        let pair = &fixture.driver.pairs[&upstream];
+        assert_eq!(pair.carriers.supplies.iter().map(|supply| supply.family).collect::<Vec<_>>(),
+            [CarrierFamily::H265, CarrierFamily::Av1]);
+        let incumbent = &fixture.driver.pairs[&fixture.sink].outputs[&key];
+        let source = fixture.driver.sources[&incumbent.source].clone();
+        assert_eq!(fixture.driver.available_carrier(&source, upstream, input, incumbent)
+            .map(|supply| supply.family), Some(CarrierFamily::H265));
+
+        let av1 = pair.carriers.supplies[1].clone();
+        fixture.driver.pairs.get_mut(&upstream).unwrap().carriers.receiving.insert(input, CarrierInput {
+            supply: av1, source: source.id, floor: source.video().unwrap().clone(),
+            pictures: CarrierPictures::new(fixture.driver.bandwidth_changed.clone()),
+            reader: None, first_picture_by: Instant::now(),
+        });
+        let incumbent = &fixture.driver.pairs[&fixture.sink].outputs[&key];
+        assert_eq!(fixture.driver.available_carrier(&source, upstream, input, incumbent)
+            .map(|supply| supply.family), Some(CarrierFamily::Av1));
+        Ok(())
+    }.await;
+    fixture.close().await;
+    result
 }
 
 #[cfg(all(test, feature = "capture"))]

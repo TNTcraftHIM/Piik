@@ -13,6 +13,8 @@
 .c3-room-slot { display: contents; }
 .c3-room-tool-entry { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .c3-room-tool-entry > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.c3-room-tool-opacity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; color: var(--muted); font-size: var(--type-caption-size); }
+.c3-room-tool-opacity > input { grid-column: 1 / -1; min-width: 0; min-height: 28px; margin: 0; }
 .c3-room-tool > .lr-floating-body { min-height: 0; overflow: hidden; }
 .c3-room-tool .c3-room-company { flex: none; width: 100%; max-width: none; padding-block: 4px; border-bottom: 1px solid var(--line); }
 .c3-room-tool .c3-conversation { min-height: 0; padding: 8px 2px; gap: 8px; }

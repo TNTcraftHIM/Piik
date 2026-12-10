@@ -44,6 +44,7 @@
 /* A temporary address: what it is, what asking it found, and what can be done, each on its own line. */
 .lr-launcher-address { display: grid; gap: 6px; padding-top: 4px; }
 .lr-launcher-address p { margin: 0; }
+.lr-launcher-address [role="timer"] { white-space: nowrap; }
 .lr-launcher-address p[role="status"] { display: flex; align-items: start; gap: 6px; }
 .lr-launcher-address p[role="status"] > svg { flex: none; margin-top: 1px; }
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,

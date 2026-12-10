@@ -48,6 +48,15 @@ struct Client {
 struct EventBatch {
     frames: Vec<(String, tokio::sync::OwnedSemaphorePermit)>,
     received: Option<tokio::sync::oneshot::Sender<()>>,
+    room_creation_reply: Option<(usize, Uuid)>,
+}
+
+fn room_creation_diagnostic(stage: &'static str, request_id: Uuid) {
+    log::info!(target: "piik.domain", "{}", serde_json::json!({
+        "event": "create_room",
+        "stage": stage,
+        "requestId": request_id,
+    }));
 }
 
 #[derive(Default)]
@@ -66,10 +75,16 @@ impl Client {
         Self { events, close, images: Default::default(), budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
     }
 
-    fn enqueue(&mut self, events: Vec<Event>, own: bool) -> Delivery {
+    fn enqueue(&mut self, events: Vec<Event>, own: bool, create_request: Option<Uuid>) -> Delivery {
         if *self.close.borrow() { return Delivery::default(); }
         let mut frames = Vec::with_capacity(events.len());
+        let mut room_creation_reply = None;
         for event in events {
+            if let (Some(id), Event::Reply { request_id, .. }) = (create_request, &event) {
+                if Uuid::parse_str(request_id).ok() == Some(id) {
+                    room_creation_reply = Some((frames.len(), id));
+                }
+            }
             let text = self.images.encode(&event).expect("typed channel event");
             let permit = u32::try_from(text.len()).ok()
                 .and_then(|size| self.budget.clone().try_acquire_many_owned(size).ok());
@@ -81,7 +96,11 @@ impl Client {
             frames.push((text, permit));
         }
         let (received, wait) = own.then(tokio::sync::oneshot::channel).unzip();
-        let _ = self.events.send(EventBatch { frames, received });
+        if self.events.send(EventBatch { frames, received, room_creation_reply }).is_ok() {
+            if let Some((_, id)) = room_creation_reply {
+                room_creation_diagnostic("reply_queued", id);
+            }
+        }
         Delivery(wait)
     }
 }
@@ -141,7 +160,7 @@ impl Hub {
     }
 
     fn request(&mut self, connection: Uuid, request: Request) -> Delivery {
-        self.handle_request(connection, request, false).1
+        self.handle_request(connection, request, false, None).1
     }
 
     fn handle_request(
@@ -149,6 +168,7 @@ impl Hub {
         connection: Uuid,
         request: Request,
         defer_room_result: bool,
+        create_request: Option<Uuid>,
     ) -> (Option<ReplyResult>, Delivery) {
         if !self
             .clients
@@ -174,7 +194,7 @@ impl Hub {
                         code: "directory_storage_failed".into(), room_id: None,
                     })),
                 }
-                return (None, self.apply_for(effects, Some(connection)));
+                return (None, self.apply_for(effects, Some(connection), create_request));
             }
         }
         let deferred = if defer_room_result {
@@ -196,18 +216,18 @@ impl Hub {
         } else {
             None
         };
-        (deferred, self.apply_for(effects, Some(connection)))
+        (deferred, self.apply_for(effects, Some(connection), create_request))
     }
 
     fn send(&mut self, connection: Uuid, event: Event) -> Delivery {
-        self.apply_for(Effects { events: vec![(connection, event)], ..Default::default() }, Some(connection))
+        self.apply_for(Effects { events: vec![(connection, event)], ..Default::default() }, Some(connection), None)
     }
 
     fn apply(&mut self, effects: Effects) -> Delivery {
-        self.apply_for(effects, None)
+        self.apply_for(effects, None, None)
     }
 
-    fn apply_for(&mut self, effects: Effects, producer: Option<Uuid>) -> Delivery {
+    fn apply_for(&mut self, effects: Effects, producer: Option<Uuid>, create_request: Option<Uuid>) -> Delivery {
         let mut batches = BTreeMap::<Uuid, Vec<Event>>::new();
         // Queue each recipient's turn in commit order under the Hub lock.
         // Only the originating connection waits for its own dequeue.
@@ -226,7 +246,7 @@ impl Hub {
         for (target, events) in batches {
             if let Some(client) = self.clients.get_mut(&target) {
                 let own = Some(target) == producer;
-                let queued = client.enqueue(events, own);
+                let queued = client.enqueue(events, own, create_request.filter(|_| own));
                 if own { delivery = queued; }
             }
         }
@@ -309,9 +329,17 @@ async fn send_batch(
     batch: EventBatch,
 ) -> bool {
     if let Some(received) = batch.received { let _ = received.send(()); }
-    for (text, permit) in batch.frames {
-        if permit.semaphore().is_closed() { return false; }
-        if !send_frame(socket, Message::Text(text.into())).await { return false; }
+    for (index, (text, permit)) in batch.frames.into_iter().enumerate() {
+        let written = !permit.semaphore().is_closed() && send_frame(socket, Message::Text(text.into())).await;
+        if !written {
+            if let Some((reply_index, id)) = batch.room_creation_reply.filter(|(reply_index, _)| *reply_index >= index) {
+                room_creation_diagnostic(if reply_index == index { "reply_write_failed" } else { "reply_write_skipped" }, id);
+            }
+            return false;
+        }
+        if let Some((_, id)) = batch.room_creation_reply.filter(|(reply_index, _)| *reply_index == index) {
+            room_creation_diagnostic("reply_written", id);
+        }
         drop(permit);
     }
     true
@@ -331,6 +359,10 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     use piik_native::session::{self, HostCommand, OpenRoom};
 
     let request_id = request.request_id.clone();
+    let create_request = request_id.as_deref().and_then(|id| Uuid::parse_str(id).ok());
+    if let Some(id) = create_request {
+        room_creation_diagnostic("received", id);
+    }
     // Wait for the writer before reserving a directory entry. A cancelled wait owns no room.
     let commands = {
         let hub = state.hub.lock().unwrap();
@@ -343,7 +375,7 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
     let (start, initial_delivery) = (|| {
         let mut hub = state.hub.lock().unwrap();
         if hub.authority.hosting_mode() == HostingMode::Lightweight {
-            return (None, hub.request(connection, request));
+            return (None, hub.handle_request(connection, request, false, create_request).1);
         }
         let Command::CreateRoom {
             has_password,
@@ -359,7 +391,7 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
         let password = password.take();
         let picture = picture.take();
         let allow_service_relay = *allow_service_relay;
-        let (result, delivery) = hub.handle_request(connection, request, true);
+        let (result, delivery) = hub.handle_request(connection, request, true, create_request);
         let Some(ReplyResult::RoomCreated { room }) = result else { return (None, delivery) };
         (Some((
             room,
@@ -399,7 +431,7 @@ async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
                 }
             };
             effects.events.push((connection, Event::completion(request_id, None, result)));
-            hub.apply_for(effects, Some(connection))
+            hub.apply_for(effects, Some(connection), create_request)
         };
         initial_delivery.wait().await;
         delivery.wait().await;
@@ -415,7 +447,7 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
             return (None, hub.request(connection, request));
         };
         // Only the durable, authorized directory removal may retire this room's data.
-        let (reply, delivery) = hub.handle_request(connection, request, true);
+        let (reply, delivery) = hub.handle_request(connection, request, true, None);
         (matches!(reply, Some(ReplyResult::Deleted { .. })).then(|| (creator, hub.room_commands.clone())), delivery)
     })();
     let Some((creator, commands)) = start else { initial_delivery.wait().await; return };
@@ -439,7 +471,7 @@ async fn delete_room(state: &Domain, connection: Uuid, request: Request, id: Str
                 let saved = hub.storage.save_header(&hub.authority).is_ok();
                 if saved {
                     effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
-                    return hub.apply_for(effects, Some(connection));
+                    return hub.apply_for(effects, Some(connection), None);
                 }
                 hub.authority = before;
             }

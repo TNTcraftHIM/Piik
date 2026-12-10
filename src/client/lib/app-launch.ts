@@ -66,6 +66,12 @@ export function clientLaunchURL(target: string, presentation: ClientLaunchPresen
   return withBrowserDebug(url.toString());
 }
 
+export function clientNavigationURL(managementURL: string, targetURL: string): string {
+  const url = new URL(managementURL);
+  url.hash = new URLSearchParams({ open: targetURL }).toString();
+  return url.href;
+}
+
 export function takeClientLaunchBootstrap(): Partial<ClientLaunchPresentation> | null {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
   const keys = ["piik-client", "piik-lang", "piik-theme"] as const;

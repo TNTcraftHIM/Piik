@@ -1,8 +1,10 @@
 import { anySignal } from "../lib/abort-signal";
-import { read_window } from "../../../crates/browser/pkg/piik_browser";
+import { range_bytes, read_window } from "../../../crates/browser/pkg/piik_browser";
 import type { WatchByteReader } from "./watch-resource";
 
-export const WATCH_READ_SIZE = 65536;
+export function watchReadSize(): number {
+  return range_bytes();
+}
 
 /** One window of adjacent reads, shared with the caller's player-wide read limiter. */
 export async function* readWatchWindows(read: WatchByteReader<number>, resourceId: string,
@@ -14,7 +16,7 @@ export async function* readWatchWindows(read: WatchByteReader<number>, resourceI
   let position = range.start;
   const fill = () => {
     while (!reading.aborted && windows.length < read_window() && position < range.end) {
-      const offset = position, length = Math.min(WATCH_READ_SIZE, range.end - offset);
+      const offset = position, length = Math.min(watchReadSize(), range.end - offset);
       const pending = read(resourceId, offset, length, reading).then(result => {
         reading.throwIfAborted();
         if (result.totalSize !== range.size || result.bytes.byteLength !== length) throw new Error("watch_media_truncated");

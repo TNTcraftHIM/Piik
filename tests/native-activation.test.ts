@@ -34,6 +34,22 @@ describe("Android App foreground actions", () => {
     expect(androidAppIntent("piik://app", "Mozilla/5.0 (iPhone)")).toBeNull();
   });
 
+  it("allows a pending picker after the gesture expires in Piik's Android WebView", () => {
+    const assign = vi.fn();
+    const shell = { location: { assign }, piikAndroidPickerHandoff: {}, get top() { return this; } };
+    const pending = media.replace("media#", "media/aa357fc2-8c4e-445a-9310-08adbd256c43#");
+    vi.stubGlobal("navigator", { userAgent: android, userActivation: { isActive: false } });
+    vi.stubGlobal("window", shell);
+    activateNativePicker("piik://app");
+    activateNativePicker(media);
+    expect(assign).not.toHaveBeenCalled();
+    activateNativePicker(pending);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(pending);
+    vi.stubGlobal("window", { ...shell, top: shell });
+    activateNativePicker(pending);
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
   it("uses the connected App's media action in Android desktop mode", () => {
     const desktop = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/150.0.0.0 Safari/537.36";
     const assign = vi.fn();

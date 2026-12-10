@@ -5,6 +5,7 @@ import { stubTransferStorage } from "./fixtures/transfer-storage";
 import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
+import { roomHostingNoteKey } from "../src/client/channel/components/ChannelRoomControls";
 import { mountReactDOM } from "./fixtures/react-dom";
 import { useWatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
@@ -22,7 +23,6 @@ import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { FeedbackAudio } from "../src/client/channel/feedback-audio";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { BrowserUpdateRequired } from "../src/client/lib/abort-signal";
-import { exportDiagnostics } from "../src/client/lib/diagnostic-export";
 import * as hosting from "../src/client/channel/hosting";
 import type { BackupHistoryRow } from "../crates/browser/src/hosting-contract";
 import { listeningVoicePublications, roomPeople, roomSessionViewing, screenAudience, screenDeliveryFailed, stagePeer } from "../src/client/channel/presentation";
@@ -207,6 +207,10 @@ class ChannelSocket {
   }
   close(): void { this.readyState = 3; this.onclose?.(); }
   receive(event: object): void {
+    const reply = event as { id?: string; result?: unknown };
+    if (reply.result === null && this.sent.some(command => command.type === "hello" && command.id === reply.id)) {
+      reply.result = { sessionId: crypto.randomUUID() };
+    }
     const frame = event as { type: string; state?: import("../src/client/channel/protocol").ChannelSnapshot; selfProfile?: import("../src/client/channel/protocol").ChannelUser; sessionId?: string };
     if ((frame.type === "welcome" || frame.type === "state") && frame.state) {
       for (const user of frame.state.users) this.profiles.set(user.id, { avatar: null, ...this.profiles.get(user.id), ...user });
@@ -712,6 +716,9 @@ test("a hosted site creates and binds the room before the browser enters it", as
     expect(create).toMatchObject({ type: "create_room", room: { icon: "couch", access: "private", hidden: true },
       picture, password: "fixture", allowServiceRelay: false });
     expect(create.room).toEqual({ name: "Hosted room", icon: "couch", access: "private", hidden: true });
+    const { events } = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+    expect(events.findLast((record: { event: string }) => record.event === "create-room-sent")?.details)
+      .toEqual({ requestId: create.requestId });
     socket.receive({ type: "reply", requestId: create.requestId, result: { type: "room_created", room: { ...create.room as object,
       id: "hosted-room", creatorId: "self", hasPassword: true, voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY } } });
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "browse", roomId: "hosted-room", active: true }));
@@ -2256,7 +2263,7 @@ test("App hosting uses its own participant while Browser rooms retain their page
     expect(session.getSnapshot()).toMatchObject({ appConnected: true, sessionId: identity, connection: "connected" });
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
     expect(socket.sent).toHaveLength(domainCommands);
-    expect(resumedApp.sent.map(command => command.type)).toEqual(["hello", "local_endpoint"]);
+    expect(resumedApp.sent.map(command => command.type)).toEqual(["hello"]);
     expect(host.close).not.toHaveBeenCalled();
     expect(storedRoomIds).toHaveBeenCalledOnce();
     const healthChecks = discovery.mock.calls.length;
@@ -2265,7 +2272,7 @@ test("App hosting uses its own participant while Browser rooms retain their page
     expect(ChannelSocket.current).toBe(resumedApp);
     await vi.waitFor(() => expect(host.close).toHaveBeenCalledOnce());
     expect(socket.sent.filter(command => command.type === "host_stop" || command.type === "leave")).toEqual([{ type: "leave" }]);
-    expect(app.sent.map(command => command.type)).toEqual(["hello", "local_endpoint", "open", "connection_metrics", "connection_metrics", "connection_metrics"]);
+    expect(app.sent.map(command => command.type)).toEqual(["hello", "open", "connection_metrics", "connection_metrics", "connection_metrics"]);
   } finally { session.close(); }
 });
 
@@ -2354,12 +2361,9 @@ test("an authorized App can assist a background file receiver without a picture 
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
     const bindings = () => socket.sent.filter(command => command.type === "set_helper").map(command => command.helperSessionId);
-    const identity = app.sent.at(-1)!;
-    expect(identity.type).toBe("local_endpoint");
-    app.receive({ id: identity.id, result: { sessionId: helperSessionId } });
     await vi.waitFor(() => expect(bindings()).toEqual([helperSessionId]));
     expect(fetcher).not.toHaveBeenCalled();
     state.sessions.find(endpoint => endpoint.id === "endpoint")!.helperSessionId = helperSessionId;
@@ -2379,11 +2383,11 @@ test("an authorized App can assist a background file receiver without a picture 
 test.each([false, true])("App viewing assistance withdraws without ending the watch (Domain recovery: %s)", async recovering => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helperSessionId);
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ], subscriptions: ["screen"] };
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
   socket.receive({ type: "state", state });
   try {
     const watching = session.watch("screen");
@@ -2394,10 +2398,12 @@ test.each([false, true])("App viewing assistance withdraws without ending the wa
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_helper", helperSessionId }));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    state.sessions.find(endpoint => endpoint.id === "endpoint")!.helperSessionId = helperSessionId;
+    socket.receive({ type: "state", state });
     if (recovering) socket.close();
     app.close();
     let current = socket;
@@ -2417,7 +2423,6 @@ test.each([false, true])("App viewing assistance withdraws without ending the wa
 test("an own App preview subscribes independently of the authenticated App binding", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helperSessionId);
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
   state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
@@ -2428,7 +2433,7 @@ test("an own App preview subscribes independently of the authenticated App bindi
     const connecting = session.activateApp();
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } }); await connecting;
     const watching = session.watch("screen");
     expect(socket.sent).toContainEqual(expect.objectContaining({ type: "set_helper", helperSessionId }));
     const subscriptions = () => socket.sent.filter(command => command.type === "subscribe");
@@ -2437,7 +2442,6 @@ test("an own App preview subscribes independently of the authenticated App bindi
     ]));
     socket.receive({ type: "reply", requestId: subscriptions()[0].requestId, result: { type: "done" } });
     await watching;
-    await vi.waitFor(() => expect(description).toHaveBeenCalled());
     expect(subscriptions()).toHaveLength(1);
   } finally { session.close(); }
 });
@@ -2445,18 +2449,18 @@ test("an own App preview subscribes independently of the authenticated App bindi
 test.each(["friend", "self"])("remote App rewatch preserves its single App binding (source user: %s)", async userId => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValueOnce(helperSessionId);
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId, kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ] };
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
   socket.receive({ type: "state", state });
   try {
     const connecting = session.activateApp();
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } }); await connecting;
     for (let round = 0; round < 2; round++) {
       const watching = session.watch("screen");
       if (userId === "self") {
@@ -2466,7 +2470,6 @@ test.each(["friend", "self"])("remote App rewatch preserves its single App bindi
       await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", publicationId: "screen", enabled: true }));
       expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
       socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
-      expect(description.mock.calls.filter(([signal]) => !signal)).toHaveLength(1);
       const stopping = session.unwatch("screen");
       socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await stopping;
     }
@@ -2492,7 +2495,8 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
     const connecting = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeSessionId } }); await connecting;
+    app.receive({ type: "native_endpoint", sessionId: null });
     const watching = session.watch("screen", "first");
     if (userId === "self") {
       expect(app.sent.at(-1)).toMatchObject({ type: "local_endpoint" });
@@ -2502,7 +2506,7 @@ test.each(["friend", "self"])("Browser watching stays available while the connec
     expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
     expect(fetcher).not.toHaveBeenCalled();
-    expect(session.getSnapshot().appConnected).toBe(true);
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
     expect(session.getSnapshot().pending.has("watch:screen")).toBe(false);
     expect(session.getSnapshot().localScreens.has("screen")).toBe(false);
     app.close();
@@ -2550,60 +2554,82 @@ test.each(["resume", "replacement", "cancel"] as const)("a verified App approval
   } finally { controller.abort(); session.close(); }
 });
 
-test.each(["replacement", "resume"])("a retained watch re-associates an App endpoint after its current admission becomes ready (%s)", async mode => {
-  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
-  const previous = crypto.randomUUID(), current = mode === "resume" ? previous : crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(previous);
+
+test.each(["replacement", "resume", "ready-first", "coalesced-resume"])("a retained watch re-associates on Native admission (%s)", async mode => {
+  const approval = { service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" };
+  const previous = crypto.randomUUID();
+  const current = mode === "resume" || mode === "coalesced-resume" ? previous : crypto.randomUUID();
   const { session, socket } = await setup();
   const state = structuredClone(session.getSnapshot().state!);
+  const own = () => state.sessions.find(endpoint => endpoint.id === "endpoint")!;
   state.sessions.push({ id: previous, userId: "self", online: true, ...PRODUCT_VERSION });
   state.publications.push({ audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen",
     source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false });
   state.subscriptions = ["screen"];
+  const helpers = () => socket.sent.filter(command => command.type === "set_helper");
+  const finish = (requestId: unknown) => socket.receive({ type: "reply", requestId, result: { type: "done" } });
   socket.receive({ type: "state", state });
   try {
-    const connecting = session.activateApp();
+    const connecting = session.activateApp(approval);
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await connecting;
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: previous } });
+    await connecting;
     const watching = session.watch("screen");
     expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", enabled: true });
-    expect(socket.sent.at(-1)).not.toHaveProperty("helperSessionId");
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await watching;
-    const binding = socket.sent.find(command => command.type === "set_helper")!;
-    expect(binding.helperSessionId).toBe(previous);
-    // Admission can drop between the local description and the room command.
-    socket.receive({ type: "reply", requestId: binding.requestId,
-      result: mode === "resume" ? { type: "error", code: "helper_unavailable" } : { type: "done" } });
-    if (mode === "resume") {
-      state.sessions = state.sessions.map(endpoint => endpoint.id === previous ? { ...endpoint, online: false } : endpoint);
+    finish(socket.sent.at(-1)!.requestId);
+    await watching;
+    expect(helpers().map(command => command.helperSessionId)).toEqual([previous]);
+    if (mode === "coalesced-resume") {
+      const pending = helpers()[0];
+      const endpoint = state.sessions.find(endpoint => endpoint.id === previous)!;
+      endpoint.online = false;
+      socket.receive({ type: "state", state });
+      endpoint.online = true;
+      socket.receive({ type: "state", state });
+      app.receive({ type: "native_endpoint", sessionId: previous });
+      socket.receive({ type: "reply", requestId: pending.requestId, result: { type: "error", code: "helper_unavailable" } });
+      expect(helpers().map(command => command.helperSessionId)).toEqual([previous, previous]);
+      finish(helpers().at(-1)!.requestId);
+      expect(app.readyState).toBe(ChannelSocket.OPEN);
+      expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
+      return;
     }
-    else {
-      state.sessions = state.sessions.filter(endpoint => endpoint.id !== previous);
-    }
+    own().helperSessionId = previous;
+    finish(helpers()[0].requestId);
     socket.receive({ type: "state", state });
-    let ready!: (value: string) => void;
-    description.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
+
+    app.receive({ type: "native_endpoint", sessionId: null });
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
+    expect(helpers().at(-1)).toMatchObject({ helperSessionId: null });
+    finish(helpers().at(-1)!.requestId);
+    delete own().helperSessionId;
+    if (mode === "resume") state.sessions.find(endpoint => endpoint.id === previous)!.online = false;
+    else state.sessions = state.sessions.filter(endpoint => endpoint.id !== previous);
+    socket.receive({ type: "state", state });
+
+    if (mode === "ready-first") app.receive({ type: "native_endpoint", sessionId: current });
     state.sessions = state.sessions.filter(endpoint => endpoint.id !== current);
     state.sessions.push({ id: current, userId: "self", online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
-    await vi.waitFor(() => expect(description).toHaveBeenCalledTimes(2));
-    // Native's independent Welcome may follow this page's endpoint State.
+    if (mode !== "ready-first") {
+      expect(helpers().map(command => command.helperSessionId)).toEqual([previous, null]);
+      // The Browser has the new projection while the App has no admitted endpoint.
+      // The old Native source identity remains available but cannot authorize a helper.
+      expect(app.sent.map(command => command.type)).toEqual(["hello"]);
+      app.receive({ type: "native_endpoint", sessionId: current });
+    }
+    expect(helpers().map(command => command.helperSessionId)).toEqual([previous, null, current]);
+    expect(session.getSnapshot()).toMatchObject({ appConnected: true, appControlConnected: true });
+    finish(helpers().at(-1)!.requestId);
+    own().helperSessionId = current;
     socket.receive({ type: "state", state });
-    await new Promise(resolve => setImmediate(resolve));
-    expect(description).toHaveBeenCalledTimes(2);
-    expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
-    expect(session.getSnapshot().appConnected).toBe(true);
-    ready(current);
-    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_helper", helperSessionId: current }));
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
-    socket.receive({ type: "state", state });
-    await new Promise(resolve => setImmediate(resolve));
-    expect(description).toHaveBeenCalledTimes(2);
-    expect(socket.sent.filter(command => command.type === "set_helper").map(command => command.helperSessionId)).toEqual([previous, current]);
+    app.receive({ type: "native_endpoint", sessionId: current });
+    expect(helpers()).toHaveLength(3);
     expect(session.getSnapshot().state?.subscriptions).toEqual(["screen"]);
     expect(app.readyState).toBe(ChannelSocket.OPEN);
-    expect(session.getSnapshot().appConnected).toBe(true);
+    expect(socket.sent.filter(command => command.type === "subscribe")).toHaveLength(1);
   } finally { session.close(); }
 });
 
@@ -2736,11 +2762,11 @@ test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local
 test("temporary helper unavailability cannot retire a retained watch on Domain recovery", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const helperSessionId = crypto.randomUUID();
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helperSessionId);
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
   ], subscriptions: ["screen"] };
+  state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
   socket.receive({ type: "state", state });
   try {
     const watching = session.watch("screen");
@@ -2750,14 +2776,14 @@ test("temporary helper unavailability cannot retire a retained watch on Domain r
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "set_helper", helperSessionId }));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
 
     socket.close();
     // App control can remain open while its separate Domain session is recovering.
-    description.mockRejectedValue(new Error("hosting_unavailable"));
+    app.receive({ type: "native_endpoint", sessionId: null });
     session.reconnect();
     const resumed = ChannelSocket.current;
     await resumed.onopen?.();
@@ -2767,18 +2793,16 @@ test("temporary helper unavailability cannot retire a retained watch on Domain r
     }
     await vi.waitFor(() => expect(session.getSnapshot().pending.has("watch:screen")).toBe(false));
     expect(app.readyState).toBe(ChannelSocket.OPEN);
-    expect(session.getSnapshot().appConnected).toBe(true);
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
     expect(session.getSnapshot().state?.subscriptions).toEqual(["screen"]);
     expect(session.getSnapshot().error).toBeNull();
     expect(resumed.sent.some(command => command.type === "subscribe" && command.enabled === false)).toBe(false);
   } finally { session.close(); }
 });
 
-test("an App description completing after unwatch cannot recreate a subscription", async () => {
+test("Native endpoint readmission after unwatch cannot recreate a subscription", async () => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
-  let describe!: (value: string) => void;
-  const description = vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint")
-    .mockImplementation(() => new Promise(resolve => { describe = resolve; }));
+  const helperSessionId = crypto.randomUUID();
   const { session, socket } = await setup();
   socket.receive({ type: "state", state: { ...session.getSnapshot().state!, publications: [
     { audience: [], id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false },
@@ -2792,13 +2816,16 @@ test("an App description completing after unwatch cannot recreate a subscription
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helperSessionId } });
     await connecting;
-    await vi.waitFor(() => expect(description).toHaveBeenCalledOnce());
+    app.receive({ type: "native_endpoint", sessionId: null });
     const stopping = session.unwatch("screen");
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await stopping;
-    describe(crypto.randomUUID());
+    const state = structuredClone(session.getSnapshot().state!);
+    state.sessions.push({ id: helperSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
+    socket.receive({ type: "state", state });
+    app.receive({ type: "native_endpoint", sessionId: helperSessionId });
     await Promise.resolve();
     await Promise.resolve();
     expect(socket.sent.filter(command => command.type === "subscribe").map(command => command.enabled)).toEqual([true, false]);
@@ -2857,7 +2884,7 @@ test("verified App approval connects while loopback permission stays prompt and 
     expect(session.getSnapshot()).toMatchObject({ appConnected: true, appPort: port, error: "history_unavailable" });
     expect(query).toHaveBeenCalledTimes(freshChecks);
     expect(fetcher).toHaveBeenCalledTimes(freshReads);
-    expect(next.sent.at(-1)?.type).toBe("local_endpoint");
+    expect(next.sent.at(-1)?.type).toBe("hello");
     expect(permission.state).toBe("prompt");
     expect(socket.readyState).toBe(ChannelSocket.OPEN);
   } finally { session.close(); }
@@ -4196,7 +4223,7 @@ test("cancelling one native source picker during App admission leaves the other 
       systemAudio: false, captureBorderControl: false };
     app.receive({ id: app.sent.at(-1)!.id, result: catalog });
     expect(await next).toEqual(catalog);
-    expect(app.sent.map(command => command.type)).toEqual(["hello", "local_endpoint", "targets"]);
+    expect(app.sent.map(command => command.type)).toEqual(["hello", "targets"]);
     expect(session.getSnapshot().appConnected).toBe(true);
   } finally {
     session.close();
@@ -5984,12 +6011,11 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
 test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committed Native preview resumes its watch intent after Domain recovery (%s)", async interrupted => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const nativeSessionId = crypto.randomUUID();
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(nativeSessionId);
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
   try {
     await app.onopen?.();
-    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeSessionId } });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const starting = session.startNativeScreen("first", fixtureAdd, { target: { kind: "picker", sourceId: "", title: "System picker" }, audio: false, showCaptureBorder: false }).catch(error => error);
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
@@ -5998,6 +6024,7 @@ test.each(["before-subscribe", "awaiting-ack", "helper-awaiting-ack"])("committe
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("commit_prepared_capture"));
     const committed = app.sent.at(-1)!;
     const state = structuredClone(session.getSnapshot().state!);
+    state.sessions.push({ id: nativeSessionId, userId: "self", online: true, ...PRODUCT_VERSION });
     state.publications = [{ audience: [], id: publicationId, roomId: "first", sessionId: nativeSessionId, userId: "self", kind: "screen", source: { kind: "screen", name: null }, title: null,
       videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false }];
     socket.receive({ type: "state", state });
@@ -6440,11 +6467,11 @@ test("Native encoding edits report the exact App capture result and disregard a 
     const changing = session.setScreenCodec(id, "vp8");
     const change = await command("capture_encoding");
     expect(change).toMatchObject({ publicationId: id, captureId, codecMode: "vp8", encodingExecution: "auto" });
-    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: [], editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "auto", primary: "h264", formats: ["h264", "vp8"], editable: true });
     await expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("operation_pending");
     reply(change.id, { codec: "vp8" });
     await changing;
-    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: [], editable: true });
+    expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: ["h264", "vp8"], editable: true });
 
     const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("capture_unavailable");
     const refused = await command("capture_encoding");
@@ -7349,7 +7376,98 @@ test.each(["policy", "open"])("Browser room creation cancels its reservation aft
   } finally { session.close(); }
 });
 
-test("an App failure during creation does not turn that request into a Browser room", async () => {
+test("room creation uses the declared Browser writer while App control awaits Native admission", async () => {
+  const { session, socket, nextHost } = await setupRoomBackup();
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const runtime = await hosting.loadRoomHosting();
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...runtime, createRoomPolicy: async input => JSON.stringify(input) });
+  const app = await startFixtureApp(session);
+  const roomId = "domain-created-room", nativeId = crypto.randomUUID();
+  nextHost.roomId = roomId;
+  nextHost.summary = () => ({ ...roomDefaults, id: roomId, name: "Browser room", icon: "couch", creatorId: "self", access: "public", hidden: false, hasPassword: false });
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: nativeId } });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    app.receive({ type: "native_endpoint", sessionId: null });
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: true });
+    expect(roomHostingNoteKey(session.getSnapshot() as ChannelController)).toBe("room.create.browserHostedNote");
+
+    const creating = session.createRoom({ name: "Browser room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+    app.receive({ type: "native_endpoint", sessionId: nativeId });
+    expect(session.getSnapshot().appConnected).toBe(true);
+    const registration = () => socket.sent.findLast(command => command.type === "host_register" && (command.room as { id: string }).id === roomId);
+    const browse = () => socket.sent.findLast(command => command.type === "browse" && command.roomId === roomId);
+    await vi.waitFor(() => expect(registration()).toBeDefined());
+    socket.receive({ type: "host_bound", roomId, bindingId: "browser-binding" });
+    socket.receive({ type: "reply", requestId: registration()!.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(browse()).toBeDefined());
+    socket.receive({ type: "reply", requestId: browse()!.requestId, result: { type: "done" } });
+
+    expect(await creating).toBe(roomId);
+    expect(nextHost.bind).toHaveBeenCalledWith("browser-binding");
+    expect(app.sent.some(command => command.type === "open")).toBe(false);
+  } finally { session.close(); }
+});
+
+test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s reservation without cancelling a committed room", async hostingMode => {
+  const { session, socket } = await setup(1000, false, "");
+  const state = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode } } });
+  vi.useFakeTimers();
+  try {
+    const creating = session.createRoom({ name: "Late room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(10001);
+    const failure = await creating;
+    expect(failure).toBeInstanceOf(hostingMode === "hosted" ? RoomCreationInterrupted : Error);
+    expect(failure.message).toBe(hostingMode === "hosted" ? "room_creation_unconfirmed" : "request_timeout");
+    acceptCreatedRoom(socket);
+    expect(socket.sent.filter(command => command.type === "cancel_room_creation")).toEqual(hostingMode === "lightweight"
+      ? [{ type: "cancel_room_creation", roomId: "domain-created-room" }] : []);
+    expect(socket.sent.some(command => command.type === "host_register")).toBe(false);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each(["room_created_connection_failed", "room_creation_unconfirmed", "disconnected", "invalid_room_password"])(
+  "hosted room allocation preserves a %s outcome", async outcome => {
+    const { session, socket } = await setup(1000, false, "");
+    const state = session.getSnapshot().state!;
+    socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
+    try {
+      const creating = session.createRoom({ name: "Hosted room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+      const request = socket.sent.findLast(command => command.type === "create_room")!;
+      expect(request).toBeDefined();
+      if (outcome === "disconnected") socket.close();
+      else socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: outcome } });
+      const failure = await creating;
+      if (outcome === "invalid_room_password") {
+        expect(failure).not.toBeInstanceOf(RoomCreationInterrupted);
+        expect(failure.message).toBe(outcome);
+      } else {
+        expect(failure).toBeInstanceOf(RoomCreationInterrupted);
+        expect(failure.committed).toBe(outcome === "room_created_connection_failed");
+      }
+      expect(socket.sent.filter(command => command.type === "create_room")).toHaveLength(1);
+      expect(socket.sent.some(command => command.type === "cancel_room_creation")).toBe(false);
+    } finally { session.close(); }
+  },
+);
+
+test("hosted room allocation does not report a commit when its socket cannot send", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  const state = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
+  socket.readyState = 3;
+  try {
+    const creating = session.createRoom({ name: "Unsent room", icon: "couch", access: "public", hidden: false }).catch(error => error);
+    const failure = await creating;
+    expect(failure).not.toBeInstanceOf(RoomCreationInterrupted);
+    expect(failure.message).toBe("disconnected");
+    expect(socket.sent.some(command => command.type === "create_room")).toBe(false);
+  } finally { session.close(); }
+});
+
+test.each(["control", "Native admission"])("App room creation fails if %s is lost before dispatch", async loss => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const browserOpen = vi.fn();
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
@@ -7363,12 +7481,14 @@ test("an App failure during creation does not turn that request into a Browser r
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
     const creating = session.createRoom({ name: "App room", icon: "couch", access: "public", hidden: false });
     const failed = expect(creating).rejects.toThrow("app_disconnected");
-    app.close();
+    if (loss === "control") app.close();
+    else app.receive({ type: "native_endpoint", sessionId: null });
     acceptCreatedRoom(socket);
     await failed;
     expect(browserOpen).not.toHaveBeenCalled();
-    expect(socket.sent.some(command => command.type === "host_register")).toBe(false);
-    expect(session.getSnapshot().appConnected).toBe(false);
+    expect(app.sent.some(command => command.type === "open")).toBe(false);
+    expect(socket.sent).toContainEqual({ type: "cancel_room_creation", roomId: "domain-created-room" });
+    expect(session.getSnapshot()).toMatchObject({ appConnected: false, appControlConnected: loss !== "control" });
   } finally { session.close(); }
 });
 
@@ -9040,39 +9160,44 @@ test("screen input shares its existing pair and retains only the committed flow'
     const replacement = channels.get(publicationId)!;
     pc.connectionState = "disconnected"; pc.onconnectionstatechange?.();
     expect(replacement.readyState).toBe("closed");
+    expect(pc.channels[0].readyState).toBe("closed");
+    media.update(local, state); input.update();
+    expect(pc.channels).toHaveLength(1);
     expect(channels.size).toBe(0);
     expect(RoomPeerConnection.instances).toHaveLength(1);
     expect(pc.close).not.toHaveBeenCalled();
     connected = false;
     pc.connected();
+    expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input", "piik-input"]);
+    pc.channels[1].open();
     expect(channels.size).toBe(0);
     connected = true; input.update();
     const recovered = channels.get(publicationId)!;
     expect(recovered).toBeDefined();
-    pc.channels[0].close();
+    pc.channels[1].close();
     expect(recovered.readyState).toBe("closed");
     expect(pc.close).not.toHaveBeenCalled();
-    expect(pc.channels).toHaveLength(1);
+    expect(pc.channels).toHaveLength(2);
     await Promise.resolve(); // Re-open the lost lane even with no new room snapshot.
-    expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input", "piik-input"]);
-    pc.channels[1].open();
+    expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input", "piik-input", "piik-input"]);
+    pc.channels[2].open();
     expect(channels.get(publicationId)?.readyState).toBe("open");
     expect(channels.get(publicationId)).not.toBe(recovered);
     expect(RoomPeerConnection.instances).toHaveLength(1);
     expect(register).toHaveBeenCalledTimes(5);
     // A channel that never opened cannot keep attempting replacements on its own.
-    pc.channels[1].close();
-    await Promise.resolve();
-    expect(pc.channels).toHaveLength(3);
     pc.channels[2].close();
     await Promise.resolve();
-    expect(pc.channels).toHaveLength(3);
+    expect(pc.channels).toHaveLength(4);
+    pc.channels[3].close();
+    await Promise.resolve();
+    expect(pc.channels).toHaveLength(4);
     expect(register).toHaveBeenCalledTimes(5);
 
     // Drive the actual Browser relay adapter through its shared-core boundary;
     // routing policy itself is covered by the core's selected-lineage tests.
     const upstreamPair = crypto.randomUUID(), downstreamPair = crypto.randomUUID(), upstreamFlow = crypto.randomUUID();
-    const controller = "00000000-0000-4000-8000-000000000003";
+    const controller = "00000000-0000-4000-8000-000000000000";
     const binding = { publicationId, controllerSessionId: controller, routeId: trial,
       upstream: { pairId: upstreamPair, peerId: source, flowId: upstreamFlow },
       downstream: { pairId: downstreamPair, peerId: controller, flowId: trial } };
@@ -9101,27 +9226,32 @@ test("screen input shares its existing pair and retains only the committed flow'
       relayInput.update();
       expect(relayRegister).not.toHaveBeenCalled();
       const upInput = up.channels.find(channel => channel.label === "piik-input")!;
-      const downInput = down.channels.find(channel => channel.label === "piik-input")!;
+      const upRoom = up.channels.find(channel => channel.label === "piik-room")!;
+      const downInput = new RoomDataChannel("piik-input", { ordered: true });
+      const downRoom = new RoomDataChannel("piik-room", { ordered: true });
+      for (const channel of [downInput, downRoom]) { down.ondatachannel?.({ channel }); channel.open(); }
       const frame = { publicationId, controllerSessionId: controller, routeId: trial, flowId: trial,
         data: { id: controller.replaceAll("-", ""), epoch: trial.replaceAll("-", ""), data: "opaque" } };
       downInput.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
       await vi.waitFor(() => expect(upInput.send).toHaveBeenCalledOnce());
       expect(JSON.parse(upInput.send.mock.calls[0][0])).toMatchObject({ flowId: upstreamFlow, data: frame.data });
-      downInput.close();
+      down.connectionState = "disconnected"; down.onconnectionstatechange?.();
+      expect(downInput.readyState).toBe("closed");
       expect(upInput.send).toHaveBeenCalledTimes(2);
       expect(JSON.parse(upInput.send.mock.calls[1][0])).toEqual({ publicationId, controllerSessionId: controller,
         routeId: trial, flowId: upstreamFlow, closed: true });
-      relayInput.setChannel(downstreamPair, null);
-      expect(upInput.send).toHaveBeenCalledTimes(2);
       expect(upInput.readyState).toBe("open");
-      for (const transport of [up, down]) {
-        expect(transport.close).not.toHaveBeenCalled();
-        expect(transport.channels.find(channel => channel.label === "piik-room")?.readyState).toBe("open");
-      }
-      await Promise.resolve();
-      const nextInput = down.channels.filter(channel => channel.label === "piik-input").at(-1)!;
-      expect(nextInput).not.toBe(downInput);
-      nextInput.open();
+      expect(up.close).not.toHaveBeenCalled();
+      expect(down.close).not.toHaveBeenCalled();
+      expect(upRoom.readyState).toBe("open");
+      expect(downRoom.readyState).toBe("open");
+      // The remote DCEP owner can reopen before the relay observes recovery.
+      const nextInput = new RoomDataChannel("piik-input", { ordered: true });
+      down.ondatachannel?.({ channel: nextInput }); nextInput.open();
+      expect(nextInput.readyState).toBe("open");
+      expect(relayInput.diagnosticState().channels.some(channel => channel.pairId === downstreamPair)).toBe(false);
+      down.connected();
+      expect(down.channels.filter(channel => channel.label === "piik-input")).toHaveLength(0);
       nextInput.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
       await vi.waitFor(() => expect(upInput.send).toHaveBeenCalledTimes(3));
       expect(JSON.parse(upInput.send.mock.calls[2][0])).toMatchObject({ flowId: upstreamFlow, data: frame.data });
@@ -14095,19 +14225,25 @@ test("room restore releases staging when its session reconnects during append", 
   } finally { await page.close(); }
 });
 
-test.each(["success", "create-failed", "registration-failed", "reconnect-during-cache", "duplicate", "native-success", "native-unconfirmed", "native-rejected"] as const)("guest room copy under the channel-assigned ID: %s", async outcome => {
+test.each(["success", "app-awaiting-admission", "create-failed", "registration-failed", "reconnect-during-cache", "duplicate", "native-success", "native-unconfirmed", "native-rejected"] as const)("guest room copy under the channel-assigned ID: %s", async outcome => {
   const { session, socket, state, read, stage, metadata, row, nextHost } = await setupRoomBackup();
   state.channel.ownerId = "another-owner";
   socket.receive({ type: "state", state });
   const id = "domain-created-room";
   const native = outcome.startsWith("native-");
   const encoded = new Blob(["encoded"]);
-  if (native) {
+  let admitApp: (() => void) | undefined;
+  if (native || outcome === "app-awaiting-admission") {
     vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     const app = await startFixtureApp(session);
     await app.onopen?.();
     app.receive({ id: app.sent.at(-1)!.id, result: null });
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    if (!native) {
+      app.receive({ type: "native_endpoint", sessionId: null });
+      expect(roomHostingNoteKey(session.getSnapshot() as ChannelController)).toBe("room.create.browserHostedNote");
+      admitApp = () => app.receive({ type: "native_endpoint", sessionId: crypto.randomUUID() });
+    }
     vi.spyOn(appLink.ChannelApp.prototype, "restoreRoom").mockImplementationOnce(async archive => {
       expect(archive).toBe(encoded);
       if (outcome === "native-unconfirmed") throw new Error("room_restore_unconfirmed");
@@ -14125,6 +14261,7 @@ test.each(["success", "create-failed", "registration-failed", "reconnect-during-
   const file = new File(["abc"], attachment.name);
   const copy = { kind: "room_copy" as const, version: 2 as const, authors: {}, retainedFiles: [{ messageSeq: row.seq, attachment }] };
   read.mockImplementationOnce(async (_blob, visitor) => {
+    admitApp?.();
     await visitor!.metadata(copy); await visitor!.row(row); await visitor!.content(attachment.sha256, file); return copy;
   });
   const write = vi.spyOn(backupArchive, "writeBackup").mockImplementationOnce(async converted => {
@@ -14164,7 +14301,7 @@ test.each(["success", "create-failed", "registration-failed", "reconnect-during-
   };
   try {
     const importing = session.importRoomCopy(new Blob(), metadata.policy);
-    if (outcome === "success" || outcome === "native-success") {
+    if (outcome === "success" || outcome === "app-awaiting-admission" || outcome === "native-success") {
       await expect(importing).resolves.toEqual({ roomId: id, cached: true });
       expect(socket.sent).toContainEqual(expect.objectContaining({ type: "browse", roomId: id }));
     } else {
@@ -14177,6 +14314,7 @@ test.each(["success", "create-failed", "registration-failed", "reconnect-during-
     expect(stage.replace).not.toHaveBeenCalled();
     expect(write).toHaveBeenCalledTimes(native ? 1 : 0);
     expect(stage.createRoom).toHaveBeenCalledTimes(native ? 0 : 1);
+    if (admitApp) expect(session.getSnapshot().appConnected).toBe(true);
     if (!native) {
       expect(JSON.parse(stage.createRoom.mock.calls[0][0])).toMatchObject({ id, creatorId: "self" });
       expect(stage.createRoom.mock.calls[0][1]).toBeInstanceOf(AbortSignal);
@@ -18691,8 +18829,8 @@ test.each(["replacement", "retry", "new source", "new binding", "unwatch", "clos
 
 test("discovering the App clears a watched publication's remote playback error when its source is local", async () => {
   const { session, socket, state, streams } = await retryPictureFixture();
-  const localEndpoint = "z";
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(localEndpoint);
+  const localEndpoint = crypto.randomUUID();
+  for (const publication of state.publications) if (publication.sessionId === "z") publication.sessionId = localEndpoint;
   try {
     state.sessions.push({ id: localEndpoint, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
@@ -18702,7 +18840,7 @@ test("discovering the App clears a watched publication's remote playback error w
     const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await activation;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: localEndpoint } }); await activation;
     await vi.waitFor(() => expect(session.getSnapshot().localScreens.has("one")).toBe(true));
     expect(session.screenPlaybackError("one")).toBeUndefined();
     session.screenPresentation("two-flow", streams[1], "failed", 4);
@@ -18713,14 +18851,13 @@ test("discovering the App clears a watched publication's remote playback error w
 test.each([false, true])("manual picture retry restores Browser viewing before App assistance (App exits: %s)", async exits => {
   const { session, socket, state } = await retryPictureFixture();
   const helper = crypto.randomUUID();
-  vi.spyOn(appLink.ChannelApp.prototype, "localEndpoint").mockResolvedValue(helper);
   try {
     state.sessions.push({ id: helper, userId: session.getSnapshot().self!.id, online: true, ...PRODUCT_VERSION });
     socket.receive({ type: "state", state });
     const activation = session.activateApp({ service: "piik-channel-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const app = ChannelSocket.current;
-    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null }); await activation;
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: helper } }); await activation;
     const attachments = () => socket.sent.filter(command => command.type === "set_helper" && command.helperSessionId === helper);
     await vi.waitFor(() => expect(attachments()).toHaveLength(1));
     for (const command of attachments()) socket.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
@@ -18954,7 +19091,7 @@ test.each(["leave", "revoke"])("%s ends one pending room's join before its sibli
 });
 
 
-test("an approved App can export diagnostics while waiting for Native admission, and cancelling permits retry", async () => {
+test("an approved App keeps its diagnostic port while waiting for Native admission, and cancelling permits retry", async () => {
   const { session, socket } = await setup();
   const approved = { service: "piik-channel-app", ...PRODUCT_VERSION, token: "owned", port: 8793 };
   const attempt = new AbortController();
@@ -18970,14 +19107,6 @@ test("an approved App can export diagnostics while waiting for Native admission,
     const pending = session.getSnapshot();
     expect(pending).toMatchObject({ appConnected: false, appPort: undefined, diagnosticAppPort: 8793, error: null });
     expect(session.getSnapshot().pending.has("app")).toBe(true);
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetch);
-    const outcome = vi.fn(), coverage = vi.fn();
-    await exportDiagnostics(pending.diagnosticAppPort, false, new AbortController().signal, outcome, coverage);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:8793/diagnostics/export", expect.objectContaining({ method: "POST" }));
-    expect(coverage).toHaveBeenCalledWith(expect.objectContaining({ app: "included" }));
-    expect(outcome).toHaveBeenLastCalledWith("app-saved");
-    expect(session.getSnapshot().appConnected).toBe(false);
     attempt.abort();
     await cancelled;
     expect(first.readyState).toBe(3);
@@ -20466,11 +20595,15 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
       return new media.HTMLVideoMedia("https://fixture.test/video.mp4", "file");
     });
   }
-  const activity = { id: crypto.randomUUID(), roomId: "first", viewers: [], sessionId: "other", userId: "other", byteSource,
+  const publisher = crypto.randomUUID();
+  const viewers = [{ sessionId: crypto.randomUUID(), state: "preparing" }, { sessionId: crypto.randomUUID(), state: "failed" }];
+  const activity = { id: crypto.randomUUID(), roomId: "first", viewers, sessionId: publisher, userId: "other", ...(route === "peer" && { byteSource }),
     source: { kind: "website", url: "https://private-site.test/secret-page", mediaUrl: "https://private-site.test/private-movie.mp4?query=secret" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
-    socket.receive({ type: "state", state: { ...session.getSnapshot().state!, watchActivities: [activity] } });
+    const state = session.getSnapshot().state!;
+    const participants = [publisher, ...viewers.map(viewer => viewer.sessionId)].map(id => ({ id, userId: "other", online: true, ...PRODUCT_VERSION }));
+    socket.receive({ type: "state", state: { ...state, sessions: [...state.sessions, ...participants], watchActivities: [activity] } });
     const joined = session.joinWatch(activity.id, route);
     confirmWatchJoinOrLeave(socket);
     await joined;
@@ -20484,8 +20617,10 @@ test.each(["peer", "direct"] as const)("exports the %s watch and its first ready
     };
     const pending = await read();
     expect(pending.context).toMatchObject({ helperSessionId: null, subscriptions: [], watchActivities: [{ activityId: activity.id,
+      publisherSessionId: publisher, viewers, byteSource: route === "direct" ? null : byteSource,
       sourceKind: "website", directMediaAvailable: true, peerPlan: null,
       player: { route, phase: "preparing", startedAt: expect.any(String), readyAt: null, readyState: 0 } }] });
+    expect(pending.context.sessions.map((session: { id: string }) => session.id)).toEqual(expect.arrayContaining([publisher, ...viewers.map(viewer => viewer.sessionId)]));
     expect(pending.milestones).toEqual(["join-requested", "join-route-attempt", "player-created"]);
     if (reader) {
       const { signal } = new AbortController();

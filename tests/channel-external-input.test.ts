@@ -34,7 +34,7 @@ async function setup() {
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: () => {}, onCaptureState: () => {} });
   const socket = Socket.current;
-  socket.onopen?.(); socket.reply(null); await app.ready;
+  socket.onopen?.(); socket.reply({ sessionId: crypto.randomUUID() }); await app.ready;
   return { app, socket };
 }
 async function arm(app: ChannelApp, socket: Socket, publication: string) {

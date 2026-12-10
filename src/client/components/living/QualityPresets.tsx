@@ -12,7 +12,7 @@ import { Cap, Chip } from "./primitives";
 import { QualityTileGlyph } from "./QualityTileGlyph";
 import { NumberControl } from "./NumberControl";
 import { Tooltip } from "./Tooltip";
-import { isBetterVideoCodec, type BetterVideoCodec, type BrowserVideoCodecMode } from "../../webrtc/video-codec";
+import { floorVideoCodecs, type BrowserVideoCodecMode, type SenderVideoCodec } from "../../webrtc/video-codec";
 import type { EncodingExecution } from "../../native/wire";
 
 const PRESET_LABELS: Record<QualityProfileId, CopyKey> = {
@@ -28,18 +28,19 @@ const RESOLUTION_HINTS: Partial<Record<keyof typeof QUALITY_RESOLUTIONS, CopyKey
 
 /** `lockedReason` disables the choice and replaces each hint with why it cannot change now. */
 /** Auto first, then the floor families, then the better formats this share's encoder can send. */
-export function VideoCodecControl({ value, formats = [], disabled, lockedReason, onChange }: {
-  value: BrowserVideoCodecMode; formats?: readonly BetterVideoCodec[]; disabled?: boolean; lockedReason?: string; onChange: (mode: BrowserVideoCodecMode) => void;
+export function VideoCodecControl({ value, formats = floorVideoCodecs("h264"), disabled, lockedReason, unavailableReason, onChange }: {
+  value: BrowserVideoCodecMode; formats?: readonly SenderVideoCodec[]; disabled?: boolean; lockedReason?: string; unavailableReason?: string; onChange: (mode: BrowserVideoCodecMode) => void;
 }) {
   const { t } = useCopy();
   const id = useId();
   return <div className="lr-door-group">
     <span className="lr-door-glyph"><Glyph name="puzzle" size={19} />{t("host.advanced.codec")}</span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.codec")}>
-      {(["auto", "h264", "vp8", "av1", "h265"] as const).filter(mode => !isBetterVideoCodec(mode) || formats.includes(mode)).map(mode => {
+      {(["auto", "h264", "vp8", "av1", "h265"] as const).filter(mode => mode === "auto" || mode === value || formats.includes(mode)).map(mode => {
+        const unavailable = mode !== "auto" && !formats.includes(mode);
         const label = mode === "auto" ? t("host.advanced.codec.auto") : mode === "h265" ? "HEVC" : mode.toUpperCase();
-        return <Chip key={mode} name={`${id}-codec`} value={mode} selected={mode === value} disabled={disabled || !!lockedReason}
-          title={label} hint="hint-codec" hintText={lockedReason ?? t(`host.advanced.codec.${mode}Hint`)} onClick={() => onChange(mode)}>
+        return <Chip key={mode} name={`${id}-codec`} value={mode} selected={mode === value} disabled={disabled || !!lockedReason || unavailable}
+          title={label} hint="hint-codec" hintText={lockedReason ?? (unavailable ? unavailableReason ?? t("channel.error.videoCodecUnsupported") : t(`host.advanced.codec.${mode}Hint`))} onClick={() => onChange(mode)}>
           {label}
         </Chip>;
       })}
@@ -47,19 +48,20 @@ export function VideoCodecControl({ value, formats = [], disabled, lockedReason,
   </div>;
 }
 
-export function EncodingExecutionControl({ value, disabled, lockedReason, softwareAvailable, onChange }: {
-  value: EncodingExecution; disabled?: boolean; lockedReason?: string; softwareAvailable: boolean; onChange: (mode: EncodingExecution) => void;
+export function EncodingExecutionControl({ value, disabled, lockedReason, manualUnavailableReason, softwareAvailable, onChange }: {
+  value: EncodingExecution; disabled?: boolean; lockedReason?: string; manualUnavailableReason?: string; softwareAvailable: boolean; onChange: (mode: EncodingExecution) => void;
 }) {
   const { t } = useCopy();
   const id = useId();
   return <div className="lr-door-group">
     <span className="lr-door-glyph"><Glyph name="sliders" size={19} />{t("host.advanced.execution")}</span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.execution")}>
-      {(["auto", "hardware", "software"] as const).map(mode => {
-        const unavailable = mode === "software" && !softwareAvailable;
-        const hint = lockedReason ?? (unavailable ? t("channel.error.captureEncodingUnsupported") : t(`host.advanced.execution.${mode}Hint`));
+      {(["auto", "hardware", "software"] as const).filter(mode => !manualUnavailableReason || mode === "auto" || mode === value).map(mode => {
+        const unavailable = mode === "auto" ? undefined : manualUnavailableReason
+          ?? (mode === "software" && !softwareAvailable ? t("channel.error.captureEncodingUnsupported") : undefined);
+        const hint = lockedReason ?? unavailable ?? t(`host.advanced.execution.${mode}Hint`);
         return <Chip key={mode} name={`${id}-execution`} value={mode} selected={mode === value}
-          disabled={disabled || !!lockedReason || unavailable} title={t(`host.advanced.execution.${mode}`)}
+          disabled={disabled || !!lockedReason || !!unavailable} title={t(`host.advanced.execution.${mode}`)}
           hint="hint-codec" hintText={hint} onClick={() => onChange(mode)}>
           {t(`host.advanced.execution.${mode}`)}
         </Chip>;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { z } from "zod";
 
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
@@ -24,6 +24,7 @@ import { AppSiteBookmarks } from "./AppSiteBookmarks";
 import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
 import { launcherPost } from "../lib/launcher-request";
+import { debugSample, registerDebugCollector } from "../lib/debug";
 
 const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
 const addressFailureSchema = z.object({
@@ -44,10 +45,17 @@ const launcherStateSchema = z.object({
   localCertificate: localCertificateSchema.optional(),
   // The temporary public address of a running site: on its way, there, or gone, said by the App.
   invitation: z.discriminatedUnion("state", [
-    z.object({ state: z.literal("acquiring"), lastFailure: addressFailureSchema.optional() }),
+    z.object({
+      state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: addressFailureSchema.optional(),
+      retryAfterMs: z.number().int().nonnegative().optional(),
+    }),
     z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
     addressFailureSchema.extend({ state: z.literal("unavailable") }),
-  ]).optional(),
+  ]).optional().transform(address => {
+    if (!address || address.state !== "acquiring") return address;
+    const { retryAfterMs, ...snapshot } = address;
+    return { ...snapshot, retryAt: retryAfterMs === undefined ? undefined : performance.now() + retryAfterMs };
+  }),
   starting: z.boolean().optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
@@ -109,6 +117,21 @@ export function AppLauncherPage() {
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
   const pendingStateChanges = useRef(0);
+  const collectLauncher = useEffectEvent(() => debugSample("launcher", "app-snapshot", () => ({
+    hasAppState: serverState !== undefined,
+    version: serverState?.version,
+    revision: serverState?.revision,
+    packageTarget: serverState?.packageTarget,
+    controlPort: serverState?.controlPort,
+    sitePort: serverState?.sitePort,
+    windowNavigation: serverState?.windowNavigation,
+    loading, launching, starting,
+    readPending: Boolean(stateRead.current && !stateRead.current.signal.aborted),
+    pendingStateChanges: pendingStateChanges.current,
+    errorKind: error?.kind,
+    siteError: siteError?.key,
+  })));
+  useEffect(() => registerDebugCollector("launcher-app", collectLauncher), []);
   const requestedSite = new URLSearchParams(window.location.search).get("site");
   const validSite = requestedSite && (() => {
     try {

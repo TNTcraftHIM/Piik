@@ -35,11 +35,13 @@ export function LauncherDesignPreview() {
   const [sites, setSites] = useState<SiteBookmark[]>(query.get("state") === "empty" ? [] : samples);
   const [siteState, setSiteState] = useState(query.get("state"));
   const ready = siteState === "ready";
+  const [retryAt] = useState(() => performance.now() + 32_000);
 
   // A running site's temporary address in each of its states: `?state=ready&address=...`.
   const addressSamples: Record<string, TemporaryAddress> = {
-    acquiring: { state: "acquiring" },
-    retrying: { state: "acquiring", lastFailure: { reason: "tunnel-exited", status: 1 } },
+    acquiring: { state: "acquiring", attempt: 1 },
+    retrying: { state: "acquiring", attempt: 5, retryAt,
+      lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "allocation-http-status", httpStatus: 429 } } },
     published: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true },
     silent: { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false },
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1 },

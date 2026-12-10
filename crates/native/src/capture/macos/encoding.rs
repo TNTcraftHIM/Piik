@@ -167,6 +167,23 @@ impl Codec {
         checked(codec.session.prepare())?;
         Ok(codec)
     }
+    fn implementation(&self) -> Option<EncoderImplementation> {
+        // cidre exposes the decoder counterpart but not this compression key.
+        unsafe extern "C" {
+            static kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder: &'static cf::String;
+        }
+        let property = self.session.prop(unsafe {
+            kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder
+        }).ok()??;
+        let execution = if property.try_as_boolean()?.value() {
+            ActualEncoderExecution::Hardware
+        } else {
+            ActualEncoderExecution::Software
+        };
+        let provider = self.session.prop(vt::compression::keys::encoder_id()).ok().flatten()
+            .and_then(|id| id.try_as_string().map(ToString::to_string));
+        Some(EncoderImplementation { execution, provider })
+    }
     fn bitrate(&mut self, bitrate: u32) -> Result<()> {
         checked(self.session.set_prop(
             vt::compression::keys::avarage_bit_rate(),
@@ -180,7 +197,7 @@ impl Codec {
         duration: cm::Time,
         force: bool,
         clock: Clock,
-    ) -> Result<EncodeOutcome> {
+    ) -> Result<(EncodeOutcome, Instant, Instant)> {
         // VT may retain an input after its AU callback. Its pool alone decides
         // when that pixel buffer can be reused; never overwrite a submitted image.
         let pool = self
@@ -203,6 +220,7 @@ impl Codec {
         let pts = clock.timestamp(time);
         let format = self.format;
         let (reply, result) = mpsc::sync_channel(1);
+        let submitted = Instant::now();
         checked(self.session.enc_frame_with_output_handler(
             &destination,
             pts,
@@ -210,6 +228,7 @@ impl Codec {
             props.as_deref(),
             std::ptr::null_mut(),
             move |status, flags, sample| {
+                let completed = Instant::now();
                 let output = checked(status.result()).and_then(|_| {
                     if flags.contains(vt::EncodeInfoFlags::FRAME_DROPPED) {
                         return Ok(EncodeOutcome::Dropped);
@@ -219,7 +238,7 @@ impl Codec {
                         None => Ok(EncodeOutcome::NoOutput),
                     }
                 });
-                let _ = reply.send(output);
+                let _ = reply.send(output.map(|outcome| (outcome, submitted, completed)));
             },
         ))?;
         drop(destination);
@@ -313,11 +332,9 @@ fn run(
     let started = Instant::now();
     let mut policy = QualityPolicy::new(format, settings.degradation_preference, 0);
     let requested_max = (frames.timing() == FrameTiming::Capture).then_some(settings.fps);
-    let mut usage = ProcessingFeedback::new(
-        ActualEncoderExecution::Software,
-        requested_max.unwrap_or(30),
-        0,
-    );
+    let mut usage: Option<ProcessingFeedback> = None;
+    let mut implementation = None;
+    let mut pending_implementation = None;
     let mut frame_limit = requested_max;
     let mut cadence = Cadence::new(requested_max.unwrap_or(settings.fps));
     let mut admission_rate = AdmissionRate::default();
@@ -366,7 +383,7 @@ fn run(
             let next_limit = restrictions.frame_rate_limit(codec_limit);
             if next_limit != frame_limit {
                 frame_limit = next_limit;
-                usage.target_frame_rate(frame_limit.unwrap_or(30));
+                if let Some(usage) = &mut usage { usage.target_frame_rate(frame_limit.unwrap_or(30)); }
                 cadence = Cadence::new(frame_limit.unwrap_or(settings.fps));
                 admission_rate = AdmissionRate::default();
             }
@@ -385,18 +402,34 @@ fn run(
             if codec.is_none() || size != (fitted.width, fitted.height) {
                 // Each encode returns only after its one callback; no old AU is
                 // in flight when this session is invalidated on a size change.
+                shared.retire_implementation();
                 drop(codec.take());
-                codec = Some(match format {
+                let (next, identity) = match format {
                     VideoCodec::Av1 => {
                         let encoder = SoftwareAv1::new(fitted)?;
-                        shared.publish_implementation(EncoderImplementation {
+                        (WorkerCodec::Av1(encoder), Some(EncoderImplementation {
                             provider: Some("libaom".into()),
                             execution: ActualEncoderExecution::Software,
-                        });
-                        WorkerCodec::Av1(encoder)
+                        }))
                     }
-                    _ => WorkerCodec::VideoToolbox(Codec::new(fitted, format, execution)?),
-                });
+                    _ => {
+                        let encoder = Codec::new(fitted, format, execution)?;
+                        let identity = encoder.implementation();
+                        (WorkerCodec::VideoToolbox(encoder), identity)
+                    }
+                };
+                if implementation != identity {
+                    if implementation.is_some() {
+                        policy.clear_processing(started.elapsed().as_millis() as u64);
+                        shared.publish_limitation(&policy);
+                    }
+                    usage = identity.as_ref().map(|encoder| ProcessingFeedback::new(
+                        encoder.execution, frame_limit.unwrap_or(30), started.elapsed().as_micros() as i64,
+                    ));
+                }
+                pending_implementation = identity.clone();
+                implementation = identity;
+                codec = Some(next);
                 size = (fitted.width, fitted.height);
                 force = true;
             }
@@ -418,15 +451,31 @@ fn run(
                     time = time.max(last_pts + Duration::from_nanos(VIDEO_RTP_TICK_NS));
                 }
             }
+            let input = Input {
+                pixels: fitted.width * fitted.height,
+                fps: admission_rate.fps.unwrap_or(0.0).round() as u32,
+            };
             let frame = match codec {
-                WorkerCodec::VideoToolbox(vt) => vt.encode(&raw.image, time, duration, force, clock)?,
+                WorkerCodec::VideoToolbox(vt) => {
+                    let (outcome, submitted, completed) = vt.encode(&raw.image, time, duration, force, clock)?;
+                    if let Some(usage) = &mut usage {
+                        let submitted_us = (submitted - started).as_micros() as i64;
+                        if matches!(outcome, EncodeOutcome::Frame(_)) {
+                            let id = usage.started(input, submitted_us, &mut policy);
+                            usage.completed(id, input, (completed - started).as_micros() as i64, &mut policy);
+                        } else {
+                            usage.admitted(None, input, submitted_us, &mut policy);
+                        }
+                    }
+                    outcome
+                }
                 WorkerCodec::Av1(aom) => {
                     let pts = clock.timestamp(time).value / 100;
                     let duration = if duration.is_numeric() {
                         (duration.value as f64 * 10_000_000.0 / f64::from(duration.scale)).round() as u32
                     } else { 10_000_000 / fitted.fps.max(1) };
                     aom.with_planes(raw.image.pixels(), |encoder, y, ys, uv, uvs| {
-                        let input = Input { pixels: fitted.width * fitted.height, fps: admission_rate.fps.unwrap_or(0.0).round() as u32 };
+                        let usage = usage.as_mut().expect("libaom has known software execution");
                         let id = usage.started(input, started.elapsed().as_micros() as i64, &mut policy);
                         // Both planes are validated and remain locked throughout this call.
                         let unit = unsafe { encoder.encode_planes(y, ys, uv, uvs, pts, duration.max(1), force) }?;
@@ -450,6 +499,9 @@ fn run(
                     continue;
                 }
             };
+            if let Some(identity) = pending_implementation.take() {
+                shared.publish_implementation(identity);
+            }
             policy.report_encoded(
                 match codec { WorkerCodec::VideoToolbox(vt) if format == VideoCodec::H264 => vt.qp.parse(&frame.bytes), _ => None },
                 started.elapsed().as_micros() as u64,

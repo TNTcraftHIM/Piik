@@ -196,17 +196,16 @@ where
     Ok(tunnel.call(destination.clone()).await?)
 }
 
-pub(crate) async fn platform_tls() -> Result<rustls::ClientConfig> {
+/// Build the strict TLS configuration for an outbound connection.
+pub async fn platform_tls() -> Result<rustls::ClientConfig> {
     tokio::task::spawn_blocking(|| {
-        let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?;
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()?;
         #[cfg(target_os = "android")]
-        let builder = {
-            use rustls_platform_verifier::BuilderVerifierExt;
-            builder.with_platform_verifier()?
-        };
+        let builder = builder
+            .dangerous()
+            .with_custom_certificate_verifier(android_platform_verifier(provider)?);
         #[cfg(not(target_os = "android"))]
         let builder = {
             let mut roots = rustls::RootCertStore::empty();
@@ -219,6 +218,74 @@ pub(crate) async fn platform_tls() -> Result<rustls::ClientConfig> {
     .await?
 }
 
+#[cfg(target_os = "android")]
+pub fn android_platform_verifier(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+    Ok(Arc::new(BlockingVerifier(
+        rustls_platform_verifier::Verifier::new(provider)?,
+    )))
+}
+
+#[cfg(any(target_os = "android", test))]
+use rustls::{
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    pki_types::{CertificateDer, ServerName, UnixTime},
+    DigitallySignedStruct, SignatureScheme,
+};
+
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug)]
+struct BlockingVerifier<V>(V);
+
+#[cfg(any(target_os = "android", test))]
+impl<V: ServerCertVerifier> ServerCertVerifier for BlockingVerifier<V> {
+    fn verify_server_cert(
+        &self,
+        cert: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        use tokio::runtime::{Handle, RuntimeFlavor};
+
+        let verify = || {
+            self.0.verify_server_cert(cert, intermediates, name, ocsp, now)
+        };
+        // Android's platform verifier may block during chain validation.
+        if Handle::try_current()
+            .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread)
+        {
+            tokio::task::block_in_place(verify)
+        } else {
+            verify()
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls12_signature(message, cert, signature)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls13_signature(message, cert, signature)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_verify_schemes()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +295,98 @@ mod tests {
         time::{timeout, Duration},
     };
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    #[derive(Debug)]
+    struct WaitingVerifier {
+        started: tokio::sync::mpsc::UnboundedSender<()>,
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl ServerCertVerifier for WaitingVerifier {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            self.started.send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|error| rustls::Error::General(error.to_string()))?;
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ))
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            unreachable!()
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            unreachable!()
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocked_certificate_checks_leave_other_tasks_runnable() {
+        let (started, mut waiting) = tokio::sync::mpsc::unbounded_channel();
+        let checks: Vec<_> = (0..2)
+            .map(|_| {
+                let (release, blocked) = std::sync::mpsc::channel();
+                let verifier = BlockingVerifier(WaitingVerifier {
+                    started: started.clone(),
+                    release: std::sync::Mutex::new(blocked),
+                });
+                let check = tokio::spawn(async move {
+                    verifier.verify_server_cert(
+                        &CertificateDer::from(&[][..]),
+                        &[],
+                        &ServerName::try_from("example.invalid").unwrap(),
+                        &[],
+                        UnixTime::now(),
+                    )
+                });
+                (release, check)
+            })
+            .collect();
+
+        timeout(Duration::from_secs(2), async {
+            for _ in &checks {
+                assert_eq!(waiting.recv().await, Some(()));
+            }
+            tokio::spawn(async {}).await.unwrap();
+        })
+        .await
+        .expect("another task must run before either verifier is released");
+
+        for (release, check) in checks {
+            release.send(()).unwrap();
+            assert!(matches!(
+                check.await.unwrap(),
+                Err(rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::UnknownIssuer
+                ))
+            ));
+        }
+    }
 
     #[test]
     fn loopback_is_decided_from_the_url_host() {

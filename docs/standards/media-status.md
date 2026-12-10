@@ -22,7 +22,7 @@ those meanings. The current status supplies tone and progress for a reused comic
 
 ## Projection Rules
 
-- Overlay: appears when there is no usable picture, an intentional Host pause,
+- Overlay: appears when there is no usable picture, an intentional sharer pause,
   or a required user action. Ordinary quality warnings never cover playback.
   Initial connection guidance is not an error even though it occupies the stage.
 - The share stage shows source pause, picture waiting and required playback
@@ -63,12 +63,12 @@ those meanings. The current status supplies tone and progress for a reused comic
   the captured input, not a failure or the mixed output's sound. The microphone
   control owns voice state separately; do not hide facts by source category or
   infer missing audio while capture details are unknown.
-- Host absence: without a proved current picture, a stopped/unknown Host means
-  waiting for sharing, and an offline Host means waiting for return. A failed
+- Sharer absence: without a proved current picture, a stopped/unknown sharer means
+  waiting for sharing, and an offline sharer means waiting for return. A failed
   route does not override those facts. Retain route evidence so reconnection
   alone cannot claim media recovery; independent playback/server errors retain
-  their meaning. An authenticated snapshot with an absent Host does not identify
-  why the Host is absent: use neutral waiting. Only the explicit sharing-stop
+  their meaning. An authenticated snapshot with an absent sharer does not identify
+  why the sharer is absent: use neutral waiting. Only the explicit sharing-stop
   event establishes an intentional stop; do not reconstruct it from a retained
   share generation or remembered messages.
 - Topology: unready edges use the blue pending treatment. Readiness alone cannot

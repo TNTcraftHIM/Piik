@@ -266,9 +266,13 @@ async fn static_refresh_preserves_the_next_due_capture() -> Result<()> {
             },
             VideoCodec::H264,
         )?;
+        let control = encoding.control();
+        let implementation = control.implementation_reader();
+        assert_eq!(implementation(), None);
         let first = Instant::now() - Duration::from_secs(1);
         frames.publish(image(0)?, first);
         ensure!(next(&mut encoding).await?.presentation_time == first);
+        let first_identity = implementation().context("missing H264 execution after first AU")?;
         encoding.control().force_keyframe()?;
         let refresh = next(&mut encoding).await?;
         ensure!(refresh.keyframe && refresh.presentation_time > first);
@@ -278,8 +282,15 @@ async fn static_refresh_preserves_the_next_due_capture() -> Result<()> {
         } else {
             refresh.presentation_time + offset
         };
-        frames.publish(image(1)?, raw);
+        // One case also rebuilds the session at the next capture.
+        let resize = offset_us > 0;
+        frames.publish(image(if resize { 20 } else { 1 })?, raw);
         let fresh = next(&mut encoding).await?;
+        if resize {
+            ensure!(fresh.keyframe);
+            let next_identity = implementation().context("missing H264 execution after resize")?;
+            eprintln!("VT H264 before and after resize: {first_identity:?}, {next_identity:?}");
+        }
         ensure!(
             fresh.presentation_time == refresh.presentation_time + Duration::from_nanos(11_112),
             "first changed image after static refresh, source offset {offset_us} us"
@@ -300,11 +311,16 @@ async fn hevc_capture_emits_independent_main_picture() -> Result<()> {
         degradation_preference: DegradationPreference::Balanced,
         width: 320, height: 180, fps: 10, bitrate: 1_000_000,
     }, codec)?;
+    let control = encoding.control();
+    let implementation = control.implementation_reader();
+    assert_eq!(implementation(), None);
     frames.publish(image(0)?, Instant::now());
     let first = tokio::time::timeout(Duration::from_secs(3), encoding.recv()).await?
         .context("HEVC encoding ended before first picture")??;
     let actual = crate::media::encodings::first_codec(codec, &first)?;
     ensure!(actual.mime_type.eq_ignore_ascii_case("video/H265"));
+    let identity = implementation().context("missing HEVC execution after first AU")?;
+    eprintln!("VT HEVC selected {identity:?}");
     frames.finish(None);
     tokio::task::spawn_blocking(move || encoding.stop()).await??;
     Ok(())

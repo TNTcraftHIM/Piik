@@ -34,7 +34,7 @@ impl Message {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Mode {
     #[serde(rename = "panel-pinned")]
@@ -49,6 +49,7 @@ pub(super) enum Mode {
 pub(super) struct Overlay {
     pub token: uuid::Uuid,
     pub voice_overlay: Mode,
+    pub opacity: u8,
 }
 
 pub(super) fn overlay_script(token: uuid::Uuid) -> String {
@@ -57,10 +58,11 @@ pub(super) fn overlay_script(token: uuid::Uuid) -> String {
       if (location.href !== 'about:blank' || window !== top) return;
 
       const supportedModes = Object.freeze({modes});
-      function setOverlay(mode) {{
+      function setOverlay(mode, opacity) {{
         if (window.opener?.documentPictureInPicture?.window !== window ||
-            !document.querySelector('.c3-room-tool') || !supportedModes.includes(mode)) return false;
-        window.opener.ipc.postMessage(JSON.stringify({{token:'{token}',voice_overlay:mode}}));
+            !document.querySelector('.c3-room-tool') || !supportedModes.includes(mode) ||
+            !Number.isInteger(opacity) || opacity < 0 || opacity > 100) return false;
+        window.opener.ipc.postMessage(JSON.stringify({{token:'{token}',voice_overlay:mode,opacity}}));
         return true;
       }}
       Object.defineProperty(setOverlay, 'supportedModes', {{value: supportedModes}});

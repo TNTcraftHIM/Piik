@@ -955,7 +955,7 @@ pub struct Hosting {
     pub directory: PathBuf,
     pub identity: (Uuid, Uuid),
     pub commands: mpsc::Receiver<HostCommand>,
-    pub ready: watch::Sender<Option<Result<(), String>>>,
+    pub ready: watch::Sender<Option<Result<Uuid, String>>>,
     pub desktop: Option<crate::input::Desktop>,
 }
 
@@ -2794,7 +2794,7 @@ impl Session {
                     .values()
                     .all(|host| host.binding().is_some())
             {
-                hosting.ready.send_replace(Some(Ok(())));
+                hosting.ready.send_replace(Some(Ok(live.session)));
             }
         }
     }

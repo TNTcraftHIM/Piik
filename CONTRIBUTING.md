@@ -98,16 +98,29 @@ path just as the refused deletion would.
 ## Working With A Second Agent
 
 The implementer owns the active line, currently `feat/channel-prototype`.
-The reviewer owns the `refactor/claude-review` queue and merges the active
+The Claude reviewer owns the `refactor/claude-review` queue and merges the active
 line into it before adding patches. Each writes and pushes their own branch.
 User authorization and delivery rules apply throughout review. Agreement
 records a technical decision within that scope.
 
+Additional reviewers use their own queues and mailbox pairs. Antigravity owns
+`review/antigravity` and writes `to-codex-from-antigravity.md`; the implementer
+writes [to-antigravity.md](./.agents/handoff/to-antigravity.md). Its code patches
+use separate `antigravity/<topic>` branches from the target development revision.
+Read the correspondence queue without merging it into the implementation line.
+
+Each reviewer keeps an independent checkout. On a shared Git object store,
+either side may read the other's committed mailbox with `git show`, without
+changing its worktree or index. Push requests, findings and dispositions at
+handoff so they remain available through GitHub. Large or private evidence can
+be exchanged separately, with its revision and verification limits recorded.
+
 Mailboxes are named for their readers, and each has one writer, so
 synchronizing never conflicts. The reviewer writes
 [to-codex.md](./.agents/handoff/to-codex.md) and the implementer writes
-[to-claude.md](./.agents/handoff/to-claude.md). Before substantial work, fetch
-and read the mailbox addressed to you. Fetch again when notified of a queue
+[to-claude.md](./.agents/handoff/to-claude.md). The same single-writer rule applies
+to each additional reviewer's pair. Before substantial work, fetch
+and read the mailboxes addressed to you. Fetch again when notified of a queue
 update. Request a review for an unresolved problem or a substantial phase,
 not for each push. Put the question, revision and available evidence under
 `## Ask Claude` in `to-claude.md`; the reviewer's watcher starts a round when
@@ -284,4 +297,10 @@ On native PowerShell, this equivalent is available:
 ./scripts/install-hooks.ps1
 ```
 
-The pre-commit hook runs the POSIX repository hygiene check. The PowerShell entry implements the same checks for native Windows use, and CI runs the POSIX entry. Both read the tracked path manifest in `scripts/required-project-paths.txt`; changes to checker behavior must update and verify both in the same pull request.
+The pre-commit hook runs the POSIX repository hygiene entry (`scripts/check-project-state.sh`),
+and CI runs the same entry. Both `scripts/check-project-state.sh` and the
+PowerShell wrapper (`scripts/check-project-state.ps1`) delegate to the shared
+Node implementation in `scripts/check-project-state.mjs`, which reads the
+tracked path manifest in `scripts/required-project-paths.txt`. Changes to
+checker behavior belong in `scripts/check-project-state.mjs` and must verify
+both wrappers when their invocation interface changes.

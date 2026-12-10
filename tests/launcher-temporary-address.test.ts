@@ -15,12 +15,13 @@ const show = (address: TemporaryAddress) => renderToStaticMarkup(createElement(L
 
 test("a temporary address is shown as on its way, there with what asking it found, or gone with the reason", () => {
   setCopy({ lang: "en" });
-  const acquiring = show({ state: "acquiring" });
-  expect(acquiring).toContain(t("en", "client.launch.address.acquiring"));
+  const acquiring = show({ state: "acquiring", attempt: 1 });
+  expect(acquiring).toContain(t("en", "client.launch.address.acquiring", { attempt: "1" }));
   expect(acquiring).toContain(t("en", "client.launch.address.cancel"));
 
-  const retrying = show({ state: "acquiring", lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } });
-  expect(retrying).toContain(t("en", "client.launch.address.retrying"));
+  const retrying = show({ state: "acquiring", attempt: 1, retryAt: performance.now() + 1900, lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } });
+  expect(retrying).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "1" }));
+  expect(retrying).toContain(t("en", "client.launch.address.retryIn", { seconds: "2" }));
   expect(retrying).toContain(t("en", "client.launch.address.rateLimited"));
   expect(retrying).toContain(t("en", "client.launch.address.cancel"));
 
@@ -51,6 +52,35 @@ test("a temporary address is shown as on its way, there with what asking it foun
   expect(show({ state: "unavailable", reason: "tunnel-of-tomorrow" })).toContain(t("en", "client.launch.address.reason.other"));
 });
 
+test("the countdown reaches the due state before the App confirms the next attempt", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const render = (address: TemporaryAddress) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+    address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
+  })));
+  try {
+    await render({
+      state: "acquiring", attempt: 1, retryAt: performance.now() + 2000,
+      lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } },
+    });
+    const timer = () => Array.from(dom.container.getElementsByTagName("span"))
+      .find(node => node.getAttribute("role") === "timer")?.textContent;
+    expect(timer()).toBe(t("en", "client.launch.address.retryIn", { seconds: "2" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(timer()).toBe(t("en", "client.launch.address.retryInOne"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(timer()).toBe(t("en", "client.launch.address.retryDue"));
+    expect(dom.container.textContent).not.toContain(t("en", "client.launch.address.acquiring", { attempt: "2" }));
+    await render({ state: "acquiring", attempt: 2 });
+    expect(timer()).toBeUndefined();
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.acquiring", { attempt: "2" }));
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+  }
+});
+
 test("checking asks at once, and replacing a working address asks only after it is confirmed", async () => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
@@ -59,7 +89,7 @@ test("checking asks at once, and replacing a working address asks only after it 
     .find(candidate => candidate.textContent === t("en", key));
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "acquiring" }, onCheck, onReplace, onCancel,
+      address: { state: "acquiring", attempt: 1 }, onCheck, onReplace, onCancel,
     })));
     await act(async () => dom.dispatch("click", button("client.launch.address.cancel")!));
     expect(onCancel).toHaveBeenCalledOnce();
@@ -217,7 +247,9 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   vi.stubGlobal("location", page);
   const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
   const readState = vi.fn()
-    .mockResolvedValueOnce(Response.json({ ...state, invitation: initial === "acquiring" ? { state: initial } : { state: initial, origin, reachable: null } }))
+    .mockResolvedValueOnce(Response.json({ ...state, invitation: initial === "acquiring"
+      ? { state: initial, attempt: 1, lastFailure: { reason: "tunnel-exited", status: 1 }, retryAfterMs: 1900 }
+      : { state: initial, origin, reachable: null } }))
     .mockRejectedValueOnce(new Error("Connection refused"))
     .mockResolvedValueOnce(Response.json({ ...state, invitation: { state: "published", origin, reachable: true } }));
   vi.stubGlobal("fetch", (url: string) => url === "/api/client-launcher/bookmarks" ? Promise.resolve(Response.json({ bookmarks: [] })) : readState());
@@ -228,6 +260,9 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
       expect(dom.container.textContent).toContain(origin);
       expect(dom.container.textContent).toContain(t("en", "common.copy"));
       expect(dom.container.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
+    } else {
+      expect(dom.container.textContent).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "1" }));
+      expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryIn", { seconds: "2" }));
     }
     await act(async () => { await vi.advanceTimersByTimeAsync(initial === "acquiring" ? 750 : 5000); });
     expect(dom.container.textContent).toContain(t("en", "client.launch.loadFailed"));

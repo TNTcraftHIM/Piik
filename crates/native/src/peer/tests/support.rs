@@ -27,6 +27,7 @@ pub(in crate::peer) struct Fixture {
     pub(in crate::peer) remote_events: mpsc::Receiver<Event>,
     pub(in crate::peer) remote_sender: mpsc::Sender<Event>,
     pub(in crate::peer) remote: HashMap<Uuid, Transport>,
+    pub(in crate::peer) remote_input: HashMap<Uuid, Arc<Channel>>,
     pub(in crate::peer) runtimes: Vec<transport::Runtime>,
     pub(in crate::peer) tracks: HashMap<String, Track>,
     pub(in crate::peer) packets: HashMap<String, Vec<rtp::Packet>>,
@@ -133,6 +134,7 @@ impl Fixture {
             remote_sender,
             remote: HashMap::new(),
             runtimes: vec![],
+            remote_input: HashMap::new(),
             tracks: HashMap::new(),
             packets: HashMap::new(),
             reports: HashMap::new(),
@@ -326,7 +328,11 @@ impl Fixture {
                 NativeEvent::Command(command) => self.reported.push(command),
                 _ => {},
             },
-            Some(event)=self.remote_events.recv()=>if let Event::Track(_pair,track)=event {self.tracks.insert(track.id.clone(),track);},
+            Some(event)=self.remote_events.recv()=>match event {
+                Event::Track(_pair, track) => { self.tracks.insert(track.id.clone(), track); }
+                Event::Channel(pair, channel) if channel.label == "piik-input" => { self.remote_input.insert(pair, channel); }
+                _ => {}
+            },
             Some((id,event))=readers.next(),if !readers.is_empty()=>match event {
                 Some(TrackEvent::Rtp(packet, ..))=>{let packets=self.packets.entry(id).or_default();if packets.len()<2048{packets.push(packet);}},
                 Some(TrackEvent::Report(reports))=>for(sr,_)in reports {let records=self.reports.entry(sr.ssrc).or_default();if records.len()<32{records.push(sr);}},
@@ -597,8 +603,8 @@ pub(in crate::peer) fn message(_tag: &str) -> Result<(Vec<u8>, MessageScope)> {
         message_seq: 1,
         attachment_id: Uuid::from_u128(7),
     };
-    let bytes = piik_core::conversation::encode_control(
-        &piik_core::conversation::ControlFrame::File(
+    let bytes = piik_core::byte_delivery::encode_control(
+        &piik_core::byte_delivery::ControlFrame::File(
             piik_core::byte_delivery::ByteControl::Cancel {
                 key,
                 request_id: Uuid::new_v4(),

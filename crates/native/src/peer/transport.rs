@@ -21,7 +21,7 @@ use str0m::{
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     channel::{ChannelConfig, ChannelId, Reliability},
     format::{Codec, FormatParams, PayloadParams},
-    media::{Direction, Frequency, Mid, Rid, Rids},
+    media::{Direction, Frequency, KeyframeRequestKind, Mid, Rid, Rids},
     net::{Protocol, Receive},
     rtp::{RtpWrite, SeqNo},
     stats::{MediaEgressStats, MediaIngressStats, PeerStats},
@@ -171,6 +171,8 @@ pub(crate) struct Runtime {
     test_binds: Option<&'static [&'static str]>,
     #[cfg(test)]
     test_codecs: Option<str0m::format::CodecConfig>,
+    #[cfg(test)]
+    test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
@@ -258,6 +260,20 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
             Frequency::NINETY_KHZ,
             None,
             FormatParams { profile: Some(0), level_idx: Some(31), tier: Some(1), ..Default::default() },
+        );
+        // Older WebRTC answers only an exact match for its standard AV1 format.
+        codecs.add_config(
+            47.into(),
+            Some(48.into()),
+            Codec::Av1,
+            Frequency::NINETY_KHZ,
+            None,
+            FormatParams {
+                profile: Some(0),
+                level_idx: Some(5),
+                tier: Some(0),
+                ..Default::default()
+            },
         );
         // The encoded HEVC forwarder accepts Main-tier levels through 6.2.
         codecs.add_h265(102.into(), Some(103.into()), 1, 0, 186);
@@ -505,6 +521,8 @@ pub(crate) struct Engine {
     test_drop_stun_responses: bool,
     #[cfg(test)]
     test_ice_states: Option<Arc<Mutex<Vec<str0m::IceConnectionState>>>>,
+    #[cfg(test)]
+    test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
     udp_send_failures: udp_diagnostics::UdpSendFailures,
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
@@ -859,6 +877,8 @@ impl Runtime {
             test_binds: None,
             #[cfg(test)]
             test_codecs: None,
+            #[cfg(test)]
+            test_received_pli: None,
         }
     }
     #[cfg(test)]
@@ -1073,6 +1093,10 @@ impl Runtime {
             .set_rtcp_report_interval_audio(Duration::from_secs(1))
             .set_stats_interval(Some(Duration::from_millis(500)))
             .set_sctp_max_buffered_amount(2 * 1024 * 1024);
+        #[cfg(test)]
+        {
+            config = config.enable_raw_packets(self.test_received_pli.is_some());
+        }
         // Encoded frames do not carry RTP orientation metadata across peers.
         let mut extensions = str0m::rtp::ExtensionMap::empty();
         for (id, extension) in config.extension_map().iter() {
@@ -1175,6 +1199,8 @@ impl Runtime {
             test_drop_stun_responses: false,
             #[cfg(test)]
             test_ice_states: None,
+            #[cfg(test)]
+            test_received_pli: self.test_received_pli.clone(),
             shared_hosts,
             udp_send_failures: udp_diagnostics::UdpSendFailures::default(),
             source_error: None,
@@ -1452,19 +1478,14 @@ impl Transport {
             ensure!(e.pending.is_none(), "pending transport offer");
             // Browser addTrack can send on one of our offered media sections.
             // Output retirement/reuse owns only that section's sending half.
-            let receiving: HashSet<_> = e
-                .outputs
-                .values()
-                .filter_map(|out| out.mid)
-                .filter(|mid| {
-                    e.rtc
-                        .media(*mid)
-                        .is_some_and(|m| m.direction().is_receiving())
-                })
-                .collect();
+            let receiving: HashSet<_> = e.outputs.values().filter_map(|out| out.mid)
+                .filter(|mid| e.remote_media.get(mid).map_or_else(
+                    || e.rtc.media(*mid).is_some_and(|m| m.direction().is_receiving()),
+                    |remote| remote.receive_requested,
+                )).collect();
             let mut changes = e.rtc.sdp_api();
             for (mid, remote) in &e.remote_media {
-                if remote.family.is_some() {
+                if remote.flow_id.is_some() && !e.outputs.values().any(|out| out.mid == Some(*mid)) {
                     let direction = if remote.receive_requested { Direction::RecvOnly } else { Direction::Inactive };
                     changes.set_direction(*mid, direction);
                 }
@@ -1542,7 +1563,7 @@ impl Transport {
                             id: mid.to_string(),
                             flow_id: None,
                             family: None,
-                            receive_requested: false,
+                            receive_requested: true,
                         });
                     }
                     continue;
@@ -1561,7 +1582,21 @@ impl Transport {
                 let binding = msid.as_ref()
                     .and_then(|msid| bindings.get(&msid.stream_id).copied());
                 let has_local_output = e.outputs.values().any(|out| out.mid == Some(mid));
+                let held = kind == "answer"
+                    && e.rtc.media(mid).is_some_and(|media| !media.direction().is_receiving());
                 let mut declared = None;
+                if e.outputs.values().any(|out| out.mid == Some(mid)
+                    && !out.retired && out.kind == MediaKind::Video)
+                {
+                    let receiving = direction.is_sending() && previous.is_none_or(|remote| remote.receive_requested);
+                    let local = match (direction.is_receiving(), receiving) {
+                        (true, true) => Direction::SendRecv,
+                        (true, false) => Direction::SendOnly,
+                        (false, true) => Direction::RecvOnly,
+                        (false, false) => Direction::Inactive,
+                    };
+                    publisher_directions.push((mid, local));
+                }
                 if !has_local_output && line.typ.to_string() == "video" {
                     if let (Some(msid), Some((flow_id, Some(family)))) = (&msid, binding) {
                         let previous_supply = e.remote_media.values()
@@ -1577,19 +1612,24 @@ impl Transport {
                                     && remote.receive_requested),
                             });
                         }
-                    } else if !direction.is_sending() && binding.is_none() {
-                        // A recvonly or inactive SDP can omit the publisher's MSID.
-                        // Keep the known MID only while its signal declares the same supply.
-                        declared = previous.filter(|remote| remote.family.is_some()
-                            && bindings.get(&remote.stream).is_some_and(|(flow, family)|
-                                Some(*flow) == remote.flow_id && *family == remote.family))
-                            .cloned();
                     }
+                }
+                if declared.is_none() && !direction.is_sending() {
+                    // Inactive SDP may omit MSID. Keep the exact known association
+                    // while the declaration still exists and we asked for its mute.
+                    declared = previous.filter(|remote| (remote.family.is_some() || held)
+                        && msid.as_ref().is_none_or(|msid|
+                            msid.stream_id == remote.stream && msid.track_id == remote.id)
+                        && bindings.get(&remote.stream).is_some_and(|(flow, family)|
+                            Some(*flow) == remote.flow_id && *family == remote.family))
+                        .cloned();
                 }
 
                 if let Some(declared) = declared {
-                    let receiving = declared.receive_requested && direction.is_sending();
-                    directions.insert(mid, if receiving { Direction::SendOnly } else { Direction::Inactive });
+                    if declared.family.is_some() {
+                        let receiving = declared.receive_requested && direction.is_sending();
+                        directions.insert(mid, if receiving { Direction::SendOnly } else { Direction::Inactive });
+                    }
                     remote_media.insert(mid, declared);
                 } else {
                     if previous.is_some_and(|remote| remote.family.is_some()) {
@@ -1597,20 +1637,31 @@ impl Transport {
                     }
                     if direction.is_sending() && !binding.is_some_and(|(_, family)| family.is_some()) {
                         if let Some(msid) = msid {
+                            let flow_id = binding.map(|(flow, _)| flow);
+                            let receive_requested = previous.filter(|remote| remote.stream == msid.stream_id
+                                && remote.id == msid.track_id && remote.flow_id == flow_id
+                                && remote.family.is_none()).is_none_or(|remote| remote.receive_requested);
                             remote_media.insert(mid, RemoteMedia {
                                 stream: msid.stream_id,
                                 id: msid.track_id,
-                                flow_id: binding.map(|(flow_id, _)| flow_id),
+                                flow_id,
                                 family: None,
-                                receive_requested: false,
+                                receive_requested,
                             });
+                            if !receive_requested {
+                                directions.insert(mid, if direction.is_receiving() {
+                                    Direction::RecvOnly
+                                } else {
+                                    Direction::Inactive
+                                });
+                            }
                         }
                     }
                 }
             }
             let answer = if kind == "offer" {
                 e.pending = None;
-                // Narrow only the directional participation of explicit carrier sections.
+                // Apply the owned receive intent without changing the reverse sending half.
                 let parsed = if parsed.media_lines.iter().any(|line| directions.get(&line.mid())
                     .is_some_and(|direction| *direction != line.direction()))
                 {
@@ -1627,9 +1678,9 @@ impl Transport {
                     parsed
                 };
                 let mut changes = e.rtc.sdp_api();
-                // str0m normally ignores recvonly resuming a locally created inactive
-                // MID. Only a declared supply may grant that remote request.
-                for (mid, direction) in publisher_directions {
+                // str0m normally ignores a remote request to resume sending on a
+                // locally created inactive MID. Apply it to the owned video section.
+                for &(mid, direction) in &publisher_directions {
                     changes.set_direction(mid, direction);
                 }
                 let answer = changes.accept_offer(parsed)?;
@@ -1655,8 +1706,7 @@ impl Transport {
                     }
                 }
             }
-            remote_media.retain(|mid, remote| remote.family.is_none()
-                || e.rtc.media(*mid).is_some_and(|media| !media.stopped()));
+            remote_media.retain(|mid, _| e.rtc.media(*mid).is_some_and(|media| !media.stopped()));
             let replaced = e
                 .tracks
                 .iter()
@@ -1722,6 +1772,25 @@ impl Transport {
             }
             e.emit(Event::Negotiate(e.handle.pair));
             Ok(true)
+        }).await
+    }
+
+    pub(super) async fn set_floor_receiving(&self, held: HashSet<(Mid, String)>) -> Result<()> {
+        self.call(move |e| {
+            let mut changed = false;
+            for (mid, remote) in &mut e.remote_media {
+                if remote.family.is_some() || remote.flow_id.is_none() {
+                    continue;
+                }
+                let receiving = !held.contains(&(*mid, remote.id.clone()));
+                changed |= remote.receive_requested != receiving;
+                remote.receive_requested = receiving;
+            }
+            if changed {
+                e.prune_stats();
+                e.emit(Event::Negotiate(e.handle.pair));
+            }
+            Ok(())
         }).await
     }
 
@@ -1948,6 +2017,15 @@ impl Transport {
         .await
     }
 
+    pub(super) async fn output_muted(&self, id: Uuid) -> Result<bool> {
+        self.call(move |e| Ok(e.outputs.get(&id).is_some_and(|out| {
+            !out.retired && !out.carrier_supply && out.kind == MediaKind::Video
+                && out.mid.and_then(|mid| e.rtc.media(mid)).is_some_and(|media| {
+                    !media.stopped() && !media.disabled() && !media.direction().is_sending()
+                })
+        }))).await
+    }
+
     pub async fn confirm(&self, id: Uuid) -> Result<Option<Option<Vec<RtpCodecParameters>>>> {
         self.call(move |e| {
             let out = e.outputs.get(&id).context("output retired")?;
@@ -2020,9 +2098,7 @@ impl Transport {
             Ok(e.tracks
                 .values()
                 .filter(|t| {
-                    e.rtc
-                        .media(t.track.mid)
-                        .is_none_or(|m| !m.direction().is_receiving() || m.disabled())
+                    e.receive_ended(t.track.mid)
                 })
                 .map(|t| t.track.id.clone())
                 .collect())
@@ -2065,7 +2141,7 @@ impl Transport {
             ensure!(!out.retired, "output retired");
             let mid = out.mid.context("output not negotiated")?;
             let media = e.rtc.media(mid).context("missing media")?;
-            if out.carrier_supply && !media.direction().is_sending() {
+            if out.kind == MediaKind::Video && !media.direction().is_sending() && !media.disabled() {
                 return Ok((false, None));
             }
             let trial_input = out.picture.as_ref().and_then(|i| i.upgrade());
@@ -2232,8 +2308,10 @@ impl Track {
     }
     pub async fn request_keyframe(&self, ssrc: u32) -> Result<()> {
         self.transport
-            .call(move |e| {
-                e.rtc.direct_api().send_pli_feedback(0.into(), ssrc.into());
+            .call(move |engine| {
+                if let Some(stream) = engine.rtc.direct_api().stream_rx(&ssrc.into()) {
+                    stream.request_keyframe(KeyframeRequestKind::Pli);
+                }
                 Ok(())
             })
             .await
@@ -2654,6 +2732,13 @@ impl Engine {
     }
     fn event(&mut self, event: RtcEvent) {
         match event {
+            #[cfg(test)]
+            RtcEvent::RawPacket(packet) => {
+                use str0m::rtp::{rtcp::Rtcp, RawPacket};
+                if let (Some(observer), RawPacket::RtcpRx(Rtcp::Pli(pli))) = (&self.test_received_pli, *packet) {
+                    let _ = observer.try_send(pli);
+                }
+            }
             RtcEvent::IceConnectionStateChange(state) => {
                 self.ice_disconnected = state.is_disconnected();
                 #[cfg(test)]
@@ -2810,7 +2895,9 @@ impl Engine {
                 // Recheck continuing selected-path errors on the existing SDK observation.
                 // An address still assigned during a route outage can disappear later.
                 self.check_source();
-                if !self.reported && stats.egress_loss_fraction.is_some() {
+                // PeerStats.rtt is str0m's matched TWCC feedback, separate from ICE RTT.
+                // The egress loss sample excludes packets sent more than one second ago.
+                if !self.reported && stats.rtt.is_some() {
                     self.reported = true;
                     self.publish_estimate();
                 }
@@ -2935,7 +3022,7 @@ impl Engine {
                 let Some(remote) = self.remote_media.get(&mid) else {
                     return;
                 };
-                if remote.family.is_some() && (!remote.receive_requested || !media.direction().is_receiving()) {
+                if remote.family.is_some() && !remote.receive_requested || !media.direction().is_receiving() {
                     return;
                 }
                 let kind = media.kind();
@@ -3030,7 +3117,7 @@ impl Engine {
                         .try_send(TrackEvent::Rtp(packet, sequence, time, params.rtp_codec));
             }
             RtcEvent::MediaChanged(change) => {
-                if !change.direction.is_receiving() {
+                if self.receive_ended(change.mid) {
                     self.end_receive_track(change.mid);
                 }
                 self.prune_stats();
@@ -3038,6 +3125,14 @@ impl Engine {
             _ => {}
         }
     }
+    fn receive_ended(&self, mid: Mid) -> bool {
+        self.rtc.media(mid).is_none_or(|media| {
+            media.stopped() || media.disabled()
+                || (!media.direction().is_receiving() && !self.remote_media.get(&mid)
+                    .is_some_and(|remote| remote.flow_id.is_some()))
+        })
+    }
+
     fn end_receive_track(&mut self, mid: Mid) {
         if let Some(track) = self.tracks.remove(&mid) {
             let _ = track.tx.try_send(TrackEvent::End);
@@ -3046,7 +3141,9 @@ impl Engine {
     }
 
     fn active_ingress(&self, stats: &MediaIngressStats) -> bool {
-        self.tracks.get(&stats.mid).is_some_and(|owner| {
+        self.remote_media.get(&stats.mid).is_some_and(|remote| remote.family.is_none() || remote.receive_requested)
+            && self.rtc.media(stats.mid).is_some_and(|media| media.direction().is_receiving())
+            && self.tracks.get(&stats.mid).is_some_and(|owner| {
             stats.timestamp >= owner.since
                 && match stats.rid {
                     None => owner.track.rids.is_empty(),

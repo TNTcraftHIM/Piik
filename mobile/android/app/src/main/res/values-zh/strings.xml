@@ -10,4 +10,11 @@
  <string name="no_browser">请安装或启用浏览器以打开 Piik。</string>
  <string name="preparing">正在准备 Piik…</string>
  <string name="restart_piik">重新启动 Piik</string>
+ <string name="webview_unavailable">Piik 无法打开 Android 系统 WebView。</string>
+ <string name="webview_certificate_error">Android WebView 无法验证此频道的证书。你可以在浏览器中打开此频道。</string>
+ <string name="webview_open_browser">在浏览器中打开</string>
+ <string name="webview_media_permission">允许 %1$s 使用你的麦克风和摄像头吗？</string>
+ <string name="webview_microphone_permission">允许 %1$s 使用你的麦克风吗？</string>
+ <string name="webview_camera_permission">允许 %1$s 使用你的摄像头吗？</string>
+ <string name="webview_allow">允许</string>
 </resources>

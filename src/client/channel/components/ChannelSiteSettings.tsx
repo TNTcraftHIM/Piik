@@ -7,6 +7,7 @@ import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPo
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
+import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
@@ -56,12 +57,14 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
     </Tooltip>
     {manages && !compact && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
       onClick={openSettings} />}
-    {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}
+      footer={manages && (task !== "backup" || changed) && <>
+        <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={formResult.close} />
+        <ChannelAction icon="check" primary type="submit" form={id} label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
+      </>}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
-        <form className="c3-settings-panels" onKeyDown={event => {
-          if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
-        }} onSubmit={event => {
+        <form id={id} className="c3-settings-panels" onKeyDownCapture={protectFormComposition} onSubmit={event => {
           event.preventDefault();
           if (!canSave) return;
           void run(() => formResult.submit(current.name, async () => {
@@ -83,10 +86,12 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
           {manages && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
             <fieldset className="c3-settings-choices" aria-describedby={`${id}-policy-note`} disabled={disabled}>
               <legend>{t("channel.siteSettings.guestCreation")}</legend>
-              {roomCreationPolicySchema.options.map(option => <label className="c3-check" key={option}>
-                <input type="radio" name="roomCreation" checked={policy === option} onChange={() => setDraft(draft => ({ ...draft, roomCreationPolicy: option }))} />
-                {t(`channel.siteSettings.creation.${option}`)}
-              </label>)}
+              <div className="lr-toggle is-stacked">
+                {roomCreationPolicySchema.options.map(option => <label key={option}>
+                  <input type="radio" name="roomCreation" checked={policy === option} onChange={() => setDraft(draft => ({ ...draft, roomCreationPolicy: option }))} />
+                  <span>{t(`channel.siteSettings.creation.${option}`)}</span>
+                </label>)}
+              </div>
               <div className="c3-settings-choice-note" id={`${id}-policy-note`}>
                 {roomCreationPolicySchema.options.map(option => <p key={option} aria-hidden={option !== policy}>
                   {t(`channel.siteSettings.creationNote.${option}`)}
@@ -100,10 +105,6 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
               onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await formResult.submit(current?.name ?? file.name, () => channel.restoreDomainBackup(file), () => "channel.backupControls.siteRestored"); }}
               onRestoreCommitted={resetDraft} />
           </section>
-          {manages && (task !== "backup" || changed) && <div className="c3-form-actions">
-            <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={formResult.close} />
-            <ChannelAction icon="check" primary type="submit" label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
-          </div>}
         </form>
       </div>
     </ChannelSettingsDialog>}

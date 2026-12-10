@@ -123,14 +123,26 @@ pub(super) struct BandwidthPlan {
     pub waiting: HashSet<Uuid>,
     pub rejected: HashSet<Uuid>,
     pub(super) video: HashMap<Uuid, VideoAllocation>,
+    #[cfg(feature = "capture")]
+    local_picture_split: Option<(Uuid, Uuid, VideoAllocation)>,
     /// Selected original supply under a measured estimate: whether the estimate alone,
     /// before the floor keeps a representation, carries less than the supply's full rate.
     pub(super) limited: HashMap<Uuid, bool>,
-    /// A copy this runtime encodes, with a measured grant and a ceiling: whether the grant is under it.
+    /// Whether the measured network grant for an encoded copy is under its ceiling,
+    /// before temporarily sharing that grant with a local picture trial.
     #[cfg(feature = "capture")]
     under_ceiling: HashMap<Uuid, bool>,
 }
 impl BandwidthPlan {
+    #[cfg(feature = "capture")]
+    pub(super) fn retire_local_picture(&mut self, output: Uuid) {
+        if let Some((candidate, flow, ordinary)) = self.local_picture_split.take() {
+            debug_assert_eq!(candidate, output);
+            self.video.remove(&candidate);
+            self.video.insert(flow, ordinary);
+        }
+    }
+
     /// An optional flow that does not fit ends its trial or waits to start one.
     fn decline(&mut self, request: &Request) {
         if request.started {
@@ -214,6 +226,9 @@ impl Driver {
                                 .outputs
                                 .get(&(flow.id, source.kind))
                                 .filter(|output| output.source == source.id);
+                            if output.is_some_and(|out| out.network_muted) {
+                                continue;
+                            }
                             let accepts = |codec: &crate::media::RtpCodec| {
                                 output.map_or_else(
                                     || crate::media::compatible(codec, source.codec()),
@@ -316,7 +331,11 @@ impl Driver {
                     .map(|supply| (supply.flow, supply.output.id, true, None, true)));
                 for (flow, output, started, picture, carrier) in optional {
                     let Some(base) = requests.iter().find(|request| request.id == flow) else { continue; };
-                    let ceiling = base.video.as_ref().and_then(|video| video.ceiling_bps);
+                    let ceiling = base.video.as_ref().and_then(|video| video.ceiling_bps).or_else(|| {
+                        pair.plan.outgoing.iter().find(|binding| binding.id == flow)
+                            .and_then(|binding| self.publications[&binding.publication_id].video_settings)
+                            .map(|settings| settings.ceiling.max_bitrate)
+                    });
                     let rate = picture.and_then(|picture| picture.bitrate(now))
                         .map(|rate| rate.min(u64::from(u32::MAX)) as u32);
                     if carrier {
@@ -347,7 +366,14 @@ impl Driver {
                     *current = requested;
                     true
                 });
-                let mut plan = allocate(*pair.bandwidth.borrow(), &requests);
+                let estimate = *pair.bandwidth.borrow();
+                let mut plan = allocate(estimate, &requests);
+                #[cfg(feature = "capture")]
+                if estimate.feedback().is_some() && carrier_slot.is_none() {
+                    if let Some((flow, output, accepted, _, false)) = picture {
+                        let _ = self.split_local_picture_budget(pair, &requests, flow, output, accepted, &mut plan, now);
+                    }
+                }
                 for flow in &pair.plan.outgoing {
                     if self.publications[&flow.publication_id].paused {
                         plan.video.insert(flow.id, PAUSED);
@@ -356,6 +382,63 @@ impl Driver {
                 (*id, plan)
             })
             .collect()
+    }
+
+    #[cfg(feature = "capture")]
+    fn split_local_picture_budget(
+        &self, pair: &Pair, requests: &[Request], flow: Uuid, candidate: Uuid,
+        accepted: bool, plan: &mut BandwidthPlan, now: Instant,
+    ) -> Option<()> {
+        // Natural headroom and prior carrier allocations keep their ordinary grants.
+        if plan.video.get(&candidate).is_some_and(|grant| grant.encoder_bps > 0)
+            || requests.iter().any(|r| (r.selected || r.started) && !r.measured)
+        {
+            return None;
+        }
+        let base = requests.iter().find(|r| r.id == flow && r.selected && r.measured)?;
+        base.video.as_ref().filter(|v| v.stable && !v.floor_bps.is_some_and(|floor| floor > 0))?;
+        let candidate_video = requests.iter().find(|r| r.id == candidate && !r.selected)?
+            .video.as_ref()?;
+        let ordinary = *plan.video.get(&flow)?;
+        let incumbent = pair.outputs.get(&(flow, MediaKind::Video))?;
+        let source = super::picture::live_capture(&self.local_producers, incumbent.source)?;
+        let inputs = incumbent.video_inputs();
+        let [(_, input)] = inputs.as_slice() else { return None; };
+        let current = input.upgrade()?.current_unblocked_feed()?;
+        let rate = u32::try_from(current.bitrate(now)?).ok().filter(|rate| *rate > 0)?;
+        if !current.codec()?.mime_type.eq_ignore_ascii_case("video/H264") { return None; }
+        let remaining = ordinary.encoder_bps.checked_sub(rate)?;
+        let candidate_bps = remaining.min(candidate_video.ceiling_bps.unwrap_or(remaining));
+        if candidate_bps == 0 { return None; }
+        let reserved = VideoAllocation {
+            forwarding: EncodingDemand::Limited(rate),
+            encoder_bps: rate,
+        };
+        let codecs = incumbent.codecs();
+        // Give ordinary quality recovery priority, then verify the reserved
+        // grant still forwards the same feed under the real selector.
+        for allocation in [ordinary, reserved] {
+            let demands = crate::media::encodings::demands(
+                &source, incumbent.id, inputs.clone(), allocation, &codecs, now,
+            );
+            let [demand] = demands.as_slice() else { return None; };
+            if demand.encoding != crate::media::encodings::EncodingRequest::Forward
+                || !demand.source.as_ref().is_some_and(|feed| feed.same(&current))
+            {
+                return None;
+            }
+        }
+        plan.waiting.remove(&candidate);
+        plan.rejected.remove(&candidate);
+        plan.video.insert(candidate, VideoAllocation {
+            forwarding: EncodingDemand::Limited(candidate_bps),
+            encoder_bps: candidate_bps,
+        });
+        if accepted {
+            plan.video.insert(flow, reserved);
+            plan.local_picture_split = Some((candidate, flow, ordinary));
+        }
+        Some(())
     }
 
     /// One reading of every selected screen copy under these plans, for the route owner. A copy
@@ -473,10 +556,15 @@ impl Driver {
         #[cfg(feature = "capture")]
         self.update_carrier_outputs().await;
         let plans = self.bandwidth_plans(Instant::now());
-        self.update_carrier_inputs(&plans).await;
         self.update_carrier_pictures(&plans).await;
+        self.update_floor_receiving(&plans).await;
+        self.update_carrier_inputs(&plans).await;
         #[cfg(feature = "capture")]
-        self.update_pictures(&plans).await;
+        let plans = {
+            let mut plans = plans;
+            self.update_pictures(&mut plans).await;
+            plans
+        };
         let mut failed = Vec::new();
         for (id, pair) in &self.pairs {
             let pictures = pair.picture.iter().filter(|trial| trial.accepted && trial.output.carrier_picture.is_some());
@@ -494,7 +582,18 @@ impl Driver {
                 if let Some(picture) = &output.carrier_picture {
                     if let Some(input) = output.video_input().and_then(|input| input.upgrade()) {
                         let grant = plans[id].video.get(&key.0).map_or(EncodingDemand::Paused, |grant| grant.forwarding);
-                        if let Err(error) = input.select_available(std::iter::once(picture), grant, Instant::now()) {
+                        let now = Instant::now();
+                        let selected = if input.returning_ordinary() {
+                            if let Some(layers) = self.sources.get(&output.source).and_then(|source| source.layers.as_ref()) {
+                                output.select_layers(layers, grant, now)
+                            } else {
+                                input.set_active(!matches!(grant, EncodingDemand::Paused | EncodingDemand::Limited(0)));
+                                Ok(())
+                            }
+                        } else {
+                            input.select_available(std::iter::once(picture), grant, now)
+                        };
+                        if let Err(error) = selected {
                             log::warn!("Native promoted picture selection failed: {error}");
                             failed.push((*id, *key, output.source, output.id));
                         }
@@ -559,7 +658,8 @@ impl Driver {
             let carriers = pair.outputs.iter().map(|(key, output)| (key.0, output))
                 .chain(pair.picture.iter().filter(|trial| trial.accepted).map(|trial| (trial.output.id, &trial.output)))
                 .filter(|(_, output)| output.carrier_picture.is_none())
-                .chain(pair.carriers.outputs.iter().map(|supply| (supply.output.id, &supply.output)));
+                .chain(pair.carriers.outputs.iter().map(|supply| (supply.output.id, &supply.output)))
+                .filter(|(_, output)| !output.network_muted);
             for (request, output) in carriers {
                 let Some(encoding) = plans[id].video.get(&request) else {
                     continue;

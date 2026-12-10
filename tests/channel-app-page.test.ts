@@ -34,7 +34,7 @@ async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = f
     onClose: () => {}, onCaptureState: () => {}, canReceiveVoiceShortcut: () => receiveVoiceShortcuts,
   });
   const socket = Socket.current;
-  socket.onopen?.(); socket.reply(null); await app.ready;
+  socket.onopen?.(); socket.reply({ sessionId: crypto.randomUUID() }); await app.ready;
   return { app, socket };
 }
 
@@ -187,7 +187,7 @@ test("background voice shortcuts accept small clock differences and discard dela
     onClose: () => {}, onCaptureState: () => {}, canReceiveVoiceShortcut: () => true,
   });
   const socket = Socket.current;
-  socket.onopen?.(); socket.reply(null); await app.ready;
+  socket.onopen?.(); socket.reply({ sessionId: crypto.randomUUID() }); await app.ready;
   const listener = vi.fn();
   const unsubscribe = app.backgroundVoiceShortcuts!.subscribe(listener);
   const now = 1_795_326_377_608;
@@ -974,7 +974,7 @@ test.each([0, null])("an invalid App message type %s cannot confirm a valid read
 
 test.each([
   { name: "no outcome", reply: {} },
-  { name: "a non-null result", reply: { result: {} } },
+  { name: "a result without a Native endpoint", reply: { result: {} } },
 ])("hello with $name leaves App control disconnected", async ({ reply }) => {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,

@@ -10,6 +10,9 @@ import type { ChannelView } from "../types";
 import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSettingsAction } from "../../ui/use-settings-action";
+import { protectFormComposition } from "../../ui/shortcut-key";
+import { layerHistoryChange } from "../../ui/layer-history";
+import { useSurfaceDocument } from "../../ui/panel-window";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
@@ -20,7 +23,7 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
   onSave(profile: ProfileUpdate): Promise<void>;
 }) {
   const { t } = useCopy();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const owner = useSurfaceDocument();
   const dismissed = useRef(false);
   const [open, setOpen] = useState<"edit" | "prompt" | null>(null);
   const disabled = connection !== "connected";
@@ -28,11 +31,15 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
   const identityKey = siteId ? JSON.stringify([siteId, userId]) : null;
   const canPrompt = askUnnamedMemberName && editable && !name;
   useEffect(() => {
-    if (!canPrompt || !identityKey || dismissed.current || readRoomPreferences("nicknamePromptDismissedByIdentity")[identityKey]) return;
+    if (!owner || open || !canPrompt || !identityKey || dismissed.current || readRoomPreferences("nicknamePromptDismissedByIdentity")[identityKey]) return;
     // The question waits behind a task that already holds the page.
-    if (trigger.current?.ownerDocument.querySelector("dialog:modal")) return;
-    setOpen(current => current ?? "prompt");
-  }, [canPrompt, identityKey]);
+    const promptWhenAvailable = () => {
+      if (!owner.querySelector("dialog:modal")) setOpen(current => current ?? "prompt");
+    };
+    owner.addEventListener(layerHistoryChange, promptWhenAvailable);
+    promptWhenAvailable();
+    return () => owner.removeEventListener(layerHistoryChange, promptWhenAvailable);
+  }, [owner, open, canPrompt, identityKey]);
   const dismissPrompt = () => {
     if (!identityKey || dismissed.current) return;
     dismissed.current = true;
@@ -50,7 +57,7 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
     <span className="c3-profile-editor">
       <Tooltip kind="hint-rename" text={editLabel}
         overflow={profileName ? { text: profileName, selector: "strong" } : undefined} disabled={!!open}>
-        <button ref={trigger} type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
+        <button type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
           aria-label={profileName ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
           {triggerStyle === "pawn"
@@ -81,15 +88,20 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
   return <ChannelSettingsDialog connection={connection} compact error={error} onClose={onClose}
-    title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
-    <form className="c3-settings-panels c3-profile-form" onSubmit={event => {
+    title={t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}
+    footer={<>
+      <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
+      <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
+        cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
+    </>}>
+    <form id={id} className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();
       if (!editable || preparing) return;
       const trimmed = draft.trim();
       const changedName = trimmed === name ? undefined : trimmed;
       if (changedName === undefined && pictureDraft === undefined) { onSaved(!trimmed); return; }
       void run(() => onSave({ name: changedName, avatar: pictureDraft }), () => onSaved(!trimmed));
-    }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
+    }} onKeyDownCapture={protectFormComposition}>
       <label htmlFor={`${id}-name`}>{t("channel.profileEditor.nickname")}</label>
       <span className="lr-input"><input ref={input} id={`${id}-name`} name="nickname" maxLength={MAX_USER_NAME_UNITS} autoComplete="nickname"
         value={draft} onChange={event => setDraft(event.target.value)} disabled={!editable} /></span>
@@ -99,11 +111,6 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
           fallbackPreview={<span className="c3-profile-preview"><PawnSvg color={color} /></span>} />
       </div>
       {waiting && <p className="c3-profile-status" role="status">{t("channel.profileEditor.waitingForProfile")}</p>}
-      <div className="c3-form-actions">
-        <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
-        <Btn icon="check" type="submit" size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
-          cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
-      </div>
     </form>
   </ChannelSettingsDialog>;
 }

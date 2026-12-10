@@ -40,8 +40,8 @@ type AttachmentAddError = "conversation.filesUnavailable" | "conversation.filesN
   | { oversized: string[]; longNames: string[]; maxFileBytes: number };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
-export function ChannelConversation({ domainId, roomId, bindingId, roomName, roomIcon, roomPicture, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
-  domainId: string | undefined; roomId: string; bindingId?: string; roomName: string; roomIcon?: string; roomPicture?: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
+export function ChannelConversation({ domainId, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
+  domainId: string | undefined; roomId: string; bindingId?: string; roomName: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
   profiles: ReadonlyMap<string, ChannelUser>; queryProfiles: ChannelController["queryProfiles"];
   entry?: ChannelEntry;
   selfUserId?: string | null;
@@ -441,12 +441,12 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
     setFileError(oversized.length || longNames.length ? { oversized, longNames, maxFileBytes: limits.maxFileBytes } : undefined);
     if (selected.length) updateDraft(value => ({ ...value, files: [...value.files, ...selected] }));
   }
-  function beginEdit(message: ChannelMessage) {
-    if (edit?.saving || composing.current) return;
-    setEdit({ message, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
+  const beginEdit = useCallback((message: ChannelMessage) => {
+    if (composing.current) return;
+    setEdit(current => current?.saving ? current : { message, draft: { ...emptyDraft, text: message.text, mentions: message.mentions ?? [] } });
     setSelection(null);
     input.current?.focus({ preventScroll: true });
-  }
+  }, []);
   function cancelReply() {
     updateDraft(value => ({ ...value, reply: undefined }));
     input.current?.focus({ preventScroll: true });
@@ -568,9 +568,9 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, roo
         readVisible();
       }}>
       <div className="c3-message-content" ref={content}>
-        {(!roomId || roomName) && <ChannelRoomStart name={roomName} icon={roomIcon} picture={roomPicture} canSend={canSend}
-          entry={!roomId ? entry ?? { kind: "entry" } : undefined}
-          empty={available && !!history && !loadingHistory && !history.hasMore && messages.length === 0} />}
+        {!roomId ? <ChannelRoomStart entry={entry ?? { kind: "entry" }} />
+          : available && history && !loadingHistory && !history.hasMore && messages.length === 0 &&
+          <p className="c3-chat-empty">{t(canSend ? "channel.roomStart.sayHello" : "channel.roomStart.noMessagesYet")}</p>}
         {history?.hasMore && <div className="c3-history-more"><ChannelAction icon="arrowUp" quiet label={t("conversation.earlier")}
           busy={loadingHistory} disabled={!available} onClick={() => {
             cancelUnreadLookup();
@@ -837,7 +837,8 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
       onPointerCancel={() => { held.current = true; }}
       onContextMenu={() => { held.current = true; }}
       onClick={event => {
-        if (!usesTouchInput(event.currentTarget) || held.current || event.defaultPrevented) return;
+        const tap = "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch";
+        if (!(tap || usesTouchInput(event.currentTarget)) || held.current || event.defaultPrevented) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
         if ((event.target as Element).closest("button, a, img, video, audio, input, textarea, select, .c3-attachment, .c3-content-actions")) return;
         const selection = event.currentTarget.ownerDocument.getSelection();

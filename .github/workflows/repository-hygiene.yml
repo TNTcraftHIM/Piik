@@ -19,11 +19,6 @@ on:
         default: both
         type: choice
         options: [both, windows, macos]
-      nat_helper_macos:
-        description: Build the standalone NAT survey tool for Apple Silicon and Intel Macs
-        required: false
-        default: false
-        type: boolean
       channel_network_lab:
         description: Run one isolated network control (never publishes)
         required: false
@@ -49,61 +44,6 @@ concurrency:
   queue: max
 
 jobs:
-  nat-helper-macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.nat_helper_macos == true
-    runs-on: macos-15
-    timeout-minutes: 15
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
-      CARGO_BUILD_JOBS: '2'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: c2d0fac94a40011f952e13a514e8f6ac654cbc6c
-          persist-credentials: false
-      - name: Build and check the standalone universal tool
-        working-directory: prototype/nat
-        shell: bash --noprofile --norc -e -o pipefail {0}
-        run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup target add --toolchain 1.91.0 aarch64-apple-darwin x86_64-apple-darwin
-          # The filtering fixtures bind a second loopback address explicitly.
-          sudo ifconfig lo0 alias 127.0.0.2
-          trap 'sudo ifconfig lo0 -alias 127.0.0.2' EXIT
-          cargo +1.91.0 test --locked --offline
-          for nat_target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo +1.91.0 build --locked --offline --release --bin piik-nat-lab --target "$nat_target"
-          done
-          mkdir -p "$RUNNER_TEMP/nat-helper/package"
-          lipo -create target/{aarch64,x86_64}-apple-darwin/release/piik-nat-lab -output "$RUNNER_TEMP/nat-helper/package/piik-nat-lab"
-          codesign --force --sign - "$RUNNER_TEMP/nat-helper/package/piik-nat-lab"
-          codesign --verify --strict --all-architectures "$RUNNER_TEMP/nat-helper/package/piik-nat-lab"
-          lipo "$RUNNER_TEMP/nat-helper/package/piik-nat-lab" -verify_arch arm64 x86_64
-          "$RUNNER_TEMP/nat-helper/package/piik-nat-lab" --help
-          cp ../../LICENSE "$RUNNER_TEMP/nat-helper/package/LICENSE"
-          cp README.md "$RUNNER_TEMP/nat-helper/package/README.md"
-          {
-            git rev-parse HEAD
-            rustc +1.91.0 --version
-            uname -m
-            lipo -info "$RUNNER_TEMP/nat-helper/package/piik-nat-lab"
-            otool -L "$RUNNER_TEMP/nat-helper/package/piik-nat-lab"
-          } > "$RUNNER_TEMP/nat-helper/build.txt"
-          cp "$RUNNER_TEMP/nat-helper/build.txt" "$RUNNER_TEMP/nat-helper/package/BUILD.txt"
-          cd "$RUNNER_TEMP/nat-helper"
-          tar -czf piik-nat-lab-macos-universal.tar.gz -C package piik-nat-lab LICENSE README.md BUILD.txt
-          (cd package && shasum -a 256 piik-nat-lab) > SHA256SUMS
-          shasum -a 256 piik-nat-lab-macos-universal.tar.gz >> SHA256SUMS
-      - uses: actions/upload-artifact@v7
-        with:
-          name: piik-nat-lab-macos-universal-c2d0fac9
-          path: |
-            ${{ runner.temp }}/nat-helper/piik-nat-lab-macos-universal.tar.gz
-            ${{ runner.temp }}/nat-helper/build.txt
-            ${{ runner.temp }}/nat-helper/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
-
   channel-network:
     if: github.event_name == 'workflow_dispatch' && inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '' && inputs.channel_network_lab != 'public-peer'
     runs-on: ubuntu-24.04
@@ -372,6 +312,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Validate tracked project state
+        run: sh scripts/check-project-state.sh
+        env:
+          PIIK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - run: npm ci --ignore-scripts
       - name: Validate PR release notes
         run: node scripts/release-notes.mjs --pull-request
@@ -380,7 +324,7 @@ jobs:
     if: >-
       github.event_name != 'pull_request' &&
       !(github.event_name == 'workflow_dispatch' &&
-        (inputs.channel_native == true || inputs.nat_helper_macos == true || (inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '')))
+        (inputs.channel_native == true || (inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '')))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -390,6 +334,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -398,7 +343,7 @@ jobs:
       - name: Validate tracked project state
         run: sh scripts/check-project-state.sh
         env:
-          PIIK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PIIK_BASE_SHA: ${{ github.event.before }}
       - name: Install dependencies
         run: npm ci
       - name: Determine release identity
@@ -477,6 +422,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -577,6 +524,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -693,6 +642,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:

@@ -60,6 +60,9 @@ impl Trust {
         attempt: Option<Attempt>,
     ) -> anyhow::Result<ClientConfig> {
         let provider = Arc::new(ring::default_provider());
+        #[cfg(target_os = "android")]
+        let platform = piik_native::proxy::android_platform_verifier(provider.clone())?;
+        #[cfg(not(target_os = "android"))]
         let platform = rustls_platform_verifier::Verifier::new(provider.clone())?;
         Ok(ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()?
@@ -88,6 +91,9 @@ struct Verifier {
     host: String,
     name: ServerName<'static>,
     attempt: Option<Attempt>,
+    #[cfg(target_os = "android")]
+    platform: Arc<dyn ServerCertVerifier>,
+    #[cfg(not(target_os = "android"))]
     platform: rustls_platform_verifier::Verifier,
     provider: Arc<CryptoProvider>,
 }

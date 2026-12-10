@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChannelSession, type ChannelAccount, type InvitationRefusal, type RestoreAsCreator } from "./session";
 import type { ChannelController } from "./types";
 
@@ -45,7 +45,8 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
   const [session, setSession] = useState(() => initialSession ?? new ChannelSession(undefined, onInvitationRefused));
   const active = useRef<ChannelSession | null>(session);
   const present = useRef(true);
-  const resume = useRef<{ account: ChannelAccount; manualError?: string } | null>(null);
+  const resume = useRef<{ account: ChannelAccount; manual?: boolean } | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
   const restore = useRef<RestoreOperation | null>(null);
   const [pendingRestore, setPendingRestore] = useState<RestoreOperation | null>(null);
   const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -67,8 +68,9 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
 
   function resumePage(explicit = false) {
     const wanted = resume.current;
-    if (!present.current || restore.current || active.current || !wanted || (wanted.manualError && !explicit)) return;
+    if (!present.current || restore.current || active.current || !wanted || (wanted.manual && !explicit)) return;
     resume.current = null;
+    setManualError(null);
     install(wanted.account).start();
   }
 
@@ -138,7 +140,10 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
       try { await prepared.submit(); }
       catch (error) {
         current();
-        if (error instanceof Error && error.message === "domain_restore_unconfirmed") resume.current!.manualError = error.message;
+        if (error instanceof Error && error.message === "domain_restore_unconfirmed") {
+          resume.current!.manual = true;
+          setManualError(error.message);
+        }
         throw error;
       }
       current();
@@ -146,6 +151,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
       if (!present.current) throw new Error("domain_restored_connection_failed");
       const next = install(prepared.account);
       resume.current = null;
+      setManualError(null);
       try {
         await next.withDomainBackup(() => next.admitArchive(prepared.identity));
         current();
@@ -154,7 +160,8 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
         current();
         if (active.current === next) {
           retire();
-          resume.current!.manualError = "domain_restored_connection_failed";
+          resume.current!.manual = true;
+          setManualError("domain_restored_connection_failed");
         }
         throw new Error("domain_restored_connection_failed");
       }
@@ -187,8 +194,12 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     };
     return session.installRoomBackup(file, roomId, asCreator);
   });
+  const clearError = useCallback(() => {
+    setManualError(null);
+    session.clearError();
+  }, [session]);
   const pending = pendingRestore ? new Set([...view.pending, pendingRestore.key]) : view.pending;
-  return { ...view, pending, error: resume.current?.manualError ?? view.error,
+  return { ...view, pending, error: manualError ?? view.error,
     shareTargets: session.shareTargets, soundCarrier: session.soundCarrier,
     prepareWatchPage: session.prepareWatchPage, chooseCurrentWatchPage: session.chooseCurrentWatchPage, watchPage: session.watchPage, selectWatchPage: session.selectWatchPage, selectWatchSource: session.selectWatchSource, focusWatch: session.focusWatch, focusWatchPage: session.focusWatchPage,
     inspectWatchMpdSource: session.inspectWatchMpdSource, selectWatchMpdSource: session.selectWatchMpdSource,
@@ -250,6 +261,6 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     setMicrophoneMode: session.setMicrophoneMode, setActivationThreshold: session.setActivationThreshold,
     talk: session.talk, microphoneLevel: session.microphoneLevel,
     setVoiceVolume: session.setVoiceVolume, setVoiceMuted: session.setVoiceMuted,
-    setDeafened: session.setDeafened, clearError: session.clearError, reconnect,
+    setDeafened: session.setDeafened, clearError, reconnect,
   };
 }

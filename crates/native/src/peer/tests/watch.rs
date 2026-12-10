@@ -1,14 +1,14 @@
 use super::*;
 use crate::{
     byte_delivery::{ReadResult, Reader, Receiver},
-    data::{bulk_queue, BulkSender, DataLink, Incoming, Lane, Message, Ready},
+    data::{bulk_queue, BulkSender, DataLink, Incoming, Lane, Message, MessageScope, Ready},
 };
 use piik_core::{
     attachment::AttachmentDescriptor,
     byte_delivery::{
-        ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteReply, RANGE_BYTES,
+        decode_control, ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteReply,
+        ControlFrame, RANGE_BYTES,
     },
-    conversation::{decode_control, ControlFrame},
     file_room::{FileKey, FilePlan},
     wire::{WatchBytePlan, WatchByteSource, WatchFormat, WatchKey},
 };
@@ -142,6 +142,114 @@ async fn within<T>(what: &'static str, future: impl Future<Output = Option<T>>) 
         .await
         .context(what)?
         .context(what)
+}
+
+#[tokio::test]
+async fn one_rejected_sctp_reply_settles_without_losing_the_other_request() -> Result<()> {
+    use support::endpoint;
+    let (mut driver, mut driver_events, _commands, _stop) = super::driver();
+    let peer = Uuid::new_v4();
+    let session = driver.session;
+    let plan = pair(peer, "watch");
+    let id = plan.id;
+    driver.create_pair(&plan).await?;
+    let left = driver.pairs[&id].pc.clone();
+    let (right, mut events) = endpoint(&driver.transport, Uuid::new_v4()).await?;
+    let result = async {
+        let local_control = left.create_channel("piik-room").await?;
+        let local_bulk = left.create_channel("piik-file").await?;
+        let offer = left.offer().await?.context("missing offer")?;
+        let answer = right.accept(offer.kind, offer.sdp.unwrap()).await?.context("missing answer")?;
+        let sdp = answer.sdp.unwrap();
+        let maximum = sdp.lines().find(|line| line.starts_with("a=max-message-size:"))
+            .context("missing SCTP message size")?;
+        left.accept(answer.kind, sdp.replace(maximum, "a=max-message-size:1024")).await?;
+        let mut remote = std::collections::HashMap::new();
+        while remote.len() < 2 {
+            if let Event::Channel(_, channel) = within("remote channel", events.recv()).await? {
+                remote.insert(channel.label.clone(), channel);
+            }
+        }
+        let remote_control = &remote["piik-room"];
+        let remote_bulk = &remote["piik-file"];
+        for channel in [&local_control, &local_bulk, remote_control, remote_bulk] {
+            ensure!(matches!(within("SCTP channel open", channel.poll()).await?, ChannelEvent::Open));
+        }
+        let link = &driver.pairs[&id].data;
+        let control_token = Uuid::new_v4();
+        let bulk_token = Uuid::new_v4();
+        link.bind(Lane::Control, control_token, local_control.clone()).set(true);
+        // Keep the actual SCTP stream open while its writer waits for readiness.
+        let bulk_ready = link.bind(Lane::Bulk, bulk_token, local_bulk);
+        let senders = link.senders();
+        let receiver = driver.bytes.receiver();
+        let key = WatchKey {
+            activity_id: Uuid::new_v4(), room_id: "watch".into(), resource_id: Uuid::new_v4(),
+        };
+        let watch = WatchBytePlan {
+            room_id: key.room_id.clone(), activity_id: key.activity_id,
+            source: WatchByteSource { session_id: session, resource_id: key.resource_id, format: WatchFormat::File },
+            upstream: None, downstream: vec![peer], receiving: false,
+        };
+        receiver.register(key.resource_id, Arc::new(Source {
+            calls: Default::default(), entered: Default::default(), dropped: Default::default(), release: None,
+        })).await?;
+        driver.bytes.update(vec![], vec![watch.clone()], &[plan]).await;
+        let mut consumer = ByteDelivery::new();
+        consumer.update(vec![BytePlan::watch(&WatchBytePlan {
+            upstream: Some(session), downstream: vec![], receiving: true, ..watch
+        }, peer)], vec![(session, vec![key.room_id.clone()])]);
+        let large = Uuid::new_v4();
+        let small = Uuid::new_v4();
+        let mut wire_requests = std::collections::HashMap::new();
+        for (request, offset, length) in [(large, 0, RANGE_BYTES), (small, SOURCE_SIZE - 32, 32)] {
+            let pull = consumer.read(ByteKey::Watch(key.clone()), request, offset, length).into_iter()
+                .find_map(|effect| match effect { ByteEffect::SendControl { control, .. } => Some(control), _ => None })
+                .context("request did not issue a Pull")?;
+            let ControlFrame::Watch(ByteControl::Pull { request_id, .. }) = &pull else {
+                anyhow::bail!("expected Watch Pull");
+            };
+            wire_requests.insert(request, *request_id);
+            let bytes = piik_core::byte_delivery::encode_control(&pull).map_err(anyhow::Error::msg)?;
+            ensure!(remote_control.write(false, bytes, MessageScope::Bytes(None), false).await?);
+            let ChannelEvent::Message(bytes) = within("reader Pull", local_control.poll()).await? else {
+                anyhow::bail!("missing reader Pull");
+            };
+            receiver.control(peer, control_token, decode_control(&bytes).map_err(anyhow::Error::msg)?).await;
+            if request == large {
+                eventually("large reply did not reach writer", || senders.bulk.writing()).await?;
+            }
+        }
+        eventually("independent reply was not queued", || senders.bulk.queued() == 1).await?;
+        assert!(bulk_ready.set(true));
+        loop {
+            let event = within("SDK did not reject the oversize reply", driver_events.recv()).await?;
+            if matches!(&event, Event::DataWriteFailed { pair, lane: Lane::Bulk, token, .. }
+                if *pair == id && *token == bulk_token)
+            {
+                driver.event(event).await?;
+                break;
+            }
+        }
+        let ChannelEvent::Message(bytes) = within("large requester never received failure", remote_control.poll()).await? else {
+            anyhow::bail!("control closed instead of returning the request failure");
+        };
+        assert_eq!(error(&bytes)?, (wire_requests[&large], "source_failed".into()));
+        let effects = consumer.control(session, decode_control(&bytes).map_err(anyhow::Error::msg)?);
+        ensure!(effects.iter().any(|effect| matches!(effect, ByteEffect::Failed { request_id, .. } if *request_id == large)));
+        let ChannelEvent::Message(bytes) = within("independent requester never received data", remote_bulk.poll()).await? else {
+            anyhow::bail!("bulk closed instead of serving the independent request");
+        };
+        assert_eq!(request_of(&bytes)?, wire_requests[&small]);
+        let effects = consumer.chunk(session, &bytes).map_err(anyhow::Error::msg)?;
+        ensure!(effects.iter().any(|effect| matches!(effect, ByteEffect::Received { request_id, result }
+            if *request_id == small && result.bytes == source_bytes(SOURCE_SIZE - 32, 32))));
+        ensure!(senders.open());
+        Ok(())
+    }.await;
+    right.close().await?;
+    driver.close().await?;
+    result
 }
 
 #[tokio::test]
@@ -314,7 +422,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     let raw = Uuid::new_v4();
     let raw_length = 3 * RANGE_BYTES + 19;
     let raw_offset = 137;
-    let command = piik_core::conversation::encode_control(
+    let command = piik_core::byte_delivery::encode_control(
         &control(&watch_key, raw, Ask::Pull(raw_offset, raw_length)),
     ).map_err(anyhow::Error::msg)?;
     ensure!(remote_control.write(false, command, crate::data::MessageScope::Bytes(None), false).await?);

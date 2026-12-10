@@ -15,6 +15,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+type Probe = Arc<dyn Fn(String) -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>;
+
 const DEFAULT_SITE_PORT: u16 = 8787;
 
 #[derive(Clone)]
@@ -109,7 +111,7 @@ pub(super) struct Launch {
     /// The carrier's state, for a site published at a temporary address. The address itself is
     /// the site's, and is read there.
     address: watch::Receiver<Option<tunnel::Address>>,
-    probe: tunnel::Probe,
+    probe: Probe,
     task: JoinHandle<()>,
 }
 impl Launch {
@@ -238,11 +240,13 @@ fn address_value(address: &tunnel::Address) -> Value {
     match address {
         tunnel::Address::Published { origin, reachable } =>
             json!({"state":"published", "origin":origin, "reachable":reachable}),
-        tunnel::Address::Acquiring { last_failure } => {
-            let mut state = json!({"state":"acquiring"});
-            if let Some(ended) = last_failure { state["lastFailure"] = address_failure(*ended); }
-            state
-        },
+        tunnel::Address::Acquiring { attempt } => json!({"state":"acquiring", "attempt":attempt}),
+        tunnel::Address::Waiting { attempt, failure, retry_at } => json!({
+            "state":"acquiring",
+            "attempt":attempt,
+            "lastFailure":address_failure(*failure),
+            "retryAfterMs":retry_at.saturating_duration_since(tokio::time::Instant::now()).as_millis(),
+        }),
         tunnel::Address::Unavailable(ended) => {
             let mut state = address_failure(*ended);
             state["state"] = json!("unavailable");
@@ -332,7 +336,7 @@ fn address_failure(ended: tunnel::Ended) -> Value {
     failure
 }
 
-fn public_probe() -> tunnel::Probe {
+fn public_probe() -> Probe {
     Arc::new(|origin| Box::pin(async move { super::verify_site(&origin).await.is_ok() }))
 }
 
@@ -349,8 +353,8 @@ async fn publish(
     let previous = domain.invitation_origin();
     let invitation = match &address {
         tunnel::Address::Published { origin, .. } => Invitation::Available(origin.clone()),
-        tunnel::Address::Acquiring { last_failure: None } => Invitation::Preparing,
-        tunnel::Address::Acquiring { last_failure: Some(_) } => Invitation::Retrying,
+        tunnel::Address::Acquiring { attempt: 1 } => Invitation::Preparing,
+        tunnel::Address::Acquiring { .. } | tunnel::Address::Waiting { .. } => Invitation::Retrying,
         tunnel::Address::Unavailable(_) => Invitation::Unavailable,
     };
     let delivery = match domain.set_invitation(invitation) {
@@ -450,14 +454,14 @@ pub(super) async fn begin(
     app: &Arc<App>,
     request: Request,
 ) -> Result<watch::Receiver<Progress>, (StatusCode, Json<Value>)> {
-    begin_probing(app, request, public_probe()).await
+    begin_with_probe(app, request, public_probe()).await
 }
 
 /// `begin`, with the way a public address is asked for given by the caller.
-async fn begin_probing(
+async fn begin_with_probe(
     app: &Arc<App>,
     request: Request,
-    probe: tunnel::Probe,
+    probe: Probe,
 ) -> Result<watch::Receiver<Progress>, (StatusCode, Json<Value>)> {
     request.validate().map_err(|error| {
         (
@@ -479,14 +483,13 @@ async fn begin_probing(
         let (stop, stopped) = watch::channel(false);
         let (address_requests, requests) = mpsc::channel(4);
         let (address_state, address) = watch::channel(None);
-        let acquiring = probe.clone();
         let owner = app.clone();
         let task = tokio::spawn(async move {
             let console = Console::new(request.language.as_deref());
             log::info!(target: "piik.app", "{}", json!({"event":"site_starting","mode":request.mode}));
             console.starting(!matches!(request.mode, Mode::Local));
             let port = owner.port;
-            let link = (requests, address_state, acquiring);
+            let link = (requests, address_state);
             if let Err(failure) = run(owner, request, stopped, link, &progress, &console).await {
                 eprintln!("App startup {}: {}", failure.reason, failure.display_detail());
                 log::error!(target: "piik.app", "{}", failure.diagnostic());
@@ -510,10 +513,9 @@ async fn run(
     app: Arc<App>,
     request: Request,
     mut stopped: watch::Receiver<bool>,
-    (mut address_requests, address_state, probe): (
+    (mut address_requests, address_state): (
         mpsc::Receiver<Asked>,
         watch::Sender<Option<tunnel::Address>>,
-        tunnel::Probe,
     ),
     progress: &watch::Sender<Progress>,
     console: &Console,
@@ -646,7 +648,7 @@ async fn run(
     console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
     // The site is up. Its temporary address is a carrier it outlives, acquired from here on.
     let mut link = matches!(request.mode, Mode::Link)
-        .then(|| tunnel::Link::acquiring(app.config.cloudflared.clone(), origin.clone(), probe));
+        .then(|| tunnel::Link::acquiring(app.config.cloudflared.clone(), origin.clone()));
     if let Some(link) = &link {
         publish(&app, &domain, console, &address_state, link.address()).await;
     }
@@ -674,12 +676,9 @@ async fn run(
                     match request {
                         AddressRequest::Replace => {
                             log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
-                            // The old address is gone before its replacement is known, and the
-                            // request is taken once that is said.
-                            publish(&app, &domain, console, &address_state, tunnel::Address::Acquiring { last_failure: None }).await;
-                            let _ = taken.send(());
                             let address = link.replace().await;
                             publish(&app, &domain, console, &address_state, address).await;
+                            let _ = taken.send(());
                         }
                         AddressRequest::Cancel => {
                             log::info!(target: "piik.app", "{}", json!({"event":"address_cancel"}));
@@ -817,9 +816,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_site_outlives_its_public_address() {
-        use super::super::tunnel::{stand_in, Probe};
+        use super::super::tunnel::stand_in;
         use std::{
-            sync::atomic::{AtomicBool, Ordering},
+            sync::atomic::{AtomicUsize, Ordering},
             time::Duration,
         };
         use tower::ServiceExt;
@@ -833,13 +832,13 @@ mod tests {
         drop(listener);
         // The tunnel program is not there yet, as on a device where it was never installed.
         let app = fixture_app(data.path(), stand_in::path(programs.path()));
-        let answers = Arc::new(AtomicBool::new(true));
-        let asked = answers.clone();
+        let checks = Arc::new(AtomicUsize::new(0));
+        let asked = checks.clone();
         let probe: Probe = Arc::new(move |_| {
-            let reached = asked.load(Ordering::SeqCst);
+            let reached = asked.fetch_add(1, Ordering::SeqCst) > 0;
             Box::pin(async move { reached })
         });
-        let mut progress = begin_probing(&app, Request {
+        let mut progress = begin_with_probe(&app, Request {
             mode: Mode::Link, port: NonZeroU16::new(port), lan_address: None, language: None, public_origin: None,
         }, probe).await.unwrap();
         let domain = tokio::time::timeout(Duration::from_secs(20), async {
@@ -900,7 +899,7 @@ mod tests {
             let launch = launch.as_ref().unwrap();
             !launch.task.is_finished() && matches!(*launch.progress.borrow(), Progress::Ready(_))
         };
-        let published = |label: &str, reachable: bool| json!({"state":"published", "origin":stand_in::origin(label), "reachable":reachable});
+        let published = |label: &str, reachable: Option<bool>| json!({"state":"published", "origin":stand_in::origin(label), "reachable":reachable});
 
         // The site is up although no address could be acquired, and it says it has none and why:
         // the program could not be started, or where a shell starts it, it left at once.
@@ -936,22 +935,22 @@ mod tests {
         assert_eq!(domain.invitation_origin(), None);
         std::fs::remove_file(hold).unwrap();
         assert_eq!(ask("replace").await, (StatusCode::OK, json!({"asked":true})));
-        becomes(published("first-address", true)).await;
+        becomes(published("first-address", None)).await;
         assert_eq!(std::fs::read_to_string(programs.path().join("starts.txt")).unwrap().lines().count(), 2);
         assert_eq!(ask("cancel").await.0, StatusCode::OK, "a stale cancel preserves the published link");
-        assert_eq!(described().await, published("first-address", true));
+        assert_eq!(described().await, published("first-address", None));
         let first = stand_in::origin("first-address");
         assert_eq!(domain.invitation_origin().as_deref(), Some(first.as_str()));
         assert_eq!(app.registry.lock().await.local.as_ref().unwrap().invitation().as_deref(), Some(first.as_str()));
 
         // A check that fails from this computer is reported and ends nothing.
-        answers.store(false, Ordering::SeqCst);
+        assert_eq!(checks.load(Ordering::SeqCst), 0, "publishing never asks the host to check the address");
         assert_eq!(ask("check").await, (StatusCode::OK, json!({"origin":first, "reachable":false})));
-        becomes(published("first-address", false)).await;
+        becomes(published("first-address", Some(false))).await;
         assert!(domain.allows_origin(&first), "the address a check could not reach is still the site's");
-        answers.store(true, Ordering::SeqCst);
         assert_eq!(ask("check").await.1["reachable"], true);
-        becomes(published("first-address", true)).await;
+        becomes(published("first-address", Some(true))).await;
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
 
         // The carrier is lost. The site stays, admits the old address no longer, keeps the child's
         // status, and acquires nothing by itself.
@@ -966,13 +965,13 @@ mod tests {
 
         // The person asks again.
         assert_eq!(ask("replace").await.0, StatusCode::OK);
-        becomes(published("second-address", true)).await;
+        becomes(published("second-address", None)).await;
         let second = stand_in::origin("second-address");
         assert!(running().await && domain.allows_origin(&second));
 
         // A request that is not the launcher page's own is refused by the App and changes nothing.
         assert_eq!(send("replace", false).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(described().await, published("second-address", true));
+        assert_eq!(described().await, published("second-address", None));
 
         // Asked while the address works: the answer comes when the old address is gone, so what
         // is read next is never the address that was replaced.
@@ -980,7 +979,7 @@ mod tests {
         assert_eq!(ask("replace").await.0, StatusCode::OK);
         assert_ne!(described().await["origin"], second);
         assert!(!domain.allows_origin(&second));
-        becomes(published("third-address", true)).await;
+        becomes(published("third-address", None)).await;
 
         app.launch.lock().await.take().unwrap().close().await;
         assert!(app.registry.lock().await.local.is_none());
@@ -998,21 +997,17 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = NonZeroU16::new(listener.local_addr().unwrap().port());
         drop(listener);
-        let probe = Arc::new(tokio::sync::Notify::new());
-        let mut progress = begin_probing(&app, Request {
+        let mut progress = begin(&app, Request {
             mode: Mode::Link, port, lan_address: None, language: None, public_origin: None,
-        }, Arc::new(move |_| {
-            let probe = probe.clone();
-            Box::pin(async move { probe.notified().await; true })
-        })).await.unwrap();
+        }).await.unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(10),
             progress.wait_for(|state| !matches!(state, Progress::Starting)),
-        ).await.expect("site startup does not wait for the public probe").unwrap();
+        ).await.expect("site starts").unwrap();
         assert!(matches!(&*progress.borrow(), Progress::Ready(_)));
         let mut address = app.launch.lock().await.as_ref().unwrap().address.clone();
         tokio::time::timeout(std::time::Duration::from_secs(10),
             address.wait_for(|address| matches!(address, Some(tunnel::Address::Published { reachable: None, .. }))),
-        ).await.expect("the address is published while the check waits").unwrap();
+        ).await.expect("registration publishes the address").unwrap();
         let mut ready = json!({});
         describe(&app, &mut ready).await.unwrap();
         assert_eq!(ready["invitation"], json!({"state":"published", "origin":stand_in::origin("retiring"), "reachable":null}));
@@ -1142,7 +1137,7 @@ mod tests {
                 preparation: tokio::sync::watch::channel(Vec::new()).1,
                 credential: credential.clone(),
                 commands,
-                ready: watch::channel(Some(Ok(()))).1,
+                ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
                 stop,
                 task: host_task(tokio::spawn(async move {
                     stopped.changed().await.unwrap();

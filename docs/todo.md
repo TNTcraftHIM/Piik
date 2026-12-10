@@ -17,8 +17,15 @@ and the [codec and adaptation contract](./standards/media-quality.md),
 plus any confirmed blocking defect a maintainer can reproduce. Other planned
 features and reports awaiting field reproduction remain in Now or Next.
 
-- [ ] **Cut over to 3.0.** Maintainers prepare a separate 3.0 deployment,
-  refuse recognized incompatible configuration at startup and keep historical
+The remaining media work covers automatic codec and execution changes under load,
+AV1/HEVC sending from Browser and supported App adapters, and compatible software
+encoding where hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
+tracks the implementation and device acceptance. ADR-0018 records controlled
+playback and recovery acceptance for the current policy. Comparisons on
+independent networks continue under [Next](#next).
+
+- [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment, verify the existing
+  incompatible-configuration guard with the release candidate, and keep historical
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
@@ -29,40 +36,46 @@ features and reports awaiting field reproduction remain in Now or Next.
 
 ### Engineering and delivery
 
+- [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
+  that produced incompatible High-profile keyframes. Provider configuration
+  and local first-frame admission now use the requested profile. The correction
+  produced Constrained Baseline SPS and progressing local and independent
+  Browser presentation on API 35 x86_64 with software MediaCodec; the affected
+  hardware encoders remain unverified.
+- [ ] **Linked contribution reductions during channel loss.** Apply the App's
+  saved decrease to the participant's combined Browser/App forwarding while
+  channel signaling is unavailable. A reproduced Browser path retains third-party
+  voice, file and watch-byte grants after the linked App acknowledges Off.
+  Use one retained admission decision for a positive decrease too; independently
+  clipping each endpoint can exceed the shared limit. Preserve own sources,
+  approved internal carriage and fresh authority for increases.
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **3.0 playable-route improvement.** Complete the accepted first-release
-  behavior beyond the implemented nearer-parent and sustained-limitation
-  comparisons. Validate worker-owned Native encoder limitation attribution
-  under real network pressure and on the
-  reported Android and Apple hardware. Define the
-  sustained opportunity and proof of benefit, accounting for receiver-side
-  limits and delayed natural recovery.
-  [Controlled switch evidence](./research/network-lab.md#playable-route-improvement)
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
   execution changes for the first public release. Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
-  Field-test Windows, Android and Linux hardware processing feedback under
-  sustained load; complete the VideoToolbox adapter.
+  Field-test Windows, Android, Linux and macOS processing feedback under
+  sustained load.
   Account for estimator warm-up and worker replacement, and separate return
   benefit from the cold-start cost of a required H264 handoff.
-  Verify macOS and Linux libaom return through the actual worker and a directly
+  Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
   Verify sustained Android software overload and visible return, including
-  receiver presentation after return.
+  receiver presentation after return. Correlate the actual output's encoding
+  lifetime and CPU, bandwidth and unrestricted durations through MediaCodec
+  resizing; whole-device utilization does not identify the return condition.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
-  Correlate Browser RTP headers with its buffer-clear event before changing
-  large-H264 admission. The pinned Native payloader's measured frame spans
-  exceed Chrome's default generic buffer; the [existing controls](./research/webrtc-encoder-pool.md#large-h264-reassembly)
-  do not identify the first wire loss or show that removing Piik's byte limit
-  repairs delivery.
+  Establish a compatible delivery path for large H264 frames that exceed a
+  Browser's receive packet buffer. Use the [measured reassembly boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+  before changing complete-frame admission; the failing input already passes
+  that admission.
 - [ ] **Additional codecs from actual demand.** Complete the remaining
   first-release AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
@@ -70,40 +83,33 @@ features and reports awaiting field reproduction remain in Now or Next.
   adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
-  Complete Android trial withdrawal under falling feedback, measuring the
-  sender's grant at promotion and its effect on the compatible picture before
-  accepting the isolated experiment. [Android evidence](./verification-status.md#windows-and-android)
-  Measure the compatible picture's quality during Browser codec changes on
-  constrained uplinks, separating concurrent transmission from the player's
-  handoff. Presentation of previously buffered frames does not establish the
-  cost of the concurrently transmitted frames.
-  Browser H265 and AV1 trials have real local codec and
-  presentation evidence. Their trial ceiling is not proof of spare capacity;
-  measure its effect on the compatible picture, including unknown and low
-  grants, before accepting it under contention.
+  Preserve the distinction between trial withdrawal and an exhausted overall
+  allocation; transient pauses and post-promotion recovery remain to be assessed.
+  [Android evidence](./verification-status.md#windows-and-android)
+  Compare the switching viewer's selected picture, handoff gap and visible
+  detail with compatible-only playback under constrained uplink contention.
+  Check that a low or falling allocation which prevents candidate presentation
+  leaves compatible playback and audio progressing.
   Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
   Compare hardware and software under matched contention before choosing an
-  automatic execution policy. Settle H264 receive-level admission against the
-  actual negotiated format and decoder evidence before changing the existing
-  profile-only compatibility rule.
-  Complete Browser publisher implementation and end-to-end acceptance of
+  automatic execution policy.
+  Complete end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
-  networks. Review the compatible upstream supply retained after own-page
-  promotion, including its effect on constrained uplinks and recovery when the
-  advanced supply ends. Advanced pictures
+  networks. Verify suspension of redundant compatible upstream video after
+  own-page promotion and its recovery on constrained uplinks and the remaining
+  platforms. Advanced pictures
   through an App forwarding to other readers remain after-release work.
   With that path, accept an external AV1 sequence's expansion within negotiation
   by replacing the feed on an independent frame, retaining the old feed's
   declaration and the negotiated receive limit.
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
-- [ ] **Transparent encoding choices.** Complete the remaining platform paths
-  for the shared format and execution controls;
-  Windows checks cover manual advanced-format trials, compatible siblings and
-  actual CPU output. Keep the labels short and actual results separate from
-  preference. Automatic selection must account for receiver decoding cost as
-  well as successful presentation.
+- [ ] **Transparent encoding choices.** Field-test the shared format and
+  execution controls against actual platform capabilities and live fallback.
+  Compare receiver decoding cost and sustained presentation under matched input
+  before choosing an automatic response; current promotion checks presentation,
+  not sustained decoding cost.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the five-second active deadlines.
   Extend the Linux resource controls to other supported runtimes and independent
@@ -116,35 +122,56 @@ features and reports awaiting field reproduction remain in Now or Next.
   including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
+  Collect actual-pair results for multi-address Pool/Search through the internal
+  beta, preserving early known endpoint checks when the additional pool is
+  still preparing or cannot be allocated. Correlate selected prepared paths
+  with decoded media and compare first-picture timing; these are field
+  acceptance outcomes, not prerequisites for distributing the beta.
   Find why a same-egress Android run received STUN replies and no peer
   datagrams.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
   compare both endpoints within the failed attempt's collection window before
   attributing the failure to a NAT mapping class or changing the probe budget.
-### Field reports and platform acceptance
+### Reports awaiting field reproduction or retest
 
-- [ ] **Android local room commands time out.** In the beta.120 report,
-  the export lists a connected channel and Native room writer, but does not
-  establish their recent progress; browsing and voice commands time out. The same-device RTC pair
-  also fails; those room commands use the channel WebSocket, not RTC.
-  Trace Native request handling and replies on fresh launch and network change
-  on the reporting handset.
-  The reporter tried Edge and the device browser. The web-only export omits
-  native tunnel stages, so the separately reported public-address wait remains
-  unclassified until App evidence is available.
-- [ ] **App approval and report delivery.** Retest the beta.120 Android case
-  where approval waits and App report export fails despite an authenticated
-  control socket. Cancellation now reloads saved approval state, and a fallback
-  report includes the export failure's stage and exception. The Native recorder
-  retains save-task failures and platform cause chains. Locate the original
-  HTTP failure on the reporting device. Keep the separate Windows report's
-  public-name resolution failures and Browser STUN lookup errors separate from
-  this phone case; its Native capture did produce a local picture.
+- [ ] **Room writer replacement during sharing.** Identify what replaces the
+  host's room binding when the reported Windows session loses its picture.
+  Viewer reports show the same room recovering with a new writer binding;
+  they do not establish whether pressing the Windows key or stopping capture
+  triggers that replacement. Correlate the host's connection and room-host
+  lifecycle with publication retirement. Verify continued room selection after
+  recovery separately from continued sharing.
+- [ ] **Required-server H264 freezes.** Reproduce the beta.129 hosted-channel
+  report of periodic freezes with 1080p60 H264 through required server transit.
+  Correlate incoming pictures, forwarding waits, keyframe requests and receiver
+  presentation on the same video layer. The supplied timing aggregates do not
+  establish whether the SRTCP warning causes a freeze or accompanies recovery.
+- [ ] **Android local room commands time out.** The beta.129 Browser report
+  records two `create_room` timeouts; its later snapshot shows the channel and
+  App helper ready. It lacks the hosting mode and command send/receipt/reply
+  timing. Correlate those stages on the reporting handset before attributing
+  the wait to Native registration or Domain handling.
+  Compare process restart with preserving data before attributing the reported
+  recovery after clearing App data to storage. Earlier beta.120 browsing and
+  voice commands also timed out; these commands use the channel WebSocket,
+  independently of the failing same-device RTC pair.
+  The reporter tried Edge and the device browser. The separately reported
+  public-address wait still lacks App-side tunnel evidence.
+- [ ] **Android App approval and report delivery.** Retest beta.120's approval
+  wait with the saved approval state after cancellation, and locate the reported
+  export HTTP failure using the fallback report and Native save-task diagnostics.
+  On beta.129 the full export remained pending until the reporter chose the
+  page-only fallback. Use the popup-open and report-handoff events in a newer
+  build to locate that wait independently of the two room-creation timeouts.
+  The separate Windows report recorded public-name and Browser STUN lookup
+  failures, and local Native capture produced a picture.
 - [ ] **Native remote control interruption.** Retest the abrupt beta.120 control
   endings with the corrected transport. The source export records input-binding
   loss before consent ends, but does not identify the initiating endpoint.
   Correlate the release reason and controller transport when reproducing;
   transient send-buffer growth alone must not close a usable input channel.
+  Confirm that a source-only connection loss ends the controller's old input
+  session and leaves a fresh control request available after recovery.
 - [ ] **2.x invitation and viewing failure (#583).** The public-address
   allocator returned HTTP 429. A later viewing retry entered the room and was
   still checking its P2P path when exported; the original disconnection is not
@@ -153,8 +180,9 @@ features and reports awaiting field reproduction remain in Now or Next.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
   and capture-service startup using the correlated permission stages in the
-  browser diagnostic report. The reported spinner alone does not identify
-  which owner is waiting; the reporting device has not been retested.
+  browser diagnostic report. The reporter identifies ColorOS 16.0.5 and says
+  the system consent window never appeared. Locate the missing handoff before
+  consent; the reporting device has not been retested with the candidate.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
@@ -177,11 +205,16 @@ features and reports awaiting field reproduction remain in Now or Next.
   App capture control verifies the selected audio root; full-desktop exclusion
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
-- [ ] **OBS WHIP frame-stall field acceptance.** Retest the corrected reader
-  queue on the reporting setup in a matched package. The high-detail OBS
-  control now forwards and decodes at 60 fps without the reproduced freezes;
-  brief keyframe presentation gaps remain. Keep these separate from built-in
-  capture under CPU load. [Queue policy and control](./research/webrtc-encoder-pool.md)
+- [ ] **OBS WHIP frame stalls.** Trace the synchronized preview/Viewer pause
+  reproduced with real OBS 1080p60 input and stock beta.137 allocation.
+  Correlate source ingress, actual output bytes and receiver presentation
+  before attributing it to encoder load or receive timing. Verify the scoped
+  queue-recovery correction, then retest the reporting setup in a matched package. Distinguish freezes from
+  brief keyframe presentation gaps and from built-in capture under CPU load.
+  Correlate the same WHIP source's SDK ingress measurements, complete frames
+  admitted after codec recovery filtering, and output admission in a fresh
+  report. A flat admitted-frame count alone does not prove the sender stopped.
+  [Queue policy and control](./research/webrtc-encoder-pool.md)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
@@ -198,19 +231,22 @@ features and reports awaiting field reproduction remain in Now or Next.
   the same decoder and sample. Generated NVIDIA and AMD controls have not
   reproduced the field fault. [Upstream defect](https://chromium.googlesource.com/chromium/src/media/+/8562ac87ae870337c5abf45d85d3383ccd9cd5a7)
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
-  physical capture on the reporting setup. Verify the interrupted-session
-  record and manual export. The overnight sharing failure is a separate
+  physical capture on the reporting setup. If the exit recurs, restart and
+  export the previous session to identify its last recorded failure.
+  The overnight sharing failure is a separate
   report: identify which live resource stopped.
 - [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
   reported iPhone 11 and periodic stalls on iPhone 17 Pro Max. Record actual
   format, playback mode, reads and seek events. Check element-volume
   restrictions against audible output.
-- [ ] **App path-preparation field acceptance.** On independent networks, verify
-  preparation feedback through App-assisted viewing, Native voice relays and
-  file-only App pairs.
-  Correlate the displayed result with the selected path and actual playback.
 - [ ] **App entry and invitation feedback.** Verify first approval without a
   page reload and stable App feedback on the reporting public site.
+  On the beta.125 phone that waits for Open and bookmarks while a laptop opens
+  the same invitation over Wi-Fi, trace Open from the launcher to the App and
+  remote probe. Test the shared Android verification handoff, local command
+  progress and full App export during the wait. Check whether synchronous
+  certificate verification blocks the affected operation.
+  [Android verifier issue](https://github.com/rustls/rustls-platform-verifier/issues/264)
   Locate beta.120's reported minutes-long Open request before the temporary-address
   error. The source probe's five-second timeout does not cover the whole launcher
   operation; correlate the saved Open timing, Browser timing and the same
@@ -218,7 +254,16 @@ features and reports awaiting field reproduction remain in Now or Next.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
-  on the affected network. Mobile entry responsiveness follows desktop work.
+  on the affected network.
+  Field-test the allocation-specific retry backoff and establish the cause of
+  frequent Quick Tunnel HTTP 429s on the reporting networks.
+  Prepare matching final 2.x packages for the next maintenance release, including
+  the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
+  verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
+  Both 2.x and 3.0 have recorded failed first allocations;
+  existing failure-selected reports cannot compare their first-attempt success
+  rates. Keep allocation failures separate from edge registration and manual
+  address checks.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer
@@ -239,30 +284,6 @@ features and reports awaiting field reproduction remain in Now or Next.
   with the activity, selected page and first App control close on the reporting
   Windows setup. Reuse the completed local popup, consecutive-replacement and
   same-page player-selection [controls](./verification-status.md#current-evidence).
-- [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
-  Dock entry and continued operation in the background, remembered Background/
-  Quit and restoring Ask, explicit exit and system termination in the packaged App.
-- [ ] **Native optional-flow acceptance.** Record whether the receiver presents
-  playback and produces audible sound on physical hardware. Reuse the
-  [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).
-- [ ] **Apple UDP source selection.** Include the merged
-  [Apple IPv4 source-selection fix](https://github.com/n0-computer/noq/pull/912)
-  in macOS acceptance before changing the UDP dependency. Keep patch ownership
-  in the [Native provenance](../crates/native/README.md#rtc-dependency).
-- [ ] **Audio device acceptance.** Verify physical output selection across shared
-  players. Retest beta.120's first-use device refresh on the reporting PC:
-  opening settings should not capture, while an explicit refresh can request
-  the missing permission and retire its temporary microphone immediately.
-  On unplug, check that the waiting player offers a device choice,
-  retains the selection and recovers on replug. Check audible message alerts with the Windows
-  App focused and in the background, including when it is visible but unfocused
-  or behind another fullscreen window. Check alert suppression while its room's
-  conversation popout is focused. Compare throw sounds in their intended window
-  states.
-- [ ] **Capture device loss.** On real hardware, validate what a Windows share
-  does when its graphics device is lost (`capture/gpu.rs`, `capture/frames.rs`),
-  then state the accepted behaviour in the
-  [media standard](./standards/media-quality.md).
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback, in the viewer
   surface and the participant list.
@@ -278,45 +299,23 @@ features and reports awaiting field reproduction remain in Now or Next.
   Separately, a beta.110 shared-screen report has repeated picture recovery and about one
   second of voice delay; identify its actual endpoints and first retirement
   event. The frozen package predates the new Auto admission and idle-pool growth.
-- [ ] **Calibrate 3.0 forwarding on independent networks.** Compare the
-  [bounded probe and standby policy](./research/channel-forwarding-plan.md#route-planning-procedure)
-  with on-demand routing on Browser/App combinations under matched workloads. Measure time to usable media,
-  coverage, connection attempts, idle cost and disruption. Repeat the
-  [file and voice recovery control](./research/network-lab.md#file-forwarding-during-a-room-call)
-  on a shared physical uplink.
-  Reuse local diagnostics for aggregate candidate outcomes, first frame and hops.
-  Compare capability-based relay ties and grandparent standby reuse. Remotely
-  collected telemetry needs its own decision under the privacy
-  [invariants](../AGENTS.md#invariants).
-- [ ] **Public Demo room acceptance.** Verify invite-only discovery and entry
-  on the deployed public Demo. Measure anonymous admission and persisted
-  identity growth at the service boundary.
-  [Local package control](./verification-status.md#current-evidence)
-- [ ] **Physical camera orientation.** Check portrait capture on a phone through
-  Native and pooled Browser paths. Compare the orientation of the source and
-  the decoded viewer picture after a device rotation.
 - [ ] **Two-App connection failure.** Correlate the reported failed attempt's
-  actual source/viewer endpoints, App control state, Native session generations,
-  STUN observations and ordinary/enhanced ICE outcome. Two open Apps do not
-  establish that their Native endpoints participated in the media route. The
-  beta.120 phone snapshot has authenticated App control but no phone Native
-  endpoint; trace its retirement and automatic return. Retest helper association
-  over the authenticated App socket and after a rejected binding. The earlier
-  Windows snapshot also contains actual Native-to-Native attempts without peer
-  replies, which remain a separate transport investigation.
-  A separate beta.120 Windows report confirms both Native endpoints and twice
-  stops enhanced preparation because one UDP socket observes different mapped
-  IPv4 addresses; ordinary ICE also has no consented nomination. Retest that
-  network with the repaired preparation path, which retains all observed
-  endpoints on their original sockets and checks each target's response.
-  Beta.124 predates the repair. Ordinary ICE still owns final nomination;
-  the field export lacks the failed pair's candidate checklist.
+  actual source/viewer endpoints, App control, Native generations, STUN results
+  and ordinary/enhanced ICE outcomes. On the beta.120 phone with App control
+  but no Native endpoint, retest retirement, automatic return on readiness and
+  helper association after rejected binding. Trace the separate Windows
+  Native-to-Native attempts without peer replies. On the Windows network where
+  one socket observed multiple mapped IPv4 addresses, retest the repaired
+  preparation path, check each target on its original socket and collect the
+  failed pair's checklist through ordinary ICE nomination.
+  [Field survey](./research/nat-traversal.md#field-survey-and-search-order)
 - [ ] **Browser window selection stalls.** Reproduce manual selection
   of another Chrome window on the reporting machine, including window audio.
 - [ ] **App source selection fails or disconnects.** On the reporting platform,
   capture the failed source request's elapsed time and outcome. If App control
-  disconnects during webpage selection, capture its first close diagnostic to
-  distinguish a control failure from a picker timeout or enumeration failure.
+  disconnects during webpage selection, reuse the first-close evidence from the
+  webpage source-selection item above to distinguish a control failure from a
+  picker timeout or enumeration failure.
   On Android, verify request-scoped system selection on the matching package:
   rejected admission, cancellation with the picker open, and a cancelled
   request's delayed intent while another selection is pending.
@@ -379,13 +378,61 @@ features and reports awaiting field reproduction remain in Now or Next.
   specifically hears sound only on the left. Compare actual PCM channel count
   and per-channel level at capture, publication and PC decoding during the same
   attempt, with processing off and on; configured Web Audio channel counts do
-  not establish the input's actual width. The shared microphone,
-  two-hop relay and per-person volume paths retain stereo in controlled input.
-  [Media fidelity](./research/media-fidelity.md#30-room-microphone) owns the evidence.
+  not establish the input's actual width.
+  [Controlled stereo input](./research/media-fidelity.md#30-room-microphone)
 - [ ] **Linux capture ends after selection (#499).** Follow
   [#499](https://github.com/TNTcraftHIM/Piik/issues/499) on niri/Wayland with
   GStreamer NVENC. The Browser report records capture ending before connection
   cleanup; obtain the native capture failure to distinguish the encoder and Portal.
+
+### Platform and independent-network acceptance
+
+- [ ] **App path-preparation field acceptance.** On independent networks, verify
+  preparation feedback through App-assisted viewing, Native voice relays and
+  file-only App pairs.
+  Correlate the displayed result with the selected path and actual playback.
+- [ ] **macOS quit confirmation.** Verify the AppKit confirmation, reachable
+  Dock entry and continued operation in the background, remembered Background/
+  Quit and restoring Ask, explicit exit and system termination in the packaged App.
+  Reopening from Dock or Finder should return to the existing launcher.
+- [ ] **Native optional-flow acceptance.** Record whether the receiver presents
+  playback and produces audible sound on physical hardware. Reuse the
+  [Driver and SDK controls](./research/network-lab.md#native-desired-capacity).
+- [ ] **Apple UDP source selection.** Include the merged
+  [Apple IPv4 source-selection fix](https://github.com/n0-computer/noq/pull/912)
+  in macOS acceptance before changing the UDP dependency. Keep patch ownership
+  in the [Native provenance](../crates/native/README.md#rtc-dependency).
+- [ ] **Audio device acceptance.** Verify physical output selection across shared
+  players. Retest beta.120's first-use device refresh on the reporting PC:
+  opening settings should not capture, while an explicit refresh can request
+  the missing permission and retire its temporary microphone immediately.
+  On unplug, check that the waiting player offers a device choice,
+  retains the selection and recovers on replug. Check audible message alerts with the Windows
+  App focused and in the background, including when it is visible but unfocused
+  or behind another fullscreen window. Check alert suppression while its room's
+  conversation popout is focused. Compare throw sounds in their intended window
+  states.
+- [ ] **Capture device loss.** On real hardware, validate what a Windows share
+  does when its graphics device is lost (`capture/gpu.rs`, `capture/frames.rs`),
+  then state the accepted behaviour in the
+  [media standard](./standards/media-quality.md).
+- [ ] **Calibrate 3.0 forwarding on independent networks.** Compare the
+  [bounded probe and standby policy](./research/channel-forwarding-plan.md#route-planning-procedure)
+  with on-demand routing on Browser/App combinations under matched workloads. Measure time to usable media,
+  coverage, connection attempts, idle cost and disruption. Repeat the
+  [file and voice recovery control](./research/network-lab.md#file-forwarding-during-a-room-call)
+  on a shared physical uplink.
+  Reuse local diagnostics for aggregate candidate outcomes, first frame and hops.
+  Compare capability-based relay ties and grandparent standby reuse. Remotely
+  collected telemetry needs its own decision under the privacy
+  [invariants](../AGENTS.md#invariants).
+- [ ] **Public Demo room acceptance.** Verify invite-only discovery and entry
+  on the deployed public Demo. Measure anonymous admission and persisted
+  identity growth at the service boundary.
+  [Local package control](./verification-status.md#current-evidence)
+- [ ] **Physical camera orientation.** Check portrait capture on a phone through
+  Native and pooled Browser paths. Compare the orientation of the source and
+  the decoded viewer picture after a device rotation.
 
 ### Upstream and publication
 
@@ -416,16 +463,28 @@ features and reports awaiting field reproduction remain in Now or Next.
   [network design](./research/channel-network-design.md#implementation-boundary)
   owns its cause and validation; Piik does not bundle a compositor fork.
 - [ ] **2.x: return Pion to an upstream pin.** Follow
-  [upstream #3668](https://github.com/pion/webrtc/pull/3668). Once upstream
-  includes equivalent H.264 profile matching, verify the receiver and forwarding
+  [upstream #3668](https://github.com/pion/webrtc/pull/3668), now merged into
+  `next` for v5. Wait for an equivalent v4 backport or release before replacing
+  the current v4 dependency. Then verify the receiver and forwarding
   controls and remove the temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#pion-h264-profile-matching)
   owns the patch and removal boundary.
 
 ## Next
 
-- [ ] **Shared interface refinement.** Verify platform text selection and Copy,
-  and screen-reader feedback, through the touch message and share controls on
-  physical phones. Keep these refinements separate from the functional candidate.
+### Planned implementation and acceptance
+
+- [ ] **Reusable personal profile.** Implement an App-default nickname/avatar
+  in the launcher's shared identity strip for first entry to approved new
+  channels. Reuse the existing profile editor and preserve already-saved
+  channel profiles and independent credentials. Browser-only reuse remains
+  within the origin; no cross-device account machinery is requested.
+- [ ] **Offline member list cleanup.** Implement the accepted directory cleanup
+  through the existing channel-management authority. Retain identities,
+  credentials, room grants and historical author links; restore the entry on
+  authenticated return. Keep profile lookup available for history and mentions.
+  [Identity semantics and rationale](./research/channel-storage-and-identity.md#identity-and-profile-reading)
+  own the decision; permanent identity deletion is outside this work.
+
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
@@ -435,9 +494,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   transmission tail and click ramp with immediate gating before changing what
   speech is sent after key-up or focus loss.
 - [ ] **Desktop background presentation.** Verify packaged Windows tray use during
-  active sharing and voice, including background playback. Evaluate translucent
-  floating surfaces with readable text; Browser picture-in-picture cannot
-  promise desktop transparency.
+  active sharing and voice, including background playback.
 - [ ] **Packaged App public invitation acceptance.** Use the packaged App and
   a real Quick Tunnel from an independent Viewer network. Verify that the new
   invitation admits a Viewer after explicit replacement and that the local room
@@ -483,8 +540,7 @@ features and reports awaiting field reproduction remain in Now or Next.
   concurrent use. [Random-mapping and linear-extension controls](./research/nat-traversal.md#random-mapping-collision-control)
   Compare parallel surveys and search budgets under the same preparation deadline
   before changing the accepted limits.
-  Package the corrected survey client. Verify same-IP filtering separately
-  from cross-IP mapping.
+  Verify same-IP filtering separately from cross-IP mapping.
   Evaluate the isolated allocator proposal against held-out per-destination
   mappings, including burst allocations and missing observations, using the
   [authenticated kernel control](./research/nat-traversal.md#authenticated-window-comparison).
@@ -528,12 +584,13 @@ features and reports awaiting field reproduction remain in Now or Next.
   [Playback and authority boundaries](./research/channel-network-design.md#synchronized-video-sources) ·
   [Website evidence](./verification-status.md#current-evidence)
 - [ ] **3.0 Native platform acceptance.** Verify physical Android capture and
-  media-path recovery,
+  media-path recovery, and the system-WebView invitation, permissions and
+  diagnostic saving on the reporting handsets,
   live codec controls on Android and the other desktop capture paths,
   and the Windows WebView entry with physical microphones
   and cameras. Check owner entry through the matching App's launcher, terminal
   and automatic startup. Investigate the observed WebView renderer exit during room
-  navigation. Exercise macOS Quit, Dock/Finder return, permissions, physical
+  navigation. Exercise macOS permissions, physical
   capture, sound and input. Verify Linux hardware encoding and physical sound,
   and complete the remaining Linux distribution OBS checks. Verify the App
   source picker and Browser sharing on Cinnamon/X11 without a ScreenCast portal
@@ -545,6 +602,12 @@ features and reports awaiting field reproduction remain in Now or Next.
   matched-level voice clarity, acoustic echo and mobile runtime cost for the
   optional RNNoise mode.
   [Microphone assessment](./research/media-fidelity.md#stronger-microphone-suppression)
+
+### Non-blocking interface refinement
+
+- [ ] **Shared interface refinement.** Verify platform text selection and Copy,
+  and screen-reader feedback, through the touch message and share controls on
+  physical phones.
 
 ## Held By Owner
 

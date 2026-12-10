@@ -79,6 +79,20 @@ Chrome 156.0.8078.80 directly and through the Native service. The compared
 streams had the same profile and level: negotiated `42e01f`, with actual
 `42c033` SPS. This tests observed delivery, not negotiated level-5.1 support.
 
+Chrome's default H264 level is not a measurement of its maximum decoding
+capability. The matching [Blink factory](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_factory.cc#63)
+uses 720p30 to query hardware support and derive Level 3.1; its software formats
+also default to 3.1. The [software encoder](https://webrtc.googlesource.com/src/+/19576e37870bfe5a0a910a32f98ff411f722f43a/modules/video_coding/codecs/h264/h264.cc#129)
+reads the negotiated packetization mode, while [OpenH264](https://github.com/cisco/openh264/blob/9547f96ea5c47f4d465d97b07264b997ecc4b4b6/codec/encoder/core/src/au_set.cpp#L526-L538)
+raises the SPS level to fit the actual stream. Piik retains its existing
+profile/packetization admission: a strict 3.1 gate would reject the small 4K
+frame that played successfully below. This practical interoperability does not
+remove the declared-level discrepancy or establish real-time device performance.
+
+A matched-level control on the same Chrome version could not negotiate Level
+5.1: both endpoints rejected `42c033` in codec preferences, and a Level 5.1
+offer received a genuine `42e01f` answer. No matched-level media replay followed.
+
 | Access unit | Observed result |
 | --- | --- |
 | 633,769 bytes | Decoded and presented through both paths. |
@@ -88,22 +102,65 @@ streams had the same profile and level: negotiated `42e01f`, with actual
 One follow-up changed only the viewer's generic WebRTC packet-buffer maximum
 to 4096 slots. The same 2,786,375-byte input then produced complete, decoded
 and presented frames. The matching [receiver source](https://webrtc.googlesource.com/src/+/19576e37870bfe5a0a910a32f98ff411f722f43a/video/rtp_video_stream_receiver2.cc)
-uses a 512-slot initial buffer and 2048-slot default maximum, supporting a
-receive-buffer boundary on that build. Cumulative RTP counters include repeated
-frames and retransmissions; they do not measure one frame's sequence span.
-No Browser buffer-clear trace was captured. The experiment changed no product
-setting, packetization or admission limit, and removing only Piik's byte limit
-would not address the observed failure below it.
+uses a 512-slot initial buffer and 2048-slot default maximum.
 
-Offline replay of those first access units through the pinned Native payloader
-and its production packet size produced 536, 2351 and 3910 consecutive RTP
-sequence numbers. Each frame had one timestamp and only its last packet carried
-the marker. The middle frame therefore exceeds Chrome's default generic buffer
-by 303 slots. Native's own incoming path uses a 4096-sequence window before
-the SDK's FU-A and Piik's complete-frame bounds. This establishes the Native
-packet span, not the Browser sender's packetization or the first loss on the
-wire. The remaining control is one default-Browser replay correlating actual
-RTP headers and its buffer-clear event, rather than another buffer-size trial.
+Single-frame controls subsequently retained that default. For the
+2,786,375-byte frame, all 2351 media packets observed at the Native UDP output
+matched Chrome's post-SRTP input in order, without gaps or duplicates and with
+only the final marker set. A separate Browser-to-Browser control matched all
+2383 packets from its different payloader. Each receiver logged a generic
+packet-buffer clear near its 2049th incoming packet and produced no complete
+target frame. Log timing cannot identify the exact triggering packet, and
+post-SRTP receipt does not trace every buffer insertion. These controls locate
+the failure after complete transport receipt; they do not establish the cause
+of the separately reported beta.129 freezes.
+
+Offline Native packetization of the three inputs spans 536, 2351 and 3910
+sequence numbers; the middle span now also has the live output measurement.
+Native's incoming path uses a 4096-sequence window before the SDK's FU-A and
+Piik's complete-frame bounds. The failed middle frame already passes Piik's
+admission, so removing that byte limit cannot repair this observed Browser
+failure. Production handling must work without requiring viewers to change
+their Browser's packet-buffer setting.
+
+Windows controls reuse `derived::Producer` and `Encodings` per output.
+Genuine High-profile WHIP input and Constrained-Baseline-only negotiation
+selected hardware derivation without a test override. Stock MF and a 1.2 MB
+HRD experiment each received 162 source IDRs above 2048 packets; all target
+frames fit Chrome 156's default packet buffer. HRD reduced the largest target
+from 1380 to 762 packets, but presentation stayed near 7.3 fps and the longest
+active-source gap near 4.43 seconds. Both resumed on the same worker and
+output. An experimental compensated-mean bound was never reached, so this
+control establishes neither a benefit from that bound nor improved cadence.
+
+HRD alone still produced oversized output in earlier forced-derivation
+controls; it is not a portable per-frame guarantee. Allocation exceeded the
+SDK startup estimate, so a permanent 300 kbps ceiling does not explain these
+controls. That experiment forced encoder rates above the RTC allocation. A
+follow-up measured 28.4 Mbps of encoded output against a 12.5 Mbps average
+grant, with 12.7 Mbps admitted. Substantial transport waiting is consistent
+with normal pacing under that mismatch. Independent replay of the queue's
+input and output records accounts for unread frames replaced by keyframes or
+rejected while awaiting recovery; it does not establish IPC loss.
+
+The earlier overflow path retained a decodable prefix while rejecting new
+deltas, delaying the active consumer's next keyframe request. The reader now
+clears that unread backlog and wakes the consumer at overflow. It skips some
+decodable frames while preserving the in-flight frame and original timestamps.
+Focused queue checks verify prompt recovery requests; improved receiver
+presentation is not yet established by this correction.
+Receiver timeout correlation does not establish why Chromium withholds a
+specific complete frame. Its receive-side render/decode timing, not a
+consecutive RTP timestamp jump alone, determines that decision.
+
+A separate stock beta.137 control used real OBS NVENC H264 at 1080p60 and
+8 Mbps with ordinary allocation. OBS reported 60 fps and no skips, while the
+Host preview and independent Chrome 160 Viewer simultaneously paused for about
+1.27 seconds. Both received more frames while decoded counts held. Source
+packet timing and actual original/derived bytes were not captured, so the
+shared cause remains open. Same-profile selection and sustained delivery
+remain open too. PLI alone does not establish a conversion trigger, and no
+experimental rate or buffer setting is adopted.
 
 ### Codec Interoperability Boundary
 
@@ -140,6 +197,15 @@ independent recording and explicit user format choices. Correct SDP advertisemen
 and automatic encoder selection are separate upstream changes. Respect WHIP's
 [non-ICE renegotiation boundary](https://www.rfc-editor.org/rfc/rfc9725.html#section-4.3.3).
 
+OBS supports [simulcast input layers](https://obsproject.com/kb/whip-streaming-guide#simulcast),
+but Piik's external-input adapter currently admits only its first SSRC and
+does not populate `Layers`. Ordinary pooled layer selection is not evidence
+that OBS simulcast ingestion is supported. Piik also sends upstream keyframe
+requests; OBS 33.0.1's [WHIP video handler](https://github.com/obsproject/obs-studio/blob/33.0.1/plugins/obs-webrtc/whip-output.cpp#L235-L249)
+does not register a PLI-to-encoder keyframe callback, so an immediate publisher
+response is unverified. Neither limitation explains the single-layer controlled
+stall above, which continued receiving independent source pictures.
+
 Native separates the input format from the requested output encoder
 family and its positive bitrate allocation at the existing `Decoding`/`Encodings`
 boundary. A capture source owns its available candidates under the user's
@@ -166,15 +232,26 @@ The received representation shares the matched compatible feed's source clock;
 each SSRC uses its own sender report to correlate its RTP timestamps. Failed
 publisher options belong to the existing output and source generation.
 
-A Windows Native publisher-to-App-to-Chrome 156 control presented H264, switched
-to AV1 and restored H264 on the promoted track after manual withdrawal. Opus
-continued on the same track throughout. During five seconds after promotion,
-both upstream H264 layers and AV1 each admitted 150 access units. Their final
-send-rate samples were 1.43 Mbps combined H264 and 0.55 Mbps AV1; the App-to-page
-leg carried only AV1 video. Advanced delivery currently adds upstream traffic
-while retaining the compatible supply. Browser publisher implementation,
-constrained-uplink behavior and remaining platform acceptance stay in
-[TODO](../todo.md#now).
+A Windows Native publisher-to-App-to-Chrome 156 control presented H264 and
+switched to AV1. During five seconds after promotion, both upstream H264
+layers stopped advancing and reported zero send rate; AV1 admitted 150 access
+units. Adding another compatible reader behind that App restored H264 and
+stopped AV1. Removing that reader allowed AV1 again. Manual withdrawal then
+restored a fresh H264 picture in 636 ms on the promoted track, MID and SSRC.
+Opus continued on its own unchanged track and SSRC throughout. Reversible SDP
+direction carries the compatible demand; an ordinary layer selection restores
+the picture on a fresh independent frame.
+
+A Browser publisher-to-App-to-Chrome control also presented H265. Across
+five seconds after promotion, neither upstream H264 layer added frames, packets
+or bytes, while H265 and Opus continued. Adding another compatible reader
+restored H264 presentation on both pages; the original page retained its video
+track, MID and SSRC and its independent Opus track. The advanced section became
+inactive until publication teardown. Carrier and CPU return use the same live
+cross-encoding freshness rule as other switches: encoders can complete an
+independent frame at the same or slightly earlier source time. A paused input
+still requires a newer source frame. Constrained-uplink behavior and remaining
+platform acceptance stay in [TODO](../todo.md#now).
 
 A Chrome 156 control paused an AV1 media section through ordinary SDP direction
 changes while H264 and Opus continued. Resuming the same section produced an
@@ -206,14 +283,15 @@ recovery.
 Each output reader retains a decodable frame prefix while the SDK paces its
 packets. A new independent picture supersedes unconsumed older frames. The
 reader shares the existing access-unit byte allowance across queued frames,
-while preserving space for any two legal access units. Under sustained
-pressure it retains the decodable prefix and waits for the next independent
-picture; other readers keep their own progress. This is a memory policy, not
-a latency guarantee. It leaves SDK congestion control and writable waits intact.
+while preserving space for any two legal access units. If another delta exceeds
+that allowance, it discards the unread chain and wakes the active consumer to
+request an independent picture. It neither interrupts an AU already being sent
+nor makes an idle producer request keyframes. Other readers keep their own
+progress. SDK congestion control and writable waits remain unchanged.
 
 A generated high-detail OBS/NVENC H264 1080p60 control reproduced the old
 two-frame queue's recovery loop: 3,705 complete input frames yielded only
-50 decoded frames in 61.699 seconds. With this reader policy, input and output
+50 decoded frames in 61.699 seconds. With the earlier byte-budget policy, input and output
 both advanced by 3,632 frames over 60.536 seconds, with no reader overflow or
 Browser freeze. The control used Native `0cc7ae0e1` plus the reader change and
 the beta.120 Web bundle. Visible presentation still had brief keyframe gaps,
@@ -481,8 +559,7 @@ A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
 and ten 60 ms downstream holds. The following frame's median pre-encoder wait
 rose from 0.094 to 28.941 ms, while its encoder service median was 1.684 and
 1.714 ms. All 110 steady frames matched in both arms. This supports the selected
-boundary for that synchronous AOM pipeline. Sustained processing overload and
-visible CPU return through a Linux worker remain to be verified.
+boundary for that synchronous AOM pipeline.
 
 A separate Linux Native control delivered H264 and then software AV1 to two
 independent Chrome 156 viewers for 155 seconds. Both kept presenting AV1 without
@@ -490,6 +567,18 @@ recorded RTP loss. The main AOM worker's matched service median was 14.17 ms
 and P95 was 40.08 ms; no observed worker accumulated CPU limitation. The run
 therefore validates delivery and observations, but never reached the condition
 for an AV1-to-H264 return or a comparison of its benefit.
+
+An output-correlated control at beta.129's media revision exercised the return
+with generated 720p30 input, Auto format and execution, and a 2 Mbps video
+ceiling. Under CPU contention, the actual AOM worker's median service time rose
+from 9.283 to 25.817 ms and reported processing overuse, without bandwidth
+limitation or output-queue waits. The selected reader requested return after
+40.989 seconds of accumulated CPU limitation and accepted an independent H264
+frame. Direct Chrome playback retained its pair, flow, track, MID and SSRC,
+decoded H264 and presented 19 further frames over the next 597 ms. An independent
+H264 reader kept presenting and decoding generated Opus. This establishes the
+worker-to-player handoff and short continuation; sustained post-return benefit,
+broader workloads and physical capture remain to be measured.
 
 Android measures MediaCodec processing from Surface submission through
 the matching complete output. This follows WebRTC's

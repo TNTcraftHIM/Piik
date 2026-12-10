@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { QualityPresets, VideoCodecControl, VideoRateControls } from "../src/client/components/living/QualityPresets";
+import { supportsSoftwareCaptureEncoding } from "../src/client/channel/app-link";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS } from "../src/client/media/quality";
 
 import { mountReactDOM } from "./fixtures/react-dom";
@@ -63,6 +64,50 @@ describe("Numeric quality editing group", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+});
+
+it("offers only the known encoder’s formats alongside Auto", () => {
+  const html = renderToStaticMarkup(createElement(VideoCodecControl, {
+    value: "auto", formats: ["h264", "av1"], onChange: vi.fn(),
+  }));
+  const formats = [...html.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1]);
+  expect(formats).toEqual(["auto", "h264", "av1"]);
+});
+
+it("keeps a requested codec selected when its capability disappears and returns", async () => {
+  const { root, container } = mountReactDOM();
+  const onChange = vi.fn();
+  const render = (hasHEVC: boolean) => act(() => root.render(createElement(VideoCodecControl, {
+    value: "h265", formats: hasHEVC ? ["h264", "h265"] : ["h264"], onChange,
+  })));
+  const button = (value: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("value") === value);
+  try {
+    await render(true);
+    const selected = button("h265")!;
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    await render(false);
+    expect(button("h265")).toBe(selected);
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(selected.getAttribute("aria-disabled")).toBe("true");
+    expect(button("auto")?.hasAttribute("aria-disabled")).toBe(false);
+    expect(button("vp8")).toBeUndefined();
+    await render(true);
+    expect(button("h265")).toBe(selected);
+    expect(selected.hasAttribute("aria-disabled")).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+it("requires a software floor for Auto and advanced Native encoding", () => {
+  expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "auto")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "av1")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "h265")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["h264", "av1"], "auto")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h264", "av1"], "av1")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["vp8", "h265"], "h265")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h264"], "h265")).toBe(false);
+  expect(supportsSoftwareCaptureEncoding(["h264"], "h264")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h264"], "vp8")).toBe(false);
 });
 
 describe("Encoder choices locked by a running share", () => {

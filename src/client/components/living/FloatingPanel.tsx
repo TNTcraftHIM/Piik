@@ -79,14 +79,25 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     } finally { opening.current = false; }
   }
 
+  const notifyOpenChange = useEffectEvent((nextOpen: boolean, owner: Document) => {
+    onOpenChange?.(nextOpen, owner);
+  });
+  const handleDetachedTrigger = useEffectEvent(() => {
+    if (onDetachedTrigger) {
+      onDetachedTrigger();
+      return true;
+    }
+    return false;
+  });
+
   useLayoutEffect(() => {
     const invoker = getTrigger();
     if ((!directWindow && !detached) || !invoker) return;
     const toggleWindow = (event: MouseEvent) => {
       if (detached) {
         event.preventDefault();
-        if (onDetachedTrigger) onDetachedTrigger();
-        else if (detachedAction === "return") {
+        if (handleDetachedTrigger()) return;
+        if (detachedAction === "return") {
           if (!directWindow && !closeOnReturn) returnToPage(document);
           panelWindow.close();
         } else surfaceDocument?.defaultView?.focus();
@@ -103,7 +114,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     };
     invoker.addEventListener("click", toggleWindow);
     return () => invoker.removeEventListener("click", toggleWindow);
-  }, [directWindow, closeOnReturn, onDetachedTrigger, detachedAction, trigger, detached, surfaceDocument, panelWindow.opening, panelWindow.open, panelWindow.close]);
+  }, [directWindow, closeOnReturn, detachedAction, trigger, detached, surfaceDocument, panelWindow.opening, panelWindow.open, panelWindow.close]);
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -116,7 +127,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
       // when the browser has no further toggle event to deliver on return.
       panel.hidePopover();
       setOpen(false);
-      onOpenChange?.(false, owner);
+      notifyOpenChange(false, owner);
       return true;
     };
     // Adoption removes native popovers from the old document's top layer.

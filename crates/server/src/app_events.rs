@@ -14,6 +14,9 @@ use uuid::Uuid;
     rename_all_fields = "camelCase"
 )]
 pub enum ControlEvent {
+    NativeEndpoint {
+        session_id: Option<Uuid>,
+    },
     PageCandidates(CandidateCatalog),
     PageSelectionLost {
         page_id: Uuid,

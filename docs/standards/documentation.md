@@ -27,7 +27,7 @@ the [reader index](../guide/README.md) serves usage and support.
 | Release identity and compatibility | [Versioning](./versioning.md) | Version roles, protected interfaces, publication, release notes and public-readiness boundary |
 | Published 2.x behavior | [2.x standards](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/README.md) | Linked at the published 2.x revision |
 | 3.0 architecture | [ADR-0016](../adr/0016-shared-rust-core.md) | Shared core, runtime adapters and version scope |
-| Current 3.0 domain models | [Site/network model](../research/channel-network-design.md), [room-data model](../research/channel-storage-and-identity.md) | Detailed authority, runtime, routing and persistence boundaries |
+| Current 3.0 domain models | [Channel/network model](../research/channel-network-design.md), [room-data model](../research/channel-storage-and-identity.md) | Detailed authority, runtime, routing and persistence boundaries |
 | 3.0 forwarding design | [Channel, room and activity forwarding](../research/channel-forwarding-plan.md) | Target forwarding model and candidate delivery details |
 | 3.0 hosting design | [Server hosting design](../research/server-hosting-plan.md) | Target channel modes, authority and moderation |
 | Architecture decisions | `docs/adr/` | Decision status, rationale and consequences; explicitly supersede changed clauses |

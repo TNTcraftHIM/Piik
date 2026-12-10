@@ -27,8 +27,8 @@ const { mountReactDOM } = await import("./fixtures/react-dom").finally(() => {
 
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => {
   const actual = await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>();
-  return { ...actual, ChannelSettingsDialog: ({ children, onClose }: { children: ReactNode; onClose(): void }) =>
-    createElement("div", null, children, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
+  return { ...actual, ChannelSettingsDialog: ({ children, footer, onClose }: { children: ReactNode; footer?: ReactNode; onClose(): void }) =>
+    createElement("div", null, children, footer, createElement("button", { type: "button", onClick: onClose }, "Dismiss settings fixture")) };
 });
 
 const submitButton = (markup: string) => markup.match(/<button\b[^>]*\btype="submit"[^>]*>/g);
@@ -55,11 +55,16 @@ test("room creation keeps its optional forwarding default and validates the crea
   const forwarding = markup.match(/<details\b[^>]*>.*?<\/details>/g)?.find(section => section.includes('name="relay-capacity"'));
   expect(forwarding?.match(/<summary\b[^>]*>(.*?)<\/summary>/)?.[1]).toContain(say("channel.forwarding.auto"));
   expect(markup).not.toContain('name="audioBitrate"');
+  const markupSubmit = submitButton(markup);
+  expect(markupSubmit).toHaveLength(1);
+  expect(markupSubmit?.[0]).toContain("disabled");
+  expect(markupSubmit?.[0]).toContain(`form="${markup.match(/<form\b[^>]*\bid="([^"]+)"/)?.[1]}"`);
   try {
     await act(() => root.render(dialog()));
     const submit = Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("type") === "submit");
     expect(submit).toHaveLength(1);
     expect(submit[0].hasAttribute("disabled")).toBe(true);
+    expect(submit[0].getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
 
     const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
     const enterName = (value: string) => act(() => dispatch("change", Object.assign(name, { type: "text", value })));
@@ -93,7 +98,8 @@ test("room settings group identity and network fields into their respective edit
     channel: { connection: "connected", pending, roomOpenFailures: new Map(), messagesByRoom: {}, profiles: new Map() } as unknown as ChannelController,
     room, onClose() {}, async onDelete() {},
   }));
-  const forms = render().match(/<form\b.*?<\/form>/g) ?? [];
+  const markup = render();
+  const forms = markup.match(/<form\b.*?<\/form>/g) ?? [];
   expect(forms).toHaveLength(2);
   const [identity, network] = forms;
   expect(identity).toContain('name="access"');
@@ -102,12 +108,12 @@ test("room settings group identity and network fields into their respective edit
   expect(network).toContain('name="audioBitrate"');
   expect(network).toContain('type="checkbox"');
   expect(network).not.toContain('name="access"');
-  for (const form of forms) {
-    expect(submitButton(form)).toHaveLength(1);
-    expect(submitButton(form)?.[0]).not.toContain("disabled");
-  }
+  const submit = submitButton(markup);
+  expect(submit).toHaveLength(1);
+  expect(submit?.[0]).not.toContain("disabled");
+  expect(submit?.[0]).toContain(`form="${identity?.match(/\bid="([^"]+)"/)?.[1]}"`);
   const pending = submitButton(render(new Set(["room:garden"])));
-  expect(pending).toHaveLength(2);
+  expect(pending).toHaveLength(1);
   expect(pending?.every(button => button.includes("disabled"))).toBe(true);
 });
 
@@ -206,7 +212,7 @@ test("restoring into a dismissed form reports its archive result without selecti
     Object.assign(input, { type: "file", files: [file] });
     await act(() => dispatch("change", input));
     await act(() => dispatch("click", Array.from(section.getElementsByTagName("button")).find(x => x.textContent === say("channel.backupControls.restoreFullBackup"))));
-    await act(() => dispatch("click", Array.from(container.getElementsByTagName("form")[0]!.getElementsByTagName("button")).find(x => x.textContent === say("common.close"))));
+    await act(() => dispatch("click", Array.from(container.getElementsByTagName("button")).find(x => x.textContent === say("common.close"))));
     await act(async () => finish({ roomId: "garden", cached: false }));
     expect(onClosedOutcome).toHaveBeenCalledExactlyOnceWith("Garden.zip", undefined, "channel.backupControls.roomRestoredWithoutFiles");
     expect(onCreated).not.toHaveBeenCalled();
@@ -325,6 +331,106 @@ test.each(["person", "site"])("the room creation draft and unsubmitted archives 
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
+test("room creation retires draft and stale inspections across return-to-owner and permission loss", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  type CopyInspection = { settings: { name: string }; retainedFileCount: number };
+  const pendingInspections: Array<(result: CopyInspection) => void> = [];
+  const inspectRoomCopy = vi.fn(() => new Promise<CopyInspection>(resolve => { pendingInspections.push(resolve); }));
+  const render = (person: string, creationPolicy: "ordinary" | "owner_only" = "ordinary") => act(() => {
+    const channel = { self: { id: person }, state: { channel: { id: "home", hostingMode: "lightweight" } },
+      connection: "connected", pending: new Set(), inspectRoomCopy } as unknown as ChannelController;
+    root.render(createElement(ChannelRoomCreateDialog, { channel, creationPolicy, onClose() {}, onCreated() {} }));
+  });
+  const selectCopy = (name: string) => {
+    const home = Array.from(container.getElementsByTagName("*")).find(node => node.getAttribute("class") === "c3-room-copy-source")!;
+    const input = home.getElementsByTagName("input")[0]!;
+    Object.assign(input, { type: "file", files: [new File(["fixture"], name)] });
+    return act(() => dispatch("change", input));
+  };
+  const copyButton = () => Array.from(container.getElementsByTagName("button"))
+    .find(button => button.textContent === say("room.copy.load"));
+  const hasInput = (value: string) => Array.from(container.getElementsByTagName("input"))
+    .some(node => (node as unknown as HTMLInputElement).value === value);
+  try {
+    await render("alice", "ordinary");
+    await selectCopy("alice-1.zip");
+    expect(copyButton()?.hasAttribute("disabled")).toBe(true);
+
+    // Owner switch A -> B -> A while A's inspection is still pending.
+    await render("bob", "ordinary");
+    await render("alice", "ordinary");
+    expect(copyButton()?.hasAttribute("disabled")).toBe(false);
+
+    // A starts a newer inspection before the superseded one finishes.
+    await selectCopy("alice-2.zip");
+    expect(copyButton()?.hasAttribute("disabled")).toBe(true);
+    await act(async () => pendingInspections[0]({ settings: { name: "Stale Alice" }, retainedFileCount: 1 }));
+    expect(hasInput("Stale Alice")).toBe(false);
+    expect(container.textContent).not.toContain("alice-1.zip");
+    expect(copyButton()?.hasAttribute("disabled")).toBe(true);
+
+    await act(async () => pendingInspections[1]({ settings: { name: "Fresh Alice" }, retainedFileCount: 2 }));
+    expect(hasInput("Fresh Alice")).toBe(true);
+    expect(container.textContent).toContain("alice-2.zip");
+    expect(copyButton()?.hasAttribute("disabled")).toBe(false);
+
+    // Permission loss ordinary -> owner_only -> ordinary retires draft, copy and pending inspection.
+    await selectCopy("before-lock.zip");
+    await render("alice", "owner_only");
+    expect(container.getElementsByTagName("form")).toHaveLength(0);
+    await render("alice", "ordinary");
+    expect(hasInput("Fresh Alice")).toBe(false);
+    expect(container.textContent).not.toContain("alice-2.zip");
+    await act(async () => pendingInspections[2]({ settings: { name: "Locked Draft" }, retainedFileCount: 3 }));
+    expect(hasInput("Locked Draft")).toBe(false);
+    expect(container.textContent).not.toContain("before-lock.zip");
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("room creation decodes, crops and submits a room picture without aborting", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const createRoom = vi.fn(async () => "garden"), onCreated = vi.fn(), onClose = vi.fn();
+  let finishImage!: (image: HTMLImageElement) => void;
+  let decodeSignal: AbortSignal | undefined;
+  vi.spyOn(identityImages, "openIdentityImage").mockImplementation((_file, signal) => {
+    decodeSignal = signal;
+    return new Promise(resolve => { finishImage = resolve; });
+  });
+  vi.spyOn(identityImages, "encodeIdentityImage").mockReturnValue("data:image/png;base64,aWNvbg==");
+  const channel = { connection: "connected", pending: new Set(), createRoom,
+    self: { id: "visitor" }, state: { channel: { id: "home", hostingMode: "lightweight" } } } as unknown as ChannelController;
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const submit = () => buttons().find(button => button.getAttribute("type") === "submit")!;
+  try {
+    await act(() => root.render(createElement(ChannelRoomCreateDialog, {
+      channel, creationPolicy: "ordinary", onCreated, onClose,
+    })));
+    const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
+    await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Garden" })));
+    expect(submit().hasAttribute("disabled")).toBe(false);
+
+    const imageInput = Array.from(container.getElementsByTagName("input")).find(input => input.getAttribute("accept") === "image/*")!;
+    await act(() => dispatch("change", Object.assign(imageInput, { type: "file", files: [new File(["image"], "room.png", { type: "image/png" })] })));
+    expect(decodeSignal?.aborted).toBe(false);
+    expect(submit().hasAttribute("disabled")).toBe(true);
+
+    await act(async () => finishImage({ src: "blob:room", naturalWidth: 128, naturalHeight: 128 } as HTMLImageElement));
+    expect(decodeSignal?.aborted).toBe(false);
+    const apply = buttons().find(button => button.textContent === say("channel.identity.cropApply"));
+    expect(apply).toBeDefined();
+    await act(() => dispatch("click", apply!));
+    expect(createRoom).not.toHaveBeenCalled();
+    expect(submit().hasAttribute("disabled")).toBe(false);
+
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(createRoom).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: "Garden", picture: "data:image/png;base64,aWNvbg==",
+    }));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith("garden");
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
 test("site settings saves both tabs from the backup tab and closes", async () => {
   const { root, container, dispatch } = mountReactDOM();
   const updateDomain = vi.fn(), setRoomCreationPolicy = vi.fn();
@@ -353,6 +459,7 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
     await act(() => dispatch("click", tab(say("channel.siteSettings.backup"))));
     const save = buttons().find(node => node.textContent === say("channel.siteSettings.save"));
     expect(save).toBeDefined();
+    expect(save?.getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
     for (let parent = save?.parentNode; parent && "hasAttribute" in parent; parent = parent.parentNode) {
       expect((parent as typeof save)?.hasAttribute("hidden")).toBe(false);
     }

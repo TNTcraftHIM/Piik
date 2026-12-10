@@ -1,3 +1,13 @@
+declare global {
+  interface Window {
+    piikAndroidPickerHandoff?: object;
+  }
+}
+
+export function hasAndroidPickerHandoff(): boolean {
+  return typeof window !== "undefined" && window.top === window && !!window.piikAndroidPickerHandoff;
+}
+
 // Android intents only foreground Piik. App-owned pending requests still own
 // permission, and the normal loopback approval/health checks own Site access.
 export function androidAppIntent(action: unknown, userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent): string | null {
@@ -11,6 +21,8 @@ export function androidAppIntent(action: unknown, userAgent = typeof navigator =
 // decline the handoff; the existing confirmation control remains available.
 export function activateNativePicker(action: unknown): void {
   const intent = androidAppIntent(action);
-  if (!intent || !navigator.userActivation?.isActive) return;
+  if (!intent) return;
+  const embeddedPicker = intent.startsWith("intent://media/") && hasAndroidPickerHandoff();
+  if (!embeddedPicker && !navigator.userActivation?.isActive) return;
   try { window.location.assign(intent); } catch { /* Continue with manual confirmation. */ }
 }

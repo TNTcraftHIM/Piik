@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { isBetterVideoCodec, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
+import { floorVideoCodecs, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
 import { PrivateWatchPreview } from "./PrivateWatchPreview";
 import { WatchEmbedPreview } from "./WatchEmbedPreview";
 import { canMoveWatchEmbed, watchEmbed } from "../watch-embed-source";
@@ -14,12 +14,13 @@ import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { joinCompleteSentences, useCopy } from "../../ui/copy";
+import { protectFormComposition } from "../../ui/shortcut-key";
 import { SharingSettings } from "../../components/living/SharingSettings";
 import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
-import type { AppPageMediaSelection, NativeCaptureSources } from "../app-link";
+import { supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureSources } from "../app-link";
 import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
@@ -67,7 +68,6 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
   const { error, run } = useSettingsAction(open);
   const pending = channel.pending.has(`title:${sharing.id}`);
   const automatic = screenTitle({ ...sharing, title: null }, t);
-  const { message } = channelErrorPresentation(error, t);
   const close = () => {
     const disclosure = details.current;
     if (!disclosure) return;
@@ -83,7 +83,7 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
     {open && <form onSubmit={event => {
       event.preventDefault();
       void run(() => channel.setScreenTitle(sharing.id, draft.trim() || null), close);
-    }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
+    }} onKeyDownCapture={protectFormComposition}>
       <label htmlFor={id}>{t("screen.shareTitle")}</label>
       <span className="lr-input"><input id={id} value={draft} maxLength={MAX_NAME_UNITS} placeholder={automatic}
         autoComplete="off" disabled={disabled || pending} onChange={event => setDraft(event.target.value)} aria-describedby={`${id}-help`} /></span>
@@ -93,7 +93,7 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
         <Btn icon="check" type="submit" cap={{ text: t("screen.save") }} title={{ text: t("screen.saveTitle") }}
           tone="primary" size="compact" busy={pending} disabled={disabled || pending} />
       </div>
-      {message && <p className="c3-settings-error" role="alert">{message}</p>}
+      <ChannelSettingsError error={error} />
     </form>}
   </details>;
 }
@@ -169,9 +169,13 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const encodingBusy = !!sharing && channel.pending.has(`codec:${sharing.id}`);
   const encoderLocked = sharing ? t("host.advanced.lockedWhileSharing") : undefined;
   const encodingExecution = (sharing ? channel.screenEncodingExecution(sharing.id) : undefined) ?? channel.encodingExecution;
-  const softwareAvailable = sources.kind === "ready" && (codecMode === "auto" ? sources.softwareEncodingCodecs.length > 0 : sources.softwareEncodingCodecs.includes(codecMode));
+  const softwareAvailable = sources.kind === "ready" && supportsSoftwareCaptureEncoding(sources.softwareEncodingCodecs, codecMode);
   const canChooseExecution = appConnected && sources.kind === "ready" && sources.codecs.length > 0
     && (sharing ? !!selectedNative?.current && !externalInput : sources.sources.length > 0 && !externalInput);
+  const showExecution = canChooseExecution || encodingExecution !== "auto" && !externalInput && (!sharing || selectedNative?.current);
+  const executionUnavailable = canChooseExecution ? undefined
+    : t(!appConnected ? "channel.error.appDisconnected" : sources.kind === "loading"
+      ? "host.sourcePicker.loading" : "channel.error.captureEncodingUnsupported");
   const pickerSources: NativeSourceList = !appConnected && sources.kind === "ready" ? { kind: "unavailable" } : sources.kind === "ready" &&
     (!(codecMode === "auto" ? sources.codecs.length > 0 : sources.codecs.includes(codecMode)) || (encodingExecution === "software" && !softwareAvailable))
     ? { kind: "unsupported" } : sources;
@@ -419,25 +423,28 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
-        : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending} connection={directLimit}
-        presets={<QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
-          onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} />}
-        pictureSummary={<PictureSettingsSummary value={screenQuality?.applied ?? quality} />}
-        picture={<>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
+        : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
+        presets={settingsOpen ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
+          onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
+        pictureSummary={settingsOpen ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
+        picture={settingsOpen ? <>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
           onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
           <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
           onChange={resolution => setQuality({ ...quality, resolution })} />
           <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
             onChange={next => setQuality({ ...quality, ...next })} />
           <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
-            formats={activeCodec?.formats ?? sendableBetterVideoCodecs().concat(sources.kind === "ready" ? sources.codecs.filter(isBetterVideoCodec) : [])}
+            unavailableReason={t(sources.kind === "loading" ? "host.sourcePicker.loading"
+              : selectedNative?.current ? "channel.error.captureCodecUnsupported" : "channel.error.videoCodecUnsupported")}
+            formats={activeCodec?.formats ?? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs(), ...(appConnected && sources.kind === "ready" ? sources.codecs : [])]}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
-          {canChooseExecution && <EncodingExecutionControl value={encodingExecution} lockedReason={sharing && channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked}
-            softwareAvailable={softwareAvailable}
+          {showExecution && <EncodingExecutionControl value={encodingExecution}
+            lockedReason={sharing ? executionUnavailable ?? (channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked) : undefined}
+            manualUnavailableReason={executionUnavailable} softwareAvailable={softwareAvailable}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
-            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</>}
-        audio={sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) && <>
+            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</> : undefined}
+        audio={settingsOpen && sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) ? <>
           {actionTarget && selectedNative && canAdjustComputerSound && sources.kind === "ready" &&
             <div className="lr-door-group lr-source-audio-settings">
               {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
@@ -463,14 +470,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
             onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
           <ChannelSettingsError error={microphoneAction.error} />
-        </>}
-        audioQualitySummary={<span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span>}
-        audioQuality={<AudioBitrateControl value={audioBitrate}
+        </> : undefined}
+        audioQualitySummary={settingsOpen ? <span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span> : undefined}
+        audioQuality={settingsOpen ? <AudioBitrateControl value={audioBitrate}
           disabled={disabled || busy || qualityPending}
           onChange={bitrate => {
             if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
             else setQuality({ ...quality, maxAudioBitrate: bitrate });
-          }} />} />}</>}
+          }} /> : undefined} />}</>}
       </div>
       </div>
     </div>
@@ -677,18 +684,16 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
           cancel={lone ? cancelAction : undefined}
           onInspect={(choiceId, signal) => run(async () => {
             const catalog = await channel.inspectWatchMpdSource(activity!.roomId, activityId, choiceId, signal);
-            if (!signal.aborted) setSources(previous => {
-              if (!previous) return previous;
-              for (const value of previous.mpd) { delete value.catalog; delete value.error; }
-              const choice = previous.mpd.find(value => value.candidate.id === choiceId);
-              if (choice) choice.catalog = catalog;
-              return { ...previous };
+            if (!signal.aborted) setSources(previous => previous && {
+              ...previous,
+              mpd: previous.mpd.map(({ catalog: _catalog, error: _error, ...rest }) =>
+                rest.candidate.id === choiceId ? { ...rest, catalog } : rest),
             });
           })} />}
         {!sources.choices.length && !sources.indexed.length && !sources.mpd.length && <p role="status">{t("watch.forward.none")}</p>}
         {!lone && cancelAction}
       </>}
-    {failure && <p className="c3-settings-error" role="alert">{channelErrorPresentation(failure, t).message}</p>}
+    <ChannelSettingsError error={failure ?? null} />
   </div>;
 }
 
@@ -956,7 +961,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
       event.preventDefault();
       // One address and one press: which kind of address it is, and how it reaches people, is the session's to find out.
       if (sourceTarget) void run(() => channel.watchTogether(roomId, sourceTarget, url.trim()), outcome => { if (outcome === "started") onClose(); });
-    }} onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }}>
+    }} onKeyDownCapture={protectFormComposition}>
       <p>{t("watch.urlHelp")}</p>
       {appPageAvailable && currentPageAvailable && <Btn icon="window" quiet size="compact" title="watch.chooseOnCurrentPage"
         cap="watch.chooseOnCurrentPage" disabled={busy} onClick={() => {

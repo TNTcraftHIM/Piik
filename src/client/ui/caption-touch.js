@@ -1,4 +1,4 @@
-﻿// Source WebViews supply only movement; the host binds each request to its own window.
+// Source WebViews supply only movement; the host binds each request to its own window.
 export function installCaptionTouch(bar, excluded) {
   const listeners = new AbortController();
   const options = { signal: listeners.signal };

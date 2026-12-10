@@ -155,7 +155,7 @@ export function Glyph({
 
   useEffect(() => {
     const graphic = graphicRef.current;
-    if (!draw || !graphic?.closest(":is(button, a):is(.lr-btn.is-primary, .lr-join-go, .lr-tv-overlay)")) return;
+    if (!draw || !graphic?.closest(":is(button, a):is(.lr-btn.is-primary, .lr-tv-overlay)")) return;
     return bindSvgReplayOnPointerEnter(graphic, () =>
       !graphic.getAnimations({ subtree: true }).some(animation => animation.playState === "running"));
   }, [draw]);

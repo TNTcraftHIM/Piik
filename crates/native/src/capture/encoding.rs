@@ -49,7 +49,7 @@ impl Shared {
     pub(super) fn publish_implementation(&self, implementation: EncoderImplementation) {
         self.state.lock().unwrap().implementation = Some(implementation);
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "macos"))]
     pub(super) fn retire_implementation(&self) {
         self.state.lock().unwrap().implementation = None;
     }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { windowAppearance } from "./window-appearance";
 
 // Geometry, focus and visibility follow the document displaying a surface.
@@ -28,31 +28,43 @@ export function usePanelWindow(enabled: boolean, onDocument?: (owner: Document) 
   const callbacks = useRef({ onDocument, onNativeReady });
   useLayoutEffect(() => { callbacks.current = { onDocument, onNativeReady }; }, [onDocument, onNativeReady]);
   const [surfaceDocument, setSurfaceDocument] = useState<Document | null>(null);
+  const surfaceDocumentRef = useRef<Document | null>(null);
   const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
   const [failed, setFailed] = useState(false);
   useLayoutEffect(() => {
     if (!container || !slot.current) return;
     slot.current.append(container);
     return () => { lifetime.current?.abort(); container.remove(); };
   }, [container]);
-  async function open(size?: PanelSize) {
-    if (!container || opening) return;
+  const open = useCallback(async (size?: PanelSize) => {
+    if (!container || openingRef.current) return;
     const controller = new AbortController();
     lifetime.current = controller;
+    openingRef.current = true;
     setOpening(true); setFailed(false);
     try {
       await openPanelWindow(container, controller.signal, owner => {
+        surfaceDocumentRef.current = owner;
         setSurfaceDocument(owner); callbacks.current.onDocument?.(owner);
       }, size, owner => callbacks.current.onNativeReady?.(owner));
     } catch { if (!controller.signal.aborted) setFailed(true); }
-    finally { if (!controller.signal.aborted) setOpening(false); }
-  }
-  function close() {
+    finally {
+      if (!controller.signal.aborted) {
+        openingRef.current = false;
+        setOpening(false);
+      }
+    }
+  }, [container]);
+  const close = useCallback(() => {
     lifetime.current?.abort();
+    const hadSurface = surfaceDocumentRef.current !== null;
+    surfaceDocumentRef.current = null;
+    openingRef.current = false;
     setSurfaceDocument(null);
-    if (surfaceDocument) callbacks.current.onDocument?.(container?.ownerDocument ?? document);
+    if (hadSurface) callbacks.current.onDocument?.(container?.ownerDocument ?? document);
     setOpening(false); setFailed(false);
-  }
+  }, [container]);
   return { container, slot, surfaceDocument, opening, failed, open, close,
     detached: Boolean(surfaceDocument && surfaceDocument !== document) };
 }

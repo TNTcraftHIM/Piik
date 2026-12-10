@@ -267,12 +267,12 @@ impl InputRouting {
 
 #[wasm_bindgen]
 pub fn encode_control(frame: &str) -> Result<Vec<u8>, JsValue> {
-    conversation::encode_control(&parse(frame)?).map_err(error)
+    byte_delivery::encode_control(&parse(frame)?).map_err(error)
 }
 
 #[wasm_bindgen]
 pub fn decode_control(bytes: &[u8]) -> Result<String, JsValue> {
-    encode(&conversation::decode_control(bytes).map_err(error)?)
+    encode(&byte_delivery::decode_control(bytes).map_err(error)?)
 }
 
 /// Browser bindings for the shared room dispatch; the core owns its pending turn.
@@ -402,7 +402,6 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "PROFILE_PAGE_SIZE": PROFILE_PAGE_SIZE,
         "CHANNEL_EVENT_BYTES": wire::CHANNEL_MESSAGE_BYTES,
         "CONVERSATION_FRAME_BYTES": conversation::CONVERSATION_FRAME_BYTES,
-        "MAX_ID_BYTES": wire::ID_BYTES,
         "MAX_NAME_UNITS": wire::NAME_UTF16_LIMIT,
         "MAX_SHORT_KEY_BYTES": wire::SHORT_KEY_BYTES,
         "IDENTITY_IMAGE_URL_BYTES": wire::IDENTITY_IMAGE_URL_BYTES,
@@ -424,7 +423,14 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "INPUT_FRAME_BYTES": input::INPUT_FRAME_BYTES,
         "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,
         "REMOTE_TEXT_BYTES": input::INPUT_TEXT_BYTES,
+        "INTERACTION_REACTIONS": conversation::INTERACTION_REACTIONS,
+        "HISTORY_INLINE_IMAGES": conversation::HISTORY_INLINE_IMAGES,
     }))
+}
+
+#[wasm_bindgen]
+pub fn range_bytes() -> usize {
+    byte_delivery::RANGE_BYTES
 }
 
 #[wasm_bindgen]
@@ -432,7 +438,7 @@ pub fn data_frame_bytes(bulk: bool) -> usize {
     if bulk {
         byte_delivery::FRAME_BYTES
     } else {
-        conversation::CONTROL_FRAME_BYTES
+        byte_delivery::CONTROL_FRAME_BYTES
     }
 }
 
@@ -444,7 +450,7 @@ pub fn read_window() -> usize {
 
 #[wasm_bindgen]
 pub fn control_queue_frames() -> usize {
-    piik_core::conversation::CONTROL_QUEUE
+    byte_delivery::CONTROL_QUEUE
 }
 
 #[wasm_bindgen]
@@ -647,7 +653,7 @@ impl ByteDelivery {
     }
     /// A message from the peer's control lane, as it arrived.
     pub fn control(&mut self, peer: &str, frame: &str) -> Result<Vec<JsValue>, JsValue> {
-        let frame = conversation::decode_control(frame.as_bytes()).map_err(error)?;
+        let frame = byte_delivery::decode_control(frame.as_bytes()).map_err(error)?;
         effects(self.core.control(uuid(peer, "invalid_peer")?, frame))
     }
     /// A message from the peer's bulk lane. An error is a malformed frame.

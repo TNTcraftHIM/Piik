@@ -21,6 +21,7 @@ export function downloadBlob(blob: Blob, filename: string, options: DownloadOpti
   if (!view || view.closed) throw new Error("download_unavailable");
   options.signal?.throwIfAborted();
   const native = view.piikNativeDownloads === true;
+  const observed = native && Boolean(options.outcome || options.progress || options.rememberSaved);
   const url = view.URL.createObjectURL(blob);
   const link = owner.createElement("a");
   link.href = url; link.download = filename;
@@ -53,18 +54,24 @@ export function downloadBlob(blob: Blob, filename: string, options: DownloadOpti
     options.outcome?.(state);
   };
   try {
-    if (native && (options.outcome || options.progress || options.rememberSaved)) {
-      link.hidden = true; link.dataset.piikDownload = "";
+    if (observed) {
+      link.dataset.piikDownload = "";
       if (options.rememberSaved && typeof view.piikRevealDownload === "function") link.dataset.piikRemember = "";
       link.addEventListener("piik-native-download", result);
       view.addEventListener("pagehide", retire, { once: true });
       options.signal?.addEventListener("abort", close, { once: true });
-      owner.body.append(link);
-      options.outcome?.("requested");
     }
+    if (native) {
+      link.hidden = true;
+      owner.body.append(link);
+    }
+    if (observed) options.outcome?.("requested");
     options.signal?.throwIfAborted();
     link.click();
     if (!native) options.outcome?.("dispatched");
   } catch (error) { close(); throw error; }
-  finally { view.setTimeout(() => view.URL.revokeObjectURL(url), 0); }
+  finally {
+    if (native && !observed) link.remove();
+    view.setTimeout(() => view.URL.revokeObjectURL(url), 0);
+  }
 }

@@ -90,6 +90,13 @@ export function betterCodecPreferences(floor: BrowserVideoCodec, family: BetterV
   return better.length && floors ? [...better, ...floors] : undefined;
 }
 
+/** A supply's own section: its family alone, fixed for as long as it is declared. */
+export function supplyCodecPreferences(family: BetterVideoCodec) {
+  const all = videoCapabilities();
+  const better = all.filter(codec => matchesVideoCodec(codec, family));
+  return better.length ? [...better, ...repairCodecs(all)] : undefined;
+}
+
 /** The formats among these that carry a better picture, of whichever family. */
 export function betterVideoFormats<Format extends RTCRtpCodec>(codecs: readonly Format[]): Format[] {
   return codecs.filter(codec => BETTER_VIDEO_CODECS.some(family => matchesVideoCodec(codec, family)));

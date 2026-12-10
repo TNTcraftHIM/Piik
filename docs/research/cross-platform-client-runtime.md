@@ -116,15 +116,25 @@ The recorder extracts these fixed facts without copying provider text or URLs.
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
 entry is available to copy as soon as cloudflared assigns a valid origin and
-registers a connection. The App asks the public origin for its own health marker
-in the background for up to 30 seconds. The launcher shows whether it answered
-from this computer once that check finishes. Replacing the tunnel or losing
-its process retires the check with the address.
+registers a connection. A person can explicitly check the public origin for
+Piik's health marker. The launcher labels that result as the last check from
+this device; it does not automatically probe each new address. A result for a
+replaced address cannot change the current invitation.
 
 Before an address is published, the App retries a failed provider attempt with
 exponential backoff, until success or cancellation. Invitations and address
-management report that the App is retrying. A missing or inaccessible helper
-requires local repair.
+management report that the App is retrying; address management shows the actual
+attempt and remaining wait. A missing or inaccessible helper requires local repair.
+For an observed allocation HTTP 429, the existing owner uses the randomized
+exponential backoff from Cloudflare's own
+[Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2):
+5–10, 10–20, 20–40, then 30–60 seconds between failures. Piik continues until
+success or cancellation; the upstream test's attempt limit is not a product rule.
+Other retryable failures retain the ordinary 2, 4, 8, 16, then 32-second backoff.
+These are retry policies, not a provider cooldown guarantee. The
+[packaged helper](https://github.com/cloudflare/cloudflared/blob/2026.12.0/cmd/cloudflared/tunnel/quick_tunnel.go#L132-L153)
+does not surface response headers, including an optional
+[`Retry-After`](https://www.rfc-editor.org/rfc/rfc6585#section-4).
 
 cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)
@@ -206,7 +216,8 @@ is a public example of inline notes and explicit restart.
 
 ## Android Capture Bridge Assessment
 
-The Android App presents the shared Web UI in the system browser; the
+The Android App presents the shared Web UI in the system WebView, with an
+external browser as another entry; the
 [Android runtime reference](../../mobile/README.md) owns its structure. These
 platform facts bound it:
 
@@ -218,11 +229,11 @@ platform facts bound it:
   and the source application's capture policy.
 - Android's [audio-input sharing policy](https://developer.android.com/media/platform/sharing-audio-input)
   limits concurrent microphone input across separate apps. System echo
-  processing does not make the App's microphone and the browser's room voice
-  share one capture or remove that limit.
+  processing does not make the App's microphone and an external browser's room
+  voice share one capture or remove that limit.
 - [Background activity restrictions](https://developer.android.com/guide/components/activities/secure-bal)
-  prevent opening the consent UI behind the browser, so each new recording
-  uses a user-visible return to the App. Android can suspend or kill
+  prevent opening the consent UI behind an external browser, so each new
+  recording uses an explicit consent action in the App. Android can suspend or kill
   [cached processes](https://developer.android.com/guide/components/activities/process-lifecycle),
   so a foreground service, not a background Activity, keeps local rooms alive.
 - [Chrome Intents](https://developer.chrome.com/docs/android/intents) let an

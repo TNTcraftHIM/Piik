@@ -90,6 +90,69 @@ async fn native_carrier_respects_each_receivers_operating_envelope() -> Result<(
 }
 
 #[tokio::test]
+async fn native_picture_candidate_accepts_the_standard_av1_answer() -> Result<()> {
+    use crate::peer::tests::support::endpoint;
+
+    let mut config = str0m::format::CodecConfig::empty();
+    config.add_config(
+        47.into(),
+        Some(48.into()),
+        Codec::Av1,
+        Frequency::NINETY_KHZ,
+        None,
+        FormatParams {
+            profile: Some(0),
+            level_idx: Some(5),
+            tier: Some(0),
+            ..Default::default()
+        },
+    );
+    let native_runtime = Runtime::ipv4_loopback();
+    let standard_runtime = Runtime::ipv4_loopback().with_codecs(config);
+    let (native, _native_events) = endpoint(&native_runtime, Uuid::new_v4()).await?;
+    let (standard, _standard_events) = endpoint(&standard_runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let candidate = Uuid::new_v4();
+        let _output = native.add_output(
+            candidate, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video,
+            "candidate".into(), vec![],
+        ).await?;
+        let offer = native.offer().await?.context("missing candidate offer")?;
+        let sdp = offer.sdp.context("missing candidate SDP")?;
+        let parsed = SdpOffer::from_sdp_string(&sdp)?;
+        let line = parsed.media_lines.iter().find(|line| line.direction() == Direction::SendOnly)
+            .context("missing candidate media section")?;
+        let offered = line.rtp_params();
+        for (pt, level, tier) in [(45, 31, 1), (47, 5, 0)] {
+            assert!(offered.iter().any(|p| {
+                let spec = p.spec();
+                spec.codec == Codec::Av1 && *p.pt() == pt && p.resend() == Some((pt + 1).into())
+                    && spec.format.profile == Some(0) && spec.format.level_idx == Some(level)
+                    && spec.format.tier == Some(tier)
+            }));
+        }
+        let answer = standard.accept(offer.kind, sdp).await?.context("missing candidate answer")?;
+        let answer_sdp = answer.sdp.context("missing answer SDP")?;
+        let parsed_answer = SdpAnswer::from_sdp_string(&answer_sdp)?;
+        let answered = parsed_answer.media_lines.iter().find(|media| media.mid() == line.mid())
+            .context("missing candidate answer media section")?;
+        assert_eq!(answered.direction(), Direction::RecvOnly);
+        let params = answered.rtp_params();
+        let [standard_format] = params.as_slice() else { anyhow::bail!("expected a standard-only AV1 answer") };
+        assert_eq!(codec(standard_format), codec(offered.iter().find(|p| *p.pt() == 47).unwrap()));
+        assert_eq!(standard_format.resend(), Some(48.into()));
+        native.accept(answer.kind, answer_sdp).await?;
+        assert_eq!(native.confirm(candidate).await?.flatten().as_deref(), Some([codec(standard_format)].as_slice()));
+        Ok(())
+    }.await;
+    native.close().await?;
+    standard.close().await?;
+    native_runtime.close().await;
+    standard_runtime.close().await;
+    result
+}
+
+#[tokio::test]
 async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result<()> {
     use crate::peer::tests::support::endpoint;
 
@@ -105,7 +168,7 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
             floor, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video, "floor".into(), vec![],
         ).await?;
         let _audio = publisher.add_output(
-            audio, crate::peer::codec(), MediaKind::Audio, "voice".into(), vec![],
+            audio, crate::peer::codec(), MediaKind::Audio, "floor".into(), vec![],
         ).await?;
         let _supply = publisher.add_carrier_output(
             output,
@@ -118,7 +181,6 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
         ).await?;
         let bindings = HashMap::from([
             ("floor".into(), (flow, None)),
-            ("voice".into(), (Uuid::new_v4(), None)),
             ("supply".into(), (flow, Some(CarrierFamily::Av1))),
         ]);
         let offer = publisher.offer().await?.context("missing supply offer")?;
@@ -157,32 +219,66 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
             ensure!(publisher.confirm(audio).await?.flatten().is_some());
         }
 
-        // Replace the reader while pause/resume coalesce before another offer.
-        let mid = supply.mid;
-        let mut old_reader = carrier.call(move |e| {
-            let remote = &e.remote_media[&mid];
-            let (tx, rx) = mpsc::channel(2);
-            e.tracks.insert(mid, TrackState {
-                since: Instant::now(),
-                track: Track {
-                    transport: e.handle.clone(),
-                    flow_id: remote.flow_id,
-                    carrier_family: remote.family,
-                    mid,
-                    stream: remote.stream.clone(),
-                    id: remote.id.clone(),
-                    kind: MediaKind::Video,
-                    rids: vec![],
-                    first_ssrc: 1,
-                    first_codec: RtpCodecParameters { rtp_codec: RtpCodec::default(), payload_type: 96 },
-                    packets: Arc::new(tokio::sync::Mutex::new(mpsc::channel(1).1)),
-                    encodings: Default::default(),
-                    reports: Default::default(),
-                },
-                tx,
-            });
-            Ok(rx)
+        async fn install_reader(carrier: &Transport, mid: Mid) -> Result<mpsc::Receiver<TrackEvent>> {
+            carrier.call(move |e| {
+                let remote = &e.remote_media[&mid];
+                let (tx, rx) = mpsc::channel(2);
+                e.tracks.insert(mid, TrackState {
+                    since: Instant::now(),
+                    track: Track {
+                        transport: e.handle.clone(),
+                        flow_id: remote.flow_id,
+                        carrier_family: remote.family,
+                        mid,
+                        stream: remote.stream.clone(),
+                        id: remote.id.clone(),
+                        kind: MediaKind::Video,
+                        rids: vec![],
+                        first_ssrc: 1,
+                        first_codec: RtpCodecParameters { rtp_codec: RtpCodec::default(), payload_type: 96 },
+                        packets: Arc::new(tokio::sync::Mutex::new(mpsc::channel(1).1)),
+                        encodings: Default::default(),
+                        reports: Default::default(),
+                    },
+                    tx,
+                });
+                Ok(rx)
+            }).await
+        }
+        let (floor_mid, floor_track) = carrier.call(|e| {
+            e.remote_media.iter().find(|(mid, remote)| remote.stream == "floor"
+                && e.rtc.media(**mid).is_some_and(|media| media.kind() == MediaKind::Video))
+                .map(|(mid, media)| (*mid, media.id.clone())).context("missing floor MID")
         }).await?;
+        let mut floor_reader = install_reader(&carrier, floor_mid).await?;
+        carrier.set_floor_receiving(HashSet::from([(floor_mid, floor_track.clone())])).await?;
+        let pause = carrier.offer().await?.context("missing floor pause offer")?;
+        // Scope returns while the pause answer is still in flight.
+        carrier.set_floor_receiving(HashSet::new()).await?;
+        let pause_answer = publisher.accept(pause.kind, pause.sdp.unwrap()).await?.context("missing floor pause answer")?;
+        ensure!(publisher.output_muted(floor).await?);
+        ensure!(publisher.confirm(audio).await?.flatten().is_some());
+        let pause_sdp = pause_answer.sdp.unwrap().lines()
+            .filter(|line| *line != format!("a=msid:floor {floor_track}"))
+            .collect::<Vec<_>>().join("\r\n") + "\r\n";
+        carrier.accept_flows(pause_answer.kind, pause_sdp, bindings.clone()).await?;
+        ensure!(carrier.ended_receivers().await?.is_empty());
+        ensure!(matches!(floor_reader.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        // An intervening publisher offer still declares its live sender.
+        let crossing = publisher.offer().await?.context("missing publisher reoffer")?;
+        let crossing_sdp = crossing.sdp.unwrap();
+        let parsed = SdpOffer::from_sdp_string(&crossing_sdp)?;
+        ensure!(parsed.media_lines.iter().any(|line| line.mid() == floor_mid && line.direction().is_sending()));
+        let resumed = carrier.accept_flows(crossing.kind, crossing_sdp, bindings.clone()).await?.context("missing floor resume answer")?;
+        publisher.accept(resumed.kind, resumed.sdp.unwrap()).await?;
+        ensure!(!publisher.output_muted(floor).await?);
+        ensure!(publisher.confirm(floor).await?.flatten().is_some());
+        ensure!(publisher.confirm(audio).await?.flatten().is_some());
+        ensure!(matches!(floor_reader.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+
+        // Replace the supply reader while pause and resume coalesce before another offer.
+        let mid = supply.mid;
+        let mut old_reader = install_reader(&carrier, mid).await?;
         ensure!(carrier.set_carrier_receiving(supply.clone(), false).await?);
         ensure!(carrier.set_carrier_receiving(supply.clone(), true).await?);
         ensure!(matches!(old_reader.try_recv(), Ok(TrackEvent::End)));
@@ -190,12 +286,14 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
         ensure!(carrier.carrier_supplies().await? == supplies);
 
         publisher.retire_output(output).await?;
+        publisher.retire_output(floor).await?;
         let offer = publisher.offer().await?.context("missing supply retirement offer")?;
         let mut remaining = bindings;
         remaining.remove("supply");
         carrier.accept_flows(offer.kind, offer.sdp.unwrap(), remaining).await?;
         ensure!(carrier.carrier_supplies().await?.is_empty());
         ensure!(!carrier.set_carrier_receiving(supply.clone(), true).await?);
+        ensure!(matches!(floor_reader.try_recv(), Ok(TrackEvent::End)));
         Ok(())
     }.await;
     publisher.close().await?;
@@ -219,8 +317,8 @@ async fn invalid_hevc_offer_keeps_baseline_video_and_opus() -> Result<()> {
         ).await?;
         let Description { kind, sdp } = left.offer().await?.context("missing offer")?;
         let sdp = sdp.context("missing SDP")?;
-        ensure!(sdp.contains("H265/90000") && sdp.contains("level-id=180"));
-        let invalid = sdp.replace("level-id=180", "level-id=invalid");
+        ensure!(sdp.contains("H265/90000") && sdp.contains("level-id=186"));
+        let invalid = sdp.replace("level-id=186", "level-id=invalid");
         let answer = right.accept(kind, invalid).await?.and_then(|answer| answer.sdp).context("missing answer")?;
         ensure!(!answer.contains("H265/90000"), "invalid HEVC was accepted");
         ensure!(answer.contains("H264/90000") && answer.contains("opus/48000/2"), "missing fallback media");
@@ -847,6 +945,7 @@ async fn install_retirement_pair(
                 Uuid::new_v4(),
                 Reader {
                     key: (Uuid::new_v4(), MediaKind::Video),
+                    mid: str0m::media::Mid::from("retiring"),
                     track: "retiring".into(),
                     stream: "retiring".into(),
                     task: reader,
@@ -1503,7 +1602,7 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
                             .context("missing profile")?,
                     );
                 }
-                Codec::H265 => hevc = params.spec().format.h265_profile_tier_level.is_some_and(|p| p.profile_id() == 1 && p.tier_flag() == 0 && p.level_id() == 180),
+                Codec::H265 => hevc = params.spec().format.h265_profile_tier_level.is_some_and(|p| p.profile_id() == 1 && p.tier_flag() == 0 && p.level_id() == 186),
                 Codec::Vp8 => vp8 = true,
                 Codec::Av1 => av1 = true,
                 Codec::Opus => opus = true,
@@ -2473,10 +2572,15 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
         let (_, scope) = message("scope owner")?;
         let record = |tag: &str| -> Result<Message> {
             let (bytes, _) = message(tag)?;
+            use piik_core::byte_delivery::{decode_control, ByteControl, ControlFrame};
+            let ControlFrame::File(ByteControl::Cancel { key, request_id }) =
+                decode_control(&bytes).map_err(anyhow::Error::msg)? else {
+                    anyhow::bail!("expected fixture control");
+                };
             Ok(Message {
                 bytes,
                 scope: scope.clone(),
-                report_failure: true,
+                report_failure: Some(crate::data::WriteFailure::Request { key: key.into(), request_id }),
             })
         };
 
@@ -2940,19 +3044,22 @@ async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result
         let twcc = |rate| RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
             estimate: Bitrate::bps(rate), can_probe: true,
         });
-        let stats = |loss| RtcEvent::PeerStats(PeerStats {
+        let stats = |rtt| RtcEvent::PeerStats(PeerStats {
             timestamp: Instant::now(), peer_bytes_rx: 0, peer_bytes_tx: 0, bytes_rx: 0, bytes_tx: 0,
-            bwe_tx: Some(Bitrate::bps(1_650_000)), egress_loss_fraction: loss,
-            ingress_loss_fraction: None, rtt: None, selected_candidate_pair: None,
+            bwe_tx: Some(Bitrate::bps(1_650_000)), egress_loss_fraction: None,
+            ingress_loss_fraction: None, rtt, selected_candidate_pair: None,
         });
+        assert_eq!(*bandwidth.borrow(), Estimate::Startup(300_000.0));
+        engine.event(twcc(300_000));
+        engine.event(stats(None));
         assert_eq!(*bandwidth.borrow(), Estimate::Startup(300_000.0));
         engine.event(twcc(1_700_000));
         engine.event(stats(None));
         assert_eq!(*bandwidth.borrow(), Estimate::Startup(1_700_000.0));
-        engine.event(stats(Some(0.0)));
+        engine.event(stats(Some(Duration::from_secs(2))));
         assert_eq!(*bandwidth.borrow(), Estimate::Feedback(1_700_000.0));
         engine.event(twcc(500_000));
-        engine.event(stats(Some(0.0)));
+        engine.event(stats(None));
         assert_eq!(*bandwidth.borrow(), Estimate::Feedback(500_000.0));
         assert_eq!(engine.peer_stats.as_ref().unwrap().bwe_tx, Some(Bitrate::bps(1_650_000)));
         Ok(())
@@ -2993,16 +3100,16 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
             writable: Arc::default(),
             waiting: HashSet::new(),
         });
-        let sample = |time, bytes, port, feedback| RtcEvent::PeerStats(PeerStats {
+        let sample = |time, bytes, port, feedback_rtt| RtcEvent::PeerStats(PeerStats {
             timestamp: now + Duration::from_millis(time),
             peer_bytes_rx: 0,
             peer_bytes_tx: bytes * 10,
             bytes_rx: 0,
             bytes_tx: bytes,
             bwe_tx: Some(Bitrate::bps(6_000_000)),
-            egress_loss_fraction: feedback,
+            egress_loss_fraction: None,
             ingress_loss_fraction: None,
-            rtt: None,
+            rtt: feedback_rtt,
             selected_candidate_pair: Some(CandidatePairStats {
                 protocol: Protocol::Udp,
                 local: CandidateStats { addr: ([127, 0, 0, 1], 30000).into() },
@@ -3038,7 +3145,7 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
             estimate: Bitrate::bps(2_000_000), can_probe: true,
         }));
-        engine.event(sample(500, 1_100, 30001, Some(0.0)));
+        engine.event(sample(500, 1_100, 30001, Some(Duration::from_millis(50))));
         engine.event(layer("lo", 500, 200, 2));
         assert!(engine.sender_rates().outputs.is_empty());
         engine.event(layer("hi", 500, 300, 3));

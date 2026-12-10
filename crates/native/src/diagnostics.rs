@@ -86,11 +86,6 @@ pub fn set_runtime_environment(environment: RuntimeEnvironment) {
 
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
-#[cfg(all(feature = "capture", target_os = "android"))]
-mod android;
-#[cfg(all(feature = "capture", target_os = "android"))]
-pub use android::save_download;
-
 #[cfg(all(feature = "capture", windows))]
 mod capture_frames;
 #[cfg(all(feature = "capture", windows))]
@@ -251,6 +246,24 @@ pub(crate) struct VideoAdmission {
 pub(crate) fn video_admission(sample: VideoAdmission) {
     if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
         buffer.sample_video(sample);
+    }
+}
+
+/// Samples complete encoded input access units admitted after RTP depacketization
+/// and codec recovery filtering, before downstream media processing.
+pub(crate) fn video_input_admission(source: Uuid, admitted_video_aus: u64, phase: &str) {
+    if let Some(buffer) = RECORDER.0.lock().unwrap().buffer.as_mut() {
+        let fact = serde_json::json!({
+            "event": "video_input_admission", "sourceId": source,
+            "admittedVideoAus": admitted_video_aus, "phase": phase,
+        });
+        buffer.push(
+            &Record::builder()
+                .level(log::Level::Info)
+                .args(format_args!("{fact}"))
+                .build(),
+            "piik.rtc",
+        );
     }
 }
 

@@ -62,7 +62,7 @@ import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews
 import { prepareHostedRoomArchive, readBackup, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
 import type { RetainedFile } from "./file-store";
-import { isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { floorVideoCodecs, isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 
 const credentialKey = "piik.channel.prototype.credential";
 const nameKey = "piik.channel.prototype.name";
@@ -78,7 +78,7 @@ interface RoomReading {
 
 type RoomBackupMetadata = Extract<BackupMetadata, { kind: "room" }>;
 type RoomHistorySource =
-  | { kind: "copy"; stage: BrowserRoomStage }
+  | { kind: "copy"; stage: BrowserRoomStage; app: ChannelApp | undefined }
   | { kind: "restore"; archive: Blob; stage?: BrowserRoomStage; owner?: {
       current(): void; native?: Pick<NativeRoomHosting, "restore">;
     } };
@@ -271,8 +271,7 @@ export class ChannelSession {
     failures: roomOpenFailures => this.patch({ roomOpenFailures }),
   });
   private app: ChannelApp | undefined;
-  private helperRead = 0;
-  private appHelper: string | null | undefined = null;
+  private appHelper?: { socket: WebSocket | null; sessionId: string; helperSessionId: string | null };
   private localNativeEndpoints = new Set<string>();
   private watching = new Map<string, ScreenWatch>();
   private historyOwner: string | undefined;
@@ -473,15 +472,17 @@ export class ChannelSession {
     }
     let browserScreenActive = false;
     const ownedScreens = new Set(this.app?.screens);
-    const pending = new Set(this.pendingActions);
+    const nextPending = new Set(this.pendingActions);
     for (const stage of this.stages.values()) for (const share of stage.screens.values()) {
       ownedScreens.add(share.id);
       const capture = share.browser;
       if (capture && (capture.admitted || capture.readmission) && capture.stream.getVideoTracks()[0]?.readyState === "live") browserScreenActive = true;
-      if (share.audioChange) pending.add(`source-audio:${share.id}`);
-      if (share.microphoneChange?.current()) pending.add(`source-microphone:${share.id}`);
-      if (share.qualityEdit?.current()) pending.add(`quality:${share.id}`);
+      if (share.audioChange) nextPending.add(`source-audio:${share.id}`);
+      if (share.microphoneChange?.current()) nextPending.add(`source-microphone:${share.id}`);
+      if (share.qualityEdit?.current()) nextPending.add(`quality:${share.id}`);
     }
+    const pending = nextPending.size === this.view.pending.size && [...nextPending].every(key => this.view.pending.has(key))
+      ? this.view.pending : nextPending;
     const localScreens = new Set(ownedScreens);
     for (const publication of (patch.state ?? this.view.state)?.publications ?? []) {
       if (publication.kind === "screen" && this.localNativeEndpoints.has(publication.sessionId)) localScreens.add(publication.id);
@@ -497,7 +498,7 @@ export class ChannelSession {
       nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
       nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       recoveringViews: this.following.recoveringViews(),
-      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: this.app?.connected ?? false,
+      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: !!this.app?.admittedEndpoint, appControlConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       diagnosticAppPort: this.app?.port,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
@@ -612,7 +613,9 @@ export class ChannelSession {
           const stage = this.stages.get(activity.roomId);
           const player = stage?.watch(activity.id), candidate = stage?.candidate(activity.id);
           const plan = state.watchBytes.find(value => value.activityId === activity.id);
-          return { roomId: activity.roomId, activityId: activity.id, byteSource: activity.byteSource ?? null, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
+          return { roomId: activity.roomId, activityId: activity.id, publisherSessionId: activity.sessionId,
+            viewers: activity.viewers.map(({ sessionId, state }) => ({ sessionId, state })),
+            byteSource: activity.byteSource ?? null, sourceKind: activity.source.kind, byteFormat: activity.byteSource?.format ?? null,
             directMediaAvailable: activity.source.kind === "media" || !!activity.source.mediaUrl,
             timeline: activity.playback.timeline, waitingForReplacement: !!this.following.waitingFor(activity.id),
             subscriptionMode: state.watchSubscriptions.find(value => value.id === activity.id)?.mode ?? null,
@@ -760,7 +763,7 @@ export class ChannelSession {
         this.readmitOwnedWatches();
         this.voice.readmitParticipation((roomId, signal, attempt) => this.admitRetainedSource(roomId, signal, attempt), this.reportActionError);
       }
-      void this.syncAppHelper(true);
+      this.syncAppHelper();
       void this.resumeWatches();
       const socket = this.socket, current = () => this.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
       void this.hosting.restore(event.sessionId, current, skipRestoreRoom);
@@ -791,6 +794,9 @@ export class ChannelSession {
       this.forwardingBudget?.capacity_reply(requestId);
       const request = this.requests.get(requestId);
       if (!request) {
+        if (result.type === "room_created" && this.view.state?.channel.hostingMode === "lightweight") {
+          this.write({ type: "cancel_room_creation", roomId: result.room.id });
+        }
         if (result.type === "error") {
           if (roomId !== undefined) this.readings.get(roomId)?.reader.undelivered(requestId);
           else for (const { reader } of this.readings.values()) {
@@ -856,13 +862,12 @@ export class ChannelSession {
       } else if (recovering && state.watchSubscriptions.some(value => value.id === activity.id))
         this.write({ type: "join_watch", roomId: room.id, id: activity.id, mode: null });
     }
-    const userId = state.sessions.find(session => session.id === sessionId)?.userId;
-    // Native can resume or replace its Domain endpoint while App control stays connected.
-    const refreshHelper = !restoring && this.app?.connected && state.sessions.some(endpoint =>
-      endpoint.id !== sessionId && endpoint.userId === userId && endpoint.online
-      && !previous?.sessions.some(prior => prior.id === endpoint.id && prior.online))
-      && (!this.appHelper || !previous?.sessions.some(endpoint => endpoint.id === this.appHelper && endpoint.online)
-        || !state.sessions.some(endpoint => endpoint.id === this.appHelper && endpoint.online));
+    const own = state.sessions.find(session => session.id === sessionId);
+    const userId = own?.userId;
+    const helper = this.app?.admittedEndpoint;
+    const refreshHelper = !restoring && (own?.helperSessionId !== previous?.sessions.find(endpoint => endpoint.id === sessionId)?.helperSessionId
+      || !!helper && state.sessions.some(endpoint => endpoint.id === helper && endpoint.online)
+        && !previous?.sessions.some(endpoint => endpoint.id === helper && endpoint.online));
     const readByRoom = this.readMarkers.project(state.channel.id, userId, state.channel.rooms);
     for (const stage of this.stages.values()) stage.reconcileBrowsers(state.publications);
     for (const [id, capture] of this.voiceCaptures) {
@@ -900,7 +905,8 @@ export class ChannelSession {
     if (!sameChannel) this.clearReadings();
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
     const freshBindings = new Set(state.channel.rooms.filter(room => room.delivery
-      && previousRooms?.find(previous => previous.id === room.id)?.delivery?.bindingId !== room.delivery.bindingId).map(room => room.id));
+      && (previousRooms ? previousRooms.find(previous => previous.id === room.id)?.delivery?.bindingId : this.readers.get(room.id)?.bindingId)
+        !== room.delivery.bindingId).map(room => room.id));
     for (const id of freshBindings) this.readers.get(id)?.close(new Error("room_unavailable"));
     for (const [id, request] of this.requests) if (request.bindingId
       && !state.channel.rooms.some(room => room.id === request.roomId && can(room, "read")
@@ -974,7 +980,7 @@ export class ChannelSession {
     }
     const historyProfiles = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
     void this.loadProfiles([...state.users.map(user => user.id), ...historyProfiles]).catch(() => {});
-    if (refreshHelper) void this.syncAppHelper(true);
+    if (refreshHelper) this.syncAppHelper();
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
       if (!restoring && room.available && previousRooms?.some(previous => previous.id === room.id && !previous.available)) this.voice.resumed(state, room.id);
@@ -1156,6 +1162,10 @@ export class ChannelSession {
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
     } else if (command.type === "link_state") {
       debugEvent("channel", "link-state-sent", { pairId: command.pairId, state: command.state });
+    } else if (command.type === "create_room" && command.requestId) {
+      debugEvent("channel", "create-room-sent", {
+        requestId: command.requestId, hostingMode: this.view.state?.channel.hostingMode,
+      });
     }
   }
 
@@ -1196,6 +1206,7 @@ export class ChannelSession {
     signal?.throwIfAborted();
     if (bindingId && command.type !== "chat" && reading !== this.readings.get(roomId!)) throw new DOMException("Read cancelled", "AbortError");
     if (this.view.connection !== "connected" || this.socket !== socket) throw new Error("disconnected");
+    if (!conversation && socket?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
     if (conversation && (!expectedBinding || this.conversationBinding(roomId) !== expectedBinding)) throw new Error("room_unavailable");
     const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish" || command.type === "voice" || command.type === "set_paused" || command.type === "set_title" || command.type === "set_screen_direct_limit" || command.type === "start_watch";
     const replyBinding = expectedBinding ?? (tracksRoomBinding
@@ -1427,7 +1438,7 @@ export class ChannelSession {
 
   private releaseApp(): void {
     this.nativeShares.clear();
-    this.appHelper = null;
+    this.appHelper = undefined;
     const app = this.app;
     this.app = undefined;
     app?.stopCaptures();
@@ -1457,7 +1468,13 @@ export class ChannelSession {
               for (const id of stage.screens.keys()) stage.forgetInactiveScreen(id);
             }
             this.patch({ remoteControls: new Map() });
-            void this.syncAppHelper();
+            this.syncAppHelper();
+          },
+          onEndpointChanged: () => {
+            if (this.app !== app || this.closed) return;
+            this.appHelper = undefined;
+            this.patch({});
+            this.syncAppHelper();
           },
           onCaptureState: (id, error) => {
             if (this.app !== app) return;
@@ -1501,7 +1518,7 @@ export class ChannelSession {
         void app.ready.then(() => {
           if (this.app !== app || this.closed) return;
           this.patch({});
-          void this.syncAppHelper();
+          this.syncAppHelper();
         }, () => {});
       }
     }
@@ -1538,27 +1555,24 @@ export class ChannelSession {
     this.media.refreshScreenBufferTarget();
   }
 
-  private async syncAppHelper(restoring = false): Promise<void> {
-    if (this.closed || this.view.connection !== "connected") return;
-    const socket = this.socket, sessionId = this.view.sessionId, read = ++this.helperRead;
-    const app = this.app?.connected ? this.app : undefined;
-    let helperSessionId: string | null = null;
-    if (app) {
-      try { helperSessionId = await app.localEndpoint(); }
-      catch { return; }
-    }
-    const current = () => read === this.helperRead && !this.closed && this.socket === socket && this.view.connection === "connected"
-      && this.view.sessionId === sessionId && (this.app?.connected ? this.app : undefined) === app;
-    if (!current()) return;
+  private syncAppHelper(): void {
+    const { sessionId, connection } = this.view;
+    if (this.closed || connection !== "connected" || !sessionId) return;
+    const app = this.app, socket = this.socket;
+    const helperSessionId = app?.admittedEndpoint ?? null;
+    const sessions = this.roomSnapshot?.sessions;
+    if (helperSessionId && !sessions?.some(endpoint => endpoint.id === helperSessionId && endpoint.online)) return;
     if (app && helperSessionId) this.rememberLocalEndpoint(app, helperSessionId);
-    const reported = this.roomSnapshot?.sessions.find(endpoint => endpoint.id === sessionId)?.helperSessionId ?? null;
-    if (this.appHelper === helperSessionId && (!restoring || reported === helperSessionId)) return;
-    this.appHelper = undefined;
-    // Routing assistance is independent of room admission and personal activity.
-    try {
-      await this.request({ type: "set_helper", helperSessionId });
-      if (current()) this.appHelper = helperSessionId;
-    } catch { /* A later connection or endpoint projection can retry. */ }
+    const reported = sessions?.find(endpoint => endpoint.id === sessionId)?.helperSessionId ?? null;
+    const pending = this.appHelper;
+    if (pending && pending.socket === socket && pending.sessionId === sessionId) {
+      if (pending.helperSessionId === helperSessionId) return;
+    } else if (reported === helperSessionId) return;
+    const operation = { socket, sessionId, helperSessionId };
+    this.appHelper = operation;
+    void this.request({ type: "set_helper", helperSessionId }).catch(() => {}).finally(() => {
+      if (this.appHelper === operation) this.appHelper = undefined;
+    });
   }
 
   inputPolicy = (publicationId: string, mode: RemoteControlMode, password?: string): Promise<void> =>
@@ -1971,12 +1985,15 @@ export class ChannelSession {
     const current = this.sessionContext(), socket = this.socket;
     const serverHosted = this.view.state!.channel.hostingMode === "hosted";
     let room: RoomSummary | undefined;
+    let dispatched = false;
     try {
       await this.request(createRoomCommand(settings, serverHosted), event => {
         if (event.type === "room_created") room = event.room;
-      });
+      }, undefined, { begin: () => { dispatched = true; } });
     } catch (error) {
-      if (error instanceof Error && error.message === "unknown_outcome") throw new RoomCreationInterrupted(undefined, false);
+      if (error instanceof Error && error.message === "room_created_connection_failed") throw new RoomCreationInterrupted(undefined, true);
+      if (error instanceof Error && (error.message === "unknown_outcome" || error.message === "room_creation_unconfirmed")
+        || serverHosted && dispatched && !(error instanceof ChannelCommandRejected)) throw new RoomCreationInterrupted(undefined, false);
       throw error;
     }
     try { current(); } catch (error) {
@@ -1990,7 +2007,7 @@ export class ChannelSession {
     } };
   }
   createRoom = (settings: RoomSettings): Promise<string> => this.action("create-room", async () => {
-    const app = this.app?.connected ? this.app : undefined;
+    const app = this.app?.admittedEndpoint ? this.app : undefined;
     const current = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     const { room, cancel } = await this.allocateRoom(settings);
     if (state.channel.hostingMode === "hosted") {
@@ -2002,7 +2019,7 @@ export class ChannelSession {
     try {
       current();
       if (app) {
-        if (this.app !== app || !app.connected) throw new Error("app_disconnected");
+        if (this.app !== app || !app.admittedEndpoint) throw new Error("app_disconnected");
         creation = "dispatched";
         const opened = await app.open({ ...settings, id: room.id });
         creation = "committed";
@@ -2396,6 +2413,7 @@ export class ChannelSession {
   importRoomCopy = (archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }> => this.roomArchiveAction(undefined, async () => {
     const current = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     if (state.channel.hostingMode === "hosted") return this.importHostedRoomCopy(archive, settings, current);
+    const app = this.app?.admittedEndpoint ? this.app : undefined;
     const runtime = await loadRoomHosting();
     const policy = await runtime.createRoomPolicy({ ...settings, id: crypto.randomUUID(), creatorId: self.id });
     current();
@@ -2419,7 +2437,7 @@ export class ChannelSession {
       cancelReservation = cancel;
       current();
       return await this.installRoomHistory({ kind: "room", version: 4, domainId: state.channel.id,
-        policy: { ...JSON.parse(policy), id: room.id }, retainedFiles: metadata.retainedFiles }, contents, { kind: "copy", stage });
+        policy: { ...JSON.parse(policy), id: room.id }, retainedFiles: metadata.retainedFiles }, contents, { kind: "copy", stage, app });
     } catch (error) {
       if (!roomRestoreRecovery(error)) cancelReservation?.();
       throw error;
@@ -2503,7 +2521,7 @@ export class ChannelSession {
     let committed: "local" | "accepted" | undefined;
     try {
       const check = this.sessionContext();
-      const app = this.app?.connected ? this.app : undefined;
+      const app = source.kind === "copy" ? source.app : this.app?.connected ? this.app : undefined;
       const native = owner?.native ?? (!owner && app ? { restore: (blob: Blob) => app.restoreRoom(blob) } : undefined);
       const previous = this.view.state?.channel.rooms.find(room => room.id === target);
       const oldBinding = previous?.delivery?.bindingId;
@@ -2515,7 +2533,9 @@ export class ChannelSession {
         const archive = source.kind === "restore" && (!source.stage || !metadata.retainedFiles.length)
           ? source.archive : await writeBackup({ ...metadata, retainedFiles: [] }, source.stage!.rows);
         check(); owner?.current();
-        if (!owner && (this.app !== app || !app?.connected)) throw new Error("app_disconnected");
+        if (!owner && (this.app !== app || !(source.kind === "copy" ? app?.admittedEndpoint : app?.connected))) {
+          throw new Error("app_disconnected");
+        }
         const restored = await native.restore(archive);
         committed = "accepted"; retainCreator?.();
         check();
@@ -4091,7 +4111,9 @@ export class ChannelSession {
   screenCodec = (publicationId: string) => {
     const share = this.screenStage(publicationId)?.screens.get(publicationId);
     return share && { mode: share.codecMode, primary: share.codec?.primary,
-      formats: share.browser ? sendableBetterVideoCodecs() : share.native ? this.app?.betterCaptureCodecs() ?? [] : [], editable: this.screenEncodingExecutionEditable(publicationId)
+      formats: share.browser ? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs()]
+        : share.native ? this.app?.captureFormats ?? [] : floorVideoCodecs("h264"),
+      editable: this.screenEncodingExecutionEditable(publicationId)
       || !!share.browser?.admitted && typeof RTCRtpSender !== "undefined" && typeof RTCRtpSender.getCapabilities === "function"
         && typeof RTCRtpSender.prototype?.setParameters === "function" };
   };

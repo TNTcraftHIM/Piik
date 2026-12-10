@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { Cap } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import type { HintKind } from "../../components/living/hints";
-import { useCopy } from "../../ui/copy";
+import { useCopy, type CopyKey } from "../../ui/copy";
+import type { UnsupportedVideoFormat } from "../../native/wire";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
@@ -11,16 +12,15 @@ import { navigateTabs } from "../../ui/tab-navigation";
 import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
-import { useLayerHistory } from "../../ui/layer-history";
+import { reloadFromRoomLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import { reloadFromRoomLayer } from "../use-room-pane";
 import "./channel-settings-dialog.css";
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children }: {
+export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children, footer }: {
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
-  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
+  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode; footer?: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -72,6 +72,7 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
         onClick={() => dialog.current?.close()} />}
     </header>
     <div className="c3-settings-content">{children}</div>
+    {footer && <footer className="c3-settings-footer"><div className="c3-form-actions">{footer}</div></footer>}
     {connection && connection !== "connected" && <p className="c3-settings-status" role="status">
       {t(connection === "reconnecting" ? "channel.previewPage.reconnecting" : connection === "closed" ? "channel.previewPage.disconnected" : "channel.previewPage.connecting")}
     </p>}
@@ -120,7 +121,9 @@ export function ChannelSettingsTabs<T extends string>({ id, label, tasks, select
 }
 
 /** The action owner supplies its failure; error copy stays shared with the page. */
-export function ChannelSettingsError({ error }: { error: ChannelErrorInput }) {
+export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat }: {
+  error: ChannelErrorInput; fallback?: CopyKey; unsupportedVideoFormat?: UnsupportedVideoFormat;
+}) {
   const { t } = useCopy();
   const code = typeof error === "string" ? error : error?.code;
   if (code === "deferred_module_load_failed") {
@@ -129,6 +132,6 @@ export function ChannelSettingsError({ error }: { error: ChannelErrorInput }) {
       <ChannelAction icon="refresh" quiet label={t("common.refresh")} onClick={() => reloadFromRoomLayer(window.location.href)} />
     </div>;
   }
-  const { message } = channelErrorPresentation(error, t);
+  const { message } = channelErrorPresentation(error, t, fallback, unsupportedVideoFormat);
   return message && <p className="c3-settings-error" role="alert">{message}</p>;
 }

@@ -196,11 +196,11 @@ impl Terminal {
     }
     pub fn ask_quit(&self, impact: super::QuitImpact) {
         let activity = match (impact.rooms, impact.sharing) {
-            (true, true) => "Rooms are online and sharing is active / 房间在线且正在分享",
-            (true, false) => "Rooms are online / 房间在线",
-            _ => "Sharing is active / 正在分享",
+            (true, true) => "Quitting will end your sharing and make rooms temporarily unavailable / 退出后，分享将结束，房间将暂时无法访问",
+            (true, false) => "Quitting will make rooms temporarily unavailable / 退出后，房间将暂时无法访问",
+            _ => "Quitting will end your current sharing / 退出后，当前分享将结束",
         };
-        self.message(&format!("{activity}. Quit? Y: quit / 退出 · Y!: quit and do not ask again / 退出且不再询问 · Enter: keep running / 继续运行"));
+        self.message(&format!("{activity}。 Quit? Y: quit / 退出 · Y!: quit and do not ask again / 退出且不再询问 · Enter: keep running / 继续运行"));
     }
     pub fn message(&self, message: &str) {
         eprintln!("\n{}", clean(message));

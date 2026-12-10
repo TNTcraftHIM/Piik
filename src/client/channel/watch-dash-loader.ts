@@ -1,11 +1,11 @@
 import { anySignal } from "../lib/abort-signal";
-﻿import type shaka from "shaka-player";
+import type shaka from "shaka-player";
 import {
   mediaFragmentBytes,
   mediaManifestBytes,
 } from "../../shared/media-resource";
 import { windowWatchReads, type WatchByteReader } from "./watch-resource";
-import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
+import { readWatchWindows, watchReadSize } from "./watch-read-windows";
 
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
 export function attachWatchDashReader(
@@ -85,7 +85,7 @@ export function attachWatchDashReader(
             ? mediaManifestBytes()
             : mediaFragmentBytes();
         if (requestedEnd !== undefined && requestedEnd - start > budget) throw new Error("watch_resource_limit");
-        const length = Math.min(WATCH_READ_SIZE, (requestedEnd ?? Infinity) - start);
+        const length = Math.min(watchReadSize(), (requestedEnd ?? Infinity) - start);
         const first = await bounded(id, start, length, signal);
         signal.throwIfAborted();
         const size = first.totalSize;

@@ -5,6 +5,7 @@ use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt};
 
 pub(super) struct Producer {
     pub control: ExternalControl,
+    pub(super) diagnostic_transport: Option<(Uuid, Uuid)>,
     video: Uuid,
     audio: Option<Uuid>,
     task: Option<JoinHandle<Option<String>>>,
@@ -15,6 +16,7 @@ impl Producer {
     pub(super) fn fixture(video: Uuid) -> Self {
         Self {
             control: ExternalControl(watch::channel(None).0, Default::default()),
+            diagnostic_transport: None,
             video,
             audio: None,
             task: None,
@@ -22,9 +24,12 @@ impl Producer {
         }
     }
     pub fn owns(&self, id: Uuid, kind: MediaKind) -> bool {
+        self.source_id(kind) == Some(id)
+    }
+    pub(super) fn source_id(&self, kind: MediaKind) -> Option<Uuid> {
         match kind {
-            MediaKind::Video => self.video == id,
-            MediaKind::Audio => self.audio == Some(id),
+            MediaKind::Video => Some(self.video),
+            MediaKind::Audio => self.audio,
         }
     }
     pub(super) fn retire_audio(&mut self, id: Uuid) {
@@ -66,6 +71,7 @@ impl Driver {
         self.cancelled_audio().await;
         self.check_local_preparation(&scope, replaces)?;
         let accepted = self.transport.accept_local_input(&offer).await?;
+        let diagnostic_transport = Some((accepted.transport.pair, accepted.transport.instance));
         let answer = accepted.answer.clone();
         let video = Uuid::new_v4();
         let audio = Uuid::new_v4();
@@ -95,6 +101,7 @@ impl Driver {
                 ended,
                 producer: LocalProducer::External(Producer {
                     control: control.clone(),
+                    diagnostic_transport,
                     video,
                     audio: Some(audio),
                     task: Some(task),
@@ -212,6 +219,23 @@ fn failure_reason(error: &anyhow::Error) -> &'static str {
     }
 }
 
+struct VideoInputAdmission {
+    source: Uuid,
+    count: u64,
+}
+
+impl VideoInputAdmission {
+    fn sample(&self, phase: &str) {
+        crate::diagnostics::video_input_admission(self.source, self.count, phase);
+    }
+}
+
+impl Drop for VideoInputAdmission {
+    fn drop(&mut self) {
+        self.sample("ended");
+    }
+}
+
 async fn receive_track(
     track: Track,
     publication: Uuid,
@@ -226,6 +250,8 @@ async fn receive_track(
     let ssrc = track.first_ssrc;
     let codec = track.first_codec.rtp_codec.clone();
     anyhow::ensure!(supported(&codec, kind), "external_codec_unsupported");
+    let mut video_admission = (kind == MediaKind::Video)
+        .then(|| VideoInputAdmission { source: id, count: 0 });
     let report = track.report(ssrc);
     let (keyframes, _) = watch::channel(0);
     let mut source = Source {
@@ -255,10 +281,15 @@ async fn receive_track(
         match event {
             TrackEvent::End => break,
             TrackEvent::Report(reports) => {
+                let mut matched = false;
                 for (received, at) in reports {
                     if received.ssrc == ssrc {
                         *report.lock().unwrap() = Some((received, at));
+                        matched = true;
                     }
+                }
+                if let Some(admission) = video_admission.as_ref().filter(|_| matched) {
+                    admission.sample("sample");
                 }
                 if kind == MediaKind::Video
                     && incoming.as_ref().is_none_or(Incoming::waiting_for_keyframe)
@@ -291,7 +322,10 @@ async fn receive_track(
                     let input = incoming.as_mut().unwrap();
                     input.push(sequence, time, packet);
                     while let Some(frame) = input.pop()? {
+                        let admission = video_admission.as_mut().unwrap();
+                        admission.count += 1;
                         if first {
+                            admission.sample("first");
                             first = false;
                             source.feed = SourceFeed::Video(input.video().clone());
                             sources
@@ -516,6 +550,7 @@ mod tests {
                 ended,
                 producer: LocalProducer::External(Producer {
                     control: control.clone(),
+                    diagnostic_transport: None,
                     video: video_id,
                     audio: Some(audio_id),
                     task: Some(tokio::spawn(async move {
@@ -605,6 +640,7 @@ mod tests {
         let (joining, joined) = oneshot::channel();
         let mut producer = Producer {
             control: ExternalControl(watch::channel(None).0, Default::default()),
+            diagnostic_transport: None,
             video: Uuid::new_v4(),
             audio: Some(Uuid::new_v4()),
             joining: Some(joining),
@@ -808,6 +844,27 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn external_generation_waits_for_complete_video_commits_without_capture_and_retires(
     ) -> Result<()> {
+        let admissions = || -> Result<Vec<serde_json::Value>> {
+            let mut bytes = Vec::new();
+            crate::diagnostics::snapshot().write_archive(
+                &mut bytes, "test", "revision", "fixture", crate::diagnostics::ExportOptions::default(),
+            )?;
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let events = serde_json::Deserializer::from_reader(archive.by_name("events.ndjson")?)
+                .into_iter::<serde_json::Value>();
+            let mut admissions = Vec::new();
+            for event in events {
+                let event = event?;
+                let Ok(fact) = serde_json::from_str::<serde_json::Value>(
+                    event["message"].as_str().unwrap_or_default(),
+                ) else { continue };
+                if fact["event"] == "video_input_admission" {
+                    admissions.push(fact);
+                }
+            }
+            Ok(admissions)
+        };
+        crate::diagnostics::install()?;
         let (mut driver, mut events, _commands, _stop) = crate::peer::tests::driver();
         let (sources, mut received) = mpsc::channel(16);
         driver.ready_sources = sources;
@@ -870,6 +927,7 @@ mod tests {
             assert_eq!(driver.sources.len(), 2);
             assert!(driver.sources.values().any(|source| matches!(source.feed, SourceFeed::Video(_))));
             assert!(driver.sources.values().any(|source| source.kind == MediaKind::Audio && matches!(source.feed, SourceFeed::Rtp { .. })));
+            let audio_source = driver.sources.values().find(|source| source.kind == MediaKind::Audio).unwrap().id.to_string();
             #[cfg(any(target_os="windows",target_os="linux",target_os="macos"))]
             assert!(driver.derived.contains_key(&prepared.lease.id));
             let output = driver.sources[&prepared.lease.id].video().unwrap().subscribe();
@@ -915,6 +973,36 @@ mod tests {
                     }
                 }
             }
+            // Keep the real sender alive but stop offering frames. Its next
+            // RTCP report must still produce an in-flight admission sample.
+            let video_source = prepared.lease.id.to_string();
+            let sample_count = || -> Result<usize> {
+                Ok(admissions()?.iter().filter(|fact| {
+                    fact["sourceId"] == video_source && fact["phase"] == "sample"
+                }).count())
+            };
+            let before = sample_count()?;
+            while sample_count()? <= before {
+                tick.reset_after(Duration::from_millis(100));
+                tick.tick().await;
+            }
+            let diagnostic = driver.local_diagnostics().await?;
+            let inputs = diagnostic["externalInputs"].as_array().context("external inputs")?;
+            let video_input = inputs.iter().find(|input| input["sourceId"] == video_source)
+                .context("video source SDK sample")?;
+            let audio_input = inputs.iter().find(|input| input["sourceId"] == audio_source)
+                .context("audio source SDK sample")?;
+            assert_eq!(video_input["media"], "video");
+            assert_eq!(audio_input["media"], "audio");
+            assert!(video_input["connectionId"].is_string());
+            assert_eq!(video_input["connectionId"], audio_input["connectionId"]);
+            for input in [video_input, audio_input] {
+                assert_eq!(input["publicationId"], scope.publication_id.to_string());
+                assert!(input["ageMs"].as_f64().is_some_and(|age| age >= 0.0));
+                assert!(input["bytes"].as_u64().is_some_and(|bytes| bytes > 0));
+                assert!(input["packets"].as_u64().is_some_and(|packets| packets > 0));
+            }
+            assert!(diagnostic["connections"].as_array().unwrap().is_empty());
             // The normal authoritative update retires the same local owner.
             driver.update(vec![], vec![], vec![], vec![]).await;
             while driver.local_producers.contains_key(&prepared.lease.id) {
@@ -922,7 +1010,25 @@ mod tests {
             }
             assert_eq!(prepared.lease.ended.take().unwrap().await?, Err("room_unavailable".into()));
             assert!(driver.sources.is_empty());
+            assert!(driver.local_diagnostics().await?["externalInputs"].as_array().unwrap().is_empty());
             driver.reconcile_encodings().await;
+            let mut first = None;
+            let mut sample = None;
+            let mut ended = None;
+            for fact in admissions()? {
+                assert_ne!(fact["sourceId"], audio_source);
+                if fact["sourceId"] == video_source {
+                    match fact["phase"].as_str() {
+                        Some("first") => first = fact["admittedVideoAus"].as_u64(),
+                        Some("sample") => sample = fact["admittedVideoAus"].as_u64(),
+                        Some("ended") => ended = fact["admittedVideoAus"].as_u64(),
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(first, Some(1));
+            assert!(ended.is_some_and(|count| count >= 3), "final sample includes both delivered AUs");
+            assert_eq!(sample, ended, "a sender report samples the count while video is idle");
             Ok::<_,anyhow::Error>(())
         }).await;
         prepared.lease.stop();
@@ -989,6 +1095,7 @@ mod tests {
                         ended: oneshot::channel().0,
                         producer: LocalProducer::External(Producer {
                             control,
+                            diagnostic_transport: None,
                             video: id,
                             audio: None,
                             task: None,

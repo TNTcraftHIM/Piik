@@ -1,7 +1,7 @@
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, LoaderContext, LoaderResponse, LoaderStats, RetryConfig } from "hls.js";
 import { mediaFragmentBytes } from "../../shared/media-resource";
 import { windowWatchReads, type WatchByteReader } from "./watch-resource";
-import { readWatchWindows, WATCH_READ_SIZE } from "./watch-read-windows";
+import { readWatchWindows, watchReadSize } from "./watch-read-windows";
 
 // hls.js resolves rewritten UUID basenames here; these URLs never enter fetch().
 const resourceOrigin = "https://watch-media.invalid";
@@ -97,7 +97,7 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
         this.stats.total = this.stats.loaded = snapshot.bytes.length;
         return new TextDecoder().decode(snapshot.bytes);
       }
-      const firstLength = Math.min(WATCH_READ_SIZE, (requestedEnd ?? Infinity) - start);
+      const firstLength = Math.min(watchReadSize(), (requestedEnd ?? Infinity) - start);
       const initial = await read(id, start, firstLength, signal);
       signal.throwIfAborted(); first();
       const size = initial.totalSize;

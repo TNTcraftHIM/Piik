@@ -335,7 +335,7 @@ it("returns from the saved-sites drawer to the start of the launcher and focuses
     const main = Array.from(page.container.getElementsByTagName("div")).find(el => el.getAttribute("class") === "lr-launcher-main")!;
     const heading = page.container.getElementsByTagName("h1")[0]!;
     const scrollIntoView = vi.fn(), focus = vi.fn(() => expect(main.hasAttribute("inert")).toBe(false));
-    Object.assign(main, { scrollIntoView });
+    Object.assign(main, { scrollTo() {}, scrollIntoView });
     Object.assign(heading, { focus });
     const home = page.button("brand.home");
     expect(home).toBeDefined();

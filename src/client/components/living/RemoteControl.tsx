@@ -327,10 +327,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       }}>
         <div className="lr-remote-panel-header">
           <strong><Glyph name="key" size={18} />{t("remote.password")}</strong>
-          <button type="button" className="lr-btn is-dense is-quiet lr-popover-close" aria-label={t("common.cancel")}
-            onClick={closePassword}>
-            <Glyph name="x" size={17} />
-          </button>
+          <Btn icon="x" size="compact" quiet textTooltip className="lr-popover-close" title="common.cancel" onClick={closePassword} />
         </div>
         <div className="lr-remote-policy-actions">
           <label className="lr-input">

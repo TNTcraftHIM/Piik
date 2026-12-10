@@ -12,9 +12,9 @@ import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { RoomMenuAction } from "./RoomMenuAction";
 
-export function ChannelRoomMore({ channel, appPort, people, onPersonalSettings }: {
+export function ChannelRoomMore({ channel, appPort, people }: {
   people?: { open: boolean; disabled: boolean; toggle(): void };
-  channel: ChannelController; appPort?: number; onPersonalSettings(trigger: HTMLButtonElement): void;
+  channel: ChannelController; appPort?: number;
 }) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -50,11 +50,6 @@ export function ChannelRoomMore({ channel, appPort, people, onPersonalSettings }
         {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
           aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
           onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}
-        <RoomMenuAction icon="sliders" label={`${t("personal.settings")}…`} name={t("personal.settings")} onClick={() => {
-          dismiss();
-          const button = returnFocus();
-          if (button) onPersonalSettings(button);
-        }} />
         <ChannelHostMediaCleanup channel={channel} moreOpen={open} restoreFocus={restoreFocus} dismissMenu={dismiss} />
         <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={diagnosisGuide("troubleshooting", lang)}
           target="_blank" rel="noopener noreferrer" aria-label={t("shareHelp.guide")} onClick={dismiss}

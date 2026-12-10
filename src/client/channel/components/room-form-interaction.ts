@@ -1,9 +1,5 @@
-import { useLayoutEffect, useState, type KeyboardEvent } from "react";
-
-export function protectRoomComposition(event: KeyboardEvent<HTMLFormElement>) {
-  if ((event.key === "Enter" || event.key === "Escape") &&
-      (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
-}
+import { useLayoutEffect, useState } from "react";
+export { protectFormComposition as protectRoomComposition } from "../../ui/shortcut-key";
 
 /** Resume editing when disabling the submitted form moved focus to the document. */
 export function useRoomFormFocus(blocked: boolean) {

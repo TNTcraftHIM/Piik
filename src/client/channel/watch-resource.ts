@@ -1,5 +1,5 @@
 import { anySignal } from "../lib/abort-signal";
-import { read_window } from "../../../crates/browser/pkg/piik_browser";
+import { range_bytes, read_window } from "../../../crates/browser/pkg/piik_browser";
 
 export interface WatchByteResult {
   mimeType: string;
@@ -126,9 +126,14 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
     port.onmessage = async ({ data }) => {
       if (data?.type === "cancel") { close(); return; }
       if (closed || typeof id !== "string" || !resourceIdPattern.test(id)) { close(); return; }
+      const chunkSize = range_bytes();
       const offset = data?.type === "stat" ? 0 : data?.offset;
-      const length = data?.type === "stat" ? 1 : data?.length;
-      if (!Number.isSafeInteger(data?.id) || !["stat", "read"].includes(data?.type) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || !Number.isSafeInteger(offset + length)) { close(); return; }
+      const requestedLength = data?.type === "stat" ? 1 : data?.length;
+      if (!Number.isSafeInteger(data?.id) || !["stat", "read"].includes(data?.type)
+        || !Number.isSafeInteger(offset) || offset < 0
+        || (requestedLength !== undefined && (!Number.isSafeInteger(requestedLength) || requestedLength < 1))) { close(); return; }
+      const length = requestedLength === undefined ? chunkSize : Math.min(chunkSize, requestedLength);
+      if (!Number.isSafeInteger(offset + length)) { close(); return; }
       try {
         // The reader owns route readiness and source I/O; the port owns cancellation.
         const result = await readBounded(id, offset, length, request.signal);
@@ -136,7 +141,7 @@ export async function openWatchResource(resourceId: string, read: WatchByteReade
         if (result.bytes.byteLength > length || (result.totalSize !== null && (!Number.isSafeInteger(result.totalSize) || result.totalSize < 0))) throw new Error("watch_media_failed");
         if (advertisedSize !== null && result.totalSize !== advertisedSize) throw new Error("watch_media_changed");
         advertisedSize = result.totalSize;
-        const reply = { id: data.id, size: advertisedSize, mimeType: result.mimeType, window: read_window() };
+        const reply = { id: data.id, size: advertisedSize, mimeType: result.mimeType, window: read_window(), chunkSize };
         if (data.type === "stat") port.postMessage(reply);
         else {
           const bytes = new Uint8Array(result.bytes).buffer;

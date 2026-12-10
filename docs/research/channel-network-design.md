@@ -1,4 +1,4 @@
-# Piik 3.0 Sites, Rooms And Networking
+# Piik 3.0 Channels, Rooms And Networking
 
 This document describes the 3.0 runtime and its routing evidence.
 [ADR-0016](../adr/0016-shared-rust-core.md) records the framework. The
@@ -31,21 +31,8 @@ attachment copies and shared file delivery on those paths.
 
 ## Terminology And Responsibilities
 
-The current prototype uses **Site → Room / 站点 → 房间**. A site is the entry
-people open and the container for their rooms. Technical domain authority and
-the existing `Channel` identifiers implement that site, not another product level.
-The [copy convention](../standards/naming.md#voice-and-terminology) applies this
-vocabulary across the UI and guides.
-
-| English | Chinese | Meaning |
-| --- | --- | --- |
-| User | 用户 | Every participant, including site operators, room owners and sharers. |
-| Site | 站点 | The shared entry containing a room directory and the users' site identities. |
-| Domain | 站点后台 | The site's identity, room directory and coordination runtime. See the [naming convention](../standards/naming.md#voice-and-terminology) for code and wire terminology. |
-| Site operator | 站点维护者 | The user managing site metadata, backups and room bindings. |
-| Room | 房间 | A conversation, history and media scope within a site. |
-| Room owner | 房主 | The user who manages the room. |
-| Sharer | 分享者 | The user originating a particular screen, voice publication or file offer. |
+The [naming convention](../standards/naming.md#voice-and-terminology) defines
+the product vocabulary. The `Domain` runtime implements channel authority.
 
 Management and activities overlap: owners and ordinary users can share, watch
 and forward. A file sender supplies bytes, not room management. A P2P relay is a
@@ -61,21 +48,21 @@ lifetimes.
 | Room host runtime | Detailed room metadata, room admission and grants, confirmed conversation, file descriptions/sender offers, connection bootstrap and per-activity route selection. |
 | Participant runtime | Local captures, playback, file copies and the actual peer transports/forwarding work it has admitted. |
 
-The domain directory projects room details; it is not a second writer of room
-metadata, private policy or history. Opening a site establishes or restores a
-personal identity. Channel policy determines who can create rooms. Creators
+The domain directory projects room details. The room host is the sole writer of
+room metadata, private policy and history. Opening a channel establishes or
+restores a personal identity. Channel policy determines who can create rooms. Creators
 manage their rooms. Admission permits
 conversation, voice, sharing, watching and interactions without role groups or
 participation switches. [Room maintenance](./server-hosting-plan.md#room-maintenance)
-owns what a site operator may remove.
+owns what the operator may remove.
 
-Public rooms admit site users through ordinary links. Private rooms require their
-host's invitation or password after the site connection; hidden rooms disclose
-neither details nor activity to unauthorized users. The site has no separate
+Public rooms admit channel users through ordinary links. Private rooms require their
+host's invitation or password after the channel connection; hidden rooms disclose
+neither details nor activity to unauthorized users. The channel has no separate
 access mode, password or invitation. A nickname or shared invitation is not a
-shared identity. Invalid invitations and unavailable rooms do not retire site
+shared identity. Invalid invitations and unavailable rooms do not retire channel
 identity. Only the local hosting owner retains its maintenance bootstrap key and
-saved credential; visiting the same site grants no maintenance authority.
+saved credential; visiting the same channel grants no maintenance authority.
 
 Each room has one current authenticated hosting runtime. When that runtime
 goes offline, the room becomes unavailable. Reconnecting
@@ -129,23 +116,23 @@ uncovered read barrier, the domain requests the writer's ordinary synchronizatio
 reads resume only after the writer supplies a covering projection.
 Confirmation follows the requester's current session and room permission facts;
 another participant leaving cannot invalidate it. Room entry uses that same
-authenticated session and confirmation boundary after the site handshake.
+authenticated session and confirmation boundary after the channel handshake.
 Domain and room data may reside on different devices; an App may compose both
 runtimes locally.
 The domain's public listener serves its Web UI and signaling; local approval and
 App control stay on a separate loopback listener. Local and public entries address
 the same domain, but only the local launcher receives its owner bootstrap.
 Invitations use the domain's advertised public entry, not the administrator's
-loopback address. Stopping that domain leaves unrelated approved sites running.
+loopback address. Stopping that domain leaves unrelated approved origins running.
 The App's own domain keeps one local identity and storage namespace independent
 of its listener port and temporary public URL. Only its currently bound local
-entry receives automatic App access; this does not merge external site approvals.
+entry receives automatic App access; external origins keep separate approvals.
 
 A user may have distinct Browser and Native endpoints, each with its own session
 identity, transports and activities. One App uses one Native endpoint per domain
 for its rooms; each room retains its own authority and data. Hosting availability
 does not imply reading, watching or voice participation. Recovery uses identity,
-not nicknames or shared invitations. Bookmarks do not federate independent sites.
+not nicknames or shared invitations. Bookmarks do not federate independent channels.
 
 Peer media forwarding terminates hop encryption at admitted relays. Room access
 must cover every relay; this model does not add end-to-end encryption against
@@ -156,7 +143,7 @@ those forwarding endpoints.
 The [runtime reference](../../crates/server/README.md)
 owns the acceptance scale per room, current resource values and capacity checks.
 Pure conversation does not require a peer route. Relay fanout is a forwarding
-preference, not a site or room headcount. The
+preference, not a channel or room headcount. The
 [room-data model](./channel-storage-and-identity.md#identity-and-profile-reading)
 owns retained identity and bounded profile reads; historical users do not consume
 live connection capacity.
@@ -285,7 +272,7 @@ Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.
 
-If the site connection or room session drops, the App keeps a committed capture
+If the channel connection or room session drops, the App keeps a committed capture
 while the selecting page retains control of the App. The sharer can still stop
 capture locally. After fresh room admission, the App can publish the same
 device again under a new publication. A viewer with matching confirmed intent
@@ -294,7 +281,7 @@ Stopping capture, losing the page or its App control connection, a denied
 rejoin, or device failure ends the capture.
 
 The Browser keeps an already accepted, live screen or microphone source when
-the same site and person receive a fresh session. Stage and VoiceParticipation
+the same channel and person receive a fresh session. Stage and VoiceParticipation
 own that source independently of its publication request. They wait for the
 current room writer and use ordinary admission with new publication IDs,
 preserving confirmed source settings. A resumed session can reconcile or
@@ -516,7 +503,7 @@ byte deliveries can use an authorized peer browsing the same room, even when
 that peer is only reading chat. Connection settings explain
 the upload cost. Assistance is on by default and can be switched off. Peers
 present only in the lobby or another room may assist discovery and connection
-setup through the site's existing signaling permissions.
+setup through the channel's existing signaling permissions.
 
 A confirmed relay leg can support preparation of its missing leg while the
 direct attempt continues, under the [shared pool's admission policy](./channel-forwarding-plan.md#route-planning-procedure).
@@ -575,10 +562,10 @@ preserving Browser activity intent; otherwise session recovery applies. Independ
 App publications and room hosting retain their own lifetimes. Route failures use
 the existing candidate-failure memory and recovery.
 
-### Site Forwarding Assistance
+### Server Forwarding Assistance
 
 A Server's existing Native endpoint can forward eligible activity under the
-site's [per-kind forwarding policy](./channel-forwarding-plan.md#server-transit-by-payload).
+channel's [per-kind forwarding policy](./channel-forwarding-plan.md#server-transit-by-payload).
 The operator can disable forwarding, offer it as fallback or require it for
 screen, voice and byte delivery. A room uses the service unless its owner
 declines it through the saved room setting `allowServiceRelay`, using
@@ -597,13 +584,13 @@ conversation subscriptions or history access. Public-room Read alone does not
 make the service an ordinary relay candidate when assistance is disabled. An
 actual room host or explicitly active participant retains its normal duties.
 Required inter-participant delivery always needs the service's current registration.
-Pure service forwarding is shown as a site node in connection details, not as
-another person in the room. Current availability, saved permission and assigned
+Connection details show pure service forwarding under **Server forwarding**.
+Current availability, saved permission and assigned
 leases remain distinct facts; none proves that a viewer can reach the UDP listener.
 
 The same activity plans, connection leases and resource bounds govern service
 forwarding. No additional route planner, media socket graph or room identity is
-created. A reachable HTTP site or tunnel does not establish media connectivity;
+created. A reachable HTTP endpoint or tunnel does not establish media connectivity;
 the Server's configured UDP entry must also be reachable.
 
 ### Start On Existing Paths, Then Converge
@@ -730,7 +717,7 @@ when selected, so its senders and players can adopt the already-proven media.
 Transport aggregation, proof and cleanup retain the same ownership; a retired
 callback cannot act on its successor.
 
-A site has no fixed media allowance divided among rooms. The participant
+A channel has no fixed media allowance divided among rooms. The participant
 runtime counts its actual connections, forwarded copies, encoders/decoders and
 transition overlap. Watching more pictures creates real additional work; being
 present alone does not allocate a fraction of an invented room-wide bitrate pool.
@@ -788,7 +775,7 @@ connections in place.
 App Local discovers addresses through Binding-only STUN on its selected LAN
 interface, without contacting public STUN services. That listener belongs to
 the local domain's lifetime; Browser and Native participants receive the same
-discovery configuration. Public invitations and approved external sites retain
+discovery configuration. Public invitations and approved external origins retain
 their domain's configured ICE servers. An individual rejected ICE candidate is
 disposable input: it does not retire the connection or its other candidate paths,
 and transport state and the operation's deadline own failure. A Browser
@@ -827,9 +814,9 @@ held-out observer addresses before naming port windows and a meeting port.
 Insufficient predictive evidence stays irregular. When either survey observes
 different mapped IPv4 addresses, both peers retain their original survey sockets
 and exchange the complete usable endpoints measured on those sockets. Each side
-cycles through its peer's measured endpoints until a request sent to a target
-receives an authenticated response from it. This mode excludes mappings from
-closed survey sockets. Filtering and reachability still require actual checks.
+cycles through its peer's measured endpoints while checking for an authenticated
+return path. This mode excludes mappings from closed survey sockets. Filtering
+and reachability still require actual checks.
 
 The same plan selects each side's work: retained endpoints send to each other;
 a retained endpoint searches a varying peer's named windows first, then the
@@ -863,10 +850,11 @@ after priming; a named pool can signal after its initial sockets and continue
 opening the remainder. The active search clock starts when the search receives Ready.
 Queue waiting and the pool's socket ownership follow the pair and its
 counterpart's outcome.
-An unfinished pool can learn a new peer address from a Binding request
-authenticated with the current pair secret. A fresh transaction on the receiving
-socket must prove the return path to that address before it replaces the observed
-target. Ordinary checks remain eligible until a path wins. This uses the
+Before a path wins, a preparation socket can learn a new peer address from a
+Binding request authenticated with the current pair secret and admitted in the
+current check phase. A fresh transaction on the receiving socket must prove the
+return path before the new address can be selected. Ordinary checks remain
+eligible until a path wins. This uses the
 [peer-reflexive check model](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.3);
 mutual completion and current-instance admission still govern RTC adoption.
 Session resume retires old preparations before applying the new Welcome.
@@ -978,7 +966,7 @@ domain-carried conversation. A failed route trial preserves current grants,
 while replacing the selected flow retires the affected grants and held input.
 Native input uses
 the existing capture-source identity and page-owned capture lifetime. One App
-process owns the physical desktop executor across its approved sites; hosting a
+process owns the physical desktop executor across its approved origins; hosting a
 room does not extend a closed page's permission to control that desktop.
 The domain admits controller registrations against the selected subscription and
 delivers their keys only to the source endpoint. Room operators and relays do not
@@ -1060,13 +1048,13 @@ Platform FFI stays narrow: a Rust wrapper does not make foreign code memory-safe
 matched-protocol guidance, separately from replacing private test contracts.
 
 App control authenticates the Browser account against domain admission before
-opening its Native room data. Approval trusts that exact Site's code to use App
-features, including controlling webpage players and reading or forwarding media
-available to their signed-in accounts. Player choices are actions in the Site's
+opening its Native room data. Approval trusts code from the exact web origin to
+use App features, including controlling webpage players and reading or forwarding media
+available to their signed-in accounts. Player choices are actions in the channel's
 UI, not a separate per-page Native permission. The local approval and webpage
-entry explain this scope; bookmarking or opening a Site does not grant it.
-Approval grants one exact Web origin its own namespace; revocation stops that
-site's hosting without deleting data or affecting other sites. A replacement
+entry explain this scope; bookmarking or opening a channel does not grant it.
+Approval grants one exact web origin its own namespace. Revocation stops hosting
+for that origin without deleting data or affecting other origins. A replacement
 external origin needs approval and does not inherit
 the previous origin's data. The App's own domain keeps its identity and namespace
 across port or invitation-address changes. URLs provide discovery, never App

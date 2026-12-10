@@ -13,7 +13,6 @@ import type { AppDiscovery } from "../../native/discovery";
 import type { AppReleaseIdentity } from "../../lib/release-update";
 import { useReleaseUpdate } from "../../lib/use-release-update";
 import { AppReleaseNotice } from "./AppReleaseNotice";
-import { channelAppDiscovery } from "../../channel/app-link";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
 import { currentTheme, subscribeTheme } from "../../ui/theme";
 import type {} from "../../ui/native-window";
@@ -22,9 +21,10 @@ import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
 
 interface AppConnectionProps {
   onConnected?: (health: NonNullable<Awaited<ReturnType<AppDiscovery["health"]>>>, signal: AbortSignal) => void | Promise<void>;
-  discovery?: AppDiscovery;
-  /** A current control connection, supplied by its owning session. */
+  discovery: AppDiscovery;
+  /** Native features are available for the owning session. */
   connected?: boolean;
+  controlConnected?: boolean;
   connectedPort?: number;
   /** The owning Site must be admitted before App control can start. */
   available?: boolean;
@@ -42,11 +42,13 @@ interface ConnectionAttempt {
   cancel?: () => void;
 }
 
-export function AppConnectionButton({ onConnected, discovery = channelAppDiscovery, connected, connectedPort, available = true, targetURL, wakeURL: launchTarget }: AppConnectionProps) {
+export function AppConnectionButton({ onConnected, discovery, connected, controlConnected, connectedPort, available = true, targetURL, wakeURL: launchTarget }: AppConnectionProps) {
   const { lang, t } = useCopy();
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, currentTheme);
   const [attemptState, setState] = useState<AppConnectionState>("idle");
-  const state = connected ? "ready" : attemptState;
+  const hasControl = controlConnected ?? connected;
+  const state = connected ? "ready" : hasControl ? "busy"
+    : connected === false && attemptState === "ready" ? "idle" : attemptState;
   const wakeURL = launchTarget === undefined ? androidAppIntent("piik://app") : launchTarget;
   const [helpOpen, setHelpOpen] = useState(false);
   const helpId = useId();
@@ -71,12 +73,12 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
     pending.current?.controller.abort(); pending.current?.popup?.close(); pending.current = null;
   }, []);
   useEffect(() => {
-    if (available && !connected && !pending.current && !automaticSuppressed.current) void connect(false, true);
-  }, [available, connected]);
+    if (available && !hasControl && !pending.current && !automaticSuppressed.current) void connect(false, true);
+  }, [available, hasControl]);
   useEffect(() => {
-    if (connected === false) rememberBuild(null);
+    if (connected === false && !hasControl) rememberBuild(null);
     const refresh = async (returned = false) => {
-      if (!available) return;
+      if (!available || (hasControl && !connected)) return;
       if (pending.current) {
         if (returned) pending.current.recheck?.();
         return;
@@ -115,7 +117,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
       healthCheck.current?.abort(); window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible); unwatch();
     };
-  }, [discovery, connected, connectedPort, available]);
+  }, [discovery, connected, hasControl, connectedPort, available]);
 
   function showHelp(): void {
     if (trigger.current) help.current?.showPopover({ source: trigger.current });
@@ -309,12 +311,14 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   const inApp = typeof window !== "undefined" && window.piikNativeWindow === "integrated";
   const approval = state === "approval";
   const controlLabel = approval ? t("client.connect.reviewAccess")
-    : inApp && state === "idle" ? t("client.connect.thisSite") : inApp && state === "unavailable" ? t("client.connect.runningUnavailable") : label;
+    : inApp && state === "idle" ? t("client.connect.thisSite") : label;
+  const message = state === "discovering" ? t("client.connect.permissionHint")
+    : state === "busy" ? undefined : approval && !inApp ? label : controlLabel;
   const action = t("client.connect.action");
-  const showCard = ready || failed;
+  const showCard = ready || failed || hasControl;
   const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
-    text={state === "idle" ? t(inApp ? "client.connect.permissionHint" : "client.connect.hint") : title} disabled={helpOpen}
+    text={state === "idle" && !inApp ? t("client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
     <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : " is-primary"}${helpOpen ? " is-on" : ""}`}
       aria-label={ready ? title : action} aria-description={!ready && title !== action ? title : undefined}
@@ -334,9 +338,9 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   </Tooltip>
     {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
       target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
-      <Glyph name="star" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
+      <Glyph name="folder" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
     </a>}
-    <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={`${helpId}-message`}
+    <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
       className="lr-anchored-card lr-app-connect-help" onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
@@ -353,7 +357,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
           <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}
       </div>
-      <p id={`${helpId}-message`}>{checking ? t("client.connect.permissionHint") : approval && !inApp ? label : controlLabel}</p>
+      {message && <p id={`${helpId}-message`}>{message}</p>}
       {state === "ready" && build && <p className="lr-app-connect-version">
         <span>{t("client.launch.version", { version: build.version })}</span>
 

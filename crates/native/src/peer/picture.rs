@@ -200,7 +200,10 @@ impl Driver {
     }
 
     pub(super) async fn picture_receipt(&mut self, pair: Uuid, event: PictureSignal) {
-        let grant = if event.state == PictureState::Presented {
+        let local_accept = event.state == PictureState::Accepted
+            && self.pairs.get(&pair).and_then(|p| p.picture.as_ref())
+                .is_some_and(|trial| trial.output.carrier_picture.is_none());
+        let grant = if event.state == PictureState::Presented || local_accept {
             let Some(trial) = self.pairs.get(&pair).and_then(|p| p.picture.as_ref()) else {
                 return;
             };
@@ -248,7 +251,7 @@ impl Driver {
             return;
         }
         match event.state {
-            PictureState::Accepted => {
+            PictureState::Accepted if grant => {
                 let trial = p.picture.as_mut().unwrap();
                 trial.accepted = true;
                 trial.output.set_paused(false);
@@ -276,7 +279,7 @@ impl Driver {
                 // The other media kind retains its existing Output/stream/SSRC.
                 old.close(&p.pc).await;
             }
-            PictureState::Failed | PictureState::Presented => {
+            PictureState::Accepted | PictureState::Failed | PictureState::Presented => {
                 let trial = p.picture.take().unwrap();
                 if grant {
                     p.reject_carrier_picture(&trial);
@@ -294,7 +297,7 @@ impl Driver {
     #[cfg(feature = "capture")]
     pub(super) async fn update_pictures(
         &mut self,
-        plans: &HashMap<Uuid, bandwidth::BandwidthPlan>,
+        plans: &mut HashMap<Uuid, bandwidth::BandwidthPlan>,
     ) {
         let now = Instant::now();
         for (id, p) in &mut self.pairs {
@@ -358,6 +361,7 @@ impl Driver {
                             .is_none_or(|v| v.encoder_bps == 0)
                     || !p.connected();
                 if withdrawn || now >= trial.deadline {
+                    plans.get_mut(id).unwrap().retire_local_picture(trial.output.id);
                     let trial = p.picture.take().unwrap();
                     if withdrawn {
                         p.clear_trial_attempt(&trial);
@@ -419,8 +423,12 @@ impl Driver {
 #[cfg(all(test, windows, feature = "capture"))]
 #[tokio::test]
 async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> Result<()> {
-    use crate::capture::{VideoCodec, VideoCodecMode};
-    use crate::peer::tests::support::{h264, Fixture};
+    use crate::capture::{
+        ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationReading,
+        VideoCodec, VideoCodecMode,
+    };
+    use crate::media::{video::{EncodingDemand, Layers, Video, VideoAllocation}, RtpCodecParameters, SourceFeed};
+    use crate::peer::tests::support::{h264, vp8, Fixture};
 
     let mut fixture = Fixture::new(h264()).await?;
     let result = async {
@@ -445,6 +453,10 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             .unwrap();
         let capture = &owner.producer.capture().unwrap().producer;
         let mut source = capture.source.borrow().as_ref().unwrap().clone();
+        let original = source.video().unwrap();
+        let floor = Video::new(original.time(), original.changed());
+        floor.set_codec(h264())?;
+        source.feed = SourceFeed::Video(floor.clone());
         source.origin = SourceOrigin::Capture(vec![VideoCodec::Vp8, VideoCodec::Av1].into());
         capture.source.send_replace(Some(source.clone()));
         fixture
@@ -498,8 +510,8 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             .find(|row| row["sourceId"] == source.id.to_string()).unwrap();
         assert_eq!(source_row["encoderCandidates"], serde_json::json!(["vp8", "av1"]));
 
-        let plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&plans).await;
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
         let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
         let first = pair
             .picture
@@ -507,11 +519,11 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             .expect("positive headroom starts a trial");
         first.accepted = true;
         pair.bandwidth = watch::channel(transport::Estimate::Feedback(0.)).1;
-        let plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&plans).await;
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
         assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
-        let plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&plans).await;
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
         assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
         fixture
             .driver
@@ -519,8 +531,8 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             .get_mut(&fixture.sink)
             .unwrap()
             .bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
-        let plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&plans).await;
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
         let retry = fixture
             .driver
             .pairs
@@ -529,11 +541,93 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
             .picture
             .as_mut()
             .expect("restored grant rearms");
-        retry.accepted = true;
-        retry.deadline = Instant::now();
+        let candidate = retry.output.id;
+        let exchange = Uuid::new_v4();
+        retry.exchange = Some(exchange);
+        let mut accept = retry.binding(exchange);
+        accept.state = PictureState::Accepted;
+        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
+        let incumbent = &pair.outputs[&key];
+        assert!(incumbent.confirm(Some(vec![
+            RtpCodecParameters { rtp_codec: h264(), payload_type: 96 },
+            RtpCodecParameters { rtp_codec: vp8(), payload_type: 97 },
+        ]), Some(&source)));
+        let input = incumbent.video_input().unwrap().upgrade().unwrap();
+        input.select(&floor, true)?;
+        input.set_active(true);
+        let frame = |bytes| crate::EncodedFrame {
+            bytes: vec![0x65; bytes], keyframe: true, vp8: None, presentation_time: Instant::now(),
+        };
+        floor.write(frame(74_256));
+        let measured = floor.bitrate(Instant::now() + Duration::from_secs(1)).unwrap() as u32;
+        assert!((599_000..=600_000).contains(&measured));
+        assert!(input.current_unblocked_feed().is_some_and(|video| video.same(&floor)));
+
+        let audio_id = Uuid::new_v4();
+        let (audio_source, audio_state) = watch::channel(Some(audio_id));
+        let audio = &mut fixture.driver.capture_audio.get_mut(&scope.publication_id).unwrap().1;
+        audio.control.source = audio_state;
+        let opus_bps = audio.control.settings.borrow().bitrate;
+        fixture.driver.sources.insert(audio_id, Source {
+            id: audio_id,
+            publication_id: source.publication_id,
+            origin: SourceOrigin::Local,
+            kind: MediaKind::Audio,
+            layers: None,
+            feed: SourceFeed::Rtp { codec: super::codec(), keyframes: watch::channel(0).0, report: Default::default() },
+        });
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(f64::from(1_000_000 + opus_bps))).1;
+        let plans = drive(&fixture.driver);
+        let preview = &plans[&fixture.sink].video;
+        let ordinary = preview[&key.0];
+        assert_eq!(ordinary.encoder_bps, 1_000_000);
+        assert_eq!(preview[&candidate].encoder_bps, 1_000_000 - measured);
+        fixture.driver.picture_receipt(fixture.sink, accept).await;
+        assert!(fixture.driver.pairs[&fixture.sink].picture.as_ref().unwrap().accepted);
+        let plans = drive(&fixture.driver);
+        assert_eq!(plans[&fixture.sink].video[&key.0].encoder_bps, measured);
+        assert_eq!(plans[&fixture.sink].video[&candidate], preview[&candidate]);
+
+        let higher = Video::new(floor.time(), floor.changed());
+        higher.set_codec(h264())?;
+        higher.write(frame(110_000));
+        let higher_bps = higher.bitrate(Instant::now() + Duration::from_secs(1)).unwrap();
+        assert!(higher_bps > u64::from(measured) && higher_bps < 1_000_000);
+        let layers = Layers::new(vec!["low".into(), "high".into()]);
+        layers.insert("low".into(), floor.clone());
+        layers.insert("high".into(), higher);
+        let mut layered_source = source.clone();
+        layered_source.layers = Some(layers);
+        fixture.driver.local_producers[&source.id].producer.capture().unwrap()
+            .producer.source.send_replace(Some(layered_source.clone()));
+        fixture.driver.sources.insert(source.id, layered_source);
+        let recovery = drive(&fixture.driver);
+        assert_eq!(recovery[&fixture.sink].video[&key.0], ordinary);
+        assert!(recovery[&fixture.sink].video.get(&candidate).is_none_or(|grant| grant.encoder_bps == 0));
+        fixture.driver.local_producers[&source.id].producer.capture().unwrap()
+            .producer.source.send_replace(Some(source.clone()));
+        fixture.driver.sources.insert(source.id, source.clone());
+
+        fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap().deadline = Instant::now();
+        let mut plans = drive(&fixture.driver);
+        let unrelated = Uuid::new_v4();
+        let unrelated_grant = VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 120_000 };
+        plans.get_mut(&fixture.sink).unwrap().video.insert(unrelated, unrelated_grant);
+        let before = &plans[&fixture.sink].video;
+        assert_eq!(before[&key.0].encoder_bps, measured);
+        assert!(before.contains_key(&candidate));
+        fixture.driver.update_pictures(&mut plans).await;
+        assert_eq!(plans[&fixture.sink].video[&key.0], ordinary);
+        assert_eq!(plans[&fixture.sink].video[&unrelated], unrelated_grant);
+        assert!(!plans[&fixture.sink].video.contains_key(&candidate));
+        assert_eq!(fixture.driver.capture_audio[&scope.publication_id].1.source(), Some(audio_id));
+        drop(audio_source);
+        fixture.driver.sources.remove(&audio_id);
+        fixture.driver.pairs.get_mut(&fixture.sink).unwrap().bandwidth =
+            watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
         for _ in 0..3 {
-            let plans = drive(&fixture.driver);
-            fixture.driver.update_pictures(&plans).await;
+            let mut plans = drive(&fixture.driver);
+            fixture.driver.update_pictures(&mut plans).await;
             assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
         }
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, id);
@@ -541,8 +635,8 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         // A fresh source opportunity may present, then lose that worker after promotion.
         let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
         pair.outputs.get_mut(&key).unwrap().trial_attempt = None;
-        let plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&plans).await;
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
         let trial = fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap();
         let exchange = Uuid::new_v4();
         trial.exchange = Some(exchange);
@@ -554,6 +648,14 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         let av1 = crate::media::video::Video::new(floor.time(), floor.changed());
         let codec = VideoCodec::Av1.matching_format();
         av1.set_codec(codec.clone())?;
+        av1.attach_limitation_reader(|| Some(LimitationReading {
+            encoder: 42,
+            durations: LimitationDurations { none: 20, bandwidth: 300, cpu: 4_000 },
+        }));
+        av1.attach_implementation_reader(|| Some(EncoderImplementation {
+            provider: None,
+            execution: ActualEncoderExecution::Software,
+        }));
         let input = trial.output.video_input().unwrap().upgrade().unwrap();
         trial.output.confirm(Some(vec![
             crate::media::RtpCodecParameters { rtp_codec: source.codec().clone(), payload_type: 96 },
@@ -561,10 +663,25 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         ]), Some(&source));
         input.select(&av1, true)?;
         input.set_active(true);
+        let trial_row = |snapshot: &serde_json::Value| {
+            snapshot["outputs"].as_array().unwrap().iter()
+                .find(|row| row["outputId"] == output.to_string()).cloned().unwrap()
+        };
+        let pending = fixture.driver.local_diagnostics().await?;
+        assert!(trial_row(&pending).get("encoderLimitations").is_none());
         av1.write(crate::EncodedFrame { bytes: vec![1], keyframe: true, vp8: None, presentation_time: Instant::now() });
         input.sent_trial_packet(&av1, codec);
         fixture.driver.picture_receipt(fixture.sink, receipt).await;
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, output);
+        let live = trial_row(&fixture.driver.local_diagnostics().await?);
+        assert_eq!(live["sourceId"], source.id.to_string());
+        assert_eq!(live["flowId"], key.0.to_string());
+        assert_eq!(live["pairId"], fixture.sink.to_string());
+        let encoder = &live["encoderLimitations"][0];
+        assert_eq!(encoder["encoderId"], 42);
+        assert_eq!(encoder["format"]["mime"], "video/AV1");
+        assert_eq!(encoder["implementation"]["execution"], "software");
+        assert_eq!(encoder["durationsMs"], serde_json::json!({"none":20, "bandwidth":300, "cpu":4000}));
         fixture.driver.event(Event::EncodingFailed {
             publication_id: scope.publication_id, source: source.id, video: av1, retired_supply: None,
         }).await?;
@@ -573,8 +690,8 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         assert!(!selected.wants_picture());
         selected.delivered.store(true, Ordering::Relaxed);
         pair.stable_outputs.as_mut().unwrap().insert(output);
-        let plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&plans).await;
+        let mut plans = drive(&fixture.driver);
+        fixture.driver.update_pictures(&mut plans).await;
         assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
         Ok(())
     }

@@ -443,6 +443,18 @@ reached the trigger after different shaped durations, so their recovery times
 do not measure a benefit from opening the candidate. This verifies the existing
 withdrawal in that condition without adding a receiver gate.
 
+The beta.127 recovery control instead waited for the candidate's first actual
+presentation, while it remained unselected and unproved. The same restriction
+ended at +14.566 s in automatic and +14.565 s in stay. V2 recovered full-size
+pictures on A after 3.098 s; A reported clear at +4.881 s and B withdrew two
+milliseconds later, before readiness or selection. Both original routes stayed
+selected. Automatic recorded no new RTC freezes; stay recorded one roughly
+298 ms freeze per viewer much later, outside the candidate overlap. Although
+unshaped delivery and restriction duration matched, the shaped queue and
+receiver histories differed. The pair verifies the existing withdrawal after
+candidate presentation, not a causal recovery or freeze advantage, and gives
+no reason to add another gate.
+
 With a shared source uplink, both Browser and Native alternates have presented
 without obtaining continuous non-regression proof. Changing the share's direct
 limit manually released a copy and repaired playback through Native in about

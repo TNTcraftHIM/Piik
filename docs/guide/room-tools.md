@@ -223,8 +223,8 @@ Turn on **Ask members without a nickname to choose one** if you want visitors to
 In **Room settings → Records**, do one of the following:
 
 - **Back up your room:** Select **Export room backup** and save the ZIP. It contains the room's information, access settings and full chat history, including images in messages. Turn on **Include file originals from this device** to add file originals available here.
-- **Restore the room:** Select **Restore room backup**, choose the ZIP, then confirm the replacement. If the room no longer exists and the channel allows room creation, open **Create room → Restore a room backup** instead.
-- **Give someone a copy:** Select **Export room copy**. They open **Create room → Load a room copy**, choose the ZIP, then create a room with their own name and access settings.
+- **Restore the room:** Select **Restore room backup**, choose the ZIP, then confirm the replacement. If the room no longer exists and the channel allows room creation, open **Create room → Restore original room from backup** instead.
+- **Give someone a copy:** Select **Export room copy**. They open **Create room → Create from a room copy**, choose the ZIP, then create a room with their own name and access settings.
 
 **Note:** Restoring a backup replaces the room's current records with the backup's contents and may restore the saved account that owns it. Export a backup before replacing data you want to keep. A room copy creates a separate room managed by its recipient.
 

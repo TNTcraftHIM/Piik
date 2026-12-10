@@ -157,7 +157,7 @@ minimum size or use bounded scrolling instead of deleting the functionality.
 Do not move action targets when a count, label or hover state changes; within
 the same viewport and task, the grid/focus toggle stays anchored while titles,
 counts and status change. Responsive reflow may reorganize groups. This follows
-[WCAG 3.2.3's relative-order and spatial-memory rationale](https://www.w3.org/WAI/WCAG21/Understanding/consistent-navigation)
+[WCAG 3.2.3's relative-order and spatial-memory rationale](https://www.w3.org/WAI/WCAG22/Understanding/consistent-navigation)
 and [web.dev's guidance on unexpected movement and misclicks](https://web.dev/articles/cls).
 
 Room layout follows the available container width and height. Pictures, messages
@@ -197,12 +197,12 @@ frame. This does not remove meaningful content cards or create separate page
 implementations. One application identity is visible. Shared modal materials
 stay consistent across the content and any separately trusted window controls,
 whose commands stay with the native host.
-The main Windows caption provides the star button **Manage sites** alongside
-minimize, maximize/restore and close. It opens the shared site management
-interface and preserves the current page until an explicit switch. The interface
-lists saved sites, sites with App access, and the App's own site. **Save a site**
-opens the address form and **Manage** opens an existing site's details. The
-launcher's **Saved sites** list opens saved addresses. Language, theme and help
+The main Windows caption provides the **My channels** folder button alongside
+minimize, maximize/restore and close. It opens channel management and preserves
+the current page until an explicit switch. The interface lists saved channels,
+channels with App access and the App's own channel. **Save a channel** opens
+the address form and **Manage** opens an existing channel's details. The
+launcher's channel list opens saved addresses. Language, theme and help
 share the same More options menu in the launcher and room workspace, identified
 by the ellipsis rather than a settings icon.
 The launcher's integrated header and navigation use the same frame surface in

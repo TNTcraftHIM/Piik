@@ -6,9 +6,11 @@
   inset: auto auto 0 50%;
   translate: -50% 0;
   z-index: 4;
-  width: 44px;
-  height: 24px;
-  padding: 0;
+  width: var(--control-compact-size);
+  height: var(--control-compact-size);
+  padding: 0 0 6px;
+  align-items: end;
+  justify-items: center;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -31,7 +33,7 @@
 .lr-playback-picture-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .lr-playback-picture-options .lr-btn { width: 100%; padding: 0 8px; }
 .lr-playback-menu { position: fixed; inset: auto; margin: 0; padding: var(--floating-inset); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
-.lr-playback-menu:popover-open { display: grid; gap: 6px; animation: lr-language-open var(--motion-surface) var(--spring); }
+.lr-playback-menu:popover-open { display: grid; gap: 6px; animation: lr-menu-open var(--motion-surface) var(--spring); }
 .lr-playback-settings { width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
 .lr-playback-settings:has(> .lr-viewer-settings.is-single) { width: min(360px, calc(100vw - 16px)); }
 /* Sections differ in height, so they fill two columns in reading order. */

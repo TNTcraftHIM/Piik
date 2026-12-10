@@ -106,7 +106,7 @@ export function ChannelPage() {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
   return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
-    appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} connectedPort={channel.appPort}
+    appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
 }
@@ -206,7 +206,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
   const [personalSettings, setPersonalSettings] = useState<PersonalSettingsEntry | null>(null);
-  const soundSettingsId = useId();
+  const personalSettingsId = useId();
   const closePersonalSettings = useCallback(() => setPersonalSettings(null), []);
   const openPersonalSettings = (entry: PersonalSettingsEntry) => {
     if (entry.trigger.ownerDocument !== ownerDocument) {
@@ -226,7 +226,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     waitingWatches: ChannelController["waitingWatchPages"];
     waiting: Array<Omit<WaitingStageSource, "onClose" | "hidden"> & { roomId: string }>;
   }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
-  if (sourceView.focus && sourceView.focus.roomId !== selected) setView({ ...sourceView, focus: null });
+  const activeFocus = sourceView.focus && sourceView.focus.roomId !== selected ? null : sourceView.focus;
   function setSourceView(focus: typeof sourceView.focus) { setView(previous => ({ ...previous, focus })); }
   function closeWaiting(id: string) {
     const recovering = channel.recoveringViews?.get(id);
@@ -275,9 +275,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           avatar: userProfile(old, channel.profiles, source.userId)?.avatar ?? undefined });
       }
     }
-    const focus = sourceView.focus;
-    const successor = focus?.focusedId && successorOf(focus.roomId, focus.focusedId);
-    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : sourceView.focus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
+    const successor = activeFocus?.focusedId && successorOf(activeFocus.roomId, activeFocus.focusedId);
+    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : activeFocus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
+  } else if (activeFocus !== sourceView.focus) {
+    setView({ ...sourceView, focus: activeFocus });
   }
   const previousOwnedScreens = useRef<ReadonlySet<string>>(new Set(channel.ownedScreens));
   const [voiceFocus, setVoiceFocus] = useState("");
@@ -791,8 +792,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
-      <Btn id={soundSettingsId} icon="speaker" title="sound.settings" textTooltip quiet size="dense" hasPopup="dialog"
-        onClick={event => { if (event) openPersonalSettings({ section: "audio", trigger: event.currentTarget }); }} />
+      <Btn id={personalSettingsId} icon="sliders" title="personal.settings" textTooltip quiet size="dense" hasPopup="dialog"
+        onClick={event => { if (event) openPersonalSettings({ section: "interface", trigger: event.currentTarget }); }} />
     </div>;
   const identityOnly = (minimal || phone) && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
@@ -839,27 +840,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       }} />}
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
       roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
-    {channel.hostingRestoreFailure && <Notice bar tone="bad" icon="alert" role="group">
-      <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
-    </Notice>}
-    {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}>
-      <div className="lr-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
-      <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
-        onClick={error.retry} />
-    </Notice>)}
-    {state && failure.message && <Notice bar tone="bad" icon="alert" role="alert" onDismiss={channel.clearError}>
-      <span className="lr-notice-message">{errorRoomName
-      ? joinItems(lang, [errorRoomName, failure.message]) : failure.message}</span>
-    </Notice>}
-    {closedOutcome && <Notice bar tone={closedOutcome.success ? "live" : "bad"} role={closedOutcome.success ? "status" : "group"}
-      icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}>
-      <div className="lr-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
-      {closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
-        onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}
-    </Notice>}
-    {roomRemoval.error && managedRoomId !== removalRoom?.id && <Notice bar tone="bad" icon="alert" role="group" onDismiss={() => { roomRemoval.clearError(); setRemovalRoom(null); }}>
-      <div className="lr-notice-message"><strong>{removalRoom?.name}</strong><ChannelSettingsError error={roomRemoval.error} /></div>
-    </Notice>}
     {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} onClosedOutcome={reportClosedOutcome}
       deleteError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} deleting={roomRemovalPending}
       onDelete={deleteData => removeRoom(managedRoom, deleteData)}
@@ -889,11 +869,30 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             {appControl}{previewOptions}
             <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
                 open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-              } : undefined} channel={channel} appPort={diagnosticAppPort}
-              onPersonalSettings={trigger => openPersonalSettings({ section: "interface", trigger })} />
+              } : undefined} channel={channel} appPort={diagnosticAppPort} />
           </div>
         </div>
       </header>
+      <div className="c3-workspace-notices">
+        {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}>
+          <div className="lr-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
+          <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
+            onClick={error.retry} />
+        </Notice>)}
+        {state && failure.message && <Notice bar tone="bad" icon="alert" role="alert" onDismiss={channel.clearError}>
+          <span className="lr-notice-message">{errorRoomName
+          ? joinItems(lang, [errorRoomName, failure.message]) : failure.message}</span>
+        </Notice>}
+        {closedOutcome && <Notice bar tone={closedOutcome.success ? "live" : "bad"} role={closedOutcome.success ? "status" : "group"}
+          icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}>
+          <div className="lr-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
+          {closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
+            onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}
+        </Notice>}
+        {roomRemoval.error && managedRoomId !== removalRoom?.id && <Notice bar tone="bad" icon="alert" role="group" onDismiss={() => { roomRemoval.clearError(); setRemovalRoom(null); }}>
+          <div className="lr-notice-message"><strong>{removalRoom?.name}</strong><ChannelSettingsError error={roomRemoval.error} /></div>
+        </Notice>}
+      </div>
       {roomListScrim && <div className="c3-room-list-scrim" aria-hidden="true" onClick={toggleRoomList} />}
       <div className="c3-room-sidebar">
       <WorkspaceSidebar ref={roomSidebar} id="c3-room-list"
@@ -950,13 +949,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {connectionNotice && !peopleCoverRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
       <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
         <div className="c3-main-body">
+        {channel.hostingRestoreFailure && <Notice bar tone="bad" icon="alert" role="group">
+          <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
+        </Notice>}
         {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}
         {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
           <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
           : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert">
           <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></Notice>
-          : room && can(room, "read") && !room.available && <Notice bar tone="off" icon="couch">
-          <span className="lr-notice-message">{t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
+          : room && !room.available && <Notice bar tone="off" icon="couch">
+          <span className="lr-notice-message">{t(can(room, "read") && channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
         {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
             <Glyph name="cast" size={17} />
@@ -1112,8 +1114,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           home={{ couch: couchSlot, conversation: conversationSlot, voice: voiceSlot }}
           couch={can(room, "read") && <ChannelCouch compact={phone && visibleScreens.length >= 2} className="c3-room-company" people={state ? roomPeople(state, roomId, channel.profiles, channel) : []}
             floating={roomToolOpen} selfUserId={self?.id ?? null} session={channel.interactionsByRoom.get(roomId) ?? null} />}
-          conversation={<>{room && !can(room, "read") && <ChannelRoomEntry key={JSON.stringify([sessionId, room.id])} channel={channel} room={room} />}
-            <ChannelConversation domainId={state?.channel.id} roomId={roomId} bindingId={room?.delivery?.bindingId} roomName={room?.name ?? ""} roomIcon={room?.icon} roomPicture={room?.picture} messages={channel.messagesByRoom[roomId] ?? []}
+          conversation={<>{room?.available && !can(room, "read") && <ChannelRoomEntry key={JSON.stringify([sessionId, room.id])} channel={channel} room={room} />}
+            <ChannelConversation domainId={state?.channel.id} roomId={roomId} bindingId={room?.delivery?.bindingId} roomName={room?.name ?? ""} messages={channel.messagesByRoom[roomId] ?? []}
             users={state?.users ?? []} profiles={channel.profiles} queryProfiles={channel.queryProfiles} entry={self ? { kind: "site" } : { kind: "entry" }}
             authorized={room ? can(room, "read") : undefined} canSend={connected && !!room && can(room, "read") && room.available} sending={busy("chat", roomId)}
             attachments={channel.attachments} attachmentsAvailable={room?.capabilities.attachments ?? false} available={connected && !!room && can(room, "read") && room.available}

@@ -307,6 +307,10 @@ identity, preferences and cached files remain associated with the old address.
 Build the App with its bundled Web files. The page checks local App
 compatibility at discovery, before approval. See [versioning](../../docs/standards/versioning.md#extending-interfaces).
 
+Native reports its current endpoint and readiness over the approved App
+connection. The page uses that endpoint for its routing helper and App indicator,
+and rebinds it after recovery while retaining the existing control connection.
+
 Build the frontend and start it:
 
 ```powershell
@@ -598,11 +602,13 @@ granularity affects the interval, and one in-flight probe bounds the backlog.
 Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
 memory until reload or close. **More options → Diagnostic report** on the room
 or channel entry page collects recent history and samples current media and
-connections. With a linked App, the App saves a ZIP with `page-report.json`
-in the system Downloads folder. App report contents stay on the App side of
-the connection to the approved web address. Without a linked App, the Browser downloads a
-page JSON. If the App reports a save failure, you can retry the combined export
-or choose **Save page report only**. If the App does not reply, the control
+connections. With a linked App, a local launcher page collects an App ZIP scoped
+to the approved requesting origin, includes `page-report.json`, and uses the
+WebView or Browser download flow. The requesting page receives the outcome,
+not the archive or a download URL. Canceling stops collection without starting
+a page-only download. Without a linked App, the Browser downloads a page JSON.
+If collection or download fails, you can retry the combined export or choose
+**Save page report only**. If the App does not reply, the control
 offers the page-only export after a wait. The page report
 is available from `await window.__PIIK_DEBUG__.export()`. The default history
 includes numerical long-frame events and configured ICE service failures.

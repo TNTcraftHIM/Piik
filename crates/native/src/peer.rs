@@ -746,6 +746,7 @@ pub(crate) enum Event {
         pair: Uuid,
         lane: Lane,
         token: Uuid,
+        failure: data::WriteFailure,
     },
 }
 pub(crate) struct SourceReady {
@@ -829,6 +830,7 @@ struct Pair {
 }
 struct Reader {
     key: TrackKey,
+    mid: str0m::media::Mid,
     track: String,
     stream: String,
     task: JoinHandle<()>,
@@ -965,6 +967,12 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
+            output.network_muted = codec.is_none() && self.pc.output_muted(output.id).await?;
+            if output.network_muted && output.has_negotiated_format() {
+                output.set_paused(true);
+                stable.insert(output.id);
+                continue;
+            }
             #[cfg(feature = "capture")]
             let previous = (output.trial_attempt.is_some() || output.wants_picture()).then(|| output.picture_receive_points());
             let available = output.confirm(codec, capture_source(output.source).as_ref());
@@ -1910,10 +1918,37 @@ impl Driver {
     }
 
     async fn local_diagnostics(&self) -> Result<serde_json::Value> {
-        let requested = self.pairs.iter().map(|(id, pair)| (*id, pair.pc.instance)).collect();
+        #[cfg(feature = "capture")]
+        let external: HashMap<_, _> = self.local_producers.values().filter_map(|prepared| {
+            let LocalProducer::External(producer) = &prepared.producer else { return None };
+            if producer.is_stopped() { return None; }
+            let (pair, instance) = producer.diagnostic_transport?;
+            Some((pair, (instance, prepared.scope.publication_id, producer)))
+        }).collect();
+        let requested = self.pairs.iter().map(|(id, pair)| (*id, pair.pc.instance));
+        #[cfg(feature = "capture")]
+        let requested = requested.chain(external.iter().map(|(id, (instance, _, _))| (*id, *instance)));
         let mut connections = Vec::new();
-        for (id, measured, path) in self.transport.diagnostic_metrics(requested).await? {
-            let pair = &self.pairs[&id];
+        #[cfg(feature = "capture")]
+        let mut external_inputs = Vec::new();
+        #[cfg(not(feature = "capture"))]
+        let external_inputs = Vec::<serde_json::Value>::new();
+        for (id, measured, path) in self.transport.diagnostic_metrics(requested.collect()).await? {
+            let Some(pair) = self.pairs.get(&id) else {
+                #[cfg(feature = "capture")]
+                if let Some((_, publication, producer)) = external.get(&id) {
+                    for stream in measured.streams.into_iter().filter(|stream| !stream.outgoing) {
+                        let Some(source) = producer.source_id(stream.media) else { continue };
+                        let mut row = serde_json::to_value(stream.counters)?;
+                        row["connectionId"] = serde_json::to_value(measured.connection_id)?;
+                        row["publicationId"] = serde_json::to_value(publication)?;
+                        row["sourceId"] = serde_json::to_value(source)?;
+                        row["media"] = if stream.media == MediaKind::Video { "video" } else { "audio" }.into();
+                        external_inputs.push(row);
+                    }
+                }
+                continue;
+            };
             let mut connection = serde_json::to_value(pair.project_metrics(measured, |id| self.publications.contains_key(&id)))?;
             connection["preparation"] = serde_json::to_value(self.preparation_state(pair))?;
             connection["selectedPath"] = match path {
@@ -1951,12 +1986,20 @@ impl Driver {
             pair.outputs.iter().map(|((flow, _), output)| (*flow, output))
                 .chain(pair.picture.iter().map(|picture| (picture.flow, &picture.output)))
                 .chain(pair.carrier_outputs())
-                .map(move |(flow, output)| serde_json::json!({
-                    "pairId":pair.plan.id, "flowId":flow, "outputId":output.id, "sourceId":output.source
-                }))
+                .map(move |(flow, output)| {
+                    let mut row = serde_json::json!({
+                        "pairId":pair.plan.id, "flowId":flow, "outputId":output.id, "sourceId":output.source
+                    });
+                    let limitations = output.diagnostic_encoder_limitations();
+                    if !limitations.is_empty() {
+                        row["encoderLimitations"] = limitations.into();
+                    }
+                    row
+                })
         }).collect();
-        Ok(serde_json::json!({"connections": connections, "publications": publications,
-            "sources": sources, "outputs": outputs, "pictureEligibility": picture_eligibility}))
+        Ok(serde_json::json!({"connections": connections, "externalInputs": external_inputs,
+            "publications": publications, "sources": sources, "outputs": outputs,
+            "pictureEligibility": picture_eligibility}))
     }
 
     async fn collect_connection_metrics(
@@ -2043,15 +2086,38 @@ impl Driver {
         {
             return vec![];
         }
-        let messages = self.inputs.disconnected(id);
+        let messages = self.inputs.disconnected(id).unwrap_or_default();
+        Self::retire_input_lane(pair).await;
+        // An input lane that never opened waits for the next route update.
+        if was_open {
+            self.reopen_input(id).await;
+        }
+        messages
+    }
+
+    async fn retire_input_lane(pair: &mut Pair) {
         pair.data.unbind(Lane::Input);
         if let Some((_, channel, task)) = pair.input.take() {
             task.abort();
             let _ = task.await;
             let _ = channel.close().await;
         }
-        // A live picture can stay on this pair without another room update.
-        // An input lane that never opened waits for the next route update.
+    }
+
+    async fn disconnect_input(&mut self, id: Uuid) {
+        let Some(messages) = self.inputs.disconnected(id) else { return };
+        if let Some(pair) = self.pairs.get_mut(&id) {
+            // The viewer may have missed this ICE state. Closing the physical
+            // lane retires their endpoint even though the media pair survives.
+            Self::retire_input_lane(pair).await;
+        }
+        for message in messages {
+            self.send_input(message).await;
+        }
+    }
+
+    async fn reopen_input(&mut self, id: Uuid) {
+        let pair = &self.pairs[&id];
         let screen_selected = pair
             .plan
             .incoming
@@ -2064,12 +2130,11 @@ impl Driver {
                         .get(&flow.publication_id)
                         .is_some_and(|p| p.kind == piik_core::wire::Kind::Screen)
             });
-        if was_open && pair.connected() && screen_selected {
+        if pair.connected() && screen_selected {
             if let Err(error) = self.ensure_input(id).await {
                 log::warn!("Native input channel could not reopen: {error}");
             }
         }
-        messages
     }
 
     fn fails_flow(
@@ -3177,21 +3242,25 @@ impl Driver {
                 // outputs. Existing MID direction changes need a fresh offer too.
                 p.negotiate = true;
             }
-            let admitted: HashMap<_, _> = signal.tracks.unwrap_or_default().into_iter()
+            let admitted: Vec<_> = signal.tracks.unwrap_or_default().into_iter()
                 .filter(|t| p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
-                .map(|t| (t.stream_id, (t.flow_id, t.family)))
                 .collect();
-            p.remote = admitted.iter().filter(|(_, (_, family))| family.is_none())
-                .map(|(stream, (flow, _))| (stream.clone(), *flow)).collect();
+            p.remote = admitted.iter().filter(|track| track.family.is_none())
+                .map(|track| (track.stream_id.clone(), track.flow_id)).collect();
             let answer = p
                 .pc
                 .accept_flows(
                     description.kind,
                     description.sdp.unwrap_or_default(),
-                    admitted,
+                    admitted.iter().map(|track|
+                        (track.stream_id.clone(), (track.flow_id, track.family))).collect(),
                 )
                 .await?;
-            p.carriers.supplies = p.pc.carrier_supplies().await?;
+            let mut supplies: HashMap<_, _> = p.pc.carrier_supplies().await?.into_iter()
+                .map(|supply| (supply.stream_id.clone(), supply)).collect();
+            // A flow's declarations carry its publisher's encoding preference.
+            p.carriers.supplies = admitted.into_iter()
+                .filter_map(|track| supplies.remove(&track.stream_id)).collect();
             for c in p.candidates.drain(..) {
                 let _ = p.pc.add_candidate(c).await;
             }
@@ -3293,7 +3362,7 @@ impl Driver {
                                 continue;
                             }
                             if let Ok(control) =
-                                piik_core::conversation::decode_control(message.as_slice())
+                                piik_core::byte_delivery::decode_control(message.as_slice())
                             {
                                 bytes.control(peer, token, control).await;
                             }
@@ -3425,9 +3494,7 @@ impl Driver {
         }
         // Cleanup progresses even when a detach queue is full. Shutdown joins the same task.
         self.retiring_pair = Some(tokio::spawn(close_pair(pair, reason)));
-        for message in self.inputs.disconnected(id) {
-            self.send_input(message).await;
-        }
+        self.disconnect_input(id).await;
         self.sources.retain(
             |_, source| !matches!(source.origin, SourceOrigin::Incoming { pair, .. } if pair == id),
         );
@@ -3452,9 +3519,7 @@ impl Driver {
         // The callback's atomic connection fact can precede the queued State event.
         for id in self.pairs.keys().copied().collect::<Vec<_>>() {
             if !self.pairs[&id].connected() {
-                for message in self.inputs.disconnected(id) {
-                    self.send_input(message).await;
-                }
+                self.disconnect_input(id).await;
             }
             self.report_room_data_ready(id).await;
 
@@ -3572,20 +3637,18 @@ impl Driver {
                     self.send_input(message).await;
                 }
             }
-            Event::DataWriteFailed { pair, lane, token } => {
-                if lane == Lane::Input {
+            Event::DataWriteFailed { pair, lane, token, failure } => match failure {
+                data::WriteFailure::Input => {
                     for message in self.close_input(pair, token, true).await {
                         self.send_input(message).await;
                     }
-                    return Ok(());
                 }
-                if let Some(p) = self.pairs.get(&pair) {
-                    self.bytes
-                        .receiver()
-                        .closed(p.plan.peer_id, lane, token)
-                        .await;
+                data::WriteFailure::Request { key, request_id } => {
+                    if let Some(p) = self.pairs.get(&pair) {
+                        self.bytes.receiver().write_failed(p.plan.peer_id, lane, token, key, request_id).await;
+                    }
                 }
-            }
+            },
             Event::SourceEnded { pair, key, reader } => self.source_ended(pair, key, reader).await,
             #[cfg(feature = "capture")]
             Event::CaptureEnded {
@@ -3703,12 +3766,11 @@ impl Driver {
             }
             Event::State(id, state) => {
                 if state != PeerState::Connected {
-                    for message in self.inputs.disconnected(id) {
-                        self.send_input(message).await;
-                    }
+                    self.disconnect_input(id).await;
                 }
                 if self.pairs.contains_key(&id) {
                     if state == PeerState::Connected {
+                        self.reopen_input(id).await;
                         self.send(Command::LinkState {
                             pair_id: id,
                             state: LinkState::Connected,
@@ -3811,6 +3873,7 @@ impl Driver {
         let codec = track.first_codec.rtp_codec.clone();
         let kind = track.kind;
         let track_id = track.id.clone();
+        let mid = track.mid;
         let rids = track.rids.clone();
         if carrier_family.is_some_and(|family| {
             kind != MediaKind::Video || codec.carrier_family() != Some(family)
@@ -4135,6 +4198,7 @@ impl Driver {
             reader,
             Reader {
                 key,
+                mid,
                 track: track_id,
                 stream,
                 task,

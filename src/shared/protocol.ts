@@ -3,7 +3,7 @@ import { REACTION_IDS } from "./room-interactions.js";
 import { MIN_AUDIO_BITRATE } from "./core-limits.js";
 
 export const VIEWER_QUALITY_EVIDENCE_INTERVAL_MS = 2_000;
-export const PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS = 3;
+export const CANDIDATE_APPROVED_WINDOWS = 3;
 
 const chatPayloadSchema = z.object({ kind: z.literal("chat"), text: z.string() }).strict();
 const reactionPayloadSchema = z.object({ kind: z.literal("reaction"),

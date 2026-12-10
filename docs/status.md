@@ -49,8 +49,8 @@ existing Browser rooms in their pages.
 [Data model](./research/channel-storage-and-identity.md) ·
 [App link](../crates/server/README.md#local-app-link)
 
-The Windows App uses the shared interface in a system WebView and offers a
-Browser entry. [Desktop runtime](./research/cross-platform-client-runtime.md#30-system-webview-client-evaluation)
+The Windows and Android Apps use the shared interface in a system WebView and
+also support a Browser entry. [Desktop runtime](./research/cross-platform-client-runtime.md#30-system-webview-client-evaluation)
 The [Server/App reference](../crates/server/README.md),
 [Native reference](../crates/native/README.md) and
 [Android runtime](../mobile/README.md) cover platform setup and use.

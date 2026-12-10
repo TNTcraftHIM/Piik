@@ -15,10 +15,10 @@ import { discoverLocalApp, type AppCompatibilityIssue, type AppDiscovery, type A
 import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema, remoteStopShortcutSchema, type NativeCaptureTarget, type EncodingExecution } from "../native/wire";
 import { remoteShortcutKeySchema, type RemoteControlMode } from "../remote-control/protocol";
 import type { QualityProfile } from "../media/quality";
-import { activateNativePicker, androidAppIntent } from "../native/activation";
+import { activateNativePicker, androidAppIntent, hasAndroidPickerHandoff } from "../native/activation";
 import { NativeRoomHosting } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
-import { BETTER_VIDEO_CODECS, type BetterVideoCodec, type BrowserVideoCodecMode } from "../webrtc/video-codec";
+import { pagePicksFloor, type BrowserVideoCodecMode, type SenderVideoCodec } from "../webrtc/video-codec";
 import { debugError, debugEvent, debugOperation } from "../lib/debug";
 import { nativeVoiceShortcutEventSchema, nativeVoiceShortcutsReportSchema, type NativeVoiceShortcutsReport } from "../native/wire";
 import type { VoiceToggleAction, VoiceToggleShortcuts } from "./voice-shortcut-binding";
@@ -100,6 +100,11 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
   renderEndpoints: z.array(z.object({ id: z.string(), label: z.string() })).nullish(),
   processAudio: z.boolean(), processAudioExclusion: z.boolean(), systemAudio: z.boolean(), captureBorderControl: z.boolean(), captureCursorControl: z.boolean().optional(), activationURL: z.string().url().max(512).optional() });
 export type NativeCaptureSources = z.infer<typeof captureSourcesSchema>;
+
+/** Software Auto and advanced formats need a compatible software encoder for the first picture. */
+export function supportsSoftwareCaptureEncoding(codecs: readonly SenderVideoCodec[], mode: BrowserVideoCodecMode): boolean {
+  return (mode === "auto" || codecs.includes(mode)) && (!pagePicksFloor(mode) || codecs.includes("h264") || codecs.includes("vp8"));
+}
 export type NativeCaptureRequest = { publicationId: string; activationURL: string };
 const preparedCaptureSchema = z.object({ captureId: z.uuid(), sessionId: z.uuid(), codec: z.string().min(1) });
 export type PreparedNativeCapture = z.infer<typeof preparedCaptureSchema>;
@@ -144,7 +149,7 @@ function checkAppVersion(major: number): void {
 type AppCommand = { type: string; publicationId?: string; roomId?: string; [key: string]: unknown };
 
 const nullResultCommands = new Set([
-  "hello", "page_share_usage", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
+  "page_share_usage", "page_patch_candidate", "page_focus", "page_hide", "page_media_stop", "page_close", "cancel_preview",
   "capture_audio_settings", "capture_video_settings", "capture_paused", "capture_direct_limit", "capture_title",
   "commit_prepared_capture", "transfer_source", "cancel_external_input", "cancel_capture", "stop_capture", "stop_selected_capture", "input_policy", "input_decide",
 ]);
@@ -401,7 +406,11 @@ export type NativePreparation = z.infer<typeof preparationAttemptSchema>;
 const reboundSchema = z.object({ type: z.literal("capture_rebound"), previousPublicationId: z.uuid(), publicationId: z.uuid(), captureId: z.uuid(), sessionId: z.uuid(), roomId: z.string() });
 export type NativeCaptureRebound = z.infer<typeof reboundSchema>;
 
+const nativeEndpointSchema = z.object({ sessionId: z.uuid() });
+const nativeEndpointEventSchema = nativeEndpointSchema.extend({ type: z.literal("native_endpoint"), sessionId: z.uuid().nullable() });
+
 type ChannelAppHandlers = {
+  onEndpointChanged?: () => void;
   onCaptureRebound?: (event: NativeCaptureRebound) => void;
   onClose: () => void;
   onCaptureState: (publicationId: string, error?: "capture_audio_failed" | "capture_failed") => void;
@@ -424,6 +433,7 @@ export class ChannelApp {
   private rejectReady!: (error: Error) => void;
   private readyWaiters = 0;
   private authenticated = false;
+  private endpoint: string | null = null;
   private readonly lifetime = new AbortController();
   private captures = new Map<string, { id: string; kind: "capture" | "external" }>();
   private externalInputs = new Map<string, NativeExternalInput>();
@@ -447,12 +457,13 @@ export class ChannelApp {
   readonly backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
 
   get connected(): boolean { return this.authenticated && this.socket.readyState === WebSocket.OPEN; }
+  get admittedEndpoint(): string | null { return this.connected ? this.endpoint : null; }
   get screens(): ReadonlySet<string> { return new Set([...this.captures.keys(), ...this.externalInputs.keys()]); }
   hasCapture(publicationId: string): boolean { return this.captures.has(publicationId); }
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
   externalInput(publicationId: string): NativeExternalInput | undefined { return this.externalInputs.get(publicationId); }
   supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
-  betterCaptureCodecs(): BetterVideoCodec[] { return BETTER_VIDEO_CODECS.filter(family => this.captureCodecs.includes(family)); }
+  get captureFormats(): readonly SenderVideoCodec[] { return this.captureCodecs; }
   supportsLiveCaptureEncoding(publicationId: string): boolean {
     return this.connected && this.liveEncoding && this.captures.get(publicationId)?.kind === "capture";
   }
@@ -513,11 +524,14 @@ export class ChannelApp {
     this.ready = new Promise((resolve, reject) => {
       this.rejectReady = reject;
       socket.onopen = () => {
-        void this.request({ type: "hello", channelId, userId, credential, name }).then(() => {
+        void this.request({ type: "hello", channelId, userId, credential, name }).then(result => {
           if (this.lifetime.signal.aborted) return;
+          const endpoint = nativeEndpointSchema.safeParse(result);
+          if (!endpoint.success) throw new Error("invalid_app_response");
+          this.endpoint = endpoint.data.sessionId;
           this.authenticated = true;
           resolve();
-        }, error => { reject(error); lost("hello"); });
+        }).catch(error => { reject(error); lost("hello"); });
       };
     });
     socket.onmessage = ({ data }) => {
@@ -529,6 +543,13 @@ export class ChannelApp {
           const event = nativePageEventSchema.parse(reply);
           failure = "consumer";
           this.pages.get(event.pageId)?.receive(event);
+          return;
+        }
+        if (reply.type === "native_endpoint") {
+          if (!this.connected) return;
+          this.endpoint = nativeEndpointEventSchema.parse(reply).sessionId;
+          failure = "consumer";
+          handlers.onEndpointChanged?.();
           return;
         }
         if (reply.type === "native_preparation") {
@@ -554,7 +575,7 @@ export class ChannelApp {
             if (intent?.startsWith("intent://media#Intent")) {
               request.pickerURL = intent.replace("media#Intent", `media/${captureId}#Intent`);
               this.handlers.onCaptureControlsChanged?.(publication);
-              if (microphone) activateNativePicker(request.pickerURL);
+              if (microphone || hasAndroidPickerHandoff()) activateNativePicker(request.pickerURL);
             }
           }
           return;

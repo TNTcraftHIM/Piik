@@ -18,8 +18,8 @@ owns the Viewer's playback buffer target, and
 [fidelity evidence](../research/media-fidelity.md#playback-buffering) its
 measured smoothness and delay.
 
-Room voice handles Host and Viewer conversation microphones, separate
-from source sound and optional Host source commentary. Its Browser capture owner supplies device selection, input
+Room voice handles room participants' conversation microphones, separate
+from source sound and optional sharer source commentary. Its Browser capture owner supplies device selection, input
 gain and optional speech processing, including on App-backed pages. Settings
 remain local to the Browser origin; saved settings do not restore room membership
 or activate a microphone. Stopping picture capture does not stop room voice. Source audio stays
@@ -49,7 +49,7 @@ and gain on the audio thread. Mute overrides every mode. A held talk action ends
 on key release, window inactivity or owner disposal, even if its binding changes.
 Threshold and mode preferences do not join voice or open a microphone.
 
-The Host may enable **Sharing settings → Sound → Include my microphone** to mix
+The sharer may enable **Sharing settings → Sound → Include my microphone** to mix
 commentary into the picture's audio. It starts off for each new share and retires
 with that share. Source replacement within the Browser or Native capture path
 retains the enabled commentary input and gain. Room voice has its own room
@@ -57,12 +57,12 @@ lifetime. Both microphones may be enabled intentionally; the UI warns
 that listeners may hear the same speech twice through the separate deliveries.
 Piik does not automatically mute either microphone or switch between them.
 
-- The Web Host may share a display, application window, Browser tab or camera and may
+- A Web sharer may share a display, application window, Browser tab or camera and may
   stop, synchronously pause/resume audio and video, or switch source.
-- An App-launched Host explicitly chooses either that Browser capture path or
+- An App-launched sharer explicitly chooses either that Browser capture path or
   one native screen/window enumerated by the packaged platform capture boundary. The
   latter uses one supported native codec path and does not infer a target from
-  a title. An ordinary Web Host does not probe localhost.
+  a title. An ordinary Web sharer does not probe localhost.
 - Camera is a peer source choice in the same picker, including on phones. Only
   the chosen source requests permission. Camera input and thumbnails request
   an uncropped device format; sender constraints own later scaling.
@@ -73,7 +73,7 @@ Piik does not automatically mute either microphone or switch between them.
 - The screen publication reports its capture origin. The title and source name
   take precedence over the capture-origin label. An unfamiliar origin uses
   the shared-screen fallback.
-- Source-audio availability belongs to the Host capture owner. A live source
+- Source-audio availability belongs to the sharer capture owner. A live source
   input makes source audio available; a retained Native output track alone does
   not. This describes input presence, not measured
   loudness; quiet content, share pause and Viewer-local mute remain separate facts.
@@ -119,7 +119,7 @@ Piik does not automatically mute either microphone or switch between them.
   not room authority or transport. [Fidelity evidence](../research/media-fidelity.md)
   owns platform checks; this is HDR-to-SDR, not end-to-end HDR delivery.
 - Where Windows supports border control, the native source picker offers
-  **Show capture border**, off by default. The choice stays in the Host page and
+  **Show capture border**, off by default. The choice stays in the sharer page and
   follows native source and quality changes. Source previews request borderless
   capture independently. Windows owns consent and final border visibility;
   unsupported, pending, denied or failed access must leave ordinary capture and
@@ -144,11 +144,11 @@ Piik does not automatically mute either microphone or switch between them.
   a shared producer only when all its members pause. Native pause keeps capture
   alive but stops session output through the same owner. Black frames, track
   mute, or network failure are not interpreted as a user pause.
-- A Browser Host preview displays the capture stream directly without a media
+- A Browser sharer preview displays the capture stream directly without a media
   route. Native previews use a local presentation subscription. Neither adds a
   remote viewer to the audience count. Hiding the page may pause only that local
   video element; it must not intentionally stop capture, encoding, or upload.
-- Live quality changes update the current capture and Host sender-track
+- Live quality changes update the current capture and sharer sender-track
   constraints plus sender ceilings without reopening source selection or
   replacing a healthy route. Shared Browser capture constraints express size
   ceilings, not ideal dimensions or a fixed aspect ratio: lowering a ceiling
@@ -173,7 +173,7 @@ Piik does not automatically mute either microphone or switch between them.
 
 ## Video Profiles
 
-The Host remembers explicitly applied picture and source-audio quality settings
+The sharer remembers explicitly applied picture and source-audio quality settings
 for the Browser origin. These preferences seed a new page, never an active share.
 Failed or superseded changes and server snapshots do not replace the preference.
 Storage failure never fails capture or startup. This does not retain capture
@@ -269,8 +269,9 @@ defect and does not justify a new quality floor.
 
 ## Codec Decision
 
-The codec selector offers `Auto | H264 | VP8`, plus `AV1 | HEVC` where the
-selected runtime advertises a sender, and defaults to Auto. Before sharing
+The codec selector offers Auto and the formats the selected runtime can send,
+and defaults to Auto. Before choosing a source, it includes the available
+Browser and App formats. Before sharing
 it sets the next source's preference; during sharing it edits the selected
 source when that runtime supports the operation. This preference is local
 state, separate from each output's observed codec and from room quality.
@@ -347,10 +348,14 @@ uses the installed AOM `av1enc` plugin. These codec paths do not establish
 hardware acceleration or successful startup on a particular device. Android's
 explicit software choice uses a software-only Surface provider that accepts
 the requested format; it does not silently select hardware instead.
+Android Auto and Hardware can retry a distinct eligible software provider when
+the chosen provider cannot initialize. The format, fitted settings and capture
+grant stay the same; a capture or graphics failure remains with that owner.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. macOS libaom and Linux
-AOM outputs report software execution; VideoToolbox's execution type remains unknown.
+AOM outputs report software execution. VideoToolbox reports the active compression
+session's hardware/software execution after it produces a valid picture.
 Android reports the active MediaCodec provider's declared hardware or software
 execution after it produces a complete picture; provider replacement retires
 the previous result. Conflicting or absent implementation evidence remains unknown.
@@ -370,6 +375,12 @@ until that receiver decodes and presents the candidate. Manual codec changes
 use the MID's retained negotiated formats; a new representation cannot borrow
 an old candidate's proof. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
+
+A local trial may share the selected video's existing allocation while its
+compatible H264 picture can continue unchanged. Its measured sending cost is
+reserved; the candidate uses only the remainder. Ordinary quality recovery
+takes priority, and withdrawal restores the ordinary allocation in the same
+update. Other flows keep their allocations.
 
 On Windows, macOS, Linux and Android, Auto format can return a presented AV1 output whose actual encoder
 is software to its negotiated H264 floor after sustained encoder-reported CPU
@@ -476,7 +487,7 @@ Pending separation remains necessary while another compatible member needs a
 higher native budget; quiet output alone cannot cancel it. When that demand
 leaves or the child's budget recovers, the current producer can adapt in place.
 Optional reuse also preserves the healthy current output's rate budget and
-observed quality within Host ceilings through recovery-frame commitment, using
+observed quality within sharer ceilings through recovery-frame commitment, using
 the actual candidate frame and current output rather than preparation alone.
 Rejected membership retains current delivery and its recovery requests.
 A recovery frame already being written retains its owner until completion,
@@ -487,9 +498,9 @@ the outgoing connection's estimate. Producer startup protection begins at actual
 outgoing publication, excluding local warmup and paused frames. The synthetic
 carrier uses screen-content transport probing and preserves its frame rate
 instead of adapting picture cadence a second time; the real producer keeps the
-Host's picture adaptation, degradation preference, capture constraints and
+sharer's picture adaptation, degradation preference, capture constraints and
 sender FPS ceiling. Outgoing transport
-bitrate still follows the Host ceiling; ordinary fallback restores its picture
+bitrate still follows the sharer ceiling; ordinary fallback restores its picture
 sender limits. Encoded compatibility includes the destination
 writer's connection-local RTP payload mapping, checked at the actual handoff.
 Negotiated codec or writer incompatibility retires only
@@ -532,7 +543,7 @@ Native relay assembly bounds both packet storage and stalled media progress.
 An incomplete frame must not wait for a memory-sized packet window to fill before
 requesting recovery; quiet input and ordinary reordering remain valid.
 
-Native capture uses the same screen-share output construction within Host
+Native capture uses the same screen-share output construction within sharer
 ceilings. Its source, source clock and higher outputs remain independent of
 lowest-output bitrate adaptation.
 
@@ -558,7 +569,7 @@ can change attachment.
 
 ## Screen Audio
 
-The Host's playback volume adjusts the share's mixed source sound and optional
+The sharer's playback volume adjusts the share's mixed source sound and optional
 commentary from 0% to 200%, starting at 100% for each share. Browser gain precedes
 outgoing fanout; native gain precedes the shared Opus encoder. Source replacement
 preserves the level, and room voice remains independent. Viewer volume adds only
@@ -611,7 +622,7 @@ The selection lasts for the share, survives source-audio off/on and refresh,
 and is never saved across App runs or rebound by executable name. Changing to a
 window source or explicitly selecting no exclusion clears it. A requested
 exclusion retires previous source audio before replacement preparation; failure
-or target exit leaves source audio silent while healthy video and the Host
+or target exit leaves source audio silent while healthy video and the sharer
 microphone continue. Only an explicit audio/source selection resumes it. Live
 sound controls reuse source replacement and its serialization owner; when the
 video target and capture options are unchanged, update only the audio input.
@@ -626,6 +637,6 @@ are the observable result. Connection detail may show actual path, codec,
 resolution, FPS, bitrate, loss, jitter, RTT, and encode/decode behavior when the
 Browser exposes them; missing or reset counters remain unknown.
 
-Web pages cannot guarantee Host background capture, mobile background playback,
+Web pages cannot guarantee sharer background capture, mobile background playback,
 or relay execution after Browser/OS suspension. Those remain physical lifecycle
 boundaries, not keepalive features.

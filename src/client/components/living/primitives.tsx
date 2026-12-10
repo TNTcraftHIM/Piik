@@ -63,6 +63,7 @@ export function Btn({
   popoverTarget,
   onClick,
   type = "button",
+  form,
   hint,
   textTooltip,
   hintText,
@@ -96,6 +97,7 @@ export function Btn({
   shortcutLabel?: string;
   onClick?: (event?: MouseEvent<HTMLButtonElement>) => void;
   type?: "button" | "submit";
+  form?: string;
   /** Shared hint comic with its localized caption. */
   hint?: ComicKind | HintKind;
   /** Use the existing title as a plain text hint, without an illustration. */
@@ -124,6 +126,7 @@ export function Btn({
       id={id}
       autoFocus={autoFocus}
       type={type}
+      form={form}
       className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
       aria-label={label}
       disabled={disabled && !softDisabled}
@@ -318,6 +321,7 @@ export function SwitchItem({
   label,
   note,
   hint,
+  hintPlace,
 }: {
   checked: boolean;
   disabled?: boolean;
@@ -328,7 +332,8 @@ export function SwitchItem({
   /** Extra sentence in the tooltip. */
   note?: string;
   /** Shared hint comic; native title stays off. */
-  hint?: HintKind;
+  hint?: ComicKind | HintKind;
+  hintPlace?: ComponentProps<typeof Tooltip>["place"];
 }) {
   const { t } = useCopy();
   const id = useId();
@@ -358,7 +363,7 @@ export function SwitchItem({
       />
   );
   return <span className="lr-switch-item">
-    {hint ? <Tooltip kind={hint} text={tooltipText}>{control}</Tooltip> : control}
+    {hint ? <Tooltip kind={hint} place={hintPlace} text={tooltipText}>{control}</Tooltip> : control}
     {locked ? <Glyph name="lock" size={12} /> : null}
     <label className="lr-cap" htmlFor={id}>{label}</label>
   </span>;

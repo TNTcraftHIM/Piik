@@ -52,9 +52,13 @@ while the worker was blocked. Android uses matching complete
 MediaCodec output and selects thresholds from the actual provider's reported
 execution. Timing state is dropped when the encoder retires. Maintain-framerate
 adjusts pixels, maintain-resolution adjusts FPS, and balanced uses the same
-upstream restriction rules. The existing FrameDropper remains the byte-budget
-owner. User settings, transport allocations and capture/source timestamps retain
-their existing owners; QP and automatic restrictions do not make a new IPC loop.
+upstream restriction rules. macOS VideoToolbox uses the selected session's
+hardware/software property and measures submission to the output callback,
+before access-unit copying. Its implementation is published after a valid
+picture, and session replacement retires it. The existing FrameDropper remains
+the byte-budget owner. User settings, transport allocations and capture/source
+timestamps retain their existing owners; QP and automatic restrictions do not
+make a new IPC loop.
 
 The port selects those defaults explicitly and uses a monotonic caller tick in
 place of TaskQueue scheduling. It omits field-trial parsing, unused QP arithmetic

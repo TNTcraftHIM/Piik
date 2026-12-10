@@ -12,6 +12,7 @@ const DRIFT_TOLERANCE_SECONDS = 0.35;
 const PLAYING_DRIFT_TOLERANCE_SECONDS = 1;
 const FORCED_SEEK_TOLERANCE_SECONDS = 0.12;
 const retiredSource = Symbol("selected source retired");
+const EXTERNAL_PRESENTATION = Object.freeze({ kind: "external" as const });
 export type WatchClockIntent = "join" | "refresh";
 
 export function watchPosition(playback: Omit<WatchPlayback, "timeline">, now: number): number {
@@ -20,7 +21,7 @@ export function watchPosition(playback: Omit<WatchPlayback, "timeline">, now: nu
 
 /** One activity owns its local player, domain clock and operation queue. */
 export class WatchPlayer {
-  get presentation() { return this.media.presentation ?? { kind: "external" as const }; }
+  get presentation() { return this.media.presentation ?? EXTERNAL_PRESENTATION; }
   get video(): HTMLVideoElement | null { return this.presentation.kind === "video" ? this.presentation.element : null; }
   readonly presentationKey = crypto.randomUUID();
   mode: WatchMode | null = null;

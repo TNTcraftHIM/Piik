@@ -67,12 +67,13 @@ function render(buttons = document.querySelectorAll('button')) {
     button.title = controls.labels[language][name === 'close' && window.piikCaptionStandalone ? 'closeWindow' : name];
     button.setAttribute('aria-label', button.title);
     if (name === 'share') { button.textContent = button.title; continue; }
-    if (button.firstElementChild?.dataset.icon === name) continue;
+    const icon = name === 'bookmarks' ? 'folder' : name;
+    if (button.firstElementChild?.dataset.icon === icon) continue;
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.dataset.icon = name;
+    svg.dataset.icon = icon;
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
-    for (const geometry of controls.icons[name]) {
+    for (const geometry of controls.icons[icon]) {
       const path = document.createElementNS(svg.namespaceURI, 'path');
       path.setAttribute('d', geometry);
       svg.append(path);

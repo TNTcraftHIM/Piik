@@ -143,6 +143,17 @@ You can move or close Piik's OBS panel while streaming. To reopen it, select **O
 
 **Note:** If Piik reports an unsupported format, stop streaming, open **Video format requirements** in the OBS panel, apply those settings in OBS, then start again. If your OBS build can't use WHIP, use its virtual camera as described below.
 
+OBS controls the original encoder, resolution and frame rate. Piik can forward
+that picture or convert it for a viewer's connection and supported format when
+the App has a compatible decoder and encoder. Changing Piik's delivery does not
+change your OBS output settings.
+
+If OBS reports **encoding overloaded**, follow its [performance
+guide](https://obsproject.com/kb/encoding-performance-troubleshooting). If OBS
+remains smooth but Piik freezes, export a Piik diagnostic report while the
+problem is happening and include the OBS statistics or log from that time.
+Say whether Piik's local preview, your viewers, or both are affected.
+
 ## Add your microphone to a share
 
 1. On your active share, open **Share settings → Sound**.

@@ -1,6 +1,6 @@
 //! One pair owns its reliable channel writers. Consumers own queued-work validity.
 use crate::peer::{transport::Channel, PeerState};
-use piik_core::{byte_delivery::{ByteScope, ReplyFrames}, wire::Snapshot};
+use piik_core::{byte_delivery::{ByteKey, ReplyFrames}, wire::Snapshot};
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc,
@@ -11,7 +11,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(crate) const CONTROL_QUEUE: usize = piik_core::conversation::CONTROL_QUEUE;
+pub(crate) const CONTROL_QUEUE: usize = piik_core::byte_delivery::CONTROL_QUEUE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lane {
@@ -33,7 +33,11 @@ impl Lane {
 pub(crate) struct Message {
     pub bytes: Vec<u8>,
     pub scope: MessageScope,
-    pub report_failure: bool,
+    pub report_failure: Option<WriteFailure>,
+}
+pub(crate) enum WriteFailure {
+    Input,
+    Request { key: ByteKey, request_id: Uuid },
 }
 #[derive(Clone)]
 pub(crate) enum MessageScope {
@@ -118,7 +122,7 @@ impl Ready {
 }
 /// The current position in one peer request, retained while its write is in flight.
 struct Reply {
-    scope: ByteScope,
+    key: ByteKey,
     request_id: Uuid,
     frames: ReplyFrames,
 }
@@ -136,13 +140,13 @@ pub(crate) struct BulkSender {
     retire_active: watch::Sender<()>,
 }
 impl BulkSender {
-    pub fn send(&self, scope: ByteScope, request_id: Uuid, frames: ReplyFrames) -> Result<(), ()> {
+    pub fn send(&self, key: ByteKey, request_id: Uuid, frames: ReplyFrames) -> Result<(), ()> {
         let accepted = self.state.send_if_modified(|state| {
             if state.closed {
                 return false;
             }
             state.pending.push_back(Reply {
-                scope,
+                key,
                 request_id,
                 frames,
             });
@@ -155,15 +159,15 @@ impl BulkSender {
         }
     }
     /// Removes the queued frames the engine's drop names, the one being written included.
-    pub fn drop_frames(&self, gone: impl Fn(&ByteScope, Uuid) -> bool) {
+    pub fn drop_frames(&self, gone: impl Fn(&ByteKey, Uuid) -> bool) {
         self.state.send_if_modified(|state| {
             state
                 .pending
-                .retain(|frame| !gone(&frame.scope, frame.request_id));
+                .retain(|reply| !gone(&reply.key, reply.request_id));
             if state
                 .active
                 .as_ref()
-                .is_some_and(|reply| gone(&reply.scope, reply.request_id))
+                .is_some_and(|reply| gone(&reply.key, reply.request_id))
             {
                 state.active = None;
                 self.retire_active.send_replace(());
@@ -174,6 +178,10 @@ impl BulkSender {
     #[cfg(test)]
     pub(crate) fn queued(&self) -> usize {
         self.state.borrow().pending.len()
+    }
+    #[cfg(test)]
+    pub(crate) fn writing(&self) -> bool {
+        self.state.borrow().active.is_some()
     }
 }
 pub(crate) enum Incoming {
@@ -207,12 +215,15 @@ impl Incoming {
                     }
                     if let Some(mut reply) = state.pending.pop_front() {
                         let bytes = reply.frames.next().expect("queued reply has a frame");
-                        state.active = Some(reply);
                         next = Some(Message {
                             bytes,
                             scope: MessageScope::Bytes(Some(queue.retire_active.subscribe())),
-                            report_failure: true,
+                            report_failure: Some(WriteFailure::Request {
+                                key: reply.key.clone(),
+                                request_id: reply.request_id,
+                            }),
                         });
+                        state.active = Some(reply);
                     }
                     false
                 });
@@ -461,21 +472,36 @@ fn writer<S>(
                     result = &mut send => break Some(result),
                 }
             };
-            let should_report = result.is_some_and(|result| result.is_err()) && report_failure && {
+            let failure = report_failure.filter(|failure| {
+                if !result.is_some_and(|result| result.is_err()) {
+                    return false;
+                }
                 let binding = channel.borrow();
                 let current = binding.as_ref().is_some_and(|binding| {
                     binding.token == dc.token && binding.state == BindingState::Open
                 });
-                if current {
-                    queue.clear();
+                if !current {
+                    return false;
                 }
-                current
-            };
-            if should_report {
+                match failure {
+                    WriteFailure::Input => queue.clear(),
+                    WriteFailure::Request { key, request_id } => {
+                        if !scope.allowed() {
+                            return false;
+                        }
+                        if let Incoming::Bulk(bulk, _) = &queue {
+                            bulk.drop_frames(|queued_key, queued_id| queued_key == key && queued_id == *request_id);
+                        }
+                    }
+                }
+                true
+            });
+            if let Some(failure) = failure {
                 let failed = crate::peer::Event::DataWriteFailed {
                     pair,
                     lane,
                     token: dc.token,
+                    failure,
                 };
                 tokio::select! {
                     _ = cancelled.changed() => return,
@@ -496,19 +522,20 @@ fn writer<S>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use piik_core::{byte_delivery::{ByteReply, FRAME_BYTES}, file_room::FileKey};
+    use piik_core::{byte_delivery::{ByteReply, FRAME_BYTES}, file_room::FileKey, wire::WatchKey};
 
     #[tokio::test]
     async fn drops_reclaim_only_matching_bulk_slots_and_retire_the_active_write() {
-        let file = ByteScope::File(FileKey {
+        let file = ByteKey::File(FileKey {
             room_id: "room".into(),
             message_seq: 1,
             attachment_id: Uuid::new_v4(),
         });
-        let watch = ByteScope::Watch {
+        let watch = ByteKey::Watch(WatchKey {
             room_id: "room".into(),
             activity_id: Uuid::new_v4(),
-        };
+            resource_id: Uuid::new_v4(),
+        });
         let old = Uuid::new_v4();
         let other = Uuid::new_v4();
         let fresh = Uuid::new_v4();
@@ -526,7 +553,7 @@ mod tests {
         assert!(!sdk_scope.allowed());
         let writing = queue.recv().await.unwrap();
         assert_eq!(writing.bytes.last(), Some(&2));
-        bulk.drop_frames(|scope, _| *scope == watch);
+        bulk.drop_frames(|key, _| key.scope() == watch.scope());
         assert!(!writing.scope.allowed());
         let writing = queue.recv().await.unwrap();
         assert_eq!(writing.bytes.last(), Some(&4));
