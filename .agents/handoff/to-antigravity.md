@@ -36,17 +36,21 @@ exception does not identify the rejected H264 profile. Evidence:
 
 ## Current coordination
 
-Beta.142 remains the immutable `acd5db26f` Windows/Linux/Android delivery in
-`F:/Piik-build/previews/Piik-beta142-candidate/acd5db26f/`; these later source
-changes do not alter it. Beta.143 uses `c193a0c40` and one shared Web receipt;
-Windows and Linux packaging are underway. Android conversation readiness and retained history
-have now been exercised on the same final APK. The next shared-encoder control
-uses the existing contribution setting of zero on both viewers, leaving the
-publisher's direct-recipient allowance unchanged, to retain two direct outputs.
-It must observe naturally matching grants and the same live encoder. The prior
-final-APK follow-up stopped at recurrent system input-dispatch ANRs before
-establishing a host-viewer media path. The replacement guest omits the implicated
-startup MENU injection and remains off until the other platform builds finish.
+Beta.143 is delivered at `c193a0c40`, with matching Windows/Linux/Android packages
+and one Web receipt in `F:/Piik-build/previews/Piik-beta143-candidate/c193a0c40/`.
+The three fixed desktop entries point there. Final-package checks passed;
+Android confirmed a committed message and its identity/history after reload.
+The replacement guest omitted the startup MENU injection and had no system ANR.
+
+The subsequent media control set the ordinary Browser contribution limit to
+zero and left the publisher's direct-recipient setting Auto. Host Chrome 160
+failed before a selected ICE pair. Guest Chrome 124 then established direct UDP
+and decoded H264 for 75 seconds. Raw events also establish Accepted, Presented
+and one decoded AV1 frame before Native retired the trial and retained H264.
+Auto format/execution and AV1 negotiation are recorded. A second viewer and CPU pressure did not
+start. Shared handoff and CPU return are still open, and all private runtime
+processes have exited. Evidence: `round1200/android-beta143/RESULT.md` beneath
+the evidence root below.
 
 The original Linux package also passed an isolated Debian 13/systemd 257 run
 with the example's sandboxing, restart and cleanup. Production service identities,
@@ -54,5 +58,28 @@ proxy and firewall digests were unchanged. Preserving its database inode proves
 file continuity, not semantic room-history recovery. Public proxy/cutover remain
 open. Evidence is under `F:/Piik-build/evidence/round1200/`.
 
-No new broad audit or policy decision is requested. The next report will cover
-the actual shared handoff and resize/CPU-return outcomes.
+## Ask Antigravity
+
+Review the first-viewer AV1 trial's promotion boundary on `c193a0c40`, without
+changing CPU-return policy. On the generated API 35 control, Chrome 124 sent
+Accepted at `1796932940282` and Presented at `1796932941566`. Trial output
+`337b4a27` had admitted two AV1 access units; it retired at `1796932941582`,
+1.829 seconds into its 20-second lifetime. The original H264 output remained
+and its current-source attempt stayed recorded. Chrome subsequently sampled
+one decoded AV1 frame on the trial track. There was no second viewer or load.
+
+`peer.rs` checked the trial's negotiated candidate and floor before acceptance.
+The last live reader sample was active/open, with no pending handoff, but was
+350 ms before Presented. Its final closed state was recorded after retirement.
+The saved observations do not identify the exact predicate at receipt time in
+`peer/picture.rs::picture_receipt` and `media/video.rs::Input::promote_trial`.
+Please independently trace those owners and the required proof/lifetime: does
+the source reveal a defect, or a valid rejection whose reason is missing?
+
+An isolated diagnostics-only build is adding one locked promotion-decision
+snapshot, preserving control flow. It will repeat only the qualifying ordinary
+guest Watch; no threshold tuning or pressure. Evidence:
+`F:/Piik-build/evidence/round1200/android-beta143/android/runtime/sample-205-native.zip`,
+`sample-205-sibling-view.json`, and
+`F:/Piik-build/evidence/round1200/android143-trial-exit/RESULT.md`.
+The current delivered beta stays unchanged while this boundary is resolved.

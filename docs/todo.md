@@ -51,7 +51,9 @@ independent networks continue under [Next](#next).
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
 - [ ] **Android AV1 shared-encoder continuation.** Verify the required handoff
   onto an already-running shared AV1 encoder after the first-output sync-request
-  correction. Preserve selected picture progress through the handoff. The
+  correction. First establish the promotion outcome when the initial viewer
+  reports Presented but Native retires its trial and retains H264. Preserve
+  selected picture progress through the shared-encoder handoff. The
   [mid-stream keyframe control](./verification-status.md#windows-and-android)
   covers the encoder request, but not the original shared-worker transition.
   Sustained software-overload return is tracked below.

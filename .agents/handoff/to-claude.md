@@ -16,19 +16,23 @@ no additional handbook rule is needed for this scoped change.
 
 ## Current work
 
-Delivered beta.142 remains frozen at `acd5db26f`; its fixed desktop entries are
-unchanged. Beta.143 freezes `c193a0c40`, including your step-return patch and the
-two scoped media corrections below. Android's standard universal package passed
-static checks after both Native ABI rebuilds; matching Windows and Linux builds
-are underway from the same archive and Web receipt. No cloud build or public
-release is involved.
+Beta.143 is delivered at `c193a0c40`, including your step-return patch and the
+two scoped media corrections below. Windows, Linux and universal Android share
+the same archive and Web receipt, and the three desktop entries now point to
+the candidate. Final-package startup checks passed, including committed Android
+conversation and reload/history. No cloud build or public release is involved.
 
 Neon's `review/antigravity@0d24ed3ba` identified same-provider Android/macOS
 resizes withdrawing implementation identity while their processing evidence
 remained valid. `0666d4e99` moves retirement into the existing identity-change
 comparison. The CPU-return criterion is unchanged. Actual shared AV1 handoff
-and sustained Android CPU return remain open; the next control moves receivers
-off the guest and runs after other builds end.
+and sustained Android CPU return remain open. The off-guest Browser failed ICE
+before selecting a pair. The following guest Browser control decoded direct H264
+for 75 seconds. Its trial was accepted and presented as AV1, then Native retired
+it within five seconds and kept H264. Neon is reviewing the promotion boundary;
+one isolated diagnostic control will capture its exact decision, without
+changing behavior. A second viewer and CPU pressure did not start. The completed
+beta.143 runtime environments are closed.
 
 An earlier AV1-to-H264 observation was route recovery, not CPU return: a Browser
 relay expanded a successful local codec preflight back to unsupported H264.

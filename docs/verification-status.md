@@ -64,16 +64,17 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.142 packages share one frozen revision and Web bundle. Final-package checks
+  beta.143 packages share one frozen revision and Web bundle. Final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
-  resources and normal exit, and Android startup, App link, acknowledged room
-  creation and launcher diagnostic export. A follow-up on the same final Android
-  APK confirmed conversation readiness, a committed message and its retention
-  after page reload, including reading it in an independent host Browser.
-  Android used API 35 x86_64; recurring guest system input-dispatch ANRs blocked
-  the subsequent shared-encoder setup. ARM64 passed package checks only. The Android
-  mid-stream keyframe control used identical source with a separate diagnostic
-  version label, as recorded [below](#windows-and-android).
+  resources and normal exit, and Android startup, App link, committed conversation
+  and the same message and history after page reload. Android used API 35 x86_64
+  and WebView 124; ARM64 passed package checks only. A direct guest Browser
+  received H264 and briefly decoded a presented AV1 trial before Native retired
+  that trial. The run did not reach shared AV1 handoff or CPU return.
+  The earlier beta.142 package also passed launcher diagnostic export and
+  independent Browser history reading. Its mid-stream keyframe control used
+  that package's source with a diagnostic version label, as recorded
+  [below](#windows-and-android).
   Earlier beta.141 package checks
   covered App startup, linked local hosting, room creation and diagnostic export,
   plus the Server's owner entry and room browsing. Android used API 35 x86_64;
