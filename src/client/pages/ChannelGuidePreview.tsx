@@ -78,10 +78,11 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const [forwardingLimit, setForwardingLimit] = useState(-1);
   const [screenBufferTargetMs, setScreenBufferTarget] = useState<ChannelController["screenBufferTargetMs"]>(null);
   const [appRelayLimit, setAppRelayLimit] = useState<number | null>(null);
+  const [appRelaySeq, setAppRelaySeq] = useState(0);
   const appRelayCapacity = useCallback<ChannelController["appRelayCapacity"]>(async signal => {
     signal?.throwIfAborted();
-    return { sessionId: appSessionId, relayOverride: appRelayLimit };
-  }, [appRelayLimit]);
+    return { sessionId: appSessionId, relayOverride: appRelayLimit, seq: appRelaySeq, minValidSeq: 0, retained: null };
+  }, [appRelayLimit, appRelaySeq]);
   const [profile, setProfile] = useState<{ name: string; avatar: string | null }>({ name: unnamedGuest ? "" : "Ada", avatar: null });
   const settings = settingsByRoom.friday ?? {};
   const roomName = settings.name ?? (zh ? "周五小聚" : "Friday with friends");
@@ -192,7 +193,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     voice: [...Object.entries(voiceByRoom).map(([roomId, voice]) => ({ sessionId: "sample-ada-session", roomId, ...voice })),
       { sessionId: "sample-bo-session", roomId: "friday", muted: false, deafened: false }],
     subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
-    linkedForwarding: { appSessionId, limit: appRelayLimit, admitted: [], wake: {} },
+    linkedForwarding: { appSessionId, limitSeq: appRelaySeq, limit: appRelayLimit, admitted: [], wake: {} },
   } satisfies z.input<typeof snapshotSchema>);
   const channel = {
     inspectRoomCopy: async (file: Blob) => {
@@ -252,10 +253,13 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     updateRoom: async (roomId: string, next: Partial<RoomSettings>) => { setSettingsByRoom(previous => ({ ...previous, [roomId]: { ...previous[roomId], ...next } })); received(); },
     deleteRoom: async () => { received(); return { dataRemoved: false }; },
     forwardingLimit, setForwardingLimit, appRelayCapacity,
+    appForwarding: { sessionId: appSessionId, relayOverride: appRelayLimit, seq: appRelaySeq, minValidSeq: 0, retained: appRelayLimit === 0 ? [] : null },
     screenBufferTargetMs, screenBufferStatus: null, setScreenBufferTarget,
     setAppRelayOverride: async (previous, capacity) => {
+      const seq = Math.max(previous.seq, appRelaySeq) + 1;
       setAppRelayLimit(capacity);
-      return { ...previous, relayOverride: capacity };
+      setAppRelaySeq(seq);
+      return { ...previous, relayOverride: capacity, seq, minValidSeq: capacity === 0 ? seq : previous.minValidSeq, retained: capacity === 0 ? [] : null };
     },
     shareTargets: () => [], soundCarrier: () => undefined,
     nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined,

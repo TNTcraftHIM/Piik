@@ -147,6 +147,7 @@ export const snapshotSchema = z.object({
   recipientOwners: z.record(z.uuid(), z.uuid()).optional(),
   linkedForwarding: z.object({
     appSessionId: z.uuid(),
+    limitSeq: z.number().int().nonnegative(),
     screen: z.object({
       granted: z.array(z.uuid()),
       checking: z.discriminatedUnion("role", [

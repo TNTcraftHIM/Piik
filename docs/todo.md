@@ -42,13 +42,6 @@ independent networks continue under [Next](#next).
   produced Constrained Baseline SPS and progressing local and independent
   Browser presentation on API 35 x86_64 with software MediaCodec; the affected
   hardware encoders remain unverified.
-- [ ] **Linked contribution reductions during channel loss.** Apply the App's
-  saved decrease to the participant's combined Browser/App forwarding while
-  channel signaling is unavailable. A reproduced Browser path retains third-party
-  voice, file and watch-byte grants after the linked App acknowledges Off.
-  Use one retained admission decision for a positive decrease too; independently
-  clipping each endpoint can exceed the shared limit. Preserve own sources,
-  approved internal carriage and fresh authority for increases.
 - [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
   x64 App, Linux x64 Server and universal Android candidate, targeting expanded
   feedback during the week of 7–13 December. Prioritize first
@@ -208,8 +201,11 @@ independent networks continue under [Next](#next).
 - [ ] **OBS WHIP frame stalls.** Trace the synchronized preview/Viewer pause
   reproduced with real OBS 1080p60 input and stock beta.137 allocation.
   Correlate source ingress, actual output bytes and receiver presentation
-  before attributing it to encoder load or receive timing. Verify the scoped
-  queue-recovery correction, then retest the reporting setup in a matched package. Distinguish freezes from
+  before attributing it to encoder load or receive timing. A later control
+  showed a Viewer-only pause near derived-to-original return without queue
+  overflow. Trace that return AU through transport admission, received
+  parameter sets and decoder acceptance; its packetization alone does not
+  prove delivery. Retest the reporting setup in a matched package. Distinguish freezes from
   brief keyframe presentation gaps and from built-in capture under CPU load.
   Correlate the same WHIP source's SDK ingress measurements, complete frames
   admitted after codec recovery filtering, and output admission in a fresh

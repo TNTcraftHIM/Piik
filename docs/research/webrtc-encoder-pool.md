@@ -162,6 +162,15 @@ shared cause remains open. Same-profile selection and sustained delivery
 remain open too. PLI alone does not establish a conversion trigger, and no
 experimental rate or buffer setting is adopted.
 
+A later control with the queue correction and temporary selection traces had
+no overflow and a smooth Host preview, but the Viewer paused for 1.86 seconds
+near its return from derived Baseline to original High H264. Both initial
+representations had presented. Native accepted the traced return AU as an
+independent picture and packetized it, but its RTP timestamp was never presented; playback
+resumed two source seconds later. Full transport admission, received parameter
+sets and decoder acceptance of that AU remain unmeasured. This separates the
+observed return stall from queue overflow without establishing its cause.
+
 ### Codec Interoperability Boundary
 
 Prefer compatible output at the sender and reuse encoded data before considering

@@ -41,8 +41,14 @@ pub enum Command {
         can_receive_video_layers: bool,
         #[serde(default, deserialize_with = "nullable_patch", skip_serializing_if = "Option::is_none")]
         app_forwarding_limit: Option<Option<u32>>,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        app_forwarding_seq: u64,
     },
-    SetAppForwardingLimit { limit: Option<u32> },
+    SetAppForwardingLimit {
+        limit: Option<u32>,
+        #[serde(default)]
+        seq: u64,
+    },
     SetProfile {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -1486,11 +1492,21 @@ impl LinkedOutputs {
 #[serde(rename_all = "camelCase")]
 pub struct LinkedForwarding {
     pub app_session_id: Uuid,
+    #[serde(default)]
+    pub limit_seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<LinkedScreenAdmission>,
     pub limit: Option<u32>,
     pub admitted: BTreeSet<(crate::forwarding::ForwardingKind, Uuid)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub group_admitted: BTreeSet<crate::forwarding::SenderSlot>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub group_selected: BTreeSet<(crate::forwarding::ForwardingKind, Uuid)>,
     pub wake: BTreeMap<crate::forwarding::ForwardingKind, u64>,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

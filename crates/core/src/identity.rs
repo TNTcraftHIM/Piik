@@ -105,6 +105,7 @@ pub struct Session {
     pub capabilities: PeerCapabilities,
     pub helper_session_id: Option<Uuid>,
     pub(crate) app_forwarding_limit: Option<Option<u32>>,
+    pub(crate) app_forwarding_seq: u64,
 }
 
 impl Session {
@@ -131,6 +132,7 @@ pub struct Admission<'a> {
     pub resume: Option<&'a str>,
     pub name: &'a str,
     pub app_forwarding_limit: Option<Option<u32>>,
+    pub app_forwarding_seq: u64,
 }
 
 #[derive(Clone)]
@@ -355,10 +357,22 @@ impl Identity {
             capabilities: input.capabilities,
             helper_session_id: None,
             app_forwarding_limit: input.app_forwarding_limit,
+            app_forwarding_seq: input.app_forwarding_seq,
         });
 
         session.version = input.version;
-        session.app_forwarding_limit = input.app_forwarding_limit;
+        match input.app_forwarding_limit {
+            Some(limit) => {
+                if session.app_forwarding_limit.is_none() || input.app_forwarding_seq >= session.app_forwarding_seq {
+                    session.app_forwarding_limit = Some(limit);
+                    session.app_forwarding_seq = input.app_forwarding_seq;
+                }
+            }
+            None => {
+                session.app_forwarding_limit = None;
+                session.app_forwarding_seq = 0;
+            }
+        }
         let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
             && !input.capabilities.can_use_peer_transport;
         session.capabilities = input.capabilities;
@@ -482,6 +496,7 @@ mod tests {
     ) -> Admission<'a> {
         Admission {
             app_forwarding_limit: None,
+            app_forwarding_seq: 0,
             version: crate::PRODUCT_VERSION,
             snapshot_form: Default::default(),
             capabilities: PeerCapabilities {

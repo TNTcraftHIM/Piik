@@ -275,11 +275,12 @@ impl Channel {
                     }
                 }
             }
-            Command::SetAppForwardingLimit { limit } => {
+            Command::SetAppForwardingLimit { limit, seq } => {
                 let owner = self.identity.sessions.get_mut(&session_id).unwrap();
                 let current = owner.app_forwarding_limit.as_mut().ok_or("not_app_session")?;
-                if *current != limit {
+                if seq >= owner.app_forwarding_seq && (*current != limit || owner.app_forwarding_seq < seq) {
                     *current = limit;
+                    owner.app_forwarding_seq = seq;
                     events.extend(self.sync_hosts(false, now));
                     broadcast = true;
                 }

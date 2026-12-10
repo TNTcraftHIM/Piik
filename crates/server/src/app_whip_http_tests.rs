@@ -46,6 +46,7 @@ fn fixture_with_diagnostic_hosts(sites: &[&str]) -> (
             hosts: sites.iter().map(|&site| {
                 ((site.to_owned(), Uuid::new_v4(), Uuid::new_v4()), Host {
                     preparation: watch::channel(vec![]).1,
+                    relay_capacity: watch::channel(None).1,
                     credential: String::new(),
                     commands: mpsc::channel(1).0,
                     ready: watch::channel(None).1,

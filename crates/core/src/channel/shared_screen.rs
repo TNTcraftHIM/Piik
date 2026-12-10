@@ -176,6 +176,10 @@ impl ScreenAdmission {
         Some(Decision::Reject(lease))
     }
 
+    pub fn is_granted(&self, lease: &CopyLease) -> bool {
+        self.granted.contains(lease)
+    }
+
     pub fn snapshot(&self, sender: Uuid) -> LinkedScreenAdmission {
         LinkedScreenAdmission {
             granted: self.granted.iter().filter_map(|lease| (lease.sender == sender).then_some(lease.flow)).collect(),

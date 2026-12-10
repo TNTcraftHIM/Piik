@@ -1016,6 +1016,7 @@ mod tests {
                     &Default::default(),
                     Admission {
                         app_forwarding_limit: None,
+                        app_forwarding_seq: 0,
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),
                         name,

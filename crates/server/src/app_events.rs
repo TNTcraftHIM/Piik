@@ -77,6 +77,7 @@ pub enum ControlEvent {
     NativePreparation {
         attempts: Vec<PreparationAttempt>,
     },
+    RelayCapacity(piik_native::session::RelayCapacityState),
     VoiceShortcut {
         action: Action,
         activated_at_ms: u64,
@@ -224,6 +225,16 @@ mod tests {
             (
                 ControlEvent::NativePreparation { attempts: vec![] },
                 r#"{"attempts":[],"type":"native_preparation"}"#,
+            ),
+            (
+                ControlEvent::RelayCapacity(piik_native::session::RelayCapacityState {
+                    session_id: publication_id,
+                    relay_override: Some(1),
+                    seq: 2,
+                    min_valid_seq: 1,
+                    retained: Some([(publication_id, piik_core::forwarding::ForwardingKind::Voice, capture_id)].into()),
+                }),
+                r#"{"minValidSeq":1,"relayOverride":1,"retained":[["00000000-0000-0000-0000-000000000001","voice","00000000-0000-0000-0000-000000000002"]],"seq":2,"sessionId":"00000000-0000-0000-0000-000000000001","type":"relay_capacity"}"#,
             ),
             (
                 ControlEvent::VoiceShortcut {
