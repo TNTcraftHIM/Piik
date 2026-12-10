@@ -76,7 +76,12 @@ impl Shared {
             return Ok(false);
         }
         if !state.started {
-            crate::media::encodings::first_codec(family, &access_unit(&sample, clock)?)?;
+            let first = access_unit(&sample, clock)
+                .and_then(|frame| crate::media::encodings::first_codec(family, &frame));
+            if let Err(error) = first {
+                state.accepting = false;
+                return Err(error);
+            }
             state.implementation = implementation.cloned();
             state.started = true;
         }

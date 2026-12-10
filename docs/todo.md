@@ -298,8 +298,11 @@ independent networks continue under [Next](#next).
   verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
   Both 2.x and 3.0 have recorded failed first allocations;
   existing failure-selected reports cannot compare their first-attempt success
-  rates. Keep allocation failures separate from edge registration and manual
-  address checks.
+  rates. Compare complete launcher/channel-owner lifetimes and upstream cooldown
+  behavior with Neon and Claude; the scoped 2.9.0/3.0 comparison found serial
+  acquisition, but 3.0 continues after 2.x would end startup. Verify whether
+  repeated rejections prolong the provider's limit. Keep allocation failures
+  separate from edge registration and manual address checks.
 - [ ] **Windows interaction stalls.** On the reporting setup, compare host
   queue delay and renderer frames during More options, playback-popover closure
   and maximize/restore. Keep Native queue summaries separate from renderer
