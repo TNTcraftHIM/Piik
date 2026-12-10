@@ -52,6 +52,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   const policyAction = mode !== "off" ? "remote.apply" : draft === "room" ? "remote.enableRoom" : "remote.enable";
   const [shortcut, setShortcut] = useState<HostStopShortcut | null>(null);
   const shortcutUnavailable = mode === "off" && Boolean(onShortcut) && !shortcut;
+  const knownShortcutPlatform = platform === "windows" || platform === "darwin" || platform === "linux";
   useEffect(() => {
     if (!open || !onShortcut) return;
     let current = true;
@@ -200,11 +201,14 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
         {onShortcut && shortcut && <>
           <RemoteShortcutSelect host mac={platform === "darwin"} value={shortcut.key} disabled={busy || disabled}
             actualLabel={shortcut.stopShortcutLabel}
-            modifierLabel={platform === "linux" ? "Super + Alt" : undefined}
+            modifierLabel={platform === "linux" ? "Super + Alt" : knownShortcutPlatform ? undefined : null}
             onChange={key => void perform("shortcut", async () => {
               setShortcut(await onShortcut(key));
               saveRoomPreferences({ remoteStopKey: key });
             })} />
+          {!knownShortcutPlatform && !shortcut.stopShortcutLabel && <p className="lr-remote-note">
+            <Glyph name="mouse" size={14} /> <span>{t("remote.panelStop")}</span>
+          </p>}
           {((!shortcut.available && shortcut.stopShortcutLabel === undefined) || failedId === "shortcut") && <p role="alert"><Glyph name="alert" size={14} />
             <span>{t("remote.shortcutFailed")}</span></p>}
         </>}

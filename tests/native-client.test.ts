@@ -1,5 +1,5 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useEffect, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
@@ -13,7 +13,10 @@ import { nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSc
 import { mountReactDOM } from "./fixtures/react-dom";
 
 vi.mock("../src/client/components/living/FloatingPanel", () => ({
-  FloatingPanel: ({ children }: { children: ReactNode }) => children,
+  FloatingPanel: ({ children, onOpenChange }: { children: ReactNode; onOpenChange: (open: boolean, owner: Document) => void }) => {
+    useEffect(() => { onOpenChange(true, document); }, [onOpenChange]);
+    return children;
+  },
 }));
 
 afterEach(() => {
@@ -432,13 +435,14 @@ describe("Native capture and input schemas", () => {
     const { root } = mountReactDOM();
     const body = document.createElement("body");
     Object.assign(document, { body });
-    const render = async (platform: string) => {
+    const render = async (platform: string, onShortcut?: () => Promise<{ key: number; available: boolean; stopShortcutLabel?: string }>) => {
       await act(() => root.render(createElement(HostRemoteControl, {
         mode: "room",
         platform,
         requests: [],
         onPolicy: vi.fn(async () => {}),
         onDecide: vi.fn(async () => {}),
+        onShortcut,
       })));
       return body.textContent ?? "";
     };
@@ -469,6 +473,17 @@ describe("Native capture and input schemas", () => {
         expect(neutral).not.toContain(t("en", "remote.shortcut"));
         expect(neutral).not.toContain(t("en", "remote.linuxStop"));
       }
+
+      const configurable = await render("future_os", async () => ({
+        key: 10, available: true, stopShortcutLabel: "Meta + Shift + F10",
+      }));
+      expect(configurable).toContain("Meta + Shift + F10");
+      const options = Array.from(body.getElementsByTagName("option"), option => option.textContent);
+      expect(options).toContain("F10");
+      expect(options.every(label => /^F\d+$/.test(label ?? ""))).toBe(true);
+
+      const unbound = await render("future_os", async () => ({ key: 10, available: false }));
+      expect(unbound).toContain(t("en", "remote.panelStop"));
     } finally {
       await act(() => root.unmount());
       setCopy({ lang: "zh" });
