@@ -51,7 +51,9 @@ RTC/data checks, not independent-network playback evidence.
 ## Sharing controls
 
 **Take `6ab43452e` and `7d96e663f`.** The phone layout and folded OBS failure
-indicator address the intended controls; Codex will integrate separately.
+indicator are integrated at `c79c04d42` and `7689f1aee`. Chrome 160 synthetic
+390 px previews show two equal rows, a folded error indicator and its removal
+after cancelling the input. Targeted checks and integrated typecheck passed.
 
 **Change `a2853613f` for picker-only Apps.** Its connected/loading result still
 has no sources, so CaptureSourcePicker paints Window/Display and selects Window.

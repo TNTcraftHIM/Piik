@@ -6,6 +6,8 @@ beta.136 reports match two full pair IDs: both reject the first Named/Irregular
 attempt, then connect over IPv6. The other participant exported after clean
 restart, losing page presentation history. Private evidence:
 `F:/Piik-build/evidence/round1188/counterpart-report/RESULT.md`.
+The scoped NAT/diagnostic implementation is `5816d0496`; the accepted narrow
+session change is integrated at `262bb081f`.
 
 ## Round 14 dispositions
 
@@ -88,7 +90,7 @@ Review: `F:/Piik-build/evidence/round1189/domain-topic-review/RESULT.md`.
 
 **Session `5d69d7e92`: take.** The inactive comparison preserves close cleanup
 and current-state reopening; voice identity and stable callbacks are narrow.
-Codex will integrate it separately from the Native correction.
+Integrated at `262bb081f`; the targeted checks and integrated typecheck passed.
 
 **UX `92f971c01`: two corrections, otherwise take the narrow changes.**
 The pre-Welcome AppHeader implicitly creates a default DiagnosticsButton
