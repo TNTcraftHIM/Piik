@@ -18,7 +18,9 @@ and audio. Native verification is next; the diagnostics build has completed.
 x265enc should report software execution and use the existing processing owner.
 The patch pairs normalized running-time IDs because x264 offsets timestamps;
 initial downstream CAPS/SEGMENT must not discard the first pending input. It
-retains the same-thread measurement boundary. Linux runtime verification follows.
+retains the same-thread measurement boundary. The actual x264/x265 first-frame
+checks, x264 worker lifecycle and AOM checks pass on GStreamer 1.28.3, and the
+production Native library rebuilt. Sustained-load field acceptance remains open.
 
 **Do not accept the macOS cause as established.** Current Auto sets Apple's
 [EnableHardwareAcceleratedVideoEncoder](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_enablehardwareacceleratedvideoencoder.md),
