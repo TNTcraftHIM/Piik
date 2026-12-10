@@ -176,6 +176,51 @@ Base: `e01648773`. Two commits:
      export/import (name + avatar, zero credentials) for Browser-only users.
   6. Atomic `Command::Join.avatar` (recommended) vs post-`Welcome` `SetProfile`.
 
+### 2c. Owner Product Decisions Received (Superseding Open Questions in 2a/2b)
+
+The owner shared a real channel member-list screenshot (`41` duplicated 4× with
+identical avatar `#DQXQ/#9XG3/#M9YH/#E649`, `pingu` duplicated 2× `#AV6H/#QBU9`,
+`pingu手机`, `访客 #77AQ`) and gave two explicit product decisions:
+
+1. **Offline member removal → True hard deletion + localized placeholders (NOT
+   soft-hide):**
+   - Owner prefers truly deleting offline members from `domain_user`
+     (`DELETE FROM domain_user WHERE id = ?1`, `PRAGMA secure_delete=ON`) so
+     durable storage stays clean and direct with no hidden tombstones.
+   - Keep `import_state` / `DomainArchiveCheck` intact by refusing deletion of
+     `owner_id`, online/recovering/witnessed users (`user_online`), or users who
+     still own any room (`hosted_rooms` / `restorable_rooms` /
+     `pending_room_deletions` → `user_owns_rooms`).
+   - Relax `Command::RevokeRoomAccess` (`channel.rs:1258-1261`) to forward
+     `Member { user_id }` without requiring `identity.member(user_id)?`, so room
+     owners can still revoke stale grants for deleted users.
+   - Render deleted authors, reply authors, room-grant entries, and `@mention`
+     spans (via existing `message.mentions` `{ start, end, userId }` + confirmed
+     `missingProfiles`) using a **localized client-side placeholder** (e.g.
+     `channel.people.removedMember`, mirroring `conversation.replyDeleted`,
+     never baking fixed-language strings into storage; room copies carry a typed
+     removed-author marker). Evict deleted users from live client profile caches
+     and open `ChannelPeople` panels via `directory_version` / removal signal.
+   - Root-cause note for the screenshot: Quick Tunnel (`*.trycloudflare.com`)
+     origin rotation loses origin-scoped `localStorage` credentials while
+     `channel.sqlite` retains old `User` rows, causing returning visitors to
+     mint duplicate users and re-enter name/avatar on every new tunnel URL.
+2. **Reusable personal identity → Piik App-only, Launcher bottom-left identity
+   strip (mirroring `ChannelPage`):**
+   - Pure Browser cross-origin non-persistence is accepted as normal; no Browser
+     cross-origin workaround needed.
+   - Place an editable default-identity strip (`PawnSvg` + name/avatar editor
+     dialog, collapsing to pawn in rail mode, beside App Settings) at the
+     bottom-left of `LauncherWorkspace`'s sidebar (mirroring `ChannelPage.tsx:788-797`),
+     persisted in `app.sqlite` (`default_profile`) and delivered over
+     authenticated loopback `GET /profile` (never in URL/`#fragment`).
+   - Recommended entry flow (aligned with Discord/TeamSpeak and `canon.md:28-30`
+     "no setup gate"): opt-in auto-apply on first `Command::Join` (with optional
+     `avatar`) to approved new channels once the user sets a default profile in
+     the Launcher, with per-channel override inside channels (never overwriting
+     already-joined channels, and offering a quiet *"Use App profile"* action
+     when an external browser approves App after landing as guest).
+
 ---
 
 ## 3. Ask #3 — Blind Assessment & Reconciliation: Receiver-Specific Handling for Large Negotiated H.264 Originals (`5e771e428`)
