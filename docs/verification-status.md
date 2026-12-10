@@ -320,6 +320,11 @@ Delivery readiness and published 2.x verification have separate records.
   larger frames after return but worse cadence and more freezes; differing
   output histories and allocations limit attribution. Net playback benefit
   remains unproven.
+  At `c9920cf69`, rebuilt Windows Native regressions also covered overlapping
+  processing and bandwidth limitation, withdrawal of the qualifying grant before
+  the return keyframe, processing recovery, worker IPC and exported observations.
+  Those decision checks use controlled readings; the matching Linux build
+  exercised the real x264 admission and processing-timing producer.
   [Loaded receiver evidence](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
@@ -473,17 +478,23 @@ visible frame callback on the same track. Auto format, Auto execution and the
 and guest remained visible in split screen, and the captured output was
 320×314. This establishes the software presentation path on that emulator.
 
-Sustained software-overload return remains unverified on the emulator. An earlier
-shared-device pressure control kept presenting AV1 through mixed CPU and bandwidth
-limitation, without establishing the continuous 40-second CPU-return condition.
 The delivered beta.144 control kept the selected software encoder's logical
 lifetime and cumulative limitation readings through a MediaCodec resize from
 720×634 to 556×490. The same Browser track continued decoding and presenting.
-Its 141.8-second Watch again recorded mixed CPU and bandwidth limitation; the
-longest sampled CPU-only interval was 6.62 seconds. No background load was
-applied in that control. This establishes observed resize continuity, not the
-return condition, frame timing during the resize or behavior on physical
-devices. Neither control verifies audible source sound.
+This establishes observed resize continuity, not the CPU-return condition or
+frame timing during resize.
+
+The separate `c9920cf69` test APK included the processing-observation correction;
+it did not replace delivered beta.144. On API 35 x86_64 with Chrome/WebView 124,
+after the App's own Watch was withdrawn, the sole visible Chrome receiver
+presented H264, promoted to software AV1, and returned to H264 on the same output
+and video track. Decoding and presentation continued for the 15-second post-return
+window. Opus retained its track and advanced decoded samples, but zero energy
+does not verify audible sound. The last AV1 sample showed 13.8 seconds of
+continuous processing restriction at a below-ceiling allocation; a gap before
+retirement prevents attributing the switch to the 40-second CPU rule.
+No external load was applied, and normal Stop released MediaProjection.
+Sustained-load attribution and physical-device behavior remain unverified.
 
 An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
 output and Chrome decoder while capture continued. A reader-instrumented
