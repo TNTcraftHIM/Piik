@@ -222,14 +222,18 @@ async fn changing_native_limit_rechecks_a_file_relay_and_reports_one_refusal() -
         .contains("byte_branch_refused")));
     let directory = tempfile::tempdir()?;
     let mut raw = native.live.as_ref().unwrap().room.snapshot.borrow().clone().unwrap();
+    let (relay_tx, relay_rx) = watch::channel(None);
     native.hosting = Some(Hosting {
-        preparation: None, directory: directory.path().into(), identity: (raw.channel.id, core.user),
+        preparation: None, relay_capacity: Some(relay_tx), directory: directory.path().into(), identity: (raw.channel.id, core.user),
         commands: mpsc::channel(1).1, ready: watch::channel(None).0, desktop: None,
     });
+    let linked_seq = native.forwarding_seq;
     raw.linked_forwarding = Some(piik_core::wire::LinkedForwarding {
         screen: None,
-        app_session_id: core.session, limit: Some(1),
+        app_session_id: core.session, limit_seq: linked_seq, limit: Some(1),
         admitted: [(piik_core::forwarding::ForwardingKind::File, plan.downstream[0])].into(),
+        group_admitted: [(core.session, piik_core::forwarding::ForwardingKind::File, plan.downstream[0])].into(),
+        group_selected: Default::default(),
         wake: Default::default(),
     });
     native.forwarding_limit = Some(1);
@@ -250,28 +254,226 @@ async fn changing_native_limit_rechecks_a_file_relay_and_reports_one_refusal() -
         // Cancel the blocked write after its local setting was persisted.
     }
     ensure!(Hosting::forwarding_limit(directory.path())? == Some(0));
+    let published = relay_rx.borrow().clone().context("missing watch relay_capacity before blocked site write")?;
+    ensure!(published.session_id == core.session && published.relay_override == Some(0)
+        && published.seq == linked_seq + 1 && published.min_valid_seq == published.seq
+        && published.retained == Some(BTreeSet::new()));
     let mut retained = raw.clone();
-    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), &mut retained);
+    native.live.as_mut().unwrap().forwarding_budget.apply_linked_retained(core.session, Some(0), Some(&published.local_forwarding()), &mut retained);
     ensure!(retained.files[0].downstream.is_empty() && retained.files[1].downstream == plan.downstream,
         "local forwarding did not stop before the site writer blocked");
     // A still-current but older shared grant must not reopen the withdrawn send.
     native.state(raw.clone(), &mut writer, BTreeSet::new()).await?;
     let mut replayed = raw.clone();
-    native.live.as_mut().unwrap().forwarding_budget.apply_retained(Some(0), &mut replayed);
+    native.live.as_mut().unwrap().forwarding_budget.apply_linked_retained(core.session, Some(0), Some(&published.local_forwarding()), &mut replayed);
     ensure!(replayed.files[0].downstream.is_empty() && replayed.files[1].downstream == plan.downstream);
     native.live.as_mut().unwrap().room.disconnected();
     for capacity in [0, 2] {
         let (result, response) = oneshot::channel();
         HostCommand::RelayCapacity { request: RelayCapacityRequest::Set { session_id: core.session, capacity: Some(capacity) }, result }
             .unavailable(&mut native).await?;
-        ensure!(response.await?.map_err(anyhow::Error::msg)?.relay_override == Some(capacity));
+        let state = response.await?.map_err(anyhow::Error::msg)?;
+        ensure!(state.relay_override == Some(capacity) && state.retained == Some(BTreeSet::new()));
         let room = &native.live.as_ref().unwrap().room;
         ensure!(room.snapshot.borrow().is_none());
         let files = &room.retained_forwarding.as_ref().unwrap().files;
         ensure!(files[0].downstream.is_empty() && files[1].downstream == plan.downstream);
     }
-    native.state(raw, &mut writer, BTreeSet::new()).await?;
+    let raised = relay_rx.borrow().clone().unwrap();
+    ensure!(raised.relay_override == Some(2) && raised.seq == published.seq + 1
+        && raised.min_valid_seq == published.seq && raised.retained == Some(BTreeSet::new()));
+    // Replaying the pre-Off projection after 1 -> 0 -> 2 must not revive the withdrawn file relay.
+    native.state(raw.clone(), &mut writer, BTreeSet::new()).await?;
+    let mut after_stale = raw.clone();
+    native.live.as_mut().unwrap().forwarding_budget.apply_linked_retained(core.session, Some(2), Some(&raised.local_forwarding()), &mut after_stale);
+    ensure!(after_stale.files[0].downstream.is_empty() && after_stale.files[1].downstream == plan.downstream);
     ensure!(native.live.as_ref().unwrap().room.snapshot.borrow().as_ref().unwrap().files[0].downstream == plan.downstream);
+    // Initial App projection lag: before Native has any matching LinkedForwarding snapshot,
+    // saving a positive limit (1) must publish conservative retained=Some({}) across all pages.
+    let mut lagging_raw = raw.clone();
+    lagging_raw.linked_forwarding = None;
+    native.live.as_mut().unwrap().local_retained = None;
+    native.live.as_mut().unwrap().confirmed_retained = None;
+    native.live.as_mut().unwrap().room.snapshot.send_replace(Some(lagging_raw.clone()));
+    native.live.as_mut().unwrap().room.retained_forwarding = Some(lagging_raw);
+    let (result, response) = oneshot::channel();
+    HostCommand::RelayCapacity { request: RelayCapacityRequest::Set { session_id: core.session, capacity: Some(1) }, result }
+        .unavailable(&mut native).await?;
+    let lagging_state = response.await?.map_err(anyhow::Error::msg)?;
+    ensure!(lagging_state.relay_override == Some(1) && lagging_state.retained == Some(BTreeSet::new()),
+        "positive limit without group projection must publish conservative empty retained set");
+    native.release().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_seq_reallocation_after_positive_decrease_retires_stale_page_split() -> Result<()> {
+    use piik_core::forwarding::{ForwardingBudget, ForwardingKind};
+    use piik_core::wire::{FlowBinding, LinkedForwarding, PairInfo, PublicationInfo};
+
+    let mut core = CoreBurst::new()?;
+    let mut base = core.recovery()?.into_iter().find_map(|event| match event {
+        Event::Welcome { state, .. } => Some(state),
+        _ => None,
+    }).context("missing current Welcome")?;
+    let page = Uuid::new_v4();
+    let peer_a = Uuid::new_v4();
+    let peer_b = Uuid::new_v4();
+    let speaker = Uuid::new_v4();
+    let pub_a = Uuid::new_v4();
+    let pub_x = Uuid::new_v4();
+    let pub_y = Uuid::new_v4();
+    let pub_own = Uuid::new_v4();
+    let flow_a = Uuid::new_v4();
+    let flow_x = Uuid::new_v4();
+    let flow_y = Uuid::new_v4();
+    let flow_own = Uuid::new_v4();
+    let room_id = core.room_ids[0].clone();
+    base.publications = vec![
+        PublicationInfo { id: pub_a, session_id: speaker, kind: Kind::Voice, room_id: room_id.clone(), user_id: speaker, paused: false, screen: None, video_settings: None, audience: vec![] },
+        PublicationInfo { id: pub_x, session_id: speaker, kind: Kind::Voice, room_id: room_id.clone(), user_id: speaker, paused: false, screen: None, video_settings: None, audience: vec![] },
+        PublicationInfo { id: pub_y, session_id: speaker, kind: Kind::Voice, room_id: room_id.clone(), user_id: speaker, paused: false, screen: None, video_settings: None, audience: vec![] },
+        PublicationInfo { id: pub_own, session_id: page, kind: Kind::Voice, room_id: room_id.clone(), user_id: core.user, paused: false, screen: None, video_settings: None, audience: vec![] },
+    ];
+    let make_pair = |peer_id: Uuid, outgoing: Vec<FlowBinding>| PairInfo {
+        id: Uuid::new_v4(), udp_preparation: None, peer_id, can_receive_video_layers: true,
+        rooms: vec![room_id.clone()], outgoing, incoming: vec![],
+    };
+    let contrib = |id: Uuid, publication_id: Uuid, selected: bool| FlowBinding {
+        id, publication_id, input_flow_id: Some(Uuid::new_v4()), selected, presentation: false,
+    };
+    let own = FlowBinding { id: flow_own, publication_id: pub_own, input_flow_id: None, selected: false, presentation: false };
+    let seq0_decision = LinkedForwarding {
+        screen: None,
+        app_session_id: core.session,
+        limit_seq: 0,
+        limit: Some(2),
+        admitted: [(ForwardingKind::Voice, peer_a), (ForwardingKind::Voice, peer_b)].into(),
+        group_admitted: [
+            (page, ForwardingKind::Voice, peer_a),
+            (page, ForwardingKind::Voice, peer_b),
+        ].into(),
+        group_selected: [(ForwardingKind::Voice, peer_a)].into(),
+        wake: Default::default(),
+    };
+
+    let mut native_seq0 = base.clone();
+    native_seq0.linked_forwarding = Some(seq0_decision.clone());
+    let mut native = session(&mut core, native_seq0.clone());
+    let directory = tempfile::tempdir()?;
+    let (relay_tx, relay_rx) = watch::channel(None);
+    native.hosting = Some(Hosting {
+        preparation: None, relay_capacity: Some(relay_tx), directory: directory.path().into(),
+        identity: (native_seq0.channel.id, core.user),
+        commands: mpsc::channel(1).1, ready: watch::channel(None).0, desktop: None,
+    });
+    native.forwarding_limit = Some(2);
+    let mut writer = RecordedSink::default();
+    native.state(native_seq0, &mut writer, BTreeSet::new()).await?;
+
+    // Page P initially admits A (voice) and B (X, Y) plus its own voice flow at limit 2 / seq 0.
+    let mut page_seq0 = base.clone();
+    page_seq0.linked_forwarding = Some(seq0_decision);
+    page_seq0.pairs = vec![
+        make_pair(peer_a, vec![contrib(flow_a, pub_a, true)]),
+        make_pair(peer_b, vec![contrib(flow_x, pub_x, false), contrib(flow_y, pub_y, false), own]),
+    ];
+    let mut page_budget = ForwardingBudget::new(false);
+    let mut initial_page = page_seq0.clone();
+    page_budget.apply_linked(page, Some(2), None, &mut initial_page);
+    let flows_for = |snap: &Snapshot, peer: Uuid| -> Vec<Uuid> {
+        snap.pairs.iter().filter(|p| p.peer_id == peer).flat_map(|p| p.outgoing.iter().map(|f| f.id)).collect()
+    };
+    ensure!(flows_for(&initial_page, peer_a) == vec![flow_a]);
+    ensure!(flows_for(&initial_page, peer_b) == vec![flow_x, flow_y, flow_own]);
+
+    // Step 1: Decrease 2 -> 1 locally retains A and withdraws B; min_valid_seq stays 0.
+    native.set_forwarding_limit(Some(1), Some(&mut writer)).await?;
+    let local_decrease = relay_rx.borrow().clone().context("missing local decrease state")?;
+    ensure!(local_decrease.seq == 1 && local_decrease.min_valid_seq == 0
+        && local_decrease.retained == Some([(page, ForwardingKind::Voice, peer_a)].into()));
+
+    // Step 2: First matching Domain confirmation at seq 1 keeps A uninterrupted and clears local_retained.
+    let mut confirmed_a = base.clone();
+    confirmed_a.linked_forwarding = Some(LinkedForwarding {
+        screen: None,
+        app_session_id: core.session,
+        limit_seq: 1,
+        limit: Some(1),
+        admitted: [(ForwardingKind::Voice, peer_a)].into(),
+        group_admitted: [(page, ForwardingKind::Voice, peer_a)].into(),
+        group_selected: [(ForwardingKind::Voice, peer_a)].into(),
+        wake: Default::default(),
+    });
+    native.state(confirmed_a, &mut writer, BTreeSet::new()).await?;
+    let after_confirm_a = relay_rx.borrow().clone().context("missing first confirmation state")?;
+    ensure!(after_confirm_a.seq == 1 && after_confirm_a.min_valid_seq == 0
+        && after_confirm_a.retained == Some([(page, ForwardingKind::Voice, peer_a)].into()));
+    ensure!(native.live.as_ref().unwrap().local_retained.is_none());
+    // An uninterrupted positive decrease retains A on a page that receives the seq 1 bridge update.
+    let mut page_uninterrupted = page_seq0.clone();
+    let mut uninterrupted_budget = ForwardingBudget::new(false);
+    uninterrupted_budget.apply_linked(page, Some(2), None, &mut page_seq0.clone());
+    uninterrupted_budget.apply_linked_retained(page, Some(1), Some(&after_confirm_a.local_forwarding()), &mut page_uninterrupted);
+    ensure!(flows_for(&page_uninterrupted, peer_a) == vec![flow_a],
+        "uninterrupted positive decrease must keep retained A");
+    ensure!(flows_for(&page_uninterrupted, peer_b) == vec![flow_own],
+        "uninterrupted positive decrease must withdraw B while preserving own flow");
+
+    // Step 3: A leaves; Domain reallocates the free slot at the SAME limit_seq == 1 to B,
+    // splitting X to page P and Y to App. Native must advance min_valid_seq to 1.
+    let mut reallocated_b = base.clone();
+    reallocated_b.linked_forwarding = Some(LinkedForwarding {
+        screen: None,
+        app_session_id: core.session,
+        limit_seq: 1,
+        limit: Some(1),
+        admitted: [(ForwardingKind::Voice, peer_b)].into(),
+        group_admitted: [
+            (page, ForwardingKind::Voice, peer_b),
+            (core.session, ForwardingKind::Voice, peer_b),
+        ].into(),
+        group_selected: Default::default(),
+        wake: Default::default(),
+    });
+    native.state(reallocated_b, &mut writer, BTreeSet::new()).await?;
+    let after_realloc = relay_rx.borrow().clone().context("missing reallocated state")?;
+    ensure!(after_realloc.seq == 1 && after_realloc.min_valid_seq == 1
+        && after_realloc.retained == Some([
+            (page, ForwardingKind::Voice, peer_b),
+            (core.session, ForwardingKind::Voice, peer_b),
+        ].into()));
+
+    // Slow page P missed all intermediate snapshots and bridge states: applying only this
+    // coalesced bridge update against P's stale seq 0 projection must retire X and Y while keeping own.
+    let mut coalesced_page = page_seq0.clone();
+    page_budget.apply_linked_retained(page, Some(1), Some(&after_realloc.local_forwarding()), &mut coalesced_page);
+    ensure!(flows_for(&coalesced_page, peer_a).is_empty(), "stale A send must retire");
+    ensure!(flows_for(&coalesced_page, peer_b) == vec![flow_own],
+        "stale seq 0 sends X and Y to B must both retire on same-seq reallocation while own flow survives");
+
+    // Step 4: Page P receives its own fresh seq 1 Domain snapshot granting only X to P (Y is on App).
+    let mut fresh_page = base.clone();
+    fresh_page.linked_forwarding = Some(LinkedForwarding {
+        screen: None,
+        app_session_id: core.session,
+        limit_seq: 1,
+        limit: Some(1),
+        admitted: [(ForwardingKind::Voice, peer_b)].into(),
+        group_admitted: [
+            (page, ForwardingKind::Voice, peer_b),
+            (core.session, ForwardingKind::Voice, peer_b),
+        ].into(),
+        group_selected: Default::default(),
+        wake: Default::default(),
+    });
+    fresh_page.pairs = vec![
+        make_pair(peer_b, vec![contrib(flow_x, pub_x, false), own]),
+    ];
+    page_budget.apply_linked(page, Some(1), Some(&after_realloc.local_forwarding()), &mut fresh_page);
+    ensure!(flows_for(&fresh_page, peer_b) == vec![flow_x, flow_own],
+        "page must resume only its fresh Domain-granted X (plus own flow) once seq 1 arrives");
+
     native.release().await?;
     Ok(())
 }
@@ -384,6 +586,9 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
         turn: None,
         local_slots: None,
         forwarding_limit: None,
+        forwarding_seq: 0,
+        last_decrease_seq: 0,
+        min_valid_seq: 0,
         service_admission: None,
         config: Config {
             url: "ws://owned.invalid".into(),
@@ -398,6 +603,8 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
             screen_copy: None,
             room_open_failures: Default::default(),
             forwarding_budget: Default::default(),
+            local_retained: None,
+            confirmed_retained: None,
             session: core.session,
             room: RoomTurns {
                 retained_forwarding: None,
@@ -589,6 +796,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
     });
     let join = Command::Join {
         app_forwarding_limit: None,
+        app_forwarding_seq: 0,
         snapshot_form: Default::default(),
         version: piik_core::PRODUCT_VERSION,
         name: "Owned".into(),
@@ -744,6 +952,7 @@ fn room_review_session() -> Result<(
     let (_sender, commands) = mpsc::channel(4);
     native.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: dir.path().into(),
         identity,
         ready,

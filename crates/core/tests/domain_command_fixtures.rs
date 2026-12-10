@@ -153,7 +153,7 @@ fn domain_reads_each_known_command_kind() {
         Command::SetTitle { .. } => json!({"type":"set_title","publicationId":resource,"title":"Screen"}),
         Command::SetPaused { .. } => json!({"type":"set_paused","publicationId":resource,"paused":true}),
         Command::TransferSource { .. } => json!({"type":"transfer_source","publicationId":resource,"toSessionId":sender}),
-        Command::SetAppForwardingLimit { .. } => json!({"type":"set_app_forwarding_limit","limit":null}),
+        Command::SetAppForwardingLimit { .. } => json!({"type":"set_app_forwarding_limit","limit":null,"seq":0}),
         Command::SetHelper { .. } => json!({"type":"set_helper","helperSessionId":null}),
         Command::Subscribe { .. } => json!({"type":"subscribe","publicationId":resource,"enabled":true}),
         Command::InputRegister { .. } => json!({

@@ -57,6 +57,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
         vec![],
         Some(Hosting {
             preparation: None,
+            relay_capacity: None,
             directory: directory.path().into(),
             identity,
             commands: requests,
@@ -287,7 +288,7 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
         // The limit set while unadmitted differs from the one this Join declared.
         let limit = next.next().await.context("missing current forwarding limit")??;
         let limit = Request::parse(limit.to_text()?).map_err(|e| anyhow!("{e:?}"))?;
-        ensure!(matches!(limit.command, Command::SetAppForwardingLimit { limit: Some(2) }));
+        ensure!(matches!(limit.command, Command::SetAppForwardingLimit { limit: Some(2), .. }));
         if room_in_domain {
             let retry = next
                 .next()

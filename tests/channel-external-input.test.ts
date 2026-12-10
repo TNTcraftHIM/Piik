@@ -78,7 +78,7 @@ test("an unreadable OBS permit is cancelled while unrelated App requests finish"
     const capacityRequest = socket.sent.at(-1)!;
     const arming = expect(app.prepareExternalInput(publicationId, "room")).rejects.toThrow();
     socket.reply({ type: "future_descriptor" });
-    const capacity = { sessionId: crypto.randomUUID(), relayOverride: null };
+    const capacity = { sessionId: crypto.randomUUID(), relayOverride: null, seq: 0, minValidSeq: 0, retained: null };
     socket.receive({ id: capacityRequest.id, result: capacity });
     await expect(reading).resolves.toEqual(capacity);
     await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId }));
@@ -180,7 +180,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(app.captureId(independent)).toBe(captureId);
     const html = renderToStaticMarkup(createElement(ChannelExternalInput, { input: input!, busy: false, onStop() {}, onClose() {} }));
     expect(html).toContain(t(lang, "channel.error.externalVideoFormatUnsupported"));
-    const result = { sessionId: crypto.randomUUID(), relayOverride: 2 };
+    const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
     socket.reply(result);
     await expect(capacity).resolves.toEqual(result);
     prepared(socket, publicationId);

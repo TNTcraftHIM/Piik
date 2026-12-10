@@ -3,7 +3,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { U32_MAX } from "../../../shared/core-limits";
 import { NumberControl } from "../../components/living/NumberControl";
-import type { NativeRelayCapacity } from "../app-link";
 import type { ChannelController } from "../types";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
@@ -62,12 +61,15 @@ function LinkedForwardingLimit({ channel, linked }: {
   channel: ChannelController; linked: NonNullable<NonNullable<ChannelController["state"]>["linkedForwarding"]>;
 }) {
   const { t } = useCopy();
-  const [app, setApp] = useState<NativeRelayCapacity | null>(null);
   const [failed, setFailed] = useState(false);
   const { error, run } = useSettingsAction();
   const pendingRead = useRef<AbortController | null>(null);
   const read = channel.appRelayCapacity;
   const available = channel.appConnected;
+  const app = channel.appForwarding?.sessionId === linked.appSessionId ? channel.appForwarding : null;
+  useEffect(() => {
+    if (app) setFailed(false);
+  }, [app]);
   useEffect(() => {
     if (!available) return;
     const lifetime = pendingRead.current = new AbortController();
@@ -75,10 +77,9 @@ function LinkedForwardingLimit({ channel, linked }: {
     void read(lifetime.signal).then(result => {
       if (lifetime.signal.aborted) return;
       setFailed(result.sessionId !== linked.appSessionId);
-      setApp(result.sessionId === linked.appSessionId ? result : null);
     }, () => { if (!lifetime.signal.aborted) setFailed(true); });
     return () => lifetime.abort();
-  }, [read, available, linked.appSessionId, linked.limit]);
+  }, [read, available, linked.appSessionId, linked.limit, linked.limitSeq]);
   const label = t("room.relay.linked");
   return <><ForwardingDetails summary={available && !failed && app
     ? app.relayOverride === null ? t("channel.forwarding.auto") : String(app.relayOverride)
@@ -91,11 +92,10 @@ function LinkedForwardingLimit({ channel, linked }: {
           void run(async () => {
             const result = await channel.setAppRelayOverride(app, value);
             if (result.sessionId !== linked.appSessionId) throw new Error("app_context_changed");
-            return result;
-          }, setApp);
+          });
         }} />
       : <p role="status">{t(available && !failed ? "common.loading" : "room.relay.appUnavailable")}</p>}
-    {available && !failed && app && app.relayOverride !== linked.limit && <p role="status">{t("room.relay.awaitingSite")}</p>}
+    {available && !failed && app && (app.relayOverride !== linked.limit || app.seq > linked.limitSeq) && <p role="status">{t("room.relay.awaitingSite")}</p>}
     </section>
   </ForwardingDetails><ChannelSettingsError error={error} /></>;
 }

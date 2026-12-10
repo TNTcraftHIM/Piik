@@ -330,6 +330,8 @@ struct Live {
     screen_copy: Option<ScreenCopyReply>,
     room_open_failures: BTreeMap<String, NativeRoomOpenReason>,
     forwarding_budget: piik_core::forwarding::ForwardingBudget,
+    local_retained: Option<BTreeSet<piik_core::forwarding::SenderSlot>>,
+    confirmed_retained: Option<BTreeSet<piik_core::forwarding::SenderSlot>>,
     session: Uuid,
     room: RoomTurns,
     peers: NativePeers,
@@ -344,6 +346,9 @@ struct Session {
     turn: room_owner::Admission,
     local_slots: Option<Arc<tokio::sync::Semaphore>>,
     forwarding_limit: Option<u32>,
+    forwarding_seq: u64,
+    last_decrease_seq: u64,
+    min_valid_seq: u64,
     snapshot_jobs: Vec<SnapshotJob>,
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
@@ -724,11 +729,26 @@ pub enum RelayCapacityRequest {
         capacity: Option<u32>,
     },
 }
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelayCapacityState {
     pub session_id: Uuid,
     pub relay_override: Option<u32>,
+    pub seq: u64,
+    pub min_valid_seq: u64,
+    pub retained: Option<BTreeSet<piik_core::forwarding::SenderSlot>>,
+}
+
+impl RelayCapacityState {
+    pub fn local_forwarding(&self) -> piik_core::forwarding::LocalAppForwarding {
+        piik_core::forwarding::LocalAppForwarding {
+            app_session_id: self.session_id,
+            limit: self.relay_override,
+            seq: self.seq,
+            min_valid_seq: self.min_valid_seq,
+            retained: self.retained.clone(),
+        }
+    }
 }
 #[derive(Debug)]
 pub struct WatchReaderRegistration {
@@ -952,6 +972,7 @@ impl HostCommand {
 
 pub struct Hosting {
     pub preparation: Option<crate::peer::PreparationUpdates>,
+    pub relay_capacity: Option<watch::Sender<Option<RelayCapacityState>>>,
     pub directory: PathBuf,
     pub identity: (Uuid, Uuid),
     pub commands: mpsc::Receiver<HostCommand>,
@@ -1000,6 +1021,9 @@ pub async fn run_host(
         turn: None,
         local_slots: None,
         forwarding_limit: None,
+        forwarding_seq: 0,
+        last_decrease_seq: 0,
+        min_valid_seq: 0,
         config,
         service_admission,
         files,
@@ -1191,6 +1215,7 @@ impl Session {
             }
         }
         self.live = None;
+        self.publish_relay_capacity();
         while let Some(snapshot) = self.snapshot_jobs.last_mut() {
             snapshot.join().await;
             self.snapshot_jobs.pop();
@@ -1238,6 +1263,7 @@ impl Session {
                     can_prepare_udp: self.config.server_udp.is_none(),
                     can_receive_video_layers: true,
                     app_forwarding_limit: self.hosting.as_ref().filter(|_| self.service_admission.is_none()).map(|_| self.forwarding_limit),
+                    app_forwarding_seq: if self.hosting.is_some() && self.service_admission.is_none() { self.forwarding_seq } else { 0 },
                     name: self.config.name.clone(),
                     credential: self.config.credential.clone(),
                     owner_key: self.config.owner_key.clone(),
@@ -1327,7 +1353,7 @@ impl Session {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
         let declared_limit = match &join {
-            Command::Join { app_forwarding_limit, .. } => *app_forwarding_limit,
+            Command::Join { app_forwarding_limit: Some(limit), app_forwarding_seq, .. } => Some((*limit, *app_forwarding_seq)),
             _ => None,
         };
         // Preserve the original initial-command ordering before a split reader
@@ -1373,7 +1399,7 @@ impl Session {
         incoming: &mut mpsc::Receiver<Incoming>,
         carrier_end: watch::Receiver<Option<Instant>>,
         stop: &mut (impl Future<Output = ()> + Unpin),
-        declared_limit: Option<Option<u32>>,
+        declared_limit: Option<(Option<u32>, u64)>,
     ) -> Result<bool> {
         enum Step {
             Stop,
@@ -1401,9 +1427,9 @@ impl Session {
                 let work = async {
                     if let Some((event, _budget)) = pending.take() {
                         if matches!(&event, Event::Welcome { .. })
-                            && declared_limit.is_some_and(|sent| sent != self.forwarding_limit)
+                            && declared_limit.is_some_and(|sent| sent != (self.forwarding_limit, self.forwarding_seq))
                         {
-                            write(socket, &Command::SetAppForwardingLimit { limit: self.forwarding_limit }, None).await?;
+                            write(socket, &Command::SetAppForwardingLimit { limit: self.forwarding_limit, seq: self.forwarding_seq }, None).await?;
                         }
                         self.admit(Some(Arc::new(_budget)));
                         self.route_event(event, socket).await?;
@@ -1506,8 +1532,26 @@ impl Session {
                                 };
                                 if resolved {
                                     let snapshot = live.room.snapshot.borrow().clone();
+                                    let local_app = RelayCapacityState {
+                                        session_id: live.session,
+                                        relay_override: self.forwarding_limit,
+                                        seq: self.forwarding_seq,
+                                        min_valid_seq: self.min_valid_seq,
+                                        retained: live
+                                            .local_retained
+                                            .clone()
+                                            .or_else(|| live.confirmed_retained.clone()),
+                                    }
+                                    .local_forwarding();
                                     if let Some(state) = snapshot {
-                                        live.apply_forwarding(state, self.forwarding_limit, &self.pending_captures, socket).await?;
+                                        live.apply_forwarding(
+                                            state,
+                                            self.forwarding_limit,
+                                            Some(&local_app),
+                                            &self.pending_captures,
+                                            socket,
+                                        )
+                                        .await?;
                                     }
                                 }
                             }
@@ -1603,10 +1647,8 @@ impl Session {
                 file.persist(hosting.directory.join("forwarding-limit.json"))?;
                 self.set_forwarding_limit(capacity, socket).await?;
             }
-            Ok::<_, anyhow::Error>(RelayCapacityState {
-                session_id,
-                relay_override: self.forwarding_limit,
-            })
+            self.relay_capacity_state()
+                .ok_or_else(|| anyhow!("hosting_unavailable"))
         }
         .await;
         reply_to_request(result, response)
@@ -2123,6 +2165,8 @@ impl Session {
                         screen_copy: None,
                         room_open_failures,
                         forwarding_budget: piik_core::forwarding::ForwardingBudget::new(self.service_admission.is_some()),
+                        local_retained: None,
+                        confirmed_retained: None,
                         session: session_id,
                         room: RoomTurns {
                             retained_forwarding: None,
@@ -3541,17 +3585,94 @@ impl Session {
             vec![]
         }
     }
+    fn relay_capacity_state(&self) -> Option<RelayCapacityState> {
+        let live = self.live.as_ref()?;
+        Some(RelayCapacityState {
+            session_id: live.session,
+            relay_override: self.forwarding_limit,
+            seq: self.forwarding_seq,
+            min_valid_seq: self.min_valid_seq,
+            retained: live
+                .local_retained
+                .clone()
+                .or_else(|| live.confirmed_retained.clone()),
+        })
+    }
+
+    fn publish_relay_capacity(&self) {
+        if let Some(tx) = self.hosting.as_ref().and_then(|h| h.relay_capacity.as_ref()) {
+            let next = self.relay_capacity_state();
+            tx.send_if_modified(|current| {
+                if *current == next {
+                    false
+                } else {
+                    *current = next;
+                    true
+                }
+            });
+        }
+    }
+
     async fn set_forwarding_limit(
         &mut self,
         limit: Option<u32>,
         socket: Option<&mut Writer<'_>>,
     ) -> Result<()> {
-        self.forwarding_limit = limit;
+        let previous_limit = self.forwarding_limit;
+        let changed = previous_limit != limit;
+        if changed {
+            self.forwarding_limit = limit;
+            self.forwarding_seq = self.forwarding_seq.saturating_add(1);
+            let decreased = limit.is_some_and(|new| previous_limit.is_none_or(|old| new < old));
+            let increased = previous_limit.is_some_and(|old| limit.is_none_or(|new| new > old));
+            if limit == Some(0) {
+                self.last_decrease_seq = self.forwarding_seq;
+                self.min_valid_seq = self.forwarding_seq;
+            } else if decreased {
+                self.last_decrease_seq = self.forwarding_seq;
+            } else if increased && self.last_decrease_seq > 0 {
+                self.min_valid_seq = self.min_valid_seq.max(self.last_decrease_seq);
+            }
+        }
         if let Some(live) = &mut self.live {
             let mut current = live.room.snapshot.borrow().clone();
-            if let Some(state) = current.as_mut().or(live.room.retained_forwarding.as_mut()) {
+            let state = current.as_mut().or(live.room.retained_forwarding.as_mut());
+            let decision = state
+                .as_deref()
+                .and_then(|s| s.linked_forwarding.as_ref())
+                .filter(|d| d.app_session_id == live.session);
+            if changed || decision.is_none_or(|d| d.limit_seq < self.forwarding_seq) {
+                live.local_retained = piik_core::forwarding::shrink_retained(
+                    limit,
+                    live.local_retained.as_ref(),
+                    decision,
+                );
+            }
+            let local = RelayCapacityState {
+                session_id: live.session,
+                relay_override: self.forwarding_limit,
+                seq: self.forwarding_seq,
+                min_valid_seq: self.min_valid_seq,
+                retained: live
+                    .local_retained
+                    .clone()
+                    .or_else(|| live.confirmed_retained.clone()),
+            };
+            if let Some(tx) = self.hosting.as_ref().and_then(|h| h.relay_capacity.as_ref()) {
+                tx.send_if_modified(|slot| {
+                    let next = Some(local.clone());
+                    if *slot == next {
+                        false
+                    } else {
+                        *slot = next;
+                        true
+                    }
+                });
+            }
+            if let Some(state) = state {
                 anyhow::ensure!(state.sessions.iter().any(|session| session.id == live.session), "session_expired");
-                live.forwarding_budget.withdraw_to(limit, live.session, state);
+                let local_app = local.local_forwarding();
+                live.forwarding_budget.apply_linked_retained(live.session, limit, Some(&local_app), state);
                 let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
                 // Local withdrawal must not wait for a writable site connection.
                 live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
@@ -3559,7 +3680,7 @@ impl Session {
         }
         let Some(socket) = socket else { return Ok(()); };
         if self.hosting.is_some() && self.service_admission.is_none() {
-            write(socket, &Command::SetAppForwardingLimit { limit }, None).await?;
+            write(socket, &Command::SetAppForwardingLimit { limit, seq: self.forwarding_seq }, None).await?;
         }
         let state = self
             .live
@@ -3624,8 +3745,64 @@ impl Session {
             {
                 self.config.name.clone_from(&user.name);
             }
+            if let Some(decision) = state
+                .linked_forwarding
+                .as_ref()
+                .filter(|d| d.app_session_id == live.session)
+            {
+                if decision.limit_seq >= self.forwarding_seq {
+                    if decision.limit_seq > 0
+                        && live
+                            .local_retained
+                            .as_ref()
+                            .or(live.confirmed_retained.as_ref())
+                            .is_some_and(|retained| !decision.group_admitted.is_subset(retained))
+                    {
+                        self.min_valid_seq = self.min_valid_seq.max(decision.limit_seq);
+                    }
+                    live.local_retained = None;
+                    live.confirmed_retained = Some(decision.group_admitted.clone());
+                } else if live.local_retained.is_none() {
+                    live.local_retained = piik_core::forwarding::shrink_retained(
+                        self.forwarding_limit,
+                        None,
+                        Some(decision),
+                    );
+                }
+            } else {
+                live.confirmed_retained = None;
+            }
             live.room.snapshot.send_replace(Some(state.clone()));
-            live.apply_forwarding(state, self.forwarding_limit, &self.pending_captures, socket).await?;
+            let local_state = RelayCapacityState {
+                session_id: live.session,
+                relay_override: self.forwarding_limit,
+                seq: self.forwarding_seq,
+                min_valid_seq: self.min_valid_seq,
+                retained: live
+                    .local_retained
+                    .clone()
+                    .or_else(|| live.confirmed_retained.clone()),
+            };
+            if let Some(tx) = self.hosting.as_ref().and_then(|h| h.relay_capacity.as_ref()) {
+                tx.send_if_modified(|slot| {
+                    let next = Some(local_state.clone());
+                    if *slot == next {
+                        false
+                    } else {
+                        *slot = next;
+                        true
+                    }
+                });
+            }
+            let local_app = local_state.local_forwarding();
+            live.apply_forwarding(
+                state,
+                self.forwarding_limit,
+                Some(&local_app),
+                &self.pending_captures,
+                socket,
+            )
+            .await?;
         }
         #[cfg(feature = "capture")]
         self.restore_captures(socket).await?;
@@ -3946,12 +4123,13 @@ impl Live {
         &mut self,
         mut state: Snapshot,
         limit: Option<u32>,
+        local_app: Option<&piik_core::forwarding::LocalAppForwarding>,
         captures: &BTreeMap<String, PendingCapture>,
         socket: &mut Writer<'_>,
     ) -> Result<()> {
         anyhow::ensure!(state.sessions.iter().any(|session| session.id == self.session), "session_expired");
         let updates = self.forwarding_budget.capacity_updates(self.session, limit, &state);
-        let commands = self.forwarding_budget.apply_app(limit, self.session, &mut state);
+        let commands = self.forwarding_budget.apply_linked(self.session, limit, local_app, &mut state);
         let wanted = self.forwarding_budget.pending_screen_copy().map(ScreenCheck::Candidate)
             .or_else(|| self.forwarding_budget.pending_screen_reference().map(ScreenCheck::Reference));
         let replace_check = self.screen_copy.as_ref().map(|(pending, _)| *pending) != wanted;

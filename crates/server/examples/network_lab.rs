@@ -106,6 +106,7 @@ async fn participant() -> Result<()> {
         &mut socket,
         Command::Join {
             app_forwarding_limit: None,
+            app_forwarding_seq: 0,
             snapshot_form: Default::default(),
             version: piik_core::PRODUCT_VERSION,
             name: "Kernel Native reader".into(),

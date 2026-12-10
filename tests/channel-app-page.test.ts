@@ -43,7 +43,7 @@ test("App request failures remain in diagnostic exports when the caller handles 
   vi.stubGlobal("navigator", { userAgent: "fixture", language: "en", onLine: true });
   const { app, socket } = await setup();
   try {
-    const current = { sessionId: crypto.randomUUID(), relayOverride: null };
+    const current = { sessionId: crypto.randomUUID(), relayOverride: null, seq: 0, minValidSeq: 0, retained: null };
     const error = "could not create temporary file (os error 5)";
     const writing = app.setRelayCapacity(current, 3);
     const command = socket.sent.at(-1)!;
@@ -59,7 +59,7 @@ test("App request failures remain in diagnostic exports when the caller handles 
     }
     const retry = app.setRelayCapacity(current, 3);
     const successId = socket.sent.at(-1)!.id;
-    socket.reply({ ...current, relayOverride: 3 });
+    socket.reply({ ...current, relayOverride: 3, seq: 1 });
     expect((await retry).relayOverride).toBe(3);
     const report = JSON.parse(await exportBrowserDebug());
     expect(report.events.some((event: { details: { requestId?: string } }) => event.details.requestId === successId)).toBe(false);
@@ -118,7 +118,7 @@ test.each(["disconnect", "send", "timeout", "cancel", "Native cancel"] as const)
     if (cancelled) expect(events[0].details).not.toHaveProperty("error");
     else expect(events[0].details.error.code).toBe(error);
     expect((app as unknown as { requests: Map<string, unknown> }).requests.size).toBe(0);
-    socket.receive({ id: requestId, result: { sessionId: crypto.randomUUID(), relayOverride: null } });
+    socket.receive({ id: requestId, result: { sessionId: crypto.randomUUID(), relayOverride: null, seq: 0, minValidSeq: 0, retained: null } });
     const late = JSON.parse(await exportBrowserDebug());
     expect(late.events.filter((event: { details: { requestId?: string } }) => event.details.requestId === requestId)).toHaveLength(1);
   } finally { send?.mockRestore(); app.close(); }
@@ -637,7 +637,7 @@ test("App webpage selection closes pending reads on an extended window-close not
     const rejected = expect(reading).rejects.toThrow("watch_page_closed");
     const events: string[] = []; page.listen(event => events.push(event));
     const capacity = app.relayCapacity();
-    const result = { sessionId: crypto.randomUUID(), relayOverride: 2 };
+    const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
     const confirmed = expect(capacity).resolves.toEqual(result);
     const capacityId = socket.sent.at(-1)!.id;
     socket.receive({ type: "page_closed", pageId, reason: "window_closed" });
@@ -680,7 +680,7 @@ test("page candidate descriptions can grow during another App request", async ()
     const capacity = app.relayCapacity();
     socket.receive({ type: "page_candidates", pageId: page.id, url: "https://video.test/page",
       title: "Upcoming episodes", candidates: [{ ...candidate, language: "en" }] });
-    const result = { sessionId: crypto.randomUUID(), relayOverride: 2 };
+    const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
     socket.reply(result);
     await expect(capacity).resolves.toEqual(result);
     expect(page.candidates).toEqual([candidate]);
@@ -909,7 +909,7 @@ test("populated future room-open outcome settles only its waiting owner", async 
     const otherId = socket.sent.at(-1)!.id;
     socket.receive({ id: openId, result: { type: "future_room_outcome", room, reason: "future_condition" } });
     await expect(first).rejects.toThrow("invalid_app_response");
-    const other = { sessionId: crypto.randomUUID(), relayOverride: 3 };
+    const other = { sessionId: crypto.randomUUID(), relayOverride: 3, seq: 0, minValidSeq: 0, retained: null };
     socket.receive({ id: otherId, result: other });
     await expect(capacity).resolves.toEqual(other);
     const retry = app.open(settings);

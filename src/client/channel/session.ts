@@ -225,6 +225,7 @@ export class ChannelSession {
     feedbackSound: readRoomPreferences("feedbackSound"),
     appConnected: false,
     forwardingLimit: -1,
+    appForwarding: null,
     browserScreenActive: false,
     ownedScreens: new Set(),
     nativeShares: [],
@@ -1016,12 +1017,43 @@ export class ChannelSession {
     }
   }
 
+  private rememberAppForwarding(next: NativeRelayCapacity): void {
+    const current = this.view.appForwarding;
+    if (current && current.sessionId === next.sessionId && next.seq < current.seq) return;
+    if (current && current.sessionId === next.sessionId && current.seq === next.seq
+      && current.minValidSeq === next.minValidSeq
+      && current.relayOverride === next.relayOverride
+      && JSON.stringify(current.retained) === JSON.stringify(next.retained)) return;
+    this.patch({ appForwarding: next });
+    const { sessionId, self } = this.view, state = this.roomSnapshot;
+    if (sessionId && self && state && state.linkedForwarding?.appSessionId === next.sessionId) {
+      this.applyForwarding(sessionId, state, self.id);
+    }
+  }
+
   private applyForwarding(sessionId: string, state: ChannelSnapshot, userId: string | undefined): void {
+    const connected = this.view.connection === "connected";
+    if (connected && this.view.appForwarding) {
+      const linked = state.linkedForwarding?.appSessionId;
+      if (linked && linked !== this.view.appForwarding.sessionId
+        || !linked && this.app?.admittedEndpoint !== this.view.appForwarding.sessionId) {
+        this.patch({ appForwarding: null });
+      }
+    }
+    const appForwarding = this.view.appForwarding;
+    const localApp = appForwarding && state.linkedForwarding?.appSessionId === appForwarding.sessionId
+      ? JSON.stringify({
+        appSessionId: appForwarding.sessionId,
+        limit: appForwarding.relayOverride,
+        seq: appForwarding.seq,
+        minValidSeq: appForwarding.minValidSeq,
+        retained: appForwarding.retained,
+      }) : undefined;
     const limit = this.view.forwardingLimit;
     const budget = this.forwardingBudget;
     const result = userId && budget
       ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, JSON.stringify(state),
-        this.view.connection === "connected")) as {
+        connected, localApp)) as {
         snapshot: Pick<ChannelSnapshot, "watchBytes" | "pairs" | "files">;
         commands: ChannelCommand[];
         capacity: (ChannelCommand & { requestId: string })[];
@@ -1511,6 +1543,9 @@ export class ChannelSession {
           canReceiveVoiceShortcut: () => this.app === app && this.view.connection === "connected" && this.voice.joined(),
           onPreparationChanged: () => {
             if (this.app === app) this.publishNativePreparation();
+          },
+          onRelayCapacity: capacity => {
+            if (this.app === app) this.rememberAppForwarding(capacity);
           },
         });
         this.app = app;
@@ -2627,6 +2662,7 @@ export class ChannelSession {
     if (this.app !== app || !app.connected) throw new Error("app_disconnected");
     if (this.roomSnapshot?.linkedForwarding?.appSessionId !== owner
         || owner !== undefined && result.sessionId !== owner) throw new Error("app_context_changed");
+    this.rememberAppForwarding(result);
     return result;
   };
   setAppRelayOverride = (previous: NativeRelayCapacity, capacity: number | null): Promise<NativeRelayCapacity> =>
@@ -2638,6 +2674,7 @@ export class ChannelSession {
       const result = await app.setRelayCapacity(previous, capacity);
       if (this.app !== app || !app.connected || result.sessionId !== previous.sessionId) throw new Error("app_disconnected");
       if (this.roomSnapshot?.linkedForwarding?.appSessionId !== owner) throw new Error("app_context_changed");
+      this.rememberAppForwarding(result);
       return result;
     }, false);
   deleteRoom = (roomId: string, deleteData: boolean, localResult?: AbortSignal): Promise<{ dataRemoved: boolean }> => this.action(`delete:${roomId}`, async () => {
@@ -4371,6 +4408,7 @@ export class ChannelSession {
     this.offlineCandidates = [];
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;
+    if (!readmit && this.view.appForwarding !== null) this.patch({ appForwarding: null });
     clearTimeout(this.limitedWatch?.timer);
     this.limitedWatch = undefined;
     this.limitedCopies?.free();

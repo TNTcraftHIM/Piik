@@ -120,7 +120,7 @@ impl Net {
             let b = self.sessions.iter().position(|s| *s == peer).unwrap();
             let edge = (a.min(b), a.max(b));
             self.observed.insert(edge);
-            if (if self.linked_auto {
+            let allow = if self.linked_auto {
                 [(0,1), (0,3), (0,5), (1,6), (1,7)].contains(&edge)
             } else if self.reverse {
                 [(0, 1), (0, 4), (2, 4), (2, 3)].contains(&edge)
@@ -132,8 +132,8 @@ impl Net {
                 [(0, 1), (1, 2), (2, 3), (0, 4), (3, 4)].contains(&edge)
             } else {
                 [(0, 1), (1, 2), (2, 3), (1, 4), (2, 4)].contains(&edge)
-            })
-            {
+            };
+            if allow {
                 for i in [a, b] {
                     command(
                         &mut self.net,
@@ -868,4 +868,39 @@ fn measured_group_refusal_retries_through_domain_route_wake_after_older_host_out
     assert!(accepted.pairs.iter().flat_map(|p|&p.outgoing).any(|f|f.id==fresh.flow_id));
     let kept=n.net.state(n.sockets[0]).pairs.iter().flat_map(|p|p.outgoing.iter()).map(|f|f.id).collect::<BTreeSet<_>>();
     assert!(healthy.is_subset(&kept),"capacity retry preserves both proven startup outputs");
+    // Source originals and linked source carriage are exempt from personal forwarding slots:
+    // both page and app projections must leave group_admitted empty for own-source screens.
+    let page_lf = n.net.state(n.sockets[0]).linked_forwarding.clone().unwrap();
+    let app_lf = n.net.state(n.sockets[1]).linked_forwarding.clone().unwrap();
+    assert!(page_lf.group_admitted.is_empty() && page_lf.group_selected.is_empty());
+    assert!(app_lf.group_admitted.is_empty(),
+        "own screen originals and linked source carriage must stay exempt from group_admitted");
+}
+
+#[test]
+fn linked_auto_projects_only_granted_third_party_contributions_to_app_not_browser() {
+    use piik_core::forwarding::ForwardingKind;
+    let mut n = Net::with_linked_auto(true);
+    // Peer 5 (third party) publishes a screen; Browser (0) receives from 5, forwards to 3 & internal helper 1,
+    // and App (1) forwards to 6 & 7.
+    let screen = n.screen(5);
+    n.receive("third-party-screen", screen, 0);
+    n.receive("third-party-screen", screen, 6);
+    n.receive("third-party-screen", screen, 7);
+    n.settle();
+    let page_in = n.net.state(n.sockets[0]).pairs.iter().find_map(|p| p.incoming.iter()
+        .find(|f| f.publication_id == screen).map(|f| (p.id, f.id))).unwrap();
+    command(&mut n.net, n.sockets[0], json!({"type":"flow_state","pairId":page_in.0,"flowId":page_in.1,"state":"forwardable"}));
+    n.settle();
+    let app_in = n.net.state(n.sockets[1]).pairs.iter().find_map(|p| p.incoming.iter()
+        .find(|f| f.publication_id == screen).map(|f| (p.id, f.id))).unwrap();
+    command(&mut n.net, n.sockets[1], json!({"type":"flow_state","pairId":app_in.0,"flowId":app_in.1,"state":"forwardable"}));
+    n.settle();
+    let page_lf = n.net.state(n.sockets[0]).linked_forwarding.clone().unwrap();
+    let app_lf = n.net.state(n.sockets[1]).linked_forwarding.clone().unwrap();
+    assert!(page_lf.group_admitted.is_empty() && page_lf.group_selected.is_empty(),
+        "Browser projection must never carry group candidate/selected rosters");
+    // Only the 2 Auto-granted third-party screen recipients (not the 3rd ungranted candidate!) appear in group_admitted.
+    let screen_slots: BTreeSet<_> = app_lf.group_admitted.iter().filter(|(_, k, _)| *k == ForwardingKind::Screen).copied().collect();
+    assert_eq!(screen_slots.len(), 2, "only granted third-party Auto screen copies belong in group_admitted: {screen_slots:?}");
 }

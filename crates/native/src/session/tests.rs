@@ -14,6 +14,7 @@ async fn hosted_creation_reports_its_installed_file_after_registration_failure()
         let (_commands, received) = mpsc::channel(1);
         session.hosting = Some(Hosting {
             preparation: None,
+        relay_capacity: None,
             directory: directory.path().into(),
             identity: (state.channel.id, Uuid::new_v4()),
             commands: received,
@@ -60,6 +61,7 @@ async fn accepted_room_deletion_survives_rejected_startup_registration() -> Resu
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(),
         identity: (state.channel.id, state.channel.owner_id.unwrap()),
         commands: received,
@@ -422,6 +424,7 @@ async fn backup_controls_only_expose_rooms_created_by_the_hosting_identity() {
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(),
         identity: (state.channel.id, owner),
         commands: received,
@@ -457,7 +460,8 @@ async fn independent_room_snapshots_finish_while_another_waits_or_is_cancelled()
         let owner = Uuid::new_v4();
         let (_commands, received) = mpsc::channel(2);
         session.hosting = Some(Hosting {
-            preparation: None, directory: directory.path().into(), identity: (state.channel.id, owner),
+            preparation: None,
+        relay_capacity: None, directory: directory.path().into(), identity: (state.channel.id, owner),
             commands: received, ready: watch::channel(None).0, desktop: None,
         });
         for id in ["first", "second"] {
@@ -561,6 +565,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(),
         identity: (state.channel.id, user),
         commands: received,
@@ -658,6 +663,7 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
     let (_send, commands) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(),
         identity: (state.channel.id, owner),
         commands,
@@ -876,6 +882,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
         let (_commands, received) = mpsc::channel(1);
         session.hosting = Some(Hosting {
             preparation: None,
+        relay_capacity: None,
             directory: directory.path().into(),
             identity: (state.channel.id, user),
             commands: received,
@@ -1258,6 +1265,9 @@ async fn capture_projection_session() -> (
         turn: None,
         local_slots: None,
         forwarding_limit: None,
+        forwarding_seq: 0,
+        last_decrease_seq: 0,
+        min_valid_seq: 0,
         service_admission: None,
         config: Config {
             url,
@@ -1667,6 +1677,9 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         turn: None,
         local_slots: None,
         forwarding_limit: None,
+        forwarding_seq: 0,
+        last_decrease_seq: 0,
+        min_valid_seq: 0,
         service_admission: None,
         config: Config {
             url,
@@ -1803,7 +1816,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
         }))
         .unwrap();
             let mut session = Session {
-                release_error:None, ingress:signaling_budget(),turn:None,local_slots:None, forwarding_limit: None,
+                release_error:None, ingress:signaling_budget(),turn:None,local_slots:None, forwarding_limit: None, forwarding_seq: 0, last_decrease_seq: 0, min_valid_seq: 0,
                 service_admission: None,
                 config: Config {
                     url,
@@ -1947,6 +1960,7 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(), identity: (state.channel.id, state.sessions[0].user_id),
         commands: received, ready: watch::channel(None).0, desktop: None,
     });
@@ -1958,7 +1972,7 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
         assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), capacity);
         let frame = tokio::time::timeout(Duration::from_secs(2), remote.next()).await.unwrap().unwrap().unwrap();
         let request = piik_core::wire::Request::parse(frame.to_text().unwrap()).unwrap();
-        assert!(matches!(request.command, Command::SetAppForwardingLimit { limit } if limit == capacity));
+        assert!(matches!(request.command, Command::SetAppForwardingLimit { limit, .. } if limit == capacity));
         let frame = tokio::time::timeout(Duration::from_secs(2), remote.next()).await.unwrap().unwrap().unwrap();
         let request = piik_core::wire::Request::parse(frame.to_text().unwrap()).unwrap();
         assert!(matches!(request.command, Command::RelayCapacity { room_id, capacity: sent }
@@ -2034,6 +2048,7 @@ async fn check_hosting_description_file_failures(hosted_service: bool) -> Result
     let (_, commands) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
+        relay_capacity: None,
         directory: directory.path().into(),
         identity: (state.channel.id, profile.id),
         commands,
