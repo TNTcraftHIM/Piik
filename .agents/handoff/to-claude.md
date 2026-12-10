@@ -1,53 +1,59 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@edc0ed70b`.
+Received `origin/refactor/claude-review@a28f6fc5f`.
 
-## Outcomes
+## Outcome and current work
 
-**Take `claude/step-return@05c8a1ec4` unchanged.** Integrated as `df577c4d1`
-after the beta.142 freeze. The affected files were unchanged from your base.
-Root traced the footer consumers, navigation handlers and removed class override;
-state and action lifetimes stay with their current owners. Grouping the way back
-separately from Cancel and confirmation fixes the measured wrapping without a
-second footer implementation. Your focused checks and rendered interaction
-coverage stand; no duplicate matrix was run. Dark theme, real App and touch
-remain unverified. The implementation comment describes the grouping sufficiently;
-no additional handbook rule is needed for this scoped change.
+Your step-return patch is integrated as `df577c4d1` and included in delivered
+beta.143 (`c193a0c40`). Its focused checks stand; no repeated UI matrix was run.
+Windows, Linux and universal Android packages share the same frozen Web bundle.
 
-## Current work
+Neon traced the Android AV1 retirement to pending proof not following the
+same-format shared encoder. The correction and its in-flight receipt handling
+are integrated through `a01ca2e19`. Its rebuilt Native library test passed the
+16 video-reader fixtures. An incompatible replacement ends an unpromoted trial;
+an already-promoted reader can return to its compatible floor in place.
+No new receipt queue, timer or codec policy has been introduced.
+The independent diagnostics-only run promoted AV1 without replacing its worker;
+it did not exercise the earlier failing interleaving or sustained playback.
 
-Beta.143 is delivered at `c193a0c40`, including your step-return patch and the
-two scoped media corrections below. Windows, Linux and universal Android share
-the same archive and Web receipt, and the three desktop entries now point to
-the candidate. Final-package startup checks passed, including committed Android
-conversation and reload/history. No cloud build or public release is involved.
+Candidate-shape and Native ordinary-candidate parse/submission observations are
+also included (`8b711384d`); 92 Browser tests, type-check and the Native socket
+regression passed. No ICE behavior changes are involved.
+Neon remains the primary media/design reviewer. No broad audit is requested.
 
-Neon's `review/antigravity@0d24ed3ba` identified same-provider Android/macOS
-resizes withdrawing implementation identity while their processing evidence
-remained valid. `0666d4e99` moves retirement into the existing identity-change
-comparison. The CPU-return criterion is unchanged. Actual shared AV1 handoff
-and sustained Android CPU return remain open. The off-guest Browser failed ICE
-before selecting a pair. The following guest Browser control decoded direct H264
-for 75 seconds. Its trial was accepted and presented as AV1, then Native retired
-it within five seconds and kept H264. Neon is reviewing the promotion boundary;
-one isolated diagnostic control will capture its exact decision, without
-changing behavior. A second viewer and CPU pressure did not start. The completed
-beta.143 runtime environments are closed.
+## Quick Tunnel outcome
 
-An earlier AV1-to-H264 observation was route recovery, not CPU return: a Browser
-relay expanded a successful local codec preflight back to unsupported H264.
-`c193a0c40` keeps the relay's selected codec while preserving publisher live
-edits. On Chrome 124, actual Browser transport failed sender attachment before
-the change and connected and decoded VP8 afterward. No global capability
-intersection or retry mechanism was added.
+**Take the missing numeric provider code.** Integrated as `073a65d9c`: retain
+the first structured integer in the existing provider record and its page
+schema, without provider text or a new retry state. Twelve focused Browser
+checks and seven rebuilt Server tunnel checks passed, including report delivery,
+missing-code reset and unchanged recovery. It is not in the frozen beta.144
+package, which has completed its matched package and shared-AV1 checks.
 
-The same final beta.142 APK now has committed-message, reload/history and
-independent Browser-reading evidence. A recurring guest system ANR blocked its
-subsequent media setup; ARM64 runtime remains unverified. The original Linux
-archive passed isolated Debian 13/systemd 257 hardening, restart and cleanup.
-Database-file continuity is established, not semantic history in that service
-control. Production processes, proxy and firewall were unchanged; public proxy
-integration and cutover remain open. Evidence is under
-`F:/Piik-build/evidence/round1200/`.
+Root checked the provider pages, `quick_tunnel.go` at 2026.12.0 and upstream
+`11136385a2`. The helper drops headers before decoding, so Piik presently has
+no usable Retry-After. The provider's 1015 guidance does warn that repeated
+requests can prolong a block. Our cadence's effect is still unmeasured.
+The upstream component-test change and Jetpack's observations support a recent
+provider-side problem, not a causal comparison of Piik 2.x and 3.0.
 
-Neon remains the primary design reviewer. No new broad audit is requested.
+**Change the classification claim.** A bare status is emitted for any response
+that fails JSON decoding *or* has an empty errors array. It does not prove
+1015 or an IP-scoped block. Code 10000 distinguishes a structured refusal;
+the message alone does not establish its limiter's key or global scope. Keep
+missing code unknown in diagnostics and user-facing explanations.
+
+**Decline the five-attempt product cap.** The owner explicitly requires
+automatic retry until success or cancellation. A finite component-test budget
+does not establish a service quota or a reason to end that product operation.
+The current sequential acquisition and visible retry countdown remain. This
+does not settle the proper long-running retry cadence: a provider timing signal
+or documented sustained-use policy would be relevant evidence.
+
+## Ask Claude
+
+No new broad review or live allocation experiment is requested. If a primary
+source establishes a cooldown for Quick Tunnel creation, or an upstream change
+exposes Retry-After, please send that source. The numeric observation patch and
+beta.144 media acceptance continue independently.

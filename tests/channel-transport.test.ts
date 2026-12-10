@@ -88,6 +88,11 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     records.findLast(record => record.event === "ice-progress" && record.details.pairId === "ice-progress-test")?.details;
   try {
     emit(ordinary);
+    emit({ candidate: "candidate:2 1 udp 1 2001:db8::7 5001 typ host" });
+    emit({ candidate: "candidate:3 1 udp 1 private-mdns.local 5002 typ host ufrag private-ufrag",
+      address: null });
+    emit({ candidate: "candidate:4 1 tcp 1 private-hostname.example 9 typ host tcptype active" });
+    emit({ candidate: "candidate:unavailable" });
     emit({ candidate: "" });
     emit(null);
     Object.defineProperty(pc, "signalingState", { value: "have-local-offer", configurable: true });
@@ -96,7 +101,10 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     await new Promise(resolve => setTimeout(resolve, 0));
     const live = JSON.parse(await browserDiagnostics.exportBrowserDebug());
     expect(details(live.state)).toMatchObject({ lifecycle: "live", progress: {
-      local: { candidates: 1, endMarkers: 1, gatheringCompletions: 1 },
+      local: {
+        candidates: 5, endMarkers: 1, gatheringCompletions: 1,
+        candidateAddressShapes: { ipv4: 1, ipv6: 1, mdns: 1, other: 1, unavailable: 1 },
+      },
       remoteTrickle: { ordinary: { received: 1, ignoredGlare: 1, submitted: 0 } },
     } });
 
@@ -116,6 +124,7 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     const exported = await browserDiagnostics.exportBrowserDebug({ includeNetworkAddresses: true });
     const retired = details(JSON.parse(exported).events);
     expect(retired).toMatchObject({ lifecycle: "retired", signalingState: "stable", progress: {
+      local: { candidateAddressShapes: { ipv4: 1, ipv6: 1, mdns: 1, other: 1, unavailable: 1 } },
       remoteDescription: {
         received: { descriptions: 2, candidateLines: 1, endMarkers: 1 },
         submitted: { descriptions: 1, candidateLines: 1, endMarkers: 1 },
@@ -127,7 +136,9 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
         end: { received: 1, submitted: 1, resolved: 0, rejected: 0 },
       },
     } });
-    expect(exported).not.toContain("192.0.2.8");
+    for (const privateValue of ["192.0.2.8", "2001:db8::7", "private-mdns.local", "private-hostname.example", "private-ufrag"]) {
+      expect(exported).not.toContain(privateValue);
+    }
     expect(setRemoteDescription).toHaveBeenCalledOnce();
   } finally { transport.close(); }
 });

@@ -178,6 +178,13 @@ pub(crate) struct PreparationChecks {
 }
 
 #[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OrdinaryRemoteCandidateOutcome {
+    ParseRejected,
+    SubmittedToRtc,
+}
+
+#[derive(Clone, Copy, Serialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
 pub(crate) enum RtcPairEvent {
     PreparationStarted {
@@ -242,6 +249,10 @@ pub(crate) enum RtcPairEvent {
         nat_pmp: bool,
     },
     GatewayCandidateAdmitted,
+    OrdinaryRemoteCandidate {
+        connection_id: Uuid,
+        outcome: OrdinaryRemoteCandidateOutcome,
+    },
     IceConnected,
     IceDisconnected,
     TransportConnected,

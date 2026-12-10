@@ -132,6 +132,7 @@ async fn requested_bind_failure_releases_prior_owned_socket() -> Result<()> {
 }
 #[tokio::test]
 async fn invalid_candidates_do_not_retire_an_established_channel() -> Result<()> {
+    crate::diagnostics::install()?;
     let (mut driver, _events, _commands, _stop) = driver();
     driver.transport = Runtime::ipv4_loopback();
     let id = Uuid::new_v4();
@@ -157,11 +158,34 @@ async fn invalid_candidates_do_not_retire_an_established_channel() -> Result<()>
     }
     assert!(driver.pairs[&id].candidates.is_empty());
 
-    let (remote, _) = Runtime::fixed_loopback()?;
+    let (remote, address) = Runtime::fixed_loopback()?;
     let (peer, mut events) = endpoint(&remote, id).await?;
     let (sent, received) = open(&rtc, &peer, &mut events).await?;
-    ensure!(rtc.add_candidate("not-a-candidate".into()).await.is_err());
+    let rejected = "candidate:1 1 udp 100 private-mdns.local 40000 typ host";
+    let submitted = format!("candidate:2 1 udp 100 {} {} typ host", address.ip(), address.port());
+    ensure!(rtc.add_candidate(rejected.into()).await.is_err());
+    rtc.add_candidate(submitted).await?;
     driver.signal(id, hint("future_hint")?).await?;
+    let mut report = Vec::new();
+    crate::diagnostics::snapshot().write_archive(
+        &mut report, "test", "revision", "fixture", Default::default(),
+    )?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(report))?;
+    let events = serde_json::Deserializer::from_reader(archive.by_name("events.ndjson")?)
+        .into_iter::<serde_json::Value>();
+    let mut observations = Vec::new();
+    for event in events {
+        let event = event?;
+        let Some(message) = event["message"].as_str() else { continue };
+        let Ok(fact) = serde_json::from_str::<serde_json::Value>(message) else { continue };
+        if fact["pairId"] == id.to_string() && fact["event"]["stage"] == "ordinary_remote_candidate" {
+            observations.push(fact["event"].clone());
+        }
+    }
+    assert_eq!(observations, [
+        serde_json::json!({"stage":"ordinary_remote_candidate","connection_id":rtc.instance,"outcome":"parse_rejected"}),
+        serde_json::json!({"stage":"ordinary_remote_candidate","connection_id":rtc.instance,"outcome":"submitted_to_rtc"}),
+    ]);
     assert_eq!(driver.pairs[&id].pc.instance, rtc.instance);
     exchange(&sent, &received, "after-rejected-candidate").await?;
     exchange(&received, &sent, "reverse-after-rejected-candidate").await?;

@@ -32,8 +32,7 @@ independent networks continue under [Next](#next).
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
-  for the owner's review of the first share. Ending 2.x maintenance or adding
-  upgrade guidance is not decided.
+  for the owner's review of the first share. Ending 2.x maintenance is not decided.
 
 ## Now
 
@@ -49,14 +48,6 @@ independent networks continue under [Next](#next).
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
-- [ ] **Android AV1 shared-encoder continuation.** Verify the required handoff
-  onto an already-running shared AV1 encoder after the first-output sync-request
-  correction. First establish the promotion outcome when the initial viewer
-  reports Presented but Native retires its trial and retains H264. Preserve
-  selected picture progress through the shared-encoder handoff. The
-  [mid-stream keyframe control](./verification-status.md#windows-and-android)
-  covers the encoder request, but not the original shared-worker transition.
-  Sustained software-overload return is tracked below.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -80,11 +71,11 @@ independent networks continue under [Next](#next).
   Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
   Verify sustained Android software overload and visible return, including
-  receiver presentation after return. Correlate the actual output's encoding
-  lifetime and CPU, bandwidth and unrestricted durations through MediaCodec
-  resizing, including continuity after the same-provider implementation-identity
-  correction on Android and macOS. Whole-device utilization does not identify
-  the return condition.
+  receiver presentation after return. Extend the observed Android software
+  resize continuity to physical MediaCodec providers, and correlate the selected
+  output's encoding lifetime and limitation durations through macOS resizing
+  after the same-provider implementation-identity correction. Whole-device
+  utilization does not identify the return condition.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.

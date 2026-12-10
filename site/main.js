@@ -188,7 +188,7 @@ film.addEventListener('toggle', () => {
 // Native disclosures remain usable without scripts; section links also reveal them.
 function revealGuide(hash) {
   const target = document.getElementById(hash.slice(1));
-  if (target?.matches('details.guide')) target.open = true;
+  if (target?.matches('details')) target.open = true;
 }
 document.querySelectorAll('a[href^="#"]').forEach((link) => {
   link.addEventListener('click', () => revealGuide(link.hash));
