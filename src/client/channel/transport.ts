@@ -10,7 +10,25 @@ import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSampl
 import { debugRemoteTrickle, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
-import { applyVideoCodecPreference, BETTER_VIDEO_CODECS, betterCodecPreferences, betterVideoFormats, floorVideoCodecs, matchesVideoCodec, switchableCodecPreferences, supplyCodecPreferences, normalizeVideoOfferSdp, type BetterVideoCodec, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
+import {
+  applyVideoCodecPreference,
+  BETTER_VIDEO_CODECS,
+  betterCodecPreferences,
+  betterVideoFormats,
+  floorVideoCodecs,
+  matchesVideoCodec,
+  normalizeVideoOfferSdp,
+  peekWebrtcVideoEncodeEfficient,
+  supplyCodecPreferences,
+  switchableCodecPreferences,
+  webrtcVideoDecodeEfficient,
+  webrtcVideoEncodeEfficient,
+  type BetterVideoCodec,
+  type BrowserVideoCodec,
+  type BrowserVideoCodecPreference,
+  type SenderVideoCodec,
+  type WebrtcVideoProbeConfig,
+} from "../webrtc/video-codec";
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
@@ -65,6 +83,15 @@ function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamT
  * ceiling taken from the flow's settings leaves the floor the larger part only on a pair that carries them. The
  * viewer's proof needs frames, not the whole picture.
  */
+function encodeProbeConfig(profile: VideoSenderProfile): WebrtcVideoProbeConfig {
+  return {
+    width: profile.resolution.width,
+    height: profile.resolution.height,
+    bitrate: profile.maxBitrate,
+    framerate: profile.maxFramerate,
+  };
+}
+
 function trialProfile(profile: VideoSenderProfile, granted: number): VideoSenderProfile {
   const floor = { ...profile, maxBitrate: Math.min(profile.maxBitrate, granted) };
   return { ...profile, maxBitrate: screenShareEncodings(floor, undefined, 2, 2)[0]!.maxBitrate! };
@@ -859,12 +886,27 @@ export class ChannelTransport {
     if (!this.dueFloor()) return;
     // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
     this.enqueue(async () => {
-      const [, owner, floor] = this.dueFloor() ?? [];
-      if (!owner || !floor) return;
-      const granted = await this.granted(floor, owner.profile!);
+      const initial = this.dueFloor();
+      if (!initial) return;
+      const [flowId, owner, floor, family, codecs] = initial;
+      const source = floor.source, profile = owner.profile!;
+      if (owner.codec!.automatic) {
+        const efficient = await webrtcVideoEncodeEfficient(codecs[0], encodeProbeConfig(profile));
+        if (this.closed) return;
+        if (efficient === false) {
+          const current = this.dueFloor();
+          if (current && current[2] === floor && current[3] === family && floor.source === source && videoQualitySettingsEqual(owner.profile!, profile)) {
+            this.judge(floor, source, profile, family);
+            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId, family, reason: "not-power-efficient" });
+            this.reviewPicture();
+          }
+          return;
+        }
+      }
+      const granted = await this.granted(floor, profile);
       const due = !this.pendingOffer && this.pc.signalingState === "stable" && this.dueFloor();
       // The reading is that floor's. Another floor due by now is offered from its own.
-      if (due && due[2] !== floor) this.reviewPicture();
+      if (due && (due[2] !== floor || due[3] !== family)) this.reviewPicture();
       else if (due) this.offerPicture(...due, granted);
     });
   }
@@ -1082,6 +1124,19 @@ export class ChannelTransport {
       for (const family of families) {
         const codecs = owner.senders.some(binding => binding.supply === family) ? undefined : supplyCodecPreferences(family);
         if (!codecs) continue;
+        if (owner.codec!.automatic) {
+          const probe = encodeProbeConfig(profile);
+          const efficient = peekWebrtcVideoEncodeEfficient(codecs[0], probe);
+          if (efficient === undefined) {
+            void webrtcVideoEncodeEfficient(codecs[0], probe).then(() => { if (!this.closed) this.reviewPicture(); });
+            continue;
+          }
+          if (efficient === false) {
+            this.judge(floor, floor.source, profile, family);
+            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId: id, family, reason: "not-power-efficient" });
+            continue;
+          }
+        }
         try {
           const supply = this.betterSender(profile, floor, family, codecs);
           supply.supply = family;
@@ -1542,10 +1597,28 @@ export class ChannelTransport {
               if (!stream || !tr?.mid) reason = "missing-receiver";
               else if (!formats.length) reason = "picture-not-negotiated";
               else if (tr.currentDirection !== "recvonly") reason = "unexpected-direction";
-              else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, formats)) reason = "picture-admission-declined";
               else {
-                this.remotePicture = picture;
-                accepted = { ...picture, state: "accepted" };
+                let floorSettings: MediaTrackSettings | undefined;
+                for (const [streamId, flowId] of remoteIds) {
+                  if (flowId === picture.flowId && streamId !== picture.streamId) {
+                    floorSettings = this.receiving.get(streamId)?.getVideoTracks()[0]?.getSettings?.();
+                    if (floorSettings) break;
+                  }
+                }
+                const decodeProbe: WebrtcVideoProbeConfig | undefined = floorSettings ? {
+                  width: floorSettings.width,
+                  height: floorSettings.height,
+                  framerate: floorSettings.frameRate,
+                } : undefined;
+                const verdicts = await Promise.all(formats.map(format => webrtcVideoDecodeEfficient(format, decodeProbe)));
+                if (this.closed) return;
+                const efficient = formats.filter((_, index) => verdicts[index] !== false);
+                if (!efficient.length) reason = "picture-decode-inefficient";
+                else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, efficient)) reason = "picture-admission-declined";
+                else {
+                  this.remotePicture = picture;
+                  accepted = { ...picture, state: "accepted" };
+                }
               }
             }
             if (reason) debugEvent("webrtc", "picture-answer-declined", {

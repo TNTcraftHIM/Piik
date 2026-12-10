@@ -246,9 +246,9 @@ describe("realtime quality controls", () => {
     expect(needsStartupVideoProfile(clarity)).toBe(false);
   });
 
-  it("asks for screen content only when a display share keeps clarity", () => {
+  it("asks for screen content when a display share keeps clarity or balanced", () => {
     expect(screenContentHint("maintain-resolution", true)).toBe("detail");
-    expect(screenContentHint("balanced", true)).toBe("motion");
+    expect(screenContentHint("balanced", true)).toBe("detail");
     expect(screenContentHint("maintain-framerate", true)).toBe("motion");
     expect(screenContentHint(undefined, true)).toBe("motion");
     for (const preference of ["maintain-resolution", "balanced", "maintain-framerate", undefined] as const) {
@@ -266,7 +266,8 @@ describe("realtime quality controls", () => {
       setParameters: async (parameters: RTCRtpSendParameters) => { applied = parameters; },
     } as unknown as RTCRtpSender;
     const clarity = { ...QUALITY_PROFILES["1080p30"], degradationPreference: "maintain-resolution", displaySource: true } as const;
-    const fluency = { ...QUALITY_PROFILES["1080p30"], degradationPreference: "maintain-framerate" } as const;
+    const balanced = { ...QUALITY_PROFILES["1080p30"], displaySource: true } as const;
+    const fluency = { ...QUALITY_PROFILES["1080p30"], degradationPreference: "maintain-framerate", displaySource: true } as const;
 
     await configureVideoSender(sender, clarity);
     expect([track.contentHint, applied.degradationPreference]).toEqual(["detail", "maintain-resolution"]);
@@ -276,11 +277,13 @@ describe("realtime quality controls", () => {
     await configureVideoSender(sender, clarity);
     expect([track.contentHint, applied.degradationPreference]).toEqual(["detail", "maintain-resolution"]);
 
-    // Start-up holds resolution on the sender only; the hint keeps Balanced.
-    await configureVideoSender(sender, QUALITY_PROFILES["1080p30"], undefined, true);
+    // Default Balanced display shares use screen-content "detail"; start-up holds resolution without overriding the hint.
+    await configureVideoSender(sender, balanced, undefined, true);
+    expect([track.contentHint, applied.degradationPreference]).toEqual(["detail", "maintain-resolution"]);
+    await configureVideoSender(sender, balanced);
+    expect([track.contentHint, applied.degradationPreference]).toEqual(["detail", "balanced"]);
+    await configureVideoSender(sender, fluency, undefined, true);
     expect([track.contentHint, applied.degradationPreference]).toEqual(["motion", "maintain-resolution"]);
-    await configureVideoSender(sender, QUALITY_PROFILES["1080p30"]);
-    expect([track.contentHint, applied.degradationPreference]).toEqual(["motion", "balanced"]);
 
     // The carrier's hint belongs to transport.
     track.contentHint = "detail";
@@ -289,6 +292,8 @@ describe("realtime quality controls", () => {
 
     const camera = { contentHint: "motion", getSettings: () => ({ width: 1280, height: 720 }) } as unknown as MediaStreamTrack;
     await configureVideoSender({ ...sender, track: camera } as unknown as RTCRtpSender, { ...clarity, displaySource: false });
+    expect(camera.contentHint).toBe("motion");
+    await configureVideoSender({ ...sender, track: camera } as unknown as RTCRtpSender, { ...balanced, displaySource: false });
     expect(camera.contentHint).toBe("motion");
   });
 

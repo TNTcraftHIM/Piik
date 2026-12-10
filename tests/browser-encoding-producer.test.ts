@@ -202,7 +202,7 @@ describe("Browser encoding producer startup", () => {
   });
 
   it.each([
-    ["maintain-resolution", "detail"], ["balanced", "motion"], ["maintain-framerate", "motion"],
+    ["maintain-resolution", "detail"], ["balanced", "detail"], ["maintain-framerate", "motion"],
   ] as const)("clones a display with the hint of %s and keeps it through start-up", async (degradationPreference, hint) => {
     const getSettings = () => ({ displaySurface: "monitor" });
     const source = Object.assign(new Track(), { getSettings, clone: () => Object.assign(new Track(), { getSettings }) });

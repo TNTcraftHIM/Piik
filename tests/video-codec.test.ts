@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../src/client/webrtc/video-codec";
+import {
+  normalizeVideoOfferSdp,
+  webrtcVideoDecodeEfficient,
+  webrtcVideoEncodeEfficient,
+  withoutVideoOrientation,
+} from "../src/client/webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -74,4 +79,49 @@ it("declines CVO while retaining the other negotiated header extensions", () => 
   const cvo = "a=extmap:13/sendrecv urn:3gpp:video-orientation\r\n";
   expect(normalizeVideoOfferSdp(section + cvo)).toBe(section + cvo);
   expect(withoutVideoOrientation(section + cvo)).toBe(section);
+});
+
+it("returns null from WebRTC MediaCapabilities probes when the API is unavailable or rejects type webrtc", async () => {
+  const av1 = { mimeType: "video/AV1" };
+  vi.stubGlobal("navigator", {});
+  expect(await webrtcVideoEncodeEfficient(av1)).toBeNull();
+  expect(await webrtcVideoDecodeEfficient(av1)).toBeNull();
+
+  const encodingInfo = vi.fn(async () => { throw new TypeError("unsupported type webrtc"); });
+  const decodingInfo = vi.fn(async () => { throw new TypeError("unsupported type webrtc"); });
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo, decodingInfo } });
+  expect(await webrtcVideoEncodeEfficient(av1)).toBeNull();
+  expect(await webrtcVideoEncodeEfficient(av1)).toBeNull();
+  expect(encodingInfo).toHaveBeenCalledTimes(1);
+  expect(await webrtcVideoDecodeEfficient(av1)).toBeNull();
+  expect(decodingInfo).toHaveBeenCalledTimes(1);
+});
+
+it("caches WebRTC MediaCapabilities encode and decode efficiency answers", async () => {
+  const encodingInfo = vi.fn(async ({ video }: MediaEncodingConfiguration) => ({
+    supported: video?.contentType !== "video/H265",
+    smooth: true,
+    powerEfficient: video?.contentType?.startsWith("video/AV1") ?? false,
+  }));
+  const decodingInfo = vi.fn(async ({ video }: MediaDecodingConfiguration) => {
+    if (video?.contentType === "video/AV1") return { supported: true, smooth: true, powerEfficient: true };
+    if (video?.contentType === "video/H265; profile-id=1") return { supported: true, smooth: false, powerEfficient: true };
+    return { supported: true, smooth: true, powerEfficient: false };
+  });
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo, decodingInfo } });
+
+  const av1 = { mimeType: "video/AV1", sdpFmtpLine: "profile=0" };
+  const h265 = { mimeType: "video/H265" };
+  expect(await webrtcVideoEncodeEfficient(av1, { width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 })).toBe(true);
+  expect(await webrtcVideoEncodeEfficient(av1, { width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 })).toBe(true);
+  expect(encodingInfo).toHaveBeenCalledTimes(1);
+  expect(encodingInfo).toHaveBeenCalledWith({
+    type: "webrtc",
+    video: { contentType: "video/AV1; profile=0", width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 },
+  });
+  expect(await webrtcVideoEncodeEfficient(h265)).toBe(false);
+
+  expect(await webrtcVideoDecodeEfficient({ mimeType: "video/AV1" })).toBe(true);
+  expect(await webrtcVideoDecodeEfficient({ mimeType: "video/H265", sdpFmtpLine: "profile-id=1" })).toBe(false);
+  expect(await webrtcVideoDecodeEfficient(h265)).toBe(false);
 });

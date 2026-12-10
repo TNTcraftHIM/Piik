@@ -155,12 +155,12 @@ export const OPUS_RECEIVE_MAX_BITRATE = MAX_AUDIO_BITRATE;
 
 /**
  * The content hint of a sender's video track, from the person's stored picture
- * preference. "detail" makes Chromium encode a display as screen content and
- * turns an explicit "balanced" into maintain-resolution, so only Clarity asks
- * for it. A screen publication retains this meaning across relay hops.
+ * preference. "detail" enables Chromium's screen-content tuning for display
+ * shares under Clarity and Balanced; Fluency and non-display sources use
+ * "motion". A screen publication retains this meaning across relay hops.
  */
 export function screenContentHint(preference: DegradationPreference | undefined, isDisplay?: boolean): "detail" | "motion" {
-  return isDisplay && preference === "maintain-resolution" ? "detail" : "motion";
+  return isDisplay && (preference === "maintain-resolution" || preference === "balanced") ? "detail" : "motion";
 }
 
 export function needsStartupVideoProfile(profile: VideoSenderProfile): boolean {

@@ -4143,7 +4143,7 @@ test("codec selection cancellation releases capture without publishing or stoppi
 });
 
 test.each([
-  ["maintain-resolution", "monitor", "detail"], ["balanced", "monitor", "motion"],
+  ["maintain-resolution", "monitor", "detail"], ["balanced", "monitor", "detail"],
   ["maintain-framerate", "monitor", "motion"], ["maintain-resolution", undefined, "detail"],
 ] as const)("the automatic codec probe encodes with the share's mapped hint (%s, %s)", async (degradationPreference, displaySurface, hint) => {
   const { session } = await setup();
@@ -10866,10 +10866,14 @@ test("a display sender's hint follows the stored picture preference through an e
     expect(screen.track.contentHint).toBe("detail");
     expect(cameraSender.track.contentHint).toBe("motion");
     await transport.configureVideo("screen", QUALITY_PROFILES["1080p30"]);
-    expect([screen.track.contentHint, screen.getParameters().degradationPreference]).toEqual(["motion", "balanced"]);
+    expect([screen.track.contentHint, screen.getParameters().degradationPreference]).toEqual(["detail", "balanced"]);
+    await transport.configureVideo("screen", { ...QUALITY_PROFILES["1080p30"], degradationPreference: "maintain-framerate" });
+    expect([screen.track.contentHint, screen.getParameters().degradationPreference]).toEqual(["motion", "maintain-framerate"]);
     // Media rollback reapplies the previous profile through the same call.
     await transport.configureVideo("screen", clarity);
     expect([screen.track.contentHint, screen.getParameters().degradationPreference]).toEqual(["detail", "maintain-resolution"]);
+    await transport.configureVideo("camera", QUALITY_PROFILES["1080p30"]);
+    expect(cameraSender.track.contentHint).toBe("motion");
     await transport.configureVideo("camera", clarity);
     expect(cameraSender.track.contentHint).toBe("motion");
   } finally { transport.close(); }
