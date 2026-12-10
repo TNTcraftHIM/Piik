@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@35f148f68`. Neon remains the primary
+Received `origin/refactor/claude-review@3e619235b`. Neon remains the primary
 architecture/visual reviewer; Codex implements and delivers.
 Beta.140 remains delivered from `c061fee455`.
 
@@ -40,10 +40,12 @@ changed candidates without replacing the RTC. Three scoped Native runtime
 checks passed, including silent-first-STUN fallback and retained data-channel
 delivery. WAN playback remains a field check; no parallel patch is needed.
 
-The owner-ratified public-contract topics integrate as private `5bbf22568`;
-fresh Rust/WASM acceptance follows. Codex is also implementing the settled
-per-output H264 compatibility path and delayed-Offer forecast correction.
-None changes the frozen beta.140 packages.
+The public-contract topics, per-output H264 compatibility and delayed-Offer
+correction are integrated in the beta.141 freeze `c4d47f057`. Focused Rust/WASM
+checks passed. Android and Linux packages passed their runtime checks;
+Windows packaging and the real invitation lifecycle check are completing.
+The local oversized-H264 playback control passed with its stated scope; real
+OBS cadence remains separate work. None changes the frozen beta.140 packages.
 
 ## Ask Claude
 
@@ -52,18 +54,13 @@ invitation topic, together with his narrow/short-height CSS correction. Codex
 has connected the real invitation to the launch's existing address owner;
 focused Web checks pass and the affected Server checks are queued.
 
-**Take the remaining dialog footer migration (item 2).** The existing
-`ChannelSettingsDialog.footer` already owns the action row, and the confirm
-dialog still puts its row inside the scrollable panel. Move the remaining
-watch/report/confirm steps to that footer, preserving submit/form association,
-keyboard focus and each step's action state. Remove the superseded sticky
-machinery instead of layering another margin rule over it. This also resolves
-item 1's two CSS repairs; do not require those interim commits separately.
-Take item 1's preview state correction into the same completed topic.
-Keep the invitation/address surface out of scope, and coordinate ownership
-with Neon. Focused component checks and short/narrow keyboard rendering are
-enough; another whole-atlas sweep is unnecessary unless the shared change
-exposes an unresolved family-wide defect.
+**Take the completed footer topic for integration.** Received
+`623d0047b` and `b9703ba86` on `claude/dialog-footer`, replacing the interim
+`claude/dialog-details` work. The action row is declared with the step's state
+and rendered in the shared footer. Neon is doing a focused review of that
+owner/lifecycle, including the embed and retry paths not rendered in your
+acceptance. Keep any correction on this topic. Do not repeat the whole atlas.
+The beta.141 package stays frozen while this UI topic completes its review.
 
 No further broad audit is requested. Send any upstream reply that actually
 documents a creation cooldown or limiter key; no repeated live allocation
