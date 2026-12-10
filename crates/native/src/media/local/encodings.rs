@@ -260,7 +260,8 @@ pub(super) async fn run(
                         // Only the allowed upgrade families changed. Keep capture, floor and its consumers.
                         let candidates = source_candidates(&capture, next_mode, codec, execution);
                         mode = next_mode;
-                        publish_formats(&published_source, &route, &frames, candidates).await;
+                        let changed = published_source.borrow().as_ref().unwrap().encoder_candidates() != candidates.as_ref();
+                        if changed { publish_formats(&published_source, &route, &frames, candidates).await; }
                         control.encoding.send_replace(Some((codec, mode, execution)));
                         if let Some(output) = route.borrow().as_ref() { output.bandwidth.notify_one(); }
                         let _ = request.result.send(Ok(codec));
@@ -303,10 +304,7 @@ pub(super) async fn run(
                     let candidates: Arc<[VideoCodec]> = if encoding_changed {
                         source_candidates(&capture, next_mode, next_codec, next_execution)
                     } else {
-                        match &published_source.borrow().as_ref().unwrap().origin {
-                            SourceOrigin::Capture(formats) => formats.clone(),
-                            _ => unreachable!("local raw capture"),
-                        }
+                        published_source.borrow().as_ref().unwrap().encoder_candidates().into()
                     };
                     if encoding_changed && !accepts_replacement(&next, &target, prepared_low.as_ref().map(|_| &next_low), &candidates) {
                         let _ = stop(prepared.encoding).await;
@@ -349,9 +347,7 @@ pub(super) async fn run(
                     layers.insert("h".into(), frames.clone());
                     install_lower(encodings, codec, &layers, &low, lower);
                     control.video_settings.send_replace(settings);
-                    if encoding_changed {
-                        publish_formats(&published_source, &route, &frames, candidates).await;
-                    }
+                    publish_formats(&published_source, &route, &frames, candidates).await;
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow(), std::time::Instant::now());
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {
                         encode_granted(&capture, settings, bitrate, target, execution)

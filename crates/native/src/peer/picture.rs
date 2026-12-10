@@ -41,7 +41,7 @@ impl Picture {
             source
                 .video()
                 .is_some_and(|current| current.same(&self.source_feed))
-                && self.output.same_picture_candidates(source)
+                && self.output.same_capture_encoding(source)
         }
         #[cfg(not(feature = "capture"))]
         {
@@ -95,6 +95,7 @@ pub(super) fn picture_slot(
             return None;
         }
         let source = live_capture(producers, old.source)?;
+        if !old.same_capture_encoding(&source) { return None; }
         if source
             .video()
             .zip(old.trial_attempt.as_ref())
@@ -632,11 +633,30 @@ async fn withdrawing_headroom_rearms_the_same_output_but_timeout_does_not() -> R
         }
         assert_eq!(fixture.driver.pairs[&fixture.sink].outputs[&key].id, id);
 
-        // A fresh source opportunity may present, then lose that worker after promotion.
-        let pair = fixture.driver.pairs.get_mut(&fixture.sink).unwrap();
-        pair.outputs.get_mut(&key).unwrap().trial_attempt = None;
-        let mut plans = drive(&fixture.driver);
-        fixture.driver.update_pictures(&mut plans).await;
+        // Reinstalling the same capture keeps the timeout. Rebuilding encoders under the
+        // same floor and negotiated families reopens proof and retires any pending receipt.
+        let attached = |source| SourceReady { source, media: InitialMedia::AttachedVideo };
+        fixture.driver.install_source(attached(source.clone())).await.unwrap();
+        assert!(picture_slot(&fixture.driver.pairs[&fixture.sink], &fixture.driver.local_producers,
+            &fixture.driver.publications).is_none());
+        for rebuild in 0..2 {
+            source.origin = SourceOrigin::Capture(source.encoder_candidates().into());
+            fixture.driver.local_producers[&source.id].producer.capture().unwrap()
+                .producer.source.send_replace(Some(source.clone()));
+            fixture.driver.install_source(attached(source.clone())).await.unwrap();
+            if rebuild == 1 {
+                let stale = fixture.driver.pairs[&fixture.sink].picture.as_ref().unwrap();
+                assert!(!stale.source_is_current(&source));
+                let mut plans = drive(&fixture.driver);
+                fixture.driver.update_pictures(&mut plans).await;
+                assert!(fixture.driver.pairs[&fixture.sink].picture.is_none());
+            }
+            let mut plans = drive(&fixture.driver);
+            fixture.driver.update_pictures(&mut plans).await;
+            let pair = &fixture.driver.pairs[&fixture.sink];
+            assert_eq!(pair.outputs[&key].id, id);
+            assert!(pair.picture.as_ref().unwrap().source_is_current(&source));
+        }
         let trial = fixture.driver.pairs.get_mut(&fixture.sink).unwrap().picture.as_mut().unwrap();
         let exchange = Uuid::new_v4();
         trial.exchange = Some(exchange);

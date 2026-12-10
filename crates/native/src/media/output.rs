@@ -189,7 +189,7 @@ pub(crate) struct Output {
     carrier_supply: Option<RtpCodec>,
     pub(crate) carrier_picture: Option<video::Video>,
     rejected_carrier: Option<(video::Video, Vec<CarrierFamily>)>,
-    encoder_formats: Vec<crate::capture::VideoCodec>,
+    encoder_formats: Arc<[crate::capture::VideoCodec]>,
     negotiated: watch::Sender<Option<Vec<RtpCodecParameters>>>,
     paused: watch::Sender<bool>,
     pub(crate) network_muted: bool,
@@ -404,7 +404,7 @@ impl Output {
             carrier_supply,
             carrier_picture: None,
             rejected_carrier: None,
-            encoder_formats: source.encoder_candidates().to_vec(),
+            encoder_formats: source.encoder_snapshot(),
             negotiated,
             paused,
             network_muted: false,
@@ -577,15 +577,15 @@ impl Output {
         }
         input.resume_ordinary(Some(&feed));
     }
-    pub fn same_picture_candidates(&self, source: &Source) -> bool {
-        self.encoder_formats.iter().copied().filter(|codec| codec.is_picture_candidate())
-            .eq(source.picture_candidates())
+    #[cfg(feature = "capture")]
+    pub fn same_capture_encoding(&self, source: &Source) -> bool {
+        matches!(&source.origin, SourceOrigin::Capture(formats) if Arc::ptr_eq(&self.encoder_formats, formats))
     }
 
     #[cfg(feature = "capture")]
     pub fn refresh_picture_candidates(&mut self, source: &Source) {
-        if self.same_picture_candidates(source) { return; }
-        self.encoder_formats = source.encoder_candidates().to_vec();
+        if self.same_capture_encoding(source) { return; }
+        self.encoder_formats = source.encoder_snapshot();
         self.trial_attempt = None;
         self.rejected_carrier = None;
         if let Some(input) = self.video_input().and_then(|i| i.upgrade()) {

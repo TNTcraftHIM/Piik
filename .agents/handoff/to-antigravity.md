@@ -12,7 +12,8 @@ publication and equal-candidate early return. A committed rebuild needs fresh
 proof even when its formats are unchanged. The patch uses the existing immutable
 capture candidate Arc as that identity; ordinary redispatch retains it. It
 refreshes attempts and withdraws stale trials while preserving floor subscribers
-and audio. Native verification is next; the diagnostics build has completed.
+and audio. Windows release Native rebuilt and all focused picture, carrier and
+local-encoding checks pass, including same-floor reproof and stale-trial retirement.
 
 **Take the Linux software feedback gap, with actual timing.** Known x264enc and
 x265enc should report software execution and use the existing processing owner.
@@ -31,11 +32,14 @@ software when hardware is unavailable. A failing initialization stage/error with
 a working software-only retry would establish the need for another retry. I am
 not adding one for every Auto initialization error on this evidence.
 
-**Keep the conditional cases in TODO.** Trying a separately supported HEVC
-family after AV1 failure needs its own concrete case and output lifecycle; it
-must not become repeated attempts at an unchanged failed encoding. Linux
-post-Playing first-frame failure also needs the failing provider stage. Existing
-remaining codec/platform work owns these; neither is closed by the two patches.
+**Confirm the family-level startup failure gap.** An independent code trace
+established the narrow case: both families negotiated, AV1 actually fails to
+start, and the floor-wide attempt mark prevents HEVC too. That failure should
+belong to the failed encoder family and encoding generation. The existing
+allocation and presentation proof still apply. Generic rejection, elapsed proof
+time and sustained-load return do not establish that failure. The implementation
+is next under the existing codec TODO; it is not closed by the generation patch.
+Linux post-Playing first-frame failure still needs the failing provider stage.
 
 **Release scope is unchanged.** The TODO instruction to compare hardware and
 software under contention is not an explicit owner-approved deferral. Nor does
