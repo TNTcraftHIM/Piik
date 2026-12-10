@@ -57,7 +57,7 @@ import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-play
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import { channelAppDiscovery } from "../channel/app-link";
+import { channelAppDiscovery, externalInputError } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
@@ -773,11 +773,15 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (b.kind === "add") return -1;
     return compareShareKeys(shareTitleKey(a.kind, a.id), shareTitleKey(b.kind, b.id));
   });
+  const failedInputs = orderedShareTargets.flatMap(target => {
+    const input = channel.externalInput(roomId, target);
+    return input && externalInputError(input) ? [{ id: target.id, label: t("screen.obsFailed") }] : [];
+  });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
     {/* A phone folds every row. The rail's width holds a share's icons but not a failure's message. */}
     <ChannelShareListDisclosure rowCount={orderedShareTargets.length + failedAdds.length} publishedCount={publishedCount}
-      failures={failedAdds} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
+      failures={[...failedAdds, ...failedInputs]} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
       {orderedShareTargets.map(target => shareControl(target, railDock))}
       {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>

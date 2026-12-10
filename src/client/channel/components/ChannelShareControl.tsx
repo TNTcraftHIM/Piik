@@ -20,7 +20,7 @@ import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureS
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
-import { supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureSources } from "../app-link";
+import { externalInputError, supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureSources } from "../app-link";
 import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
@@ -144,7 +144,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const selectedNative = actionTarget ? channel.nativeCaptureSelection(roomId, actionTarget) : undefined;
   const pickerOptions = selectedNative ?? channel.captureOptions;
   const externalInput = actionTarget ? channel.externalInput(roomId, actionTarget) : undefined;
-  const externalInputFailed = externalInput?.state === "error" || !!externalInput?.error;
+  const externalInputFailed = !!externalInput && !!externalInputError(externalInput);
   const soundCarrier = (source: NativeCaptureSelection["target"], options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => {
     const carrierId = actionTarget && channel.soundCarrier(roomId, actionTarget, source, options);
     return carrierId ? screenTitleFor?.(carrierId) ?? t("screen.preparingShare") : undefined;
@@ -555,7 +555,9 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
 }
 
 export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, inlineLimit = 1, children }: {
-  rowCount: number; publishedCount: number; failures?: readonly { id: string; code: string }[];
+  rowCount: number; publishedCount: number;
+  /** What went wrong among the rows, so a folded list says it on its button. Without a label a share could not start. */
+  failures?: readonly { id: string; code?: string; label?: string }[];
   compact: boolean; inlineLimit?: number; children: ReactNode;
 }) {
   const { t } = useCopy();
@@ -575,7 +577,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
   const label = [
     t("host.shareControls"),
     publishedCount ? t("screen.shares", { count: String(publishedCount) }) : undefined,
-    failed ? t("host.shareStartFailed") : undefined,
+    ...new Set(failures.map(failure => failure.label ?? t("host.shareStartFailed"))),
   ].filter(Boolean).join(" · ");
   const updateEngagement = useCallback(() => {
     const list = panel.current;
@@ -590,8 +592,8 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
   }, [disclosed, updateEngagement]);
   return <>
     <span className="visually-hidden" aria-live="polite">
-      {disclosed && failures.map(({ id, code }) => <span key={id}>
-        {t("host.shareStartFailed")} {channelErrorPresentation(code, t).message}
+      {disclosed && failures.map(({ id, code, label }) => <span key={id}>
+        {label ?? t("host.shareStartFailed")} {code && channelErrorPresentation(code, t).message}
       </span>)}
     </span>
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">

@@ -127,6 +127,10 @@ const externalInputStateSchema = knownExternalInputStateSchema.or(z.object({
 }).transform(({ type, publicationId }) => ({ type, publicationId, state: "error" as const, error: "unknown_outcome" })));
 
 export type NativeExternalInput = z.infer<typeof externalInputSchema> & { state: NativeExternalInputState["state"]; captureId?: string; error?: string; unsupportedVideoFormat?: UnsupportedVideoFormat };
+/** The code of what went wrong with an OBS input, or null while nothing has. */
+export function externalInputError(input: Pick<NativeExternalInput, "state" | "error">): string | null {
+  return input.error ?? (input.state === "error" ? "external_input_failed" : null);
+}
 const previewSchema = z.string().max(23 + 4 * Math.ceil(64 * 1024 / 3))
   .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/).nullable();
 const captureAudioFailureSchema = z.object({ type: z.literal("capture_audio_failed"), publicationId: z.uuid() });
