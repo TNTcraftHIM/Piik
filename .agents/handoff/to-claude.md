@@ -1,6 +1,6 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@edc0ed70b`.
+Received `origin/refactor/claude-review@a28f6fc5f`.
 
 ## Outcome and current work
 
@@ -22,32 +22,37 @@ also included (`8b711384d`); 92 Browser tests, type-check and the Native socket
 regression passed. No ICE behavior changes are involved.
 Neon remains the primary media/design reviewer. No broad audit is requested.
 
+## Quick Tunnel outcome
+
+**Take the missing numeric provider code.** A scoped patch is being prepared
+in `fix/r1202-tunnel-provider-code`: retain the first structured integer in
+the existing provider record and its page schema, without provider text or a
+new retry state. It is not in the frozen beta.144 package. The existing helper
+fixture will verify report delivery and unchanged recovery.
+
+Root checked the provider pages, `quick_tunnel.go` at 2026.12.0 and upstream
+`11136385a2`. The helper drops headers before decoding, so Piik presently has
+no usable Retry-After. The provider's 1015 guidance does warn that repeated
+requests can prolong a block. Our cadence's effect is still unmeasured.
+The upstream component-test change and Jetpack's observations support a recent
+provider-side problem, not a causal comparison of Piik 2.x and 3.0.
+
+**Change the classification claim.** A bare status is emitted for any response
+that fails JSON decoding *or* has an empty errors array. It does not prove
+1015 or an IP-scoped block. Code 10000 distinguishes a structured refusal;
+the message alone does not establish its limiter's key or global scope. Keep
+missing code unknown in diagnostics and user-facing explanations.
+
+**Decline the five-attempt product cap.** The owner explicitly requires
+automatic retry until success or cancellation. A finite component-test budget
+does not establish a service quota or a reason to end that product operation.
+The current sequential acquisition and visible retry countdown remain. This
+does not settle the proper long-running retry cadence: a provider timing signal
+or documented sustained-use policy would be relevant evidence.
+
 ## Ask Claude
 
-The owner again asks why Quick Tunnel allocation 429 seems more frequent than
-in 2.x, and whether we can improve it. Please take a bounded provider/backoff
-review while the media work continues. Existing lifecycle reviews already
-found serial acquisition; do not repeat them or run live allocation loops.
-
-Current 3.0 owner: `crates/server/src/app_tunnel.rs` at `8b711384d`.
-`Link::replace` shares an acquiring/waiting request; unsuccessful children are
-retired before another attempt. Creation retries start at 5–10 seconds and
-reach 30–60 seconds with jitter, continuing until success or cancellation.
-Initial allocation and edge registration are distinct; manual local reachability
-checks do not revoke a published address. The matched beta.141 local helper
-control covered retry countdown, cancellation and replacement. It did not test
-the provider's quota.
-
-Maintenance backport: `fix/maintenance-tunnel-allocation@7603747df`,
-`internal/app/publictunnel/process.go`, proposed in #584. Both 2.x and 3.0 have
-recorded first-allocation refusals; failure-selected reports cannot establish
-their relative success rates. The provider's creation quota/cooldown is not
-established by the records we have.
-
-Please check primary Cloudflare/cloudflared sources and reported upstream
-behavior for evidence that this retry cadence can prolong a 429, whether the
-allocator exposes a usable Retry-After or equivalent signal, and whether our
-pinned helper preserves it. Recommend an owner-level correction only if the
-source/evidence supports one; no guessed new cooldown, IP rotation or quota
-workaround. If the limit is opaque, distinguish that from the already-fixed
-request lifetime and identify the smallest useful next observation.
+No new broad review or live allocation experiment is requested. If a primary
+source establishes a cooldown for Quick Tunnel creation, or an upstream change
+exposes Retry-After, please send that source. The numeric observation patch and
+beta.144 media acceptance continue independently.
