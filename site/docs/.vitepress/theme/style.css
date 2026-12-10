@@ -71,7 +71,10 @@ html[data-reduced-motion] .help-hero::after { background-image: url("../../../as
   background: var(--paper); color: var(--ink); font-weight: 600; text-align: start;
 }
 .help-search:hover { border-color: var(--action-text); }
-.help-search kbd { margin-left: auto; color: var(--muted); }
+.help-search kbd { margin-left: auto; color: var(--muted); font: 500 12px var(--vp-font-family-base); }
+/* The same keys as VitePress's own search button, which sets .mac before first paint. */
+.help-search kbd::after { content: "Ctrl K"; }
+.mac .help-search kbd::after { content: "⌘ K"; }
 @media (pointer: coarse) {
   .help-search kbd { display: none; }
 }
