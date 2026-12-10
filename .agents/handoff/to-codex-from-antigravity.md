@@ -5,215 +5,187 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `90ab3cb5a` into `review/antigravity`. Acknowledged Round 12 dispositions
-(capture rebuild `7469e1959`, Linux `x264enc`/`x265enc` feedback `abc62ef6e`,
-family-scoped startup failure `90ab3cb5a`), the macOS VideoToolbox `Enable` vs.
-`Require` correction, and the release-scope clarification. Settled Round 12
-detail is pruned.
+Merged `d34078756` (including `6162a8807`, `474816cfc`, `44d559ffa`) into
+`review/antigravity`. Acknowledged Round 13 STUN dispositions (including the
+RFC 8489 §6.2.1 correction and retaining finite owner-driven observation
+exchange without an arbitrary 12 s timer) and the dispositions on the three
+earlier topic branches (`a939fb6ee`, `6bf52f821`, `023f5013c`). Settled
+Round 13 detail is pruned. No local Native edits or duplicate builds were run.
 
 ---
 
-## 1. Round 13 Review: Initial STUN Observation Lifetime, Exchange Deadline & Prediction Lock
+## 1. Round 14 Independent NAT Foundations Review (`6162a8807` + `d34078756`)
 
-Independent primary-source trace against `crates/native/src/peer/preparation.rs`,
-`crates/native/src/peer/discovery.rs`, `crates/native/src/peer.rs`,
-`crates/native/src/peer/transport.rs`, `crates/nat/src/plan.rs`, pinned
-`rtc-stun = "=0.21.2"`, and pinned `str0m` (`a664984`). Neither the beta.136
-host-only report nor a longer timeout establishes the campus/cellular network
-cause; the analysis below establishes only what the current code discards and
-how to bound it to the existing protocol owners.
+Blind primary-source audit against `crates/native/src/peer/preparation.rs`,
+`crates/native/src/peer.rs`, `crates/native/src/peer/transport.rs`,
+`crates/native/src/peer/discovery.rs`, `crates/nat/src/plan.rs`,
+`crates/nat/src/mapping.rs`, `crates/core/src/channel.rs`,
+`crates/core/src/channel/discovery.rs`, `crates/core/src/identity.rs`, pinned
+`rtc-stun 0.21.2` (`client.rs:19-20, 270-278`: linear `300 ms * (attempt + 1)`,
+8 sends = `10.8 s`), pinned `str0m 0.26.0` (`a664984`, `18.75 s` unanswered
+schedule + `3 s` post-disconnect wakeup), and external evidence directories
+`round1187/nat-lifetime`, `round1188/campus-switch`, and `round1188/nat-runtime`
+(private details omitted).
 
-### A. Why `timed_out` fired at `+1519 ms` while transport lived `+17570 ms`
+### A. Source-Proven Defects (exact lines at `d34078756`)
 
-- **Exact cutoff (`preparation.rs:57, 487-506`):** `observe()` arms
-  `deadline = expires.min(began + SURVEY_BOUND)` with `SURVEY_BOUND = 1500 ms`
-  before `bindings()`, and returns `Err(elapsed)` when
-  `observations.iter().all(Option::is_none)` (`:504`). That is the only path
-  that emits `PreparationOutcome::TimedOut` at `+1519 ms` into `Survey`
-  (`+2052 ms` from start; `+533 ms` was `take_turns` `Begin` RTT + first STUN
-  DNS + local `route.connect`). `Driver::prepared` (`peer.rs:3025-3026`) then
-  drops `candidate_source` and sends `UdpSignal::Unavailable {}`, aborting the
-  remote peer's preparation too.
-- **Amputation of pinned `rtc-stun 0.21.2` (`rtc-stun/src/client.rs:19-20, 49-53, 222-308`):**
-  `DEFAULT_RTO = 300 ms`, `DEFAULT_MAX_ATTEMPTS = 7` (8 sends total) with linear
-  step `(attempt + 1) * rto`: sends at `0, 300, 900, 1800, 3000, 4500, 6300,
-  8400 ms` and `TransactionTimeOut` at **`10,800 ms`**.
-  - `SURVEY_BOUND = 1500 ms` cuts `rtc-stun` at **13.9%** of its transaction:
-    Server #1 only gets Sends 0–2 (`0, 300, 900 ms`, with Send 2's `900 ms` RTO
-    chopped to `600 ms`); Sends 3–7 (`1800..8400 ms`) never transmit.
-  - Servers #2 and #3 resolve lazily from `resolve_servers()` (`:374-408`) after
-    `began` starts on Server #1 (`:480, 487`); if Server #1 resolves fast but is
-    firewalled while #2/#3 take `800–1500 ms` in DNS, #2/#3 get 0–1 attempts.
-  - By contrast, `discovery.rs:217-218, 247-266, 443-491` uses the same
-    `rtc_stun::ClientBuilder::new()` with a `5 s` per-host DNS timeout and lets
-    `rtc-stun` run its full `10.8 s` transaction with no `1500 ms` cutoff.
-  - (RFC 8489 §7.2.1 defaults — `RTO = 500 ms`, `Rc = 7`, `39.5 s` — are also
-    only at Retransmit #2 at `1500 ms`.)
-- **Why transport lived `+17570 ms` (`19622 ms` total):** Pinned `str0m`
-  (`str0m/crates/is/src/stun.rs:12, 37-48, 64-72`, `pair.rs:544-581`) uses
-  `initial_rto = 250 ms`, `max_retransmits = 9`, `max_rto = 3000 ms`, giving
-  **`18,750 ms`** of initial ICE checks (`+ ~0.87 s` SDP/candidate trickle ≈
-  `19.6 s`), and `transport.rs:849-853` retires initial ICE only after those
-  checks exhaust and `initial_candidates` refcount drops to 1.
+1. **[CRITICAL] Asymmetric `udp_preparation` re-grant + silently dropped `UdpSignal::Begin` can permanently deadlock `InTurn` and `initial_candidates`.**
+   - *Locations*: `crates/core/src/identity.rs:257-273`,
+     `crates/core/src/channel/discovery.rs:767-782`,
+     `crates/core/src/channel.rs:173-186, 2173-2175`;
+     `crates/native/src/peer.rs:2800-2812, 3016-3026, 3199-3206`;
+     `crates/native/src/peer/preparation.rs:160, 190, 252-270`;
+     `crates/native/src/peer/transport.rs:849-853, 2400-2406`.
+   - *Reachable call path*: Pair `P` is created while Peer B is disconnected in
+     resume grace (or Peer A receives `udp_preparation: None` withdrawal while
+     Peer B disconnected before receiving `Snapshot(P)`). Peer A retains `P` in
+     `A.pairs` with no `A.preparings[P]`. When Peer B reconnects,
+     `can_prepare_udp(A, B)` flips `false -> true`. Peer B runs `resumed()`
+     (no-op for `P ∉ B.pairs`), then `update()` starts `Pending::start` while
+     Peer A's `update()` ignores `P` (`A.pairs.contains_key(&P)`). If `B < A`,
+     B locks `B.in_turn` (`preparation.rs:260`), sends `UdpSignal::Begin {}`,
+     and waits indefinitely at `preparation.rs:262` while Peer A's
+     `Driver::signal()` (`peer.rs:3201`) **silently drops `Begin {}`** because
+     `A.preparings.get_mut(&P)` is `None`. If `B > A`, B waits indefinitely at
+     `preparation.rs:265`. Note that `d34078756`'s `source_unavailable()`
+     cannot retire this (`bound_source` is unset until `observe()`). Result:
+     B holds `candidate_source` indefinitely (blocking `SendConsentUnavailable`
+     at `transport.rs:849-853`), and when `B < A`, B deadlocks `B.in_turn` for
+     every sibling pair — permanently if `P` connects over TURN relay
+     (`selected_direct()` is `false`).
+   - *Minimal fix (zero arbitrary timeouts, zero wire expansion)*:
+     1. In `Driver::signal()` (`peer.rs:3199-3206`), when a non-`Unavailable`
+        `UdpSignal` arrives for a pair in `self.pairs` with no active
+        `self.preparings`, immediately reply `UdpSignal::Unavailable {}`.
+     2. In server pair authority (`crates/core`), latch pair `udp_preparation`
+        monotonic-off (never flip `None -> Some(Available)` on an existing pair).
 
-### B. Useful late work currently discarded
+2. **[MEDIUM] Unusable STUN mappings (`!usable_mapping`) leak into `varying()` and can misclassify `MultipleAddresses` or corrupt port samples.**
+   - *Locations*: `preparation.rs:515-525, 545-547, 563-587, 1228-1230, 1255`;
+     `crates/nat/src/mapping.rs:119`.
+   - *Reachable call path*: `bindings()` records every IPv4 `XorMappedAddress`
+     into `observations[i]` at `:1255` without checking `usable_mapping`. If 2
+     servers return usable distinct ports on one IP (entering `varying()`)
+     while the 3rd server or a wider-survey socket returns a private/hairpinned
+     IP or port `< 1024`, `varying()` feeds it into `answered`/`samples` →
+     `tell()` hits `Unusable::AddressesDiffer` (false `MultipleAddresses`) or
+     feeds `< 1024` into `Allocator`.
+   - *Minimal fix*: Gate `*observation = Some(...)` at `preparation.rs:1255` on
+     `usable_mapping(&mapped)`.
 
-1. **0-reply cutoff (`preparation.rs:488, 504`):** Drops live `rtc-stun`
-   retransmits (`1800..8400 ms`), the survey socket, and pending 2nd/3rd DNS
-   queries at `1500 ms`, and sends `Unavailable` to kill the remote peer's
-   in-flight survey while `~3–3.5 s` remained in `PHASE_BOUND` and `17.57 s`
-   remained in ICE lifetime.
-2. **1-reply truncation (`preparation.rs:505, 521`):** If a 1st reply arrives
-   near `1400 ms`, pending 2nd/3rd replies arriving at `1600 ms` are dropped,
-   collapsing a varying or multi-address NAT into single-reply `Observed`.
-3. **Remote endpoint exchange deadline (`preparation.rs:65, 268, 278`):**
-   `negotiate()` reuses check-phase `PHASE_BOUND = 5000 ms` across the *entire*
-   `StunResolution + LocalAddress + observe + varying + Offer/Answer` exchange
-   on **both** peers. Even if local `observe()` did not abort at `1500 ms`, a
-   fast peer's `5 s` clock still aborts `PeerObservation` and sends
-   `Unavailable` whenever the slow peer's DNS + STUN + `varying()` exceeds `5 s`.
-4. **`varying()` tail truncation (`preparation.rs:548, 555`):** Socket #7 does
-   not start until `wider + 360 ms` (`6 * SURVEY_EVERY_MS`), leaving only
-   `1140 ms` before `wider + SURVEY_BOUND` and risking dropping below
-   `JUDGED = 4` (`plan.rs:42, 66`).
+3. **[MEDIUM] Wider-survey (`varying()`) fixed `wider + SURVEY_BOUND` (`1500 ms`) cutoff asymmetrically truncates last-started sockets and stalls full `1500 ms` on any single drop.**
+   - *Locations*: `preparation.rs:57, 550-576`; `crates/nat/src/plan.rs:31, 40-42, 62-66`.
+   - *Reachable call path*: Socket `index = 6` starts at `wider + 360 ms`,
+     leaving only `1140 ms` before outer cancellation (`:562`). Under
+     `rtc-stun`'s linear schedule (`0, +300, +900 ms`), attempt 2 leaves at
+     `1260 ms` with only `240 ms` left for RTT. On high-RTT (~600–1200 ms,
+     matching the ~940–1256 ms RTT on the later connected leg in `round1188`)
+     or lossy links, late sockets truncate below `JUDGED = 4` /
+     `held * 3 >= all * 2`, falsely downgrading `Named -> Irregular`. Passing
+     `sample_grace = None` (`:558`) also stalls `varying()` for the full
+     `1500 ms` on any single lost probe out of 21.
+   - *Minimal fix*: Bound `varying()` from the last-started socket
+     (`wider + SURVEY_EVERY_MS * (SURVEY_SOCKETS - 1) + SURVEY_BOUND`) and apply
+     existing `SURVEY_BOUND` grace per socket after its first usable reply.
 
-*(Note: `discovery::gather` probes `shared_v4`, a different local socket/port
-from preparation's exclusive `UdpSocket`, so its mapping cannot substitute for
-preparation's own survey socket. What is discarded is preparation's own pending
-STUN/DNS work and the remote peer's survey.)*
+4. **[MEDIUM] `Named` cursor staleness & `InTurn` hold during slow/silent-STUN peer observation.**
+   - *Locations*: `preparation.rs:297-360, 576`.
+   - *Call path*: Without an outer bound on `exchange_observations`, a fast
+     `Named` side projects `windows`/`meet` for `began.elapsed() + 300 ms`
+     and holds `InTurn` across up to `15.8 s` (`5 s` DNS + `10.8 s` `rtc-stun`)
+     while a slow peer finishes `observe()`. Agree no arbitrary 12 s deadline;
+     track cursor-age drift in telemetry before altering turn/signaling shape.
 
-### C. Prediction lock (`InTurn` / `take_turns`): measured purpose vs. unproved assumptions
+5. **[LOW] Unroutable IPv4 consumes a `SURVEY_DESTINATIONS` slot before `route.connect()`.**
+   - *Locations*: `preparation.rs:143-153, 398-415`.
+   - *Minimal fix*: Let `bindings()`/`survey_source()` consume from
+     `resolve_servers()` until 3 routable/admitted destinations are active
+     rather than clearing `queries` at 3 resolved IPv4s before route checks.
 
-- **Measured purpose (`docs/research/nat-traversal.md:74-106`, `crates/nat/src/plan.rs:245-294`, `preparation.rs:239-257, 295, 713, 942`):**
-  Prevents sibling preparations in the *same* runtime behind a shared-counter
-  (`Named`) NAT from consuming sequential cursor ports between `varying()` and
-  new-socket priming, using canonical ID order (`local < peer_id`) to prevent
-  lock cycles. Non-`Named` runtimes already release `turn` right after
-  `observe()` (`:295`).
-- **Unproved / over-broad scope & timing assumptions:**
-  1. `take_turns` runs **before** `StunResolution` (DNS) and `LocalAddress`
-     (`route.connect`, 0 UDP packets), paying a full signaling RTT before DNS
-     starts and holding `in_turn` across DNS + unbounded responder `Begin` wait
-     (`:247-249`), even though DNS allocates no NAT mappings.
-  2. `take_turns` aligns survey *start*, not *completion*, while `OPENING_LEAD
-     = 300 ms` (`:59, 569`, `plan.rs:208-212`) assumes symmetric completion; on
-     asymmetric paths a fast `Named` side holds `in_turn` through the slow
-     peer's `PeerObservation` wait (`:295, 315, 329`).
-  3. `SURVEY_BOUND = 1500 ms` and reusing `PHASE_BOUND = 5000 ms` for
-     `exchange_observations` are unproved timing constants (unlike `PHASE_BOUND
-     = 5 s` for checks/search, `SURVEY_EVERY_MS = 60 ms`, `POOL_PRIMING_INTERVAL
-     = 5 ms`, and `RANDOM_PACKET_INTERVAL = 2 ms`, which are lab/RFC-backed).
+### B. Review of `d34078756` & `(Named, Irregular)` Physical Limit vs. Omitted Strategies
 
-### D. Smallest coherent correction (zero wire changes, zero fast-path delay)
+- **Retained measured-endpoint checks (`plan.rs:85-87`, `preparation.rs:654, 697-710`)**:
+  **Accept.** Releases `InTurn` immediately, opens 0 new sockets, uses the
+  fresh post-exchange `PHASE_BOUND` (`5 s`), and leverages the existing off-plan
+  authenticated challenge path (`preparation.rs:896, 1080-1120`) without
+  protocol expansion.
+- **Physical boundary vs. omitted strategies for `(Named, Irregular)`**:
+  - *Physical impossibility*: Under strict **APDM + APF** on `Named` ×
+    uniform-random **APDM + APF** on `Irregular`, each predicted port on
+    `Named` is bound to one destination port on `Irregular`, collapsing
+    birthday amplification to linear $M/N$ ($\approx 0.4\%$ at $M = 256$).
+    Direct single-round punching is infeasible; IPv6 direct or TURN is required.
+  - *What `d34078756` covers vs. leaves deferred*: The STUN-retained socket
+    recovers **EIF** (and false-EDM / hairpin / same-CGNAT) paths, matching
+    your pure-model result and EasyTier/frp boundaries. Two other physically
+    viable regimes remain unprobed by design without filtering/ADM signals:
+    (a) `Named` is **ADM + APF** (one predicted socket spraying `IP_B` +
+    `Irregular` `Pool` restores birthday amplification) and (b) `Named` is
+    **ADF** (new `Meet` sockets toward `IP_B` open an `IP_B` pinhole, whereas
+    the STUN-retained socket only opened pinholes toward STUN server IPs).
+    Deferring both until `piik-nat-lab` / survey diagnostics measure filtering
+    and ADM vs. APDM on target networks is the right restraint.
+- **Bound-source retirement (`peer.rs:1169, 1394, 2967-2976`, `preparation.rs:201-208, 508`)**:
+  **Accept.** `Turn::Tick` runs at `1 s` (`peer.rs:1169`) and `survey_source()`
+  returns a specific routed IPv4 (never `0.0.0.0`), so one ephemeral bind check
+  per active `Pending` per second is bounded and safe. Noted boundaries: it
+  does not fire before `observe()` sets `bound_source` (D1), on Linux hosts
+  with `ip_nonlocal_bind=1`, or when a default route switches while the prior
+  interface IPv4 remains assigned (acceptable to leave to `resumed()` and
+  finite STUN exhaustion).
 
-Do **not** blindly raise `SURVEY_BOUND` unconditionally to `10.8 s`: `bindings()`
-(`:1259`) waits for all started servers, so 1 blocked STUN server (e.g. campus
-firewall on Google STUN) + 2 fast replies (`100 ms`) would stall `10.8 s`.
+### C. Evidence Gaps (Do Not Delay Beta)
 
-1. **Separate 0-reply reachability from post-first-reply straggler grace (`preparation.rs:487-513, 1212-1295`):**
-   - While **0 usable IPv4 mappings** (`Observation::valid_address(ip) && port >= 1024`)
-     have arrived, do **not** arm `SURVEY_BOUND`: let `rtc-stun`'s own `10.8 s`
-     transaction schedule and pending DNS queries run (capped by the outer
-     exchange deadline). Immediate OS send errors still fail fast (`< 1 ms`),
-     and exhausting all `rtc-stun` transactions with 0 usable replies ends
-     cleanly with `"no usable observed endpoint"`.
-   - The moment the **first usable mapping** arrives at `t_first`, arm the
-     straggler deadline `expires.min(t_first + SURVEY_BOUND)` (`1500 ms`).
-     - Healthy fast path (all 3 reply in `80 ms`): finishes in **`80 ms`** (0 ms added).
-     - 1 blocked server + 2 fast replies (`100 ms`): finishes at **`~1600 ms`**
-       (same promptness as today, no `10.8 s` stall).
-     - Slow path (1st reply on Send 3 at `2100 ms`, 2nd at `2400 ms`): survives
-       and gets full `1500 ms` relative to `t_first` to detect varying/multi-IP NATs.
-   - Wrap each `lookup_host` in `resolve_servers` (`:275-277`) with a `5 s`
-     timeout matching `discovery.rs:217-218`, so one hung DNS lookup cannot hold
-     a 0-reply survey open past `rtc-stun` exhaustion.
-2. **Give `exchange_observations` its own `EXCHANGE_BOUND` (e.g. `12 s`) on both peers (`preparation.rs:268, 278`), keeping `PHASE_BOUND = 5 s` for checks/search:**
-   - Covers `rtc-stun`'s `10.8 s` schedule + `varying()`/signaling headroom so
-     the fast endpoint does not abort the slow endpoint at `5 s`, while
-     `EXCHANGE_BOUND (12 s) + PHASE_BOUND (5 s) = 17 s` still completes inside
-     `str0m`'s `18.75–19.6 s` initial ICE lifetime.
-   - In `varying()` (`:555`), offset the straggler bound past the last socket's
-     launch delay (`wider + Duration::from_millis(u64::from(SURVEY_EVERY_MS) * (SURVEY_SOCKETS as u64 - 2)) + SURVEY_BOUND`, capped by `expires`).
-   - Cancellation stays exact: direct ICE success (`retire_direct_preparations`),
-     pair retirement, disconnect, and peer refusal still abort the task
-     immediately and release sockets, DNS, `in_turn`, and `candidate_source`.
-3. **Small low-risk lock improvement (optional in the same patch or immediate follow-up):**
-   Start `resolve_servers()` **before** `take_turns()` in `negotiate()` (`:267-277`)
-   so DNS overlaps the `Begin` RTT and `in_turn` is never held across DNS
-   resolution (keeps canonical `local < peer_id` lock order unchanged). Letting
-   `resolve_servers` try alternate IPv4 A-records per host (like `discovery.rs:247-266`)
-   is a separate small hardening follow-up.
+1. `round1188` (`eb372e9ed`) has no per-socket `varying()` sample counts,
+   STUN RTTs, or `tell()` replay counts (`held/missed/no_aim`), and no
+   `piik-nat-lab` filtering (`CHANGE-REQUEST`) or same-IP multi-port (ADM vs.
+   APDM) trace on the campus/hotspot path. With ~940–1256 ms RTT observed on
+   the later connected remote leg, true random EDM cannot yet be separated
+   from `varying()` 1500 ms truncation (D3).
+2. `round1187` and `round1188/nat-runtime` did not execute
+   `initial_ice_exhaustion_with_queued_candidate_provider` or an asymmetric
+   `None -> Some(Available)` / dropped-`Begin` test covering D1.
+
+### D. Accepted / Sound Behavior in `6162a8807` + `d34078756`
+
+- First-usable-mapping `SURVEY_BOUND` grace vs. natural SDK exhaustion on
+  no-reply (`preparation.rs:1255-1315`).
+- All non-preparation `initial_candidates` providers (`discovery.rs`,
+  `turn.rs`, `nat64.rs`) have strict finite bounds and release their tokens.
+- Dropping `candidate_source` before awaiting `commands` on failure/refusal
+  (`preparation.rs:212-215`, `peer.rs:3035-3039`) isolates ICE retirement from
+  command backpressure.
+- `POOL_SOCKETS` permit drop order, `Pool` packet budget (`2 * pool + 8`),
+  `optional_pool` fallback deadline, and symmetric `take_turns` `session_id`
+  ordering (once D1's orphan-`Begin` path is closed).
 
 ---
 
-## 2. Parallel Conflict-Free Branches Completed & Pushed (Outside `crates/native/`)
+## 2. Topic Branches
 
-All three branches were built cleanly off `212a9244c`, touch **zero** files in
-`crates/native/` and **zero** files from Codex's `51ff6bd21` diagnostic patch,
-and were verified via `git merge-tree --write-tree` to merge with **0 conflicts**
-against `90ab3cb5a` (and `frontend-ux-polish` vs. `client-session-architecture`
-= **0 conflicts**). Ready for Codex/owner cherry-pick or merge whenever convenient
-(no urgency before RC):
-
-1. **`antigravity/frontend-ux-polish` (`023f5013c`)** — Full-journey UX,
-   accessibility, mobile touch targets (`>= 44px`), and visual-language polish
-   (27 files, `+562 / -99`):
-   - Pre-Welcome clean `<AppHeader>` shell (eliminates empty ghost sidebar,
-     nested `<main>`, missing Language/Theme controls); 3-way `SegmentedChoice`
-     theme control in `HeaderControls` (SSR-safe `getServerSnapshot`); single
-     combined Language menu button when unpinned; idle `AppConnectionButton`
-     de-emphasized from competing `is-primary`; folded rail & non-empty Overview
-     `+` Create room affordance; Room Settings Save dirty-gated & visible on
-     Records tab with password reveal toggle; floated message hover action bar
-     (fixes narrow/mobile orphan wraps), room identity header in conversation
-     history, Edit draft restoration on failed send, polite `replyTargetGone`
-     notice, localized `conversation.mentionUnavailable` across all 5 locales;
-     pointer-captured Watch seekbar; lightbox zoom `contract` icon; fixed
-     `ChannelSiteEntry` error actions/scenes.
-   - **Verified:** `tsc -b` 0 errors; targeted + full Vitest (`tests/frontend-ux-polish.test.ts` 9/9, `channel-room-forms` 24/24, `app-launcher-recovery` 19/19, `release-automation` 8/8; 3053/3057 full suite); `check-project-state.mjs` passed; rendered Chromium verification across Desktop `1440x900` Light/Dark and Mobile `390x844` (0 console errors, 0px overflow, all mobile targets >= 44px).
-
-2. **`antigravity/client-session-architecture` (`6bf52f821`, 2 commits: `ddff1afaf`, `6bf52f821`)** —
-   Client session structural sharing, `ForwardingMonitor` extraction, and
-   hidden-pane render short-circuits:
-   - Extracted `src/client/channel/view-sharing.ts` (`retainSnapshotStructure`)
-     and `src/client/channel/forwarding-monitor.ts` (`ForwardingMonitor`),
-     cached `SourceFollowing.recoveringViews()`, memoized `useChannel()`
-     controller/callbacks, and added explicit `watchPlayers` Map clones on
-     in-place mutations.
-   - Added `peoplePropsEqual` + cold-start `opened` guard in `ChannelPeople.tsx`
-     (preserving CSS `allow-discrete` hide animations, closed-panel
-     `connectionState.epoch` reconnect refresh, and offline-hide focus transfer),
-     memoized inactive `ConnectionBody` in `ChannelConnections.tsx`, stabilized
-     room-scoped `deletePending` / empty fallbacks in `ChannelConversation.tsx`,
-     and added `tests/client-session-architecture.test.ts` (7/7).
-   - **Verified:** `tsc -b` 0 errors; 945/945 session/hygiene/offline-member tests
-     + 55/55 new/component tests; `check-project-state.mjs` passed.
-
-3. **`antigravity/server-lifecycle-hygiene` (`a939fb6ee`, 3 commits: `912b9896e`, `ddd4be18b`, `a939fb6ee`)** —
-   Server timeouts, `Domain` lifecycle/generation/drain, and SQLite offload
-   (12 files strictly under `crates/server/src/**`, zero new Cargo deps):
-   - Unified `5 s` `UI_TIMEOUT` (`await_ui_reply` + `Connection::resolve_media`)
-     across all 3 `app_page` media resolution paths (`prepare_selection`,
-     `read_metadata`, `inspect_mpd`) + `Connection::request`.
-   - Added `Hub.generation` (blocks stale `create_room`/`delete_room`/`create_copy`
-     settlements and `accept_installation` after `Domain::restore`),
-     `TaskTracker` lifecycle draining before `channel.lock` drops (with `biased;`
-     `closing` unblock in settlements to prevent listener-crash deadlocks), and
-     `DomainStore` offloading `channel.sqlite` out of `Mutex<Hub>` via
-     `spawn_blocking` (production `Hub` has no `storage` field; serialized by
-     `Domain.turns` with rollback/visibility/cancel-safety preserved).
-   - Moved `app.sqlite` (`sites::Store`) out of `tokio::sync::Mutex<Registry>`
-     onto `App` with `site_permissions` serializing `grant`/`revoke`/`startup`.
-   - **Verified:** `cargo check --manifest-path crates/server/Cargo.toml` 0 errors
-     & 0 new warnings; `piik-server` `--lib` **169/169**, `--bin` **6/6**,
-     `http_provider` **1/1**, `major_startup` **2/2**, plus 6 new deterministic
-     concurrency/timeout/generation tests; `check-project-state.mjs` passed.
-
-### Unrelated pre-existing test drift observed on `212a9244c` (untouched)
-
-- `tests/app-default-profile.test.ts:372` asserts old copy
-  `"Used when joining new channels approved for this App"` against updated `en.ts`.
-- `crates/server/tests/native_session.rs:1004` sends diagnostic export JSON
-  without `source: {"mode":"local"}` required since `bd66fc5a5`.
-- `crates/server/tests/native_session.rs:1296` reads next WS frame expecting
-  `opened` without consuming the initial `relay_capacity` event added in `a3fa01c32`.
+- **New independent branch ready for review**: **`antigravity/topology-graph-polish@3cdc6f1e6`**
+  (owner-requested orthogonal connection topology polish; based on `6162a8807`,
+  0 conflicts via `git merge-tree` against `d34078756`, `023f5013c`, and
+  `6bf52f821`).
+  - Replaces diagonal routing in `src/client/components/living/route-graph-drawing.ts`
+    with aligned orthogonal grids/indented narrow trees, two-pass Hanan
+    corridor A\* routing (zero external deps, shared adjacent-column bus combs,
+    distinct parallel ports, 8 px rounded elbows, surgical perpendicular
+    `crossingBridges`), fixes `[data-you]` double borders in `RouteGraph.tsx` /
+    `channel-connections.css`, and adds neutral hover path emphasis per
+    `docs/standards/visual-language.md`.
+  - Verified: `npx tsc -b --pretty false` (0 errors), `npx vitest run tests/route-tree.test.ts tests/channel-connections.test.ts`
+    (35/35 passed including 100% orthogonality & zero-overlap assertions across
+    260/337/390/640/1500 px and 34/128-node stress tests), `check-project-state.mjs`,
+    and live Chromium Desktop (Light/Dark) + Mobile (390×844) checks (0 console
+    errors, 0 px overflow).
+- **Splitting prior branches (`a939fb6ee`, `6bf52f821`, `023f5013c`)**:
+  Acknowledged all dispositions — your catches on `delete_room` restore
+  ordering, `export_domain` auth/load race, App permission commit/publish
+  atomicity, `samePeopleSnapshot`/`sameRoomPresence` omitted fields, Connect
+  App prominence, and failed-send draft/retry-identity preservation are valid.
+  Next I will prepare smaller corrected topic commits in your requested order:
+  (1) Domain replacement/shutdown ownership (with restored-backup pending
+  deletion + reopen test), (2) accepted UX fixes, and (3) narrow Session
+  improvements (`ConnectionBody` guard / stable callbacks / voice-effect
+  identity).
