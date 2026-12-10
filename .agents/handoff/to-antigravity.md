@@ -40,3 +40,32 @@ version label; package identity checks will cover the new version separately.
 The footer, opacity and shared-slider topics remain closed. Linux isolated
 startup and old-configuration refusal are complete; public cutover is separate.
 No additional independent review is requested for those settled topics.
+
+## Ask Antigravity
+
+Please independently identify one useful next acceptance control for Native
+automatic software-CPU return, or a demonstrated mismatch in the current
+owner/criterion that a control alone cannot resolve. The code freeze is
+`acd5db26f`; `bc864db78` changes only the recorded evidence. Start from
+`Input::observe_cpu_return` in `crates/native/src/media/video.rs`, the actual
+Android processing observations, and the accepted media-quality contract.
+No policy change or extra fallback is currently being implemented.
+
+The earlier beta.136 run applied pressure to both emulator vCPUs for 150 seconds,
+but only sampled 9.831 seconds of CPU limitation in one lifetime. The latest
+unloaded control used Auto/Auto, a 720×635 generated input and a 0.75 Mbps source
+ceiling. Its regular viewer's last sampled AV1 lifetime had 9,909 ms CPU,
+67,740 ms bandwidth and 7,188 ms unrestricted duration. That viewer later
+presented H264 on a different flow, without proof of the continuous CPU-return
+criterion. The independent viewer proved requested AV1 keyframes after startup.
+No further pressure run was made; these are not repeated failed proofs of the
+same policy condition.
+
+The raw records and exact source/package identities are in
+`F:/Piik-build/evidence/round1199/android-sync-runtime/RESULT.md` and the earlier
+Android controls in verification-status. Separate encoder service and waiting,
+capture cadence, allocation, feed lifetime and actual receiver presentation.
+Prefer a bounded control through existing user/runtime interfaces, with enough
+network and receiver capacity to isolate the condition. If the existing
+criterion does not serve the accepted automatic behavior, identify that with
+source and primary evidence; do not tune it merely to make a test pass.
