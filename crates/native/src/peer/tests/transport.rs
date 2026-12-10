@@ -868,14 +868,13 @@ async fn install_retirement_pair(
     driver: &mut crate::peer::Driver,
 ) -> (
     Uuid,
-    Uuid,
-    mpsc::Receiver<Command>,
+    impl std::future::Future<Output = oneshot::Sender<()>>,
     tokio::task::AbortHandle,
     oneshot::Receiver<()>,
 ) {
     use crate::peer::{Pair, Reader};
     // Use the real Transport command boundary without binding any UDP socket.
-    let (commands, requests) = mpsc::channel(8);
+    let (commands, mut requests) = mpsc::channel(8);
     let id = Uuid::new_v4();
     let instance = Uuid::new_v4();
     let pc = Transport {
@@ -961,7 +960,22 @@ async fn install_retirement_pair(
             overflow: Arc::new(AtomicBool::new(false)),
         },
     );
-    (id, instance, requests, observer, dropped)
+    let removal = async move {
+        let Some(Command::Run(pair, generation, metrics)) = requests.recv().await else {
+            panic!("expected transport metrics request before removal");
+        };
+        assert_eq!((pair, generation), (id, instance));
+        // A retired engine cannot answer the metrics request. Dropping the action
+        // releases its reply sender, letting close_pair continue to removal.
+        drop(metrics);
+
+        let Some(Command::Remove(pair, generation, done)) = requests.recv().await else {
+            panic!("expected transport removal request");
+        };
+        assert_eq!((pair, generation), (id, instance));
+        done
+    };
+    (id, removal, observer, dropped)
 }
 
 #[tokio::test]
@@ -971,19 +985,12 @@ async fn cancelled_driver_pair_retirement_keeps_real_child_joins() -> Result<()>
 
     crate::diagnostics::install()?;
     let (mut driver, _events, _commands, _stop) = driver();
-    let (id, instance, mut requests, observer, dropped) =
-        install_retirement_pair(&mut driver).await;
+    let (id, removal, observer, dropped) = install_retirement_pair(&mut driver).await;
     let mut retirement =
         Box::pin(driver.retire_pair(id, crate::diagnostics::RetirementReason::ProjectionRemoved));
     let done = tokio::select! {
         _ = &mut retirement => panic!("retirement completed before transport removal"),
-        request = requests.recv() => match request {
-            Some(Command::Remove(pair, generation, done)) => {
-                assert_eq!((pair, generation), (id, instance));
-                done
-            }
-            _ => panic!("expected actual Transport::close removal request"),
-        },
+        done = removal => done,
     };
     drop(retirement); // Driver's stop select cancels this exact work future.
     assert!(driver.pairs.is_empty());
@@ -1035,7 +1042,7 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
     use crate::peer::{tests::driver, NativePeers};
 
     let (mut driver, _events, _commands, cancel) = driver();
-    let (id, instance, mut requests, reader, dropped) = install_retirement_pair(&mut driver).await;
+    let (_, removal, reader, dropped) = install_retirement_pair(&mut driver).await;
     let child = tokio::spawn(async { panic!("synthetic retirement failure") });
     let child_id = child.id();
     driver.retiring_pair = Some(child);
@@ -1051,10 +1058,7 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
     tokio::pin!(close);
     let done = tokio::select! {
         result = &mut close => panic!("closed before sibling transport: {result:?}"),
-        Some(Command::Remove(pair, generation, done)) = requests.recv() => {
-            assert_eq!((pair, generation), (id, instance));
-            done
-        }
+        done = removal => done,
     };
     dropped.await?;
     done.send(()).unwrap();
