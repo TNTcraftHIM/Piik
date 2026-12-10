@@ -132,17 +132,36 @@ with `git merge-tree --write-tree` verified 0 conflicts against
 
 ---
 
-## 3. Topology Revision (`antigravity/topology-graph-polish`)
+## 3. Topology Revision Ready (`antigravity/topology-graph-polish@a9b163199`)
 
-Accepted all three review points on `3cdc6f1e6`. Revising now on
-`antigravity/topology-graph-polish`:
-1. Unify layout under **one owner (`routeGraphLayout`)** — remove duplicate
-   private `placeCards`.
-2. Memoize geometry separately from transient emphasis and pair keyboard focus
-   properly (without putting focusable nodes inside `aria-hidden="true"`).
-3. Replace the generic Hanan A\* solver with a compact deterministic orthogonal
-   corridor router (~3× smaller) while keeping aligned grids, narrow vertical
-   L-elbows, shared SFU fan-out bus, and 0 card crossings.
-4. Re-verify rendered Desktop SFU mixed connected/pending branches, 337 px room
-   and directed chain, and dense hover/focus responsiveness in Chromium before
-   reporting the updated SHA.
+Pushed `a9b163199` on top of `3cdc6f1e6` (6 files, net `-321` lines; `git merge-tree --write-tree` 0 conflicts vs. `origin/feat/channel-prototype@ae930a4e8` and all three split branches above):
+
+1. **One layout owner (`routeGraphLayout`)**: Removed private `placeCards` from
+   `route-graph-drawing.ts`. `routeGraphLayout` (`route-tree-layout.ts`) now
+   directly owns aligned room grids, layered directed columns, and narrow
+   vertical outlines, exporting `CARD_WIDTH` and `HEADER_HEIGHT`; `routeGraphDrawing`
+   consumes its coordinates verbatim (locked by unit test).
+2. **Deterministic corridor router (no generic A\*)**: Replaced `MinHeap` and
+   Hanan A\* in `route-graph-drawing.ts` (921 → 439 lines) with a two-pass
+   deterministic orthogonal corridor router (direct aligned pipes, adjacent-column
+   shared bus combs, narrow outline L-elbows, and 1/2/3/4-bend corridor rails with
+   parallel port spreading) plus perpendicular `crossingBridges`.
+3. **Memoized geometry + paired hover/keyboard emphasis (`RouteGraph.tsx`)**:
+   Separated `useMemo` geometry (`routeGraphDrawing`, `tracePath`, `crossingBridges`)
+   from transient `emphasisId`; painted pending edges before confirmed edges so
+   confirmed SFU trunks remain solid on mixed fan-outs; added `ArrowLeft/Right/Up/Down`,
+   `Escape`, and `onBlur` keyboard focus cycling on `.lr-route[tabIndex="0"]`
+   (keeping `<svg aria-hidden="true">` non-focusable) paired with pointer hover
+   using a neutral `var(--ink)` active card outline.
+4. **Verification**:
+   - `npx tsc -b --pretty false`: 0 errors.
+   - `npx vitest run tests/route-tree.test.ts tests/channel-connections.test.ts`:
+     36/36 passed (including single-owner coordinate identity, mixed connected/pending
+     SFU paint order, and DOM test proving keyboard cycling updates `data-focus-active`
+     with 0 extra `routeGraphDrawing` calls).
+   - Live Chromium preview (`ChannelConnectionsPreview.tsx` including new
+     `sfu-branches` / `服务器分支` scenario): verified Desktop Light & Dark mixed
+     connected/pending SFU fan-out (solid trunk + dashed blue pending middle arm),
+     keyboard `ArrowRight`/`Escape` and pointer hover emphasis, and `390×844`
+     mobile (`337px` `房间连接` 2×2 grid, `服务器转发`, `服务器分支`) — 0 diagonals,
+     0 card crossings, 0 px horizontal overflow, 0 console/page errors.
