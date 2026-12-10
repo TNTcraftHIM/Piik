@@ -888,10 +888,11 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
       onConfirm={() => { void run(() => channel.confirmWatchPreview(roomId, sourceTarget, preview), onClose); }}
       discardLabel={!page ? "watch.changeAddress" : pageSources ? "watch.browserSource.title" : "watch.chooseAnotherVideo"}
       onDiscard={() => { void run(() => page ? channel.discardWatchPreview(roomId, sourceTarget, preview) : channel.cancelScreenSelection(roomId, sourceTarget)); }}>
-      {page?.sharesVideoLink && <p>{t("watch.forward.addressShared")}</p>}
-      {page && changeAddress}</PrivateWatchPreview>
+      {page?.sharesVideoLink && <p>{t("watch.forward.addressShared")}</p>}</PrivateWatchPreview>
       : page ? <div className="c3-settings-panels c3-external-input">
       <p className="lr-source-option-copy"><small>{t("watch.url")}</small><span>{page.url}</span></p>
+      <Btn icon="window" quiet size="compact" title="watch.openedPage" cap="watch.openedPage" onClick={() => { void windowAction.run(() => channel.focusWatchPage(roomId, target)); }} />
+      <ChannelSettingsError error={windowAction.error} />
       {pageSources ? <>
         <h3 ref={pageSourcesHeading} tabIndex={-1}>{sourceTitle}</h3>
         {source ? <p className="lr-source-option-copy">{source.name !== sourceTitle && <strong>{source.name}</strong>}<small>{source.capability}</small></p>
@@ -945,15 +946,12 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
           </div>
         </details>}
       </>}
-      <ChannelSettingsActions>
-        {changeAddress}
-        <Btn icon="window" quiet size="compact" title="watch.openedPage" cap="watch.openedPage" onClick={() => { void windowAction.run(() => channel.focusWatchPage(roomId, target)); }} />
+      <ChannelSettingsActions lead={changeAddress}>
         <Btn icon="x" quiet size="compact" title="common.cancel" cap="common.cancel" disabled={committing} onClick={close} />
         {pageSources && <Btn icon="play" tone="primary" size="compact" title={choice?.kind === "website" ? confirmLabel : "screen.localPreview"}
           cap={choice?.kind === "website" ? confirmLabel : "screen.localPreview"} busy={busy} disabled={busy || !source}
           onClick={() => { if (choice && source) { stageSource(choice); void run(() => commitSource(choice), closeAfterPublish); } }} />}
       </ChannelSettingsActions>
-      <ChannelSettingsError error={windowAction.error} />
     </div> : activityId ? <div className="c3-settings-panels c3-external-input"><p role="status">{busy ? t("watch.openingPage") : t("watch.pageUnavailable")}</p>
       <ChannelSettingsActions>
         <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={close} />

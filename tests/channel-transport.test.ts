@@ -6,6 +6,7 @@ import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "../src/client/media/quality";
 import { automaticVideoCodecPreference, BETTER_VIDEO_CODECS, manualVideoCodecPreference, type BrowserVideoCodecPreference } from "../src/client/webrtc/video-codec";
+import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
 import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -27,7 +28,7 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
   const add = vi.fn((media: MediaStreamTrack | "video", init: RTCRtpTransceiverInit) => {
     let parameters: Omit<RTCRtpSendParameters, "codecs" | "headerExtensions" | "rtcp" | "transactionId"> = { encodings: init.sendEncodings ?? [] };
     const transceiver = {
-      sender: { track: typeof media === "string" ? null : media, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams![0],
+      sender: { track: typeof media === "string" ? null : media, setStreams() {}, async replaceTrack(next: MediaStreamTrack) { this.track = next; }, stream: init.streams?.[0],
         createEncodedStreams: () => ({ readable: new ReadableStream(), writable: new WritableStream() }),
         getParameters: () => ({ ...parameters, encodings: parameters.encodings.map(encoding => ({ ...encoding })), codecs: globalThis.RTCRtpSender?.getCapabilities("video")?.codecs ?? [] }),
         async setParameters({ codecs: _, ...next }: RTCRtpSendParameters) { parameters = next; } },
@@ -87,6 +88,11 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     records.findLast(record => record.event === "ice-progress" && record.details.pairId === "ice-progress-test")?.details;
   try {
     emit(ordinary);
+    emit({ candidate: "candidate:2 1 udp 1 2001:db8::7 5001 typ host" });
+    emit({ candidate: "candidate:3 1 udp 1 private-mdns.local 5002 typ host ufrag private-ufrag",
+      address: null });
+    emit({ candidate: "candidate:4 1 tcp 1 private-hostname.example 9 typ host tcptype active" });
+    emit({ candidate: "candidate:unavailable" });
     emit({ candidate: "" });
     emit(null);
     Object.defineProperty(pc, "signalingState", { value: "have-local-offer", configurable: true });
@@ -95,7 +101,10 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     await new Promise(resolve => setTimeout(resolve, 0));
     const live = JSON.parse(await browserDiagnostics.exportBrowserDebug());
     expect(details(live.state)).toMatchObject({ lifecycle: "live", progress: {
-      local: { candidates: 1, endMarkers: 1, gatheringCompletions: 1 },
+      local: {
+        candidates: 5, endMarkers: 1, gatheringCompletions: 1,
+        candidateAddressShapes: { ipv4: 1, ipv6: 1, mdns: 1, other: 1, unavailable: 1 },
+      },
       remoteTrickle: { ordinary: { received: 1, ignoredGlare: 1, submitted: 0 } },
     } });
 
@@ -115,6 +124,7 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     const exported = await browserDiagnostics.exportBrowserDebug({ includeNetworkAddresses: true });
     const retired = details(JSON.parse(exported).events);
     expect(retired).toMatchObject({ lifecycle: "retired", signalingState: "stable", progress: {
+      local: { candidateAddressShapes: { ipv4: 1, ipv6: 1, mdns: 1, other: 1, unavailable: 1 } },
       remoteDescription: {
         received: { descriptions: 2, candidateLines: 1, endMarkers: 1 },
         submitted: { descriptions: 1, candidateLines: 1, endMarkers: 1 },
@@ -126,7 +136,9 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
         end: { received: 1, submitted: 1, resolved: 0, rejected: 0 },
       },
     } });
-    expect(exported).not.toContain("192.0.2.8");
+    for (const privateValue of ["192.0.2.8", "2001:db8::7", "private-mdns.local", "private-hostname.example", "private-ufrag"]) {
+      expect(exported).not.toContain(privateValue);
+    }
     expect(setRemoteDescription).toHaveBeenCalledOnce();
   } finally { transport.close(); }
 });
@@ -280,6 +292,35 @@ test.each([
 
 /** What a sender reads back is every format the page knows, so this is also what an answer negotiated. */
 const knows = (...codecs: RTCRtpCodec[]) => vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs }) });
+
+test("attaches a fixed VP8 relay after codec preflight refuses H264 preferences", async () => {
+  const { add, outgoingFailed, transport } = setup();
+  const sendOnly = { ...h264, sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e029" };
+  const repair = { mimeType: "video/rtx", clockRate: 90000 };
+  knows(sendOnly, vp8, repair);
+  const create = add.getMockImplementation()!;
+  add.mockImplementation((...args) => {
+    const transceiver = create(...args);
+    transceiver.setCodecPreferences.mockImplementation((codecs: RTCRtpCodec[]) => {
+      if (codecs.includes(sendOnly)) throw new DOMException("Invalid codec preferences: invalid codec with name H264", "InvalidModificationError");
+    });
+    return transceiver;
+  });
+  try {
+    const video = track("video");
+    const codec = await preferredVideoCodecForTrack(video, new AbortController().signal);
+    expect(add.mock.results[0].value.setCodecPreferences).toHaveBeenCalledExactlyOnceWith([sendOnly, repair]);
+    expect(codec).toBe("vp8");
+    transport.setOutgoing(new Map([["relayed-screen", {
+      kind: "screen", stream: new MediaStream([video]),
+      codec: automaticVideoCodecPreference(codec), fixedVideoCodec: true,
+    }]]));
+    const sender = add.mock.results[1].value;
+    expect(sender.setCodecPreferences).toHaveBeenCalledExactlyOnceWith([vp8, repair]);
+    expect(sender.sender.track).not.toBeNull();
+    expect(outgoingFailed).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
 
 /** A screen with its sound, shared under the automatic choice, and what drives its pair. A receiver that takes layers is Native. */
 function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: BrowserEncodingPool, canReceiveVideoLayers = false) {

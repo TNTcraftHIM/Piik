@@ -17,7 +17,10 @@ function descriptionCounts() {
 
 function iceProgress() {
   return {
-    local: { candidates: 0, endMarkers: 0, gatheringCompletions: 0 },
+    local: {
+      candidates: 0, endMarkers: 0, gatheringCompletions: 0,
+      candidateAddressShapes: { ipv4: 0, ipv6: 0, mdns: 0, other: 0, unavailable: 0 },
+    },
     remoteDescription: {
       received: descriptionCounts(), submitted: descriptionCounts(), resolved: descriptionCounts(), rejected: descriptionCounts(),
     },
@@ -85,6 +88,15 @@ function addressFamily(address: unknown): string | null {
   return address.includes(":") ? "IPv6" : /^\d+(?:\.\d+){3}$/.test(address) ? "IPv4" : "hostname";
 }
 
+function emittedAddressShape(candidate: RTCIceCandidate): keyof ReturnType<typeof iceProgress>["local"]["candidateAddressShapes"] {
+  const address = candidate.candidate.split(/\s+/, 5)[4] ?? candidate.address;
+  const family = addressFamily(address);
+  if (family === "IPv4") return "ipv4";
+  if (family === "IPv6") return "ipv6";
+  if (family === "hostname") return /\.local\.?$/i.test(address ?? "") ? "mdns" : "other";
+  return "unavailable";
+}
+
 const statsTypes = new Set([
   "codec", "inbound-rtp", "outbound-rtp", "remote-inbound-rtp", "remote-outbound-rtp",
   "media-source", "transport", "candidate-pair", "local-candidate", "remote-candidate",
@@ -133,7 +145,10 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
     connection.addEventListener("icecandidate", ({ candidate }) => {
       if (!candidate) progress.local.gatheringCompletions++;
       else if (candidate.candidate === "") progress.local.endMarkers++;
-      else progress.local.candidates++;
+      else {
+        progress.local.candidates++;
+        progress.local.candidateAddressShapes[emittedAddressShape(candidate)]++;
+      }
     }, { signal: lifetime.signal });
     connection.addEventListener("icecandidateerror", (event) => {
       // The shared recorder sanitizes the cause; endpoint fields follow export detail.

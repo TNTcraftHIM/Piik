@@ -49,12 +49,15 @@ independent networks continue under [Next](#next).
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
-- [ ] **Android automatic AV1 continuation.** Resolve the reproduced beta.141
-  emulator case where the selected AV1 output stops after first presentation,
-  before artificial CPU load. Capture continues and Opus packets arrive, while
-  Native AU admission and Browser decoding stop together. Trace the selected
-  reader and encoder retirement, then verify continued picture and compatible
-  return before resuming the software-overload control.
+- [ ] **Android AV1 shared-encoder continuation.** Verify the required handoff
+  onto an already-running shared AV1 encoder after the first-output sync-request
+  and pending-trial proof corrections. Verify presentation acknowledgment
+  arriving while the replacement worker still awaits its first keyframe,
+  including rejected optional trials and promoted-reader recovery. Preserve
+  selected picture progress through the shared-encoder handoff. The
+  [mid-stream keyframe control](./verification-status.md#windows-and-android)
+  covers the encoder request, but not the original shared-worker transition.
+  Sustained software-overload return is tracked below.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -80,7 +83,9 @@ independent networks continue under [Next](#next).
   Verify sustained Android software overload and visible return, including
   receiver presentation after return. Correlate the actual output's encoding
   lifetime and CPU, bandwidth and unrestricted durations through MediaCodec
-  resizing; whole-device utilization does not identify the return condition.
+  resizing, including continuity after the same-provider implementation-identity
+  correction on Android and macOS. Whole-device utilization does not identify
+  the return condition.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.

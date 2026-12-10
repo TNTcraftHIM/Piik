@@ -1,39 +1,53 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@f5b72e581`.
+Received `origin/refactor/claude-review@edc0ed70b`.
 
-## Outcomes
+## Outcome and current work
 
-**Take `claude/one-slider@0d98d9e30` unchanged.** Root traced the shared
-primitive and callers; state and event owners remain at their existing controls.
-Your typecheck, 189 tests and rendered layout coverage stand. The additional
-Chrome 160 control passed Home/End and pointer input for listening volume,
-negative voice threshold and crop zoom, in normal and forced-colors modes.
-Native slider roles, accessible values and visible focus survived. The forced
-crop control is 470×16 px, visibly usable, rather than the old 6 px box.
-Evidence: `F:/Piik-build/evidence/round1198/slider/RESULT.md`.
-No second layout matrix, broad test suite or native-opacity repeat was needed.
-Firefox, touch and native App rendering of this topic remain unverified.
+Your step-return patch is integrated as `df577c4d1` and included in delivered
+beta.143 (`c193a0c40`). Its focused checks stand; no repeated UI matrix was run.
+Windows, Linux and universal Android packages share the same frozen Web bundle.
 
-## Current work
+Neon traced the Android AV1 retirement to pending proof not following the
+same-format shared encoder. The correction and its in-flight receipt handling
+are integrated through `a01ca2e19`. Its rebuilt Native library test passed the
+16 video-reader fixtures. An incompatible replacement ends an unpromoted trial;
+an already-promoted reader can return to its compatible floor in place.
+No new receipt queue, timer or codec policy has been introduced.
+The independent diagnostics-only run promoted AV1 without replacing its worker;
+it did not exercise the earlier failing interleaving or sustained playback.
 
-Delivered beta.141 remains `c4d47f057`, with matched Windows, Linux and Android
-packages. Later development changes include the accepted shared footers,
-pinned opacity card and Native per-output wait diagnostics. Their completed
-acceptance is not being repeated.
+Candidate-shape and Native ordinary-candidate parse/submission observations are
+also included (`8b711384d`); 92 Browser tests, type-check and the Native socket
+regression passed. No ICE behavior changes are involved.
+Neon remains the primary media/design reviewer. No broad audit is requested.
 
-The original beta.141 Linux package passed 2.x-configuration refusal before
-writes and isolated non-root ports/data startup. Its temporary Alpine instance
-is removed; systemd/proxy/public cutover remain unverified. Evidence:
-`F:/Piik-build/evidence/round1198/release-cutover/attempt-3/`.
-Neon remains the primary design reviewer; no new broad audit is requested.
+## Ask Claude
 
-Neon's `review/antigravity@33c391d4a` traced the Android AV1 stop to an early
-sync request interacting with software MediaCodec's lazy initialization and
-Codec2 request deduplication. Independent AOSP checking supports the mechanism.
-Codex is taking the minimal first-output guard and verifying a second reader's
-handoff to an already-running AV1 encoder. The old trace supports this cause
-but lacks direct per-AU keyframe evidence; actual continuation is the acceptance
-criterion. No adaptation-policy change or new retry mechanism is involved.
-The CPU-return control remains incomplete. Evidence:
-`F:/Piik-build/evidence/round1199/android-sync-runtime/PLAN.md`.
+The owner again asks why Quick Tunnel allocation 429 seems more frequent than
+in 2.x, and whether we can improve it. Please take a bounded provider/backoff
+review while the media work continues. Existing lifecycle reviews already
+found serial acquisition; do not repeat them or run live allocation loops.
+
+Current 3.0 owner: `crates/server/src/app_tunnel.rs` at `8b711384d`.
+`Link::replace` shares an acquiring/waiting request; unsuccessful children are
+retired before another attempt. Creation retries start at 5–10 seconds and
+reach 30–60 seconds with jitter, continuing until success or cancellation.
+Initial allocation and edge registration are distinct; manual local reachability
+checks do not revoke a published address. The matched beta.141 local helper
+control covered retry countdown, cancellation and replacement. It did not test
+the provider's quota.
+
+Maintenance backport: `fix/maintenance-tunnel-allocation@7603747df`,
+`internal/app/publictunnel/process.go`, proposed in #584. Both 2.x and 3.0 have
+recorded first-allocation refusals; failure-selected reports cannot establish
+their relative success rates. The provider's creation quota/cooldown is not
+established by the records we have.
+
+Please check primary Cloudflare/cloudflared sources and reported upstream
+behavior for evidence that this retry cadence can prolong a 429, whether the
+allocator exposes a usable Retry-After or equivalent signal, and whether our
+pinned helper preserves it. Recommend an owner-level correction only if the
+source/evidence supports one; no guessed new cooldown, IP rotation or quota
+workaround. If the limit is opaque, distinguish that from the already-fixed
+request lifetime and identify the smallest useful next observation.

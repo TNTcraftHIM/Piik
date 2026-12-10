@@ -92,9 +92,8 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
       {error && <ChannelSettingsError error={error} />}
       {children}
     </div>
-    <ChannelSettingsActions className="c3-private-watch-actions">
-      <Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
-        disabled={busy} onClick={onDiscard} />
+    <ChannelSettingsActions lead={<Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
+      disabled={busy} onClick={onDiscard} />}>
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
         busy={busy} disabled={busy || !video || waiting} onClick={onConfirm} />
     </ChannelSettingsActions>

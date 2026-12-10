@@ -43,6 +43,15 @@ Delivery readiness and published 2.x verification have separate records.
   substitute produced these outcomes; the check made no provider allocation and
   does not identify Cloudflare's limiting policy.
 
+- **Browser relay codec selection.** On Android Chrome 124, the actual Browser
+  transport rejected a relay sender when it expanded a successful VP8 preflight
+  back to include incompatible H264 capabilities. Keeping the relay's selected
+  codec connected both peers and decoded VP8 with repair formats negotiated.
+  The earlier two-viewer AV1-to-H264 observation followed this failed relay and
+  a new direct flow; it was not software-overload return. Publishers retain
+  their live format changes. This control covers the Browser relay boundary,
+  not Android's Native shared-encoder handoff.
+
 - **Required-server H264 control.** A two-minute beta.129 local control carried
   a Browser's generated picture through the required Linux Server to another
   Browser. Two initial freezes totalled 875 ms; subsequent playback continued
@@ -55,7 +64,23 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  packages share one frozen revision and Web bundle. The beta.141 package checks
+  beta.143 packages share one frozen revision and Web bundle. Final-package checks
+  covered Windows startup and resource identity, Linux startup, health, served
+  resources and normal exit, and Android startup, App link, committed conversation
+  and the same message and history after page reload. Android used API 35 x86_64
+  and WebView 124; ARM64 passed package checks only. A direct guest Browser
+  received H264 and briefly decoded a presented AV1 trial before Native retired
+  it after a shared-worker handoff. Pending proof still identified the prior
+  encoder. The source correction preserves proof and acknowledgment across
+  the authorized handoff; reader regressions cover receipts before, during and
+  after it, plus distinct optional-trial failure and promoted-reader recovery.
+  Continued Android playback through that transition and CPU return remain
+  unverified in the corrected package.
+  The earlier beta.142 package also passed launcher diagnostic export and
+  independent Browser history reading. Its mid-stream keyframe control used
+  that package's source with a diagnostic version label, as recorded
+  [below](#windows-and-android).
+  Earlier beta.141 package checks
   covered App startup, linked local hosting, room creation and diagnostic export,
   plus the Server's owner entry and room browsing. Android used API 35 x86_64;
   an initial renderer exit recovered within the same App process before those
@@ -123,8 +148,12 @@ Delivery readiness and published 2.x verification have separate records.
   started with the service example's working directory, environment and umask,
   using separate loopback TCP/UDP ports and fresh data while the old default
   ports were occupied. SIGTERM exited normally and released its listeners.
-  This Alpine process control does not establish systemd hardening, proxy
-  configuration or public cutover.
+  The unchanged beta.142 archive subsequently passed an isolated Debian 13 /
+  systemd 257 service run with the example's sandboxing, private writable state,
+  restart and normal stop. Restart retained the database file; this check did
+  not exercise semantic room-history recovery. Temporary resources were removed,
+  and production processes, proxy and firewall configuration were unchanged.
+  Public proxy integration and cutover remain open.
 - **Capture during a site outage.** An owned Windows test window kept its capture
   through a site-session outage. After the Domain returned, the Host reused the
   selected window and a fresh Viewer subscription received frames. Local Stop
@@ -452,8 +481,16 @@ measured energy, so this control does not verify audible source sound.
 An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
 output and Chrome decoder while capture continued. A reader-instrumented
 follow-up recovered on the same AV1 track after a queued-RTP wait and a codec
-resize, with a longest visible gap of 2.215 seconds. It did not repeat the
-persistent stop or establish its cause. Sustained CPU return remains open.
+resize, with a longest visible gap of 2.215 seconds. Source review found an
+[Android 15 software encoder initialization interaction](https://android.googlesource.com/platform/frameworks/av/+/android-15.0.0_r1/media/codec2/components/aom/C2SoftAomEnc.cpp#623):
+an initial pending sync request can suppress later requests. The Android adapter
+now waits for its first complete picture before sending an explicit sync request.
+An API 35 x86_64 control then produced a mid-stream AV1 independent frame after
+a Browser PLI within the same MediaCodec lifetime, without a restart or resize.
+The exact Native access unit was visibly presented by Chrome. H264 startup and
+automatic AV1 presentation also progressed. The two viewers did not converge on
+one AV1 encoder in that control; the original shared-worker handoff and sustained
+CPU return remain unverified. This does not establish physical-provider behavior.
 
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated

@@ -1,7 +1,7 @@
 //! One owned sans-I/O pump. Room/flow policy and bounded producers remain outside it.
 use super::metrics::{SendRate, StreamCounters, TransportSendRates, VideoOutput};
 use super::{server_udp::ServerUdp, Event};
-use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
+use crate::diagnostics::{rtc_pair, OrdinaryRemoteCandidateOutcome, RtcPairEvent, TransportFailure};
 use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
@@ -2007,8 +2007,16 @@ impl Transport {
 
     pub async fn add_candidate(&self, candidate: String) -> Result<()> {
         self.call(move |e| {
-            let candidate = Candidate::from_sdp_string(&candidate)?;
+            let record = |e: &Engine, outcome| e.trace_pair(RtcPairEvent::OrdinaryRemoteCandidate {
+                connection_id: e.handle.instance,
+                outcome,
+            });
+            let candidate = Candidate::from_sdp_string(&candidate).map_err(|error| {
+                record(e, OrdinaryRemoteCandidateOutcome::ParseRejected);
+                error
+            })?;
             e.rtc.add_remote_candidate(candidate.clone());
+            record(e, OrdinaryRemoteCandidateOutcome::SubmittedToRtc);
             e.nat64_candidate(candidate);
             Ok(())
         })

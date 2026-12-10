@@ -41,6 +41,8 @@ export interface OutgoingMedia {
   voiceBitrate?: number;
   paused?: boolean;
   codec?: BrowserVideoCodecPreference;
+  /** A forwarded flow uses its locally selected codec preference without live publisher edits. */
+  fixedVideoCodec?: boolean;
   /**
    * Set while the sharer leaves the format to the page and the viewer goes on with this flow.
    * "offer": the viewer has proved the flow's picture and the pair compares no other route, so a better picture may be offered beside it.
@@ -112,6 +114,7 @@ interface OutgoingBinding {
   replacement?: MediaStreamTrack[];
   metrics?: Map<string, StatsAccumulator>;
   codec?: BrowserVideoCodecPreference;
+  fixedVideoCodec?: boolean;
   better?: "offer" | "hold";
   /**
    * Explicit edits of the flow's settings in flight. An edit is not committed until the pool and every sender have
@@ -551,13 +554,14 @@ export class ChannelTransport {
       for (const track of previous.stream.getTracks()) previous.stream.removeTrack(track);
       this.sending.delete(id);
     }
-    for (const [id, { kind, stream, profile, audioBitrate, codec, voiceBitrate, paused = false, better }] of streams) {
+    for (const [id, { kind, stream, profile, audioBitrate, codec, fixedVideoCodec, voiceBitrate, paused = false, better }] of streams) {
       let output = this.sending.get(id);
       if (!output) {
         output = { kind, stream: new MediaStream(), senders: [], failed: false, paused };
         this.sending.set(id, output);
       }
       output.codec = codec;
+      output.fixedVideoCodec = fixedVideoCodec;
       output.better = better;
       // A judgement lasts while the viewer goes on with the flow, as Native keeps it: what it takes up again is judged anew.
       if (!better) for (const sender of output.senders) sender.tried = undefined;
@@ -791,7 +795,7 @@ export class ChannelTransport {
     const encodings = video && profile ? screenSenderEncodings(profile, source, layered)
       : layered ? [{ rid: "q", scaleResolutionDownBy: 2 }, { rid: "h", scaleResolutionDownBy: 1 }] : [{}];
     if (!layered) delete encodings[0].rid;
-    const switchable = video && codec
+    const switchable = video && codec && !owner.fixedVideoCodec
       ? switchableCodecPreferences(codec.primary) : undefined;
     if (switchable) for (const encoding of encodings) Object.assign(encoding, { codec: switchable[0] });
     const track = video ? this.cloneVideo(id, owner, source) : source;

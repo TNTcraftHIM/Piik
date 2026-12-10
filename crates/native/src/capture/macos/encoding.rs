@@ -402,7 +402,6 @@ fn run(
             if codec.is_none() || size != (fitted.width, fitted.height) {
                 // Each encode returns only after its one callback; no old AU is
                 // in flight when this session is invalidated on a size change.
-                shared.retire_implementation();
                 drop(codec.take());
                 let (next, identity) = match format {
                     VideoCodec::Av1 => {
@@ -419,6 +418,7 @@ fn run(
                     }
                 };
                 if implementation != identity {
+                    shared.retire_implementation();
                     if implementation.is_some() {
                         policy.clear_processing(started.elapsed().as_millis() as u64);
                         shared.publish_limitation(&policy);

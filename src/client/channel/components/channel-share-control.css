@@ -130,9 +130,7 @@
 .c3-private-watch-content > :not(.c3-private-watch-picture) { flex-shrink: 0; }
 .c3-private-watch-picture { min-height: 0; aspect-ratio: 16 / 9; width: 100%; max-height: 36dvh; overflow: hidden; border-radius: var(--c3-inset-radius); background: var(--stage); }
 .c3-private-watch-picture video { display: block; width: 100%; height: 100%; object-fit: contain; }
-.c3-private-watch-transport, .c3-private-watch-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.c3-private-watch-transport { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .c3-private-watch-transport .c3-watch-time { margin-inline-start: auto; font-size: 12px; }
 .c3-private-watch-volume { display: flex; width: 64px; }
 .c3-private-watch-volume input { width: 100%; margin: 0; }
-/* The step's actions are the dialog's: they stay in reach while a long preview scrolls. */
-.c3-form-actions.c3-private-watch-actions { justify-content: space-between; }
