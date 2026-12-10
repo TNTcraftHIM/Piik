@@ -146,7 +146,7 @@ fn native_reader_accepts_every_known_domain_event() {
                     },
                 }),
                 resync: None,
-                exchange_id: None,
+                exchange_id: Some(Uuid::from_u128(6)),
                 description: None,
                 candidate: None,
                 tracks: None,

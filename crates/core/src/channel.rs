@@ -170,19 +170,29 @@ impl crate::host::RoomProjection {
 }
 
 impl Channel {
-    fn can_prepare_udp(&self, first: Uuid, second: Uuid) -> bool {
+    fn udp_preparation(&self, pair_id: Uuid, first: Uuid, second: Uuid) -> Option<crate::wire::UdpPreparation> {
+        use sha2::{Digest, Sha256};
+
+        let endpoints = crate::transport::pair(first, second);
+        let edge = crate::transport::DiscoveryEdge::current(endpoints, &self.identity)?;
+        if ![first, second].into_iter().all(|id| self.identity.sessions[&id].capabilities.can_prepare_udp) {
+            return None;
+        }
         let urls = self.ice_servers.iter().filter_map(|server| server.get("urls"))
             .flat_map(|urls| match urls {
                 Value::Array(values) => values.as_slice(),
                 value => std::slice::from_ref(value),
             })
             .filter_map(Value::as_str);
-        crate::udp::stun_servers(urls).is_some()
-            && [first, second].into_iter().all(|id| {
-                self.identity.sessions.get(&id).is_some_and(|session| {
-                    session.connection.is_some() && session.capabilities.can_prepare_udp
-                })
-            })
+        crate::udp::stun_servers(urls)?;
+        let mut hash = Sha256::new();
+        hash.update(b"piik-udp-preparation");
+        hash.update(pair_id.as_bytes());
+        hash.update(edge.sockets.0.as_bytes());
+        hash.update(edge.sockets.1.as_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash.finalize()[..16]);
+        Some(crate::wire::UdpPreparation(Uuid::from_bytes(bytes)))
     }
 
     pub(crate) fn identity(&self) -> (Uuid, Uuid) {
@@ -364,7 +374,7 @@ impl Channel {
                 }
                 let peer = self.peer(session_id, pair_id).unwrap();
                 if let Some(udp) = &payload.udp {
-                    if !self.can_prepare_udp(session_id, peer)
+                    if self.udp_preparation(pair_id, session_id, peer).map(|grant| grant.0) != payload.exchange_id
                         || !match udp {
                             UdpSignal::Offer { .. } => session_id < peer,
                             UdpSignal::Answer { .. } => session_id > peer,
@@ -2172,7 +2182,7 @@ impl Channel {
             .collect();
         let pairs = self.transports.snapshot(
                 session_id,
-                |peer| self.can_prepare_udp(session_id, peer),
+                |pair_id, peer| self.udp_preparation(pair_id, session_id, peer),
                 |peer| {
                     self.identity
                         .sessions

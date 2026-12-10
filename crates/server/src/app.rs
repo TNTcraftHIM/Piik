@@ -1776,6 +1776,7 @@ enum Operation {
         room: NewRoom,
     },
     LocalEndpoint,
+    ReceiverObservation { pair_id: Uuid, flow_id: Uuid, observation: piik_native::diagnostics::PageReceiverObservation },
     RelayCapacity(piik_native::session::RelayCapacityRequest),
     ConnectionMetrics {
         room_id: String,
@@ -2278,6 +2279,10 @@ async fn connection(
                             });
                             continue;
                         }
+                    }
+                    Operation::ReceiverObservation { pair_id, flow_id, observation } => {
+                        piik_native::diagnostics::page_receiver_observed(pages.owner(), pair_id, flow_id, observation);
+                        Ok(Value::Null)
                     }
                     Operation::LocalEndpoint => {
                         let commands = host.clone();

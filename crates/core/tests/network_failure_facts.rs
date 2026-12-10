@@ -275,6 +275,44 @@ fn replaced_pair(media_failure_first: bool) {
 }
 
 #[test]
+fn a_pair_lost_with_its_signaling_is_replaced_when_the_failure_follows_the_resume() {
+    let mut net = RoomNetwork::new();
+    let (source, viewer, next_viewer) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    let (source_session, _) = welcome(command(&mut net, source, json!({"type":"join","name":"Source"}), 100));
+    let (viewer_session, credential) =
+        welcome(command(&mut net, viewer, json!({"type":"join","name":"Viewer"}), 100));
+    let room = net.create(source, RoomAccess::Public, false);
+    command(&mut net, viewer, json!({"type":"browse","roomId":room,"active":true}), 100);
+    publish(&mut net, source, viewer, &room, Uuid::from_u128(10));
+    let original = pair(&net, viewer, source_session).unwrap().id;
+    connected(&mut net, source, viewer, source_session, original, 200);
+    let lost = net.authority.disconnect(viewer, 1000);
+    net.deliver(lost);
+    let resumed = command(
+        &mut net,
+        next_viewer,
+        json!({"type":"join","name":"Viewer","credential":credential,"sessionId":viewer_session}),
+        4000,
+    );
+    assert_eq!(welcome(resumed).0, viewer_session);
+    assert_eq!(pair(&net, next_viewer, source_session).unwrap().id, original);
+    // The endpoint could not report the dead pair while its signaling was away.
+    let failed = |id| json!({"type":"link_state","pairId":id,"state":"failed"});
+    command(&mut net, next_viewer, failed(original), 4001);
+    let replacement = pair(&net, next_viewer, source_session)
+        .expect("the current signaling generations have had no attempt")
+        .id;
+    assert_ne!(replacement, original);
+    command(&mut net, next_viewer, failed(replacement), 4002);
+    let early = net.authority.expire(9001);
+    net.deliver(early);
+    assert!(pair(&net, next_viewer, source_session).is_none(), "their own attempt keeps its cooldown");
+    let due = net.authority.expire(9002);
+    net.deliver(due);
+    assert!(pair(&net, next_viewer, source_session).is_some());
+}
+
+#[test]
 fn a_media_failure_on_a_healthy_pair_keeps_its_existing_repair_delay() {
     let mut net = RoomNetwork::new();
     let (source, viewer) = (Uuid::new_v4(), Uuid::new_v4());

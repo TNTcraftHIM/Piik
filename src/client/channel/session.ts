@@ -364,7 +364,8 @@ export class ChannelSession {
     (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); },
     (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
-      changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } });
+      changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } },
+    () => this.app?.connected ? this.app : undefined);
   private delivery: ByteDelivery = new ByteDelivery({
     send: (peer, kind, data, labels) => this.media.sendData(peer, kind, data, labels),
     drop: (peer, label) => this.media.cancelChunks(peer, label),
@@ -444,7 +445,7 @@ export class ChannelSession {
     this.media.screenPresentation(flowId, stream, state, playbackError === undefined ? undefined : id => {
       const watch = this.watching.get(id);
       if (watch && !watch.retry && !this.view.localScreens.has(id)) watch.playbackError = playbackError;
-    });
+    }, playbackError);
   };
   setQuality = (profile: QualityProfile): void => {
     if (!supportsCaptureProfile(profile)) throw new Error("capture_quality_unsupported");
@@ -4581,7 +4582,6 @@ export class ChannelSession {
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
     this.hosting.release();
-    this.releaseApp();
     this.write({ type: "leave" });
     const socket = this.socket;
     this.socket = null;
@@ -4589,6 +4589,7 @@ export class ChannelSession {
     this.rejectRequests("closed");
     this.outgoingMessages.clear();
     this.releaseSessionResources();
+    this.releaseApp();
     this.conversation.close();
     this.profileLoads.clear(); this.missingProfiles.clear();
     this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined });

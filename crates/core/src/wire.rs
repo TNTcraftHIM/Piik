@@ -779,7 +779,7 @@ impl Signal {
         }
         if let Some(udp) = &self.udp {
             return self.resync.is_none()
-                && self.exchange_id.is_none()
+                && self.exchange_id.is_some()
                 && self.description.is_none()
                 && self.candidate.is_none()
                 && self.tracks.is_none()
@@ -813,17 +813,15 @@ impl Signal {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UdpPreparation {
-    Available,
-}
+#[serde(transparent)]
+pub struct UdpPreparation(pub Uuid);
 
 fn optional_udp_preparation<'de, D: serde::Deserializer<'de>>(
     value: D,
 ) -> Result<Option<UdpPreparation>, D::Error> {
     match Option::<String>::deserialize(value)?.as_deref() {
-        Some("available") => Ok(Some(UdpPreparation::Available)),
-        Some(key) if !short_wire_key(key) => Err(serde::de::Error::custom("invalid_udp_preparation")),
+        Some(key) if short_wire_key(key) => Ok(Uuid::parse_str(key).ok().map(UdpPreparation)),
+        Some(_) => Err(serde::de::Error::custom("invalid_udp_preparation")),
         _ => Ok(None),
     }
 }

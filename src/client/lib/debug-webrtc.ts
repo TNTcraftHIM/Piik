@@ -92,7 +92,7 @@ const statsTypes = new Set([
 
 // Observe existing connection owners and their existing statistics samples.
 // These listeners add no polling or transport actions.
-export function observeDebugConnection(connection: RTCPeerConnection, identity: object): () => void {
+export function observeDebugConnection(connection: RTCPeerConnection, identity: object, onRetiring?: (sample: Promise<RTCStatsReport>) => void): () => void {
   connections.set(connection, identity);
   const progress = iceProgress();
   iceProgressByConnection.set(connection, progress);
@@ -155,7 +155,9 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       debugEvent("webrtc", "ice-progress", { ...context, progress });
       const known = linearCandidates.get(connection);
       const current = new Set(known?.filter(candidate => currentCandidateGeneration(connection, candidate)));
-      terminal = connection.getStats().then(report => {
+      const sample = connection.getStats();
+      onRetiring?.(sample);
+      terminal = sample.then(report => {
         debugEvent("webrtc", "retired-stats", { ...context,
           ice: rtcConnectivity(report, remote => candidateTraversalPath(known, candidate => current.has(candidate), remote)),
           stats: rtcRecords(report) });

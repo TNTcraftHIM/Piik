@@ -1275,7 +1275,9 @@ impl NativePeers {
                         }
                         #[cfg(all(test, feature = "capture"))]
                         Turn::Input(Input::InstallReadyPool(id, input, task, installed)) => {
-                            let pending = preparation::Pending::for_transport(&d.pairs[&id].pc, id, input, task, Default::default());
+                            let pair = &d.pairs[&id];
+                            let exchange = preparation::Exchange { pair: id, grant: pair.plan.udp_preparation.unwrap().0, connection_id: pair.pc.instance };
+                            let pending = preparation::Pending::for_transport(&pair.pc, exchange, input, task, Default::default());
                             d.preparings.insert(id, pending);
                             let _ = installed.send(());
                         }
@@ -1636,7 +1638,7 @@ fn establishes_flow(publication: Kind, media: MediaKind) -> bool {
 
 impl Driver {
     fn preparation_state(&self, pair: &Pair) -> Option<PreparationState> {
-        if self.preparings.get(&pair.plan.id).is_some_and(|pending| pending.instance == pair.pc.instance) {
+        if self.preparings.get(&pair.plan.id).is_some_and(|pending| pending.exchange.connection_id == pair.pc.instance) {
             Some(PreparationState::Running)
         } else {
             pair.preparation_result
@@ -1649,7 +1651,7 @@ impl Driver {
         let mut rows = Vec::new();
         if let Some(view) = snapshot.as_ref() {
             for plan in &view.pairs {
-                let Some(pair) = self.pairs.get(&plan.id).filter(|p| p.plan.peer_id == plan.peer_id && plan.udp_preparation.is_some()) else { continue };
+                let Some(pair) = self.pairs.get(&plan.id).filter(|p| p.plan.peer_id == plan.peer_id && plan.udp_preparation.is_some() && p.plan.udp_preparation == plan.udp_preparation) else { continue };
                 let Some(state) = self.preparation_state(pair) else { continue };
                 for (direction, flows) in [("send", &plan.outgoing), ("receive", &plan.incoming)] {
                     for flow in flows.iter().filter(|flow| flow.selected) {
@@ -2798,20 +2800,37 @@ impl Driver {
                 continue;
             }
             let result = async {
+                let previous_grant = self.pairs.get(&id).and_then(|pair| pair.plan.udp_preparation);
                 if !self.pairs.contains_key(&id) {
                     self.create_pair(&plan).await?;
-                    if plan.udp_preparation.is_some() {
+                }
+                let mut refusal = None;
+                if previous_grant != plan.udp_preparation {
+                    // Keep initial ICE candidate work continuous across a direct grant replacement.
+                    let candidate_source = plan.udp_preparation.and_then(|_| self.pairs[&id].pc.candidate_source());
+                    self.close_preparation(id, PreparationOutcome::Superseded).await;
+                    let pair = self.pairs.get_mut(&id).unwrap();
+                    let direct = plan.udp_preparation.is_some() && pair.pc.selected_direct().await.unwrap_or(false);
+                    pair.preparation_result = pair.preparation_result.filter(|state| direct && *state == PreparationState::Selected);
+                    if let Some(grant) = plan.udp_preparation {
                         let urls = self.ice.iter().flat_map(|server| server.urls.iter().map(String::as_str));
-                        if let Some(servers) = piik_core::udp::stun_servers(urls) {
+                        if let (false, Some(servers)) = (direct, piik_core::udp::stun_servers(urls)) {
                             self.preparings.insert(id, preparation::Pending::start(
-                                self.session, &plan, &self.pairs[&id].pc, servers, self.commands.clone(), self.in_turn.clone()));
+                                self.session, &plan, grant, &pair.pc, servers, self.commands.clone(), self.in_turn.clone(),
+                            ));
+                        } else {
+                            // A responder can wait for Begin without ever sending a signal of its own.
+                            let exchange = preparation::Exchange { pair: id, grant: grant.0, connection_id: pair.pc.instance };
+                            refusal = Some(exchange.command(UdpSignal::Unavailable {}));
                         }
                     }
-                } else if plan.udp_preparation.is_none() {
-                    self.pairs.get_mut(&id).unwrap().preparation_result = None;
-                    if let Some(pending) = self.preparings.remove(&id) { pending.close(PreparationOutcome::Superseded).await; }
+                    drop(candidate_source);
                 }
-                self.apply_pair(plan).await
+                self.apply_pair(plan).await?;
+                if let Some(command) = refusal {
+                    self.send(command).await;
+                }
+                Ok::<(), anyhow::Error>(())
             }
             .await;
             if let Err(error) = result {
@@ -2978,7 +2997,7 @@ impl Driver {
     async fn retire_direct_preparations(&mut self) {
         let mut direct = Vec::new();
         for (&id, pending) in &self.preparings {
-            if let Some(pair) = self.pairs.get(&id).filter(|pair| pair.pc.instance == pending.instance) {
+            if let Some(pair) = self.pairs.get(&id).filter(|pair| pair.pc.instance == pending.exchange.connection_id) {
                 if pair.pc.selected_direct().await.unwrap_or(false) { direct.push(id); }
             }
         }
@@ -2989,40 +3008,25 @@ impl Driver {
     }
 
     async fn stop_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) {
-        if self.close_preparation(id, outcome).await {
-            self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
+        if let Some(exchange) = self.close_preparation(id, outcome).await {
+            self.send(exchange.command(UdpSignal::Unavailable {})).await;
         }
     }
 
     /// Closes the pair's pending preparation, if it has one, and records its outcome.
-    async fn close_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) -> bool {
-        let Some(pending) = self.preparings.remove(&id) else { return false };
-        let instance = pending.instance;
+    async fn close_preparation(&mut self, id: Uuid, outcome: PreparationOutcome) -> Option<preparation::Exchange> {
+        let pending = self.preparings.remove(&id)?;
+        let exchange = pending.exchange;
+        let instance = pending.exchange.connection_id;
         let outcome = pending.close(outcome).await;
         if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance) {
             pair.preparation_result = preparation_result(outcome);
         }
-        true
+        Some(exchange)
     }
 
-    /// Taken when the session resumes, before the site's state is applied, so the
-    /// pairs here are those the lost connection carried. A preparation's signals
-    /// travel through the site: while offline the session dropped every UDP signal,
-    /// and a notice written to a socket that was already dead was lost too. So a
-    /// preparation that ended here shortly before or during the outage may still be
-    /// open on the other side, and one still pending here cannot complete. Each
-    /// granted pair ends its own and tells the peer; a peer with nothing pending
-    /// ignores the notice, and the site ignores a pair it no longer has.
     async fn resumed(&mut self) {
         for command in self.inputs.current_presence() { self.send(command).await; }
-        let granted: Vec<_> = self.pairs.iter()
-            .filter(|(_, pair)| pair.plan.udp_preparation.is_some())
-            .map(|(id, _)| *id)
-            .collect();
-        for id in granted {
-            self.close_preparation(id, PreparationOutcome::Superseded).await;
-            self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
-        }
     }
 
     async fn prepared(
@@ -3030,14 +3034,16 @@ impl Driver {
         mut pending: preparation::Pending,
         result: std::result::Result<Result<preparation::Prepared>, tokio::task::JoinError>,
     ) {
-        let id = pending.pair;
+        let id = pending.exchange.pair;
         let refused = matches!(pending.outcome, PreparationOutcome::PeerRefused);
         if !refused && !matches!(result, Ok(Ok(_))) {
             // The task has ended, so its sockets and permits are already back.
             pending.candidate_source.take();
-            self.send(preparation::command(id, UdpSignal::Unavailable {})).await;
+            self.send(pending.exchange.command(UdpSignal::Unavailable {})).await;
         }
-        let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == pending.instance) else {
+        let Some(pair) = self.pairs.get_mut(&id).filter(|pair| {
+            pair.pc.instance == pending.exchange.connection_id && pair.plan.udp_preparation.is_some_and(|grant| grant.0 == pending.exchange.grant)
+        }) else {
             return;
         };
         if refused {
@@ -3047,13 +3053,13 @@ impl Driver {
         pending.outcome = match result {
             Err(error) => {
                 log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
-                    "pairId":id,"connectionId":pending.instance,"phase":"task","error":error.to_string()}));
+                    "pairId":id,"connectionId":pending.exchange.connection_id,"grantId":pending.exchange.grant,"phase":"task","error":error.to_string()}));
                 PreparationOutcome::TaskFailed
             },
             Ok(Err(error)) if error.is::<tokio::time::error::Elapsed>() => PreparationOutcome::TimedOut,
             Ok(Err(error)) => {
                 log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
-                    "pairId":id,"connectionId":pending.instance,"phase":"preparation","error":format!("{error:#}")}));
+                    "pairId":id,"connectionId":pending.exchange.connection_id,"grantId":pending.exchange.grant,"phase":"preparation","error":format!("{error:#}")}));
                 PreparationOutcome::Failed
             },
             Ok(Ok(prepared)) => match pair.pc.adopt(prepared).await {
@@ -3061,7 +3067,7 @@ impl Driver {
                 Ok(false) => PreparationOutcome::Superseded,
                 Err(error) => {
                     log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
-                        "pairId":id,"connectionId":pending.instance,"phase":"adoption","error":format!("{error:#}")}));
+                        "pairId":id,"connectionId":pending.exchange.connection_id,"grantId":pending.exchange.grant,"phase":"adoption","error":format!("{error:#}")}));
                     PreparationOutcome::CommitFailed
                 },
             },
@@ -3198,8 +3204,15 @@ impl Driver {
     }
     async fn signal(&mut self, id: Uuid, signal: Signal) -> Result<()> {
         if let Some(udp) = signal.udp {
-            if udp.unsupported() || self.preparings.get_mut(&id).is_some_and(|pending| pending.signal(udp).is_err()) {
-                self.stop_preparation(id, PreparationOutcome::Failed).await;
+            let Some(pair) = self.pairs.get(&id) else { return Ok(()) };
+            let Some(grant) = pair.plan.udp_preparation.filter(|grant| Some(grant.0) == signal.exchange_id) else { return Ok(()) };
+            if let Some(pending) = self.preparings.get_mut(&id) {
+                if udp.unsupported() || pending.signal(udp).is_err() {
+                    self.stop_preparation(id, PreparationOutcome::Failed).await;
+                }
+            } else if matches!(udp, UdpSignal::Begin {} | UdpSignal::Offer { .. } | UdpSignal::Answer { .. } | UdpSignal::Ready {}) {
+                let exchange = preparation::Exchange { pair: id, grant: grant.0, connection_id: pair.pc.instance };
+                self.send(exchange.command(UdpSignal::Unavailable {})).await;
             }
             return Ok(());
         }
@@ -4636,30 +4649,36 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
         if let Some(mapping) = pair.mapping.as_mut() {
             mapping.close().await;
         }
-        if !matches!(reason, RetirementReason::ProjectionRemoved | RetirementReason::DriverShutdown) {
-            match pair.pc.connection_metrics().await {
-                Ok(measured) => {
-                    let sample = pair.project_metrics(measured, |_| true);
+        let normal = matches!(reason, RetirementReason::ProjectionRemoved | RetirementReason::DriverShutdown);
+        let record = |fact| {
+            if normal {
+                crate::diagnostics::retired_rtc_sample(fact);
+            } else {
+                log::warn!(target: "piik.rtc", "{fact}");
+            }
+        };
+        match pair.pc.connection_metrics().await {
+            Ok(measured) => {
+                let sample = pair.project_metrics(measured, |_| true);
 
-                    // One bounded record per stream keeps an active room's other streams readable.
-                    for stream in sample.streams {
-                        log::warn!(target: "piik.rtc", "{}", serde_json::json!({
-                            "event": "retired_stream_sample", "pairId": pair.plan.id,
-                            "connectionId": sample.connection_id, "stream": stream
-                        }));
-                    }
-                    log::warn!(target: "piik.rtc", "{}", serde_json::json!({
-                        "event": "retired_connection_sample", "reason": reason,
-                        "pairId": pair.plan.id, "connectionId": sample.connection_id, "peerId": sample.peer_id,
-                        "sampleTimestampMs": sample.sample_timestamp_ms, "ageMs": sample.age_ms,
-                        "rttMs": sample.rtt_ms, "bweBps": sample.bwe_bps
+                // One bounded record per stream keeps an active room's other streams readable.
+                for stream in sample.streams {
+                    record(serde_json::json!({
+                        "event": "retired_stream_sample", "pairId": pair.plan.id,
+                        "connectionId": sample.connection_id, "stream": stream
                     }));
                 }
-                Err(error) => log::warn!(target: "piik.rtc", "{}", serde_json::json!({
-                    "event": "retired_connection_sample", "pairId": pair.plan.id, "connectionId": pair.pc.instance,
-                    "reason": reason, "sample": null, "error": format!("{error:#}")
-                })),
+                record(serde_json::json!({
+                    "event": "retired_connection_sample", "reason": reason,
+                    "pairId": pair.plan.id, "connectionId": sample.connection_id, "peerId": sample.peer_id,
+                    "sampleTimestampMs": sample.sample_timestamp_ms, "ageMs": sample.age_ms,
+                    "rttMs": sample.rtt_ms, "bweBps": sample.bwe_bps
+                }));
             }
+            Err(error) => record(serde_json::json!({
+                "event": "retired_connection_sample", "pairId": pair.plan.id, "connectionId": pair.pc.instance,
+                "reason": reason, "sample": null, "error": format!("{error:#}")
+            })),
         }
         let _ = pair.pc.close().await;
         for (_, _, task) in [pair.dc.take(), pair.bulk.take(), pair.input.take()]

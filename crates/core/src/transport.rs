@@ -566,10 +566,10 @@ impl TransportBook {
 
     pub fn retire(&mut self, id: Uuid, identity: &crate::identity::Identity, now: u64) {
         let (&endpoints, pair) = self.pairs.iter().find(|(_, pair)| pair.id == id).unwrap();
-        if let Some(edge) = DiscoveryEdge::current(endpoints, identity) {
-            let was_confirmed = self.previously_confirmed(&edge)
-                || (pair.was_confirmed
-                    && pair.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]);
+        // A pair proved only under earlier sockets is not an attempt of the current ones.
+        let recovering = pair.was_confirmed && !pair.confirmed_for(endpoints, identity);
+        if let Some(edge) = DiscoveryEdge::current(endpoints, identity).filter(|_| !recovering) {
+            let was_confirmed = self.previously_confirmed(&edge) || pair.was_confirmed;
             self.rejected.insert(
                 edge,
                 Failure {
@@ -584,7 +584,7 @@ impl TransportBook {
     pub fn snapshot(
         &self,
         endpoint: Uuid,
-        can_prepare: impl Fn(Uuid) -> bool,
+        udp_preparation: impl Fn(Uuid, Uuid) -> Option<UdpPreparation>,
         can_receive_video_layers: impl Fn(Uuid) -> bool,
     ) -> Vec<PairInfo> {
         self.pairs
@@ -599,7 +599,7 @@ impl TransportBook {
                 };
                 Some(PairInfo {
                     id: pair.id,
-                    udp_preparation: can_prepare(peer).then_some(UdpPreparation::Available),
+                    udp_preparation: udp_preparation(pair.id, peer),
                     peer_id: peer,
                     can_receive_video_layers: can_receive_video_layers(peer),
                     rooms: pair.flows.rooms.iter().cloned().collect(),

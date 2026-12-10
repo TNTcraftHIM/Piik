@@ -187,7 +187,7 @@ mod tests {
             let id = Uuid::new_v4();
             driver.create_pair(&PairInfo {
                 id, peer_id: Uuid::new_v4(), rooms: vec![], incoming: vec![], outgoing: vec![],
-                udp_preparation: Some(UdpPreparation::Available), can_receive_video_layers: false,
+                udp_preparation: Some(UdpPreparation(Uuid::nil())), can_receive_video_layers: false,
             }).await?;
             pairs.insert(id);
         }
@@ -244,7 +244,7 @@ mod tests {
             rooms: vec![],
             incoming: vec![],
             outgoing: vec![],
-            udp_preparation: Some(UdpPreparation::Available),
+            udp_preparation: Some(UdpPreparation(Uuid::nil())),
             can_receive_video_layers: false,
         };
         let first = plan();
