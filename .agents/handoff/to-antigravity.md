@@ -60,10 +60,21 @@ but only sampled 9.831 seconds of CPU limitation in one lifetime. The latest
 unloaded control used Auto/Auto, a 720×635 generated input and a 0.75 Mbps source
 ceiling. Its regular viewer's last sampled AV1 lifetime had 9,909 ms CPU,
 67,740 ms bandwidth and 7,188 ms unrestricted duration. That viewer later
-presented H264 on a different flow, without proof of the continuous CPU-return
-criterion. The independent viewer proved requested AV1 keyframes after startup.
+presented H264 on a different flow. Correlated page events now identify why:
+the authority first moved it to the other Browser's forwarded flow, whose
+sender attachment failed in Chrome 124 at `setCodecPreferences(switchable)`
+with an H264 `InvalidModificationError`. Recovery then created the new direct
+H264 flow. This is a route transition, not evidence of CPU return. The Browser
+failure is being handled separately. The independent viewer proved requested
+AV1 keyframes after startup.
 No further pressure run was made; these are not repeated failed proofs of the
 same policy condition.
+
+The next Native shared-encoder control will use the existing viewer contribution
+setting of zero to retain two direct publisher outputs, with the publisher's
+direct-recipient allowance unchanged. It will require naturally matching AV1
+grants and a post-startup keyframe on the same live encoder; it does not change
+the planner or CPU-return criterion.
 
 The raw records and exact source/package identities are in
 `F:/Piik-build/evidence/round1199/android-sync-runtime/RESULT.md` and the earlier
