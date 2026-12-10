@@ -73,14 +73,45 @@ fn signaling_budget() -> Arc<tokio::sync::Semaphore> {
         SIGNALING_QUEUE_BYTES + std::mem::size_of::<Incoming>(),
     ))
 }
+#[cfg(test)]
 async fn read_budgeted(
     reader: &mut (impl futures_util::Stream<Item = std::result::Result<Message, SocketError>> + Unpin),
     messages: mpsc::Sender<Incoming>,
     budget: Arc<tokio::sync::Semaphore>,
 ) -> Result<()> {
+    read_budgeted_with_probe(reader, messages, budget, None).await
+}
+
+async fn read_budgeted_with_probe(
+    reader: &mut (impl futures_util::Stream<Item = std::result::Result<Message, SocketError>> + Unpin),
+    messages: mpsc::Sender<Incoming>,
+    budget: Arc<tokio::sync::Semaphore>,
+    mut probe: Option<watch::Receiver<Option<Instant>>>,
+) -> Result<()> {
     let mut deadline = Instant::now() + SIGNALING_IDLE_TIMEOUT;
+    let mut active_probe: Option<Instant> = None;
     loop {
-        let message = time::timeout_at(deadline, reader.next()).await?;
+        let message = loop {
+            let effective = active_probe.map_or(deadline, |at| deadline.min(at));
+            tokio::select! {
+                result = time::timeout_at(effective, reader.next()) => break result?,
+                changed = async {
+                    match probe.as_mut() {
+                        Some(rx) => rx.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if changed.is_err() {
+                        probe = None;
+                        continue;
+                    }
+                    if let Some(at) = *probe.as_mut().unwrap().borrow_and_update() {
+                        active_probe = Some(active_probe.map_or(at, |prev| prev.min(at)));
+                    }
+                }
+            }
+        };
+        active_probe = None;
         deadline = Instant::now() + SIGNALING_IDLE_TIMEOUT;
         match message {
             Some(Ok(Message::Text(text))) => {
@@ -108,6 +139,7 @@ async fn read_budgeted(
 // Firefox allows 20 seconds to open a WebSocket (network.websocket.timeout.open).
 const SIGNALING_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const SIGNALING_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+const SIGNALING_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 mod composition_tests;
@@ -1408,9 +1440,10 @@ impl Session {
         let capacity = SIGNALING_QUEUE_BYTES / std::mem::size_of::<Incoming>() + 1;
         let (messages, mut incoming) = mpsc::channel(capacity);
         let (ended, end) = watch::channel(None);
+        let (probe_deadline, probe_rx) = watch::channel(None);
         let ingress = self.ingress.clone();
         let reading = async {
-            let result = read_budgeted(&mut reader, messages, ingress).await;
+            let result = read_budgeted_with_probe(&mut reader, messages, ingress, Some(probe_rx)).await;
             ended.send_replace(Some(Instant::now()));
             if let Err(error) = result {
                 // Tungstenite's UTF-8 error can contain bytes from the private message.
@@ -1430,15 +1463,29 @@ impl Session {
         tokio::select! {
             _ = reading => unreachable!(),
             // Keep the business loop off the caller stack for this connection.
-            result = Box::pin(self.connected_messages(&mut writer, &mut incoming, end, stop, declared_limit)) => result,
+            result = Box::pin(self.connected_messages_with_probe(&mut writer, &mut incoming, end, Some(probe_deadline), stop, declared_limit)) => result,
         }
     }
 
+    #[cfg(test)]
     async fn connected_messages(
         &mut self,
         socket: &mut Writer<'_>,
         incoming: &mut mpsc::Receiver<Incoming>,
         carrier_end: watch::Receiver<Option<Instant>>,
+        stop: &mut (impl Future<Output = ()> + Unpin),
+        declared_limit: Option<(Option<u32>, u64)>,
+    ) -> Result<bool> {
+        self.connected_messages_with_probe(socket, incoming, carrier_end, None, stop, declared_limit)
+            .await
+    }
+
+    async fn connected_messages_with_probe(
+        &mut self,
+        socket: &mut Writer<'_>,
+        incoming: &mut mpsc::Receiver<Incoming>,
+        carrier_end: watch::Receiver<Option<Instant>>,
+        probe_deadline: Option<watch::Sender<Option<Instant>>>,
         stop: &mut (impl Future<Output = ()> + Unpin),
         declared_limit: Option<(Option<u32>, u64)>,
     ) -> Result<bool> {
@@ -1460,6 +1507,7 @@ impl Session {
         if let Some(live) = self.live.as_mut() {
             live.room.rooms.connected();
         }
+        let mut network_changes = self.live.as_ref().map(|live| live.peers.network_changes());
         let mut pending = None;
         let mut admitted = false;
         let mut images = piik_core::wire_images::StateImageDecoder::default();
@@ -1475,6 +1523,9 @@ impl Session {
                         self.admit(Some(Arc::new(_budget)));
                         self.route_event(event, socket).await?;
                         self.admit(None);
+                        if network_changes.is_none() {
+                            network_changes = self.live.as_ref().map(|live| live.peers.network_changes());
+                        }
                         return Ok(true);
                     }
                     let stopped_source = self.stopped_capture();
@@ -1487,6 +1538,12 @@ impl Session {
                         None => (None, None, None),
                     };
                     tokio::select! {
+                        Ok(()) = next_network_change(network_changes.as_mut()) => {
+                            if let Some(probe) = &probe_deadline {
+                                let _ = probe.send(Some(Instant::now() + SIGNALING_PROBE_TIMEOUT));
+                            }
+                            write_frame(socket, Message::Ping(Vec::new().into())).await?;
+                        },
                         (index, result) = next_snapshot(&mut self.snapshot_jobs) => {
                             self.snapshot_jobs.swap_remove(index).finished(result);
                         },
@@ -4265,6 +4322,15 @@ async fn next_screen_copy(
     let fits = reply.await.unwrap_or(ScreenAnswer::Unavailable);
     *pending = None;
     (request, fits)
+}
+
+async fn next_network_change(
+    rx: Option<&mut watch::Receiver<u64>>,
+) -> std::result::Result<(), watch::error::RecvError> {
+    match rx {
+        Some(rx) => rx.changed().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn next_peer_event(rx: Option<&mut mpsc::Receiver<NativeEvent>>) -> Option<NativeEvent> {

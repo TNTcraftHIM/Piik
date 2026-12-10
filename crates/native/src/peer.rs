@@ -219,6 +219,7 @@ pub struct NativePeers {
     #[cfg(feature = "capture")]
     capture_owner: Option<Arc<RetainedCaptures>>,
     bytes: crate::byte_delivery::Receiver,
+    network_changes: watch::Receiver<u64>,
     cancel: watch::Sender<bool>,
     input: mpsc::Sender<Input>,
     task: JoinHandle<Result<()>>,
@@ -1129,8 +1130,11 @@ impl NativePeers {
         let capture_owner = retained.map(Arc::new);
         #[cfg(feature = "capture")]
         let retention = capture_owner.as_ref().map_or_else(std::sync::Weak::new, Arc::downgrade);
+        let transport = transport::Runtime::new(server_udp.clone());
+        let network_changes = transport.network_changes();
         let task = tokio::spawn(async move {
-            let transport = transport::Runtime::new(server_udp.clone());
+            #[cfg(not(target_os = "android"))]
+            transport.start_mobility_watcher().await;
             let mut d = Driver {
                 screen_copy: None,
                 limited_copies: LimitedCopies::default(),
@@ -1437,10 +1441,16 @@ impl NativePeers {
             #[cfg(feature = "capture")]
             capture_owner,
             bytes: readers,
+            network_changes,
             cancel,
             input,
             task,
         }
+    }
+    pub(crate) fn network_changes(&self) -> watch::Receiver<u64> {
+        let mut rx = self.network_changes.clone();
+        rx.borrow_and_update();
+        rx
     }
     pub(crate) async fn observe_preparation(&self, updates: PreparationUpdates) -> Result<()> {
         self.input.send(Input::ObservePreparation(updates)).await.map_err(|_| anyhow!("peers closed"))
@@ -3228,7 +3238,7 @@ impl Driver {
                 if udp.unsupported() || pending.signal(udp).is_err() {
                     self.stop_preparation(id, PreparationOutcome::Failed).await;
                 }
-            } else if matches!(udp, UdpSignal::Begin {} | UdpSignal::Offer { .. } | UdpSignal::Answer { .. } | UdpSignal::Ready {}) {
+            } else if matches!(udp, UdpSignal::Begin {} | UdpSignal::Offer { .. } | UdpSignal::Answer { .. } | UdpSignal::Ready { .. } | UdpSignal::Sync { .. }) {
                 let exchange = preparation::Exchange { pair: id, grant: grant.0, connection_id: pair.pc.instance };
                 self.send(exchange.command(UdpSignal::Unavailable {})).await;
             }

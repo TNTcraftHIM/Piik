@@ -350,3 +350,366 @@ async fn healthy_ice_restart_keeps_the_established_transport_while_consent_is_re
     runtime.close().await;
     result
 }
+
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn interface_change_triggers_ice_restart_preserving_dtls_and_sctp() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, exchange, open};
+    use netwatch::interfaces::State;
+
+    let initial_state = State::fake();
+    let fake_ip = initial_state
+        .interfaces
+        .values()
+        .next()
+        .unwrap()
+        .addrs()
+        .next()
+        .unwrap()
+        .addr();
+    let states = n0_watcher::Watchable::new(initial_state.clone());
+
+    let mut left_runtime = Runtime::new(None);
+    left_runtime.test_binds = Some(&["0.0.0.0:0", "127.0.0.1:0"]);
+    left_runtime.test_interfaces = Some(states.clone());
+    let mut net_changes = left_runtime.network_changes();
+
+    let right_runtime = Runtime::ipv4_loopback();
+    let pair = Uuid::new_v4();
+    let (left, mut left_events) = endpoint(&left_runtime, pair).await?;
+    let (right, mut right_events) = endpoint(&right_runtime, pair).await?;
+    let (send, receive) = open(&left, &right, &mut right_events).await?;
+
+    let result = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while left.call(|e| Ok(e.state.load(Ordering::Acquire) != PeerState::Connected as u8)).await? {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+
+        let (left_ufrag_before, left_fp_before) = left
+            .call(|e| {
+                Ok((
+                    e.rtc.direct_api().local_ice_credentials().ufrag,
+                    e.rtc.direct_api().local_dtls_fingerprint().to_string(),
+                ))
+            })
+            .await?;
+        let (right_ufrag_before, right_remote_fp_before) = right
+            .call(|e| {
+                Ok((
+                    e.rtc.direct_api().local_ice_credentials().ufrag,
+                    e.rtc
+                        .direct_api()
+                        .remote_dtls_fingerprint()
+                        .context("missing remote DTLS fingerprint")?
+                        .to_string(),
+                ))
+            })
+            .await?;
+        let left_instance = left.instance;
+
+        exchange(&send, &receive, "before-mobility").await?;
+        exchange(&receive, &send, "before-mobility-reply").await?;
+        while left_events.try_recv().is_ok() {}
+
+        // Simulate Wi-Fi IP disappearing and default route switching to cellular.
+        let mut next_state = initial_state.clone();
+        next_state.interfaces.clear();
+        next_state.default_route_interface = Some("cell0".into());
+        states.set(next_state).unwrap();
+
+        tokio::time::timeout(Duration::from_secs(3), net_changes.changed()).await??;
+        ensure!(*net_changes.borrow() >= 1, "network change counter did not advance");
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(event) = left_events.recv().await {
+                if matches!(event, Event::Negotiate(id) if id == pair) {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+            anyhow::bail!("left event stream closed before Negotiate")
+        })
+        .await??;
+
+        let (pending_restart, has_grace, fake_ip_still_local) = left
+            .call(move |e| {
+                Ok((
+                    e.ice_restart_pending,
+                    e.mobility_restart_until.is_some(),
+                    e.local_candidates.iter().any(|c| c.local().ip() == fake_ip),
+                ))
+            })
+            .await?;
+        ensure!(pending_restart, "interface change did not arm ice_restart_pending");
+        ensure!(has_grace, "interface change did not arm mobility_restart_until");
+        ensure!(!fake_ip_still_local, "disappeared interface candidate was not invalidated");
+
+        // Glare rollback must retain ice_restart_pending so the polite peer re-emits it.
+        let rolled_back_offer = left.offer().await?.context("missing initial restart offer")?;
+        ensure!(rolled_back_offer.kind == "offer");
+        left.rollback().await?;
+        ensure!(
+            left.call(|e| Ok(e.ice_restart_pending)).await?,
+            "rollback discarded pending ICE restart"
+        );
+
+        let Description { kind, sdp } = left
+            .offer()
+            .await?
+            .context("missing mobility restart offer after rollback")?;
+        let offer_sdp = sdp.context("missing mobility restart offer SDP")?;
+        ensure!(kind == "offer");
+        ensure!(
+            !offer_sdp.contains(&format!("a=ice-ufrag:{left_ufrag_before}")),
+            "restart offer reused old ice-ufrag"
+        );
+        ensure!(
+            !offer_sdp.contains(&fake_ip.to_string()),
+            "restart offer still advertised invalidated interface IP"
+        );
+
+        let Description { kind: ans_kind, sdp: ans_sdp } = right
+            .accept(kind, offer_sdp)
+            .await?
+            .context("missing restart answer")?;
+        let ans_sdp = ans_sdp.context("missing restart answer SDP")?;
+        left.accept(ans_kind, ans_sdp).await?;
+
+        let (left_ufrag_after, left_fp_after, pending_after) = left
+            .call(|e| {
+                Ok((
+                    e.rtc.direct_api().local_ice_credentials().ufrag,
+                    e.rtc.direct_api().local_dtls_fingerprint().to_string(),
+                    e.ice_restart_pending,
+                ))
+            })
+            .await?;
+        let (right_ufrag_after, right_remote_fp_after) = right
+            .call(|e| {
+                Ok((
+                    e.rtc.direct_api().local_ice_credentials().ufrag,
+                    e.rtc
+                        .direct_api()
+                        .remote_dtls_fingerprint()
+                        .context("missing remote DTLS fingerprint after restart")?
+                        .to_string(),
+                ))
+            })
+            .await?;
+        ensure!(left_ufrag_after != left_ufrag_before, "left ufrag did not rotate");
+        ensure!(right_ufrag_after != right_ufrag_before, "right ufrag did not rotate");
+        ensure!(!pending_after, "ice_restart_pending stayed set after answer");
+        ensure!(left.instance == left_instance, "transport instance changed across ICE restart");
+        ensure!(left_fp_after == left_fp_before, "local DTLS certificate changed");
+        ensure!(right_remote_fp_after == right_remote_fp_before, "remote DTLS fingerprint changed");
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while left
+                .call(|e| {
+                    Ok(!(e.state.load(Ordering::Acquire) == PeerState::Connected as u8
+                        && e.rtc.has_send_consent()
+                        && e.mobility_restart_until.is_none()))
+                })
+                .await?
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+
+        // Same SCTP DataChannel continues exchanging messages with zero PC teardown.
+        exchange(&send, &receive, "after-mobility").await?;
+        exchange(&receive, &send, "after-mobility-reply").await?;
+
+        // Verify consent-loss grace window: invalidating active candidate withdraws send consent,
+        // keeps media blocked (can_send_media == false) in Disconnected until deadline, then fails.
+        left.call(|e| {
+            e.mobility_restart_until = Some(Instant::now() + Duration::from_millis(250));
+            let local_candidates = e.local_candidates.clone();
+            for candidate in &local_candidates {
+                e.rtc.direct_api().invalidate_candidate(candidate);
+            }
+            e.drain();
+            ensure!(!e.rtc.has_send_consent(), "invalidation did not withdraw send consent");
+            ensure!(!e.can_send_media(), "unconsented media was permitted during mobility grace");
+            ensure!(e.rtc.is_alive(), "engine failed before mobility grace elapsed");
+            ensure!(
+                e.state.load(Ordering::Acquire) == PeerState::Disconnected as u8,
+                "engine did not report Disconnected during mobility grace"
+            );
+            Ok(())
+        })
+        .await?;
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while left
+                .call(|e| Ok(e.state.load(Ordering::Acquire) != PeerState::Failed as u8))
+                .await?
+            {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        ensure!(
+            left.call(|e| Ok(!e.rtc.is_alive())).await?,
+            "expired mobility grace did not fail transport"
+        );
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+
+    left.close().await?;
+    right.close().await?;
+    left_runtime.close().await;
+    right_runtime.close().await;
+    result
+}
+
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn speculative_turn_gate_skips_direct_p2p_and_activates_when_blocked() -> Result<()> {
+    use crate::peer::{tests::support::{endpoint, open}, IceServer};
+    use netwatch::interfaces::State;
+    use rtc_stun::message::{Message, MessageType, CLASS_REQUEST, METHOD_ALLOCATE};
+
+    async fn expect_turn_allocate(socket: &UdpSocket, limit: Duration) -> Result<()> {
+        let mut buf = [0u8; 2048];
+        let (size, _) = tokio::time::timeout(limit, socket.recv_from(&mut buf))
+            .await
+            .context("expected TURN Allocate request")??;
+        let mut msg = Message::new();
+        msg.unmarshal_binary(&buf[..size])?;
+        ensure!(
+            msg.typ == MessageType::new(METHOD_ALLOCATE, CLASS_REQUEST),
+            "unexpected STUN message type {:?}",
+            msg.typ
+        );
+        Ok(())
+    }
+
+    let make_turn_ice = |addr: SocketAddr| {
+        vec![IceServer {
+            urls: vec![format!("turn:{addr}")],
+            username: "user".into(),
+            credential: "pwd".into(),
+        }]
+    };
+
+    // 1. Healthy direct P2P connects fast -> cancels gate -> 0 TURN Allocate packets.
+    let direct_turn = UdpSocket::bind("127.0.0.1:0").await?;
+    let mut left_runtime = Runtime::new(None);
+    left_runtime.test_binds = Some(&["0.0.0.0:0", "127.0.0.1:0"]);
+    left_runtime.test_interfaces = Some(n0_watcher::Watchable::new(State::fake()));
+    left_runtime.test_speculative_turn_delay = Some(Duration::from_millis(400));
+    let right_runtime = Runtime::ipv4_loopback();
+
+    let pair = Uuid::new_v4();
+    let (events_tx, _left_events) = mpsc::channel(32);
+    let (_demand_tx, demand) = watch::channel(BandwidthDemand {
+        minimum_bps: 0,
+        desired_bps: Some(0),
+    });
+    let (left, _) = left_runtime
+        .add(
+            pair,
+            None,
+            events_tx,
+            Arc::default(),
+            Arc::new(AtomicU8::new(PeerState::New as u8)),
+            demand,
+            Arc::default(),
+            &make_turn_ice(direct_turn.local_addr()?),
+        )
+        .await?;
+    let (right, mut right_events) = endpoint(&right_runtime, pair).await?;
+    let (_send, _receive) = open(&left, &right, &mut right_events).await?;
+    ensure!(left.selected_direct().await?, "expected direct P2P path");
+    ensure!(
+        left.call(|e| Ok(e.turn_gate.is_none())).await?,
+        "direct connection did not cancel speculative TURN gate"
+    );
+    // Wait past the gate delay to prove the cancelled gate never allocates TURN.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut buf = [0u8; 2048];
+    ensure!(
+        matches!(direct_turn.try_recv(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "healthy direct P2P unexpectedly allocated TURN"
+    );
+    left.close().await?;
+    right.close().await?;
+    left_runtime.close().await;
+    right_runtime.close().await;
+
+    // 2. Direct path blocked (non-loopback host exists, no connectivity) ->
+    //    gate holds initial_candidates during delay, then activates TURN cleanly.
+    let blocked_turn = UdpSocket::bind("127.0.0.1:0").await?;
+    let mut blocked_runtime = Runtime::new(None);
+    blocked_runtime.test_binds = Some(&["0.0.0.0:0", "127.0.0.1:0"]);
+    blocked_runtime.test_interfaces = Some(n0_watcher::Watchable::new(State::fake()));
+    blocked_runtime.test_speculative_turn_delay = Some(Duration::from_millis(250));
+    let (events_tx, _events) = mpsc::channel(32);
+    let (_demand_tx, demand) = watch::channel(BandwidthDemand {
+        minimum_bps: 0,
+        desired_bps: Some(0),
+    });
+    let (blocked, _) = blocked_runtime
+        .add(
+            Uuid::new_v4(),
+            None,
+            events_tx,
+            Arc::default(),
+            Arc::new(AtomicU8::new(PeerState::New as u8)),
+            demand,
+            Arc::default(),
+            &make_turn_ice(blocked_turn.local_addr()?),
+        )
+        .await?;
+    ensure!(
+        blocked.initial_candidates.strong_count() >= 2,
+        "speculative TURN gate did not hold initial_candidates"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    ensure!(
+        matches!(blocked_turn.try_recv(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "TURN fired before speculative delay elapsed"
+    );
+    expect_turn_allocate(&blocked_turn, Duration::from_secs(2)).await?;
+    blocked.close().await?;
+    blocked_runtime.close().await;
+
+    // 3. Zero non-loopback direct host candidates -> TURN activates immediately (bypassing 3s gate).
+    let immediate_turn = UdpSocket::bind("127.0.0.1:0").await?;
+    let mut empty = State::fake();
+    empty.interfaces.clear();
+    let mut no_host_runtime = Runtime::new(None);
+    no_host_runtime.test_binds = Some(&["0.0.0.0:0"]);
+    no_host_runtime.test_interfaces = Some(n0_watcher::Watchable::new(empty));
+    // Leave test_speculative_turn_delay = None (full 3.0 s production delay).
+    let (events_tx, _events) = mpsc::channel(32);
+    let (_demand_tx, demand) = watch::channel(BandwidthDemand {
+        minimum_bps: 0,
+        desired_bps: Some(0),
+    });
+    let (no_host, _) = no_host_runtime
+        .add(
+            Uuid::new_v4(),
+            None,
+            events_tx,
+            Arc::default(),
+            Arc::new(AtomicU8::new(PeerState::New as u8)),
+            demand,
+            Arc::default(),
+            &make_turn_ice(immediate_turn.local_addr()?),
+        )
+        .await?;
+    expect_turn_allocate(&immediate_turn, Duration::from_millis(1000)).await?;
+    no_host.close().await?;
+    no_host_runtime.close().await;
+
+    Ok(())
+}

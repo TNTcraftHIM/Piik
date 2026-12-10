@@ -61,10 +61,21 @@ const RANDOM_PACKET_INTERVAL: Duration = Duration::from_millis(2);
 const POOL_PRIMING_INTERVAL: Duration = Duration::from_millis(5);
 // Classify the initial mappings and, when useful, sample more sockets.
 const SURVEY_REPLY_GRACE: Duration = Duration::from_millis(1500);
+// Bound waiting for the first usable reply on wider survey sockets (1..7): clears rtc-stun's
+// 1800 ms 4th attempt while preventing multi-second silent-server stalls.
+const WIDER_FIRST_REPLY_BOUND: Duration = Duration::from_millis(2000);
 // Tightly bounded RFC 5780 CHANGE-REQUEST + same-IP dual-port probing when OTHER-ADDRESS is present.
 const RFC5780_FILTERING_BOUND: Duration = Duration::from_millis(180);
 const RFC5780_RETRANSMIT: Duration = Duration::from_millis(80);
 const RFC5780_TOTAL_BOUND: Duration = Duration::from_millis(300);
+// Fast throwaway STUN re-anchor / bracketing probes for busy shared NAT cursors.
+const QUICK_STUN_BOUND: Duration = Duration::from_millis(150);
+const QUICK_STUN_RETRANSMIT: Duration = Duration::from_millis(60);
+const BUSY_CURSOR_PER_SECOND: f64 = 50.0;
+const VERY_BUSY_CURSOR_PER_SECOND: f64 = 200.0;
+const VERY_BUSY_BRACKET_SOCKETS: usize = 16;
+const SYNC_MIN_RTT_MS: u32 = 4;
+const SYNC_MAX_RTT_MS: u32 = 2000;
 const SOURCE_BOUND: Duration = Duration::from_secs(5);
 // Sockets toward the peer open about this long after the survey: the observations cross first.
 const OPENING_LEAD: Duration = Duration::from_millis(300);
@@ -96,7 +107,7 @@ async fn reserve_pool(
             biased;
             permit = &mut acquire => return Ok((permit?, ready_received)),
             msg = incoming.recv() => match msg {
-                Some(UdpSignal::Ready {}) if accept_ready && !ready_received => {
+                Some(UdpSignal::Ready { .. }) if accept_ready && !ready_received => {
                     ready_received = true;
                 }
                 _ => bail!("preparation ended waiting for capacity"),
@@ -127,12 +138,16 @@ fn observed_round(targets: &[SocketAddrV4], round: u64, active: bool) -> Option<
 }
 
 // Ready adds range eligibility; it is not an acknowledgement of an exact winner.
-fn receive_check_signal(message: Option<UdpSignal>, accepting_ready: bool, peer_complete: &mut bool) -> Result<bool> {
+fn receive_check_signal(
+    message: Option<UdpSignal>,
+    accepting_ready: bool,
+    peer_complete: &mut bool,
+) -> Result<Option<Option<UdpWindow>>> {
     match message {
-        Some(UdpSignal::Ready {}) if accepting_ready => Ok(true),
+        Some(UdpSignal::Ready { bracket, .. }) if accepting_ready => Ok(Some(bracket)),
         Some(UdpSignal::Complete) if !*peer_complete => {
             *peer_complete = true;
-            Ok(false)
+            Ok(None)
         }
         _ => bail!("expected peer preparation completion"),
     }
@@ -363,6 +378,8 @@ async fn exchange_observations(
     bound_source: Arc<OnceLock<Ipv4Addr>>,
 ) -> Result<(Survey, Observation, Option<UdpNatProfile>)> {
     let (local, reading, retained) = observe_survey(exchange, servers, bound_source).await?;
+    let began = reading.began();
+    let answered_stun = reading.answered_stun();
     let (mut observation, mut profile) = reading.classify_with_profile();
     // Only a forecast that named ports needs to reserve the runtime's next ports.
     let turn = matches!(observation, Observation::Named { .. }).then_some(turn);
@@ -383,12 +400,13 @@ async fn exchange_observations(
         Some((secret, remote, remote_profile))
     };
     let turn = turn.filter(|_| matches!(observation, Observation::Named { .. }));
-    let (secret, remote, remote_profile) = if let Some((secret, remote, remote_profile)) = offer {
+    let (secret, remote, remote_profile, answer_sent) = if let Some((secret, remote, remote_profile)) = offer {
+        let answer_sent = Instant::now();
         exchange.send(commands, UdpSignal::Answer {
             observation: observation.clone(),
             profile: profile.clone(),
         }).await?;
-        (secret, remote, remote_profile)
+        (secret, remote, remote_profile, Some(answer_sent))
     } else {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret)
@@ -406,11 +424,26 @@ async fn exchange_observations(
         let Some(UdpSignal::Answer { observation, profile }) = incoming.recv().await else {
             bail!("expected UDP preparation answer");
         };
-        (secret, observation, profile)
+        (secret, observation, profile, None)
     };
+    let model = extract_model(&observation, profile.as_ref());
     let mut preparation = Preparation::new(exchange, secret, local, Instant::now() + PHASE_BOUND)?;
     preparation.turn = turn;
-    Ok((Survey { preparation, initiator, observation, profile, retained }, remote, remote_profile))
+    Ok((
+        Survey {
+            preparation,
+            initiator,
+            observation,
+            profile,
+            model,
+            began,
+            answered_stun,
+            answer_sent,
+            retained,
+        },
+        remote,
+        remote_profile,
+    ))
 }
 
 #[cfg(test)]
@@ -470,6 +503,10 @@ pub struct Survey {
     initiator: bool,
     pub observation: Observation,
     profile: Option<UdpNatProfile>,
+    model: Option<Model>,
+    began: Instant,
+    answered_stun: Option<SocketAddrV4>,
+    answer_sent: Option<Instant>,
     retained: Option<UdpSocket>,
 }
 pub struct Prepared {
@@ -524,13 +561,30 @@ enum SurveyReading {
     Fixed {
         observation: Observation,
         filtering: Filtering,
+        began: Instant,
+        answered_stun: Option<SocketAddrV4>,
     },
     Varying {
         samples: Vec<Sample>,
         endpoints: Vec<SocketAddrV4>,
         filtering: Filtering,
         began: Instant,
+        answered_stun: Option<SocketAddrV4>,
     },
+}
+
+impl SurveyReading {
+    fn began(&self) -> Instant {
+        match *self {
+            Self::Fixed { began, .. } | Self::Varying { began, .. } => began,
+        }
+    }
+
+    fn answered_stun(&self) -> Option<SocketAddrV4> {
+        match *self {
+            Self::Fixed { answered_stun, .. } | Self::Varying { answered_stun, .. } => answered_stun,
+        }
+    }
 }
 
 fn wire_granularity(granularity: Granularity) -> UdpGranularity {
@@ -619,6 +673,133 @@ fn reconstruct_profile(observation: &Observation, wire: &UdpNatProfile) -> Optio
     Some(Profile { granularity, filtering, allocation })
 }
 
+fn extract_model(observation: &Observation, profile: Option<&UdpNatProfile>) -> Option<Model> {
+    match reconstruct_profile(observation, profile?)?.allocation {
+        Allocation::Cursors { model, .. } => Some(model),
+        _ => None,
+    }
+}
+
+/// Sends one tightly bounded throwaway STUN Binding Request on a fresh ephemeral UDP socket
+/// (`<= 150 ms` total, with one retransmit at `60 ms`) and returns its usable public IPv4 mapping.
+async fn quick_stun_probe(local: Ipv4Addr, server: SocketAddrV4) -> Option<SocketAddrV4> {
+    let socket = UdpSocket::bind((local, 0)).await.ok()?;
+    let mut tx = [0u8; 12];
+    getrandom::fill(&mut tx).ok()?;
+    let packet = piik_nat::stun::request(tx);
+    let start = Instant::now();
+    let deadline = start + QUICK_STUN_BOUND;
+    let mut retransmit_at = Some(start + QUICK_STUN_RETRANSMIT);
+    socket.send_to(&packet, server).await.ok()?;
+    let mut buf = [0u8; 1024];
+    loop {
+        tokio::select! {
+            _ = sleep_until(deadline.into()) => return None,
+            _ = async { sleep_until(retransmit_at.unwrap().into()).await }, if retransmit_at.is_some() => {
+                retransmit_at = None;
+                let _ = socket.send_to(&packet, server).await;
+            }
+            received = recv_datagram(&socket, &mut buf) => {
+                let Ok((n, SocketAddr::V4(peer))) = received else { return None };
+                if peer != server {
+                    continue;
+                }
+                if let Some(SocketAddr::V4(mapped)) = piik_nat::stun::mapped(&buf[..n], tx) {
+                    return usable_mapping(&mapped).then_some(mapped);
+                }
+            }
+        }
+    }
+}
+
+/// Computes the non-wrapping window of ports strictly between `pre` and `post` along `step`
+/// when both mappings share the same usable public IPv4 and have modular distance in `1..=256`.
+fn bracket_window(
+    pre: SocketAddrV4,
+    post: SocketAddrV4,
+    step: i16,
+    expected_ip: Option<Ipv4Addr>,
+) -> Option<UdpWindow> {
+    if !usable_mapping(&pre)
+        || !usable_mapping(&post)
+        || pre.ip() != post.ip()
+        || expected_ip.is_some_and(|ip| ip != *pre.ip())
+        || step == 0
+    {
+        return None;
+    }
+    let span = i64::from(piik_nat::mapping::PORT_SPAN);
+    let step_i64 = i64::from(step);
+    let step_abs = step_i64.abs();
+    let forward = if step_i64 > 0 {
+        (i64::from(post.port()) - i64::from(pre.port())).rem_euclid(span)
+    } else {
+        (i64::from(pre.port()) - i64::from(post.port())).rem_euclid(span)
+    };
+    if forward == 0 || forward % step_abs != 0 {
+        return None;
+    }
+    let steps = forward / step_abs;
+    if !(2..=i64::from(piik_nat::plan::NAMED_PACKETS)).contains(&steps) {
+        return None;
+    }
+    let first = i64::from(pre.port()) + step_i64;
+    let count = (steps - 1) as u16;
+    let last = first + step_i64 * i64::from(count - 1);
+    if !(1024..=65535).contains(&first)
+        || !(1024..=65535).contains(&last)
+        || last + step_i64 != i64::from(post.port())
+    {
+        return None;
+    }
+    let window = UdpWindow { first: first as u16, step, count };
+    window.valid().then_some(window)
+}
+
+fn stratified_window_ports(window: UdpWindow) -> Vec<u16> {
+    if !window.valid() {
+        return Vec::new();
+    }
+    let (first, step) = (i32::from(window.first), i32::from(window.step));
+    piik_nat::search::block_order(0, window.count - 1, 0)
+        .into_iter()
+        .map(|index| (first + step * i32::from(index)) as u16)
+        .collect()
+}
+
+/// Prepends `window`'s ports in bit-reversed stratified order at `from`, deduplicating against
+/// already-scheduled and remaining targets while keeping full-range fallback intact.
+/// Returns how many net new targets were added to `targets`.
+fn prepend_bracket_targets(targets: &mut Vec<SocketAddrV4>, from: usize, window: UdpWindow) -> usize {
+    let Some(address) = targets.first().map(|target| *target.ip()) else {
+        return 0;
+    };
+    let bracket_targets: Vec<SocketAddrV4> = stratified_window_ports(window)
+        .into_iter()
+        .map(|port| SocketAddrV4::new(address, port))
+        .collect();
+    if bracket_targets.is_empty() {
+        return 0;
+    }
+    let old_len = targets.len();
+    let split = from.min(old_len);
+    let mut updated = Vec::with_capacity(old_len + bracket_targets.len());
+    updated.extend_from_slice(&targets[..split]);
+    let mut seen: std::collections::HashSet<SocketAddrV4> = updated.iter().copied().collect();
+    for target in bracket_targets {
+        if seen.insert(target) {
+            updated.push(target);
+        }
+    }
+    for target in targets[split..].iter().copied() {
+        if seen.insert(target) {
+            updated.push(target);
+        }
+    }
+    *targets = updated;
+    targets.len().saturating_sub(old_len)
+}
+
 impl SurveyReading {
     #[cfg(test)]
     fn classify(&self) -> Observation {
@@ -627,7 +808,7 @@ impl SurveyReading {
 
     fn classify_with_profile(&self) -> (Observation, Option<UdpNatProfile>) {
         let (samples, endpoints, filtering, began) = match self {
-            Self::Fixed { observation, filtering } => {
+            Self::Fixed { observation, filtering, .. } => {
                 let wire_profile = match observation {
                     Observation::Stable { .. } | Observation::Observed { .. } => Some(UdpNatProfile {
                         granularity: UdpGranularity::EndpointIndependent,
@@ -640,7 +821,7 @@ impl SurveyReading {
                 };
                 return (observation.clone(), wire_profile);
             }
-            Self::Varying { samples, endpoints, filtering, began } => {
+            Self::Varying { samples, endpoints, filtering, began, .. } => {
                 (samples, endpoints, *filtering, began)
             }
         };
@@ -901,9 +1082,14 @@ async fn observe_survey(
     let destinations = stream::iter([first]).chain(servers);
     bindings(
         &socket, destinations, &mut diagnostics.asked, &mut diagnostics.observations,
-        Some(&mut elsewheres), Some(&mut diagnostics.sends), Some(SURVEY_REPLY_GRACE),
+        Some(&mut elsewheres), Some(&mut diagnostics.sends), None, Some(SURVEY_REPLY_GRACE),
     ).await?;
     let observations = &diagnostics.observations;
+    let answered_stun = diagnostics
+        .asked
+        .iter()
+        .zip(observations)
+        .find_map(|((server, _), seen)| seen.map(|_| *server));
     let mut endpoints = Vec::new();
     for endpoint in observations.iter().flatten() {
         if !endpoints.contains(endpoint) {
@@ -938,22 +1124,28 @@ async fn observe_survey(
         SurveyReading::Fixed {
             observation: Observation::MultipleAddresses { endpoints },
             filtering,
+            began,
+            answered_stun,
         }
     } else if endpoints.len() > 1 {
         varying(
             local, &socket, &diagnostics.asked, observations, endpoints, filtering, extra_sample,
-            began,
+            began, answered_stun,
         )
         .await?
     } else if observations.iter().all(|seen| *seen == Some(first)) {
         SurveyReading::Fixed {
             observation: Observation::Stable { address: *first.ip(), port: first.port() },
             filtering,
+            began,
+            answered_stun,
         }
     } else {
         SurveyReading::Fixed {
             observation: Observation::Observed { address: *first.ip(), port: first.port() },
             filtering,
+            began,
+            answered_stun,
         }
     };
     Ok((local, reading, Some(socket)))
@@ -971,6 +1163,7 @@ async fn varying(
     filtering: Filtering,
     extra_sample: Option<Sample>,
     began: Instant,
+    answered_stun: Option<SocketAddrV4>,
 ) -> Result<SurveyReading> {
     let SocketAddr::V4(own) = socket.local_addr()? else { bail!("IPv4 survey socket required") };
     let answered: Vec<SocketAddrV4> =
@@ -990,10 +1183,11 @@ async fn varying(
             seen,
             None,
             None,
+            Some(WIDER_FIRST_REPLY_BOUND),
             Some(SURVEY_REPLY_GRACE),
         ).await
     }).collect();
-    // Each wider socket waits for its first usable reply or transaction exhaustion.
+    // Each wider socket waits up to its first-reply bound, then its reply grace after a usable reply.
     // A socket that could not ask adds nothing: with too few mappings the ports are not named.
     asking.for_each(|_| async {}).await;
     let read = |socket: usize, local_port: u16, sent: &[(SocketAddrV4, Instant)], seen: &[Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS]| {
@@ -1012,7 +1206,7 @@ async fn varying(
     for (index, (port, sent, seen)) in more.iter().enumerate() {
         samples.extend(read(index + 1, *port, sent, seen));
     }
-    Ok(SurveyReading::Varying { samples, endpoints, filtering, began })
+    Ok(SurveyReading::Varying { samples, endpoints, filtering, began, answered_stun })
 }
 
 /// An observation in the terms the two sides' parts are read from.
@@ -1032,12 +1226,15 @@ enum CheckMode {
     /// Ordinary directed rounds (`Send`, `Meet`, or measured fallback).
     /// Binds `fresh_sockets` when `retained` is `None`.
     Directed { fresh_sockets: usize, await_ready: bool },
+    /// RTT-synchronized 3.1 `Action::Meet` opening: exchanges `Ready` -> `Sync`,
+    /// recomputes both sides' meet ports for simultaneous opening, then opens `MEET_SOCKETS`.
+    SyncedMeet { remote_model: Model },
     /// Send 1 priming packet toward `targets[0]`, emit `Ready`, and accept + reply +
     /// return-challenge any authenticated `BINDING_REQUEST` from `*targets[0].ip()` (port >= 1024).
     PrimeAndAccept,
     /// Open `sockets` pool sockets (plus optional retained socket), prime socket `i` toward
     /// `targets[i % targets.len()]`, and emit `Ready` after `ready_after`.
-    Pool { sockets: usize, ready_after: usize },
+    Pool { sockets: usize, ready_after: usize, bracket_step: Option<i16> },
     /// Wait for peer `Ready` (unless `early_targets` is non-empty) and pace `targets` at 2 ms.
     Search,
     /// Open `sockets` sockets, synchronize via a symmetric `Ready` barrier, and pace `flows` at 2 ms.
@@ -1116,6 +1313,7 @@ impl ProbePlan {
                         Observation::MultipleAddresses { .. } => RANDOM_PORTS + 1,
                         _ => RANDOM_PORTS,
                     },
+                    bracket_step: None,
                 },
             },
             None if local.valid() => Self {
@@ -1129,6 +1327,7 @@ impl ProbePlan {
 
     fn from_hyperplan(
         local_prof: &Profile,
+        remote_prof: &Profile,
         remote: &Observation,
         action: Option<Action>,
         peer_action: Option<&Action>,
@@ -1167,7 +1366,23 @@ impl ProbePlan {
                 } else {
                     targets.into_iter().map(at).collect()
                 };
-                let ready_after = if matches!(local_prof.allocation, Allocation::Cursors { .. }) {
+                let busy_cursor = match &local_prof.allocation {
+                    Allocation::Cursors {
+                        model: Model { allocator: Allocator::Cursors(cursors), .. },
+                        ..
+                    } if cursors.len() == 1 && cursors[0].per_second() > BUSY_CURSOR_PER_SECOND => {
+                        Some(&cursors[0])
+                    }
+                    _ => None,
+                };
+                let ready_after = if let Some(cursor) = busy_cursor {
+                    let batch = if cursor.per_second() > VERY_BUSY_CURSOR_PER_SECOND {
+                        VERY_BUSY_BRACKET_SOCKETS
+                    } else {
+                        usize::from(READY_SOCKETS)
+                    };
+                    batch.min(pool_sockets)
+                } else if matches!(local_prof.allocation, Allocation::Cursors { .. }) {
                     usize::from(READY_SOCKETS).min(pool_sockets)
                 } else {
                     pool_sockets
@@ -1175,14 +1390,25 @@ impl ProbePlan {
                 Self {
                     targets: pool_targets,
                     early_targets: Vec::new(),
-                    mode: CheckMode::Pool { sockets: pool_sockets, ready_after },
+                    mode: CheckMode::Pool {
+                        sockets: pool_sockets,
+                        ready_after,
+                        bracket_step: busy_cursor.map(|cursor| cursor.step),
+                    },
                 }
             }
-            Some(Action::Meet { port }) => Self {
-                targets: vec![at(port)],
-                early_targets: Vec::new(),
-                mode: CheckMode::Directed { fresh_sockets: usize::from(MEET_SOCKETS), await_ready: false },
-            },
+            Some(Action::Meet { port }) => {
+                let mode = match &remote_prof.allocation {
+                    Allocation::Cursors { model, .. } => CheckMode::SyncedMeet {
+                        remote_model: model.clone(),
+                    },
+                    _ => CheckMode::Directed {
+                        fresh_sockets: usize::from(MEET_SOCKETS),
+                        await_ready: false,
+                    },
+                };
+                Self { targets: vec![at(port)], early_targets: Vec::new(), mode }
+            }
             Some(Action::BlockCollide { targets, sockets, total_flows }) => {
                 let mut seed_bytes = [0u8; 2];
                 getrandom::fill(&mut seed_bytes)
@@ -1291,8 +1517,12 @@ impl Survey {
                     let needs_turn = local_cursors
                         && !matches!(action, None | Some(Action::Send { .. }))
                         && (!matches!(action, Some(Action::Search { .. })) || peer_aims_at_local_search);
+                    if let Allocation::Cursors { ref model, .. } = local_prof.allocation {
+                        self.model.get_or_insert_with(|| model.clone());
+                    }
                     let plan = ProbePlan::from_hyperplan(
                         &local_prof,
+                        &remote_prof,
                         remote,
                         action,
                         peer_action.as_ref(),
@@ -1422,7 +1652,7 @@ impl Survey {
 
     async fn run_checks<F>(
         self,
-        plan: ProbePlan,
+        mut plan: ProbePlan,
         commands: &mpsc::Sender<NativeEvent>,
         incoming: &mut mpsc::Receiver<UdpSignal>,
         mut bind_socket: impl FnMut() -> F,
@@ -1432,7 +1662,12 @@ impl Survey {
     {
         let Survey {
             mut preparation,
+            initiator,
             observation,
+            mut model,
+            began,
+            answered_stun,
+            answer_sent,
             retained,
             ..
         } = self;
@@ -1440,12 +1675,13 @@ impl Survey {
         preparation.exchange.step(PreparationStep::Checks);
         let (is_directed, await_ready) = match plan.mode {
             CheckMode::Directed { await_ready, .. } => (true, await_ready),
+            CheckMode::SyncedMeet { .. } => (true, false),
             _ => (false, false),
         };
         let is_prime_accept = matches!(plan.mode, CheckMode::PrimeAndAccept);
-        let (pool_sockets, ready_after) = match plan.mode {
-            CheckMode::Pool { sockets, ready_after } => (sockets, Some(ready_after)),
-            _ => (0, None),
+        let (pool_sockets, ready_after, bracket_step) = match plan.mode {
+            CheckMode::Pool { sockets, ready_after, bracket_step } => (sockets, Some(ready_after), bracket_step),
+            _ => (0, None, None),
         };
         let is_pool = ready_after.is_some();
         let is_search = matches!(plan.mode, CheckMode::Search);
@@ -1462,6 +1698,101 @@ impl Survey {
             checks: PreparationChecks::default(),
         };
         let checks = &mut diagnostics.checks;
+        // RTT-synchronized 3.1 `Action::Meet`: synchronize opening instant and refresh busy cursors.
+        let mut meet_open_at: Option<Instant> = None;
+        if let CheckMode::SyncedMeet { ref mut remote_model } = plan.mode {
+            if initiator {
+                let mut probe_ms = 0u32;
+                let mut anchor = None;
+                if let (Some(server), Some(local_model)) = (answered_stun, model.as_mut()) {
+                    if let Allocator::Cursors(cursors) = &mut local_model.allocator {
+                        if cursors.len() == 1 && cursors[0].per_second() > BUSY_CURSOR_PER_SECOND {
+                            let probe_start = Instant::now();
+                            if let Some(mapped) = quick_stun_probe(preparation.local, server).await {
+                                if *mapped.ip() == local_model.address {
+                                    let at_ms = began.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                                    cursors[0].last = mapped.port();
+                                    cursors[0].at_ms = at_ms;
+                                    anchor = Some(mapped.port());
+                                }
+                            }
+                            probe_ms = probe_start.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                        }
+                    }
+                }
+                let began_ms = began.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                preparation.exchange.send(commands, UdpSignal::Ready {
+                    elapsed_ms: Some(began_ms),
+                    probe_ms: Some(probe_ms),
+                    anchor,
+                    bracket: None,
+                }).await?;
+                checks.ready_sent = true;
+                let Some(UdpSignal::Sync { meet_port, .. }) = incoming.recv().await else {
+                    bail!("expected peer meet synchronization");
+                };
+                ensure!(meet_port >= 1024, "invalid peer meet port");
+                plan.targets[0].set_port(meet_port);
+            } else {
+                let Some(UdpSignal::Ready { elapsed_ms, probe_ms, anchor, .. }) = incoming.recv().await else {
+                    bail!("expected peer meet readiness");
+                };
+                checks.ready_received = true;
+                let raw_rtt_ms: u32 = answer_sent
+                    .map(|sent| sent.elapsed().as_millis().try_into().unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+                let rtt_ms = raw_rtt_ms
+                    .saturating_sub(probe_ms.unwrap_or(0))
+                    .clamp(SYNC_MIN_RTT_MS, SYNC_MAX_RTT_MS);
+                let mut resp_probe_ms = 0u32;
+                if let (Some(server), Some(local_model)) = (answered_stun, model.as_mut()) {
+                    if let Allocator::Cursors(cursors) = &mut local_model.allocator {
+                        if cursors.len() == 1 && cursors[0].per_second() > BUSY_CURSOR_PER_SECOND {
+                            let probe_start = Instant::now();
+                            if let Some(mapped) = quick_stun_probe(preparation.local, server).await {
+                                if *mapped.ip() == local_model.address {
+                                    let at_ms = began.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                                    cursors[0].last = mapped.port();
+                                    cursors[0].at_ms = at_ms;
+                                }
+                            }
+                            resp_probe_ms = probe_start.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                        }
+                    }
+                }
+                let responder_elapsed: u32 = began.elapsed().as_millis().try_into().unwrap_or(u32::MAX);
+                let half_rtt = rtt_ms / 2;
+                let responder_meet = model
+                    .as_ref()
+                    .and_then(|local_model| local_model.meet(responder_elapsed.saturating_add(half_rtt), MEET_SOCKETS))
+                    .or_else(|| match &observation {
+                        Observation::Named { meet, .. } => Some(*meet),
+                        _ => None,
+                    })
+                    .ok_or_else(|| anyhow::anyhow!("missing local meet port"))?;
+                if let Some(anchor_port) = anchor {
+                    if let Allocator::Cursors(cursors) = &mut remote_model.allocator {
+                        if cursors.len() == 1 {
+                            cursors[0].last = anchor_port;
+                            if let Some(init_elapsed) = elapsed_ms {
+                                cursors[0].at_ms = init_elapsed;
+                            }
+                        }
+                    }
+                }
+                let initiator_meet = elapsed_ms
+                    .and_then(|init_elapsed| {
+                        remote_model.meet(
+                            init_elapsed.saturating_add(rtt_ms).saturating_add(resp_probe_ms),
+                            MEET_SOCKETS,
+                        )
+                    })
+                    .unwrap_or_else(|| plan.targets[0].port());
+                plan.targets[0].set_port(initiator_meet);
+                preparation.exchange.send(commands, UdpSignal::Sync { rtt_ms, meet_port: responder_meet }).await?;
+                meet_open_at = Some(Instant::now() + Duration::from_millis(u64::from(half_rtt)));
+            }
+        }
         // Declared before sockets/readers: release capacity only after their
         // retirement, including cancellation of this entire future.
         let mut _budget = None;
@@ -1493,6 +1824,7 @@ impl Survey {
         if let Some(socket) = retained { sockets.push(Arc::new(socket)); checks.socket_count += 1; }
         let bind_count = match &plan.mode {
             CheckMode::Directed { fresh_sockets, .. } if !retained_socket => *fresh_sockets,
+            CheckMode::SyncedMeet { .. } if !retained_socket => usize::from(MEET_SOCKETS),
             CheckMode::PrimeAndAccept | CheckMode::Search if !retained_socket => 1,
             CheckMode::Pool { sockets, .. } if !optional_pool => *sockets,
             CheckMode::BlockCollide { sockets, .. } => *sockets,
@@ -1537,7 +1869,7 @@ impl Survey {
             }
             CheckMode::BlockCollide { flows, .. } => flows.len() + CHECK_PACKET_BUDGET,
             CheckMode::PrimeAndAccept => CHECK_PACKET_BUDGET,
-            CheckMode::Directed { .. } => {
+            CheckMode::Directed { .. } | CheckMode::SyncedMeet { .. } => {
                 CHECK_PACKET_BUDGET.max(sockets.len() * (CHECK_ROUNDS as usize + 2))
             }
         } + if early { CHECK_ROUNDS as usize } else { 0 };
@@ -1551,10 +1883,23 @@ impl Survey {
             CheckMode::Directed { fresh_sockets, .. } if !retained_socket && *fresh_sockets > 1 => {
                 sockets.len()
             }
+            CheckMode::SyncedMeet { .. } if !retained_socket => sockets.len(),
             _ => 0,
         };
         let mut pacer = if prime_first > 1 || (is_pool && !optional_pool && prime_first < sockets.len()) {
             Some(Deadline::new()?)
+        } else {
+            None
+        };
+        if let Some(open_at) = meet_open_at {
+            sleep_until(open_at.into()).await;
+        }
+        let pre_bracket = if is_pool && !optional_pool && prime_first > 0 {
+            if let (Some(_), Some(server)) = (bracket_step, answered_stun) {
+                quick_stun_probe(preparation.local, server).await
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -1582,14 +1927,30 @@ impl Survey {
             }
         }
         if is_prime_accept || (is_pool && !optional_pool) {
-            preparation.exchange.send(commands, UdpSignal::Ready {}).await?;
+            let bracket = if is_pool {
+                if let (Some(step), Some(server), Some(pre)) = (bracket_step, answered_stun, pre_bracket) {
+                    quick_stun_probe(preparation.local, server)
+                        .await
+                        .and_then(|post| bracket_window(pre, post, step, observation.address()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            preparation.exchange.send(commands, UdpSignal::Ready {
+                elapsed_ms: None,
+                probe_ms: None,
+                anchor: None,
+                bracket,
+            }).await?;
             checks.ready_sent = true;
         } else if is_collide {
-            preparation.exchange.send(commands, UdpSignal::Ready {}).await?;
+            preparation.exchange.send(commands, UdpSignal::ready()).await?;
             checks.ready_sent = true;
             if !collide_ready_received {
                 ensure!(
-                    matches!(incoming.recv().await, Some(UdpSignal::Ready {})),
+                    matches!(incoming.recv().await, Some(UdpSignal::Ready { .. })),
                     "expected peer collision readiness"
                 );
             }
@@ -1597,9 +1958,18 @@ impl Survey {
             deadline = Some(Instant::now() + PHASE_BOUND);
         } else if await_ready || (is_search && !early) {
             // No clock for Search: the peer's pool may itself be waiting for its sockets.
-            ensure!(matches!(incoming.recv().await, Some(UdpSignal::Ready {})), "expected peer pool readiness");
+            let Some(UdpSignal::Ready { bracket, .. }) = incoming.recv().await else {
+                bail!("expected peer pool readiness");
+            };
             checks.ready_received = true;
             if is_search {
+                if let Some(window) = bracket {
+                    let added = prepend_bracket_targets(&mut plan.targets, 0, window);
+                    requests_left += added;
+                    if plan.targets.len() > 1 {
+                        selected = None;
+                    }
+                }
                 deadline = Some(Instant::now() + PHASE_BOUND);
             }
         }
@@ -1628,9 +1998,9 @@ impl Survey {
         let ordinary_deadline = deadline;
         let exact = early.then_some(preparation.expires);
         let mut sent_to_target: HashMap<(usize, SocketAddrV4), Message> = HashMap::new();
-        let collide_flows: &[(usize, SocketAddrV4)] = match &plan.mode {
-            CheckMode::BlockCollide { flows, .. } => flows.as_slice(),
-            _ => &[],
+        let collide_flows: Vec<(usize, SocketAddrV4)> = match &mut plan.mode {
+            CheckMode::BlockCollide { flows, .. } => std::mem::take(flows),
+            _ => Vec::new(),
         };
         let mut winner = None;
         let mut peer_complete = false;
@@ -1745,7 +2115,7 @@ impl Survey {
                     permit = commands.reserve(),
                         if optional_pool && !pool_ready && _budget.is_some() &&
                            primed == sockets.len() && winner.is_none() => {
-                        permit?.send(preparation.exchange.signal(UdpSignal::Ready {}));
+                        permit?.send(preparation.exchange.signal(UdpSignal::ready()));
                         checks.ready_sent = true;
                         next_send = Instant::now();
                     },
@@ -1812,8 +2182,12 @@ impl Survey {
                         next_send += if random { RANDOM_PACKET_INTERVAL } else { Duration::ZERO };
                     },
                     message = incoming.recv(), if !peer_complete || (early && is_search && !search_ready) => {
-                        if receive_check_signal(message, early && is_search && !search_ready, &mut peer_complete)? {
+                        if let Some(bracket) = receive_check_signal(message, early && is_search && !search_ready, &mut peer_complete)? {
                             checks.ready_received = true;
+                            if let Some(window) = bracket {
+                                let added = prepend_bracket_targets(&mut plan.targets, probe, window);
+                                requests_left += added;
+                            }
                             next_send = Instant::now();
                             deadline = Some(next_send + PHASE_BOUND);
                         }
@@ -2069,12 +2443,14 @@ async fn bindings(
     observations: &mut [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS],
     mut elsewheres: Option<&mut [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS]>,
     mut survey_sends: Option<&mut SurveySends>,
+    first_reply_bound: Option<Duration>,
     sample_grace: Option<Duration>,
 ) -> Result<()> {
     let local = socket.local_addr()?;
     let mut clients: Vec<(SocketAddrV4, Option<Client>)> = Vec::with_capacity(Observation::SURVEY_DESTINATIONS);
     let mut servers = Some(servers);
-    let mut sample_until: Option<Instant> = None;
+    let mut sample_until: Option<Instant> = first_reply_bound.map(|d| Instant::now() + d);
+    let mut usable_seen = false;
     loop {
         let mut next_timeout = None;
         // Each destination sends before another is admitted, so replies fill slots in first-send order.
@@ -2102,8 +2478,9 @@ async fn bindings(
                                         }
                                     }
                                 }
-                                if let Some(grace) = sample_grace {
-                                    sample_until.get_or_insert_with(|| Instant::now() + grace);
+                                if !usable_seen {
+                                    usable_seen = true;
+                                    sample_until = sample_grace.map(|g| Instant::now() + g);
                                 }
                             }
                         }
@@ -2210,15 +2587,15 @@ pub(super) mod tests {
         assert!(!plan.observed_on_retained(0, other));
 
         let mut peer_complete = false;
-        assert!(!receive_check_signal(Some(UdpSignal::Complete), true, &mut peer_complete)?);
+        assert!(receive_check_signal(Some(UdpSignal::Complete), true, &mut peer_complete)?.is_none());
         assert!(peer_complete);
-        assert!(receive_check_signal(Some(UdpSignal::Ready {}), true, &mut peer_complete)?);
+        assert!(receive_check_signal(Some(UdpSignal::ready()), true, &mut peer_complete)?.is_some());
         assert!(peer_complete);
 
         let mut peer_complete = false;
-        assert!(receive_check_signal(Some(UdpSignal::Ready {}), true, &mut peer_complete)?);
+        assert!(receive_check_signal(Some(UdpSignal::ready()), true, &mut peer_complete)?.is_some());
         assert!(!peer_complete);
-        assert!(!receive_check_signal(Some(UdpSignal::Complete), false, &mut peer_complete)?);
+        assert!(receive_check_signal(Some(UdpSignal::Complete), false, &mut peer_complete)?.is_none());
         assert!(peer_complete);
         assert!(receive_check_signal(None, false, &mut peer_complete).is_err());
         Ok(())
@@ -2375,7 +2752,7 @@ pub(super) mod tests {
                     for peer in &mut peers { peer.preparings.get_mut(&id).unwrap().signal(UdpSignal::Unavailable {})?; }
                 }
                 if useful {
-                    peers[1].preparings.get_mut(&id).unwrap().signal(UdpSignal::Ready {})?;
+                    peers[1].preparings.get_mut(&id).unwrap().signal(UdpSignal::ready())?;
                     for i in [1, 0] {
                         let signal = udp(tokio::time::timeout(Duration::from_secs(6), events[i].recv()).await?)
                             .context("missing mutual proof")?;
@@ -2480,7 +2857,7 @@ pub(super) mod tests {
         let mode = if socket.is_some() {
             CheckMode::Search
         } else {
-            CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS }
+            CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS, bracket_step: None }
         };
         side(pair, socket, ProbePlan { targets, early_targets: Vec::new(), mode }, Instant::now())
     }
@@ -2494,6 +2871,10 @@ pub(super) mod tests {
             initiator: false,
             observation: Observation::Unknown,
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: socket,
         };
         let task = tokio::spawn(async move { survey.check_plan(plan, &commands, &mut incoming).await });
@@ -2512,7 +2893,7 @@ pub(super) mod tests {
         let plan = ProbePlan {
             targets: vec![target],
             early_targets: Vec::new(),
-            mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after },
+            mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after, bracket_step: None },
         };
         let mut pool = side(pair, retained, plan, Instant::now())?;
         let mut sources = HashSet::new();
@@ -2520,7 +2901,7 @@ pub(super) mod tests {
         loop {
             tokio::select! {
                 event = pool.1.recv() => {
-                    ensure!(matches!(udp(event), Some(UdpSignal::Ready {})), "pool readiness missing");
+                    ensure!(matches!(udp(event), Some(UdpSignal::Ready { .. })), "pool readiness missing");
                     return Ok((pool, sources.into_iter().collect()));
                 }
                 received = search.recv_from(&mut bytes) => {
@@ -2652,7 +3033,7 @@ pub(super) mod tests {
         }
         targets.push(winner);
         let search = random_side(pair, Some(socket), targets)?;
-        search.2.send(UdpSignal::Ready {}).await?;
+        search.2.send(UdpSignal::ready()).await?;
         let stop_pool = pool.0.abort_handle();
         let stop_search = search.0.abort_handle();
         let result = tokio::time::timeout(PHASE_BOUND + Duration::from_secs(1), complete(pool, search)).await;
@@ -2677,7 +3058,7 @@ pub(super) mod tests {
         tokio::time::sleep(PHASE_BOUND + Duration::from_millis(200)).await;
         assert!(pool.1.try_recv().is_err(), "the search ran before Ready");
         assert!(!search.0.is_finished(), "a clock ended the wait for Ready");
-        search.2.send(UdpSignal::Ready {}).await?;
+        search.2.send(UdpSignal::ready()).await?;
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.ready_sent && pool.checks.authenticated_reply);
         assert!(search.checks.ready_received && search.checks.authenticated_reply);
@@ -2697,7 +3078,7 @@ pub(super) mod tests {
         let _rest = POOL_SOCKETS.try_acquire_many(RANDOM_PORTS as u32)?;
         assert_eq!(POOL_SOCKETS.available_permits(), 0);
         let search = random_side(pair, Some(socket), sources)?;
-        search.2.send(UdpSignal::Ready {}).await?;
+        search.2.send(UdpSignal::ready()).await?;
         let [_, search] = complete(pool, search).await?;
         assert!(search.checks.authenticated_reply);
         Ok(())
@@ -2715,7 +3096,7 @@ pub(super) mod tests {
             let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             expected.insert(socket.local_addr()?);
             let side = random_side(Uuid::new_v4(), Some(socket), vec![first, second])?;
-            side.2.send(UdpSignal::Ready {}).await?;
+            side.2.send(UdpSignal::ready()).await?;
             pending.push(side);
         }
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -2786,7 +3167,7 @@ pub(super) mod tests {
         driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), exchange: Exchange { connection_id: instance, ..Exchange::fixture(pair) }, input: input.clone(), outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         // Only Complete may follow Ready: the pool fails on a second Ready.
-        input.send(UdpSignal::Ready {}).await?;
+        input.send(UdpSignal::ready()).await?;
         let (id, result) = next(&mut driver.preparings).await.unwrap();
         let pending = driver.preparings.remove(&id).unwrap();
         assert!(matches!(&result, Ok(Err(_))));
@@ -2882,7 +3263,7 @@ pub(super) mod tests {
         assert!(!pool.0.is_finished(), "a clock ended a pool");
         assert_eq!(POOL_SOCKETS.available_permits(), RANDOM_PORTS, "an open pool lost its sockets");
         let search = random_side(pair, Some(socket), sources)?;
-        search.2.send(UdpSignal::Ready {}).await?;
+        search.2.send(UdpSignal::ready()).await?;
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.ready_sent && pool.checks.authenticated_reply);
         assert!(search.checks.authenticated_reply);
@@ -3159,6 +3540,10 @@ pub(super) mod tests {
                 initiator: false,
                 observation: Observation::Stable { address: ip, port },
                 profile: None,
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(socket),
             };
             let plan = ProbePlan {
@@ -3368,6 +3753,10 @@ pub(super) mod tests {
                 port: local.port(),
             },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(socket),
         };
         // The fixture alone bypasses the public peer-IP gate for loopback.
@@ -3417,11 +3806,15 @@ pub(super) mod tests {
             initiator: false,
             observation: Observation::Stable { address: Ipv4Addr::LOCALHOST, port: local.local_addr()?.port() },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(local),
         };
         let (commands, _events) = mpsc::channel(2);
         let (input, mut incoming) = mpsc::channel(2);
-        if is_search { input.send(UdpSignal::Ready {}).await?; }
+        if is_search { input.send(UdpSignal::ready()).await?; }
         input.send(UdpSignal::Complete).await?;
         let key: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
         let provider = rtc_crypto::default_provider()?;
@@ -3482,6 +3875,10 @@ pub(super) mod tests {
                     port: socket.local_addr()?.port(),
                 },
                 profile: None,
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(socket),
             })
         };
@@ -3638,6 +4035,10 @@ pub(super) mod tests {
                 port: local.port(),
             },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(socket),
         };
         let mut check = Box::pin(survey.check_targets(
@@ -3798,7 +4199,7 @@ pub(super) mod tests {
         driver.create_pair(&plan).await?;
         let instance = driver.pairs[&id].pc.instance;
         let (input, _incoming) = mpsc::channel(1);
-        input.try_send(UdpSignal::Ready {})?;
+        input.try_send(UdpSignal::ready())?;
         driver.preparings.insert(id, Pending {
             candidate_source: None,
             bound_source: Default::default(),
@@ -3889,6 +4290,10 @@ pub(super) mod tests {
                     port: local.port(),
                 },
                 profile: None,
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(socket),
             })
         };
@@ -4089,13 +4494,17 @@ pub(super) mod tests {
                     observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
                 },
                 profile: None,
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: None,
             }
             .check_plan(
                 ProbePlan {
                     targets: vec![easy_address],
                     early_targets: Vec::new(),
-                    mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS },
+                    mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS, bracket_step: None },
                 },
                 &hard_commands,
                 &mut hard_input,
@@ -4127,7 +4536,7 @@ pub(super) mod tests {
                 Some(NativeEvent::Command(Command::Signal {
                     payload: Signal {
                         picture: None,
-                        udp: Some(UdpSignal::Ready {}),
+                        udp: Some(UdpSignal::Ready { .. }),
                         ..
                     },
                     ..
@@ -4161,13 +4570,17 @@ pub(super) mod tests {
                 observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
             },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: None,
         };
         let mut third = Box::pin(third.check_plan(
             ProbePlan {
                 targets: vec![quiet_address],
                 early_targets: Vec::new(),
-                mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS },
+                mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS, bracket_step: None },
             },
             &third_commands,
             &mut third_input,
@@ -4182,7 +4595,7 @@ pub(super) mod tests {
         drop(occupied);
         tokio::select! {
             result = &mut third => bail!("third pool ended before Ready: {:?}", result.err()),
-            event = third_events.recv() => ensure!(matches!(udp(event), Some(UdpSignal::Ready {})), "third pool readiness missing"),
+            event = third_events.recv() => ensure!(matches!(udp(event), Some(UdpSignal::Ready { .. })), "third pool readiness missing"),
         }
         quiet.recv_from(&mut bytes).await?;
         assert_eq!(POOL_SOCKETS.available_permits(), 0);
@@ -4190,7 +4603,7 @@ pub(super) mod tests {
         assert_eq!(POOL_SOCKETS.available_permits(), RANDOM_PORTS);
         let (easy_commands, mut easy_events) = mpsc::channel(4);
         let (to_easy, mut easy_input) = mpsc::channel(4);
-        to_easy.send(UdpSignal::Ready {}).await?;
+        to_easy.send(UdpSignal::ready()).await?;
         let targets: Vec<_> = sources.iter().copied().collect();
         let easy = tokio::spawn(async move {
             Survey {
@@ -4201,6 +4614,10 @@ pub(super) mod tests {
                     port: easy_address.port(),
                 },
                 profile: None,
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(easy_socket),
             }
             .check_plan(
@@ -4284,6 +4701,10 @@ pub(super) mod tests {
                         port: address.port(),
                     },
                     profile: None,
+                    model: None,
+                    began: Instant::now(),
+                    answered_stun: None,
+                    answer_sent: None,
                     retained: Some(socket),
                 }
                 .check_plan(
@@ -4396,7 +4817,7 @@ pub(super) mod tests {
         let started = Instant::now();
         let (mut asked, mut observations) = (Vec::new(), [None; 3]);
         tokio::pin!(destinations);
-        tokio::time::timeout(Duration::from_secs(5), bindings(&socket, destinations, &mut asked, &mut observations, None, None, None)).await??;
+        tokio::time::timeout(Duration::from_secs(5), bindings(&socket, destinations, &mut asked, &mut observations, None, None, None, None)).await??;
         assert_eq!(asked.iter().map(|(destination, _)| *destination).collect::<Vec<_>>(), addresses);
         assert_eq!(observations.map(|seen| seen.map(|seen| seen.port())), [Some(42000), Some(42002), Some(42004)]);
         let first = seen_sources.recv().await.context("first observation source")?;
@@ -4650,7 +5071,7 @@ pub(super) mod tests {
         let destinations = [3478, 3479].map(|port| SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
         let mut observations = [None; Observation::SURVEY_DESTINATIONS];
         tokio::time::timeout(Duration::from_secs(1), bindings(
-            &socket, stream::iter(destinations), &mut Vec::new(), &mut observations, None, None, None,
+            &socket, stream::iter(destinations), &mut Vec::new(), &mut observations, None, None, None, None,
         )).await??;
         assert_eq!(observations, [None; 3]);
         Ok(())
@@ -4667,6 +5088,10 @@ pub(super) mod tests {
             initiator: false,
             observation: Observation::Irregular { observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: None,
         };
         assert!(survey.check_target(target, &commands, &mut incoming).await.is_err());
@@ -4941,7 +5366,7 @@ pub(super) mod tests {
         let (pool, first) = open_pool_ready_after(pair, &socket, None, usize::from(READY_SOCKETS)).await?;
         ensure!((1..=usize::from(READY_SOCKETS)).contains(&first.len()), "{} sockets before Ready", first.len());
         let search = random_side(pair, Some(socket), first)?;
-        search.2.send(UdpSignal::Ready {}).await?;
+        search.2.send(UdpSignal::ready()).await?;
         let [pool, _] = complete(pool, search).await?;
         assert!(pool.checks.pool_primed < RANDOM_PORTS / 2, "{} sockets made mappings", pool.checks.pool_primed);
 
@@ -4959,7 +5384,7 @@ pub(super) mod tests {
             Ok::<_, std::io::Error>(())
         }).await.context("the pool opened nothing after Ready")??;
         let search = random_side(pair, Some(socket), later.clone())?;
-        search.2.send(UdpSignal::Ready {}).await?;
+        search.2.send(UdpSignal::ready()).await?;
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.pool_primed > usize::from(READY_SOCKETS));
         assert!(later.contains(&search.commit()?.1));
@@ -4993,7 +5418,7 @@ pub(super) mod tests {
                 integrity.add_to(&mut packet)?;
                 Ok(packet)
             };
-            input.send(UdpSignal::Ready {}).await?;
+            input.send(UdpSignal::ready()).await?;
             let (_, range_probe, search_addr) = receive(0, &range).await?;
             let range_probe = authenticated_binding(range_probe, key.as_bytes(), provider.crypto()).unwrap();
             receive(0, &exact).await?;
@@ -5063,8 +5488,17 @@ pub(super) mod tests {
             let oa = observation(aa, named_a);
             let ob = observation(bb, named_b);
             let start = |socket, local, peer: &Observation| -> Result<Side> {
-                let mut survey = Survey { preparation: Preparation::new(Exchange::fixture(pair), [81; 32], Ipv4Addr::LOCALHOST, expiry)?,
-                    initiator: false, observation: local, profile: None, retained: Some(socket) };
+                let mut survey = Survey {
+                    preparation: Preparation::new(Exchange::fixture(pair), [81; 32], Ipv4Addr::LOCALHOST, expiry)?,
+                    initiator: false,
+                    observation: local,
+                    profile: None,
+                    model: None,
+                    began: Instant::now(),
+                    answered_stun: None,
+                    answer_sent: None,
+                    retained: Some(socket),
+                };
                 let in_turn = Arc::new(Mutex::new(()));
                 if matches!(survey.observation, Observation::Named { .. }) {
                     survey.preparation.turn = Some(in_turn.clone().try_lock_owned()?);
@@ -5115,7 +5549,7 @@ pub(super) mod tests {
         let pool = side(pair, Some(pool_socket), ProbePlan {
             targets: vec![search_addr],
             early_targets: vec![search_addr],
-            mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS + 1 },
+            mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: RANDOM_PORTS + 1, bracket_step: None },
         }, expires)?;
         let search = side(pair, Some(search_socket), ProbePlan {
             targets: vec![pool_addr],
@@ -5160,7 +5594,7 @@ pub(super) mod tests {
                 (vec![miss, opened], opened, observed)
             };
             let search = random_side(pair, Some(socket), targets)?;
-            search.2.send(UdpSignal::Ready {}).await?;
+            search.2.send(UdpSignal::ready()).await?;
             let [pool, search] = complete(pool, search).await?;
             assert!(pool.checks.authenticated_reply && search.checks.authenticated_reply);
             assert_eq!((pool.checks.socket_count, pool.checks.pool_opened, pool.checks.pool_primed),
@@ -5201,6 +5635,10 @@ pub(super) mod tests {
             observation: Observation::Named { observed_ports: vec![41000], address: Ipv4Addr::new(203, 0, 113, 8),
                 windows: vec![UdpWindow { first: 42000, step: 1, count: 32 }], meet: 42000 },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: None,
         };
         let (commands, mut said) = mpsc::channel(4);
@@ -5209,7 +5647,7 @@ pub(super) mod tests {
         let task = tokio::spawn(async move {
             let checks = survey.check_plan(ProbePlan { targets: vec![address],
                 early_targets: Vec::new(),
-                mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: usize::from(READY_SOCKETS) } }, &commands, &mut incoming);
+                mode: CheckMode::Pool { sockets: RANDOM_PORTS, ready_after: usize::from(READY_SOCKETS), bracket_step: None } }, &commands, &mut incoming);
             tokio::pin!(checks);
             ensure!(futures_util::poll!(&mut checks).is_pending(), "pool did not wait for capacity");
             let _ = entered.send(());
@@ -5239,7 +5677,7 @@ pub(super) mod tests {
             };
             let mut preparation = Preparation::new(Exchange::fixture(pair), [82; 32], Ipv4Addr::LOCALHOST, Instant::now() + PHASE_BOUND)?;
             preparation.turn = Some(turn);
-            let survey = Survey { preparation, initiator: false, observation: Observation::Unknown, profile: None, retained: None };
+            let survey = Survey { preparation, initiator: false, observation: Observation::Unknown, profile: None, model: None, began: Instant::now(), answered_stun: None, answer_sent: None, retained: None };
             survey.check_target(address, &commands, &mut incoming).await
         });
         waiting.await?;
@@ -5331,7 +5769,7 @@ pub(super) mod tests {
         let (_input, mut incoming) = mpsc::channel(4);
         let mut preparation = Preparation::new(Exchange::fixture(Uuid::new_v4()), [81; 32], Ipv4Addr::LOCALHOST, Instant::now() + PHASE_BOUND)?;
         preparation.turn = Some(in_turn.clone().lock_owned().await);
-        let survey = Survey { preparation, initiator: false, observation: Observation::Unknown, profile: None, retained: None };
+        let survey = Survey { preparation, initiator: false, observation: Observation::Unknown, profile: None, model: None, began: Instant::now(), answered_stun: None, answer_sent: None, retained: None };
         let task = tokio::spawn(async move { survey.check_target(target, &commands, &mut incoming).await });
         let mut sources = HashSet::new();
         let mut bytes = [0; 1024];
@@ -5900,6 +6338,10 @@ pub(super) mod tests {
                 initiator: true,
                 observation: obs_a.clone(),
                 profile: Some(prof_a.clone()),
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(sock_a),
             };
             let mut survey_b = Survey {
@@ -5907,6 +6349,10 @@ pub(super) mod tests {
                 initiator: false,
                 observation: obs_b.clone(),
                 profile: Some(prof_b.clone()),
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(sock_b_stale),
             };
             let mut plan_a = survey_a.probe_plan(&obs_b, Some(&prof_b))?;
@@ -6010,6 +6456,10 @@ pub(super) mod tests {
                 initiator: true,
                 observation: obs_a.clone(),
                 profile: Some(prof_a.clone()),
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
             };
             survey_a.preparation.turn = Some(in_turn.clone().try_lock_owned()?);
@@ -6018,6 +6468,10 @@ pub(super) mod tests {
                 initiator: false,
                 observation: obs_b.clone(),
                 profile: Some(prof_b.clone()),
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
                 retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
             };
             let mut plan_a = survey_a.probe_plan(&obs_b, Some(&prof_b))?;
@@ -6093,6 +6547,10 @@ pub(super) mod tests {
                 cursors: Vec::new(),
                 lead_ms: 0,
             }),
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
         };
         let remote_irreg = Observation::Irregular { address: pub_b, observed_ports: vec![43_000] };
@@ -6117,6 +6575,10 @@ pub(super) mod tests {
                 cursors: Vec::new(),
                 lead_ms: 0,
             }),
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
         };
         let plan = block_survey.probe_plan(&remote_irreg, None)?;
@@ -6169,6 +6631,10 @@ pub(super) mod tests {
             initiator: false,
             observation: remote_obs,
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(peer_sock),
         };
         let mut plan_b = survey_b.probe_plan(&peer_obs, None)?;
@@ -6203,6 +6669,449 @@ pub(super) mod tests {
         assert_eq!(win_b.local_addr()?, SocketAddr::V4(rem_a));
         Ok(())
     }
+
+    async fn bind_contiguous_sockets(count: usize, start_base: u16) -> Result<(Vec<UdpSocket>, u16)> {
+        for base in (start_base..60_000).step_by(64) {
+            let mut bound = Vec::with_capacity(count);
+            for offset in 0..count as u16 {
+                match UdpSocket::bind((Ipv4Addr::LOCALHOST, base + offset)).await {
+                    Ok(sock) => bound.push(sock),
+                    Err(_) => {
+                        bound.clear();
+                        break;
+                    }
+                }
+            }
+            if bound.len() == count {
+                return Ok((bound, base));
+            }
+        }
+        bail!("could not bind {count} contiguous localhost sockets")
+    }
+
+    #[tokio::test]
+    async fn hyperpunch_synced_meet_reanchors_busy_cursors_and_opens_simultaneously() -> Result<()> {
+        let pub_a = Ipv4Addr::new(203, 0, 113, 60);
+        let pub_b = Ipv4Addr::new(198, 51, 100, 70);
+        let (socks_a, first_a) = bind_contiguous_sockets(usize::from(MEET_SOCKETS), 31_000).await?;
+        let (socks_b, first_b) = bind_contiguous_sockets(usize::from(MEET_SOCKETS), 33_000).await?;
+        let anchor_a = first_a - 1;
+        let anchor_b = first_b - 1;
+        let stale_a = anchor_a - 500;
+        let stale_b = anchor_b - 500;
+
+        let make_named = |address: Ipv4Addr, stale: u16| {
+            let obs = Observation::Named {
+                address,
+                observed_ports: vec![stale - 10],
+                windows: vec![UdpWindow { first: stale + 1, step: 1, count: 32 }],
+                meet: stale + 16,
+            };
+            let prof = UdpNatProfile {
+                granularity: UdpGranularity::AddressAndPortDependent,
+                filtering: UdpFiltering::AddressAndPortDependent,
+                block: None,
+                cursors: vec![UdpCursor {
+                    last: stale,
+                    at_ms: 500,
+                    step: 1,
+                    landings: 8,
+                    foreign: 30,
+                    watched_ms: 500,
+                }],
+                lead_ms: 800,
+            };
+            (obs, prof)
+        };
+        let (obs_a, prof_a) = make_named(pub_a, stale_a);
+        let (obs_b, prof_b) = make_named(pub_b, stale_b);
+
+        // Mock STUN responders for fast re-anchor probes; A adds 30 ms to prove probe_ms subtraction.
+        let stun_a = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let stun_b = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(stun_a_addr) = stun_a.local_addr()? else { unreachable!() };
+        let SocketAddr::V4(stun_b_addr) = stun_b.local_addr()? else { unreachable!() };
+        let serve_reanchor = |sock: UdpSocket, mapped: SocketAddrV4, delay_ms: u64| {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let (n, peer) = recv_datagram(&sock, &mut buf).await?;
+                let asked = piik_nat::stun::asked(&buf[..n]).context("invalid STUN probe")?;
+                if delay_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+                let reply = piik_nat::stun::success(asked.transaction, mapped, None);
+                sock.send_to(&reply, peer).await?;
+                Ok::<_, anyhow::Error>(())
+            })
+        };
+        let stun_task_a = serve_reanchor(stun_a, SocketAddrV4::new(pub_a, anchor_a), 30);
+        let stun_task_b = serve_reanchor(stun_b, SocketAddrV4::new(pub_b, anchor_b), 0);
+
+        let pair = Uuid::new_v4();
+        let secret = [88; 32];
+        let expires = Instant::now() + PHASE_BOUND;
+        let mut survey_a = Survey {
+            preparation: Preparation::new(Exchange::fixture(pair), secret, Ipv4Addr::LOCALHOST, expires)?,
+            initiator: true,
+            observation: obs_a.clone(),
+            profile: Some(prof_a.clone()),
+            model: None,
+            began: Instant::now() - Duration::from_millis(700),
+            answered_stun: Some(stun_a_addr),
+            answer_sent: None,
+            retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
+        };
+        let mut survey_b = Survey {
+            preparation: Preparation::new(Exchange::fixture(pair), secret, Ipv4Addr::LOCALHOST, expires)?,
+            initiator: false,
+            observation: obs_b.clone(),
+            profile: Some(prof_b.clone()),
+            model: None,
+            began: Instant::now() - Duration::from_millis(700),
+            answered_stun: Some(stun_b_addr),
+            // Simulate 60 ms of signaling flight before Ready arrives (probe_ms ~30 ms is subtracted).
+            answer_sent: Some(Instant::now() - Duration::from_millis(60)),
+            retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
+        };
+        let mut plan_a = survey_a.probe_plan(&obs_b, Some(&prof_b))?;
+        let mut plan_b = survey_b.probe_plan(&obs_a, Some(&prof_a))?;
+        assert!(matches!(plan_a.mode, CheckMode::SyncedMeet { .. }));
+        assert!(matches!(plan_b.mode, CheckMode::SyncedMeet { .. }));
+        plan_a.set_loopback();
+        plan_b.set_loopback();
+
+        // A 3.0 peer (profile: None) must skip SyncedMeet completely.
+        let mut legacy_survey = Survey {
+            preparation: Preparation::new(Exchange::fixture(pair), secret, Ipv4Addr::LOCALHOST, expires)?,
+            initiator: true,
+            observation: obs_a.clone(),
+            profile: Some(prof_a.clone()),
+            model: None,
+            began: Instant::now(),
+            answered_stun: Some(stun_a_addr),
+            answer_sent: None,
+            retained: None,
+        };
+        let legacy_plan = legacy_survey.probe_plan(&obs_b, None)?;
+        assert!(matches!(
+            legacy_plan.mode,
+            CheckMode::Directed { fresh_sockets, await_ready: false } if fresh_sockets == usize::from(MEET_SOCKETS)
+        ));
+
+        let (tx_a, mut rx_a) = mpsc::channel(4);
+        let (tx_b, mut rx_b) = mpsc::channel(4);
+        let (in_a, mut msgs_a) = mpsc::channel(4);
+        let (in_b, mut msgs_b) = mpsc::channel(4);
+        let observed_ready = Arc::new(std::sync::Mutex::new(None::<(Option<u32>, Option<u32>, Option<u16>)>));
+        let observed_sync = Arc::new(std::sync::Mutex::new(None::<(u32, u16)>));
+        let cap_ready = observed_ready.clone();
+        let cap_sync = observed_sync.clone();
+        let fwd_ab = tokio::spawn(async move {
+            while let Some(sig) = udp(rx_a.recv().await) {
+                if let UdpSignal::Ready { elapsed_ms, probe_ms, anchor, bracket } = &sig {
+                    assert!(bracket.is_none());
+                    *cap_ready.lock().unwrap() = Some((*elapsed_ms, *probe_ms, *anchor));
+                }
+                if in_b.send(sig).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let fwd_ba = tokio::spawn(async move {
+            while let Some(sig) = udp(rx_b.recv().await) {
+                if let UdpSignal::Sync { rtt_ms, meet_port } = sig {
+                    *cap_sync.lock().unwrap() = Some((rtt_ms, meet_port));
+                }
+                if in_a.send(sig).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let mut queue_a = VecDeque::from(socks_a);
+        let mut queue_b = VecDeque::from(socks_b);
+        let (prep_a, prep_b) = tokio::time::timeout(
+            Duration::from_secs(4),
+            async {
+                tokio::try_join!(
+                    survey_a.check_plan_with_bind(plan_a, &tx_a, &mut msgs_a, move || {
+                        std::future::ready(queue_a.pop_front().ok_or_else(|| std::io::Error::other("no socket")))
+                    }),
+                    survey_b.check_plan_with_bind(plan_b, &tx_b, &mut msgs_b, move || {
+                        std::future::ready(queue_b.pop_front().ok_or_else(|| std::io::Error::other("no socket")))
+                    }),
+                )
+            },
+        )
+        .await??;
+        fwd_ab.abort();
+        fwd_ba.abort();
+        stun_task_a.await??;
+        stun_task_b.await??;
+
+        let (elapsed_ms, probe_ms, anchor) = observed_ready.lock().unwrap().context("missing Ready from initiator")?;
+        assert!(elapsed_ms.is_some_and(|e| e >= 650));
+        assert!(probe_ms.is_some_and(|p| p >= 15), "expected probe_ms >= 15, got {probe_ms:?}");
+        assert_eq!(anchor, Some(anchor_a));
+
+        let (rtt_ms, meet_port) = observed_sync.lock().unwrap().context("missing Sync from responder")?;
+        assert!((SYNC_MIN_RTT_MS..=500).contains(&rtt_ms), "unexpected rtt_ms={rtt_ms}");
+        assert!(
+            (first_b..first_b + MEET_SOCKETS).contains(&meet_port),
+            "Sync meet_port {meet_port} outside re-anchored responder window [{first_b}..{})",
+            first_b + MEET_SOCKETS
+        );
+
+        let (win_a, rem_a) = prep_a.commit()?;
+        let (win_b, rem_b) = prep_b.commit()?;
+        assert_eq!(win_a.local_addr()?, SocketAddr::V4(rem_b));
+        assert_eq!(win_b.local_addr()?, SocketAddr::V4(rem_a));
+        assert_eq!(rem_a.port(), meet_port);
+        assert!((first_a..first_a + MEET_SOCKETS).contains(&rem_b.port()));
+
+        win_a.set_nonblocking(true)?;
+        win_b.set_nonblocking(true)?;
+        let (u_a, u_b) = (UdpSocket::from_std(win_a)?, UdpSocket::from_std(win_b)?);
+        u_a.send_to(b"synced-meet-ok", rem_a).await?;
+        let mut buf = [0u8; 1024];
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let (n, from) = u_b.recv_from(&mut buf).await?;
+                if &buf[..n] == b"synced-meet-ok" {
+                    assert_eq!(from, SocketAddr::V4(rem_b));
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn hyperpunch_busy_pool_stun_bracketing_focuses_search_ahead_of_stale_forecast() -> Result<()> {
+        let _alone = BUDGETS.lock().await;
+        let pub_pool = Ipv4Addr::new(203, 0, 113, 80);
+        let pub_search = Ipv4Addr::new(198, 51, 100, 90);
+
+        // Unit checks for bracket_window and stratified prepending.
+        let ep = |ip, port| SocketAddrV4::new(ip, port);
+        assert_eq!(
+            bracket_window(ep(pub_pool, 40_000), ep(pub_pool, 40_009), 1, Some(pub_pool)),
+            Some(UdpWindow { first: 40_001, step: 1, count: 8 })
+        );
+        assert_eq!(
+            bracket_window(ep(pub_pool, 40_020), ep(pub_pool, 39_998), -2, Some(pub_pool)),
+            Some(UdpWindow { first: 40_018, step: -2, count: 10 })
+        );
+        assert!(bracket_window(ep(pub_pool, 65_530), ep(pub_pool, 1030), 2, Some(pub_pool)).is_none());
+        assert!(bracket_window(ep(pub_pool, 1028), ep(pub_pool, 65_532), -2, Some(pub_pool)).is_none());
+        assert!(bracket_window(ep(pub_pool, 40_000), ep(pub_pool, 40_001), 1, Some(pub_pool)).is_none());
+        assert!(bracket_window(ep(pub_pool, 40_000), ep(pub_pool, 40_300), 1, Some(pub_pool)).is_none());
+        assert!(bracket_window(ep(pub_pool, 40_000), ep(pub_search, 40_010), 1, Some(pub_pool)).is_none());
+        assert!(bracket_window(ep(Ipv4Addr::new(10, 0, 0, 1), 40_000), ep(Ipv4Addr::new(10, 0, 0, 1), 40_010), 1, None).is_none());
+
+        let mut targets = vec![ep(Ipv4Addr::LOCALHOST, 30_000), ep(Ipv4Addr::LOCALHOST, 40_005), ep(Ipv4Addr::LOCALHOST, 50_000)];
+        let added = prepend_bracket_targets(&mut targets, 0, UdpWindow { first: 40_001, step: 1, count: 8 });
+        assert_eq!(added, 7); // 40_005 deduplicated against existing targets.
+        let expected_prefix: Vec<u16> = piik_nat::search::block_order(0, 7, 0).into_iter().map(|i| 40_001 + i).collect();
+        assert_eq!(targets[..8].iter().map(SocketAddrV4::port).collect::<Vec<_>>(), expected_prefix);
+        assert_eq!(targets[8..], [ep(Ipv4Addr::LOCALHOST, 30_000), ep(Ipv4Addr::LOCALHOST, 50_000)]);
+
+        // Verify batch size and gating across quiet (<= 50/s), busy (> 50/s), and very busy (> 200/s).
+        let search_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let search_port = search_sock.local_addr()?.port();
+        let obs_search = Observation::Stable { address: pub_search, port: search_port };
+        let prof_search = UdpNatProfile {
+            granularity: UdpGranularity::EndpointIndependent,
+            filtering: UdpFiltering::AddressAndPortDependent,
+            block: None,
+            cursors: Vec::new(),
+            lead_ms: 0,
+        };
+        let make_pool_obs_prof = |stale_first: u16, foreign: u16, watched_ms: u32| {
+            let obs = Observation::Named {
+                address: pub_pool,
+                observed_ports: vec![stale_first - 10],
+                windows: vec![UdpWindow { first: stale_first, step: 1, count: 64 }],
+                meet: stale_first + 16,
+            };
+            let prof = UdpNatProfile {
+                granularity: UdpGranularity::AddressAndPortDependent,
+                filtering: UdpFiltering::AddressAndPortDependent,
+                block: None,
+                cursors: vec![UdpCursor {
+                    last: stale_first - 1,
+                    at_ms: 500,
+                    step: 1,
+                    landings: 8,
+                    foreign,
+                    watched_ms,
+                }],
+                lead_ms: 800,
+            };
+            (obs, prof)
+        };
+        let pair = Uuid::new_v4();
+        let secret = [89; 32];
+        let expires = Instant::now() + PHASE_BOUND;
+        for (foreign, expected_ready, expected_step) in [
+            (20u16, usize::from(READY_SOCKETS), None),           // 40/s <= 50/s -> no bracket
+            (50u16, usize::from(READY_SOCKETS), Some(1i16)),     // 100/s > 50/s -> bracket batch 8
+            (150u16, VERY_BUSY_BRACKET_SOCKETS, Some(1i16)),     // 300/s > 200/s -> bracket batch 16
+        ] {
+            let (obs, prof) = make_pool_obs_prof(25_000, foreign, 500);
+            let mut probe_survey = Survey {
+                preparation: Preparation::new(Exchange::fixture(pair), secret, Ipv4Addr::LOCALHOST, expires)?,
+                initiator: true,
+                observation: obs,
+                profile: Some(prof),
+                model: None,
+                began: Instant::now(),
+                answered_stun: None,
+                answer_sent: None,
+                retained: None,
+            };
+            let plan = probe_survey.probe_plan(&obs_search, Some(&prof_search))?;
+            assert!(matches!(
+                plan.mode,
+                CheckMode::Pool { ready_after, bracket_step, .. }
+                    if ready_after == expected_ready && bracket_step == expected_step
+            ));
+        }
+
+        // End-to-end Pool x Search on a busy counter (100/s) where the initial forecast is stale.
+        let (bracket_socks, first_pool_port) = bind_contiguous_sockets(usize::from(READY_SOCKETS), 36_000).await?;
+        let pre_port = first_pool_port - 1;
+        let post_port = first_pool_port + READY_SOCKETS + 3; // Simulates 3 interleaved foreign allocations.
+        let stale_first = pre_port - 500;
+        let (obs_pool, prof_pool) = make_pool_obs_prof(stale_first, 50, 500);
+
+        let stun = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let SocketAddr::V4(stun_addr) = stun.local_addr()? else { unreachable!() };
+        let stun_task = tokio::spawn(async move {
+            let mut buf = [0u8; 1024];
+            for mapped_port in [pre_port, post_port] {
+                let (n, peer) = recv_datagram(&stun, &mut buf).await?;
+                let asked = piik_nat::stun::asked(&buf[..n]).context("invalid bracket STUN probe")?;
+                let reply = piik_nat::stun::success(asked.transaction, SocketAddrV4::new(pub_pool, mapped_port), None);
+                stun.send_to(&reply, peer).await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        });
+
+        let mut pool_survey = Survey {
+            preparation: Preparation::new(Exchange::fixture(pair), secret, Ipv4Addr::LOCALHOST, expires)?,
+            initiator: true,
+            observation: obs_pool.clone(),
+            profile: Some(prof_pool.clone()),
+            model: None,
+            began: Instant::now(),
+            answered_stun: Some(stun_addr),
+            answer_sent: None,
+            retained: Some(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?),
+        };
+        let mut search_survey = Survey {
+            preparation: Preparation::new(Exchange::fixture(pair), secret, Ipv4Addr::LOCALHOST, expires)?,
+            initiator: false,
+            observation: obs_search.clone(),
+            profile: Some(prof_search.clone()),
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
+            retained: Some(search_sock),
+        };
+        let mut pool_plan = pool_survey.probe_plan(&obs_search, Some(&prof_search))?;
+        let mut search_plan = search_survey.probe_plan(&obs_pool, Some(&prof_pool))?;
+        assert!(matches!(pool_plan.mode, CheckMode::Pool { ready_after, bracket_step: Some(1), .. } if ready_after == usize::from(READY_SOCKETS)));
+        assert!(matches!(search_plan.mode, CheckMode::Search));
+        assert_eq!(search_plan.targets.len(), 64 + RANDOM_TARGETS);
+        pool_plan.set_loopback();
+        search_plan.set_loopback();
+
+        let (tx_p, mut rx_p) = mpsc::channel(4);
+        let (tx_s, mut rx_s) = mpsc::channel(4);
+        let (in_p, mut msgs_p) = mpsc::channel(4);
+        let (in_s, mut msgs_s) = mpsc::channel(4);
+        let observed_bracket = Arc::new(std::sync::Mutex::new(None::<Option<UdpWindow>>));
+        let cap_bracket = observed_bracket.clone();
+        let fwd_ps = tokio::spawn(async move {
+            while let Some(sig) = udp(rx_p.recv().await) {
+                if let UdpSignal::Ready { bracket, .. } = &sig {
+                    *cap_bracket.lock().unwrap() = Some(*bracket);
+                }
+                if in_s.send(sig).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let fwd_sp = tokio::spawn(async move {
+            while let Some(sig) = udp(rx_s.recv().await) {
+                if in_p.send(sig).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let mut scripted = VecDeque::from(bracket_socks);
+        let (prep_pool, prep_search) = tokio::time::timeout(
+            Duration::from_secs(4),
+            async {
+                tokio::try_join!(
+                    pool_survey.check_plan_with_bind(pool_plan, &tx_p, &mut msgs_p, move || {
+                        let next = scripted.pop_front();
+                        async move {
+                            match next {
+                                Some(sock) => Ok(sock),
+                                None => UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await,
+                            }
+                        }
+                    }),
+                    search_survey.check_plan(search_plan, &tx_s, &mut msgs_s),
+                )
+            },
+        )
+        .await??;
+        fwd_ps.abort();
+        fwd_sp.abort();
+        stun_task.await??;
+
+        assert_eq!(
+            *observed_bracket.lock().unwrap(),
+            Some(Some(UdpWindow { first: first_pool_port, step: 1, count: READY_SOCKETS + 3 }))
+        );
+        assert!(
+            prep_search.checks.search_targets_sent <= usize::from(READY_SOCKETS + 3),
+            "search did not hit inside bracket: sent {} probes",
+            prep_search.checks.search_targets_sent
+        );
+        assert!(prep_pool.checks.pool_primed < RANDOM_PORTS / 2);
+
+        let (win_p, rem_p) = prep_pool.commit()?;
+        let (win_s, rem_s) = prep_search.commit()?;
+        assert_eq!(win_p.local_addr()?, SocketAddr::V4(rem_s));
+        assert_eq!(win_s.local_addr()?, SocketAddr::V4(rem_p));
+        assert!((first_pool_port..first_pool_port + READY_SOCKETS).contains(&rem_s.port()));
+
+        win_p.set_nonblocking(true)?;
+        win_s.set_nonblocking(true)?;
+        let (u_p, u_s) = (UdpSocket::from_std(win_p)?, UdpSocket::from_std(win_s)?);
+        u_p.send_to(b"bracket-ok", rem_p).await?;
+        let mut buf = [0u8; 1024];
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let (n, from) = u_s.recv_from(&mut buf).await?;
+                if &buf[..n] == b"bracket-ok" {
+                    assert_eq!(from, SocketAddr::V4(rem_s));
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await??;
+        drop((u_p, u_s));
+        assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -6224,6 +7133,10 @@ async fn loopback_winners_until(
             initiator: false,
             observation: Observation::Stable { address: *address.ip(), port: address.port() },
             profile: None,
+            model: None,
+            began: Instant::now(),
+            answered_stun: None,
+            answer_sent: None,
             retained: Some(socket),
         }, address))
     }

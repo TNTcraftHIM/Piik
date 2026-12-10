@@ -62,6 +62,43 @@ pub(crate) struct BandwidthDemand {
     pub desired_bps: Option<u64>,
 }
 
+const SPECULATIVE_TURN_DELAY: Duration = Duration::from_secs(3);
+const MOBILITY_RESTART_WINDOW: Duration = Duration::from_secs(10);
+#[cfg(not(target_os = "android"))]
+const INTERFACE_CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
+
+fn usable_ip(address: &netwatch::interfaces::IpNet) -> Option<std::net::IpAddr> {
+    if matches!(
+        address,
+        netwatch::interfaces::IpNet::V6 { flags, .. } if flags.tentative || flags.duplicated
+    ) {
+        return None;
+    }
+    let ip = address.addr();
+    let ok = !ip.is_unspecified()
+        && !ip.is_loopback()
+        && !matches!(
+            ip,
+            std::net::IpAddr::V4(v4)
+                if v4.is_link_local() || v4.is_multicast() || v4.is_broadcast()
+        )
+        && !matches!(
+            ip,
+            std::net::IpAddr::V6(v6) if v6.is_unicast_link_local() || v6.is_multicast()
+        );
+    ok.then_some(ip)
+}
+
+fn usable_ips(state: &netwatch::interfaces::State) -> HashSet<std::net::IpAddr> {
+    state
+        .interfaces
+        .values()
+        .filter(|iface| iface.is_up())
+        .flat_map(|iface| iface.addrs())
+        .filter_map(|address| usable_ip(&address))
+        .collect()
+}
+
 fn host_candidates(
     local: SocketAddr,
     interfaces: impl Iterator<Item = netwatch::interfaces::IpNet>,
@@ -72,17 +109,8 @@ fn host_candidates(
     // Interface discovery includes addresses the ICE SDK cannot advertise.
     // One such address must not discard the socket's other usable candidates.
     Ok(interfaces
-        .filter(|address| {
-            !matches!(address, netwatch::interfaces::IpNet::V6 { flags, .. }
-                if flags.tentative || flags.duplicated)
-        })
-        .map(|address| address.addr())
-        .filter(|ip| {
-            ip.is_ipv4() == local.is_ipv4()
-                && !ip.is_unspecified()
-                && !ip.is_loopback()
-                && !matches!(ip, std::net::IpAddr::V6(ip) if ip.is_unicast_link_local())
-        })
+        .filter_map(|address| usable_ip(&address))
+        .filter(|ip| ip.is_ipv4() == local.is_ipv4())
         .filter_map(|ip| Candidate::host(SocketAddr::new(ip, local.port()), "udp").ok())
         .collect())
 }
@@ -114,6 +142,8 @@ enum Command {
     ),
     #[cfg(not(target_os = "android"))]
     RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
+    InterfacesChanged(netwatch::interfaces::State),
+    CheckMobility(Uuid, Uuid),
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
     ObserveAfterResume(Vec<(Uuid, Uuid)>, netwatch::interfaces::State, Vec<discovery::IceServerUrl>),
     CancelResumeObservations,
@@ -168,10 +198,15 @@ pub(crate) struct Runtime {
     tx: mpsc::Sender<Command>,
     task: JoinHandle<()>,
     fixed: Option<Arc<ServerUdp>>,
+    network_changes: watch::Sender<u64>,
     #[cfg(not(target_os = "android"))]
     interfaces: tokio::sync::OnceCell<netwatch::netmon::Monitor>,
+    #[cfg(not(target_os = "android"))]
+    mobility_watcher: tokio::sync::OnceCell<JoinHandle<()>>,
     #[cfg(all(test, not(target_os = "android")))]
     pub(super) test_interfaces: Option<n0_watcher::Watchable<netwatch::interfaces::State>>,
+    #[cfg(test)]
+    pub(super) test_speculative_turn_delay: Option<Duration>,
     #[cfg(test)]
     test_binds: Option<&'static [&'static str]>,
     #[cfg(test)]
@@ -545,10 +580,29 @@ impl HostRefresh {
         Self { stop: Some(stop), task }
     }
 }
+struct TurnGate {
+    fire: Option<oneshot::Sender<()>>,
+    task: tokio::task::AbortHandle,
+}
+
 pub(crate) struct Engine {
     // Each finite candidate provider holds one reference until its result is installed.
     initial_candidates: Arc<()>,
+    fixed: bool,
     ice_disconnected: bool,
+    ice_restart_pending: bool,
+    pending_offer_ice_restart: bool,
+    mobility_restart_until: Option<Instant>,
+    refresh_connectivity_after_restart: bool,
+    ice_servers: Vec<discovery::IceServerUrl>,
+    local_candidates: Vec<Candidate>,
+    default_route_interface: Option<String>,
+    latest_interfaces: Option<netwatch::interfaces::State>,
+    #[cfg(all(test, not(target_os = "android")))]
+    test_interfaces: Option<n0_watcher::Watchable<netwatch::interfaces::State>>,
+    speculative_turn_delay: Duration,
+    turn_gate: Option<TurnGate>,
+    turn_ready: mpsc::Sender<turn::Endpoint>,
     #[cfg(test)]
     test_drop_stun: bool,
     #[cfg(test)]
@@ -662,6 +716,40 @@ impl Runtime {
         Self::with_mapping(fixed, super::mapping::Mapping::start)
     }
 
+    pub(crate) fn network_changes(&self) -> watch::Receiver<u64> {
+        self.network_changes.subscribe()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) async fn start_mobility_watcher(&self) {
+        if self.fixed.is_some() {
+            return;
+        }
+        let _ = self
+            .mobility_watcher
+            .get_or_try_init(|| async {
+                let monitor = self.watch_interfaces().await?;
+                #[cfg(test)]
+                let debounce = if self.test_interfaces.is_some() {
+                    Duration::ZERO
+                } else {
+                    INTERFACE_CHANGE_DEBOUNCE
+                };
+                #[cfg(not(test))]
+                let debounce = INTERFACE_CHANGE_DEBOUNCE;
+                Ok::<_, anyhow::Error>(tokio::spawn(run_mobility_watcher(
+                    monitor,
+                    self.tx.clone(),
+                    self.network_changes.clone(),
+                    debounce,
+                )))
+            })
+            .await
+            .map_err(|error| {
+                log::warn!("Native interface mobility watcher unavailable: {error}");
+            });
+    }
+
     pub(super) fn with_mapping(
         fixed: Option<Arc<ServerUdp>>,
         start_mapping: impl Fn(&Candidate, Transport) -> Option<super::mapping::Mapping>
@@ -669,6 +757,7 @@ impl Runtime {
             + 'static,
     ) -> Self {
         let (tx, mut commands) = mpsc::channel::<Command>(64);
+        let (network_changes, _) = watch::channel(0u64);
         let fixed_run = fixed.clone();
         let task = tokio::spawn(async move {
             // Held for the task's whole life; declared first so that it drops last.
@@ -745,7 +834,8 @@ impl Runtime {
                             if let Some((config,turn))=connectivity {
                                 engine.connectivity_tasks.spawn(discovery::gather(engine.handle.clone(), config));
                                 if engine.handle.turn_possible {
-                                    engine.connectivity_tasks.spawn(turn::setup(engine.handle.clone(), turn));
+                                    let delay = engine.speculative_turn_delay;
+                                    engine.arm_turn(turn, delay);
                                 }
                             }
                             let _=done.send(());
@@ -767,6 +857,91 @@ impl Runtime {
                                     }
                                 }
                                 engine.drain();
+                            }
+                        }
+                        Some(Command::InterfacesChanged(state)) => {
+                            if fixed_run.is_none() {
+                                let addresses = || state
+                                    .interfaces
+                                    .values()
+                                    .filter(|iface| iface.is_up())
+                                    .flat_map(|iface| iface.addrs());
+                                let shared_survives = engines.values().any(|engine| {
+                                    engine.handle.shares_ipv4() && engine.rtc.is_alive()
+                                });
+                                if shared_survives
+                                    && gateway.as_ref().is_some_and(|mapping| {
+                                        mapping.finished()
+                                            || !mapping.base().is_some_and(|base| {
+                                                addresses().any(|address| address.addr() == base.ip())
+                                            })
+                                    })
+                                {
+                                    if let Some(mut retired) = gateway.take() {
+                                        retired.close().await;
+                                    }
+                                    mapped = None;
+                                }
+                                let mut shared = HashMap::new();
+                                for engine in engines.values_mut() {
+                                    if engine.events.local() || !engine.rtc.is_alive() {
+                                        continue;
+                                    }
+                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&state);
+                                    for host in fresh_shared {
+                                        shared
+                                            .entry(host.addr())
+                                            .or_insert_with(|| (host, engine.handle.clone()));
+                                    }
+                                    if restarted {
+                                        if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
+                                            engine.admit_gateway(candidate.clone());
+                                        }
+                                        engine.drain();
+                                    }
+                                }
+                                for (host, transport) in shared.into_values() {
+                                    if let Some(mapping) = &gateway {
+                                        mapping.observe(&host);
+                                    } else {
+                                        gateway = start_mapping(&host, transport);
+                                    }
+                                }
+                            }
+                        }
+                        Some(Command::CheckMobility(id, instance)) => {
+                            if let Some(engine) = engines.get_mut(&id).filter(|e| {
+                                e.handle.instance == instance
+                                    && !e.fixed
+                                    && !e.events.local()
+                                    && e.rtc.is_alive()
+                                    && PeerState::established(e.state.load(Ordering::Acquire))
+                            }) {
+                                if engine.mobility_restart_until.is_some_and(|until| Instant::now() >= until) {
+                                    engine.fail(TransportFailure::SendSourceUnavailable);
+                                    engine.drain();
+                                } else if engine.mobility_restart_until.is_none() {
+                                    #[cfg(all(test, not(target_os = "android")))]
+                                    let test_state = engine.test_interfaces.as_ref().map(|w| w.get());
+                                    #[cfg(not(all(test, not(target_os = "android"))))]
+                                    let test_state: Option<netwatch::interfaces::State> = None;
+                                    if let Some(state) = test_state {
+                                        engine.apply_mobility_check(&state);
+                                        engine.drain();
+                                    } else {
+                                        let handle = engine.handle.clone();
+                                        while engine.connectivity_tasks.try_join_next().is_some() {}
+                                        engine.connectivity_tasks.spawn(async move {
+                                            let state = netwatch::interfaces::State::new().await;
+                                            let _ = handle
+                                                .call(move |engine| {
+                                                    engine.apply_mobility_check(&state);
+                                                    Ok(())
+                                                })
+                                                .await;
+                                        });
+                                    }
+                                }
                             }
                         }
                         Some(Command::SharedMapped(base,candidate)) => {
@@ -810,7 +985,7 @@ impl Runtime {
                                 let local = Candidate::host(local_addr, "udp")?;
                                 let remote = Candidate::host(target.into(), "udp")?;
                                 // The pump cannot poll ICE between admission and reader installation.
-                                if engine.rtc.add_local_candidate(local).is_none() { return Ok(false); }
+                                if engine.add_rtc_local_candidate(local).is_none() { return Ok(false); }
                                 engine.sockets.push(socket.clone());
                                 add_reader(&mut readers, &mut sockets, socket, Some((id, instance)), network.clone());
                                 engine.rtc.add_remote_candidate(remote);
@@ -868,6 +1043,19 @@ impl Runtime {
                                 let Some(engine) = engines.get_mut(&id).filter(|e|
                                     e.handle.instance == instance && !e.events.local() && e.rtc.is_alive()
                                 ) else { continue };
+                                if fixed_run.is_none() {
+                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&interfaces);
+                                    if restarted {
+                                        for host in fresh_shared {
+                                            shared.entry(host.addr()).or_insert_with(|| (host, engine.handle.clone()));
+                                        }
+                                        if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
+                                            engine.admit_gateway(candidate.clone());
+                                        }
+                                        engine.drain();
+                                        continue;
+                                    }
+                                }
                                 surviving.insert((id, instance));
                                 let mut hosts = Vec::new();
                                 for socket in &engine.sockets[..engine.base_socket_count] {
@@ -1015,10 +1203,15 @@ impl Runtime {
             task,
             shared_v4: Default::default(),
             fixed,
+            network_changes,
             #[cfg(not(target_os = "android"))]
             interfaces: tokio::sync::OnceCell::new(),
+            #[cfg(not(target_os = "android"))]
+            mobility_watcher: tokio::sync::OnceCell::new(),
             #[cfg(all(test, not(target_os = "android")))]
             test_interfaces: None,
+            #[cfg(test)]
+            test_speculative_turn_delay: None,
             #[cfg(test)]
             test_binds: None,
             #[cfg(test)]
@@ -1274,6 +1467,17 @@ impl Runtime {
             Bitrate::bps(requested.minimum_bps),
             Bitrate::bps(requested.desired_bps.unwrap_or(0)),
         );
+        let has_wildcard = sockets
+            .iter()
+            .any(|socket| socket.local_addr().is_ok_and(|addr| addr.ip().is_unspecified()));
+        #[cfg(all(test, not(target_os = "android")))]
+        let has_test_interfaces = self.test_interfaces.is_some();
+        #[cfg(not(all(test, not(target_os = "android"))))]
+        let has_test_interfaces = false;
+        #[cfg(not(target_os = "android"))]
+        if !local_input && self.fixed.is_none() && (has_wildcard || has_test_interfaces) {
+            self.start_mobility_watcher().await;
+        }
         #[cfg(not(target_os = "android"))]
         let refresh = if !local_input && self.fixed.is_none() {
             let wildcard: Vec<_> = sockets
@@ -1289,16 +1493,17 @@ impl Runtime {
         } else {
             None
         };
-        let interfaces = if sockets
-            .iter()
-            .any(|socket| socket.local_addr().is_ok_and(|addr| addr.ip().is_unspecified()))
-        {
+        let interfaces = if has_wildcard || has_test_interfaces {
             Some(self.interface_state().await?)
         } else {
             None
         };
+        let default_route_interface = interfaces
+            .as_ref()
+            .and_then(|state| state.default_route_interface.clone());
         let mut has_ipv6 = false;
         let mut bases = Vec::new();
+        let mut local_candidates = Vec::new();
         for socket in &sockets {
             let local = socket.local_addr()?;
             let candidates = host_candidates(
@@ -1314,6 +1519,7 @@ impl Runtime {
                 let Some(candidate) = rtc.add_local_candidate(candidate).cloned() else {
                     continue;
                 };
+                local_candidates.push(candidate.clone());
                 has_ipv6 |= address.is_ipv6() && !address.ip().is_loopback();
                 if bases.len() < super::MAX_ICE_CANDIDATES {
                     bases.push(discovery::Base {
@@ -1345,9 +1551,29 @@ impl Runtime {
         #[cfg(target_os = "android")]
         let watch_bases = false;
         let (new_bases, updates) = mpsc::channel(super::MAX_ICE_CANDIDATES);
+        #[cfg(test)]
+        let speculative_turn_delay = self
+            .test_speculative_turn_delay
+            .unwrap_or(SPECULATIVE_TURN_DELAY);
+        #[cfg(not(test))]
+        let speculative_turn_delay = SPECULATIVE_TURN_DELAY;
         let engine = Engine {
             initial_candidates,
+            fixed: self.fixed.is_some(),
             ice_disconnected: false,
+            ice_restart_pending: false,
+            pending_offer_ice_restart: false,
+            mobility_restart_until: None,
+            refresh_connectivity_after_restart: false,
+            ice_servers: urls.clone(),
+            local_candidates,
+            default_route_interface,
+            latest_interfaces: interfaces,
+            #[cfg(all(test, not(target_os = "android")))]
+            test_interfaces: self.test_interfaces.clone(),
+            speculative_turn_delay,
+            turn_gate: None,
+            turn_ready: turn_ready.clone(),
             #[cfg(test)]
             test_drop_stun: false,
             #[cfg(test)]
@@ -1446,6 +1672,11 @@ impl Runtime {
         Ok((handle, rx))
     }
     pub async fn close(mut self) {
+        #[cfg(not(target_os = "android"))]
+        if let Some(watcher) = self.mobility_watcher.take() {
+            watcher.abort();
+            let _ = watcher.await;
+        }
         let _ = self.tx.send(Command::Stop).await;
         let _ = (&mut self.task).await;
     }
@@ -1458,7 +1689,52 @@ impl Runtime {
 // Engines hold command senders, so the pump would never see its channel close.
 impl Drop for Runtime {
     fn drop(&mut self) {
+        #[cfg(not(target_os = "android"))]
+        if let Some(watcher) = self.mobility_watcher.get() {
+            watcher.abort();
+        }
         self.task.abort();
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+async fn run_mobility_watcher(
+    mut monitor: n0_watcher::Direct<netwatch::interfaces::State>,
+    tx: mpsc::Sender<Command>,
+    network_changes: watch::Sender<u64>,
+    debounce: Duration,
+) {
+    use n0_watcher::Watcher;
+    let initial = monitor.get();
+    let mut last_ips = usable_ips(&initial);
+    let mut last_default_iface = initial.default_route_interface.clone();
+    loop {
+        let Ok(mut latest) = monitor.updated().await else {
+            return;
+        };
+        if !debounce.is_zero() {
+            let deadline = tokio::time::Instant::now() + debounce;
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => break,
+                    updated = monitor.updated() => match updated {
+                        Ok(state) => latest = state,
+                        Err(_) => return,
+                    }
+                }
+            }
+        }
+        let ips = usable_ips(&latest);
+        let default_iface = latest.default_route_interface.clone();
+        if ips == last_ips && default_iface == last_default_iface {
+            continue;
+        }
+        last_ips = ips;
+        last_default_iface = default_iface;
+        network_changes.send_modify(|gen| *gen = gen.wrapping_add(1));
+        if tx.send(Command::InterfacesChanged(latest)).await.is_err() {
+            return;
+        }
     }
 }
 fn reader_finished(
@@ -1646,6 +1922,10 @@ impl Transport {
                     |remote| remote.receive_requested,
                 )).collect();
             let mut changes = e.rtc.sdp_api();
+            let restarting = e.ice_restart_pending;
+            if restarting {
+                changes.ice_restart(true);
+            }
             for (mid, remote) in &e.remote_media {
                 if remote.flow_id.is_some() && !e.outputs.values().any(|out| out.mid == Some(*mid)) {
                     let direction = if remote.receive_requested { Direction::RecvOnly } else { Direction::Inactive };
@@ -1691,6 +1971,12 @@ impl Transport {
                 return Ok(None);
             };
             e.pending = Some(pending);
+            if restarting {
+                e.ice_restart_pending = false;
+                e.pending_offer_ice_restart = true;
+            } else {
+                e.pending_offer_ice_restart = false;
+            }
             Ok(Some(Description {
                 kind: "offer".into(),
                 sdp: Some(offer.to_sdp_string()),
@@ -1828,8 +2114,25 @@ impl Transport {
                     }
                 }
             }
+            let incoming_remote_ice = (!e.events.local())
+                .then(|| remote_punch::parse_remote_ice(&sdp).map(|(creds, _)| creds))
+                .flatten();
+            let remote_ice_restart = kind == "offer"
+                && e.remote_ice
+                    .as_ref()
+                    .zip(incoming_remote_ice.as_ref())
+                    .is_some_and(|(prev, next)| prev.ufrag != next.ufrag || prev.pass != next.pass);
+            let ufrag_before = e.rtc.direct_api().local_ice_credentials().ufrag;
             let answer = if kind == "offer" {
                 e.pending = None;
+                if e.pending_offer_ice_restart {
+                    e.ice_restart_pending = true;
+                    e.pending_offer_ice_restart = false;
+                }
+                if remote_ice_restart {
+                    e.ice_restart_pending = false;
+                    e.refresh_hosts_for_restart();
+                }
                 // Apply the owned receive intent without changing the reverse sending half.
                 let parsed = if parsed.media_lines.iter().any(|line| directions.get(&line.mid())
                     .is_some_and(|direction| *direction != line.direction()))
@@ -1859,11 +2162,19 @@ impl Transport {
                 })
             } else {
                 let pending = e.pending.take().context("answer without pending offer")?;
+                let _was_restart_offer = std::mem::take(&mut e.pending_offer_ice_restart);
                 e.rtc
                     .sdp_api()
                     .accept_answer(pending, SdpAnswer::from_sdp_string(&sdp)?)?;
                 None
             };
+            if !e.events.local() {
+                let ufrag_after = e.rtc.direct_api().local_ice_credentials().ufrag;
+                if ufrag_after != ufrag_before {
+                    e.refresh_connectivity_after_restart = false;
+                    e.spawn_post_restart_connectivity();
+                }
+            }
             if !e.events.local() {
                 e.update_remote_ice(&kind, &sdp);
                 for line in sdp
@@ -1920,6 +2231,7 @@ impl Transport {
             }
             if e.outputs.values().any(|o| !o.retired && o.mid.is_none())
                 || e.channels.values().any(|c| c.id.is_none())
+                || e.ice_restart_pending
             {
                 e.emit(Event::Negotiate(e.handle.pair));
             }
@@ -1971,6 +2283,10 @@ impl Transport {
     pub async fn rollback(&self) -> Result<()> {
         self.call(|e| {
             e.pending = None;
+            if e.pending_offer_ice_restart {
+                e.ice_restart_pending = true;
+                e.pending_offer_ice_restart = false;
+            }
             for out in e.outputs.values_mut() {
                 if out.mid.is_some_and(|mid| e.rtc.media(mid).is_none()) {
                     out.mid = None;
@@ -2588,6 +2904,352 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
 }
 
 impl Engine {
+    fn add_rtc_local_candidate(&mut self, candidate: Candidate) -> Option<Candidate> {
+        let candidate = self.rtc.add_local_candidate(candidate).cloned()?;
+        let same = |existing: &Candidate| {
+            existing.addr() == candidate.addr()
+                && existing.local() == candidate.local()
+                && existing.kind() == candidate.kind()
+                && existing.proto() == candidate.proto()
+        };
+        if let Some(existing) = self.local_candidates.iter_mut().find(|c| same(c)) {
+            *existing = candidate.clone();
+        } else {
+            self.local_candidates.push(candidate.clone());
+        }
+        Some(candidate)
+    }
+
+    fn has_direct_host_candidates(&self) -> bool {
+        self.local_candidates
+            .iter()
+            .any(|c| c.kind() == str0m::CandidateKind::Host && !c.addr().ip().is_loopback())
+    }
+
+    fn cancel_speculative_turn(&mut self) {
+        if let Some(gate) = self.turn_gate.take() {
+            drop(gate.fire);
+            gate.task.abort();
+        }
+    }
+
+    fn trigger_speculative_turn_now(&mut self) {
+        if let Some(gate) = &mut self.turn_gate {
+            if let Some(fire) = gate.fire.take() {
+                let _ = fire.send(());
+            }
+        }
+    }
+
+    fn arm_turn(&mut self, setup: turn::Setup, delay: Duration) {
+        self.cancel_speculative_turn();
+        if delay.is_zero() || self.ice_disconnected || !self.has_direct_host_candidates() {
+            let task = self
+                .connectivity_tasks
+                .spawn(turn::setup(self.handle.clone(), setup));
+            self.turn_gate = Some(TurnGate { fire: None, task });
+            return;
+        }
+        let source = self.handle.candidate_source();
+        let (fire_tx, fire_rx) = oneshot::channel();
+        let handle = self.handle.clone();
+        let task = self.connectivity_tasks.spawn(async move {
+            let _source = source;
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                result = fire_rx => {
+                    if result.is_err() {
+                        return;
+                    }
+                }
+            }
+            turn::setup(handle, setup).await;
+        });
+        self.turn_gate = Some(TurnGate {
+            fire: Some(fire_tx),
+            task,
+        });
+    }
+
+    fn in_mobility_grace(&self, now: Instant) -> bool {
+        self.mobility_restart_until.is_some_and(|until| now < until)
+    }
+
+    fn selected_local_ip(&self) -> Option<std::net::IpAddr> {
+        let addr = self.rtc.consented_send_path()?.source;
+        Some(
+            self.turn
+                .values()
+                .find(|ep| ep.relay == Some(addr))
+                .map(|ep| ep.local().ip())
+                .unwrap_or_else(|| addr.ip()),
+        )
+    }
+
+    fn has_fresh_usable_ip(&self, live_ips: &HashSet<std::net::IpAddr>) -> bool {
+        let known: HashSet<_> = self
+            .local_candidates
+            .iter()
+            .filter(|c| c.kind() == str0m::CandidateKind::Host)
+            .map(|c| c.addr().ip())
+            .collect();
+        live_ips.iter().any(|ip| !known.contains(ip))
+    }
+
+    fn has_usable_interface_in(&self, state: &netwatch::interfaces::State) -> bool {
+        let addresses = || {
+            state
+                .interfaces
+                .values()
+                .filter(|iface| iface.is_up())
+                .flat_map(|iface| iface.addrs())
+        };
+        self.sockets[..self.base_socket_count].iter().any(|socket| {
+            let Ok(bound) = socket.local_addr() else {
+                return false;
+            };
+            if !bound.ip().is_unspecified() && !bound.ip().is_loopback() {
+                return addresses().any(|ip| ip.addr() == bound.ip());
+            }
+            !host_candidates(bound, addresses()).unwrap_or_default().is_empty()
+        })
+    }
+
+    fn add_host_candidates_from_state(
+        &mut self,
+        state: &netwatch::interfaces::State,
+    ) -> Vec<Candidate> {
+        let mut shared = Vec::new();
+        let addresses = || {
+            state
+                .interfaces
+                .values()
+                .filter(|iface| iface.is_up())
+                .flat_map(|iface| iface.addrs())
+        };
+        let mut to_add = Vec::new();
+        for socket in &self.sockets[..self.base_socket_count] {
+            let Ok(bound) = socket.local_addr() else {
+                continue;
+            };
+            if !bound.ip().is_unspecified()
+                && !bound.ip().is_loopback()
+                && !addresses().any(|ip| ip.addr() == bound.ip())
+            {
+                continue;
+            }
+            let candidates = host_candidates(bound, addresses()).unwrap_or_default();
+            for candidate in candidates.into_iter().take(super::MAX_ICE_CANDIDATES) {
+                to_add.push((candidate, socket.clone()));
+            }
+        }
+        for (candidate, socket) in to_add {
+            let Some(admitted) = self.add_rtc_local_candidate(candidate) else {
+                continue;
+            };
+            let local = admitted.addr();
+            if local.is_ipv4()
+                && self.ipv4_bases.len() < 2
+                && !self.ipv4_bases.iter().any(|existing| existing.local == local)
+            {
+                self.ipv4_bases.push(discovery::Base {
+                    socket: socket.clone(),
+                    local,
+                });
+            }
+            if local.is_ipv4() && self.handle.shares(&socket) {
+                self.remember_shared_host(local);
+                shared.push(admitted);
+            }
+        }
+        shared
+    }
+
+    fn refresh_hosts_for_restart(&mut self) {
+        if let Some(state) = self.latest_interfaces.clone() {
+            let _ = self.add_host_candidates_from_state(&state);
+            return;
+        }
+        let mut explicit = Vec::new();
+        for socket in &self.sockets[..self.base_socket_count] {
+            let Ok(bound) = socket.local_addr() else {
+                continue;
+            };
+            if !bound.ip().is_unspecified() {
+                if let Ok(candidate) = Candidate::host(bound, "udp") {
+                    explicit.push(candidate);
+                }
+            }
+        }
+        for candidate in explicit {
+            let _ = self.add_rtc_local_candidate(candidate);
+        }
+    }
+
+    fn start_mobility_restart(
+        &mut self,
+        state: &netwatch::interfaces::State,
+        live_ips: &HashSet<std::net::IpAddr>,
+    ) -> Vec<Candidate> {
+        let mut surviving = Vec::with_capacity(self.local_candidates.len());
+        let mut invalidated = Vec::new();
+        for candidate in self.local_candidates.drain(..) {
+            let ip = candidate.local().ip();
+            if !ip.is_loopback() && !live_ips.contains(&ip) {
+                invalidated.push(candidate);
+            } else {
+                surviving.push(candidate);
+            }
+        }
+        self.local_candidates = surviving;
+        if !invalidated.is_empty() {
+            let mut direct = self.rtc.direct_api();
+            for candidate in &invalidated {
+                direct.invalidate_candidate(candidate);
+            }
+        }
+        let gone_turn: Vec<_> = self
+            .turn
+            .iter()
+            .filter(|(_, ep)| {
+                let ip = ep.local().ip();
+                !ip.is_loopback() && !live_ips.contains(&ip)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in gone_turn {
+            self.retire_turn_endpoint(key);
+        }
+        self.shared_hosts
+            .retain(|addr| addr.ip().is_loopback() || live_ips.contains(&addr.ip()));
+        self.ipv4_bases
+            .retain(|base| base.local.ip().is_loopback() || live_ips.contains(&base.local.ip()));
+        let shared = self.add_host_candidates_from_state(state);
+        self.ice_restart_pending = true;
+        self.refresh_connectivity_after_restart = true;
+        self.mobility_restart_until
+            .get_or_insert_with(|| Instant::now() + MOBILITY_RESTART_WINDOW);
+        self.emit(Event::Negotiate(self.handle.pair));
+        shared
+    }
+
+    fn on_interfaces_changed(
+        &mut self,
+        state: &netwatch::interfaces::State,
+    ) -> (bool, Vec<Candidate>) {
+        self.latest_interfaces = Some(state.clone());
+        if !PeerState::established(self.state.load(Ordering::Acquire)) {
+            self.default_route_interface = state.default_route_interface.clone();
+            return (false, Vec::new());
+        }
+        let live_ips = usable_ips(state);
+        let default_route_changed = self.default_route_interface != state.default_route_interface;
+        self.default_route_interface = state.default_route_interface.clone();
+        let selected_ip_gone = self
+            .selected_local_ip()
+            .is_some_and(|ip| !ip.is_loopback() && !live_ips.contains(&ip));
+        let has_fresh_usable_ip = self.has_fresh_usable_ip(&live_ips);
+        if !(selected_ip_gone
+            || default_route_changed
+            || (self.ice_disconnected && has_fresh_usable_ip))
+        {
+            return (false, Vec::new());
+        }
+        let shared = self.start_mobility_restart(state, &live_ips);
+        (true, shared)
+    }
+
+    fn apply_mobility_check(&mut self, state: &netwatch::interfaces::State) {
+        if self.fixed
+            || self.events.local()
+            || !self.rtc.is_alive()
+            || !PeerState::established(self.state.load(Ordering::Acquire))
+        {
+            return;
+        }
+        if self
+            .mobility_restart_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.fail(TransportFailure::SendSourceUnavailable);
+            return;
+        }
+        if self.mobility_restart_until.is_some() {
+            return;
+        }
+        self.latest_interfaces = Some(state.clone());
+        self.default_route_interface = state.default_route_interface.clone();
+        if !self.has_usable_interface_in(state) {
+            self.fail(TransportFailure::SendSourceUnavailable);
+            return;
+        }
+        let live_ips = usable_ips(state);
+        let _ = self.start_mobility_restart(state, &live_ips);
+    }
+
+    fn current_discovery_bases(&self) -> Vec<discovery::Base> {
+        let mut bases = Vec::new();
+        for candidate in &self.local_candidates {
+            if candidate.kind() != str0m::CandidateKind::Host {
+                continue;
+            }
+            let local = candidate.addr();
+            if let Some(socket) = self.sockets[..self.base_socket_count].iter().find(|s| {
+                s.local_addr().is_ok_and(|bound| {
+                    bound.port() == local.port()
+                        && bound.is_ipv4() == local.is_ipv4()
+                        && (bound.ip().is_unspecified() || bound.ip() == local.ip())
+                })
+            }) {
+                if !bases.iter().any(|b: &discovery::Base| b.local == local) {
+                    bases.push(discovery::Base {
+                        socket: socket.clone(),
+                        local,
+                    });
+                    if bases.len() >= super::MAX_ICE_CANDIDATES {
+                        break;
+                    }
+                }
+            }
+        }
+        bases
+    }
+
+    fn spawn_post_restart_connectivity(&mut self) {
+        if self.events.local() || self.ice_servers.is_empty() {
+            return;
+        }
+        while self.connectivity_tasks.try_join_next().is_some() {}
+        let generation = self.rtc.direct_api().local_ice_credentials().ufrag;
+        if self.ice_servers.iter().any(|url| !url.is_turn) {
+            let bases = self.current_discovery_bases();
+            if !bases.is_empty() {
+                let (_closed, updates) = mpsc::channel(1);
+                let config = discovery::Config::new(
+                    bases,
+                    &self.ice_servers,
+                    generation,
+                    false,
+                    updates,
+                );
+                self.connectivity_tasks
+                    .spawn(discovery::gather(self.handle.clone(), config));
+            }
+        }
+        if self.handle.turn_possible && self.turn.is_empty() {
+            let setup = turn::Setup {
+                urls: self.ice_servers.clone(),
+                ready: self.turn_ready.clone(),
+            };
+            let delay = if !self.rtc.has_send_consent() || self.ice_disconnected {
+                Duration::ZERO
+            } else {
+                self.speculative_turn_delay
+            };
+            self.arm_turn(setup, delay);
+        }
+    }
+
     fn remember_shared_host(&mut self, local: SocketAddr) {
         if !self.shared_hosts.contains(&local) {
             self.shared_hosts.push(local);
@@ -2595,13 +3257,13 @@ impl Engine {
     }
 
     fn admit_resumed_candidate(&mut self, candidate: Candidate) {
-        if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+        if let Some(candidate) = self.add_rtc_local_candidate(candidate) {
             self.emit(Event::ResumeCandidate(self.handle.pair, self.handle.instance, candidate));
         }
     }
 
     fn admit_local_candidate(&mut self, candidate: Candidate) -> Option<Candidate> {
-        let candidate = self.rtc.add_local_candidate(candidate).cloned()?;
+        let candidate = self.add_rtc_local_candidate(candidate)?;
         self.emit(Event::Candidate(self.handle.pair, candidate.clone(), None));
         Some(candidate)
     }
@@ -2621,7 +3283,7 @@ impl Engine {
             return shared;
         }
         for candidate in candidates {
-            if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+            if let Some(candidate) = self.add_rtc_local_candidate(candidate) {
                 let local = candidate.addr();
                 if local.is_ipv4() {
                     let wildcard = SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port());
@@ -2788,6 +3450,8 @@ impl Engine {
             watcher.stop.take();
             let _ = watcher.task.await;
         }
+        self.mobility_restart_until = None;
+        self.cancel_speculative_turn();
         self.nat64.take();
         self.retire_remote_assistance();
         self.connectivity_tasks.shutdown().await;
@@ -2813,7 +3477,7 @@ impl Engine {
     }
     fn admit_gateway(&mut self, candidate: Candidate) {
         if self.handle.shares_ipv4() && !self.shared_hosts.contains(&candidate.local()) { return; }
-        if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+        if let Some(candidate) = self.add_rtc_local_candidate(candidate) {
             self.trace_pair(RtcPairEvent::GatewayCandidateAdmitted);
             self.emit(Event::Candidate(self.handle.pair, candidate, None));
         }
@@ -2896,6 +3560,25 @@ impl Engine {
         if std::net::UdpSocket::bind(source)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
         {
+            let now = Instant::now();
+            if !self.fixed
+                && !self.events.local()
+                && self.mobility_restart_until.is_none_or(|until| now < until)
+            {
+                if self.mobility_restart_until.is_some() {
+                    self.source_error = None;
+                    return;
+                }
+                if self
+                    .handle
+                    .tx
+                    .try_send(Command::CheckMobility(self.handle.pair, self.handle.instance))
+                    .is_ok()
+                {
+                    self.source_error = None;
+                    return;
+                }
+            }
             self.fail(TransportFailure::SendSourceUnavailable);
         }
     }
@@ -2914,6 +3597,8 @@ impl Engine {
     }
 
     fn fail(&mut self, reason: TransportFailure) {
+        self.mobility_restart_until = None;
+        self.cancel_speculative_turn();
         self.nat64.take();
         self.retire_remote_assistance();
         if matches!(self.state.load(Ordering::Acquire), state if state == PeerState::Failed as u8 || state == PeerState::Closed as u8)
@@ -2940,7 +3625,7 @@ impl Engine {
             while let Some(change) = self.turn.get_mut(&key).and_then(|endpoint| endpoint.poll()) {
                 match change {
                     turn::Change::Ready(candidate) => {
-                        if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+                        if let Some(candidate) = self.add_rtc_local_candidate(candidate) {
                             self.emit(Event::Candidate(self.handle.pair, candidate, None));
                         }
                     }
@@ -2967,6 +3652,7 @@ impl Engine {
     fn retire_turn_endpoint(&mut self, key: turn::Key) {
         if let Some(mut endpoint) = self.turn.remove(&key) {
             if let Some(relay) = endpoint.relay {
+                self.local_candidates.retain(|c| c.addr() != relay);
                 if let Ok(candidate) = Candidate::relayed(relay, endpoint.local(), "udp") {
                     self.rtc.direct_api().invalidate_candidate(&candidate);
                 }
@@ -3002,13 +3688,27 @@ impl Engine {
         loop {
             match self.rtc.poll_output() {
                 Ok(Output::Timeout(at)) => {
+                    let now = Instant::now();
+                    if self.mobility_restart_until.is_some_and(|until| now >= until) {
+                        self.mobility_restart_until = None;
+                    }
                     if PeerState::established(self.state.load(Ordering::Acquire))
                         && !self.rtc.has_send_consent()
                     {
-                        self.fail(TransportFailure::SendConsentUnavailable);
-                        continue;
+                        if self.in_mobility_grace(now) {
+                            self.report_connection(PeerState::Disconnected);
+                        } else {
+                            self.fail(TransportFailure::SendConsentUnavailable);
+                            continue;
+                        }
+                    }
+                    if self.selected_direct() {
+                        self.cancel_speculative_turn();
                     }
                     self.deadline = at;
+                    if let Some(until) = self.mobility_restart_until {
+                        self.deadline = self.deadline.min(until);
+                    }
                     self.drain_turn();
                     for endpoint in self.turn.values_mut() {
                         if let Some(at) = endpoint.deadline() {
@@ -3117,17 +3817,29 @@ impl Engine {
                 }
                 if state.is_connected() {
                     self.linear_enabled = false;
+                    if !self.ice_restart_pending && !self.pending_offer_ice_restart {
+                        self.mobility_restart_until = None;
+                    }
                     self.nat64.take();
                     self.retire_remote_assistance();
                     #[cfg(not(target_os = "android"))]
                     self.stop_host_refresh();
+                    if self.selected_direct() {
+                        self.cancel_speculative_turn();
+                    }
                     self.trace_pair(RtcPairEvent::IceConnected);
                 } else if state.is_disconnected() {
+                    self.trigger_speculative_turn_now();
                     self.trace_pair(RtcPairEvent::IceDisconnected);
                 }
                 if state.is_disconnected() && PeerState::established(self.state.load(Ordering::Acquire)) {
                     if !self.rtc.has_send_consent() {
-                        self.fail(TransportFailure::SendConsentUnavailable);
+                        if self.in_mobility_grace(Instant::now()) {
+                            self.report_connection(PeerState::Disconnected);
+                        } else {
+                            self.mobility_restart_until = None;
+                            self.fail(TransportFailure::SendConsentUnavailable);
+                        }
                     } else {
                         self.report_connection(PeerState::Disconnected);
                     }
@@ -3138,6 +3850,9 @@ impl Engine {
             RtcEvent::Connected => {
                 self.trace_pair(RtcPairEvent::TransportConnected);
                 self.nat64.take();
+                if self.selected_direct() {
+                    self.cancel_speculative_turn();
+                }
                 self.report_connection(PeerState::Connected);
             }
             RtcEvent::Closed => {
