@@ -53,7 +53,7 @@ impl Console {
         eprintln!(
             "\n {}\n {}",
             self.text("App launcher", "App 启动页"),
-            self.paint(34, &format!("http://127.0.0.1:{port}/client"))
+            self.paint(34, &format!("http://127.0.0.1:{port}/app"))
         );
     }
 

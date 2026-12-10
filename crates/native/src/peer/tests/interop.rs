@@ -181,6 +181,7 @@ async fn complete_h264_au_reaches_two_children_on_retained_pairs() -> Result<()>
         id: second,
         peer_id: Uuid::new_v4(),
         udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
         rooms: vec!["room".into()],
         incoming: vec![],

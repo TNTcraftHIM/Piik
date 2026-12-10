@@ -120,8 +120,9 @@ export function secondaryMetrics(
       values.push({ label: "stats.capture", value: captureParts.join(" · ") });
     }
     addNumber("stats.inputFps", metrics.mediaSourceFramesPerSecond, "fps", 1);
-    if (metrics.encoderImplementation || metrics.encoderExecution) {
-      const execution = metrics.encoderExecution ? t(`stats.encoder.${metrics.encoderExecution}`) : null;
+    const execution = metrics.encoderExecution === "hardware" || metrics.encoderExecution === "software"
+      ? t(`stats.encoder.${metrics.encoderExecution}`) : null;
+    if (metrics.encoderImplementation || execution) {
       const efficiency = metrics.powerEfficientEncoder === true ? "✓" : metrics.powerEfficientEncoder === false ? "✗" : null;
       values.push({
         label: "stats.encoder",

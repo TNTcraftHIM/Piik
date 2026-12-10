@@ -482,7 +482,7 @@ impl Core {
                 runtime.block_on(async {
                     let signal = piik_native::shutdown_signal()?;
                     let listener = app::listen(port).await?;
-                    let launcher = url::Url::parse(&format!("http://{}/client", listener.local_addr()?))?;
+                    let launcher = url::Url::parse(&format!("http://{}/app", listener.local_addr()?))?;
                     let (ready, entry) = oneshot::channel();
                     let service = app::serve_owned(listener, config, async {
                         tokio::select! { _ = stopped => {}, _ = signal => {} }
@@ -565,7 +565,7 @@ impl WorkspaceOrigins {
     fn room_navigation(&self, current: &str, target: &str) -> Option<url::Url> {
         let mut current = url::Url::parse(current).ok()?;
         let target = url::Url::parse(target).ok()?;
-        let route_query = |key: &str| !matches!(key, "piik-client-port" | "piik-preferences");
+        let route_query = |key: &str| !matches!(key, "piik-app-port" | "piik-preferences");
         if self.opening.is_some()
             || self.site.as_ref() != Some(&current.origin())
             || current.origin() != target.origin()
@@ -584,7 +584,7 @@ impl WorkspaceOrigins {
                     fragment.append_pair(&key, &value);
                 }
                 "invite" => { fragment.append_pair(&key, &value); }
-                "piik-client" | "piik-lang" | "piik-theme" | "piik-layout" => {}
+                "piik-app" | "piik-lang" | "piik-theme" | "piik-layout" => {}
                 _ => return None,
             }
         }
@@ -638,7 +638,7 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
         site: Some(url::Url::parse(current).unwrap().origin()),
         ..WorkspaceOrigins::default()
     };
-    let target = "https://site.example/view?layout=screen&label=two%20words&piik-client-port=19883&piik-preferences=theme#room=two&invite=key&piik-client=1&piik-theme=dark&piik-layout=minimal";
+    let target = "https://site.example/view?layout=screen&label=two%20words&piik-app-port=19883&piik-preferences=theme#room=two&invite=key&piik-app=1&piik-theme=dark&piik-layout=minimal";
     assert_eq!(
         origins.room_navigation(current, target).unwrap().as_str(),
         "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"
@@ -845,13 +845,13 @@ impl PopupWindow {
             return;
         };
         if launcher.is_some_and(|url| url.origin() == page.origin())
-            && page.path() == "/client"
+            && page.path() == "/app"
             && page.query_pairs().any(|(key, _)| key == "bookmarks")
         {
             let origin = serde_json::json!(page.origin().ascii_serialization());
             let appearance = serde_json::json!({ "theme": theme.code(), "language": language.code() });
             let _ = self.content.evaluate_script(&format!(
-                "if(location.origin==={origin}&&location.pathname==='/client'&&new URLSearchParams(location.search).has('bookmarks'))window.dispatchEvent(new CustomEvent('piik-window-appearance',{{detail:{appearance}}}));"
+                "if(location.origin==={origin}&&location.pathname==='/app'&&new URLSearchParams(location.search).has('bookmarks'))window.dispatchEvent(new CustomEvent('piik-window-appearance',{{detail:{appearance}}}));"
             ));
         }
     }
@@ -990,7 +990,7 @@ impl MainWindow {
             .with_new_window_req_handler(move |url, features| {
                 if !popup_origins.borrow().handles(&url, true) { return NewWindowResponse::Deny; }
                 if url::Url::parse(&url).is_ok_and(|page| {
-                    popup_origins.borrow().launcher.as_ref() == Some(&page.origin()) && page.path() == "/client"
+                    popup_origins.borrow().launcher.as_ref() == Some(&page.origin()) && page.path() == "/app"
                         && page.query_pairs().any(|(key, _)| key == "bookmarks")
                         && page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
                 }) {
@@ -1603,7 +1603,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         let mut launcher = launcher.clone();
                         launcher.query_pairs_mut().append_pair("bookmarks", "1");
                         let mut fragment = url::form_urlencoded::Serializer::new(String::new());
-                        fragment.append_pair("piik-client", "1");
+                        fragment.append_pair("piik-app", "1");
                         if let Some(site) = main.content.url().ok().and_then(|url| url::Url::parse(&url).ok())
                             .filter(|url| matches!(url.scheme(), "http" | "https") && url.origin() != launcher.origin())
                         {

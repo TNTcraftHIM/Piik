@@ -33,7 +33,7 @@ const executable = process.env.AGENT_BROWSER_BIN ?? (process.platform === "win32
 const origin = process.env.CHANNEL_UI_ORIGIN ?? "http://127.0.0.1:8790";
 assert(["127.0.0.1", "localhost"].includes(new URL(origin).hostname), "Acceptance only targets loopback");
 const output = resolve(process.env.CHANNEL_ACCEPTANCE_OUTPUT ?? "build/channel-acceptance");
-const ownerKey = process.env.PIIK_CHANNEL_OWNER_KEY;
+const ownerKey = process.env.PIIK_OWNER_KEY;
 const backupOnly = process.argv.includes("--backup");
 assert(backupOnly || ownerKey, "Set the local server's owner bootstrap key for owner scenarios");
 const sessionPrefix = `channel-acceptance-${randomUUID()}`;
@@ -67,7 +67,7 @@ const voicePlayersRetired = values => values.length > 0 && values.every(value =>
   value.retained.length > 0 && value.retained.every(player => player.paused && !player.bound && !player.connected)
   && value.current.every(player => player.paused || player.muted || player.volume === 0));
 const dropSignaling = index => evaluate(index,
-  "window.__channelProbe.sockets.filter(socket => socket.readyState === WebSocket.OPEN && new URL(socket.url).pathname === '/prototype/channel').forEach(socket => socket.close())");
+  "window.__channelProbe.sockets.filter(socket => socket.readyState === WebSocket.OPEN && new URL(socket.url).pathname === '/channel').forEach(socket => socket.close())");
 async function showRoomList(index) {
   if (await evaluate(index, `document.querySelector('.c3-shell[data-sidebars="overlay"] #c3-rooms-trigger[aria-expanded="false"]') !== null
     || !document.querySelector('#c3-room-list')?.checkVisibility()`)) {
@@ -695,7 +695,7 @@ async function roomOwner(initial, serverRoom) {
   const room = await action(1, "createRoom({name:'Browser-owned room',icon:'couch',access:'private',hidden:true,password:'browser-room-password'})");
   const invite = await action(1, `createRoomInvite(${JSON.stringify(room)})`);
   await action(2, "close()");
-  await evaluate(2, "localStorage.removeItem('piik.channel.prototype.credential')");
+  await evaluate(2, "localStorage.removeItem('piik.channel.credential')");
   await browser(2, "open", invite);
   await browser(2, "reload");
   await until("fresh user joins the Browser-owned private room", () => view(2), value => value.connection === "connected" &&
@@ -1396,7 +1396,7 @@ async function roomsAndFiles() {
   await browser(2, "open", invite);
   await until("open page enters hidden room from room invitation", () => view(2), value => value.connection === "connected" && value.state.channel.rooms.some(value => value.id === room.id && value.can.includes("read")));
   assert.equal((await view(2)).sessionId, invitedSession, "invitation navigation must retain the live endpoint");
-  await evaluate(2, "localStorage.removeItem('piik.channel.prototype.credential')");
+  await evaluate(2, "localStorage.removeItem('piik.channel.credential')");
   await browser(2, "open", "about:blank");
   await browser(2, "open", invite);
   await until("fresh user enters hidden room from room invitation", () => view(2), value => value.connection === "connected" && value.state.channel.rooms.some(value => value.id === room.id && value.can.includes("read")));
@@ -1604,7 +1604,7 @@ try {
   await browser(4, "press", "Enter");
   await browser(4, "wait", `${retainedScreen}:not([hidden])`);
   const beforeReconnect = (await view(4)).sessionId;
-  await evaluate(4, "window.__channelProbe.sockets.filter(socket => socket.readyState === WebSocket.OPEN && new URL(socket.url).pathname === '/prototype/channel').forEach(socket => socket.close())");
+  await evaluate(4, "window.__channelProbe.sockets.filter(socket => socket.readyState === WebSocket.OPEN && new URL(socket.url).pathname === '/channel').forEach(socket => socket.close())");
   await action(4, "reconnect()");
   await until("same endpoint reconnects", () => view(4), value => value.connection === "connected" && value.sessionId === beforeReconnect);
   await progressing(4, primaryPublication);

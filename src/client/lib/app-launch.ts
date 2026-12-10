@@ -1,9 +1,9 @@
 import { isLang, type Lang } from "../locales";
 import { withBrowserDebug } from "./debug";
 
-const CLIENT_LAUNCH_STORAGE_KEY = "piik:client-launch:v1";
-const CLIENT_RUNTIME_STORAGE_KEY = "piik:client-runtime-port";
-const CLIENT_ACTIVATION_EVENT = "piik-client-activation";
+const CLIENT_LAUNCH_STORAGE_KEY = "piik:app-launch:v1";
+const CLIENT_RUNTIME_STORAGE_KEY = "piik:app-runtime-port";
+const CLIENT_ACTIVATION_EVENT = "piik-app-activation";
 export type AppMode = "local" | "link";
 
 export function isStartupSite(origin: string, startupSite: string, mode: AppMode | undefined, ownedSites: readonly string[]): boolean {
@@ -54,8 +54,8 @@ export interface ClientLaunchPresentation {
 export function clientLaunchURL(target: string, presentation: ClientLaunchPresentation, controlPort?: number): string {
   const url = new URL(target);
   const params = new URLSearchParams(url.hash.slice(1));
-  if (controlPort !== undefined) url.searchParams.set("piik-client-port", String(controlPort));
-  params.set("piik-client", "1");
+  if (controlPort !== undefined) url.searchParams.set("piik-app-port", String(controlPort));
+  params.set("piik-app", "1");
   params.set("piik-lang", presentation.lang);
   params.set("piik-theme", presentation.theme ?? "system");
   url.searchParams.delete("piik-preferences");
@@ -74,13 +74,13 @@ export function clientNavigationURL(managementURL: string, targetURL: string): s
 
 export function takeClientLaunchBootstrap(): Partial<ClientLaunchPresentation> | null {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  const keys = ["piik-client", "piik-lang", "piik-theme"] as const;
+  const keys = ["piik-app", "piik-lang", "piik-theme"] as const;
   const query = new URLSearchParams(window.location.search);
-  const present = keys.some((key) => params.has(key)) || query.has("piik-preferences") || query.has("piik-client-port");
-  const launchedFromFragment = params.get("piik-client") === "1";
+  const present = keys.some((key) => params.has(key)) || query.has("piik-preferences") || query.has("piik-app-port");
+  const launchedFromFragment = params.get("piik-app") === "1";
   if (launchedFromFragment) {
     clientActivatedInPage = true;
-    clientPortInPage = parseClientRuntimePort(query.get("piik-client-port"));
+    clientPortInPage = parseClientRuntimePort(query.get("piik-app-port"));
     if (clientPortInPage !== null) writeSessionValue(CLIENT_RUNTIME_STORAGE_KEY, String(clientPortInPage));
     else try { window.sessionStorage.removeItem(CLIENT_RUNTIME_STORAGE_KEY); } catch { /* Storage is optional. */ }
     try { window.localStorage.setItem(CLIENT_LAUNCH_STORAGE_KEY, "1"); } catch { /* Storage is optional. */ }
@@ -96,7 +96,7 @@ export function takeClientLaunchBootstrap(): Partial<ClientLaunchPresentation> |
   if (present) {
     for (const key of keys) params.delete(key);
     query.delete("piik-preferences");
-    query.delete("piik-client-port");
+    query.delete("piik-app-port");
     const search = query.toString();
     const remaining = params.toString();
     window.history.replaceState(

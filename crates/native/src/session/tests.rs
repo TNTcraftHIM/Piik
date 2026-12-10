@@ -1319,6 +1319,7 @@ async fn signaling_loss_releases_a_ready_pool_before_the_next_welcome() -> Resul
         id: pair,
         peer_id: state.sessions.iter().find(|s| s.id != local).unwrap().id,
         udp_preparation: Some(UdpPreparation(Uuid::nil())),
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
         rooms: vec![], incoming: vec![], outgoing: vec![],
     });

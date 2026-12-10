@@ -5,6 +5,7 @@ use crate::diagnostics::{rtc_pair, RtcPairEvent, TransportFailure};
 use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
+use futures_util::StreamExt;
 use piik_core::{forwarding::PathRate, wire::{CarrierFamily, Description}};
 use rtc_rtp as rtp;
 use std::{
@@ -112,6 +113,8 @@ enum Command {
     #[cfg(not(target_os = "android"))]
     RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
+    ObserveAfterResume(Vec<(Uuid, Uuid)>, Option<netwatch::interfaces::State>, Vec<discovery::IceServerUrl>),
+    CancelResumeObservations,
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
     DiagnosticMetrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics, Option<str0m::ConsentedSendPath>)>>),
@@ -436,6 +439,13 @@ pub(crate) enum TrackEvent {
     Report(Vec<(SourceClockReport, Instant)>),
     End,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclaredFamily {
+    Floor,
+    Carrier(CarrierFamily),
+    Unsupported,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CarrierSupply {
     pub mid: Mid,
@@ -536,6 +546,8 @@ pub(crate) struct Engine {
     rtc: Rtc,
     handle: Transport,
     sockets: Vec<Arc<UdpIo>>,
+    // These sockets keep their order. Adopting a prepared path only appends.
+    base_socket_count: usize,
     connectivity_tasks: JoinSet<()>,
     refreshed_bases: Option<mpsc::Sender<(discovery::Base, Arc<()>)>>,
     #[cfg(not(target_os = "android"))]
@@ -568,6 +580,17 @@ pub(crate) struct Engine {
 }
 
 impl Runtime {
+    pub(super) async fn cancel_resume_observations(&self) {
+        let _ = self.tx.send(Command::CancelResumeObservations).await;
+    }
+
+    pub(super) async fn observe_after_resume(&self, pairs: Vec<(Uuid, Uuid)>, ice: &[IceServer]) {
+        if pairs.is_empty() { return; }
+        let urls = discovery::urls(ice).into_iter().filter(|url| !url.is_turn).collect();
+        let interfaces = self.interface_state().await.ok();
+        let _ = self.tx.send(Command::ObserveAfterResume(pairs, interfaces, urls)).await;
+    }
+
     pub(super) async fn connection_metrics(
         &self,
         requested: Vec<(Uuid, Uuid)>,
@@ -639,6 +662,7 @@ impl Runtime {
             let mut readers = JoinSet::new();
             let mut sockets: Vec<Socket> = vec![];
             let mut engines: HashMap<Uuid, Box<Engine>> = HashMap::new();
+            let mut resume: Option<discovery::Resume> = None;
             if let Some(fixed) = &fixed_run {
                 for socket in &fixed.sockets {
                     add_reader(&mut readers, &mut sockets, socket.clone(), None, network.clone());
@@ -784,7 +808,48 @@ impl Runtime {
                             let _ = done.send(rates);
                         }
                         Some(Command::Run(id,instance,action))=>if let Some(engine)=engines.get_mut(&id).filter(|e|e.handle.instance==instance) { action(engine);engine.drain(); },
+                        Some(Command::ObserveAfterResume(pairs, interfaces, urls)) => {
+                            let mut bases = HashMap::new();
+                            let mut surviving = HashSet::new();
+                            let addresses = || interfaces.iter()
+                                .flat_map(|state| state.interfaces.values())
+                                .filter(|iface| iface.is_up())
+                                .flat_map(|iface| iface.addrs());
+                            for (id, instance) in pairs {
+                                let Some(engine) = engines.get_mut(&id).filter(|e|
+                                    e.handle.instance == instance && !e.events.local() && e.rtc.is_alive()
+                                ) else { continue };
+                                surviving.insert((id, instance));
+                                let mut hosts = Vec::new();
+                                for socket in &engine.sockets[..engine.base_socket_count] {
+                                    let Ok(bound) = socket.local_addr() else { continue };
+                                    if !bound.ip().is_unspecified() && !bound.ip().is_loopback()
+                                        && interfaces.is_some() && !addresses().any(|ip| ip.addr() == bound.ip())
+                                    {
+                                        continue;
+                                    }
+                                    let candidates = host_candidates(bound, addresses()).unwrap_or_default();
+                                    for candidate in candidates.into_iter().take(super::MAX_ICE_CANDIDATES) {
+                                        let local = candidate.addr();
+                                        bases.entry((Arc::as_ptr(socket) as usize, local))
+                                            .or_insert_with(|| (Arc::downgrade(socket), local));
+                                        hosts.push(candidate);
+                                    }
+                                }
+                                for host in hosts {
+                                    engine.admit_resumed_candidate(host);
+                                }
+                                engine.drain();
+                            }
+                            resume = (!bases.is_empty() && !urls.is_empty())
+                                .then(|| discovery::Resume::new(surviving, bases.into_values().collect(), urls));
+                        }
+                        Some(Command::CancelResumeObservations) => resume = None,
                         Some(Command::Remove(id,instance,done))=> {
+                            if let Some(active) = &mut resume {
+                                active.pairs.remove(&(id, instance));
+                                if active.pairs.is_empty() { resume = None; }
+                            }
                             if engines.get(&id).is_some_and(|e|e.handle.instance==instance){if let Some(mut engine)=engines.remove(&id){
                                 engine.close().await;
                             }}
@@ -809,6 +874,22 @@ impl Runtime {
                         }
                         Some(Command::Stop)|None=>break,
                     },
+                    observation = async { resume.as_mut().unwrap().observations.next().await }, if resume.is_some() => {
+                        if let Some((socket, local, mapped)) = observation {
+                            for &(id, instance) in &resume.as_ref().unwrap().pairs {
+                                let Some(engine) = engines.get_mut(&id).filter(|e|
+                                    e.handle.instance == instance && e.rtc.is_alive()
+                                        && e.sockets.iter().any(|base| Arc::as_ptr(base) == socket.as_ptr())
+                                ) else { continue };
+                                if let Ok(candidate) = Candidate::server_reflexive(mapped, local, "udp") {
+                                    engine.admit_resumed_candidate(candidate);
+                                    engine.drain();
+                                }
+                            }
+                        } else {
+                            resume = None;
+                        }
+                    },
                     Some(completion)=readers.join_next_with_id(), if !readers.is_empty()=> {
                         reader_finished(completion, &mut sockets, &mut engines);
                     },
@@ -820,7 +901,7 @@ impl Runtime {
                             }
                         }
                         if relayed {continue;}
-                        if discovery::route(&mut engines,&packet){continue;}
+                        if discovery::route(&mut engines, resume.as_ref(), &packet){continue;}
                         let owner=packet.owner;
                         for (id,engine) in &mut engines {
                             let admitted = match owner {
@@ -855,6 +936,7 @@ impl Runtime {
                     }
                 }
             }
+            drop(resume);
             if let Some(mut mapping) = gateway {
                 mapping.close().await;
             }
@@ -1214,6 +1296,7 @@ impl Runtime {
             egress_stats: HashMap::new(),
             rtc,
             handle: handle.clone(),
+            base_socket_count: sockets.len(),
             sockets,
             connectivity_tasks: JoinSet::new(),
             refreshed_bases: watch_bases.then_some(new_bases),
@@ -1543,7 +1626,7 @@ impl Transport {
         &self,
         kind: String,
         sdp: String,
-        bindings: HashMap<String, (Uuid, Option<CarrierFamily>)>,
+        bindings: HashMap<String, (Uuid, DeclaredFamily)>,
     ) -> Result<Option<Description>> {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
@@ -1598,7 +1681,7 @@ impl Transport {
                     publisher_directions.push((mid, local));
                 }
                 if !has_local_output && line.typ.to_string() == "video" {
-                    if let (Some(msid), Some((flow_id, Some(family)))) = (&msid, binding) {
+                    if let (Some(msid), Some((flow_id, DeclaredFamily::Carrier(family)))) = (&msid, binding) {
                         let previous_supply = e.remote_media.values()
                             .find(|remote| remote.family.is_some() && remote.stream == msid.stream_id);
                         if previous_supply.is_none_or(|remote| remote.flow_id == Some(flow_id) && remote.family == Some(family)) {
@@ -1621,7 +1704,11 @@ impl Transport {
                         && msid.as_ref().is_none_or(|msid|
                             msid.stream_id == remote.stream && msid.track_id == remote.id)
                         && bindings.get(&remote.stream).is_some_and(|(flow, family)|
-                            Some(*flow) == remote.flow_id && *family == remote.family))
+                            Some(*flow) == remote.flow_id && match family {
+                                DeclaredFamily::Floor => remote.family.is_none(),
+                                DeclaredFamily::Carrier(family) => remote.family == Some(*family),
+                                DeclaredFamily::Unsupported => false,
+                            }))
                         .cloned();
                 }
 
@@ -1632,10 +1719,13 @@ impl Transport {
                     }
                     remote_media.insert(mid, declared);
                 } else {
-                    if previous.is_some_and(|remote| remote.family.is_some()) {
+                    if previous.is_some_and(|remote| remote.family.is_some())
+                        || (!has_local_output && direction.is_sending()
+                            && matches!(binding, Some((_, DeclaredFamily::Unsupported))))
+                    {
                         directions.insert(mid, Direction::Inactive);
                     }
-                    if direction.is_sending() && !binding.is_some_and(|(_, family)| family.is_some()) {
+                    if direction.is_sending() && !matches!(binding, Some((_, DeclaredFamily::Carrier(_) | DeclaredFamily::Unsupported))) {
                         if let Some(msid) = msid {
                             let flow_id = binding.map(|(flow, _)| flow);
                             let receive_requested = previous.filter(|remote| remote.stream == msid.stream_id
@@ -2353,6 +2443,18 @@ fn codec(params: &PayloadParams) -> RtpCodecParameters {
 }
 
 impl Engine {
+    fn admit_resumed_candidate(&mut self, candidate: Candidate) {
+        if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+            self.emit(Event::ResumeCandidate(self.handle.pair, self.handle.instance, candidate));
+        }
+    }
+
+    fn admit_local_candidate(&mut self, candidate: Candidate) -> Option<Candidate> {
+        let candidate = self.rtc.add_local_candidate(candidate).cloned()?;
+        self.emit(Event::Candidate(self.handle.pair, candidate.clone(), None));
+        Some(candidate)
+    }
+
     #[cfg(not(target_os = "android"))]
     fn stop_host_refresh(&mut self) {
         self.refreshed_bases.take();

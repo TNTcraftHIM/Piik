@@ -69,8 +69,8 @@ cargo("test", "native", "--no-default-features");
 cargo("test", "server");
 env.CHANNEL_EXECUTABLE = await buildExecutable("server", "piik-server");
 const { buildWeb, verifyCheckoutWeb } = await import(pathToFileURL(join(root, "scripts/build-web.mjs")).href);
-env.PIIK_CHANNEL_WEB_DIR = env.PIIK_CHANNEL_WEB_DIR
-  ? verifyCheckoutWeb(root, env.PIIK_CHANNEL_WEB_DIR)
+env.PIIK_WEB_DIR = env.PIIK_WEB_DIR
+  ? verifyCheckoutWeb(root, env.PIIK_WEB_DIR)
   : buildWeb(root, { version: env.PIIK_BUILD_VERSION || "development",
     revision: env.PIIK_BUILD_REVISION || "development", cargoTarget: target });
 run(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "crates/browser/tsconfig.json"]);

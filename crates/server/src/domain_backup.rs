@@ -323,7 +323,7 @@ pub(super) async fn export_domain(State(domain): State<Domain>, headers: HeaderM
             .map_err(|error| backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
             .expect("opened domain has a checkpoint")
     };
-    Ok(backup::archive("domain.piik.zip", move |writer| {
+    Ok(backup::archive("piik-channel-backup.zip", move |writer| {
         piik_native::backup::write_domain(&metadata, writer)
     }))
 }
@@ -340,7 +340,7 @@ pub(super) async fn restore_domain(
             "domain_restore_unavailable",
         )
     })?;
-    let (staged, directory) = backup::stage(&headers, body).await?;
+    let (staged, directory) = backup::stage(&headers, body, true).await?;
     let metadata = match staged {
         StagedBackup::Domain(metadata) => metadata,
         other => {
@@ -377,4 +377,67 @@ pub(super) async fn restore_domain(
         })?
         .map_err(|error| backup::error(StatusCode::CONFLICT, error))?;
     Ok(Json(serde_json::json!({"domainId":domain_id})).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn channel_backup_export_uses_unified_download_filename() {
+        let dir = tempfile::tempdir().unwrap();
+        let domain = Domain::open(
+            dir.path(),
+            Some("owner-key"),
+            "http://127.0.0.1:8787".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+        let credential = {
+            let mut hub = domain.hub.lock().unwrap();
+            let (_, owner_id) = hub.authority.identity();
+            let join = piik_core::wire::Request::parse(
+                &serde_json::json!({
+                    "type": "join",
+                    "name": "Owner",
+                    "ownerKey": "owner-key",
+                    "major": piik_core::PRODUCT_VERSION.major,
+                    "minor": piik_core::PRODUCT_VERSION.minor,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let effects = hub.authority.handle(Uuid::new_v4(), join, super::super::now());
+            let (_, event) = effects
+                .events
+                .into_iter()
+                .find(|(_, e)| matches!(e, piik_core::wire::Event::Welcome { .. }))
+                .expect("welcome");
+            let piik_core::wire::Event::Welcome { credential, .. } = event else {
+                unreachable!()
+            };
+            assert_eq!(
+                hub.authority.user_for_credential(&credential).unwrap().id,
+                owner_id
+            );
+            let hub = &mut *hub;
+            hub.storage.save_user(&hub.authority, owner_id).unwrap();
+            credential
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {credential}").parse().unwrap(),
+        );
+        let response = export_domain(State(domain), headers).await.unwrap();
+        assert_eq!(
+            response.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=\"piik-channel-backup.zip\""
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(bytes.starts_with(b"PK"));
+    }
 }

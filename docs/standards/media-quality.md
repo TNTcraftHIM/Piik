@@ -547,6 +547,17 @@ Only actual independent output fulfills an encoder recovery request. A delayed
 keyframe leaves the request pending while usable delta frames continue; it does
 not itself fail a healthy output. Initial encoder admission still requires a
 decodable starting point, and real encoding failures retain their existing owner.
+Native H264 delivery checks the actual packet count of each access unit.
+A receiver with Native desktop H264 derivation can receive the original stream.
+Browser and forwarding-only receivers use a compatible layer or a derived
+output once the original exceeds the Browser reassembly bound.
+A constrained output drops an oversized access unit before assigning RTP
+sequence numbers and waits for an independent picture. This leaves audio
+and other outputs active. Returning from an advanced picture to an incompatible
+original requires a compatible derived output; that picture can pause until
+the derived output delivers its first independent frame.
+[Reassembly evidence](../research/webrtc-encoder-pool.md#large-h264-reassembly)
+
 Native relay assembly bounds both packet storage and stalled media progress.
 An incomplete frame must not wait for a memory-sized packet window to fill before
 requesting recovery; quiet input and ordinary reordering remain valid.

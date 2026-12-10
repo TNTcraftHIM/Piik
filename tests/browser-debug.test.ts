@@ -566,7 +566,7 @@ describe("Browser diagnostics", () => {
     const { withBrowserDebug } = await import("../src/client/lib/debug");
     const { clientLaunchURL } = await import("../src/client/lib/app-launch");
     const launched = new URL(clientLaunchURL(
-      "https://site.example/?existing=1#owner=target-owner&piik-client=1",
+      "https://site.example/?existing=1#owner=target-owner&piik-app=1",
       { lang: "en", theme: "light" },
     ));
     expect(launched.origin).toBe("https://site.example");

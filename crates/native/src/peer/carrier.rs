@@ -314,6 +314,7 @@ impl Driver {
                     (flow, MediaKind::Video),
                     self.events.clone(),
                     pair.reports.clone(),
+                    pair.plan.can_receive_large_h264,
                 )
                 .await
                 {
@@ -586,6 +587,7 @@ impl Driver {
                 self.events.clone(),
                 pair.reports.clone(),
                 false,
+                pair.plan.can_receive_large_h264,
                 false,
             )
             .await
@@ -688,6 +690,7 @@ async fn carrier_metrics_follow_actual_outputs_and_receiving_mids() -> Result<()
             key,
             fixture.driver.events.clone(),
             pair.reports.clone(),
+            pair.plan.can_receive_large_h264,
         )
         .await?;
         let output_id = output.id;
@@ -788,6 +791,7 @@ fn linked_output_must_be_the_only_active_or_requested_reader_of_this_source() {
         id: Uuid::new_v4(),
         peer_id: Uuid::new_v4(),
         udp_preparation: None,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
         rooms: vec![],
         incoming: vec![],
@@ -861,6 +865,7 @@ async fn terminal_rejection_follows_the_incumbent_and_floor_generation() -> Resu
             pair.reports.clone(),
             false,
             false,
+            false,
         )
         .await?;
         assert!(!replacement.rejected_carrier(floor, CarrierFamily::Av1));
@@ -901,6 +906,7 @@ async fn signal_retains_current_inactive_carrier_declaration_and_drops_retired_b
             key,
             fixture.driver.events.clone(),
             pair.reports.clone(),
+            pair.plan.can_receive_large_h264,
         )
         .await?;
         let stream = output.stream.clone();
@@ -945,7 +951,7 @@ async fn signal_retains_current_inactive_carrier_declaration_and_drops_retired_b
             .any(|t| t.flow_id == flow && t.stream_id == floor && t.family.is_none()));
         assert!(tracks.iter().any(|t| t.flow_id == flow
             && t.stream_id == stream
-            && t.family == Some(CarrierFamily::Av1)));
+            && t.carrier_family() == Some(CarrierFamily::Av1)));
         assert!(first.picture.is_none());
 
         let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
@@ -1063,6 +1069,7 @@ async fn failed_publisher_carrier_waits_for_a_new_floor_generation() -> Result<(
             pair.reports.clone(),
             false,
             false,
+            false,
         )
         .await?;
         let floor = replacement.id;
@@ -1166,13 +1173,15 @@ async fn failed_publisher_carrier_waits_for_a_new_floor_generation() -> Result<(
 #[cfg(test)]
 #[tokio::test]
 async fn received_carrier_uses_the_floor_clock_with_its_own_sender_report() -> Result<()> {
-    use crate::media::{clock::SourceTime, packetizer::Packetizer, SourceClockReport};
+    use crate::media::{clock::SourceTime, packetizer::Packetizer, RtpCodecParameters, SourceClockReport};
     use crate::peer::tests::support::{h264, Fixture};
     use rtc_shared::time::SystemInstant;
     use str0m::media::Mid;
 
     let mut fixture = Fixture::new(h264()).await?;
     let result = async {
+        let sink = fixture.sink;
+        let key = (fixture.plans.last().unwrap().outgoing[0].id, MediaKind::Video);
         let ingress = &fixture.plans[0];
         let pair = ingress.id;
         let flow = ingress.incoming[0].id;
@@ -1180,7 +1189,8 @@ async fn received_carrier_uses_the_floor_clock_with_its_own_sender_report() -> R
             matches!(source.origin, SourceOrigin::Incoming { pair: id, flow_id, .. } if id == pair && flow_id == flow)
                 && source.video().is_some_and(|floor| floor.time().ntp(floor.time().epoch).is_some())
         };
-        fixture.until(|f| f.driver.sources.values().any(|source| ready(&source))).await?;
+        fixture.until(|f| f.driver.sources.values().any(|source| ready(&source))
+            && f.driver.pairs[&sink].outputs.contains_key(&key)).await?;
         let source = fixture.driver.sources.values().find(ready).unwrap().clone();
         let floor = source.video().unwrap().clone();
         let time = floor.time();
@@ -1242,6 +1252,35 @@ async fn received_carrier_uses_the_floor_clock_with_its_own_sender_report() -> R
         let foreign = Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default());
         foreign.set_codec(picture.codec().unwrap().clone())?;
         assert!(output.select(&foreign, true).is_err());
+
+        let output = fixture.driver.pairs.get_mut(&sink).unwrap().outputs.get_mut(&key).unwrap();
+        assert_eq!(output.source, source.id);
+        output.carrier_picture = Some(picture.clone());
+        output.set_large_h264_capability(false);
+        output.confirm(Some(vec![
+            RtpCodecParameters { rtp_codec: floor.codec().unwrap().clone(), payload_type: 96 },
+            RtpCodecParameters { rtp_codec: codec.clone(), payload_type: 45 },
+        ]), Some(&source));
+        let reader = output.video_input().unwrap().upgrade().unwrap();
+        reader.mark_trial();
+        reader.select(&picture, true)?;
+        reader.set_active(true);
+        picture.write(crate::EncodedFrame {
+            bytes: vec![0x32, 1, 0x10], presentation_time: at, keyframe: true, vp8: None,
+        });
+        reader.sent_trial_packet(&picture, codec);
+        assert!(reader.promote_trial());
+        assert!(!fixture.driver.carrier_picture_current(sink, key.0, source.id, &picture));
+
+        let mut bytes = vec![0x65];
+        bytes.resize(3_000_000, 0xa5);
+        floor.observe_initial_h264(&crate::EncodedFrame {
+            bytes, presentation_time: at, keyframe: true, vp8: None,
+        });
+        let plans = fixture.driver.bandwidth_plans(Instant::now());
+        fixture.driver.update_carrier_pictures(&plans).await;
+        assert!(!reader.returning_ordinary());
+        assert!(fixture.driver.pairs[&sink].outputs[&key].carrier_picture.is_none());
         Ok(())
     }.await;
     fixture.close().await;

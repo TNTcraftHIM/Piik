@@ -99,7 +99,7 @@ print(json.dumps({
   assert.ok(["http:", "https:"].includes(origin.protocol) && !origin.username && !origin.password, "Use a credential-free Server origin.");
   const response = await request(new URL("/healthz", origin));
   assert.equal(response.status, 200);
-  assert.equal(await response.text(), "piik-channel-prototype");
+  assert.equal(await response.text(), "piik-channel");
   assert.equal(remote.service, "active");
   assert.equal(remote.runningPackage, true, "The running binary differs from the current release.");
   if (values.revision) assert.equal(remote.revision, values.revision, "The service is not running the expected release.");

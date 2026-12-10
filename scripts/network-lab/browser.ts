@@ -80,7 +80,7 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
   try {
     result.phase = 'Browser room setup';
     const vite = start('vite', network.wan, process.execPath, [join(source, 'node_modules/vite/bin/vite.js'), '--host', '0.0.0.0', '--port', '9000', '--strictPort', '--config', join(output, 'vite.config.mts')],
-      { ...process.env, PIIK_CHANNEL_PORT: '9001' });
+      { ...process.env, PIIK_PORT: '9001' });
     await vite.wait(() => vite.stdout.includes('9000'), signal);
     start('native-host', network.endpoint(0), executable, ['host', join(output, 'host')]);
     const relay = nativeTransit ? start('native-relay', network.endpoint(1), executable, ['participant']) : undefined;

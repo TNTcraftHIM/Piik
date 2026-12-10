@@ -146,7 +146,7 @@ try {
   writeFileSync(join(runtimeRoot, "REVISION"), `${revision}\n`, "ascii");
 
   const records = fileRecords(runtimeRoot);
-  const { manifest: manifestName, artifact: artifactName, descriptor: descriptorName } = serverReleaseNames(target, revision);
+  const { manifest: manifestName, artifact: artifactName, descriptor: descriptorName } = serverReleaseNames(target);
   mkdirSync(outputRoot, { recursive: false, mode: 0o700 });
   outputOwned = true;
   const manifestPath = join(outputRoot, manifestName);

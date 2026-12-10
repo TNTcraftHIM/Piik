@@ -14,7 +14,7 @@ export function androidAppIntent(action: unknown, userAgent = typeof navigator =
   // A connected App can name its installed package without frontend version rules.
   if (typeof action === "string" && /^intent:\/\/media(?:\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?#Intent;scheme=piik;package=[A-Za-z0-9_.]+;end$/.test(action)) return action;
   if (action !== "piik://app" || !/Android/i.test(userAgent)) return null;
-  return "intent://app#Intent;scheme=piik;package=tv.piik.android.channel3;end";
+  return "intent://app#Intent;scheme=piik;package=tv.piik.app;end";
 }
 
 // Called only after the pending picker request has been sent. A browser may

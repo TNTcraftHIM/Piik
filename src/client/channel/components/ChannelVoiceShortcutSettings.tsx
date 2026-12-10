@@ -88,8 +88,8 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
           : feedback === "unsupported" ? t("voice.shortcuts.unsupported")
             : feedback ? t("voice.shortcuts.duplicate", { action: actionName(feedback.duplicate) }) : t("voice.shortcuts.record")
           : recording ? ""
-            : native === "unavailable" ? t("voice.shortcuts.backgroundBindingUnavailable")
-              : native === "registered" ? t("voice.shortcuts.backgroundBindingRegistered")
+            : native === "registered" ? t("voice.shortcuts.backgroundBindingRegistered")
+              : native && native !== "unbound" ? t("voice.shortcuts.backgroundBindingUnavailable")
                 // The App registers toggles only; holding to talk stays with the focused page.
                 : action === "talk" && hasBackgroundBinding ? t("voice.shortcuts.scope") : ""}</p>
       </div>;

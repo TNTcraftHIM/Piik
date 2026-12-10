@@ -18,9 +18,9 @@ async function runtime(capabilities: { pagePlayer?: boolean; externalScreenInput
     const server = createServer(async (request, response) => {
       await respondAfter;
       response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify({ ...PRODUCT_VERSION, service: "piik-channel-app",
+      response.end(JSON.stringify({ ...PRODUCT_VERSION, service: "piik-app",
         port, token: "fixture-token", ...(request.url === "/health" ? capabilities : {}),
-        ...(request.url === "/connect-discovery" ? { connectURL: `http://127.0.0.1:${port}/client` } : {}),
+        ...(request.url === "/connect-discovery" ? { connectURL: `http://127.0.0.1:${port}/app` } : {}),
       }));
     });
     try {
@@ -72,17 +72,17 @@ it("selects the launched runtime over a faster resident App and never substitute
   const residentHealth = await discoverChannelAppHealth().finally(allowSelectedResponse);
   expect(residentHealth).toMatchObject({ port: old.port });
   expect(requestedPorts).toContain(selected.port);
-  page.location.search = `?piik-client-port=${selected.port}`;
-  page.location.hash = "piik-client=1";
+  page.location.search = `?piik-app-port=${selected.port}`;
+  page.location.hash = "piik-app=1";
   takeClientLaunchBootstrap();
   requestedPorts.length = 0;
   // Another local client can probe the same listening port during this assertion.
   await (await fetchHTTP(`http://127.0.0.1:${old.port}/connect-discovery`)).text();
   await expect(discoverChannelAppHealth()).resolves.toMatchObject({ port: selected.port, pagePlayer: false, externalScreenInputAvailable: true });
-  await expect(channelAppDiscovery.connect()).resolves.toContain(`127.0.0.1:${selected.port}/client?`);
+  await expect(channelAppDiscovery.connect()).resolves.toContain(`127.0.0.1:${selected.port}/app?`);
   expect(requestedPorts).not.toContain(old.port);
   expect(page.location.href).toBe("http://127.0.0.1:8787/");
-  expect([...saved.keys()]).toEqual(["piik:client-launch:v1"]);
+  expect([...saved.keys()]).toEqual(["piik:app-launch:v1"]);
   expect([...tabSaved.values()]).toEqual([String(selected.port)]);
   takeClientLaunchBootstrap(); // Consuming an already-clean URL keeps this page's affinity.
   expect(clientRuntimePort()).toBe(selected.port);
@@ -99,8 +99,8 @@ it("selects the launched runtime over a faster resident App and never substitute
   await expect(reloadedDiscovery.discoverChannelAppHealth()).resolves.toBeNull();
   expect(requestedPorts).not.toContain(old.port);
   // A new explicit launch replaces this tab's previous selection.
-  page.location.search = `?piik-client-port=${old.port}`;
-  page.location.hash = "piik-client=1";
+  page.location.search = `?piik-app-port=${old.port}`;
+  page.location.hash = "piik-app=1";
   reloaded.takeClientLaunchBootstrap();
   expect(reloaded.clientRuntimePort()).toBe(old.port);
   expect([...tabSaved.values()]).toEqual([String(old.port)]);

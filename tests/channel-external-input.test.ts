@@ -31,7 +31,7 @@ class Socket {
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
 async function setup() {
   vi.stubGlobal("WebSocket", Socket);
-  const app = new ChannelApp({ service: "piik-channel-app", ...PRODUCT_VERSION,
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: () => {}, onCaptureState: () => {} });
   const socket = Socket.current;
   socket.onopen?.(); socket.reply({ sessionId: crypto.randomUUID() }); await app.ready;

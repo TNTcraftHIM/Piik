@@ -34,6 +34,12 @@ ownership defects. The 2.x
 stay in that record. Names of libraries or packaged classes do not prove
 active relay use.
 
+A controlled Native resume changed the STUN mapping on a retained shared UDP
+socket and emitted the new candidate while keeping its ICE generation and
+data channel. A silent first configured server still allowed the next server's
+observation. This establishes the resume path's candidate ownership, not
+public-network path replacement or recovery after a switch with signaling alive.
+
 ## Rust Integration
 
 The [network model](./channel-network-design.md#reachability-and-repair) defines

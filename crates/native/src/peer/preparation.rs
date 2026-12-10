@@ -338,10 +338,29 @@ async fn exchange_observations(
     turn: OwnedMutexGuard<()>,
     bound_source: Arc<OnceLock<Ipv4Addr>>,
 ) -> Result<(Survey, Observation)> {
-    let (local, observation, retained) = observe(exchange, servers, bound_source).await?;
-    // Only ports that were named can be taken before this side's sockets have them.
+    let (local, reading, retained) = observe_survey(exchange, servers, bound_source).await?;
+    let mut observation = reading.classify();
+    // Only a forecast that named ports needs to reserve the runtime's next ports.
     let turn = matches!(observation, Observation::Named { .. }).then_some(turn);
-    let (secret, remote) = if initiator {
+    let forecast = (!initiator && turn.is_some()).then_some(reading);
+    let offer = if initiator {
+        None
+    } else {
+        exchange.step(PreparationStep::PeerObservation);
+        let Some(UdpSignal::Offer { secret, observation: remote }) = incoming.recv().await else {
+            bail!("expected UDP preparation offer");
+        };
+        // Waiting can widen or invalidate a forecast that named ports.
+        if let Some(forecast) = forecast {
+            observation = forecast.classify();
+        }
+        Some((secret, remote))
+    };
+    let turn = turn.filter(|_| matches!(observation, Observation::Named { .. }));
+    let (secret, remote) = if let Some((secret, remote)) = offer {
+        exchange.send(commands, UdpSignal::Answer { observation: observation.clone() }).await?;
+        (secret, remote)
+    } else {
         let mut secret = [0; 32];
         getrandom::fill(&mut secret)
             .map_err(|error| anyhow::anyhow!("preparation secret: {error}"))?;
@@ -358,23 +377,6 @@ async fn exchange_observations(
             bail!("expected UDP preparation answer");
         };
         (secret, observation)
-    } else {
-        exchange.step(PreparationStep::PeerObservation);
-        let Some(UdpSignal::Offer {
-            secret,
-            observation: remote,
-        }) = incoming.recv().await
-        else {
-            bail!("expected UDP preparation offer");
-        };
-        exchange.send(
-            commands,
-            UdpSignal::Answer {
-                observation: observation.clone(),
-            },
-        )
-        .await?;
-        (secret, remote)
     };
     let mut preparation = Preparation::new(exchange, secret, local, Instant::now() + PHASE_BOUND)?;
     preparation.turn = turn;
@@ -486,11 +488,48 @@ impl Drop for SurveyDiagnostics {
     }
 }
 
-async fn observe(
+enum SurveyReading {
+    Fixed(Observation),
+    Varying {
+        samples: Vec<Sample>,
+        endpoints: Vec<SocketAddrV4>,
+        began: Instant,
+    },
+}
+
+impl SurveyReading {
+    fn classify(&self) -> Observation {
+        let (samples, endpoints, began) = match self {
+            Self::Fixed(observation) => return observation.clone(),
+            Self::Varying { samples, endpoints, began } => (samples, endpoints, began),
+        };
+        let address = *endpoints[0].ip();
+        let observed_ports = endpoints.iter().map(SocketAddrV4::port).collect::<Vec<_>>();
+        let horizon_ms = (began.elapsed() + OPENING_LEAD)
+            .as_millis().try_into().unwrap_or(u32::MAX);
+        match tell(samples, horizon_ms) {
+            Ok(Told::Named { windows, meet }) => {
+                let named = Observation::Named {
+                    address, observed_ports: observed_ports.clone(),
+                    windows: windows.iter().take(Observation::NAMED_WINDOWS)
+                        .map(|window| UdpWindow { first: window.first, step: window.step, count: window.count }).collect(),
+                    meet,
+                };
+                // The model's bounds meet the wire's here: what the wire would refuse is not said.
+                if named.valid() { return named; }
+            }
+            Err(Unusable::AddressesDiffer) => return Observation::MultipleAddresses { endpoints: endpoints.clone() },
+            _ => {}
+        }
+        Observation::Irregular { address, observed_ports }
+    }
+}
+
+async fn observe_survey(
     exchange: Exchange,
     servers: impl Stream<Item = SocketAddrV4>,
     bound_source: Arc<OnceLock<Ipv4Addr>>,
-) -> Result<(Ipv4Addr, Observation, Option<UdpSocket>)> {
+) -> Result<(Ipv4Addr, SurveyReading, Option<UdpSocket>)> {
     let mut servers = Box::pin(servers);
     let (local, first) = survey_source(exchange, &mut servers).await?;
     exchange.step(PreparationStep::Survey);
@@ -516,16 +555,16 @@ async fn observe(
         }
     }
     let first = *endpoints.first().ok_or_else(|| anyhow::anyhow!("no usable observed endpoint"))?;
-    let observation = if endpoints.iter().any(|ep| ep.ip() != first.ip()) {
-        Observation::MultipleAddresses { endpoints }
+    let reading = if endpoints.iter().any(|ep| ep.ip() != first.ip()) {
+        SurveyReading::Fixed(Observation::MultipleAddresses { endpoints })
     } else if endpoints.len() > 1 {
         varying(local, &socket, &diagnostics.asked, observations, endpoints, began).await?
     } else if observations.iter().all(|seen| *seen == Some(first)) {
-        Observation::Stable { address: *first.ip(), port: first.port() }
+        SurveyReading::Fixed(Observation::Stable { address: *first.ip(), port: first.port() })
     } else {
-        Observation::Observed { address: *first.ip(), port: first.port() }
+        SurveyReading::Fixed(Observation::Observed { address: *first.ip(), port: first.port() })
     };
-    Ok((local, observation, Some(socket)))
+    Ok((local, reading, Some(socket)))
 }
 
 /// The survey's socket showed another port to another destination, so every new socket takes a
@@ -538,12 +577,10 @@ async fn varying(
     observations: &[Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS],
     endpoints: Vec<SocketAddrV4>,
     began: Instant,
-) -> Result<Observation> {
+) -> Result<SurveyReading> {
     let SocketAddr::V4(own) = socket.local_addr()? else { bail!("IPv4 survey socket required") };
     let answered: Vec<SocketAddrV4> =
         asked.iter().zip(observations).filter_map(|((remote, _), seen)| seen.map(|_| *remote)).collect();
-    let address = *endpoints[0].ip();
-    let observed_ports = endpoints.iter().map(SocketAddrV4::port).collect::<Vec<_>>();
     let wider = Instant::now();
     // Of each further socket: its local port, when it asked each destination, and the answers.
     let mut more: [(u16, Vec<(SocketAddrV4, Instant)>, [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS]); SURVEY_SOCKETS as usize - 1] = Default::default();
@@ -577,18 +614,7 @@ async fn varying(
     for (index, (port, sent, seen)) in more.iter().enumerate() {
         samples.extend(read(index + 1, *port, sent, seen));
     }
-    let named = match tell(&samples, (began.elapsed() + OPENING_LEAD).as_millis() as u32) {
-        Ok(Told::Named { windows, meet }) => Some(Observation::Named {
-            address, observed_ports: observed_ports.clone(),
-            windows: windows.iter().take(Observation::NAMED_WINDOWS)
-                .map(|window| UdpWindow { first: window.first, step: window.step, count: window.count }).collect(),
-            meet,
-        }),
-        Err(Unusable::AddressesDiffer) => return Ok(Observation::MultipleAddresses { endpoints }),
-        _ => None,
-    };
-    // The model's bounds meet the wire's here: what the wire would refuse is not said.
-    Ok(named.filter(Observation::valid).unwrap_or(Observation::Irregular { address, observed_ports }))
+    Ok(SurveyReading::Varying { samples, endpoints, began })
 }
 
 /// An observation in the terms the two sides' parts are read from.
@@ -1339,6 +1365,15 @@ pub(super) mod tests {
     use std::collections::HashSet;
     use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
 
+    async fn observe(
+        exchange: Exchange,
+        servers: impl Stream<Item = SocketAddrV4>,
+        bound_source: Arc<OnceLock<Ipv4Addr>>,
+    ) -> Result<(Ipv4Addr, Observation, Option<UdpSocket>)> {
+        let (local, reading, retained) = observe_survey(exchange, servers, bound_source).await?;
+        Ok((local, reading.classify(), retained))
+    }
+
     #[test]
     fn nat_exact_observed_rounds_and_signals_remain_independent() -> Result<()> {
         let first = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 43000);
@@ -1445,7 +1480,7 @@ pub(super) mod tests {
                 let (mut d, events, commands, stop) = driver();
                 d.transport = Runtime::new(Some(ServerUdp::bind(&[("[::1]:0".parse()?, None)])?));
                 d.create_pair(&PairInfo { id, peer_id: Uuid::new_v4(), rooms: vec![],
-                    incoming: vec![], outgoing: vec![], can_receive_video_layers: false,
+                    incoming: vec![], outgoing: vec![], can_receive_large_h264: false, can_receive_video_layers: false,
                     udp_preparation: Some(UdpPreparation(Uuid::nil())) }).await?;
                 let pc = d.pairs[&id].pc.clone();
                 let trace = Arc::new(Mutex::new(vec![]));
@@ -1696,6 +1731,7 @@ pub(super) mod tests {
         let pair = Uuid::new_v4();
         driver.create_pair(&PairInfo {
             id: pair, peer_id: Uuid::new_v4(), udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())),
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
         }).await?;
         Ok((driver, commands, stop, pair))
@@ -2120,6 +2156,7 @@ pub(super) mod tests {
                 let renewed = Exchange { grant: Uuid::new_v4(), ..Exchange::fixture(pair) };
                 let mut plans = sessions.map(|_| PairInfo {
                     id: pair, peer_id: Uuid::nil(), udp_preparation: Some(UdpPreparation(previous.grant)),
+                    can_receive_large_h264: false,
                     can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
                 });
 
@@ -2220,6 +2257,7 @@ pub(super) mod tests {
         driver.resumed().await;
         let plan = PairInfo {
             id: Uuid::new_v4(), peer_id: Uuid::new_v4(), udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())),
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
         };
         driver.update(vec![plan.clone()], vec![], vec![], vec![]).await;
@@ -2795,6 +2833,7 @@ pub(super) mod tests {
             id: pair,
             peer_id: Uuid::new_v4(),
             udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())),
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
             rooms: vec!["prep-failure".into()],
             incoming: vec![],
@@ -2916,7 +2955,7 @@ pub(super) mod tests {
         let id = Uuid::new_v4();
         let plan = PairInfo {
             id, peer_id: Uuid::new_v4(), udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())), rooms: vec![],
-            outgoing: vec![], incoming: vec![], can_receive_video_layers: false,
+            outgoing: vec![], incoming: vec![], can_receive_large_h264: false, can_receive_video_layers: false,
         };
         driver.create_pair(&plan).await?;
         let instance = driver.pairs[&id].pc.instance;
@@ -2949,7 +2988,7 @@ pub(super) mod tests {
         let id = Uuid::new_v4();
         let plan = PairInfo {
             id, peer_id: Uuid::new_v4(), udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())), rooms: vec![],
-            outgoing: vec![], incoming: vec![], can_receive_video_layers: false,
+            outgoing: vec![], incoming: vec![], can_receive_large_h264: false, can_receive_video_layers: false,
         };
         driver.create_pair(&plan).await?;
         let rtc = driver.pairs[&id].pc.clone();
@@ -3081,6 +3120,7 @@ pub(super) mod tests {
                     id: pair,
                     peer_id: Uuid::new_v4(),
                     udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::nil())),
+                    can_receive_large_h264: false,
                     can_receive_video_layers: false,
                     rooms: vec![],
                     incoming: vec![],
@@ -4708,6 +4748,7 @@ pub(super) mod tests {
         // The last socket receives an unusable reply immediately and its first usable reply
         // on rtc-stun's 1800 ms attempt. The other usable reply follows within its grace.
         let sockets = Arc::new(std::sync::Mutex::new(Vec::<SocketAddr>::new()));
+        let last_reply = Arc::new(tokio::sync::Notify::new());
         let mut addresses = Vec::new();
         let mut responders = tokio::task::JoinSet::<Result<()>>::new();
         for destination in 0..3 {
@@ -4715,6 +4756,7 @@ pub(super) mod tests {
             let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
             addresses.push(address);
             let sockets = sockets.clone();
+            let last_reply = last_reply.clone();
             responders.spawn(async move {
                 let mut requests = HashMap::<SocketAddr, usize>::new();
                 let mut bytes = [0; 1024];
@@ -4755,21 +4797,54 @@ pub(super) mod tests {
                         tokio::time::sleep(Duration::from_millis(200)).await;
                     }
                     socket.send_to(&response.raw, asking).await?;
+                    if delayed && destination == 1 {
+                        last_reply.notify_one();
+                    }
                 }
             });
         }
-        let (_, observation, retained) = tokio::time::timeout(
-            Duration::from_secs(5),
-            observe(Exchange::fixture(Uuid::new_v4()), stream::iter(addresses), Default::default()),
-        ).await??;
+        let pair = Uuid::new_v4();
+        let (commands, mut sent) = mpsc::channel(1);
+        let (input, mut incoming) = mpsc::channel(1);
+        let turn = InTurn::default();
+        let exchange = exchange_observations(
+            Exchange::fixture(pair), false, stream::iter(addresses), &commands, &mut incoming,
+            turn.clone().lock_owned().await, Default::default(),
+        );
+        let offer = async {
+            last_reply.notified().await;
+            while exported_initial_survey(pair).is_err() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // The responder's sample collection is complete. Let its forecast age
+            // before the initiator's offer provides a time to project from.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert!(turn.try_lock().is_err(), "responder released a potentially named turn");
+            input.send(UdpSignal::Offer {
+                secret: [1; 32],
+                observation: Observation::Observed { address: public, port: 43000 },
+            }).await?;
+            let Some(UdpSignal::Answer { observation }) = udp(sent.recv().await) else {
+                bail!("missing UDP preparation answer");
+            };
+            Ok::<_, anyhow::Error>(observation)
+        };
+        let ((survey, _), answer) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::try_join!(exchange, offer)
+        }).await??;
         responders.shutdown().await;
-        assert!(retained.is_some());
-        let Observation::Named { address, windows, .. } = &observation else {
-            bail!("expected Named with delayed last socket, got {observation:?}");
+        assert!(survey.retained.is_some());
+        assert!(survey.preparation.turn.is_some());
+        assert!(matches!(survey.observation, Observation::Named { .. }));
+        let Observation::Named { address, windows, .. } = &answer else {
+            bail!("expected Named with delayed last socket, got {answer:?}");
         };
         assert_eq!(*address, public);
         // Both late mappings (42042 and 42044) must inform the next aimed port.
         assert_eq!(windows.first().map(|w| w.first), Some(42046), "{windows:?}");
+        // The 360 ms sample of this cursor gives a substantially wider forecast
+        // for the actual opening time than it did when collection finished.
+        assert!(windows[0].count > 60, "answer used the pre-offer forecast: {windows:?}");
         Ok(())
     }
 

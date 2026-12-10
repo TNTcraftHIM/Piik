@@ -80,6 +80,7 @@ impl CoreBurst {
                         session_id: None,
                         can_use_peer_transport: true,
                         can_prepare_udp: false,
+                        can_receive_large_h264: false,
                         can_receive_video_layers: true,
                     },
                 },
@@ -295,6 +296,7 @@ fn join(credential: Option<String>, session_id: Option<String>, owner: bool) -> 
         session_id,
         can_use_peer_transport: true,
         can_prepare_udp: false,
+        can_receive_large_h264: false,
         can_receive_video_layers: true,
     }
 }

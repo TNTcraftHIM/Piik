@@ -27,6 +27,7 @@ pub(crate) enum EncodingRequest {
 #[derive(Clone)]
 pub(crate) struct VideoDemand {
     pub codecs: Arc<[RtpCodecParameters]>,
+    pub can_receive_large_h264: bool,
     pub allocation: VideoAllocation,
     pub output: Uuid,
     pub rid: String,
@@ -49,6 +50,7 @@ impl PartialEq for VideoDemand {
         self.output == other.output
             && self.allocation == other.allocation
             && self.codecs == other.codecs
+            && self.can_receive_large_h264 == other.can_receive_large_h264
             && self.rid == other.rid
             && self.input.ptr_eq(&other.input)
             && self.encoding == other.encoding
@@ -67,6 +69,7 @@ pub(crate) fn demands(
     inputs: Vec<(String, Weak<Input>)>,
     allocation: VideoAllocation,
     codecs: &[RtpCodecParameters],
+    can_receive_large_h264: bool,
     now: Instant,
 ) -> Vec<VideoDemand> {
     let negotiated: Arc<[RtpCodecParameters]> = codecs.into();
@@ -87,7 +90,7 @@ pub(crate) fn demands(
         other => Some(other),
     });
     let can_encode = target.is_some();
-    let (supply, _) = source.encoding_supply(accepts, can_encode);
+    let (supply, _) = source.encoding_supply(accepts, can_encode, can_receive_large_h264);
     let feeds: Vec<_> = supply
         .0
         .iter()
@@ -169,7 +172,10 @@ pub(crate) fn demands(
             };
             let forward = selected
                 .as_ref()
-                .is_some_and(|video| accepts(video.codec().unwrap_or(source.codec())));
+                .is_some_and(|video| {
+                    video.fits_receiver(can_receive_large_h264)
+                        && accepts(video.codec().unwrap_or(source.codec()))
+                });
             let encoding = match (encoding, target) {
                 (EncodingDemand::Paused, _) => EncodingRequest::Paused,
                 (EncodingDemand::Original, _) if forward => {
@@ -193,6 +199,7 @@ pub(crate) fn demands(
             };
             VideoDemand {
                 codecs: negotiated.clone(),
+                can_receive_large_h264,
                 allocation,
                 output,
                 rid,
@@ -639,6 +646,7 @@ mod tests {
                 rtp_codec: source.codec().clone(),
                 payload_type: 108,
             }],
+            false,
             now,
         )
     }
@@ -668,12 +676,56 @@ mod tests {
                 feed: SourceFeed::Video(floor.clone()), layers: None, origin: SourceOrigin::Capture(candidates.into()) };
             let resolve = |input: &Arc<Input>, negotiated: &[RtpCodecParameters]| super::demands(
                 &source, Uuid::nil(), vec![(String::new(), Arc::downgrade(input))],
-                VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 300_000 }, negotiated, now,
+                VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 300_000 }, negotiated,
+                false,
+                now,
             )[0].encoding;
             assert_eq!(resolve(&viewer, &formats), EncodingRequest::Forward);
             assert_eq!(resolve(&trial, &formats), EncodingRequest::Encode(expected, 300_000.try_into().unwrap()));
             assert_eq!(resolve(&trial, &formats[..1]), EncodingRequest::Paused);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn large_h264_derives_only_for_the_constrained_receiver() -> Result<()> {
+        use crate::media::{EncodedFrame, MediaKind, SourceFeed, SourceOrigin};
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let original = Video::new(time.clone(), Default::default());
+        let codec = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        original.set_codec(codec.clone())?;
+        let source = Source {
+            id: Uuid::new_v4(),
+            publication_id: Uuid::new_v4(),
+            kind: MediaKind::Video,
+            origin: SourceOrigin::Capture(Arc::from([VideoCodec::H264])),
+            layers: None,
+            feed: SourceFeed::Video(original.clone()),
+        };
+        let native = Input::new(time.clone(), Default::default());
+        let limited = Input::new(time, Default::default());
+        let formats = [RtpCodecParameters { rtp_codec: codec, payload_type: 108 }];
+        let bitrate = 3_000_000;
+        let resolve = |input, can_receive_large_h264| {
+            super::demands(
+                &source, Uuid::new_v4(), vec![(String::new(), Arc::downgrade(input))],
+                VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: bitrate },
+                &formats, can_receive_large_h264, now,
+            ).remove(0)
+        };
+        assert_eq!(resolve(&limited, false).encoding, EncodingRequest::Forward);
+        let mut bytes = vec![0x65];
+        bytes.resize(3_000_000, 0xa5);
+        original.observe_initial_h264(&EncodedFrame {
+            bytes, presentation_time: now, keyframe: true, vp8: None,
+        });
+        let compatible = resolve(&limited, false);
+        assert_eq!(compatible.encoding, EncodingRequest::Encode(VideoCodec::H264, bitrate.try_into()?));
+        assert!(compatible.source.as_ref().unwrap().same(&original));
+        let forwarded = resolve(&native, true);
+        assert_eq!(forwarded.encoding, EncodingRequest::Forward);
+        assert!(forwarded.source.as_ref().unwrap().same(&original));
         Ok(())
     }
 
@@ -758,6 +810,7 @@ mod tests {
             }));
             let input = Input::new(time.clone(), changed.clone());
             let demands = [VideoDemand {
+                can_receive_large_h264: false,
                 allocation: VideoAllocation { forwarding: EncodingDemand::Limited(200_000), encoder_bps: 200_000 },
                 codecs: Default::default(),
                 output: Uuid::new_v4(),
@@ -827,6 +880,7 @@ mod tests {
                 rtp_codec: RtpCodec::h264([0x42, 0xe0, 0x1f]),
                 payload_type: 108,
             }],
+            false,
             epoch,
         );
         assert_eq!(converted[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(2_500_000).unwrap()));
@@ -855,6 +909,7 @@ mod tests {
                 rtp_codec: RtpCodec::h264([0x42, 0xe0, 0x1f]),
                 payload_type: 108,
             }],
+            false,
             epoch + Duration::from_secs(1),
         );
         assert_eq!(constrained[0].encoding, EncodingRequest::Encode(VideoCodec::H264, std::num::NonZeroU32::new(300_000).unwrap()));
@@ -868,6 +923,7 @@ mod tests {
                 rtp_codec: original_codec.clone(),
                 payload_type: 114,
             }],
+            false,
             epoch,
         );
         assert_eq!(original[0].encoding, EncodingRequest::Forward);
@@ -896,6 +952,7 @@ mod tests {
                     rtp_codec: original_codec.clone(),
                     payload_type: 114,
                 }],
+                false,
                 now,
             );
             assert_eq!(next[0].encoding, EncodingRequest::Paused);
@@ -929,6 +986,7 @@ mod tests {
                 rtp_codec: original_codec,
                 payload_type: 114,
             }],
+            false,
             now,
         );
         assert_eq!(only_high[0].encoding, EncodingRequest::Forward);

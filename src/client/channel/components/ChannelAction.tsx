@@ -2,7 +2,7 @@ import type { ComponentProps, MouseEvent } from "react";
 import { Btn } from "../../components/living/primitives";
 import type { GlyphName } from "../../ui/icons";
 
-/** Literal prototype copy, shared production geometry and guidance. */
+/** Shared channel action button with production geometry and guidance. */
 export function ChannelAction({ icon, label, accessibleLabel, onClick, disabled, busy, pressed, danger, primary, hint, textTooltip, hasPopup, iconOnly = false, quiet = false, type = "button", form }: {
   icon: GlyphName; label: string; accessibleLabel?: string; onClick?: (event?: MouseEvent<HTMLButtonElement>) => void; hasPopup?: "dialog"; disabled?: boolean;
   busy?: boolean; pressed?: boolean; danger?: boolean; primary?: boolean;

@@ -100,7 +100,7 @@ async function run(name: keyof typeof cases): Promise<void> {
     capture = start("capture", network.wan, "tcpdump", ["-i", "internet", "-n", "-s", "96", "-U", "-w", join(output, "wan.pcap"), "-c", "20000", "udp"]);
     await capture.wait(() => capture!.stderr.includes("listening on"), signal);
     const domain = start("domain", network.wan, executable, ["domain", join(output, "domain")],
-      { ...process.env, PIIK_CHANNEL_PORT: browserCase ? "9001" : "9000" });
+      { ...process.env, PIIK_PORT: browserCase ? "9001" : "9000" });
     await domain.wait(() => domain.records.some(row => row.event?.type === "domain-ready"), signal);
     if (browserCase) await media({ source, output, executable, network, start, signal, result }, name);
     else {

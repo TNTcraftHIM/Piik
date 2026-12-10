@@ -15,7 +15,7 @@ definitions (`npm install -D @types/node`). With TypeScript 6, include
 `"node"` in your compiler option `types`.
 
 Set `PIIK_TEXT_URL` to the site's full WebSocket URL (usually
-`wss://your-site/prototype/channel`) and `PIIK_TEXT_ORIGIN` to the origin the
+`wss://your-site/channel`) and `PIIK_TEXT_ORIGIN` to the origin the
 site accepts. Use only a site and room you own or have explicit permission to
 test, and run each workflow with its own ordinary participant account; never
 substitute another person's credential. `PIIK_TEXT_CREDENTIAL` can restore that

@@ -101,13 +101,13 @@ describe("theme preference", () => {
     const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
     expect(script).toBeTruthy();
     for (const [fragment, search, expected] of [
-      ["piik-client=1&piik-theme=light", "", "dark"],
-      ["piik-client=1&piik-theme=system", "", "dark"],
-      ["piik-client=1&piik-theme=light", "?piik-preferences=theme", "light"],
-      ["piik-client=1&piik-theme=system", "?piik-preferences=theme", "light"],
-      ["piik-client=1&piik-theme=light", "?piik-preferences=copy", "dark"],
+      ["piik-app=1&piik-theme=light", "", "dark"],
+      ["piik-app=1&piik-theme=system", "", "dark"],
+      ["piik-app=1&piik-theme=light", "?piik-preferences=theme", "light"],
+      ["piik-app=1&piik-theme=system", "?piik-preferences=theme", "light"],
+      ["piik-app=1&piik-theme=light", "?piik-preferences=copy", "dark"],
       ["piik-theme=light", "?piik-preferences=theme", "dark"],
-      ["piik-client=1&piik-theme=invalid", "?piik-preferences=theme", "dark"],
+      ["piik-app=1&piik-theme=invalid", "?piik-preferences=theme", "dark"],
     ]) {
       const dataset: Record<string, string> = {};
       runInNewContext(script!, {
@@ -123,7 +123,7 @@ describe("theme preference", () => {
     runInNewContext(script!, {
       document: { documentElement: { dataset } },
       matchMedia: () => ({ matches: false }),
-      location: { hash: "#piik-client=1&piik-theme=dark" },
+      location: { hash: "#piik-app=1&piik-theme=dark" },
       localStorage: { getItem: () => { throw new Error("Storage disabled"); } },
       URLSearchParams,
     });

@@ -98,9 +98,9 @@ it.each([
 it("checks only the current origin and recognizes the Domain response", async () => {
   vi.stubGlobal("location", new URL("https://site.invalid/invitation?room=private#owner=private"));
   const request = vi.fn()
-    .mockResolvedValueOnce(new Response("piik-channel-prototype"))
+    .mockResolvedValueOnce(new Response("piik-channel"))
     .mockResolvedValueOnce(new Response("<html>Proxy page</html>"))
-    .mockResolvedValueOnce(new Response("piik-channel-prototype", { status: 503 }))
+    .mockResolvedValueOnce(new Response("piik-channel", { status: 503 }))
     .mockRejectedValueOnce(new Error("unreachable"));
   vi.stubGlobal("fetch", request);
   const signal = new AbortController().signal;
@@ -117,7 +117,7 @@ it("stops reading a response as soon as it differs from the site marker", async 
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const cancel = vi.fn();
   const body = new ReadableStream<Uint8Array>({
-    start(controller) { controller.enqueue(new TextEncoder().encode("piik-channel-prototype-extra")); },
+    start(controller) { controller.enqueue(new TextEncoder().encode("piik-channel-extra")); },
     cancel,
   });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));

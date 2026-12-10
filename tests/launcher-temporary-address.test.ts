@@ -164,7 +164,7 @@ test("a lost address command reply still reloads the current address", async () 
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const localSite = "http://127.0.0.1:8787";
-  const page = new URL("http://127.0.0.1:39731/client");
+  const page = new URL("http://127.0.0.1:39731/app");
   page.searchParams.set("bookmarks", "1");
   page.hash = new URLSearchParams({ address: localSite }).toString();
   Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -172,11 +172,11 @@ test("a lost address command reply still reloads the current address", async () 
   const replacement = "https://replacement.example";
   const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
   const fetch = vi.fn(async (url: string) => {
-    if (url === "/api/client-launcher/bookmarks") return Response.json({ bookmarks: [] });
-    if (url === "/api/client-launcher/address/replace") throw new Error("Response lost");
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/address/replace") throw new Error("Response lost");
     return Response.json({ ...state, invitation: {
       state: "published",
-      origin: fetch.mock.calls.some(([requested]) => requested === "/api/client-launcher/address/replace") ? replacement : origin,
+      origin: fetch.mock.calls.some(([requested]) => requested === "/api/app-launcher/address/replace") ? replacement : origin,
       reachable: true,
     } });
   });
@@ -190,7 +190,7 @@ test("a lost address command reply still reloads the current address", async () 
     await replace();
     await replace();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/client-launcher", "/api/client-launcher/bookmarks", "/api/client-launcher/address/replace", "/api/client-launcher",
+      "/api/app-launcher", "/api/app-launcher/bookmarks", "/api/app-launcher/address/replace", "/api/app-launcher",
     ]);
     expect(dom.container.textContent).toContain(replacement);
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.unconfirmed"));
@@ -204,12 +204,12 @@ test.each([true, false])("the address window matches the requested site to the r
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const localSite = "http://127.0.0.1:8787";
-  const page = new URL("http://127.0.0.1:39731/client");
+  const page = new URL("http://127.0.0.1:39731/app");
   page.searchParams.set("bookmarks", "1");
   page.hash = new URLSearchParams({ address: matches ? localSite : "https://friend.example" }).toString();
   Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal("location", page);
-  const fetch = vi.fn(async (url: RequestInfo | URL) => Response.json(url === "/api/client-launcher/bookmarks" ? { bookmarks: [] } : {
+  const fetch = vi.fn(async (url: RequestInfo | URL) => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : {
     sites: ["https://friend.example"], startupSite: "", localSite, siteAddress: localSite,
     sitePort: 8787, revision: "test", invitation: { state: "published", origin, reachable: true },
   }));
@@ -228,7 +228,7 @@ test.each([true, false])("the address window matches the requested site to the r
       expect(content).not.toContain(origin);
       expect(content).not.toContain(t("en", "client.launch.address.replace"));
     }
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/client-launcher", "/api/client-launcher/bookmarks"]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/app-launcher", "/api/app-launcher/bookmarks"]);
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();
@@ -240,7 +240,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const localSite = "http://127.0.0.1:8787";
-  const page = new URL("http://127.0.0.1:39731/client");
+  const page = new URL("http://127.0.0.1:39731/app");
   page.searchParams.set("bookmarks", "1");
   page.hash = new URLSearchParams({ address: localSite }).toString();
   Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -252,7 +252,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
       : { state: initial, origin, reachable: null } }))
     .mockRejectedValueOnce(new Error("Connection refused"))
     .mockResolvedValueOnce(Response.json({ ...state, invitation: { state: "published", origin, reachable: true } }));
-  vi.stubGlobal("fetch", (url: string) => url === "/api/client-launcher/bookmarks" ? Promise.resolve(Response.json({ bookmarks: [] })) : readState());
+  vi.stubGlobal("fetch", (url: string) => url === "/api/app-launcher/bookmarks" ? Promise.resolve(Response.json({ bookmarks: [] })) : readState());
   try {
     const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
     await act(async () => dom.root.render(createElement(AppLauncherPage)));

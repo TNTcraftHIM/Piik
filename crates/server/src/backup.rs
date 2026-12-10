@@ -56,7 +56,7 @@ pub(crate) async fn export(
     .await
     .map_err(|code| error(StatusCode::SERVICE_UNAVAILABLE, code))?
     .map_err(|code| error(StatusCode::CONFLICT, code))?;
-    Ok(archive("room.piik.zip", move |writer| {
+    Ok(archive("piik-room-backup.zip", move |writer| {
         // Receiver cancellation closes the bounded pipe, ending this writer.
         let result = backup::write_room(&snapshot.room, writer);
         drop(snapshot);
@@ -124,8 +124,9 @@ pub(crate) async fn restore(
     headers: &HeaderMap,
     body: Body,
 ) -> ApiResult {
+    let bounded = scratch.is_some();
     let (staged, directory, scratch) =
-        stage_upload(headers, body, scratch).await?;
+        stage_upload(headers, body, scratch, bounded).await?;
     let StagedBackup::Room { snapshot: room, .. } = staged else {
         return Err(error(StatusCode::BAD_REQUEST, "expected_room_backup"));
     };
@@ -146,8 +147,9 @@ pub(crate) async fn restore(
 pub(crate) async fn stage(
     headers: &HeaderMap,
     body: Body,
+    bounded: bool,
 ) -> std::result::Result<(StagedBackup, tempfile::TempDir), ApiError> {
-    let (staged, directory, _) = stage_upload(headers, body, None).await?;
+    let (staged, directory, _) = stage_upload(headers, body, None, bounded).await?;
     Ok((staged, directory))
 }
 
@@ -191,11 +193,12 @@ async fn stage_upload(
     headers: &HeaderMap,
     body: Body,
     scratch: Option<OwnedSemaphorePermit>,
+    bounded: bool,
 ) -> std::result::Result<Upload, ApiError> {
     require_zip(headers)?;
     let (mut reader, _request) = upload_reader(body);
     tokio::task::spawn_blocking(move || -> Result<Upload> {
-        let (archive, directory) = receive_zip(&mut reader, scratch.is_some())?;
+        let (archive, directory) = receive_zip(&mut reader, bounded)?;
         let staged = backup::stage(archive, directory.path())?;
         Ok((staged, directory, scratch))
     })
@@ -301,5 +304,59 @@ mod upload_tests {
             assert_eq!(result.is_ok(), size <= 4);
             assert_eq!(written.len(), size.min(4));
         }
+    }
+
+    #[tokio::test]
+    async fn room_backup_export_uses_unified_download_filename() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("room.sqlite");
+        let domain_id = uuid::Uuid::new_v4();
+        let creator_id = uuid::Uuid::new_v4();
+        let room = piik_core::host::RoomSummary {
+            id: "living".into(),
+            name: "Living".into(),
+            icon: serde_json::from_value(json!("couch")).unwrap(),
+            creator_id,
+            access: piik_core::wire::RoomAccess::Public,
+            hidden: false,
+            has_password: false,
+            voice_bitrate: piik_core::DEFAULT_VOICE_BITRATE,
+            relay_capacity: None,
+        };
+        let policy = room.new_policy(None, None, Some(true)).unwrap();
+        let _host = piik_core::StoredRoomHost::create(&path, policy).unwrap();
+        let snapshot = piik_core::RoomBackup::snapshot_readonly(
+            &path,
+            &dir.path().join("snapshot.sqlite"),
+            domain_id,
+            &room.id,
+            creator_id,
+            None,
+            || false,
+        )
+        .unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let Some(HostCommand::Snapshot(request)) = rx.recv().await else {
+                panic!("expected snapshot command");
+            };
+            let _ = request.result.send(Ok(RoomSnapshot {
+                room: snapshot,
+                directory: dir,
+            }));
+        });
+        let credential = OwnCredential {
+            user_id: creator_id,
+            credential: "cred".into(),
+        };
+        let response = export(tx, "living".into(), None, credential).await.unwrap();
+        assert_eq!(
+            response.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=\"piik-room-backup.zip\""
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(bytes.starts_with(b"PK"));
     }
 }

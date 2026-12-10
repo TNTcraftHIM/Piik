@@ -24,7 +24,7 @@ the [normal adapter build](../README.md). From the repository root:
 
 ```sh
 node --import tsx crates/browser/examples/text-participant.ts \
-  --url ws://127.0.0.1:8791/prototype/channel \
+  --url ws://127.0.0.1:8787/channel \
   --origin http://127.0.0.1:8790 --room YOUR_ROOM_ID
 ```
 
@@ -87,7 +87,7 @@ From the repository root, after the same dependency/WASM setup above:
 
 ```sh
 node --import tsx crates/browser/examples/support-bot.ts \
-  --url ws://127.0.0.1:8791/prototype/channel \
+  --url ws://127.0.0.1:8787/channel \
   --origin http://127.0.0.1:8790 --room YOUR_ROOM_ID
 ```
 

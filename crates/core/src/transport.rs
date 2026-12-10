@@ -581,11 +581,11 @@ impl TransportBook {
         self.release(endpoints);
     }
 
-    pub fn snapshot(
+    pub(crate) fn snapshot(
         &self,
         endpoint: Uuid,
         udp_preparation: impl Fn(Uuid, Uuid) -> Option<UdpPreparation>,
-        can_receive_video_layers: impl Fn(Uuid) -> bool,
+        capabilities: impl Fn(Uuid) -> crate::identity::PeerCapabilities,
     ) -> Vec<PairInfo> {
         self.pairs
             .iter()
@@ -597,11 +597,13 @@ impl TransportBook {
                 } else {
                     return None;
                 };
+                let capabilities = capabilities(peer);
                 Some(PairInfo {
                     id: pair.id,
                     udp_preparation: udp_preparation(pair.id, peer),
                     peer_id: peer,
-                    can_receive_video_layers: can_receive_video_layers(peer),
+                    can_receive_video_layers: capabilities.can_receive_video_layers,
+                    can_receive_large_h264: capabilities.can_receive_large_h264,
                     rooms: pair.flows.rooms.iter().cloned().collect(),
                     outgoing: outgoing.values().copied().collect(),
                     incoming: incoming.values().copied().collect(),

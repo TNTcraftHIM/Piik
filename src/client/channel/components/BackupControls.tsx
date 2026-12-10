@@ -67,7 +67,7 @@ export function BackupControls({ fileOwner, disabled, busy, onExport, onRestore,
     {available && !file && <div className="c3-backup-actions">
       {onExport && <ChannelAction icon="save" quiet label={kind === "room" ? t("channel.backupControls.exportFullBackup") : t("channel.backupControls.exportBackup")} busy={active === "export"} disabled={disabled || busy || !!active}
         onClick={() => { perform("export", onExport, blob => {
-          downloadBlob(blob, `piik-${kind === "domain" ? "site" : "room"}-backup.zip`);
+          downloadBlob(blob, `piik-${kind === "domain" ? "channel" : "room"}-backup.zip`);
         }); }} />}
       <ChannelAction icon="refresh" quiet label={restoreAction}
         disabled={disabled || busy || !!active} onClick={() => input.current?.click()} />

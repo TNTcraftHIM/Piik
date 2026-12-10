@@ -137,7 +137,7 @@ async fn invalid_candidates_do_not_retire_an_established_channel() -> Result<()>
     let id = Uuid::new_v4();
     let plan = PairInfo {
         id, peer_id: Uuid::new_v4(), udp_preparation: None, rooms: vec![],
-        outgoing: vec![], incoming: vec![], can_receive_video_layers: false,
+        outgoing: vec![], incoming: vec![], can_receive_large_h264: false, can_receive_video_layers: false,
     };
     driver.create_pair(&plan).await?;
     let rtc = driver.pairs[&id].pc.clone();

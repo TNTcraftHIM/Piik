@@ -3816,6 +3816,7 @@ mod tests {
         raw.publications = view.publications;
         raw.pairs = (1..=3).map(|n| PairInfo {
             id: id(20 + n), peer_id: id(40 + n), udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec!["friends".into()], incoming: vec![],
             outgoing: vec![FlowBinding { id: id(30 + n), publication_id: id(10),
                 input_flow_id: Some(id(11)), selected: true, presentation: false }],
@@ -3864,12 +3865,12 @@ mod tests {
         };
         // One physical connection carries a local screen and a forwarded screen.
         raw.pairs = vec![
-            PairInfo { id: id(30), peer_id: id(4), udp_preparation: None, can_receive_video_layers: false,
+            PairInfo { id: id(30), peer_id: id(4), udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false,
                 rooms: vec!["friends".into(),"other".into()], incoming: vec![],
                 outgoing: vec![flow(20, 10, None), flow(21, 11, Some(id(40)))] },
-            PairInfo { id: id(31), peer_id: id(5), udp_preparation: None, can_receive_video_layers: false,
+            PairInfo { id: id(31), peer_id: id(5), udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false,
                 rooms: vec!["friends".into()], incoming: vec![], outgoing: vec![flow(22, 10, None)] },
-            PairInfo { id: id(32), peer_id: id(6), udp_preparation: None, can_receive_video_layers: false,
+            PairInfo { id: id(32), peer_id: id(6), udp_preparation: None, can_receive_large_h264: false, can_receive_video_layers: false,
                 rooms: vec!["friends".into()], incoming: vec![], outgoing: vec![flow(23, 10, None)] },
         ];
         let mut budget = ForwardingBudget::default();
@@ -3911,6 +3912,7 @@ mod tests {
         snapshot.publications = view.publications;
         snapshot.pairs = room.flows().filter(|f| f.sender == source).map(|f| PairInfo {
             id: f.receiver, peer_id: f.receiver, udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec!["friends".into()], incoming: vec![],
             outgoing: vec![FlowBinding { id: f.id, publication_id: f.publication_id,
                 input_flow_id: f.input_flow_id, selected: f.selected, presentation: f.presentation }],

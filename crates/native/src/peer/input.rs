@@ -463,6 +463,7 @@ pub(super) mod tests {
             invitation_status: None,
             pairs: vec![
                 PairInfo {
+                    can_receive_large_h264: false,
                     can_receive_video_layers: false,
                     udp_preparation: None,
                     id: id(7),
@@ -478,6 +479,7 @@ pub(super) mod tests {
                     }],
                 },
                 PairInfo {
+                    can_receive_large_h264: false,
                     can_receive_video_layers: false,
                     udp_preparation: None,
                     id: id(8),

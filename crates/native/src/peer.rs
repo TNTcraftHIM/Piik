@@ -33,7 +33,7 @@ use tokio::{
     sync::{mpsc, oneshot, watch, Notify},
     task::JoinHandle,
 };
-use transport::{BandwidthDemand, Channel, ChannelEvent, Track, TrackEvent, Transport};
+use transport::{BandwidthDemand, Channel, ChannelEvent, DeclaredFamily, Track, TrackEvent, Transport};
 use uuid::Uuid;
 #[path = "peer/metrics.rs"]
 mod metrics;
@@ -703,6 +703,7 @@ pub(crate) enum Event {
         IceCandidate,
         Option<piik_core::wire::CandidateOrigin>,
     ),
+    ResumeCandidate(Uuid, Uuid, IceCandidate),
     State(Uuid, PeerState),
     PreparedPath(Uuid, Uuid, bool),
     Track(Uuid, Track),
@@ -947,7 +948,7 @@ impl Pair {
                 .map(|supply| WireTrack {
                     flow_id: supply.flow,
                     stream_id: supply.output.stream.clone(),
-                    family: Some(supply.family),
+                    family: Some(supply.family.as_str().into()),
                 }))
             .collect()
     }
@@ -1056,6 +1057,7 @@ struct Driver {
     bandwidth_changed: Arc<Notify>,
     admitted: HashSet<Uuid>,
     pairs: HashMap<Uuid, Pair>,
+    resuming_pairs: Vec<(Uuid, Uuid)>,
     retiring_pair: Option<JoinHandle<()>>,
     retirement_failed: mpsc::Sender<tokio::task::JoinError>,
     preparings: HashMap<Uuid, preparation::Pending>,
@@ -1145,6 +1147,7 @@ impl NativePeers {
                 bandwidth_changed: bandwidth_changed.clone(),
                 admitted: HashSet::new(),
                 pairs: HashMap::new(),
+                resuming_pairs: Vec::new(),
                 retiring_pair: None,
                 retirement_failed,
                 preparings: HashMap::new(),
@@ -1369,6 +1372,7 @@ impl NativePeers {
                                 Event::DataWriteFailed { pair, .. } => Some(*pair),
                                 Event::Negotiate(id)
                                 | Event::Candidate(id, _, _)
+                                | Event::ResumeCandidate(id, _, _)
                                 | Event::PreparedPath(id, _, _)
                                 | Event::State(id, _)
                                 | Event::Track(id, _)
@@ -2922,6 +2926,14 @@ impl Driver {
         }
         let retired_room_data = !p.plan.rooms.is_empty() && plan.rooms.is_empty();
         p.reported.retain(|r| plan.rooms.contains(r));
+        if p.plan.can_receive_large_h264 != plan.can_receive_large_h264 {
+            for output in p.outputs.values()
+                .chain(p.picture.iter().map(|trial| &trial.output))
+                .chain(p.carriers.outputs.iter().map(|supply| &supply.output))
+            {
+                output.set_large_h264_capability(plan.can_receive_large_h264);
+            }
+        }
         p.plan = plan;
         p.latest.retain(|(flow_id, _), _| {
             p.plan.incoming.iter().any(|flow| {
@@ -3026,6 +3038,8 @@ impl Driver {
     }
 
     async fn resumed(&mut self) {
+        self.transport.cancel_resume_observations().await;
+        self.resuming_pairs = self.pairs.iter().map(|(&id, pair)| (id, pair.pc.instance)).collect();
         for command in self.inputs.current_presence() { self.send(command).await; }
     }
 
@@ -3112,7 +3126,7 @@ impl Driver {
         })
         .await;
     }
-    async fn resync(&self) {
+    async fn resync(&mut self) {
         for id in self.admitted.iter().copied() {
             let Some(pair) = self.pairs.get(&id) else {
                 self.send(Command::LinkState { pair_id: id, state: LinkState::Failed }).await;
@@ -3169,6 +3183,10 @@ impl Driver {
                 .await;
             }
         }
+        let surviving = std::mem::take(&mut self.resuming_pairs).into_iter()
+            .filter(|(id, instance)| self.pairs.get(id).is_some_and(|p| p.pc.instance == *instance))
+            .collect();
+        self.transport.observe_after_resume(surviving, &self.ice).await;
     }
     async fn replay_pending(&self, id: Uuid) {
         if let Some(offer) = self.pairs.get(&id).and_then(|pair| {
@@ -3278,8 +3296,14 @@ impl Driver {
                 .accept_flows(
                     description.kind,
                     description.sdp.unwrap_or_default(),
-                    admitted.iter().map(|track|
-                        (track.stream_id.clone(), (track.flow_id, track.family))).collect(),
+                    admitted.iter().map(|track| {
+                        let family = match (&track.family, track.carrier_family()) {
+                            (None, _) => DeclaredFamily::Floor,
+                            (Some(_), Some(family)) => DeclaredFamily::Carrier(family),
+                            (Some(_), None) => DeclaredFamily::Unsupported,
+                        };
+                        (track.stream_id.clone(), (track.flow_id, family))
+                    }).collect(),
                 )
                 .await?;
             let mut supplies: HashMap<_, _> = p.pc.carrier_supplies().await?.into_iter()
@@ -3645,6 +3669,54 @@ impl Driver {
             .await;
         }
     }
+    async fn send_candidate(
+        &mut self,
+        id: Uuid,
+        candidate: IceCandidate,
+        origin: Option<piik_core::wire::CandidateOrigin>,
+    ) -> Result<()> {
+        if let Some(p) = self.pairs.get_mut(&id) {
+            if origin.is_some()
+                && !p
+                    .pc
+                    .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
+                    .await
+            {
+                return Ok(());
+            }
+            let mapped =
+                if let Some(udp) = self.server_udp.as_ref().filter(|_| origin.is_none()) {
+                    udp.mapped_candidate(&candidate)?
+                } else {
+                    None
+                };
+            if self.server_udp.is_none() && origin.is_none() && !p.pc.shares_ipv4() {
+                if let Some(mapping) = &p.mapping {
+                    mapping.observe(&candidate);
+                } else {
+                    p.mapping = mapping::Mapping::start(&candidate, p.pc.clone());
+                }
+            }
+            for candidate in std::iter::once(candidate).chain(mapped) {
+                let candidate = signal_candidate(candidate, origin.clone());
+                self.send(Command::Signal {
+                    pair_id: id,
+                    payload: Signal {
+                        picture: None,
+                        udp: None,
+                        candidate: Some(candidate),
+                        description: None,
+                        tracks: None,
+                        resync: None,
+                        exchange_id: None,
+                    },
+                })
+                .await;
+            }
+        }
+        Ok(())
+    }
+
     async fn event(&mut self, event: Event) -> Result<()> {
         match event {
             Event::InputMessage(id, token, frame) => {
@@ -3745,46 +3817,13 @@ impl Driver {
                     self.offer(id).await?;
                 }
             }
-            Event::Candidate(id, candidate, origin) => {
-                if let Some(p) = self.pairs.get_mut(&id) {
-                    if origin.is_some()
-                        && !p
-                            .pc
-                            .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
-                            .await
-                    {
-                        return Ok(());
-                    }
-                    let mapped =
-                        if let Some(udp) = self.server_udp.as_ref().filter(|_| origin.is_none()) {
-                            udp.mapped_candidate(&candidate)?
-                        } else {
-                            None
-                        };
-                    if self.server_udp.is_none() && origin.is_none() && !p.pc.shares_ipv4() {
-                        if let Some(mapping) = &p.mapping {
-                            mapping.observe(&candidate);
-                        } else {
-                            p.mapping = mapping::Mapping::start(&candidate, p.pc.clone());
-                        }
-                    }
-                    for candidate in std::iter::once(candidate).chain(mapped) {
-                        let candidate = signal_candidate(candidate, origin.clone());
-                        self.send(Command::Signal {
-                            pair_id: id,
-                            payload: Signal {
-                                picture: None,
-                                udp: None,
-                                candidate: Some(candidate),
-                                description: None,
-                                tracks: None,
-                                resync: None,
-                                exchange_id: None,
-                            },
-                        })
-                        .await;
-                    }
+            Event::ResumeCandidate(id, instance, candidate) => {
+                if self.pairs.get(&id).is_some_and(|pair| pair.pc.instance == instance) {
+                    self.send_candidate(id, candidate, None).await?;
                 }
+            }
+            Event::Candidate(id, candidate, origin) => {
+                self.send_candidate(id, candidate, origin).await?;
             }
             Event::PreparedPath(id, instance, selected) => {
                 if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance
@@ -4433,6 +4472,9 @@ impl Driver {
                 source.feed = SourceFeed::Carrier { floor, pictures };
             }
         }
+        if let InitialMedia::Video(frame, _) = &media {
+            if let Some(video) = source.video() { video.observe_initial_h264(frame); }
+        }
         let replaced = self.sources.insert(source.id, source.clone()).is_some();
         #[cfg(feature = "capture")]
         if replaced && matches!(source.origin, SourceOrigin::Capture(_)) {
@@ -4573,6 +4615,7 @@ impl Driver {
                             self.events.clone(),
                             p.reports.clone(),
                             p.plan.can_receive_video_layers,
+                            p.plan.can_receive_large_h264,
                             self.publications[publication].paused,
                         )
                         .await

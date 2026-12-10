@@ -23,7 +23,7 @@ const origin = "https://share.example.com";
 const ownerKey = randomUUID();
 let credential;
 const environment = { ...process.env, PIIK_IMAGE: image,
-  PIIK_CHANNEL_OWNER_KEY: ownerKey, PIIK_HOST_HTTP_PORT: "8787" };
+  PIIK_OWNER_KEY: ownerKey, PIIK_HOST_HTTP_PORT: "8787" };
 function docker(...args) {
   return execFileSync("docker", args, {
     cwd: workspace, env: environment, encoding: "utf8", timeout: 90_000,
@@ -48,7 +48,7 @@ async function request(path) {
   return response;
 }
 async function rooms(version) {
-  const socket = new WebSocket("ws://127.0.0.1:8787/prototype/channel", { origin });
+  const socket = new WebSocket("ws://127.0.0.1:8787/channel", { origin });
   let timer;
   try {
     return await new Promise((resolve, reject) => {
@@ -81,7 +81,7 @@ async function rooms(version) {
 copyFileSync(join(root, "deploy/container/compose.yaml"), join(workspace, "compose.yaml"));
 const sample = readFileSync(join(root, "deploy/container/.env.example"), "utf8");
 writeFileSync(join(workspace, ".env"), sample
-  .replace(/^PIIK_CHANNEL_OWNER_KEY=$/m, `PIIK_CHANNEL_OWNER_KEY=${ownerKey}`));
+  .replace(/^PIIK_OWNER_KEY=$/m, `PIIK_OWNER_KEY=${ownerKey}`));
 try {
   const metadata = JSON.parse(docker("image", "inspect", image))[0];
   assert.equal(metadata.Config.User, "65532:65532");
@@ -93,17 +93,17 @@ try {
   assert.equal(metadata.Architecture, process.arch === "x64" ? "amd64" : process.arch);
   compose("config", "--quiet");
   compose("up", "-d", "--pull", "never");
-  await until(async () => assert.equal(await (await request("/healthz")).text(), "piik-channel-prototype"), "ready");
+  await until(async () => assert.equal(await (await request("/healthz")).text(), "piik-channel"), "ready");
   const html = await (await request("/")).text();
   await checkWebSourceIdentity(html, revision, async asset => (await request(asset)).text());
   const initial = await rooms(version);
-  const backupURL = "http://127.0.0.1:8787/prototype/channel/rooms/living/backup";
+  const backupURL = "http://127.0.0.1:8787/channel/rooms/living/backup";
   const headers = { Origin: origin, Authorization: `Bearer ${credential}` };
   const backup = await fetch(backupURL, { headers, signal: AbortSignal.timeout(10_000) });
   assert.equal(backup.status, 200, `Native room snapshot needs writable temporary space${backup.ok ? "" : `: ${await backup.text()}`}`);
   const archive = await backup.arrayBuffer();
   assert.equal(Buffer.from(archive).subarray(0, 2).toString(), "PK");
-  const restoreURL = "http://127.0.0.1:8787/prototype/channel/rooms/backup";
+  const restoreURL = "http://127.0.0.1:8787/channel/rooms/backup";
   const restored = await fetch(restoreURL, { method: "PUT", headers: { ...headers, "Content-Type": "application/zip" }, body: archive, signal: AbortSignal.timeout(10_000) });
   assert.equal(restored.status, 200, "Native room restore stages its upload before replacement");
   await restored.body?.cancel();
@@ -117,7 +117,7 @@ try {
   assert.ok(container.HostConfig.SecurityOpt.some(value => value.startsWith("no-new-privileges")));
 
   compose("up", "-d", "--force-recreate", "--pull", "never");
-  await until(async () => assert.equal(await (await request("/healthz")).text(), "piik-channel-prototype"), "restart");
+  await until(async () => assert.equal(await (await request("/healthz")).text(), "piik-channel"), "restart");
   assert.deepEqual(await rooms(version), initial, "Recreated Server must reopen its persistent rooms");
   compose("stop");
   const stopped = JSON.parse(docker("inspect", compose("ps", "-aq", "piik")))[0];

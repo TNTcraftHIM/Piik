@@ -35,7 +35,7 @@ async fn native_carrier_respects_each_receivers_operating_envelope() -> Result<(
         ] {
             let output = Uuid::new_v4();
             let _supply = sender.add_carrier_output(output, actual.clone(), stream.into()).await?;
-            let bindings = HashMap::from([(stream.to_string(), (Uuid::new_v4(), Some(CarrierFamily::Av1)))]);
+            let bindings = HashMap::from([(stream.to_string(), (Uuid::new_v4(), DeclaredFamily::Carrier(CarrierFamily::Av1)))]);
             let offer = sender.offer().await?.context("missing declaration")?;
             let answer = receiver.accept_flows(offer.kind, offer.sdp.unwrap(), bindings.clone())
                 .await?.context("missing declaration answer")?;
@@ -180,8 +180,8 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
             "supply".into(),
         ).await?;
         let bindings = HashMap::from([
-            ("floor".into(), (flow, None)),
-            ("supply".into(), (flow, Some(CarrierFamily::Av1))),
+            ("floor".into(), (flow, DeclaredFamily::Floor)),
+            ("supply".into(), (flow, DeclaredFamily::Carrier(CarrierFamily::Av1))),
         ]);
         let offer = publisher.offer().await?.context("missing supply offer")?;
         let answer = carrier.accept_flows(
@@ -357,6 +357,7 @@ async fn ordinary_trickle_reaches_the_ice_agent_before_or_after_the_first_sdp() 
         std::mem::replace(&mut driver.transport, Runtime::fixed_loopback()?.0).close().await;
         let id = Uuid::new_v4();
         driver.create_pair(&PairInfo { id, peer_id: Uuid::new_v4(), udp_preparation: None,
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![] }).await?;
         if !early { driver.signal(id, description.clone()).await?; }
         for candidate in &batch {
@@ -657,6 +658,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
                 incoming: flows.to_vec(),
                 outgoing: vec![],
                 udp_preparation: None,
+                can_receive_large_h264: false,
                 can_receive_video_layers: false,
             },
             pc: pc.clone(),
@@ -920,6 +922,7 @@ async fn install_retirement_pair(
                 incoming: vec![],
                 outgoing: vec![],
                 udp_preparation: None,
+                can_receive_large_h264: false,
                 can_receive_video_layers: false,
             },
             pc,
@@ -1196,6 +1199,7 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
     assert!(driver.ice.is_empty());
     let id = Uuid::new_v4();
     let plan = PairInfo { id, peer_id:Uuid::new_v4(), udp_preparation:Some(UdpPreparation(Uuid::nil())),
+        can_receive_large_h264:false,
         can_receive_video_layers:false, rooms:vec![], incoming:vec![], outgoing:vec![] };
     driver.create_pair(&plan).await?;
     let pc=driver.pairs[&id].pc.clone();
@@ -2781,6 +2785,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
 
     fn plan(id: Uuid, peer_id: Uuid) -> PairInfo {
         PairInfo { id, peer_id, rooms: vec![], outgoing: vec![], incoming: vec![],
+            can_receive_large_h264: false,
             can_receive_video_layers: false, udp_preparation: Some(UdpPreparation(Uuid::nil())) }
     }
     async fn identity(t: &Transport) -> Result<(Uuid, Uuid, usize, String, String, String)> {
@@ -2942,6 +2947,7 @@ async fn direct_initiator_declines_a_new_grant_before_the_responder_sends() -> R
     let pair = Uuid::new_v4();
     let original = PairInfo {
         id: pair, peer_id: higher.session, udp_preparation: Some(UdpPreparation(Uuid::new_v4())),
+        can_receive_large_h264: false,
         can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
     };
     lower.create_pair(&original).await?;
@@ -3030,6 +3036,7 @@ async fn ordinary_direct_connection_stops_preparation_with_or_without_turn() -> 
         };
         let plan = PairInfo {
             id, peer_id: Uuid::from_u128(1), udp_preparation: Some(UdpPreparation(Uuid::nil())),
+            can_receive_large_h264: false,
             can_receive_video_layers: false, rooms: vec!["metrics-room".into(), "other-room".into()],
             incoming: vec![piik_core::wire::FlowBinding {
                 id: Uuid::new_v4(), publication_id: screen.id, input_flow_id: None,
@@ -3080,6 +3087,7 @@ async fn late_preparation_winner_releases_its_socket_after_pair_replacement() ->
     let pair = Uuid::new_v4();
     let plan = PairInfo {
         id: pair, peer_id: Uuid::new_v4(), udp_preparation: Some(UdpPreparation(Uuid::nil())),
+        can_receive_large_h264: false,
         can_receive_video_layers: false, rooms: vec![], incoming: vec![], outgoing: vec![],
     };
     driver.create_pair(&plan).await?;

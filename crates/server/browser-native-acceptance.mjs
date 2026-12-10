@@ -20,17 +20,17 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
   const origin = process.env.CHANNEL_UI_ORIGIN;
   const port = await freePort();
   const local = `http://127.0.0.1:${port}`;
-  const assets = resolve(process.env.PIIK_CHANNEL_APP_WEB_DIR ?? "build/channel-web");
+  const assets = resolve(process.env.PIIK_APP_WEB_DIR ?? "build/channel-web");
   const executable = resolve(process.env.CHANNEL_APP_EXECUTABLE ??
     `crates/server/target/debug/piik-app${process.platform === "win32" ? ".exe" : ""}`);
-  const url = `${origin}/?piik-client-port=${port}#piik-client=1`;
+  const url = `${origin}/?piik-app-port=${port}#piik-app=1`;
   let app, otherServer, otherWeb, approvalTab, personalTab, log = "";
   const sourceLayers = [];
   const start = () => {
     log = "";
     app = spawn(executable, [], { env: { ...process.env,
-      PIIK_CHANNEL_APP_PORT: String(port), PIIK_CHANNEL_APP_DATA_DIR: directory,
-      PIIK_CHANNEL_APP_WEB_DIR: assets, PIIK_CHANNEL_APP_NO_BROWSER: "1",
+      PIIK_APP_PORT: String(port), PIIK_APP_DATA_DIR: directory,
+      PIIK_APP_WEB_DIR: assets, PIIK_APP_NO_BROWSER: "1",
     }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     const collect = chunk => { log = (log + chunk).slice(-64000); };
     app.stdout.on("data", collect); app.stderr.on("data", collect);
@@ -48,7 +48,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
   const health = site => fetch(`${local}/health`, { headers: { Origin: site } });
   const appReady = index => until("Browser verifies its current App connection", () => evaluate(index, `${hook}?.snapshot().appConnected ?? false`), Boolean);
   const approve = async site => {
-    const destination = `${local}/client?site=${encodeURIComponent(site)}`;
+    const destination = `${local}/app?site=${encodeURIComponent(site)}`;
     if (!approvalTab) {
       personalTab = (await browser(1, "tab")).tabs.find(tab => tab.active).targetId;
       approvalTab = (await browser(1, "tab", "new", destination)).targetId;
@@ -75,7 +75,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const browserRoom = await action(1, "createRoom({name:'Browser-owned room',icon:'couch',access:'public',hidden:false})");
     start(); await ready();
     const discovery = await fetch(`${local}/connect-discovery`).then(response => response.json());
-    assert.deepEqual(discovery, { service: "piik-channel-app", ...PRODUCT_VERSION, port, windowNavigation: false, connectURL: `${local}/client` });
+    assert.deepEqual(discovery, { service: "piik-app", ...PRODUCT_VERSION, port, windowNavigation: false, connectURL: `${local}/app` });
     assert.equal((await health(origin)).status, 403, "discovery does not approve its caller");
     await approve(origin);
     const token = (await (await health(origin)).json()).token;
@@ -414,7 +414,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const endpoint = (await view(1)).sessionId;
     const browserBinding = (await view(1)).state.channel.rooms.find(entry => entry.id === browserRoom).delivery.bindingId;
     const domainSockets = await evaluate(1, `(() => {
-      const sockets = window.__channelProbe.sockets.filter(socket => new URL(socket.url).pathname === '/prototype/channel');
+      const sockets = window.__channelProbe.sockets.filter(socket => new URL(socket.url).pathname === '/channel');
       window.__appRestartWelcomes = 0;
       for (const socket of sockets) socket.addEventListener('message', event => {
         if (JSON.parse(event.data).type === 'welcome') window.__appRestartWelcomes++;
@@ -438,7 +438,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     assert.equal((await view(1)).state.channel.rooms.find(entry => entry.id === browserRoom).delivery.bindingId,
       browserBinding, "App re-entry retains the Browser room binding");
     assert.deepEqual(await evaluate(1, `(() => {
-      const sockets = window.__channelProbe.sockets.filter(socket => new URL(socket.url).pathname === '/prototype/channel');
+      const sockets = window.__channelProbe.sockets.filter(socket => new URL(socket.url).pathname === '/channel');
       return { count: sockets.length, open: sockets.filter(socket => socket.readyState === WebSocket.OPEN).length };
     })()`), domainSockets, "App re-entry preserves the open Domain socket without reconnecting");
     assert.equal(await evaluate(1, "window.__appRestartWelcomes"), 0, "App re-entry receives no new Domain Welcome");
@@ -459,17 +459,17 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const otherOrigin = `http://127.0.0.1:${otherPort}`;
     const otherOwner = randomUUID();
     otherServer = spawn(await acceptanceServerExecutable(directory), [], {
-      env: { ...process.env, PIIK_CHANNEL_PORT: String(otherCorePort), PIIK_CHANNEL_UDP_PORT: String(await freeUdpPort()),
-        PIIK_CHANNEL_WEB_ORIGIN: otherOrigin,
-        PIIK_CHANNEL_WEB_DIR: assets, PIIK_CHANNEL_DATA_DIR: join(directory, "other-domain"),
-        PIIK_CHANNEL_OWNER_KEY: otherOwner },
+      env: { ...process.env, PIIK_PORT: String(otherCorePort), PIIK_UDP_PORT: String(await freeUdpPort()),
+        PIIK_WEB_ORIGIN: otherOrigin,
+        PIIK_WEB_DIR: assets, PIIK_DATA_DIR: join(directory, "other-domain"),
+        PIIK_OWNER_KEY: otherOwner },
       windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });
     const collectOther = chunk => { log = (log + String(chunk).replaceAll(otherOwner, "[other owner key]")).slice(-64000); };
     otherServer.stdout.on("data", collectOther); otherServer.stderr.on("data", collectOther);
     otherServer.on("error", error => collectOther(String(error)));
     otherWeb = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--config", "crates/server/vite.config.ts"], {
-      env: { ...process.env, PIIK_CHANNEL_PORT: String(otherCorePort), PIIK_CHANNEL_UI_PORT: String(otherPort),
+      env: { ...process.env, PIIK_PORT: String(otherCorePort), PIIK_CHANNEL_UI_PORT: String(otherPort),
         PIIK_CHANNEL_VITE_CACHE_DIR: join(directory, "other-vite-cache") },
       windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -481,7 +481,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await approve(otherOrigin);
     const firstDomainTab = (await browser(0, "tab")).tabs.find(tab => tab.active).targetId;
     await browser(0, "tab", "new",
-      `${otherOrigin}/?piik-client-port=${port}#owner=${otherOwner}&piik-client=1`);
+      `${otherOrigin}/?piik-app-port=${port}#owner=${otherOwner}&piik-app=1`);
     await until("second Site admits its own Browser user", () => view(0), value => value.connection === "connected");
     await appReady(0);
     const otherIdentity = (await view(0)).self.id;
@@ -489,9 +489,9 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const otherBinding = (await view(0)).state.channel.rooms.find(entry => entry.id === otherRoom).delivery.bindingId;
     await action(0, `sendMessage(${JSON.stringify(otherRoom)}, 'Other Site before revocation')`);
     await browser(1, "tab", approvalTab);
-    await browser(1, "open", `${local}/client?bookmarks`);
+    await browser(1, "open", `${local}/app?bookmarks`);
     await browser(1, "wait", ".lr-site-list");
-    const launcherTab = (await browser(1, "tab", "new", `${local}/client`)).targetId;
+    const launcherTab = (await browser(1, "tab", "new", `${local}/app`)).targetId;
     const launcherSites = () => evaluate(1, `Array.from(
       document.querySelectorAll('.lr-launcher-sites .lr-site-row-open'),
       button => button.checkVisibility() && button.getAttribute('aria-label')
@@ -535,7 +535,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await action(0, `sendMessage(${JSON.stringify(otherRoom)}, 'Other Site still confirms after revocation')`);
     await until("another Site's actual room keeps confirming", () => evaluate(0,
       `${hook}.snapshot().messagesByRoom[${JSON.stringify(otherRoom)}]`), messages => messages?.some(message => message.text === "Other Site still confirms after revocation"));
-    await browser(1, "open", `${local}/client?site=${encodeURIComponent(origin)}`);
+    await browser(1, "open", `${local}/app?site=${encodeURIComponent(origin)}`);
     await browser(1, "wait", "#site-approval-title");
     await browser(1, "wait", ".lr-client-approval-actions button.is-primary");
     await browser(1, "click", ".lr-client-approval-actions button.is-primary");
@@ -561,7 +561,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     for (const child of [otherWeb, otherServer]) if (child?.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit"); child.kill(); await exited;
     }
-    if (process.env.PIIK_CHANNEL_OWNER_KEY) log = log.replaceAll(process.env.PIIK_CHANNEL_OWNER_KEY, "[test key]");
+    if (process.env.PIIK_OWNER_KEY) log = log.replaceAll(process.env.PIIK_OWNER_KEY, "[test key]");
     await writeFile(join(output, "app-runtime.log"), log);
     await writeFile(join(output, "app-helper-source-layers.json"), JSON.stringify(sourceLayers, null, 2));
     await rm(directory, { recursive: true, force: true });
@@ -581,7 +581,7 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
   let native, log = "";
   const start = () => {
     native = spawn(executable, ["--room", database, name], {
-      env: { ...process.env, PIIK_CHANNEL_NATIVE_OWNER_KEY: process.env.PIIK_CHANNEL_OWNER_KEY,
+      env: { ...process.env, PIIK_CHANNEL_NATIVE_OWNER_KEY: process.env.PIIK_OWNER_KEY,
         PIIK_CHANNEL_NATIVE_NAME: "Native operator" },
       windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });

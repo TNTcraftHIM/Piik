@@ -1059,7 +1059,7 @@ async fn join_with_credential(
     name: &str,
     credential: Option<&str>,
 ) -> (Socket, Uuid, Snapshot, String) {
-    let mut request = format!("ws://{address}/prototype/channel")
+    let mut request = format!("ws://{address}/channel")
         .into_client_request()
         .unwrap();
     request
@@ -1316,7 +1316,7 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     );
     let (mut owner, _, initial) = connect(http_address, "owner", "Owner").await;
     assert_eq!(initial.channel.id, identity);
-    let mut request = format!("wss://{https_address}/prototype/channel")
+    let mut request = format!("wss://{https_address}/channel")
         .into_client_request()
         .unwrap();
     request
@@ -1357,7 +1357,7 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     assert_eq!(actual, fingerprint);
     stream
         .write_all(
-            b"GET /api/client-launcher HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            b"GET /api/app-launcher HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
         )
         .await
         .unwrap();
@@ -1407,7 +1407,7 @@ async fn incompatible_major_leaves_launch_ticket_for_one_compatible_join() {
     let join = |version: piik_core::ProductVersion| {
         let ticket = ticket.clone();
         async move {
-            let mut request = format!("ws://{address}/prototype/channel")
+            let mut request = format!("ws://{address}/channel")
                 .into_client_request().unwrap();
             request.headers_mut().insert("Origin", origin.parse().unwrap());
             let (mut socket, _) = connect_async(request).await.unwrap();
@@ -1488,7 +1488,7 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
         let _ = stopped.await;
     }));
     let request = |origin: &str| {
-        let mut request = format!("ws://{address}/prototype/channel")
+        let mut request = format!("ws://{address}/channel")
             .into_client_request()
             .unwrap();
         request
@@ -2190,7 +2190,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     assert_ne!(creator_credential, operator_credential);
     assert_ne!(credential, creator_credential);
     assert_ne!(credential, operator_credential);
-    let room_backup_path = format!("/prototype/channel/rooms/{}/backup", room.id);
+    let room_backup_path = format!("/channel/rooms/{}/backup", room.id);
     let (status, archive) =
         room_backup_http(address, &room_backup_path, &creator_credential, None).await;
     assert_eq!(status, 200, "{:?}", String::from_utf8_lossy(&archive));
@@ -2229,7 +2229,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     })
     .await
     .unwrap();
-    let other_backup_path = format!("/prototype/channel/rooms/{}/backup", other_room.id);
+    let other_backup_path = format!("/channel/rooms/{}/backup", other_room.id);
     let other_ready = |state: &Snapshot| {
         state
             .channel
@@ -2264,7 +2264,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     )
     .await;
     assert_eq!(status, 200, "{:?}", String::from_utf8_lossy(&response));
-    for path in ["/prototype/channel/backup", "/prototype/channel/hosting"] {
+    for path in ["/channel/backup", "/channel/hosting"] {
         assert_eq!(
             room_backup_http(address, path, &creator_credential, None)
                 .await
@@ -2274,7 +2274,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     }
     let (status, domain_archive) = room_backup_http(
         address,
-        "/prototype/channel/backup",
+        "/channel/backup",
         &operator_credential,
         None,
     )
@@ -2283,7 +2283,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     assert_eq!(
         room_backup_http(
             address,
-            "/prototype/channel/backup",
+            "/channel/backup",
             &creator_credential,
             Some(domain_archive)
         )
@@ -2342,7 +2342,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     .await;
     assert!(matches!(&sent[0], ConversationRecord::Confirmed { message, .. } if message.message.seq == 1));
     let client = reqwest::Client::new();
-    let clear = |credential: &str| client.post(format!("http://{address}/prototype/channel/rooms/media/clear")).bearer_auth(credential);
+    let clear = |credential: &str| client.post(format!("http://{address}/channel/rooms/media/clear")).bearer_auth(credential);
     assert_eq!(clear(&creator_credential).send().await.unwrap().status(), 403);
     let db = crate::room_directory(folder.path(), (state.channel.id, state.channel.owner_id.unwrap()))
         .join(format!("{}.sqlite", room.id));
@@ -2712,12 +2712,10 @@ async fn invalid_room_storage_keeps_sibling_chat_and_http_available_and_recovers
                     .creator_id,
                 identity.1
             );
-            assert_eq!(
-                room_backup_http(address, "/healthz", &credential, None)
-                    .await
-                    .0,
-                200
-            );
+            let health = reqwest::get(format!("http://{address}/healthz")).await.unwrap();
+            assert_eq!(health.status(), 200);
+            assert_eq!(health.headers().get(axum::http::header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
+            assert_eq!(health.text().await.unwrap(), HEALTH_MARKER);
             send_request(
                 &mut socket,
                 json!({"type":"browse", "roomId":"healthy", "active":true}),
@@ -2855,7 +2853,7 @@ async fn member_restores_history_after_hosted_registration_refuses_another_insta
     })).await;
     let created = state_when(&mut creator, |state| state.channel.rooms.iter().any(|r| r.name == "Member room" && r.available)).await;
     let room = created.channel.rooms.iter().find(|r| r.name == "Member room").unwrap();
-    let path = format!("/prototype/channel/rooms/{}/backup", room.id);
+    let path = format!("/channel/rooms/{}/backup", room.id);
     let (status, empty) = room_backup_http(address, &path, &credential, None).await;
     assert_eq!(status, 200);
     let earlier = hub.lock().unwrap().authority.clone();
@@ -2899,7 +2897,7 @@ async fn member_restores_history_after_hosted_registration_refuses_another_insta
     let (address, stop, task, _) = start_server(folder.path()).await;
     let (mut creator, session, _, _) =
         join_with_credential(address, "invite", "Creator", Some(&credential)).await;
-    let hosting_path = "/prototype/channel/hosting";
+    let hosting_path = "/channel/hosting";
     let description_path = format!("{hosting_path}?room={}", room.id);
     let other_path = format!("{hosting_path}?room={}", other_room.id);
     let reason = |id: &str| json!({"roomId":id,"reason":"installation_mismatch"});
@@ -2986,7 +2984,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
         .binding_id;
     let saved = serde_json::to_value(hub.lock().unwrap().authority.export_backup()).unwrap();
     let (status, bytes) =
-        room_backup_http(address, "/prototype/channel/identity", &credential, None).await;
+        room_backup_http(address, "/channel/identity", &credential, None).await;
     assert_eq!(status, 200);
     let identified: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(identified["domainId"], state.channel.id.to_string());
@@ -3015,13 +3013,13 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
         saved
     );
     assert_eq!(
-        room_backup_http(address, "/prototype/channel/identity", "invalid", None)
+        room_backup_http(address, "/channel/identity", "invalid", None)
             .await
             .0,
         403
     );
     let (status, bytes) =
-        room_backup_http(address, "/prototype/channel/hosting", &credential, None).await;
+        room_backup_http(address, "/channel/hosting", &credential, None).await;
     assert_eq!(status, 200);
     let description: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -3037,7 +3035,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     assert_eq!(
         room_backup_http(
             address,
-            "/prototype/channel/rooms/living/backup",
+            "/channel/rooms/living/backup",
             "not-owner",
             None
         )
@@ -3047,7 +3045,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     );
     let (status, bytes) = room_backup_http(
         address,
-        "/prototype/channel/rooms/living/backup",
+        "/channel/rooms/living/backup",
         &credential,
         None,
     )
@@ -3124,7 +3122,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     .await;
     let (status, _) = room_backup_http(
         address,
-        "/prototype/channel/rooms/backup",
+        "/channel/rooms/backup",
         &credential,
         Some(make(metadata.clone(), "restore.sqlite")),
     )
@@ -3147,7 +3145,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     assert_eq!(
         room_backup_http(
             address,
-            "/prototype/channel/rooms/backup",
+            "/channel/rooms/backup",
             &credential,
             Some(b"not a zip".to_vec())
         )
@@ -3157,7 +3155,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     );
     let (status, bytes) = room_backup_http(
         address,
-        "/prototype/channel/rooms/living/backup",
+        "/channel/rooms/living/backup",
         &credential,
         None,
     )
@@ -3186,7 +3184,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     assert_eq!(
         room_backup_http(
             address,
-            "/prototype/channel/rooms/backup",
+            "/channel/rooms/backup",
             &credential,
             Some(make(metadata, "named.sqlite"))
         )
@@ -3231,7 +3229,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     assert_eq!(
         room_backup_http(
             address,
-            "/prototype/channel/rooms/imported-room/backup",
+            "/channel/rooms/imported-room/backup",
             &credential,
             None
         )
@@ -3267,7 +3265,7 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
     let identity = hub.lock().unwrap().authority.identity();
     let rooms = crate::room_directory(folder.path(), identity);
     let (status, bytes) =
-        room_backup_http(address, "/prototype/channel/backup", &credential, None).await;
+        room_backup_http(address, "/channel/backup", &credential, None).await;
     assert_eq!(status, 200);
     let staging = tempfile::tempdir().unwrap();
     let StagedBackup::Domain(mut metadata) =
@@ -3288,7 +3286,7 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
     reject.execute_batch("CREATE TRIGGER reject_restore BEFORE INSERT ON domain_user WHEN EXISTS(SELECT 1 FROM checkpoint WHERE instr(body, 'restored-owner') > 0) BEGIN SELECT RAISE(ABORT, 'restore_rejected'); END;").unwrap();
     let (status, failure) = room_backup_http(
         address,
-        "/prototype/channel/backup",
+        "/channel/backup",
         &credential,
         Some(archive(&metadata)),
     )
@@ -3314,7 +3312,7 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
     drop(reject);
     let (status, result) = room_backup_http(
         address,
-        "/prototype/channel/backup",
+        "/channel/backup",
         &credential,
         Some(archive(&metadata)),
     )
@@ -3350,7 +3348,7 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
             .host_session_id
     );
     assert_eq!(
-        room_backup_http(address, "/prototype/channel/identity", &credential, None)
+        room_backup_http(address, "/channel/identity", &credential, None)
             .await
             .0,
         403
@@ -3365,7 +3363,7 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
     assert_eq!(
         room_backup_http(
             address,
-            "/prototype/channel/backup",
+            "/channel/backup",
             &current_credential,
             Some(archive(&different))
         )
@@ -3422,7 +3420,7 @@ async fn room_copy_http(
         .timeout(Duration::from_secs(10))
         .build()
         .unwrap()
-        .post(format!("http://{address}/prototype/channel/rooms/copy"))
+        .post(format!("http://{address}/channel/rooms/copy"))
         .bearer_auth(credential)
         .header("X-Piik-Session", session.to_string())
         .header("Content-Type", "application/zip")
@@ -3499,7 +3497,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
     .into_iter()
     .find(|room| room.name == "Backup source")
     .unwrap();
-    let backup_path = format!("/prototype/channel/rooms/{}/backup", source.id);
+    let backup_path = format!("/channel/rooms/{}/backup", source.id);
 
     // A normal browser copy carries history and archived names, without room credentials.
     let source_author = Uuid::new_v4();
@@ -4771,7 +4769,7 @@ async fn serve_waits_for_accepted_upgrade_before_callback_entry_and_releases_dir
         // upgrade task can retain `channel.lock` once the handler runs.
         let domain_slot = Arc::new(Mutex::new(Some(domain)));
         let upgrade_app = Router::new().route(
-            "/prototype/channel",
+            "/channel",
             get(move |headers: HeaderMap, socket: WebSocketUpgrade| {
                 let state = domain_slot.lock().unwrap().take().expect("single upgrade");
                 upgrade(State(state), headers, socket)
@@ -4794,7 +4792,7 @@ async fn serve_waits_for_accepted_upgrade_before_callback_entry_and_releases_dir
 
         client_io
             .write_all(
-                b"GET /prototype/channel HTTP/1.1\r\n\
+                b"GET /channel HTTP/1.1\r\n\
                   Host: localhost\r\n\
                   Origin: http://localhost\r\n\
                   Connection: Upgrade\r\n\

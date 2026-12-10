@@ -43,6 +43,7 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
             session_id: None,
             can_use_peer_transport: true,
             can_prepare_udp: false,
+            can_receive_large_h264: false,
             can_receive_video_layers: false,
         };
         peer.send(Message::Text(text.into())).await.unwrap();
@@ -122,6 +123,7 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
         session_id: None,
         can_use_peer_transport: true,
         can_prepare_udp: false,
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
     };
     let mut stop = std::pin::pin!(std::future::pending());

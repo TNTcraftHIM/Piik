@@ -12,7 +12,7 @@ boundary, package runs and update-checker replay are in the
 ## Loopback Discovery
 
 The App listens on IPv4 loopback, by default on the first free port of
-`39721`–`39730`; `PIIK_CHANNEL_APP_PORT` names one port instead, and a failure
+`39721`–`39730`; `PIIK_APP_PORT` names one port instead, and a failure
 to bind it is an error with no scan of the range
 ([`app.rs`](../../crates/server/src/app.rs) `listen`). A hosted
 site's page that reaches it makes a cross-origin request into the local
@@ -106,8 +106,10 @@ not identify that cause. Upstream
 and [protocol fallback](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/tunnel.go)
 own the dependency behavior.
 
-App diagnostics record the observed allocation or edge-registration stage and
-a provider rejection's HTTP status. The packaged cloudflared can exit
+App diagnostics record each acquisition's start, success, failure and cancellation,
+its attempt number, observed allocation or edge-registration stage, and a
+provider rejection's HTTP status. Retry waits use the same attempt and recorder;
+first-attempt success is also recorded. The packaged cloudflared can exit
 with code 1 for an unsuccessful allocation request, an invalid response or an
 HTTP rejection; its final CLI error may be plain stderr even in JSON log mode.
 The recorder extracts these fixed facts without copying provider text or URLs.
@@ -125,13 +127,14 @@ Before an address is published, the App retries a failed provider attempt with
 exponential backoff, until success or cancellation. Invitations and address
 management report that the App is retrying; address management shows the actual
 attempt and remaining wait. A missing or inaccessible helper requires local repair.
-For an observed allocation HTTP 429, the existing owner uses the randomized
-exponential backoff from Cloudflare's own
+Every child restart starts a new allocation, including after an address was
+allocated but edge registration failed. All retryable acquisition failures use
+the randomized exponential backoff from Cloudflare's own
 [Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2):
 5–10, 10–20, 20–40, then 30–60 seconds between failures. Piik continues until
 success or cancellation; the upstream test's attempt limit is not a product rule.
-Other retryable failures retain the ordinary 2, 4, 8, 16, then 32-second backoff.
-These are retry policies, not a provider cooldown guarantee. The
+This is a retry policy, not a provider cooldown guarantee. It is separate from
+reconnecting a living child to an edge without allocating another tunnel. The
 [packaged helper](https://github.com/cloudflare/cloudflared/blob/2026.12.0/cmd/cloudflared/tunnel/quick_tunnel.go#L132-L153)
 does not surface response headers, including an optional
 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc6585#section-4).

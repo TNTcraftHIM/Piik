@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { ChannelSiteSettings } from "../src/client/channel/components/ChannelSiteSettings";
 import * as identityImages from "../src/client/channel/identity-image";
 import { BackupControls } from "../src/client/channel/components/BackupControls";
+import * as downloads from "../src/client/lib/download";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
 import { LanguageControl } from "../src/client/components/living/LanguageControl";
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
@@ -255,6 +256,25 @@ test("a displayed restore result follows the selected language", async () => {
     await act(() => setCopy({ lang: "zh" }));
     expect(status()).toBe(say("channel.backupControls.roomRestored"));
   } finally { await act(() => root.unmount()); setCopy({ lang: "en" }); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each([
+  ["domain", "channel.backupControls.exportBackup", "piik-channel-backup.zip"],
+  ["room", "channel.backupControls.exportFullBackup", "piik-room-backup.zip"],
+] as const)("backup export downloads unified %s archive filename", async (kind, labelKey, expectedFilename) => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const download = vi.spyOn(downloads, "downloadBlob").mockImplementation(() => {});
+  const archive = new Blob(["PK"]);
+  try {
+    await act(() => root.render(createElement(BackupControls, {
+      kind, busy: false, onExport: async () => archive, onRestore: async () => {},
+    })));
+    const exportButton = Array.from(container.getElementsByTagName("button"))
+      .find(button => button.textContent === say(labelKey));
+    await act(() => dispatch("click", exportButton));
+    expect(download).toHaveBeenCalledExactlyOnceWith(archive, expectedFilename);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 test.each(["open", "dismissed", "room removed"] as const)("local cache completion goes to its current settings surface (%s)", async result => {

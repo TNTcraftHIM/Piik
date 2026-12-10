@@ -7,7 +7,8 @@ import { useCopy } from "../ui/copy";
 import controls from "../ui/window-controls.json";
 
 export const quitChoiceSchema = z.enum(["ask", "background", "quit"]);
-const stateSchema = z.object({ quitPreference: quitChoiceSchema, quitBackgroundSupported: z.boolean() });
+export const quitPreferenceSchema = z.string().min(1).transform(choice => quitChoiceSchema.safeParse(choice).data);
+const stateSchema = z.object({ quitPreference: quitPreferenceSchema, quitBackgroundSupported: z.boolean() });
 
 export function AppQuitSettings({ onClose }: { onClose(): void }) {
   const { lang, t } = useCopy();
@@ -18,7 +19,7 @@ export function AppQuitSettings({ onClose }: { onClose(): void }) {
   useEffect(() => {
     const read = new AbortController();
     setFailed(false);
-    void fetch("/api/client-launcher", { cache: "no-store", signal: read.signal }).then(async response => {
+    void fetch("/api/app-launcher", { cache: "no-store", signal: read.signal }).then(async response => {
       if (!response.ok) throw new Error();
       const current = stateSchema.parse(await response.json());
       if (!read.signal.aborted) setState(current);
@@ -41,7 +42,8 @@ export function AppQuitSettings({ onClose }: { onClose(): void }) {
   return <ChannelSettingsDialog compact title={t("client.appSettings")} closeDisabled={saving} onClose={onClose}>
     <div className="c3-settings-panels">
       {state ? <label className="c3-setting-row"><span>{t("client.quit.action")}</span>
-        <select className="lr-select" value={state.quitPreference} disabled={saving} onChange={event => void save(quitChoiceSchema.parse(event.target.value))}>
+        <select className="lr-select" value={state.quitPreference ?? ""} disabled={saving} onChange={event => void save(quitChoiceSchema.parse(event.target.value))}>
+          {state.quitPreference === undefined && <option value="" disabled hidden />}
           <option value="ask">{t("client.quit.ask")}</option>
           {state.quitBackgroundSupported && <option value="background">{controls.labels[lang].quitBackground}</option>}
           <option value="quit">{controls.labels[lang].quitPiik}</option>

@@ -306,7 +306,7 @@ describe("release automation", () => {
     try {
       for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
         const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
-        const server = serverTarget && serverReleaseNames(serverTarget, revision);
+        const server = serverTarget && serverReleaseNames(serverTarget);
         const artifact = server?.artifact ?? `piik-app-${target}.${target === "android-universal" ? "apk" : "zip"}`;
         writeFileSync(join(root, artifact), target);
         const descriptor = { schema: 2, version, revision, artifact, artifactSha256: sha(target),

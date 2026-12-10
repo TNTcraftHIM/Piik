@@ -2187,7 +2187,8 @@ impl Channel {
                     self.identity
                         .sessions
                         .get(&peer)
-                        .is_some_and(|session| session.capabilities.can_receive_video_layers)
+                        .map(|session| session.capabilities)
+                        .unwrap_or_default()
                 },
             );
         Snapshot {

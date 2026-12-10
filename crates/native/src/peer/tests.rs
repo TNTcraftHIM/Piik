@@ -541,6 +541,7 @@ pub(super) fn driver() -> (
             bandwidth_changed: Arc::new(Notify::new()),
             admitted: HashSet::new(),
             pairs: HashMap::new(),
+            resuming_pairs: Vec::new(),
             retiring_pair: None,
             retirement_failed: mpsc::channel(1).0,
             preparings: HashMap::new(),
@@ -623,6 +624,7 @@ async fn pending_udp_preparation_keeps_the_latest_plan_and_retires_with_its_leas
         ..Default::default()
     }];
     let mut plan = PairInfo {
+        can_receive_large_h264: false,
         can_receive_video_layers: false,
         id: Uuid::new_v4(),
         peer_id: Uuid::new_v4(),
@@ -677,6 +679,7 @@ async fn close_cancels_a_full_command_output() -> Result<()> {
     native
         .update(
             vec![PairInfo {
+                can_receive_large_h264: false,
                 can_receive_video_layers: false,
                 udp_preparation: None,
                 id: Uuid::new_v4(),

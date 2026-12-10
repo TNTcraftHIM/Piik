@@ -47,29 +47,29 @@ the executable. For a new channel, replace the placeholder below with a private
 random owner seed and save it securely. On Linux, run from the extracted directory:
 
 ```sh
-export PIIK_CHANNEL_OWNER_KEY='<private owner bootstrap seed>'
+export PIIK_OWNER_KEY='<private owner bootstrap seed>'
 ./piik-server
 ```
 
 On Windows, use PowerShell:
 
 ```powershell
-$env:PIIK_CHANNEL_OWNER_KEY = "<private owner bootstrap seed>"
+$env:PIIK_OWNER_KEY = "<private owner bootstrap seed>"
 ./piik-server.exe
 ```
 
 Open the address printed at startup. With no port or origin override, it is
-`http://127.0.0.1:8791`. The Server stores channel and room data in `data/` beside
-the executable unless `PIIK_CHANNEL_DATA_DIR` selects another directory. An
+`http://127.0.0.1:8787`. The Server stores channel and room data in `data/` beside
+the executable unless `PIIK_DATA_DIR` selects another directory. An
 existing channel's database owns its saved key; changing the seed does not rotate it.
 
-`PIIK_CHANNEL_ROOM_CREATION_POLICY` seeds the policy when a Server creates a
+`PIIK_ROOM_CREATION_POLICY` seeds the policy when a Server creates a
 channel. The default is `ordinary`, which lets members create ordinary rooms.
 `invite_only` limits members to unlisted, invite-only rooms. `owner_only`
 reserves room creation for the channel owner. The channel database retains the
 saved policy, including later changes by its owner, across restarts.
 
-`PIIK_CHANNEL_HOSTING_MODE` selects the room host for a new Server channel.
+`PIIK_HOSTING_MODE` selects the room host for a new Server channel.
 The default `lightweight` gives each creator's Browser or App the room data.
 `hosted` makes the Server the room host while the creator manages the room.
 The selected mode belongs to the saved channel and survives restarts.
@@ -82,7 +82,7 @@ the page. Hosting determines where room settings and history are stored.
 
 ### Server forwarding
 
-Set `PIIK_CHANNEL_SERVICE_TRANSIT` when starting or restarting Piik Server. It
+Set `PIIK_SERVICE_TRANSIT` when starting or restarting Piik Server. It
 sets the default for each kind of traffic.
 
 | Mode | Delivery between participants |
@@ -96,12 +96,12 @@ An unset variable inherits the main setting.
 
 | Variable | Traffic |
 | --- | --- |
-| `PIIK_CHANNEL_SERVICE_TRANSIT_SCREEN` | Live screen, window and camera shares, including share audio. Attended control follows the selected screen path. |
-| `PIIK_CHANNEL_SERVICE_TRANSIT_VOICE` | Room voice. |
-| `PIIK_CHANNEL_SERVICE_TRANSIT_FILES` | Attachments and forwarded video bytes when watching together. |
+| `PIIK_SERVICE_TRANSIT_SCREEN` | Live screen, window and camera shares, including share audio. Attended control follows the selected screen path. |
+| `PIIK_SERVICE_TRANSIT_VOICE` | Room voice. |
+| `PIIK_SERVICE_TRANSIT_FILES` | Attachments and forwarded video bytes when watching together. |
 
-For example, use `PIIK_CHANNEL_SERVICE_TRANSIT=required` to forward all three
-kinds. Adding `PIIK_CHANNEL_SERVICE_TRANSIT_FILES=auto` lets attachments and
+For example, use `PIIK_SERVICE_TRANSIT=required` to forward all three
+kinds. Adding `PIIK_SERVICE_TRANSIT_FILES=auto` lets attachments and
 forwarded videos use participant paths first. The 2.x `SFU_ONLY` setting is
 rejected by the 3.0 Server.
 
@@ -124,9 +124,9 @@ first, and rebuild it after changing the shared Rust core. From the repository
 root, start Rust in one terminal:
 
 ```powershell
-$env:PIIK_CHANNEL_OWNER_KEY = "<private owner bootstrap seed for a new channel>"
-$env:PIIK_CHANNEL_WEB_DIR = (Resolve-Path build/channel-web).Path
-$env:PIIK_CHANNEL_WEB_ORIGIN = "http://127.0.0.1:8790"
+$env:PIIK_OWNER_KEY = "<private owner bootstrap seed for a new channel>"
+$env:PIIK_WEB_DIR = (Resolve-Path build/channel-web).Path
+$env:PIIK_WEB_ORIGIN = "http://127.0.0.1:8790"
 cargo +1.91.0 run --manifest-path crates/server/Cargo.toml
 ```
 
@@ -166,10 +166,10 @@ The browser saves the owner credential for later visits. Ordinary users open
 Beside a room title, copy its public-room link or, as its owner, a private-room
 invitation. Private-room admission is handled after joining the channel.
 Separate browser profiles represent separate users; tabs in one profile share a saved user credential but
-have independent live sessions. The default loopback ports are 8791 for Rust and
-8790 for the interface. `PIIK_CHANNEL_PORT`, `PIIK_CHANNEL_UI_PORT` and
-`PIIK_CHANNEL_WEB_ORIGIN` allow an isolated instance with matching ports/origin.
-Optional `PIIK_CHANNEL_INVITATION_ORIGIN` selects a separate public HTTP(S)
+have independent live sessions. The default loopback ports are 8787 for Rust and
+8790 for the interface. `PIIK_PORT`, `PIIK_CHANNEL_UI_PORT` and
+`PIIK_WEB_ORIGIN` allow an isolated instance with matching ports/origin.
+Optional `PIIK_INVITATION_ORIGIN` selects a separate public HTTP(S)
 origin for invitations and permits that exact WebSocket Origin alongside the
 primary UI origin. Both values must be exact origins without paths, credentials,
 queries or fragments. The public origin must serve or proxy this same frontend
@@ -177,13 +177,15 @@ and domain WebSocket; this setting does not create a listener or tunnel. The
 runtime supplies `invitationOrigin` in Welcome only when configured and does not
 save it in domain or room data. Keep owner-entry credentials on the local entry.
 
-Server binds loopback by default. `PIIK_CHANNEL_BIND_ADDRESS` selects another
-IP address; set `PIIK_CHANNEL_WEB_ORIGIN` to the exact public frontend origin.
+Server binds loopback by default. `PIIK_BIND_ADDRESS` selects another
+IP address; set `PIIK_WEB_ORIGIN` to the exact public frontend origin.
 Without an explicit Web origin, the local URL uses that listener address;
 wildcard listeners use the loopback address of the same IP family.
 Packaged Server resources default to `web/` beside the executable, independently
 of its working directory.
 
+Run `piik-server --version` (or `-V`) to print the build version and revision,
+or `piik-server --help` (or `-h`) to list commands and environment variables.
 Run `piik-server --check-release` to check for an update without starting the
 service or supplying room keys. It prints one JSON result and exits with `0`
 (up to date), `10` (an official update or different build is available), or `20`
@@ -192,7 +194,7 @@ also check once after startup; network access never delays the listener.
 
 For a standalone source deployment, build the
 [same frontend as static assets](../browser/README.md), then set
-`PIIK_CHANNEL_WEB_DIR` to `build/channel-web/` and `PIIK_CHANNEL_WEB_ORIGIN` to
+`PIIK_WEB_DIR` to `build/channel-web/` and `PIIK_WEB_ORIGIN` to
 the service's own origin. Rust serves the frontend and existing WebSocket on
 that listener. `/` opens the frontend. Missing assets
 and unknown API paths return 404. Vite is only the development server; the
@@ -243,7 +245,7 @@ file and install the unit as `/etc/systemd/system/piik3.service`.
 For the 3.0 public Demo profile, install the
 [Demo drop-in](../../deploy/systemd/piik-demo.conf.example) as
 `/etc/systemd/system/piik3.service.d/demo.conf` before first launch and set
-`PIIK_CHANNEL_WEB_ORIGIN=https://demo.piik.tv` in the service environment file.
+`PIIK_WEB_ORIGIN=https://demo.piik.tv` in the service environment file.
 Once the unit and any drop-in are in place, run `sudo systemctl daemon-reload`
 and `sudo systemctl enable --now piik3.service`.
 
@@ -253,14 +255,14 @@ room writers and history on the Server when this policy changes. To run a
 lightweight Demo alongside that saved data, initialize the Demo in a separate
 empty data directory using the drop-in.
 
-Set `PIIK_CHANNEL_WEB_ORIGIN` to the exact HTTPS origin users will open.
+Set `PIIK_WEB_ORIGIN` to the exact HTTPS origin users will open.
 Terminate HTTPS at your reverse proxy and forward HTTP/WebSocket traffic to the
 Server; the [nginx example](../../deploy/nginx/piik.conf.example) uses
-`127.0.0.1:8787`. Compose and systemd select that port. When launching the binary
-directly, set `PIIK_CHANNEL_PORT=8787` to match the example, or change the proxy
-upstream to the standalone port. Keep the proxy-facing HTTP listener private.
+`127.0.0.1:8787`, matching the standalone Server, Compose and systemd defaults.
+Use `PIIK_PORT` when you need a different HTTP port, and keep the proxy-facing
+HTTP listener private.
 
-Allow the fixed `PIIK_CHANNEL_UDP_PORT` through the host firewall and cloud
+Allow the fixed `PIIK_UDP_PORT` through the host firewall and cloud
 security group. It defaults to the actual HTTP port; the deployment template
 selects 8787. Media UDP goes directly to this listener, not through the HTTP
 proxy or HTTP tunnel. Offering forwarding capability does not prove that this
@@ -269,11 +271,11 @@ public STUN services for discovery. This setup does not require hosting the old
 2.x STUN listeners on UDP 3478/3479/3480.
 
 When NAT or a UDP tunnel changes the reachable address, set
-`PIIK_CHANNEL_UDP_PUBLIC_ADDRESS` to its public IP and port, for example
+`PIIK_UDP_PUBLIC_ADDRESS` to its public IP and port, for example
 `203.0.113.10:8787` with your own address, and forward that public UDP endpoint to
 the bound media port. This value accepts an IP:port, not a hostname. The local
 bind remains separate: an explicit loopback tunnel backend can use
-`PIIK_CHANNEL_UDP_BIND_ADDRESS=127.0.0.1`. The normal listener binds both IP
+`PIIK_UDP_BIND_ADDRESS=127.0.0.1`. The normal listener binds both IP
 families; set an explicit bind address when only one family should be used.
 The UDP bind also accepts a hostname resolving to local addresses, such as a
 hosting platform's service alias. Server resolves it once at startup and binds
@@ -286,7 +288,7 @@ not implement the 2.x `TLS_SELF_SIGNED` option. Its standalone loopback HTTP
 entry is suitable for a local trial.
 
 Check `/healthz` locally and through the public origin; the current response is
-`piik-channel-prototype`. Then verify picture and sound between two devices in a
+`piik-channel`. Then verify picture and sound between two devices in a
 Server-hosted room. A successful webpage or health response does not prove the
 UDP media path. When updating, keep the complete data directory and replace the
 executable and its matching Web bundle together;
@@ -316,8 +318,8 @@ Build the frontend and start it:
 ```powershell
 npm ci --prefix site/docs
 npm run build:web
-$env:PIIK_CHANNEL_APP_WEB_DIR = (Resolve-Path build/channel-web).Path
-$env:PIIK_CHANNEL_CLOUDFLARED = "cloudflared"
+$env:PIIK_APP_WEB_DIR = (Resolve-Path build/channel-web).Path
+$env:PIIK_CLOUDFLARED = "cloudflared"
 cargo +1.91.0 run --manifest-path crates/server/Cargo.toml --features capture --bin piik-app
 ```
 
@@ -389,7 +391,7 @@ configured existing address. An existing address requires its own device
 approval. This HTTP/WSS entry carries web and signaling traffic.
 
 The development command explicitly selects `cloudflared` from PATH;
-`PIIK_CHANNEL_CLOUDFLARED` can instead name an installed executable.
+`PIIK_CLOUDFLARED` can instead name an installed executable.
 
 Portable App resources have one root: the directory containing the executable,
 independent of the working directory. Copy the built `build/channel-web/` contents
@@ -481,11 +483,11 @@ NO_BROWSER keep plain output with no input reader. The ordinary Native window
 also creates no terminal reader.
 
 The App uses the platform's local application-data directory under `Piik/channel-app`.
-`PIIK_CHANNEL_APP_DATA_DIR` selects isolated development data. One process owns
-that directory. `PIIK_CHANNEL_APP_PORT` may select a loopback port instead of the
-normal discovery range; a launch URL can supply the non-secret `piik-client-port`
-query parameter. `PIIK_CHANNEL_APP_WEB_DIR` selects the built frontend and
-`PIIK_CHANNEL_APP_NO_BROWSER=1` suppresses browser opening for automated checks.
+`PIIK_APP_DATA_DIR` selects isolated development data. One process owns
+that directory. `PIIK_APP_PORT` may select a loopback port instead of the
+normal discovery range; a launch URL can supply the non-secret `piik-app-port`
+query parameter. `PIIK_APP_WEB_DIR` selects the built frontend and
+`PIIK_APP_NO_BROWSER=1` (also `true` or `yes`) suppresses browser opening for automated checks.
 
 ## Local OBS input
 
@@ -578,7 +580,7 @@ WebView exit and latest failure remain. Clean shutdown removes the current
 checkpoint only when no warning/error or WebView exit was recorded. The next
 start in the same profile rotates a retained checkpoint to `previous-session.json`
 and includes it in manual ZIP exports. A later retained session replaces it;
-exporting does not delete it. Changing `PIIK_CHANNEL_APP_DATA_DIR` selects an
+exporting does not delete it. Changing `PIIK_APP_DATA_DIR` selects an
 independent history: return to the original profile to export its record.
 The recorded outcome distinguishes a service or window error, an observed
 panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the
@@ -766,7 +768,7 @@ uses the separate App connection.
 
 **Local network** supplies only App's STUN listener on the selected network.
 **Public address** and standalone Server use public STUN services by default.
-`PIIK_CHANNEL_ICE_SERVERS` replaces that list with an ICE-server JSON array.
+`PIIK_ICE_SERVERS` replaces that list with an ICE-server JSON array.
 Use `[]` to disable configured ICE servers for isolated loopback checks.
 The channel sends the configured URLs and credentials to Browser and Native
 endpoints when they join. Use participant credentials issued by your TURN service.
@@ -775,7 +777,7 @@ background Browser service.
 
 The following example is for source builds with Native TURN over TCP/TLS. If you
 already have a TURN service reachable from the network that blocks outbound UDP,
-set `PIIK_CHANNEL_ICE_SERVERS` to the JSON below. Set it in the desktop App's
+set `PIIK_ICE_SERVERS` to the JSON below. Set it in the desktop App's
 process environment before starting App in **Public address** mode, or in the
 Server's service environment before restarting Server. Use the hostname, port
 and participant credentials from your TURN service, then have participants
@@ -801,7 +803,7 @@ and [TURN transports](https://datatracker.ietf.org/doc/html/rfc8656#section-3.1)
 ## Saved data and files
 
 Saved data belongs to its domain or room runtime. Server defaults to
-`data/channel.sqlite` beside its executable. `PIIK_CHANNEL_DATA_DIR` chooses a
+`data/channel.sqlite` beside its executable. `PIIK_DATA_DIR` chooses a
 different real directory; point it at an existing source-run directory to reuse
 that data. Only one running instance can use a channel data directory at a time.
 After it shuts down, another instance can reopen the same directory.
@@ -837,14 +839,14 @@ Server log. If you have a room copy, you can import it as a new room from
 **Server stops with `unsupported_room_storage_layout`.** An older room database
 sits directly under `rooms/`. Keep the original data directory and use the
 build that created it to export supported room backups. To start an empty channel,
-use a separate directory via `PIIK_CHANNEL_DATA_DIR`.
+use a separate directory via `PIIK_DATA_DIR`.
 
 For other unsupported private stores or archives, keep the original and open
 it with the build that created it. To start an empty App channel, choose a
-separate directory with `PIIK_CHANNEL_APP_DATA_DIR`.
+separate directory with `PIIK_APP_DATA_DIR`.
 
 The current channel operator's personal credential authorizes `GET` and `PUT` on
-`/prototype/channel/backup`. The App or Server service validates the complete
+`/channel/backup`. The App or Server service validates the complete
 archive, stops its Native operators and waits for them to exit, replaces the domain checkpoint
 and retires old connections. Server bootstrap and the App owner entry then use
 the restored owner key. HTTP entries, tunnels and STUN retain their service lifetime;

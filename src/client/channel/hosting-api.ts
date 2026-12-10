@@ -98,11 +98,11 @@ export class NativeDomainHosting {
   constructor(private readonly authorization: HeadersInit) {}
 
   async snapshot(signal?: AbortSignal): Promise<Blob> {
-    return (await hostingRequest("/prototype/channel/backup", this.authorization, undefined, signal)).blob();
+    return (await hostingRequest("/channel/backup", this.authorization, undefined, signal)).blob();
   }
 
   async restore(archive: Blob): Promise<string> {
-    const result = await restoreRequest("/prototype/channel/backup", this.authorization, archive, z.object({ domainId: z.uuid() }),
+    const result = await restoreRequest("/channel/backup", this.authorization, archive, z.object({ domainId: z.uuid() }),
       "domain_restore_unconfirmed");
     return result.domainId;
   }

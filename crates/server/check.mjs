@@ -12,12 +12,12 @@ import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
 import { ChannelEventDecoder, checkDomainVersion, DomainVersionMismatch, eventSchema } from "../../src/client/channel/protocol.ts";
 import { productVersion } from "../../scripts/release-version.mjs";
 
-const endpoint = process.env.CHANNEL_WS_URL ?? "ws://127.0.0.1:8791/prototype/channel";
+const endpoint = process.env.CHANNEL_WS_URL ?? "ws://127.0.0.1:8787/channel";
 const origin = process.env.CHANNEL_UI_ORIGIN ?? "http://127.0.0.1:8790";
 assert(["127.0.0.1", "localhost"].includes(new URL(endpoint).hostname), "Checks only target loopback");
-const ownerKey = process.env.PIIK_CHANNEL_OWNER_KEY;
+const ownerKey = process.env.PIIK_OWNER_KEY;
 const version = productVersion(process.env.PIIK_BUILD_VERSION);
-assert(ownerKey, "Set PIIK_CHANNEL_OWNER_KEY to the local server's owner bootstrap key");
+assert(ownerKey, "Set PIIK_OWNER_KEY to the local server's owner bootstrap key");
 // The protocol-only sources explicitly declare the accepted 720p30 ceiling.
 const videoSettings = { ceiling: { resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 3_000_000 }, degradationPreference: 'balanced' };
 const source = { kind: "screen", name: null };
@@ -107,13 +107,13 @@ test("Native preparation Begin stays on its authorized pair and leaves ordinary 
     await listening;
   }
   const port = await freePort(), local = `http://127.0.0.1:${port}`;
-  const server = { endpoint: `ws://127.0.0.1:${port}/prototype/channel`, origin: local };
+  const server = { endpoint: `ws://127.0.0.1:${port}/channel`, origin: local };
   assert(process.env.CHANNEL_EXECUTABLE, "The protocol runner supplies its matching Server executable");
   processHandle = spawn(process.env.CHANNEL_EXECUTABLE, [], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, PIIK_CHANNEL_BIND_ADDRESS: "127.0.0.1", PIIK_CHANNEL_PORT: String(port),
-      PIIK_CHANNEL_UDP_PORT: String(await freeUdpPort()), PIIK_CHANNEL_WEB_ORIGIN: local,
-      PIIK_CHANNEL_DATA_DIR: directory, PIIK_CHANNEL_OWNER_KEY: randomUUID(),
-      PIIK_CHANNEL_ICE_SERVERS: JSON.stringify([{ urls: destinations.map(socket => {
+    env: { ...process.env, PIIK_BIND_ADDRESS: "127.0.0.1", PIIK_PORT: String(port),
+      PIIK_UDP_PORT: String(await freeUdpPort()), PIIK_WEB_ORIGIN: local,
+      PIIK_DATA_DIR: directory, PIIK_OWNER_KEY: randomUUID(),
+      PIIK_ICE_SERVERS: JSON.stringify([{ urls: destinations.map(socket => {
         const address = socket.address(); return `stun:${address.address}:${address.port}`;
       }) }]),
     } });

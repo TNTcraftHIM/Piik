@@ -23,7 +23,7 @@ outside the cutover window. See [nft output options](https://netfilter.org/proje
 On the Server host, use the command for your deployment. The example systemd service runs as `piik`.
 
 ```sh
-sudo -u piik env PIIK_CHANNEL_DATA_DIR=/var/lib/piik3 /opt/piik3/current/piik-server owner-link
+sudo -u piik env PIIK_DATA_DIR=/var/lib/piik3 /opt/piik3/current/piik-server owner-link
 ```
 
 For the example Compose deployment, run this from the repository root.
@@ -109,7 +109,7 @@ For an authorized isolated trial, copy the template outside the checkout as
    account for compute, volume, address and transfer charges for the chosen region.
    Replace the template's documentation-only IP with that address.
 3. Set the exact public HTTPS origin, normally `https://<app-name>.fly.dev`.
-   Import a private owner seed as `PIIK_CHANNEL_OWNER_KEY` using
+   Import a private owner seed as `PIIK_OWNER_KEY` using
    [`fly secrets import --stage --app <app-name>`](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
    from private stdin, so the credential stays out of the template and shell history.
    Enable [server forwarding](../crates/server/README.md#server-forwarding)
@@ -161,11 +161,13 @@ full revision, emits a runtime archive plus path/size/SHA-256 manifest and relea
 extracts its own artifact to verify it. The archive contains
 `piik-server`, `web/`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and `REVISION`. Upload
 the archive, manifest, and descriptor together to `/opt/piik3/uploads`.
-ARM64 file names include `-linux-arm64` after the revision; x64 names stay
-unchanged. The deployment wrapper rejects a package for another host architecture.
+Linux Server packages use fixed target names: `piik-server-linux-amd64.tar.gz` on x64
+and `piik-server-linux-arm64.tar.gz` on ARM64, with matching `.manifest.tsv` and
+`.release.json` sidecars (`releaseId` and full source SHA remain in the descriptor and
+`REVISION`). The deployment wrapper rejects a package for another host architecture.
 
 `--os windows --arch amd64` packages the same Server core as
-`piik-<revision>-windows-amd64-runtime.zip`, with `piik-server.exe` in place of the
+`piik-server-windows-amd64.zip`, with `piik-server.exe` in place of the
 Linux executable. It uses the same descriptor and checksum inventory; containers
 and `release-server.sh` remain Linux-only. Windows operation follows the
 [Rust Server startup reference](../crates/server/README.md#run).
@@ -319,8 +321,8 @@ installs as `piik3.service`, with environment in `/etc/piik3/piik.env`, releases
 under `/opt/piik3`, and data under `/var/lib/piik3`. Both examples default to
 TCP port 8787, so stage on a separate host or choose nonconflicting ports if
 the 2.x service is still running. Set Compose's `PIIK_HOST_HTTP_PORT`, or set
-`PIIK_CHANNEL_PORT` in the systemd environment file, and point the 3.0 proxy
-at the selected port. Configure a free `PIIK_CHANNEL_UDP_PORT` and verify the
+`PIIK_PORT` in the systemd environment file, and point the 3.0 proxy
+at the selected port. Configure a free `PIIK_UDP_PORT` and verify the
 public UDP address and firewall for that port. Use the documented 3.0 settings
 in a fresh environment file. Startup refuses recognized 2.x settings and a
 `rooms.sqlite` data marker. The atomic wrapper below updates an
@@ -335,12 +337,12 @@ example; infrastructure changes follow the [release boundary](#release-boundary)
 Run the tracked server entry with the uploaded descriptor:
 
 ```sh
-sudo env PIIK_PUBLIC_ORIGIN=https://share.example.com \
+sudo env PIIK_WEB_ORIGIN=https://share.example.com \
   bash /path/to/repository/deploy/release-server.sh \
-  /opt/piik3/uploads/piik-<revision>.release.json
+  /opt/piik3/uploads/piik-server-linux-amd64.release.json
 ```
 
-If the service listens on a different TCP port, include its `PIIK_CHANNEL_PORT`
+If the service listens on a different TCP port, include its `PIIK_PORT`
 in the `sudo env` command so the wrapper probes the matching loopback endpoint.
 
 After the Demo is independently installed and serving through `piik3.service`,
@@ -368,7 +370,7 @@ strict-shell error traps.
 
 ## Persistent State
 
-`PIIK_CHANNEL_DATA_DIR` owns the Server's domain catalog and room databases;
+`PIIK_DATA_DIR` owns the Server's domain catalog and room databases;
 the [room-data model](./research/channel-storage-and-identity.md) owns their
 contents. The systemd service owns that directory and its permissions. These
 files stay outside immutable runtime releases. Restart restores saved identities,
@@ -378,7 +380,7 @@ room policy and confirmed history; live participants, routes and media reconnect
 
 Verify only the surfaces relevant to the release:
 
-- local and public `/healthz` return `piik-channel-prototype`;
+- local and public `/healthz` return `piik-channel`;
 - the public HTML references the new immutable main asset;
 - Piik and the selected proxy have expected active/restart state;
 - the selected media path completes the release's network smoke;

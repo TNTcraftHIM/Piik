@@ -3,8 +3,8 @@
 On the isolated 3.0 branch, this directory contains the Java system-WebView
 shell for the shared Rust App. It targets Android 10 (API 29) or later on
 ARM64 and x64; API 29 provides the [DNS API the tunnel helper uses](./cloudflared/README.md).
-Its isolated application ID `tv.piik.android.channel3` keeps it from replacing
-the published 2.x package or its data.
+Its application ID `tv.piik.app` keeps it separate from the published 2.x
+package and its data.
 
 `AppRuntimeService` owns one runtime. Its serial worker starts Rust, receives
 the final entry URL, and cancels and joins the runtime when the Service stops.

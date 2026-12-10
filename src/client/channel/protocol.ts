@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { productVersionSchema, type ProductVersion } from "./product-version";
 import { watchFormatSchema } from "../../shared/watch-format";
-import { BETTER_VIDEO_CODECS } from "../webrtc/video-codec";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
 import {
@@ -188,7 +187,7 @@ export const snapshotSchema = z.object({
   watchSubscriptions: z.array(z.object({ id, mode: z.enum(["direct", "peer"]) })),
   watchBytes: z.array(watchBytePlanSchema),
   files: z.array(filePlanSchema),
-  pairs: z.array(z.object({ id, peerId: id, canReceiveVideoLayers: z.boolean().default(false), rooms: z.array(id), outgoing: z.array(flowBindingSchema), incoming: z.array(flowBindingSchema) })),
+  pairs: z.array(z.object({ id, peerId: id, canReceiveVideoLayers: z.boolean().default(false), canReceiveLargeH264: z.boolean().optional(), rooms: z.array(id), outgoing: z.array(flowBindingSchema), incoming: z.array(flowBindingSchema) })),
   iceServers: z.array(z.object({ urls: z.union([z.string(), z.array(z.string())]), username: z.string().optional(), credential: z.string().optional() })),
   // Where people outside this site are invited to. Absent while the site has no such address:
   // the page's own address is not a substitute, since nobody else may be able to open it.
@@ -208,7 +207,7 @@ export const signalSchema = z.object({
         return { ...candidate, ...(origin && { origin } as const) };
       return undefined;
     }).optional(),
-  tracks: z.array(z.object({ flowId: id, streamId: id, family: z.enum(BETTER_VIDEO_CODECS).optional() })).optional(),
+  tracks: z.array(z.object({ flowId: id, streamId: id, family: shortWireKey.optional() })).optional(),
 }).refine(signal => Boolean(signal.description) === Boolean(signal.exchangeId), { message: "SDP requires an exchange", path: ["exchangeId"] });
 const receivedSignalSchema = z.union([
   z.looseObject({ udp: z.unknown(), exchangeId: z.string().uuid() })
