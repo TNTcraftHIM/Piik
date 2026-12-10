@@ -9,7 +9,6 @@ import { useCopy } from "../../ui/copy";
 import { LanguageControl } from "./LanguageControl";
 import { applyTheme, currentTheme, subscribeTheme } from "../../ui/theme";
 import { Glyph } from "../../ui/icons";
-import { AppConnectionButton } from "./AppConnectionButton";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useLongWait } from "../../ui/long-wait";
@@ -202,7 +201,6 @@ export function AppHeader({
   homeHref = "/",
   diagnosticControl,
   appControl,
-  onAppConnected,
   atHome = false,
 }: {
   led?: React.ReactNode;
@@ -213,7 +211,6 @@ export function AppHeader({
   homeHref?: string;
   diagnosticControl?: React.ReactNode;
   appControl?: React.ReactNode;
-  onAppConnected?: ComponentProps<typeof AppConnectionButton>["onConnected"];
   atHome?: boolean;
 }) {
   const { t } = useCopy();
@@ -234,9 +231,7 @@ export function AppHeader({
         {led}
         <HeaderControls helpIdentity={homeHref === "/client" ? <><strong>Piik App</strong><span>{appVersion}</span></> : undefined}
           personalControls={personalControls} diagnosticControl={diagnosticControl}
-          appControl={appControl === undefined
-            ? homeHref !== "/client" ? <AppConnectionButton onConnected={onAppConnected} /> : undefined
-            : appControl} />
+          appControl={appControl} />
       </div>
     </header>
   );

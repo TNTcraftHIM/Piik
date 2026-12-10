@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppDiscovery } from "../../native/discovery";
-import { clientNavigationURL } from "../../channel/client-navigation";
+import { clientNavigationURL } from "../../lib/app-launch";
 import type { AppConnectionIssue } from "../../ui/diagnosis";
 import { Glyph } from "../../ui/icons";
 import { Btn, Cap } from "./primitives";

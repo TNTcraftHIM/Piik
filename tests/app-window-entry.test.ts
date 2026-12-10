@@ -1,6 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { AppConnectionButton } from "../src/client/components/living/AppConnectionButton";
+import { channelAppDiscovery } from "../src/client/channel/app-link";
 import { takeClientLaunchBootstrap } from "../src/client/lib/app-launch";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { setCopy, t } from "../src/client/ui/copy";
@@ -36,7 +37,7 @@ test("the App window opens the site's approval page from its toolbar, then recon
   vi.stubGlobal("fetch", fetcher);
   const onConnected = vi.fn();
   const render = (key: string) => act(async () => {
-    dom.root.render(createElement(AppConnectionButton, { key, onConnected }));
+    dom.root.render(createElement(AppConnectionButton, { key, discovery: channelAppDiscovery, onConnected }));
   });
   const button = () => dom.container.getElementsByTagName("button")[0]!;
   try {
