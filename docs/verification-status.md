@@ -64,18 +64,18 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.143 packages share one frozen revision and Web bundle. Final-package checks
+  beta.144 packages share one frozen revision and Web bundle. Final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
   resources and normal exit, and Android startup, App link, committed conversation
   and the same message and history after page reload. Android used API 35 x86_64
-  and WebView 124; ARM64 passed package checks only. A direct guest Browser
-  received H264 and briefly decoded a presented AV1 trial before Native retired
-  it after a shared-worker handoff. Pending proof still identified the prior
-  encoder. The source correction preserves proof and acknowledgment across
-  the authorized handoff; reader regressions cover receipts before, during and
-  after it, plus distinct optional-trial failure and promoted-reader recovery.
-  Continued Android playback through that transition and CPU return remain
-  unverified in the corrected package.
+  and WebView 124; ARM64 passed package checks only. With generated moving
+  content and Chrome 124 visible together, the same selected AV1 output joined
+  the software encoder already used by the App's own page. Its track stayed
+  unchanged and decoding and presentation continued. Normal Stop sharing
+  released MediaProjection. Reader regressions cover acknowledgment before,
+  during and after the authorized handoff, plus distinct optional-trial failure
+  and promoted-reader recovery. Independent two-viewer continuation and
+  sustained CPU-overload return were not exercised in this package control.
   The earlier beta.142 package also passed launcher diagnostic export and
   independent Browser history reading. Its mid-stream keyframe control used
   that package's source with a diagnostic version label, as recorded
@@ -489,8 +489,18 @@ An API 35 x86_64 control then produced a mid-stream AV1 independent frame after
 a Browser PLI within the same MediaCodec lifetime, without a restart or resize.
 The exact Native access unit was visibly presented by Chrome. H264 startup and
 automatic AV1 presentation also progressed. The two viewers did not converge on
-one AV1 encoder in that control; the original shared-worker handoff and sustained
-CPU return remain unverified. This does not establish physical-provider behavior.
+one AV1 encoder in that control.
+
+After the pending-proof and in-flight acknowledgment corrections, the matched
+beta.144 control retained one selected guest AV1 track while its output joined
+the encoder already used by the App's own page. Both outputs remained on that
+encoder; over a ten-second window, Native admitted 221 to 236 access units,
+Chrome decoded 221 to 235 frames with no new keyframe or PLI, and visible frame
+callbacks advanced from 200 to 214. The source and Browser were visible in
+split screen. The preceding fullscreen interval had paused the source and
+produced only keyframes; it does not measure moving-source performance.
+These controls do not establish physical-provider behavior, independent
+two-viewer continuity, or sustained CPU-overload return.
 
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated

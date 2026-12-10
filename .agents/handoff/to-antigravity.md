@@ -32,11 +32,23 @@ also passed for the independent candidate-observation change. Evidence:
 
 ## Current coordination
 
-Beta.143 remains delivered at `c193a0c40`; these new corrections are not in that
-package. Its three fixed desktop entries and matching packages are unchanged.
-The matched beta.144 build uses `a01ca2e19` and its frozen Web receipt. Android
-acceptance will check selected AV1 progression and an actual shared-worker
-transition before a separate sustained-load return.
+The matched beta.144 packages use `a01ca2e19` and one frozen Web receipt.
+Windows, Linux and universal Android package checks passed. Android API 35
+x86_64 WebView 124 passed App link, room creation and retained conversation after
+reload. The three desktop entries now point to this matched candidate.
+
+The same Chrome 124 Watch first promoted AV1, then its output joined the
+software encoder already used by the App's own page on the same capture. Pair,
+flow, selected track, MID and SSRC stayed unchanged. Native admitted 221 to 236
+AUs, Chrome decoded 221 to 235 frames with no new keyframe or PLI, and frame
+callbacks advanced 200 to 214 during the ten-second shared-worker window.
+An earlier fullscreen interval had paused the generated source; split-screen
+restored both source motion and receiver visibility. It was not evidence of an
+encoder stall. The final selected output remained AV1 on the shared encoder.
+Normal Stop sharing released MediaProjection; the private guest and ADB exited.
+Evidence: `F:/Piik-build/evidence/round1201/android-beta144/RESULT.md` and its
+linked source/output/receiver correlation. This covers own-page/guest sharing,
+not a second independent Watch or sustained CPU overload.
 
 The earlier diagnostic control promoted AV1 while its worker stayed unchanged
 through Presented. It did not reproduce the failing pool merge and did not
@@ -53,6 +65,8 @@ serial-acquisition reviews do not need repeating.
 
 ## Ask Antigravity
 
-No further design decision is pending for this correction. Implementation and
-focused acceptance continue on the development branch. Please flag a concrete
-remaining lifecycle conflict if one emerges; no new broad audit is requested.
+The shared-worker correction now has focused source checks and the moving-source
+own-page/guest runtime result above. No further design decision is pending for
+that correction. Next is sustained software-overload return and its actual
+receiver presentation. Please flag a concrete remaining lifecycle conflict if
+one emerges; no new broad audit or repeat of the completed controls is requested.
