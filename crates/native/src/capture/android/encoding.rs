@@ -2,13 +2,14 @@
 use super::{
     frames::{Clock, Frames, RawFrame},
     graphics::Graphics,
+    platform::{surface_encoder, SurfaceEncoder},
 };
 pub use crate::capture::encoding::{Encoding, EncodingControl};
 use crate::{
     capture::{
         adaptation::{Input, QualityPolicy},
         encoding::{Shared, Work},
-        processing_feedback::ProcessingFeedback, qp, EncoderImplementation,
+        processing_feedback::ProcessingFeedback, qp, ActualEncoderExecution, EncoderImplementation,
         EncodingExecution, Settings, VideoCodec,
     },
     media::clock::VIDEO_RTP_TICK_NS,
@@ -72,32 +73,94 @@ struct Codec {
     first_output: bool,
     implementation: Option<EncoderImplementation>,
 }
+
+enum StartupError {
+    Provider {
+        name: Option<String>,
+        error: anyhow::Error,
+    },
+    Other(anyhow::Error),
+}
+
+impl From<anyhow::Error> for StartupError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Other(error)
+    }
+}
+
 impl Codec {
-    fn new(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
-        let attempt = Self::start(frames, settings, video_codec, execution);
-        match attempt {
-            Err(error) if execution == EncodingExecution::Hardware => {
-                log::info!(target: "piik.encoder", "{video_codec:?} hardware startup failed: {error:#}; trying software");
-                Self::start(frames, settings, video_codec, EncodingExecution::Software)
+    fn new(
+        shared: &Shared,
+        frames: &Frames,
+        settings: Settings,
+        video_codec: VideoCodec,
+        execution: EncodingExecution,
+    ) -> Result<Self> {
+        let select = |execution| surface_encoder(mime(video_codec), Some(settings), execution);
+        let attempt = if execution == EncodingExecution::Auto && video_codec == VideoCodec::Vp8 {
+            Self::start(frames, settings, video_codec, execution, None)
+        } else {
+            match select(execution)? {
+                Some(selection) => Self::start(frames, settings, video_codec, execution, Some(selection)),
+                None => Err(StartupError::Provider {
+                    name: None,
+                    error: anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"),
+                }),
             }
-            result => result,
+        };
+        let (failed_name, error) = match attempt {
+            Ok(codec) => return Ok(codec),
+            Err(StartupError::Provider { name, error }) => (name, error),
+            Err(StartupError::Other(error)) => return Err(error),
+        };
+        if execution == EncodingExecution::Software {
+            return Err(error);
         }
+        let Some(software) = select(EncodingExecution::Software)
+            .with_context(|| format!("{error:#}; look up compatible {video_codec:?} software encoder"))?
+        else {
+            return Err(error);
+        };
+        if failed_name.as_deref() == Some(software.name.as_str())
+            || shared.is_stopped()
+            || frames.is_stopped()
+        {
+            return Err(error);
+        }
+        log::info!(target: "piik.encoder", "{video_codec:?} {execution:?} startup failed: {error:#}; trying software provider {}", software.name);
+        Self::start(frames, settings, video_codec, EncodingExecution::Software, Some(software))
+            .map_err(|failure| match failure {
+                StartupError::Provider { error: fallback, .. } | StartupError::Other(fallback) => {
+                    fallback.context(format!("{error:#}; {video_codec:?} software startup failed"))
+                }
+            })
     }
 
-    fn start(frames: &Frames, settings: Settings, video_codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
+    fn start(
+        frames: &Frames,
+        settings: Settings,
+        video_codec: VideoCodec,
+        execution: EncodingExecution,
+        selection: Option<SurfaceEncoder>,
+    ) -> std::result::Result<Self, StartupError> {
         let mime = mime(video_codec);
-        let selection = if execution == EncodingExecution::Auto && video_codec == VideoCodec::Vp8 {
-            None
-        } else {
-            Some(super::platform::surface_encoder(mime, Some(settings), execution)?
-                .ok_or_else(|| anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"))?)
-        };
         let codec = match &selection {
             Some(selection) => MediaCodec::from_codec_name(&selection.name),
             None => MediaCodec::from_encoder_type(mime),
-        }.ok_or_else(|| anyhow!("{video_codec:?} encoder unavailable"))?;
+        }
+        .ok_or_else(|| StartupError::Provider {
+            name: selection.as_ref().map(|selection| selection.name.clone()),
+            error: anyhow!("{video_codec:?} {execution:?} encoder unavailable"),
+        })?;
         let name = codec.name().context("read Android encoder name")?;
         let metadata = super::platform::encoder_metadata(&name, mime)?;
+        let provider_error = |error: anyhow::Error| {
+            let error = error.context(format!("Android encoder provider {name}"));
+            if metadata.execution == Some(ActualEncoderExecution::Software) {
+                return StartupError::Other(error);
+            }
+            StartupError::Provider { name: Some(name.clone()), error }
+        };
         let cbr = metadata.cbr;
         log::info!(target: "piik.encoder",
             "Android encoder create tid={} codec={video_codec:?} execution={execution:?} size={}x{} fps={} bitrate={} mode={} provider={name}",
@@ -135,11 +198,17 @@ impl Codec {
             log::info!(target: "piik.encoder", "Android AVC encoder configuration provider={name} profile={profile} level={level}");
         }
         codec.configure(&format, None, MediaCodecDirection::Encoder)
-            .context("configure Android MediaCodec")?;
-        let window = codec.create_input_surface().context("create Android encoder input surface")?;
+            .context("configure Android MediaCodec")
+            .map_err(provider_error)?;
+        let window = codec
+            .create_input_surface()
+            .context("create Android encoder input surface")
+            .map_err(provider_error)?;
         let graphics = Graphics::new(frames.display.clone(), Some(&window), false)
             .context("initialize Android encoder graphics")?;
-        codec.start().context("start Android MediaCodec")?;
+        codec.start()
+            .context("start Android MediaCodec")
+            .map_err(provider_error)?;
         Ok(Self {
             codec,
             graphics,
@@ -408,7 +477,7 @@ fn run(
         {
             shared.retire_implementation();
             let previous = codec.take().and_then(|mut codec| codec.implementation.take());
-            let next = Codec::new(&frames, fitted, video_codec, execution)?;
+            let next = Codec::new(shared, &frames, fitted, video_codec, execution)?;
             if previous != next.implementation {
                 if previous.is_some() {
                     policy.clear_processing(epoch.elapsed().as_millis() as u64);

@@ -348,6 +348,9 @@ uses the installed AOM `av1enc` plugin. These codec paths do not establish
 hardware acceleration or successful startup on a particular device. Android's
 explicit software choice uses a software-only Surface provider that accepts
 the requested format; it does not silently select hardware instead.
+Android Auto and Hardware can retry a distinct eligible software provider when
+the chosen provider cannot initialize. The format, fitted settings and capture
+grant stay the same; a capture or graphics failure remains with that owner.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
 result only after its independent frame is accepted. macOS libaom and Linux

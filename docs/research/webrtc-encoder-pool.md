@@ -143,10 +143,12 @@ with normal pacing under that mismatch. Independent replay of the queue's
 input and output records accounts for unread frames replaced by keyframes or
 rejected while awaiting recovery; it does not establish IPC loss.
 
-The reader's overflow path retains a decodable prefix while rejecting new
-deltas. Draining that prefix delays the active consumer's next keyframe request.
-Clearing unread backlog can reduce that recovery delay while skipping some
-decodable frames; the in-flight frame and original timestamps remain valid.
+The earlier overflow path retained a decodable prefix while rejecting new
+deltas, delaying the active consumer's next keyframe request. The reader now
+clears that unread backlog and wakes the consumer at overflow. It skips some
+decodable frames while preserving the in-flight frame and original timestamps.
+Focused queue checks verify prompt recovery requests; improved receiver
+presentation is not yet established by this correction.
 Receiver timeout correlation does not establish why Chromium withholds a
 specific complete frame. Its receive-side render/decode timing, not a
 consecutive RTP timestamp jump alone, determines that decision.
@@ -281,14 +283,15 @@ recovery.
 Each output reader retains a decodable frame prefix while the SDK paces its
 packets. A new independent picture supersedes unconsumed older frames. The
 reader shares the existing access-unit byte allowance across queued frames,
-while preserving space for any two legal access units. Under sustained
-pressure it retains the decodable prefix and waits for the next independent
-picture; other readers keep their own progress. This is a memory policy, not
-a latency guarantee. It leaves SDK congestion control and writable waits intact.
+while preserving space for any two legal access units. If another delta exceeds
+that allowance, it discards the unread chain and wakes the active consumer to
+request an independent picture. It neither interrupts an AU already being sent
+nor makes an idle producer request keyframes. Other readers keep their own
+progress. SDK congestion control and writable waits remain unchanged.
 
 A generated high-detail OBS/NVENC H264 1080p60 control reproduced the old
 two-frame queue's recovery loop: 3,705 complete input frames yielded only
-50 decoded frames in 61.699 seconds. With this reader policy, input and output
+50 decoded frames in 61.699 seconds. With the earlier byte-budget policy, input and output
 both advanced by 3,632 frames over 60.536 seconds, with no reader overflow or
 Browser freeze. The control used Native `0cc7ae0e1` plus the reader change and
 the beta.120 Web bundle. Visible presentation still had brief keyframe gaps,

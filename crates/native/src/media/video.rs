@@ -512,6 +512,11 @@ impl State {
         self.queued_bytes = 0;
     }
 
+    fn recover_queue(&mut self) {
+        self.clear_queue();
+        self.waiting_keyframe = true;
+    }
+
     fn pop_queued(&mut self) -> Option<Arc<EncodedFrame>> {
         let frame = self.queue.pop_front()?;
         self.queued_bytes -= Self::frame_charge(&frame);
@@ -1171,8 +1176,7 @@ impl Input {
             }
             Decision::Recover => {
                 if !pending {
-                    state.clear_queue();
-                    state.waiting_keyframe = true;
+                    state.recover_queue();
                     drop(state);
                     self.available.notify_waiters();
                 }
@@ -1205,9 +1209,10 @@ impl Input {
         } else if state.queue.len() >= 2 && state.queued_bytes.saturating_add(charge) > super::MAX_AU {
             // Preserve room for any two legal AUs, including a maximum-size IDR
             // and its first delta. Beyond that, share one AU budget across the burst.
-            state.waiting_keyframe = true;
-        }
-        if state.waiting_keyframe && !frame.keyframe {
+            // Once a delta is lost, discard the unread chain so recovery can start.
+            state.recover_queue();
+            drop(state);
+            self.available.notify_waiters();
             return;
         }
         state.waiting_keyframe = false;
@@ -1399,7 +1404,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reader_absorbs_a_burst_and_preserves_its_recovery_picture_under_pressure() {
+    async fn reader_absorbs_a_burst_and_requests_recovery_after_overflow() {
         let epoch = Instant::now();
         let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
         let reader = video.subscribe();
@@ -1413,22 +1418,31 @@ mod tests {
             assert_eq!(reader.recv().await.unwrap().bytes[0], n);
         }
 
-        // No new IDR while the consumer is stalled. Keep a bounded, decodable
-        // prefix, including the requested recovery picture.
+        let requests = video.requests();
+        let before_overflow = *requests.borrow();
         for n in 13..=17 {
             video.write(temporal_frame(epoch, n, None, false, n == 13, super::super::MAX_AU / 3));
             assert_eq!(healthy.recv().await.unwrap().bytes[0], n as u8);
         }
-        {
-            let state = reader.state.lock().unwrap();
-            assert!(state.waiting_keyframe);
-            assert!(state.queued_bytes <= super::super::MAX_AU);
-            assert_eq!(state.queue.len(), 2);
-        }
-        assert_eq!(reader.recv().await.unwrap().bytes[0], 13);
-        assert_eq!(reader.recv().await.unwrap().bytes[0], 14);
+        assert_eq!(
+            *requests.borrow(),
+            before_overflow,
+            "the producer does not request an IDR"
+        );
+        let mut recovery = std::pin::pin!(reader.recv_with_source());
+        assert!(futures_util::poll!(recovery.as_mut()).is_pending());
+        assert_eq!(
+            *requests.borrow(),
+            before_overflow + 1,
+            "the consumer requests recovery immediately"
+        );
+
         video.write(temporal_frame(epoch, 18, None, false, true, 128));
-        assert_eq!(reader.recv().await.unwrap().bytes[0], 18);
+        let (source, frame) = recovery.await.unwrap();
+        assert!(source.same(&video));
+        assert!(frame.keyframe);
+        assert_eq!(frame.presentation_time, epoch + Duration::from_millis(18));
+        assert_eq!(frame.bytes[0], 18);
 
         video.write(temporal_frame(epoch, 19, None, false, true, super::super::MAX_AU));
         video.write(temporal_frame(epoch, 20, None, false, false, 128));

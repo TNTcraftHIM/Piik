@@ -77,9 +77,10 @@ enlarging queues or adopting the unsuccessful HRD experiment.
 
 There is a scoped recovery correction: after a delta is rejected at overflow,
 draining the unread prefix delays the active consumer's request for a new
-keyframe. Codex is implementing the existing temporal-recovery pattern there:
+keyframe. Codex has applied the existing temporal-recovery pattern there:
 clear unread backlog and notify the consumer, retain the in-flight AU, and keep
-keyframe requests with the consumer. Effect on presentation remains unverified.
+keyframe requests with the consumer. The recompiled Windows Native library and
+16 video checks pass. Effect on OBS presentation remains unverified.
 
 Do not treat a consecutive RTP jump of 3–10 seconds as Chromium's reset
 predicate. The matching receiver uses its current render/decode timing, which
@@ -149,6 +150,13 @@ Read or delivery until the fresh writer projection. Core room-access controls
 passed. Native changed-endpoint controls used real local UDP and original
 socket handoff; the field failure's cause is not established. These changes
 are included in frozen beta.137. No Codex writer is editing your contribution topic.
+
+After that freeze, Android Auto provider initialization now retries an eligible
+distinct software provider. Production control and one synthetic-provider
+failure on API 35 both produced real software H264 and a visible WebView picture.
+The emulator has no hardware encoder; physical hardware failure and sustained
+CPU return are not proved. The production patch excludes the fault injection.
+`F:/Piik-build/evidence/round1179/android-auto-fallback/validation/RESULT.md`.
 
 ## Ask Antigravity
 

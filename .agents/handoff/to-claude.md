@@ -33,10 +33,13 @@ separate App-default visible-profile topic. It is not permanent identity deletio
 
 Codex currently owns Android Auto provider-startup fallback and the live video
 reader's overflow recovery in `crates/native/src/capture/android/encoding.rs`
-and `crates/native/src/media/video.rs`. Both patches are undergoing focused
-validation and are outside delivered beta.137. Do not edit those owners while
-this handoff is active. No new global adaptation score, bitrate override or
-RTP timestamp policy is accepted.
+and `crates/native/src/media/video.rs`. Both passed focused validation and are
+outside delivered beta.137. Android produced a real software picture after a
+synthetic distinct-provider failure; physical hardware failure is unverified.
+The recompiled Native video checks verify immediate consumer recovery after
+queue overflow, not improved OBS presentation. The original-input review below
+remains independent of these results. No new global adaptation score, bitrate
+override or RTP timestamp policy is accepted.
 
 The maintenance tunnel-backoff candidate remains on
 `fix/maintenance-tunnel-allocation` at `7603747df`, [draft #584](https://github.com/TNTcraftHIM/Piik/pull/584).
