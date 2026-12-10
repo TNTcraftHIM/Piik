@@ -102,9 +102,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [createdRooms, setCreatedRooms] = useState<ChannelRoom[]>([]);
   const [removedRooms, setRemovedRooms] = useState(new Set<string>());
   const extraRoomId = query.has("managed-rooms") ? "a20d8954-55fd-4ef9-bc98-f9d50f955ef7" : null;
+  const obsState = (["waiting", "live", "error"] as const).find(state => state === query.get("obs"));
+  const obsId = "sample-obs";
   const longShareTitle = zh ? "周五和朋友一起看电影的共享画面" : "A shared evening with friends and a very long source name";
   const [startedScreens, setStartedScreens] = useState<{ id: string; roomId: string; source: { kind: string; name: string | null } }[]>(() =>
-    query.has("multi-share") ? [
+    obsState === "live" ? [{ id: obsId, roomId: "friday", source: { kind: "screen", name: "OBS" } }] : query.has("multi-share") ? [
       { id: "sample-share-1", roomId: "friday", source: { kind: "screen", name: longShareTitle } },
       { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
@@ -462,10 +464,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     } : sample.channel.nativeSources,
     ...(addressSample && addressSample !== "none" ? { canManageSiteAddress: true, appPort: 8787 } : {}),
     pending,
+    externalInput: (roomId, target) => obsState && roomId === "friday" && target.id === obsId && !stopped.has(obsId)
+      ? { publicationId: obsId, state: obsState, endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit" }
+      : undefined,
+    cancelExternalScreen: async () => setStopped(previous => new Set(previous).add(obsId)),
     shareTargets: roomId => [
       ...publications.filter(screen => screen.roomId === roomId && ownedScreens.has(screen.id)).map(screen => ({ kind: "screen" as const, id: screen.id })),
       ...(watchActivity?.roomId === roomId && watchActivity.sessionId === sample.channel.sessionId ? [{ kind: "watch" as const, id: watchActivity.id }] : []),
       ...(pendingSource?.roomId === roomId && pendingSource.target.kind === "add" ? [pendingSource.target] : []),
+      ...(obsState && obsState !== "live" && roomId === "friday" && !stopped.has(obsId) ? [{ kind: "add" as const, id: obsId }] : []),
     ],
     soundCarrier: (roomId, target, source) => query.has("computer-sound") && source?.kind !== "window" &&
       publications.some(screen => screen.roomId === roomId && screen.id === "sample-share-1") && target.id !== "sample-share-1"

@@ -205,6 +205,10 @@ independent networks continue under [Next](#next).
   presents the first IDR despite the same payload-type and profile change.
   Locate the startup delay between transport admission and decoder scheduling,
   then distinguish decoder failure from callback timestamp-map invalidation.
+  Determine whether initial cadence compensation removes the startup
+  backlog. A controlled source-time measurement confirms the existing bitrate
+  compensation reaches its grant in steady state; the higher Browser receive
+  counter also includes RTX payload and is not encoded production.
   Neither a payload-type policy change nor matched-profile derived encoding
   has a demonstrated remedy yet. Retest the reporting setup in a matched package.
   Distinguish freezes from

@@ -29,6 +29,18 @@ name their distinct tasks and link directly to messages/reactions or room
 voice in both languages. Existing documentation and design owners suffice;
 there is no need to add a top-level rule for this typography detail.
 
+**People panel — take `498c4f00b` and `a2cae266f`.** The two committed topic
+patches from `claude/people-panel@a2cae266f` are integrated without changing
+identity, history, access or return semantics. A hide is a directory action,
+so the destructive confirmation and its unused component variant are removed.
+The panel's size comes from the room; its own list scrolls.
+Source TypeScript and the three existing offline-member tests passed. Chrome
+160.0.8195.19 verified the formerly overflowing 1100×700 nine-member layout,
+one-click Hide from nine to eight, a localized rejected-Hide message, and a
+390×590 phone list. The page, couch and bottom controls stayed in bounds.
+Evidence is under `F:/Piik-build/evidence/round1184/people-panel-integration`.
+These changes remain outside the frozen beta.138 package.
+
 ## New real-media result
 
 `F:/Piik-build/evidence/round1182/obs-return-runtime/RESULT.md` links the raw
@@ -54,6 +66,25 @@ verification; it does not invalidate the separately measured later interval.
 Cleanup and exact source restoration passed.
 
 ## Ask Claude
+
+There is a new healthy, clock-aligned return trace at
+`F:/Piik-build/evidence/round1183/obs-departure-runtime/RESULT.md`. All first-IDR
+packets were accepted by the OS within 14.77 ms; exact adapter Decode followed
+at 59.43 ms and the decoded callback at 64.85 ms. Decoder creation spanned
+36.56 ms, but its nested initialization only 1.55 ms. The prior failing
+startup did not recur. This supplies the missing timing boundaries for a
+healthy comparison; it does not replace the old failure's raw evidence.
+Neon's Round 10 (`86c043a8a`) reconstructs a pre-decode scheduling hold followed
+by timestamp-map eviction and an adapter queue error. Your question below
+remains an independent check of the actual failure ordering. The subsequent
+encoding trace confirmed configured 30 fps with approximately 60 fps input and
+effective compensation: encoded source seconds 2–5 average 2.023 Mbit/s for a
+2 Mbit/s grant. The approximately 7.8 Mbit/s receiver counter includes a large
+RTX contribution, not sustained encoded production. See
+`F:/Piik-build/evidence/round1184/derived-rate-runtime/RESULT.md` and
+`F:/Piik-build/evidence/round1184/derived-counter-review/RESULT.md`.
+Neon owns the narrow startup-correction decision; no duplicate encoding
+experiment is needed.
 
 Independently trace the pinned Chrome/WebRTC receiver against these logs:
 what precisely can clear or evict the timestamp metadata before these decoded
