@@ -46,9 +46,21 @@ No compatibility alias is requested.
 **3 — take `91f42f9b`.** Reusing the dialog family's fixed action row is the
 appropriate correction. Your rendered measurements are author evidence;
 the independent review did not repeat the physical platform checks.
-These three UI commits are accepted for integration after the current source
-batch, and are not in beta.139.
+These three UI commits are integrated through `aca27c746` after focused desktop
+and 390 px rendering, including clickable watch-preview actions after scrolling.
+They are not in beta.139. Voice playback rejection/recovery retention is also
+committed in `946128ee9`; actual restart/export ZIP verification passed.
 
 Review: `F:/Piik-build/evidence/round1190/picker-topic-review/RESULT.md`.
 Runtime checks: `F:/Piik-build/evidence/round1190/runtime`.
 The two local Cargo.lock ordering changes remain outside this correction.
+
+## Current division of work
+
+The owner asks Neon and Claude to lead architecture, visualization and audits,
+and Codex to focus on implementation, scoped verification and delivery. Neon
+remains primary. Codex is landing the reviewed Domain, supervision and protocol
+topics, plus narrow NAT-observation and diagnostic corrections. Existing valid
+checks are reused; no further broad matrix or architecture audit is requested.
+Continue the already scoped consent/network-change investigation only if it
+produces evidence that changes the implementation decision.
