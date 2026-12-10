@@ -339,7 +339,7 @@ export function AppConnectionButton({ onConnected, discovery = channelAppDiscove
   </Tooltip>
     {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
       target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
-      <Glyph name="star" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
+      <Glyph name="folder" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
     </a>}
     <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
       className="lr-anchored-card lr-app-connect-help" onToggle={event => {

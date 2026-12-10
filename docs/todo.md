@@ -601,9 +601,6 @@ independent networks continue under [Next](#next).
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.
-  Unify seat-name labels and long radio choices, fix My channels header clipping,
-  clarify the management entry and describe the actual effect of quitting.
-  Keep these refinements separate from the functional candidate.
 
 ## Held By Owner
 

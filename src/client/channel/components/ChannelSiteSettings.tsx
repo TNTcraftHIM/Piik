@@ -87,10 +87,12 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
           {manages && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
             <fieldset className="c3-settings-choices" aria-describedby={`${id}-policy-note`} disabled={disabled}>
               <legend>{t("channel.siteSettings.guestCreation")}</legend>
-              {roomCreationPolicySchema.options.map(option => <label className="c3-check" key={option}>
-                <input type="radio" name="roomCreation" checked={policy === option} onChange={() => setDraft(draft => ({ ...draft, roomCreationPolicy: option }))} />
-                {t(`channel.siteSettings.creation.${option}`)}
-              </label>)}
+              <div className="lr-toggle is-stacked">
+                {roomCreationPolicySchema.options.map(option => <label key={option}>
+                  <input type="radio" name="roomCreation" checked={policy === option} onChange={() => setDraft(draft => ({ ...draft, roomCreationPolicy: option }))} />
+                  <span>{t(`channel.siteSettings.creation.${option}`)}</span>
+                </label>)}
+              </div>
               <div className="c3-settings-choice-note" id={`${id}-policy-note`}>
                 {roomCreationPolicySchema.options.map(option => <p key={option} aria-hidden={option !== policy}>
                   {t(`channel.siteSettings.creationNote.${option}`)}

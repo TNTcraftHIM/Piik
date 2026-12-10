@@ -1,6 +1,8 @@
 .lr-site-management { width: 100%; box-sizing: border-box; }
 .lr-site-list-header, .lr-site-statuses, .lr-site-status, .lr-site-form-actions, .lr-site-consent { display: flex; align-items: center; gap: 8px; }
-.lr-site-list-header { position: sticky; top: 0; z-index: 1; background: var(--paper); justify-content: space-between; gap: 20px; padding-bottom: 8px; }
+/* The scroll edge must leave room for the controls' hover lift and focus outline. */
+:is(.lr-site-list-header, .lr-site-back) { position: sticky; inset-block-start: 0; z-index: 1; background: var(--paper); padding-block: 8px; }
+.lr-site-list-header { justify-content: space-between; gap: 20px; }
 .lr-site-list-header > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-list-header > span { flex: none; margin-left: auto; }
 .lr-site-list { list-style: none; margin: 8px 0 0; padding: 0; }
@@ -11,7 +13,7 @@
 .lr-site-status { gap: 5px; color: var(--muted); font-size: 11px; }
 .lr-site-status > svg { flex: none; }
 .lr-site-permissions-result { color: var(--live-ink); }
-.lr-site-back { position: sticky; top: 0; z-index: 1; background: var(--paper); border: 0; padding: 0 0 8px; margin: 0 0 6px; min-width: 0; }
+.lr-site-back { border: 0; margin-block-end: 6px; min-width: 0; }
 .lr-site-detail-heading { display: flex; align-items: center; gap: 12px; outline: none; overflow-wrap: anywhere; }
 .lr-site-detail-heading > svg { flex: none; }
 .lr-site-detail-heading > div { min-width: 0; display: grid; gap: 5px; }
