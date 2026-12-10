@@ -192,7 +192,7 @@ impl Channel {
         hash.update(edge.sockets.1.as_bytes());
         let mut bytes = [0; 16];
         bytes.copy_from_slice(&hash.finalize()[..16]);
-        Some(crate::wire::UdpPreparation(Uuid::from_bytes(bytes)))
+        Some(crate::wire::UdpPreparation(uuid::Builder::from_custom_bytes(bytes).into_uuid()))
     }
 
     pub(crate) fn identity(&self) -> (Uuid, Uuid) {

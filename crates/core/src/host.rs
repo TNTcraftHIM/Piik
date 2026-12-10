@@ -465,11 +465,11 @@ impl RoomProjection {
             .filter(|publication| !publication.paused)
             .map(|publication| (publication.id, publication))
             .collect();
-        let selected: BTreeSet<_> = self
+        let selected: BTreeMap<_, _> = self
             .flows
             .iter()
             .filter(|f| f.selected)
-            .map(|f| (f.publication_id, f.receiver))
+            .map(|f| ((f.publication_id, f.receiver), f.sender))
             .collect();
         let helpers = self.local_helpers();
         let mut pairs = BTreeMap::<_, PairDemand>::new();
@@ -489,15 +489,16 @@ impl RoomProjection {
                     let receivers = BTreeSet::from([receiver]);
                     let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
                     policy.media(publication.kind).path(service).request(publication.session_id, receiver, scope,
-                        !selected.contains(&(*id, receiver)), &mut request);
+                        !selected.contains_key(&(*id, receiver)), &mut request);
                 } else {
                     let upstream_receiver = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
                     let receivers = BTreeSet::from([receiver]);
                     let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
                     policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver, scope,
-                        !selected.contains(&(*id, upstream_receiver)), &mut request);
-                    // Screen presentation remains a separate local display rule.
-                    request(upstream_receiver, receiver, PairDemand::direct(!selected.contains(&(*id, receiver))));
+                        !selected.contains_key(&(*id, upstream_receiver)), &mut request);
+                    // A playing fallback does not satisfy the local display leg.
+                    request(upstream_receiver, receiver,
+                        PairDemand::direct(selected.get(&(*id, receiver)) != Some(&upstream_receiver)));
                 }
             }
             let files = view

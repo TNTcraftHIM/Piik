@@ -2197,7 +2197,7 @@ impl Session {
                 }
                 self.admit(self.turn.clone());
                 if resumed {
-                    // Before the state: the Driver's pairs are still those the lost connection carried.
+                    // Replay current input presence on the resumed signaling socket.
                     let live = self.live.as_mut().unwrap();
                     live.await_peer(&self.pending_captures, socket, |peers| peers.resumed()).await?;
                 }

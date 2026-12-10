@@ -45,6 +45,8 @@ independent networks continue under [Next](#next).
   Correlate retained grant, flow and publication identities with terminal
   statistics and observed presentation, including Browser-owned receive paths.
   Distinguish unavailable measurement from zero and transport from presentation.
+  Retain voice element play rejection and subsequent retry/playing outcomes
+  across leave and export; received audio does not establish audible output.
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
@@ -166,12 +168,7 @@ independent networks continue under [Next](#next).
   Exercise physical network handoff, including Android, with signaling alive:
   positively removed source addresses should retire their preparation while
   valid delayed work continues, using the existing retry owner.
-- [ ] **Linked App path recovery.** Resolve the differing retry intent of
-  source-to-App and App-to-page legs when the page already receives directly.
-  The first keeps retrying while the App lacks a flow; the second currently
-  stops retrying once the page has any selected flow. Preserve working page
-  playback and evaluate recovery of the approved local helper through the
-  existing activity demand and pair retry owner, without a separate loop.
+
 ### Reports awaiting field reproduction or retest
 
 - [ ] **Room writer replacement during sharing.** Identify what replaces the
