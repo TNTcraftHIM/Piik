@@ -1,7 +1,7 @@
 // Public English heading IDs and corresponding Chinese heading slugs.
 export const sectionAnchors = {
   "index.md": [
-    ["piik-30-test-documentation", "piik-30-内测文档", ["piik-help-center", "piik-帮助中心"]],
+    ["piik-30-test-documentation", "piik-30-内测文档", ["piik-documentation", "piik-文档中心"]],
     ["start-here", "开始使用"],
     ["fix-a-problem", "遇到问题"],
     ["in-the-room", "房间里可以做什么"],

@@ -14,14 +14,14 @@
 下面用 **SakuraFrp（樱花映射）** 演示。有自己的 frps 或其他服务商时，让它把同一 HTTPS 地址下的网页和 WebSocket 转给 Piik 的本地 HTTP 服务，然后直接做下一节。[自建 frps 配置](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md#可选通过-frp-转发已有服务)
 
 1. 在运行 Piik 的电脑上打开樱花映射启动器。登录樱花账号，把管理面板「用户信息」里的访问密钥填进启动器。[启动器图文说明](https://doc.natfrp.com/launcher/usage.html)
-2. 在「隧道列表」创建 **TCP** 隧道，选择允许网页流量的节点。本地 IP 填 `127.0.0.1`，本地端口填 Piik 的网页端口。远程端口留空让平台分配，**自动 HTTPS** 选 **自动**。这样朋友用 HTTPS，本机 Piik 仍接收 HTTP。[网页隧道设置](https://doc.natfrp.com/app/http.html) · [自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
+2. 在「隧道列表」创建 **TCP** 隧道，选择允许网页流量的节点。本地 IP 填 `127.0.0.1`，本地端口填 Piik 的网页端口。远程端口留空让平台分配，**自动 HTTPS** 选**自动**。这样朋友用 HTTPS，本机 Piik 仍接收 HTTP。[网页隧道设置](https://doc.natfrp.com/app/http.html) · [自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
 3. 到管理面板的「子域绑定」申请一个 `nyat.app` 子域名，点「新建绑定」并选中刚建的隧道。启动或重启隧道，等日志显示已为该域名加载证书。把日志里的**域名和公网端口一起**复制，加上 `https://`，即为下节要填的地址。[子域绑定与证书图文说明](https://doc.natfrp.com/bestpractice/domain-bind.html)
 
 ## 在 Piik 中设置公网地址
 
 ### 桌面 App
 
-- 使用 **3.0 内测版**时，在启动页选 **公网地址 → 使用已有地址**，填入上一步的 HTTPS 地址。将隧道的本地目标与页面显示的 **本机转发目标** 对齐，点 **进入 Piik**。
+- 使用 **3.0 内测版**时，在启动页选**公网地址 → 使用已有地址**，填入上一步的 HTTPS 地址。将隧道的本地目标与页面显示的**本机转发目标**对齐，点**进入 Piik**。
 - 使用 **2.8 或之后的 2.x 版本**时，在解压后的 App 目录打开 PowerShell，运行下面的命令。把示例 HTTPS 地址替换为隧道日志里的公网地址，把 `8787` 换成 TCP 隧道设置里的本地端口。较早的 2.x App 如需使用固定地址，可按下文配置 Server。
 
 ```powershell

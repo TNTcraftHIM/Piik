@@ -39,9 +39,9 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 
 修改源码后，重新构建提供该内容的页面或程序：
 
-- **App/Server 界面：** 词库随网页资源打包，需发布更新后的 App 或 Server；远程频道的界面由该 Server 提供。
-- **官网与短片：** 使用[官网工作流](../operations/website.md)。
-- **指南：** 文档网站在下次发布时从仓库 Markdown 生成，导航与搜索文案位于 `site/docs/`。
+- **App/Server 界面**：词库随网页资源打包，需发布更新后的 App 或 Server；远程频道的界面由该 Server 提供。
+- **官网与短片**：使用[官网工作流](../operations/website.md)。
+- **指南**：文档网站在下次发布时从仓库 Markdown 生成，导航与搜索文案位于 `site/docs/`。
 
 教程按控件名称描述操作，控件改名时同步相关教程。技术参考保留一份公共版本，详见[文档职责](../standards/documentation.md)。
 

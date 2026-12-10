@@ -358,6 +358,30 @@ function identity(body: unknown, port: number): void {
   checkAppVersion(productVersionSchema.parse(body).major);
 }
 
+export const appDefaultProfileSchema = z.object({
+  name: z.string(),
+  avatar: z.string().nullable(),
+});
+export type AppDefaultProfile = z.infer<typeof appDefaultProfileSchema>;
+
+export async function readAppDefaultProfile(
+  health: Pick<AppHealth, "port" | "token">,
+  signal?: AbortSignal,
+): Promise<AppDefaultProfile | null> {
+  if (signal?.aborted) return null;
+  try {
+    const response = await fetch(`http://127.0.0.1:${health.port}/profile`, {
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${health.token}` },
+      signal,
+    });
+    if (!response.ok) return null;
+    return appDefaultProfileSchema.parse(await response.json());
+  } catch {
+    return null;
+  }
+}
+
 export async function discoverChannelAppHealth(options: AppDiscoveryOptions = {}): Promise<(AppHealth & { managementURL?: string }) | null> {
   const health = await discoverLocalApp("health", (body, port) => {
     identity(body, port);

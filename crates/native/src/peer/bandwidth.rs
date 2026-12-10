@@ -1355,7 +1355,7 @@ mod tests {
             channel: ChannelInfo {
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
-                user_count: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
+                user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
                 icon: String::new(), owner_id: None, rooms: vec![],
             },
         };
@@ -1548,7 +1548,7 @@ mod tests {
             channel: ChannelInfo {
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
-                user_count: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
+                user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
                 icon: String::new(), owner_id: None, rooms: vec![],
             },
         };

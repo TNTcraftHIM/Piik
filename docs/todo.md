@@ -199,13 +199,15 @@ independent networks continue under [Next](#next).
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** Trace the synchronized preview/Viewer pause
-  reproduced with real OBS 1080p60 input and stock beta.137 allocation.
-  Correlate source ingress, actual output bytes and receiver presentation
-  before attributing it to encoder load or receive timing. A later control
-  showed a Viewer-only pause near derived-to-original return without queue
-  overflow. Trace that return AU through transport admission, received
-  parameter sets and decoder acceptance; its packetization alone does not
-  prove delivery. Retest the reporting setup in a matched package. Distinguish freezes from
+  reproduced with real OBS 1080p60 input. The startup return's original IDR
+  reaches the Browser decoder path but its callback is discarded; playback
+  resumes on the next IDR. A later return with measured pacing headroom
+  presents the first IDR despite the same payload-type and profile change.
+  Locate the startup delay between transport admission and decoder scheduling,
+  then distinguish decoder failure from callback timestamp-map invalidation.
+  Neither a payload-type policy change nor matched-profile derived encoding
+  has a demonstrated remedy yet. Retest the reporting setup in a matched package.
+  Distinguish freezes from
   brief keyframe presentation gaps and from built-in capture under CPU load.
   Correlate the same WHIP source's SDK ingress measurements, complete frames
   admitted after codec recovery filtering, and output admission in a fresh
@@ -468,18 +470,6 @@ independent networks continue under [Next](#next).
 ## Next
 
 ### Planned implementation and acceptance
-
-- [ ] **Reusable personal profile.** Implement an App-default nickname/avatar
-  in the launcher's shared identity strip for first entry to approved new
-  channels. Reuse the existing profile editor and preserve already-saved
-  channel profiles and independent credentials. Browser-only reuse remains
-  within the origin; no cross-device account machinery is requested.
-- [ ] **Offline member list cleanup.** Implement the accepted directory cleanup
-  through the existing channel-management authority. Retain identities,
-  credentials, room grants and historical author links; restore the entry on
-  authenticated return. Keep profile lookup available for history and mentions.
-  [Identity semantics and rationale](./research/channel-storage-and-identity.md#identity-and-profile-reading)
-  own the decision; permanent identity deletion is outside this work.
 
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,

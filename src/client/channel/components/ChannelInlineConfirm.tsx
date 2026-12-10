@@ -7,9 +7,9 @@ import "./channel-inline-confirm.css";
 
 // Confirms an action that cannot be undone, such as removing or replacing; the commit repeats the trigger after Cancel.
 export function ChannelInlineConfirm({ label, accessibleLabel = label, question, describedBy, size = "compact", icon = "trash",
-  disabled, busy, onConfirm }: {
+  triggerStyle = "danger", disabled, busy, onConfirm }: {
   label: string; icon?: GlyphName; accessibleLabel?: string; question: string; describedBy?: string; size?: "compact" | "dense";
-  disabled?: boolean; busy?: boolean; onConfirm(): void;
+  triggerStyle?: "danger" | "quiet-icon"; disabled?: boolean; busy?: boolean; onConfirm(): void;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -46,7 +46,10 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, question,
             onConfirm();
           }} />
       </div>
-    </div> : <Btn icon={icon} size={size} tone="danger" title={{ text: accessibleLabel }}
-      cap={{ text: label }} busy={busy} disabled={disabled || busy} onClick={() => setOpen(true)} />}
+    </div> : triggerStyle === "quiet-icon"
+      ? <Btn icon={icon} size={size} quiet title={{ text: accessibleLabel }}
+        busy={busy} disabled={disabled || busy} onClick={() => setOpen(true)} />
+      : <Btn icon={icon} size={size} tone="danger" title={{ text: accessibleLabel }}
+        cap={{ text: label }} busy={busy} disabled={disabled || busy} onClick={() => setOpen(true)} />}
   </div>;
 }

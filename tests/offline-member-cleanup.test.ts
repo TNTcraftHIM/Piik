@@ -1,0 +1,370 @@
+import "./fixtures/wasm-runtime";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { act, createElement } from "react";
+import { ChannelSession } from "../src/client/channel/session";
+import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
+import { PRODUCT_VERSION } from "../src/client/channel/product-version";
+import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
+import { setCopy } from "../src/client/ui/copy";
+import type { ChannelController } from "../src/client/channel/types";
+import type { ChannelSnapshot, ChannelUser } from "../src/client/channel/protocol";
+import { mountReactDOM } from "./fixtures/react-dom";
+
+const profileVersion = "0".repeat(64);
+
+class FakeSocket {
+  static OPEN = 1;
+  static current: FakeSocket;
+  readyState = FakeSocket.OPEN;
+  onopen: (() => void | Promise<void>) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  sent: Array<Record<string, unknown>> = [];
+  constructor(_url: URL) { FakeSocket.current = this; }
+  send(data: string) { this.sent.push(JSON.parse(data)); }
+  close() { this.readyState = 3; this.onclose?.(); }
+  receive(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
+}
+
+function makeSnapshot({
+  channelId, ownerId, onlineId, unlistedCreatorId, sessionId, canManage, userCount, directoryVersion,
+}: {
+  channelId: string; ownerId: string; onlineId: string; unlistedCreatorId?: string;
+  sessionId: string; canManage: boolean; userCount: number; directoryVersion: number;
+}): ChannelSnapshot {
+  const users: ChannelSnapshot["users"] = [
+    { id: ownerId, name: "Owner", version: profileVersion },
+    { id: onlineId, name: "OnlineFriend", version: profileVersion },
+    ...(unlistedCreatorId ? [{ id: unlistedCreatorId, name: "HiddenCreator", version: profileVersion, unlisted: true }] : []),
+  ];
+  return {
+    channel: {
+      id: channelId, ownerId, name: "Friends", icon: "couch",
+      roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight",
+      historyWindow: 1000, userCount, directoryVersion,
+      can: canManage ? ["create_room", "manage_site"] : ["create_room"],
+      managedRoomIds: [], removableRooms: [],
+      rooms: [{
+        id: "room-1", name: "Room 1", icon: "couch", creatorId: unlistedCreatorId ?? ownerId,
+        access: "public", hasPassword: false, hidden: false, can: ["read"],
+        voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY,
+        relayOverride: null, participantSessionIds: [sessionId],
+        historyLineage: crypto.randomUUID(), lastMessageSeq: 0, fileActivity: [], available: true,
+        reading: true, capabilities: { attachments: true },
+      }],
+    },
+    users,
+    sessions: [
+      { id: sessionId, userId: ownerId, online: true, ...PRODUCT_VERSION },
+      { id: crypto.randomUUID(), userId: onlineId, online: true, ...PRODUCT_VERSION },
+    ],
+    publications: [], voice: [], subscriptions: [], pairs: [], files: [],
+    watchActivities: [], watchSubscriptions: [], watchBytes: [], iceServers: [],
+    invitationOrigin: "https://friends.example",
+  };
+}
+
+function stubBrowserEnv() {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  };
+  vi.stubGlobal("location", new URL("https://friends.example/"));
+  vi.stubGlobal("localStorage", storage);
+  vi.stubGlobal("sessionStorage", storage);
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn(), pushState: vi.fn() });
+  vi.stubGlobal("WebSocket", FakeSocket);
+}
+
+describe("Offline-list directory cleanup", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  test("ChannelSession.hideOfflineMember sends command and retains cached profile after directory update", async () => {
+    stubBrowserEnv();
+    const channelId = crypto.randomUUID(), ownerId = crypto.randomUUID(), onlineId = crypto.randomUUID(), offlineId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    const session = new ChannelSession();
+    try {
+      session.start();
+      const socket = FakeSocket.current;
+      await socket.onopen?.();
+      socket.receive({
+        type: "welcome", ...PRODUCT_VERSION, credential: "owner-cred", sessionId,
+        selfProfile: { id: ownerId, name: "Owner", avatar: null, version: profileVersion },
+        state: makeSnapshot({ channelId, ownerId, onlineId, sessionId, canManage: true, userCount: 3, directoryVersion: 0 }),
+      });
+
+      const queryPromise = session.queryProfiles({});
+      const queryCmd = socket.sent.at(-1)!;
+      expect(queryCmd).toMatchObject({ type: "profiles" });
+      socket.receive({
+        type: "reply", requestId: queryCmd.requestId,
+        result: {
+          type: "profiles",
+          profiles: [
+            { id: ownerId, name: "Owner", avatar: null, version: profileVersion },
+            { id: onlineId, name: "OnlineFriend", avatar: null, version: profileVersion },
+            { id: offlineId, name: "OfflineFriend", avatar: null, version: profileVersion },
+          ],
+          total: 3, nextCursor: null,
+        },
+      });
+      await queryPromise;
+      expect(session.getSnapshot().profiles.get(offlineId)?.name).toBe("OfflineFriend");
+
+      const hidePromise = session.hideOfflineMember(offlineId);
+      const hideCmd = socket.sent.at(-1)!;
+      expect(hideCmd).toMatchObject({ type: "hide_offline_member", userId: offlineId });
+      socket.receive({
+        type: "state",
+        state: makeSnapshot({ channelId, ownerId, onlineId, sessionId, canManage: true, userCount: 2, directoryVersion: 1 }),
+      });
+      socket.receive({ type: "reply", requestId: hideCmd.requestId, result: { type: "done" } });
+      await hidePromise;
+
+      const view = session.getSnapshot();
+      expect(view.state?.channel.userCount).toBe(2);
+      expect(view.state?.channel.directoryVersion).toBe(1);
+      // Retained profile remains cached for history, replies, and mentions.
+      expect(view.profiles.get(offlineId)?.name).toBe("OfflineFriend");
+    } finally { session.close(); }
+  });
+
+  test("ChannelPeople gates hide control to manage_site offline non-owners, refreshes on hide, and skips unlisted creators", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    Object.assign(window, {
+      setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const channelId = crypto.randomUUID(), ownerId = crypto.randomUUID(), onlineId = crypto.randomUUID();
+    const offlineId = crypto.randomUUID(), unlistedCreatorId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+    const allProfiles: ChannelUser[] = [
+      { id: ownerId, name: "Owner", avatar: null, version: profileVersion },
+      { id: onlineId, name: "OnlineFriend", avatar: null, version: profileVersion },
+      { id: offlineId, name: "OfflineFriend", avatar: null, version: profileVersion },
+      { id: unlistedCreatorId, name: "HiddenCreator", avatar: null, version: profileVersion },
+    ];
+    let hidden = false;
+    const hideOfflineMember = vi.fn(async (id: string) => {
+      if (id === offlineId) hidden = true;
+    });
+    const makeChannel = (canManage: boolean, directoryVersion: number): ChannelController => ({
+      state: makeSnapshot({
+        channelId, ownerId, onlineId, unlistedCreatorId, sessionId,
+        canManage, userCount: hidden ? 2 : 3, directoryVersion,
+      }),
+      self: allProfiles[0],
+      sessionId,
+      connection: "connected",
+      pending: new Set<string>(),
+      profiles: new Map(allProfiles.map(user => [user.id, user])),
+      streams: new Map(),
+      voicePlaybackByUser: new Map(),
+      setVoiceVolume: () => {},
+      setVoiceMuted: () => {},
+      loadProfiles: async (ids: readonly string[]) => allProfiles.filter(u => ids.includes(u.id)),
+      queryProfiles: async () => {
+        const listed = allProfiles.filter(u => u.id !== unlistedCreatorId && (!hidden || u.id !== offlineId));
+        return { profiles: listed, total: listed.length, nextCursor: null };
+      },
+      hideOfflineMember,
+    } as unknown as ChannelController);
+
+    try {
+      // Non-manager sees no hide button on offline rows, and unlisted room creator does not appear in Offline.
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel(false, 0), roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("OfflineFriend");
+      expect(container.textContent).not.toContain("HiddenCreator");
+      expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
+
+      // Manager sees hide button ONLY on OfflineFriend (never Owner or OnlineFriend).
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel(true, 0), roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      const hideButtons = Array.from(container.getElementsByTagName("button"))
+        .filter(b => b.getAttribute("aria-label")?.includes("Hide"));
+      expect(hideButtons).toHaveLength(1);
+      expect(hideButtons[0].getAttribute("aria-label")).toBe("Hide OfflineFriend from offline list");
+
+      // Opening confirmation shows truthful retention copy; Cancel does not call hideOfflineMember.
+      await act(() => dispatch("click", hideButtons[0]));
+      expect(container.textContent).toContain("Their messages, room access, and saved identity stay intact, and they will reappear in this list if they return.");
+      const cancelBtn = Array.from(container.getElementsByTagName("button")).find(b => b.textContent?.includes("Cancel"))!;
+      await act(() => dispatch("click", cancelBtn));
+      expect(hideOfflineMember).not.toHaveBeenCalled();
+
+      // Re-open and confirm calls hideOfflineMember; bumped directoryVersion refreshes directory and drops OfflineFriend.
+      const triggerAgain = Array.from(container.getElementsByTagName("button"))
+        .find(b => b.getAttribute("aria-label") === "Hide OfflineFriend from offline list")!;
+      await act(() => dispatch("click", triggerAgain));
+      const confirmBtn = Array.from(container.getElementsByTagName("button")).find(b => b.textContent?.trim() === "Hide")!;
+      await act(async () => {
+        dispatch("click", confirmBtn);
+        await Promise.resolve();
+      });
+      expect(hideOfflineMember).toHaveBeenCalledExactlyOnceWith(offlineId);
+
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel(true, 1), roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      expect(container.textContent).not.toContain("OfflineFriend");
+      expect(container.textContent).toContain("Users2");
+
+      // Error handling when member comes online right before hide.
+      hidden = false;
+      hideOfflineMember.mockRejectedValueOnce(new Error("user_online"));
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel(true, 2), roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      const retryTrigger = Array.from(container.getElementsByTagName("button"))
+        .find(b => b.getAttribute("aria-label") === "Hide OfflineFriend from offline list")!;
+      await act(() => dispatch("click", retryTrigger));
+      const retryConfirm = Array.from(container.getElementsByTagName("button")).find(b => b.textContent?.trim() === "Hide")!;
+      await act(async () => {
+        dispatch("click", retryConfirm);
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("This member is online or reconnecting and can't be hidden.");
+    } finally {
+      await act(() => root.unmount());
+    }
+  });
+
+  test("ChannelPeople withholds Hide during recovering or linked Native sessions and invalidates stale IDs on reconnect", async () => {
+    setCopy({ lang: "en" });
+    const { root, container } = mountReactDOM();
+    Object.assign(window, {
+      setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const channelId = crypto.randomUUID(), ownerId = crypto.randomUUID(), onlineId = crypto.randomUUID();
+    const targetId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+    const allProfiles: ChannelUser[] = [
+      { id: ownerId, name: "Owner", avatar: null, version: profileVersion },
+      { id: onlineId, name: "OnlineFriend", avatar: null, version: profileVersion },
+      { id: targetId, name: "RecoveringFriend", avatar: null, version: profileVersion },
+    ];
+    let targetHidden = false;
+    const loadProfiles = vi.fn(async (ids: readonly string[]) => allProfiles.filter(u => ids.includes(u.id)));
+    const makeChannel = ({
+      connection, extraSessions, directoryVersion,
+    }: {
+      connection: ChannelController["connection"];
+      extraSessions: ChannelSnapshot["sessions"];
+      directoryVersion: number;
+    }): ChannelController => {
+      const base = makeSnapshot({
+        channelId, ownerId, onlineId, sessionId,
+        canManage: true, userCount: targetHidden ? 2 : 3, directoryVersion,
+      });
+      base.sessions.push(...extraSessions);
+      return {
+        state: base,
+        self: allProfiles[0],
+        sessionId,
+        connection,
+        pending: new Set<string>(),
+        profiles: new Map(allProfiles.map(user => [user.id, user])),
+        streams: new Map(),
+        voicePlaybackByUser: new Map(),
+        setVoiceVolume: () => {},
+        setVoiceMuted: () => {},
+        loadProfiles,
+        queryProfiles: async () => {
+          const listed = allProfiles.filter(u => !targetHidden || u.id !== targetId);
+          return { profiles: listed, total: listed.length, nextCursor: null };
+        },
+        hideOfflineMember: async () => {},
+      } as unknown as ChannelController;
+    };
+
+    try {
+      // 1. Disconnected recovering session (online: false) stays under Offline but must NOT offer Hide.
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel({
+            connection: "connected",
+            extraSessions: [{ id: crypto.randomUUID(), userId: targetId, online: false, ...PRODUCT_VERSION }],
+            directoryVersion: 1,
+          }),
+          roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("RecoveringFriend");
+      expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
+
+      // 2. Surviving linked Native session for the same user also withholds Hide even when Browser is gone.
+      const nativeSessionId = crypto.randomUUID();
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel({
+            connection: "connected",
+            extraSessions: [{ id: nativeSessionId, userId: targetId, online: false, ...PRODUCT_VERSION }],
+            directoryVersion: 1,
+          }),
+          roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
+
+      // 3. Once every session for targetId retires, Hide is offered.
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel({ connection: "connected", extraSessions: [], directoryVersion: 1 }),
+          roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(1);
+
+      // 4. Disconnect, hide on another client + restart server reusing directoryVersion=1, then reconnect.
+      loadProfiles.mockClear();
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel({ connection: "reconnecting", extraSessions: [], directoryVersion: 1 }),
+          roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      targetHidden = true;
+      await act(async () => {
+        root.render(createElement(ChannelPeople, {
+          channel: makeChannel({ connection: "connected", extraSessions: [], directoryVersion: 1 }),
+          roomId: "room-1", active: true, onBack: () => {},
+        }));
+        await Promise.resolve();
+      });
+      // Reconnect must query the fresh listed directory instead of refreshing stale cached IDs.
+      expect(loadProfiles).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain("RecoveringFriend");
+      expect(container.textContent).toContain("Users2");
+    } finally {
+      await act(() => root.unmount());
+    }
+  });
+});

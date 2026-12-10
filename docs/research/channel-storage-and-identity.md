@@ -32,12 +32,14 @@ does not permanently consume an online slot, and admitting new friends does not
 delete historical authors, room ownership or room grants. The retained identity
 owner stays in the existing domain storage.
 
-The accepted offline-list cleanup hides an offline member from the directory
-without deleting their identity, invalidating their credential or changing room
-ownership, grants and historical authorship. A successful return with the same
-credential restores the directory entry and keeps the original author link.
+Channel managers can hide a member from the directory after all of the
+member's sessions retire, including recovering Browser and linked App
+sessions. The channel owner is always listed. Hiding preserves the member's
+profile, credential, room ownership, grants and historical authorship.
+A successful return with the same credential restores the directory entry
+and keeps the original author link.
 A matching nickname, avatar or short tag is not proof of identity; a fresh
-credential remains a different member. Implementation remains in [TODO](../todo.md).
+credential remains a different member.
 
 This choice addresses accumulated offline entries while preserving friends'
 continuity when they return. Permanent identity deletion would sacrifice that
@@ -57,6 +59,12 @@ collection. Identity and mentions still use the full member ID.
 The channel owner can enable an optional nickname prompt for unnamed members in
 Channel settings. It defaults to off. The Browser remembers dismissal for the
 channel and member in that browser profile. Members can edit their profile later.
+
+The App launcher saves a default nickname and avatar for first entry to approved
+channels. The default seeds a new channel identity. Existing channel profiles,
+including unnamed owner identities, keep their saved profile and credential.
+A manual profile edit cancels pending adoption when submitted. The App
+profile lookup ends when the channel connection closes.
 
 An edit sends the fields the user changed. The domain merges channel settings and
 profile edits, and the current room writer merges room edits. Concurrent edits to

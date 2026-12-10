@@ -79,10 +79,8 @@ impl DomainStorage {
         Ok(Some(metadata))
     }
 
-    pub fn save_user(&mut self, authority: &Authority, connection: Uuid) -> StoreResult<()> {
-        let identity = &authority.channel.identity;
-        let session = identity.session_for_connection(connection).unwrap();
-        let user = &identity.users[&identity.sessions[&session].user_id];
+    pub fn save_user(&mut self, authority: &Authority, user_id: Uuid) -> StoreResult<()> {
+        let user = &authority.channel.identity.users[&user_id];
         let tx = self.connection.transaction()?;
         tx.execute(HEADER, [Self::header(authority)?])?;
         tx.execute(USER, [serde_json::to_string(&user.stored())?])?;
@@ -159,5 +157,49 @@ mod tests {
             let retained: String = store.connection.query_row("SELECT body FROM checkpoint", [], |row| row.get(0)).unwrap();
             assert_eq!(retained, body);
         }
+    }
+
+    #[test]
+    fn save_user_persists_target_unlisted_and_relisted_state_across_reload() {
+        use crate::wire::{Event, Request};
+        let mut store = DomainStorage::open(Path::new(":memory:")).unwrap();
+        let mut authority = Authority::new("owner".into(), vec![]).unwrap();
+        let owner_conn = Uuid::new_v4();
+        let guest_conn = Uuid::new_v4();
+        let join = |authority: &mut Authority, store: &mut DomainStorage, conn: Uuid, body: Value, now: u64| {
+            let mut req = body;
+            req["major"] = json!(crate::PRODUCT_VERSION.major);
+            req["minor"] = json!(crate::PRODUCT_VERSION.minor);
+            let mut fx = authority.handle(conn, Request::parse_first(&req.to_string()).ok().unwrap(), now);
+            if let Some(crate::Checkpoint::User(uid, _)) = fx.checkpoint.take() {
+                store.save_user(authority, uid).unwrap();
+            }
+            fx.events.into_iter().find_map(|(to, ev)| match ev {
+                Event::Welcome { self_profile, credential, .. } if to == conn => Some((self_profile.id, credential)),
+                _ => None,
+            }).unwrap()
+        };
+        let (_, _) = join(&mut authority, &mut store, owner_conn, json!({"type":"join","name":"Owner","ownerKey":"owner"}), 0);
+        let (guest_id, guest_cred) = join(&mut authority, &mut store, guest_conn, json!({"type":"join","name":"Friend"}), 0);
+        authority.disconnect(guest_conn, 100);
+        let mut hide_fx = authority.handle(
+            owner_conn,
+            Request::parse(&json!({"type":"hide_offline_member","userId":guest_id,"requestId":"h"}).to_string()).unwrap(),
+            25_000,
+        );
+        let Some(crate::Checkpoint::User(saved_id, _)) = hide_fx.checkpoint.take() else {
+            panic!("missing user checkpoint");
+        };
+        assert_eq!(saved_id, guest_id);
+        store.save_user(&authority, saved_id).unwrap();
+
+        let reloaded = store.load().unwrap().unwrap().into_authority(vec![]).unwrap();
+        assert!(reloaded.export_state().users.iter().find(|u| u.id == guest_id).unwrap().unlisted);
+
+        let return_conn = Uuid::new_v4();
+        let (returned_id, _) = join(&mut authority, &mut store, return_conn, json!({"type":"join","name":"","credential":guest_cred}), 26_000);
+        assert_eq!(returned_id, guest_id);
+        let reloaded_after = store.load().unwrap().unwrap().into_authority(vec![]).unwrap();
+        assert!(!reloaded_after.export_state().users.iter().find(|u| u.id == guest_id).unwrap().unlisted);
     }
 }

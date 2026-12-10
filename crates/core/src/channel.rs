@@ -39,6 +39,7 @@ pub struct Channel {
     input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
     input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
     ice_servers: Vec<Value>,
+    directory_version: u64,
     pub(crate) transit_policy: crate::host::TransitPolicy,
     pub(crate) service_transit: Option<crate::host::ServiceEndpoint>,
 }
@@ -209,6 +210,7 @@ impl Channel {
             input_registrations: BTreeMap::new(),
             input_presence: BTreeMap::new(),
             ice_servers,
+            directory_version: 0,
             transit_policy: Default::default(),
             service_transit: None,
         }
@@ -287,13 +289,30 @@ impl Channel {
             }
             Command::SetProfile { name, avatar } => {
                 if self.identity.users[&user_id].changes_profile(name.as_deref(), avatar.as_ref()) {
-                    checkpoint = Some(crate::Checkpoint::User(rollback(self)));
+                    checkpoint = Some(crate::Checkpoint::User(user_id, rollback(self)));
                 }
                 broadcast = self.identity
                     .users
                     .get_mut(&user_id)
                     .unwrap()
                     .set_profile(name, avatar)?;
+            }
+            Command::HideOfflineMember { user_id: target_id } => {
+                if !self.manages_site(user_id) || target_id == self.identity.owner_id {
+                    return Err("forbidden");
+                }
+                let Some(target) = self.identity.users.get(&target_id) else {
+                    return Err("unknown_user");
+                };
+                if self.identity.sessions.values().any(|session| session.user_id == target_id) {
+                    return Err("user_online");
+                }
+                if !target.unlisted {
+                    checkpoint = Some(crate::Checkpoint::User(target_id, rollback(self)));
+                    self.identity.users.get_mut(&target_id).unwrap().unlisted = true;
+                    self.directory_version = self.directory_version.saturating_add(1);
+                    broadcast = true;
+                }
             }
             Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
                 if !self.manages_site(user_id) {
@@ -726,6 +745,7 @@ impl Channel {
         self.room_writer = None;
         self.room_creation_policy = state.header.room_creation_policy;
         self.ask_unnamed_member_name = state.header.ask_unnamed_member_name;
+        self.directory_version = self.directory_version.saturating_add(1);
         self.restorable_rooms = state.header.restorable_rooms;
         self.pending_room_deletions = state.header.pending_room_deletions;
         self.remote = state
@@ -2192,7 +2212,8 @@ impl Channel {
                 } else {
                     Vec::new()
                 },
-                user_count: self.identity.users.len(),
+                user_count: self.identity.listed_user_count(),
+                directory_version: self.directory_version,
                 history_window: HISTORY_WINDOW,
                 id: self.id,
                 name: self.name.clone(),

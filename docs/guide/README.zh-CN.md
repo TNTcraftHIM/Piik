@@ -3,13 +3,13 @@ layout: page
 pageClass: help-home
 sidebar: false
 search: false
-title: Piik 帮助中心
+title: Piik 文档中心
 description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常见问题。
 ---
 
 <header class="help-hero">
 
-# Piik 帮助中心
+# Piik 文档中心
 
 [English](./README.md) · 简体中文
 
@@ -60,8 +60,8 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 ## 房间里可以做什么
 
 - [分享和观看画面](./sharing.zh-CN.md)
-- [和朋友聊天与语音](./room-tools.zh-CN.md)
-- [房间语音](./room-tools.zh-CN.md#加入和控制房间语音)
+- [发送消息和表情](./room-tools.zh-CN.md#发送消息和表情)
+- [加入房间语音](./room-tools.zh-CN.md#加入和控制房间语音)
 - [操作朋友的电脑并一起玩游戏](./remote-control.zh-CN.md)
 
 </section>

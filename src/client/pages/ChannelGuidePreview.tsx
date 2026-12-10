@@ -113,6 +113,8 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const [listeningVolume, setListeningVolume] = useState(1);
   const [invites, setInvites] = useState<Record<string, string>>({ friday: invitation });
   const [notice, setNotice] = useState("");
+  const [unlistedUsers, setUnlistedUsers] = useState<ReadonlySet<string>>(() => new Set());
+  const [directoryVersion, setDirectoryVersion] = useState(0);
   const received = () => setNotice(zh ? "预览已收到操作，不会采集设备或改变真实房间。" : "Preview action received. No device capture or live room was changed.");
   const [messagesByRoom, setMessagesByRoom] = useState<Record<string, ChannelMessage[]>>({});
   const [historyChangesByRoom, setHistoryChangesByRoom] = useState<ChannelController["historyChangesByRoom"]>({});
@@ -184,9 +186,10 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       ...room, ...settingsByRoom[room.id], picture: settingsByRoom[room.id]?.picture ?? undefined,
       voiceBitrate: settingsByRoom[room.id]?.voiceBitrate ?? DEFAULT_ROOM_VOICE_BITRATE,
       relayCapacity: settingsByRoom[room.id]?.relayCapacity ?? DEFAULT_RELAY_CAPACITY }));
-  const state = snapshotSchema.parse({ channel: { id: "sample", ...site, ownerId: "sample-ada", roomCreationPolicy: "ordinary", hostingMode: "lightweight", historyWindow: 1000, userCount: users.length,
-    rooms, can: ["create_room", "manage_site"] }, users: users.map(({ avatar: _avatar, ...user }) => user),
-    sessions: [...users.map(user => ({ id: `${user.id}-session`, userId: user.id, online: user.id !== "sample-iris", ...PRODUCT_VERSION })),
+  const listedUsers = users.filter(user => !unlistedUsers.has(user.id));
+  const state = snapshotSchema.parse({ channel: { id: "sample", ...site, ownerId: "sample-ada", roomCreationPolicy: "ordinary", hostingMode: "lightweight", historyWindow: 1000, userCount: listedUsers.length, directoryVersion,
+    rooms, can: ["create_room", "manage_site"] }, users: users.map(({ avatar: _avatar, ...user }) => ({ ...user, ...(unlistedUsers.has(user.id) ? { unlisted: true } : {}) })),
+    sessions: [...users.filter(user => user.id !== "sample-iris").map(user => ({ id: `${user.id}-session`, userId: user.id, online: true, ...PRODUCT_VERSION })),
       { id: appSessionId, userId: "sample-ada", online: true, ...PRODUCT_VERSION }],
     publications: Object.keys(voiceByRoom).map(roomId => ({ audience: [], id: `voice-${roomId}`, kind: "voice", roomId,
       sessionId: "sample-ada-session", userId: "sample-ada", paused: false })),
@@ -224,9 +227,15 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     updateProfile: async (value: ProfileUpdate) => setProfile(previous => ({
       name: value.name ?? previous.name, avatar: value.avatar === undefined ? previous.avatar : value.avatar,
     })),
+    hideOfflineMember: async (userId: string) => {
+      if (userId !== "sample-iris") throw new Error("user_online");
+      setUnlistedUsers(previous => previous.has(userId) ? previous : new Set(previous).add(userId));
+      setDirectoryVersion(previous => previous + 1);
+      received();
+    },
     state, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
     loadProfiles: async (ids: readonly string[]) => users.filter(user => ids.includes(user.id)),
-    queryProfiles: query => queryPreviewProfiles(users, query),
+    queryProfiles: query => queryPreviewProfiles(query.query?.trim() ? users : listedUsers, query),
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, pending, attachments, sendMessage: onSend,
     readByRoom: {}, roomOpenFailures: new Map(), markRead: () => {}, loadMessage: async () => {},
     quality, setQuality, encodingExecution, setEncodingExecution, captureOptions,
