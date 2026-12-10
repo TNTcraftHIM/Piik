@@ -1,21 +1,21 @@
 use crate::{
     access::{RoomPermission, RoomState},
+    host::{RoomRecipient, RoomResult, SourceHandoff},
     history::{HistoryRequest, MessageDraft, MAX_HISTORY_SEQ},
     identity::{Endpoint, Member},
     publication::Publication,
     routes::{ActivityScope, ByteTree, RelayLimits},
     transport::{pair, Flow},
     wire::{
-        ViewSource, validate_video_settings, AudienceState, FlowState, Kind, PublicationAudience,
-        Permission, PublicationInfo, Room, RoomAccess, VideoSettings, VoiceInfo,
+        validate_video_settings, AudienceState, Command, FlowState, Kind,
+        PublicationAudience, PublicationInfo, RoomAccess, VideoSettings, ViewSource, VoiceInfo,
     },
 };
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[cfg(test)]
-use crate::publication::SCREEN_PREPARE_MS;
+use crate::{host::RoomSnapshot, publication::SCREEN_PREPARE_MS};
 
 const REQUIRED_REPAIR_MS: u64 = 5_000;
 
@@ -46,24 +46,6 @@ struct Activity {
     next_interaction_at: u64,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
-pub struct SourceHandoff {
-    pub predecessor: ViewSource,
-    pub target: ViewSource,
-}
-
-fn read_handoffs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SourceHandoff>, D::Error> {
-    #[derive(Deserialize)]
-    struct Handoff {
-        predecessor: crate::wire::ViewSourceHint,
-        target: crate::wire::ViewSourceHint,
-    }
-
-    Ok(Vec::<Handoff>::deserialize(d)?.into_iter().filter_map(|hint| {
-        Some(SourceHandoff { predecessor: hint.predecessor.0?, target: hint.target.0? })
-    }).collect())
-}
-
 #[derive(Clone)]
 struct FileObservation {
     id: Uuid,
@@ -89,8 +71,8 @@ struct Watch {
 /// domain identities nor creates physical peer connections.
 #[derive(Clone)]
 pub struct RoomRuntime {
-    pub(crate) history_lineage: Uuid,
-    pub(crate) last_message_seq: u64,
+    history_lineage: Uuid,
+    last_message_seq: u64,
     policy: RoomState,
     activity: BTreeMap<Uuid, Activity>,
     // Derived from the current Domain endpoint bindings and this room's actual activity.
@@ -99,80 +81,247 @@ pub struct RoomRuntime {
     watch_activities: BTreeMap<Uuid, Watch>,
     writer: Option<(Uuid, crate::wire::HostingMode)>,
     transit: Option<crate::host::ServiceEndpoint>,
-    pub(crate) transit_policy: crate::host::TransitPolicy,
-    pub(crate) disconnected_pairs: BTreeSet<(Uuid, Uuid)>,
+    transit_policy: crate::host::TransitPolicy,
+    disconnected_pairs: BTreeSet<(Uuid, Uuid)>,
     delivery_frontiers: Vec<crate::routes::DeliveryFrontier>,
     repair_at: Option<u64>,
     failed_data_pairs: BTreeSet<(Uuid, Uuid)>,
     files: crate::file_room::FileRoom,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomSnapshot {
-    pub watch_activities: Vec<crate::wire::WatchActivity>,
-    pub watch_subscriptions: Vec<crate::wire::WatchSubscription>,
-    pub watch_bytes: Vec<crate::wire::WatchBytePlan>,
-    pub files: Vec<crate::file_room::FilePlan>,
-    pub room: Room,
-    pub publications: Vec<PublicationInfo>,
-    pub voice: Vec<VoiceInfo>,
-    pub subscriptions: Vec<Uuid>,
-}
-
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomRecipient {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub helper_session_id: Option<Uuid>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_handoffs")]
-    pub handoffs: Vec<SourceHandoff>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transit_endpoint: Option<crate::host::ServiceEndpoint>,
-    pub watch_subscriptions: Vec<crate::wire::WatchSubscription>,
-    pub watch_bytes: Vec<crate::wire::WatchBytePlan>,
-    /// What the room's writer lets this recipient ask for.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub can: Vec<Permission>,
-    pub reading: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_availability: Option<crate::wire::FileAvailability>,
-    pub relay_override: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub members: Option<Vec<Uuid>>,
-    pub files: Vec<crate::file_room::FilePlan>,
-    pub subscriptions: Vec<Uuid>,
-}
-
-impl RoomRecipient {
-    pub(crate) fn screen_helper(&self, publication: Uuid, kind: Kind) -> Option<Uuid> {
-        self.helper_session_id.filter(|_| kind == Kind::Screen && self.subscriptions.contains(&publication))
+impl RoomRuntime {
+    pub(crate) fn history_lineage(&self) -> Uuid {
+        self.history_lineage
     }
 
-    pub fn reads(&self) -> bool {
-        self.can.contains(&Permission::Read)
+    pub(crate) fn last_message_seq(&self) -> u64 {
+        self.last_message_seq
     }
 
-    pub fn manages(&self) -> bool {
-        self.can.contains(&Permission::Manage)
+    pub(crate) fn seed_history(&mut self, history_lineage: Uuid, last_seq: u64) -> Result<(), &'static str> {
+        if history_lineage.is_nil() || last_seq > MAX_HISTORY_SEQ {
+            return Err("invalid_history_seed");
+        }
+        self.history_lineage = history_lineage;
+        self.last_message_seq = last_seq;
+        Ok(())
     }
 
-    pub(crate) fn transits_bytes(&self) -> bool {
-        self.files
-            .iter()
-            .any(|file| file.upstream.is_some() && !file.downstream.is_empty())
-            || self
-                .watch_bytes
-                .iter()
-                .any(|plan| plan.upstream.is_some() && !plan.downstream.is_empty())
+    pub(crate) fn advance_history(&mut self, seq: u64) {
+        self.last_message_seq = self.last_message_seq.max(seq);
     }
 
-    /// This session receives or supplies the bytes of a file or of a watched video.
-    pub(crate) fn receives_or_supplies_bytes(&self, session: Uuid) -> bool {
-        self.files.iter().any(|plan| plan.receiving || plan.source_id == Some(session))
-            || self.watch_bytes.iter().any(|plan| plan.receiving || plan.source.session_id == session)
+    pub(crate) fn set_network_policy(
+        &mut self,
+        disconnected_pairs: &BTreeSet<(Uuid, Uuid)>,
+        transit_policy: crate::host::TransitPolicy,
+    ) {
+        self.disconnected_pairs.clone_from(disconnected_pairs);
+        self.transit_policy = transit_policy;
     }
 }
+
+pub(crate) struct RoomOperation {
+    pub result: RoomResult,
+    pub history: Option<HistoryRequest>,
+    pub policy_changed: bool,
+}
+
+impl RoomRuntime {
+    /// Only domain-authenticated context reaches this shared room dispatch.
+    pub(crate) fn command(
+        &mut self,
+        member: Member,
+        session: Uuid,
+        command: Command,
+        endpoints: &BTreeMap<Uuid, Endpoint>,
+    ) -> Result<RoomOperation, &'static str> {
+        let mut op = RoomOperation {
+            result: RoomResult::Done,
+            history: None,
+            policy_changed: false,
+        };
+        let needs_peer = matches!(&command,
+            Command::Publish { .. } | Command::Subscribe { enabled: true, .. }
+            | Command::Voice { joined: true, .. } | Command::FileOffer { available: true, .. }
+            | Command::FileReceive { enabled: true, .. }
+            | Command::JoinWatch { mode: Some(crate::wire::WatchMode::Peer), .. });
+        if needs_peer && !endpoints.get(&session).is_some_and(Endpoint::online_peer) {
+            return Err("peer_transport_unavailable");
+        }
+        match command {
+            Command::Browse { active, .. } => self.browse(member, session, active)?,
+            Command::ObserveFiles {
+                observation_id,
+                keys,
+                ..
+            } => self.observe_files(member, session, observation_id, keys)?,
+            Command::FileOffer {
+                message_seq,
+                attachment_id,
+                available,
+                ..
+            } => {
+                op.history =
+                    self.file_command(member, session, message_seq, attachment_id, true, available)?
+            }
+            Command::ByteBranchRefused { target, downstream_id, .. } =>
+                self.refuse_byte_branch(member, session, target, downstream_id)?,
+            Command::ForwardingAvailable { kind, .. } => self.forwarding_available(session, kind),
+            Command::FileReceive {
+                message_seq,
+                attachment_id,
+                enabled,
+                ..
+            } => {
+                op.history =
+                    self.file_command(member, session, message_seq, attachment_id, false, enabled)?
+            }
+            Command::UpdateRoom {
+                name,
+                icon,
+                picture,
+                access,
+                hidden,
+                password,
+                voice_bitrate,
+                relay_capacity,
+                allow_service_relay,
+                ..
+            } => {
+                if relay_capacity == Some(Some(0)) {
+                    return Err("invalid_relay_capacity");
+                }
+                let appearance = crate::RoomAppearance {
+                    icon: icon.unwrap_or_else(|| self.policy().appearance.icon.clone()),
+                    picture: picture.unwrap_or_else(|| self.policy().appearance.picture.clone()),
+                };
+                self.update(
+                    member,
+                    name.unwrap_or_else(|| self.policy().name.clone()),
+                    appearance,
+                    access.unwrap_or(self.policy().access),
+                    hidden.unwrap_or(self.policy().hidden),
+                    password,
+                    voice_bitrate,
+                )?;
+                if let Some(capacity) = relay_capacity {
+                    self.set_default_relay_capacity(capacity);
+                }
+                if let Some(allowed) = allow_service_relay {
+                    self.set_service_relay_preference(allowed);
+                }
+                op.policy_changed = true;
+            }
+            Command::RelayCapacity { capacity, .. } => {
+                self.set_relay_capacity(member, session, capacity)?
+            }
+            Command::RoomInvite { .. } => {
+                op.result = RoomResult::Invite {
+                    key: self.invite(member)?,
+                };
+                op.policy_changed = true;
+            }
+            Command::GetRoomInvite { .. } => {
+                op.result = RoomResult::InviteState {
+                    invitation: self.invitation(member)?,
+                };
+            }
+            Command::StartWatch {
+                previous_id,
+                id,
+                replace_id,
+                source,
+                playback,
+                byte_source,
+                ..
+            } => self.start_watch(
+                member,
+                session,
+                id,
+                replace_id,
+                source,
+                playback,
+                byte_source,
+                endpoints,
+                previous_id,
+            )?,
+            Command::UpdateWatch { id, playback, .. } => {
+                self.update_watch(member, session, id, playback)?
+            }
+            Command::SetWatchByteSource {
+                id, byte_source, ..
+            } => self.set_watch_byte_source(member, session, id, byte_source, endpoints)?,
+            Command::ReportWatchViewing { id, mode, state, .. } => self.report_watch_viewing(member, session, id, mode, state)?,
+            Command::JoinWatch { id, mode, .. } => self.join_watch(member, session, id, mode)?,
+            Command::StopWatch { id, successor_screen_id, .. } => {
+                if let Some(next) = successor_screen_id {
+                    if !self.publication(next).is_some_and(|p| p.kind == crate::wire::Kind::Screen && p.user_id == member.user_id) {
+                        return Err("publication_unavailable");
+                    }
+                    if self.watch_owner(id) == Some(session) {
+                        self.handoff(crate::wire::ViewSource::Watch(id), crate::wire::ViewSource::Screen(next));
+                    }
+                }
+                self.stop_watch(member, session, id)?;
+            }
+            Command::Publish { publication } => self.publish(
+                member,
+                session,
+                publication.id,
+                publication.kind,
+                publication.video_settings,
+                publication.source,
+                publication.previous_id,
+            )?,
+            Command::Unpublish { publication_id, successor_watch_id } => {
+                if let Some(next) = successor_watch_id {
+                    self.authorize(member, crate::RoomPermission::Read)?;
+                    if self.watch_user(next) != Some(member.user_id) || !self.publication(publication_id).is_some_and(|p| p.kind == crate::wire::Kind::Screen) {
+                        return Err("watch_identity_conflict");
+                    }
+                    if self.publication(publication_id).is_some_and(|p| p.session_id == session) {
+                        self.handoff(crate::wire::ViewSource::Screen(publication_id), crate::wire::ViewSource::Watch(next));
+                    }
+                }
+                self.unpublish(session, publication_id)?;
+            }
+            Command::SetScreenDirectLimit {
+                publication_id,
+                limit,
+            } => self.set_screen_direct_limit(session, publication_id, limit)?,
+            Command::SetTitle {
+                publication_id,
+                title,
+            } => self.set_title(session, publication_id, title)?,
+            Command::SetPaused {
+                publication_id,
+                paused,
+            } => {
+                self.set_paused(session, publication_id, paused)?;
+            }
+            Command::TransferSource {
+                publication_id,
+                to_session_id,
+            } => self.transfer_source(member, session, publication_id, to_session_id, endpoints)?,
+            Command::Subscribe {
+                publication_id,
+                enabled,
+            } => {
+                self.subscribe(member, session, publication_id, enabled)?;
+            }
+            Command::Voice {
+                joined,
+                muted,
+                deafened,
+                ..
+            } => self.set_voice(member, session, joined, muted, deafened)?,
+            _ => return Err("invalid_room_command"),
+        }
+        Ok(op)
+    }
+}
+
 
 impl RoomRuntime {
     pub fn new(policy: RoomState) -> Self {
