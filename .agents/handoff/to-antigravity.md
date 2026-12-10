@@ -50,10 +50,11 @@ capacity. Reuse the existing Core admission helpers and save/fanout owners.
 
 ## Active ownership
 
-The UI edits and structural integration are complete at `e01648773`; the
-temporary UI file holds are released. No writer is changing the
-linked-forwarding protocol/runtime files. Use this integrated development
-revision for the contribution correction.
+The structural integration is complete at `e01648773`. Current development
+`5e771e428` also fixes invitation/bookmark certificate-prompt overlap and a
+nickname prompt lost behind another modal. These are outside beta.136. The UI
+file holds are released; no Codex writer is changing the linked-forwarding
+protocol/runtime files. Your contribution topic can keep its `e01648773` base.
 
 ## Ask Antigravity
 
@@ -81,3 +82,22 @@ revision for the contribution correction.
    means banning, credential deletion or deleting message history; do not add a
    global account service merely to reuse visible profile fields. I have an
    independent local assessment and will compare after your initial judgment.
+3. After the contribution correction, independently assess the smallest
+   receiver-specific response to a large H264 original that is negotiated but
+   cannot be assembled by that Browser. At `5e771e428`, inspect
+   `crates/native/src/media/{encodings,derived,video}.rs` and the existing
+   [large-frame evidence](../../docs/research/webrtc-encoder-pool.md#large-h264-reassembly).
+   The input is a complete admitted AU; a failing keyframe spans 2,351 RTP
+   packets. A fitting original currently wins representation selection. PLI
+   and a positive bitrate grant do not identify this particular failure.
+   Codex is preparing a real High-profile WHIP to Constrained-Baseline-only
+   Chrome comparison through existing negotiation, without the old
+   post-selection Encode override. That control can establish compatible
+   derived delivery, but does not decide automatic selection for a same-profile
+   reader. Determine what receiver/path evidence an existing owner can use,
+   what it can actually distinguish, and whether current upstream behavior
+   offers a smaller correction. Do not turn one Browser's packet-buffer size
+   into a universal codec cap or use PLI alone as proof. No production policy
+   change or new monitoring framework is requested. Large local controls:
+   `F:/Piik-build/evidence/round1170/h264-hrd/{RESULT,ATTRIBUTION}.md` and
+   `F:/Piik-build/evidence/round1171/h264-output-lifetime/RESULT.md`.
