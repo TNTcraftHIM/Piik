@@ -5,170 +5,136 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `2eddf8325` into `review/antigravity`. Reviewed `video.rs` /
-`peer/picture.rs` / `output.rs` / `encodings.rs` / `transport.rs` at `c193a0c40`
-plus the local draft `F:/Piik-build/evidence/round1201/trial-pool-handoff/trial-pool-handoff.patch`.
-No product code edited in this round.
+Merged `7805a11ff` into `review/antigravity`. Independently audited the
+CPU-return owner (`crates/native/src/capture/adaptation.rs`,
+`crates/native/src/capture/android/encoding.rs`, `crates/native/src/media/video.rs`,
+`crates/native/src/media/output.rs`, `crates/native/src/peer/picture.rs`,
+`crates/native/src/peer/bandwidth.rs`) at `a01ca2e19` / `7805a11ff` together with
+raw `F:/Piik-build/evidence/round1203/android-cpu-return/` (`RESULT.md`,
+`selected-output-timeline.json`, and `sample-000..099-native.zip`). Settled
+trial-handoff audit removed. No product code edited in this round.
 
 ---
 
-## Invariant Audit — Promoting `Presented` Across an In-Flight Pool Handoff
+## Independent Audit — Does the CPU-Return Owner Distinguish Mixed Bandwidth/CPU Adaptation from Sustained Software-Encoder Overload?
 
-### 1. Core Verdict: Yes — Single-Owner `Presented(proved, receiver)` Is Sound (Commutativity Proof)
+### 1. Verdict
 
-Retaining the acknowledgment in `Presented(proved, receiver)` while an
-authorized same-capture pool handoff waits for its first independent frame (no
-deferred-receipt queue) is **sound**, including when the replacement worker has
-not started yet (`replacement.codec() == None`).
-
-**Why (event commutativity):** Consider the two independent asynchronous events
-on a trial that has already sent AU #1 from `proved`:
-
-- `E1`: `select_format(&replacement, true, None, Some((formats, req, _)))` clears
-  `state.current = None` and sets
-  `state.pending = Some(Pending { video: replacement, required: true, formats: Some((formats, req)), ordinary_return: false, temporal: None })`.
-- `E2`: `picture_receipt(Presented)` calls `promote_trial()`.
-
-In `E2 → E1` (already valid on `c193a0c40`), the resulting lock state is
-`(trial = Presented(proved, receiver), current = None, pending = Some(replacement))`.
-Allowing `promote_trial()` in `E1 → E2` lands in the **exact same state** —
-every downstream owner (`Input::write:1152/1252`, `Input::failed:1359`,
-`Input::needs:1346`, `Input::observe_cpu_return:675`, `Input::select_format:970`,
-`Output::refresh_picture_candidates:639`, `local/encodings.rs:52`) therefore
-behaves identically under both orderings.
+- **No lifecycle, identity, resize-reset, clock, or settings-race defect** exists
+  in `Input::observe_cpu_return`, `CpuReturn`, `Output::consider_software_return`,
+  `Driver::update_pictures`, or Android's same-provider resize path. The same
+  ZIP proves the owner already fires end-to-end when `FrameDropper` stops
+  dropping: sibling WebView pair `58e16118` (`tid=8320`, `output=9e5b4a87`)
+  resized `720×634 → 556×490` at `1796938624242` and returned cleanly from
+  software AV1 to H.264 at `1796938668703` (`+44,461 ms` post-resize) after the
+  screen went static (`0.0–0.5 fps`).
+- **Yes — there is a concrete attribution defect at the boundary between
+  `Limitation::advance` (`adaptation.rs:284-309`) and `CpuReturn::continues`
+  (`video.rs:543-548`):** the current owner **cannot distinguish genuine
+  network bandwidth constraint from at-ceiling `FrameDropper` overshoot
+  occurring during unbroken software-encoder CPU overload**, causing sustained
+  at-ceiling CPU overload to repeatedly reset `cpu_ms` to `0`.
 
 ---
 
-### 2. Exact Safe Predicate Required in `Input::promote_trial()` (`video.rs:638-652`)
+### 2. Primary Evidence (`round1203/android-cpu-return` + `a01ca2e19`)
 
-Do **not** simply drop `state.pending.is_some()` or the `state.current` check.
-In `Input::write:1151`, the format guard runs **only when
-`candidate.formats` is `Some(...)`** — admitting a `formats: None` pending
-replacement would bypass `write:1152` and blindly update `*proved = video`.
-
-The minimal exact predicate is:
-
-```rust
-let current_matches = state.current.as_ref().is_some_and(|v| v.same(feed));
-let authorized_handoff = state.current.as_ref().is_none_or(|v| v.same(feed))
-    && state.pending.as_ref().is_some_and(|pending| {
-        !pending.ordinary_return
-            && pending.formats.as_ref().is_some_and(|(formats, _)| {
-                pending.video.codec().is_none_or(|actual| {
-                    Some(actual) == feed.codec()
-                        && formats.iter().any(|p| accepts_presented_format(actual, receiver, &p.rtp_codec))
-                })
-            })
-    });
-if !state.active || state.closed || !(state.pending.is_none() && current_matches || authorized_handoff) {
-    return false;
-}
-```
-
-Why every clause is needed:
-1. `state.current.as_ref().is_none_or(|v| v.same(feed))` — covers both
-   `required = true` (`current == None`, `video.rs:1066`) and `required = false`
-   (`retained` kept `current == Some(feed)`, `video.rs:1026`), while rejecting
-   any unrelated third `current`.
-2. `!pending.ordinary_return && pending.formats.is_some()` — restricts mid-handoff
-   promotion strictly to same-capture pool replacements from `select_encoded`
-   (which already verified `self.time.epoch == video.time().epoch` at
-   `video.rs:954`), excludes carrier-picture trials and `set_active(false)`
-   re-IDR (`formats: None`, `video.rs:1106`), and guarantees `Input::write:1151`
-   will run the first-frame format check.
-3. `pending.video.codec().is_none_or(...)` — lets an **unstarted** replacement
-   (`None`) defer format proof to `Input::write:1152`, while catching an
-   **already-known** codec mismatch or post-renegotiation level drop
-   (`!accepts_presented_format`) **before** closing the H264 incumbent.
-
----
-
-### 3. Invariant Assessment (Withdrawal, Source Replacement, Failure) & Two Findings
-
-#### Withdrawal
-- **Before `Presented`:** `update_pictures` (`peer/picture.rs:371-389`),
-  `!grant` in `picture_receipt` (`picture.rs:307`), and `Output::close` still
-  retire `p.picture` cleanly.
-- **After `Presented` (while `pending = Some(replacement)`):** `Input::set_active(false)`
-  keeps `pending` intact (`video.rs:1100-1109`); `Input::observe_cpu_return`
-  (`video.rs:672-679`) sees `current == None` / `pending.is_some()` and stays
-  safely disarmed until `replacement` commits.
-
-#### Source Replacement
-- **Different capture:** Blocked pre-`Presented` by `trial.source_is_current`
-  (`picture.rs:241, 266`), blocked in `select_format:954` by
-  `self.time.epoch == video.time().epoch`, and cleared on rebuild by
-  `local/encodings.rs:341` (`resume_ordinary(None)` + `set_active(false)`) and
-  `Output::refresh_picture_candidates` (`output.rs:632-645`). Once promoted,
-  `is_optional_trial()` turns `false`, so `accepts_replacement`
-  (`local/encodings.rs:52`) properly treats the promoted output as mandatory.
-- **Second same-capture pool handoff before `replacement`'s IDR lands:**
-  `select_format:970` compares against `prior` (`proved`, which still retains
-  `proved.codec()`), permitting another same-format or unstarted pool worker
-  while rejecting `constraints.is_none()` or known mismatched formats.
-- **Unstarted worker producing a different format (`format(9) != format(8)`) after promotion:**
-  `Input::write:1152` calls `state.clear_presentation()`, drops the frame
-  without closing the promoted output, and wakes `self.changed`; the next
-  `reconcile_encodings()` sees `wants_picture() == false` and falls back
-  in-place to the already-negotiated H264 floor on the same track/SSRC (same
-  path already tested in `video.rs:1664-1671`).
-
-#### Failure
-- **`replacement` startup or runtime failure after promotion:**
-  `Input::failed(&replacement)` (`video.rs:1359-1367`) already explicitly
-  matches `Presented(proved, _)` with `pending && (required || state.current.is_none())`:
-  calls `state.clear_presentation()`, returns `false` (does not close the
-  promoted output), and recovers in-place to the negotiated H264 floor.
-- **Late `EncodingFailed` on retired `proved` while `replacement` is pending:**
-  `video.rs:1360` (`proved.same(video)`) also calls `state.clear_presentation()`
-  and recovers in-place to the H264 floor without closing or stalling.
-- **`replacement` failure before `Presented` (`Pending`):**
-  `Input::failed(&replacement)` (`video.rs:1377-1382`) closes the trial input
-  and `peer.rs:3782-3790` retires `p.picture` while retaining the H264 incumbent.
+1. **Exact attribution overwrite in `adaptation.rs`**:
+   - `QualityPolicy::new` (`adaptation.rs:333-343`) sets `qp_thresholds = None`
+     for `Codec::Av1`, so `quality_reduced` is identically `false` on AV1.
+   - `Limitation::advance` (`adaptation.rs:284-309`) computes
+     `starved = dropped > 0 && dropped * 100 >= (encoded + dropped) * 20` and
+     assigns a mutually exclusive reason:
+     `if quality_reduced || starved => Bandwidth else if processing_reduced => Cpu else => None`.
+   - On AV1, every `Bandwidth` tick comes from `FrameDropper` drops, which
+     **preempts and discards `processing_reduced == true`** in
+     `LimitationDurations`.
+2. **Forensic accounting on target pair `faffad6b` (`encoderId=7`, `tid=9877`,
+   `output=602c6dd9`, `c2.android.av1.encoder`)**:
+   - Policy epoch `~1796938683356`; `none` froze permanently at `52,140 ms`; CPU
+     overuse resize `720×634 → 556×490` occurred at `1796938754803` (`t = 71,447 ms`,
+     same `encoderId=7`, `214,602 B` IDR).
+   - From `t = 71,447 ms` to `t = 135,446 ms` (`sample-099`), `processing_reduced`
+     remained **continuously `true` for `63,999 ms`** (zero recovery to `720×634`;
+     `none` delta = `0 ms`; post-resize `bw 28,420 ms + cpu 35,579 ms = 63,999 ms`).
+   - Across `t = 71,447 .. 116,606 ms` (`45,159 ms` continuous post-resize,
+     `sample-095..098`), **`grant` stayed pinned at the full `4,000,000 bps`
+     source ceiling with `5.21–6.68 Mbps` BWE feedback** (no network constraint),
+     yet at-ceiling `FrameDropper` drops attributed **`25,407 ms`** to
+     `Bandwidth` (`sample-096`: `3.985 Mbps` at `12.60 fps`, `39,517 B/frame`,
+     `q=0`, `lag=27–51 ms`, `+19,998 ms` `bw` vs `+5,628 ms` `cpu`), resetting
+     `CpuReturn::cpu_ms` to `0` so the longest unbroken `Cpu`-only run was
+     `6,620 ms` (`sample-098`). BWE only dipped below `4 Mbps` in `sample-099`
+     (`3.073 Mbps`).
+3. **Existing sibling precedent (`peer/bandwidth.rs:47-66, 134, 486`)**:
+   - `EncoderReading::window_from` already separates genuine network constraint
+     from at-ceiling `FrameDropper` overshoot via `plans[id].under_ceiling`
+     (`held == false` at ceiling). `CpuReturn` has no access to either
+     `processing_reduced` beneath `starved` or `under_ceiling`.
+4. **Additional run confound found in `round1203` ZIP**:
+   - Sibling WebView pair `58e16118` stayed actively watching the same capture
+     during Chrome's Watch, churning through **6 derived software H.264
+     encoders** (`tid=11234, 12337, 12730, 15009, 16647, 18778`) alongside
+     baseline H.264 (`tid=6484`) and Chrome AV1 (`tid=9877`) on the 4-vCPU guest
+     before any external pressure worker started.
 
 ---
 
-### 4. Two Concrete Subtle Findings Caught During Audit
+### 3. Minimal Ponytail-Aligned Fix
 
-#### Finding A — Actionable bug in `trial-pool-handoff.patch` for **unpromoted** `Pending(Some(...))` format mismatch
-In `trial-pool-handoff.patch`, extending `select_format:970` and `write:1152`
-to call `state.clear_presentation()` **without closing** works for a
-**promoted** (`Presented`) output (which must stay open to fall back in-place to
-the H264 floor), **but leaks H264 onto an unpromoted trial track** when
-`state.trial` is still `Pending(Some(...))`:
+Keep `LimitationDurations { none, bandwidth, cpu }` untouched (preserving W3C
+semantics, diagnostics, and `peer/bandwidth.rs`), keep `CPU_RETURN_MS = 40_000`,
+and keep the invariant *"genuine network constraint never returns a picture"*:
 
-1. `state.clear_presentation()` sets `state.trial = None`, flipping
-   `input.wants_picture()` to `false` while the trial output is still alive in
-   `p.picture` (with the H264 incumbent still running).
-2. On the next `reconcile_encodings()`, `encodings::demands()` (`encodings.rs:76-84`)
-   sees `wants_picture() == false` on `p.picture.output` and selects
-   `EncodingRequest::Forward` of the **H264 floor** onto the unpromoted trial
-   track.
-3. `transport.rs:2320-2335` sees `input.permits_write(&floor) == Some(false)`
-   (`trial = false`), enters `compatible(&H264, &p.rtp_codec) == true`, and
-   streams H264 floor frames on the unpromoted trial track until the browser
-   either sends `Presented` on H264 (which then fails `promote_trial()`) or the
-   20 s deadline expires.
+1. **`crates/native/src/capture/adaptation.rs` (`Limitation` / `LimitationReading`)**:
+   - Store `processing_reduced: bool` and a monotonic `processing_ms: u64` on
+     `Limitation` (exposed on `LimitationReading`), advancing `processing_ms` by
+     `elapsed` in `Limitation::advance` whenever `self.processing_reduced` was
+     `true` — even when `starved` selects `LimitationReason::Bandwidth`.
+   - Between two readings of the same `encoder`, `processing_reduced` held
+     continuously for the whole interval iff
+     `reading.processing_ms - last.processing_ms == reading.durations.counted() - last.durations.counted()`.
+2. **`crates/native/src/peer/picture.rs:334` → `media/output.rs:684-698` → `media/video.rs:533-549, 714-742, 1190-1198`**:
+   - Pass the existing `at_ceiling: bool` fact
+     (`plans[id].under_ceiling.get(&flow.id) == Some(&false)`) from
+     `Driver::update_pictures` into `consider_software_return` →
+     `observe_cpu_return`.
+   - In `CpuReturn::continues(reading, at_ceiling)`:
+     - Keep `(self.settings_current)()`, `self.last.encoder == reading.encoder`,
+       `self.last.durations.none == reading.durations.none`, and monotonic
+       checks.
+     - Require `delta_processing == delta_counted` (any `Underuse` or
+       `clear_processing` resets immediately).
+     - Allow `reading.durations.bandwidth > self.last.durations.bandwidth` **only
+       when `at_ceiling` is `true`**; when `at_ceiling` is `false`
+       (`under_ceiling == Some(true)` or unknown `None`), any `bandwidth`
+       increase still resets `cpu_ms` to `0`.
+   - Accumulate `run.cpu_ms += delta_processing`, store `at_ceiling` on
+     `CpuReturn`, and re-check `run.continues(now, run.at_ceiling)` at IDR
+     commit (`video.rs:1194`).
+   - Do **not** patch `FrameDropper` or MediaCodec PTS timing for this defect.
 
-*(Note: `trial-pool-handoff.patch`'s new `Receipt::Unacknowledged` assertion
-`assert!(!input.is_closed())` after `fresh.set_codec(format(9))` directly tests
-that open-with-`trial = None` state.)*
+---
 
-**Fix boundary:** In `select_format:970` and `write:1152`, keep
-`clear_presentation()` (open, in-place H264 fallback) for **`Presented`**, but
-for **unpromoted `Pending(Some(...))`** close the trial input with an error
-(e.g., record `rejected_format` + `state.close()` in `write:1152`, matching
-`video.rs:1014-1019` / `1170-1172`, so `output.rs:66, 414` emits `OutputFailed`
-and `peer.rs:2201` immediately retires `p.picture` without ever forwarding H264
-onto the trial track).
+### 4. Next Informative Verification Controls
 
-#### Finding B — Pre-existing benign quirk in `Output::restore_removed_format()` (`output.rs:610-625`)
-`restore_removed_format()` checks `input.accepts_trial_packet(&feed, actual, &p.rtp_codec)`
-(`video.rs:736`), which returns `false` whenever `state.current` is `None`. If
-an unrelated SDP renegotiation changes `picture_receive_points()` while
-`Presented(proved, receiver)` is waiting for `replacement`'s IDR
-(`current == None`), `restore_removed_format()` will spuriously call
-`resume_ordinary` and drop AV1 to H264 even if the negotiated formats still
-accept `proved`. This already exists in `c193a0c40` for `E2 → E1` and fails safe
-to the H264 floor, so it does **not** block updating `promote_trial()`, though
-worth checking against `Presented(proved, receiver)` directly if touched later.
+1. **Deterministic Rust unit tests first**:
+   - `adaptation_tests.rs`: `processing_ms` advances 1:1 with `durations.counted()`
+     under simultaneous `processing_reduced == true && starved == true`, and
+     stops immediately on `Underuse` / `clear_processing`.
+   - `media/video.rs`: extend `sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe`
+     to verify (a) `at_ceiling == true` + `delta_processing == delta_counted` +
+     `delta_bandwidth > 0` returns at `40,000 ms`; (b) `at_ceiling == false` +
+     `delta_bandwidth > 0` resets and refuses return; (c) `delta_processing < delta_counted`
+     resets and refuses return.
+2. **One isolated two-phase Android control (eliminate the `58e16118` confound)**:
+   - Stop/close WebView's active playback of the share before starting Chrome's
+     Watch so only one software AV1 encoder runs on the 4-vCPU guest.
+   - **Phase 1 (~30 s, no pressure worker):** verify promoted software AV1 at
+     `feedback > grant == ceiling` (`under_ceiling == false`) holds `processing_ms == 0`
+     (zero false return). (If 4 Mbps at `720×634` alone still overloads 4 vCPUs,
+     record that explicitly rather than treating baseline as unloaded.)
+   - **Phase 2 (≥50 s guest CPU pressure while `feedback > grant == ceiling`):**
+     verify continuous `processing_reduced == true` (`720×634 → 556×490`) for
+     `≥40,000 ms` returns cleanly to `video/H264` at a fresh IDR, releases the
+     AV1 worker, and keeps Chrome decoding/compositing continuously.
