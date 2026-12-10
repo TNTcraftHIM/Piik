@@ -14,10 +14,16 @@ import { screenAudience } from "../src/client/channel/presentation";
 
 const t = (key: CopyKey) => key;
 
+const floatingPanelControl = vi.hoisted(() => ({
+  open: true,
+  setOpen: null as ((open: boolean) => void) | null,
+}));
+
 vi.mock("../src/client/components/living/FloatingPanel", async () => {
   const { useEffect } = await import("react");
   return { FloatingPanel({ children, onOpenChange }: { children: ReactNode; onOpenChange(open: boolean): void }) {
-    useEffect(() => onOpenChange(true), [onOpenChange]);
+    floatingPanelControl.setOpen = onOpenChange;
+    useEffect(() => onOpenChange(floatingPanelControl.open), [onOpenChange]);
     return children;
   } };
 });
@@ -85,6 +91,59 @@ describe("connection sampling lifetime", () => {
     } finally {
       await act(() => root.unmount());
       vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("cleans up sampling on close, ignores inactive channel churn, and reopens with current channel state", async () => {
+    const { state, roomId, sessionId, topology } = channelConnectionPreview("room-links");
+    const room = state.channel.rooms.find(room => room.id === roomId)!;
+    room.available = true;
+    room.can = ["read"];
+    room.delivery = { bindingId: "binding", hostSessionId: "host" };
+    const firstSignals: AbortSignal[] = [];
+    const secondTopology = vi.fn((_room: string, _source: string | undefined, signal: AbortSignal) => {
+      firstSignals.push(signal);
+      return Promise.resolve(topology);
+    });
+    const firstChannel = {
+      state, sessionId, screenInputs: new Map(), ownedScreens: new Set(), watchPlayers: new Map(),
+      roomTopology: (_room: string, _source: string | undefined, signal: AbortSignal) => {
+        firstSignals.push(signal);
+        return new Promise<typeof topology>(() => {});
+      },
+      connectionMetrics: vi.fn(async () => ({ samples: [], unavailable: false })),
+    } as unknown as ChannelController;
+    const secondChannel = {
+      ...firstChannel,
+      roomTopology: secondTopology,
+      connectionMetrics: vi.fn(async () => ({ samples: [], unavailable: false })),
+    } as unknown as ChannelController;
+    const { root } = mountReactDOM();
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    floatingPanelControl.open = true;
+    try {
+      await act(() => root.render(createElement(ChannelConnections, { roomId, channel: firstChannel })));
+      expect(firstSignals).toHaveLength(1);
+      expect(firstSignals[0].aborted).toBe(false);
+
+      // Closing retires in-flight sampling cleanly.
+      floatingPanelControl.open = false;
+      await act(() => floatingPanelControl.setOpen?.(false));
+      expect(firstSignals[0].aborted).toBe(true);
+
+      // Updating channel while closed does not start sampling.
+      await act(() => root.render(createElement(ChannelConnections, { roomId, channel: secondChannel })));
+      expect(secondTopology).not.toHaveBeenCalled();
+
+      // Reopening samples against the latest channel instance.
+      floatingPanelControl.open = true;
+      await act(() => floatingPanelControl.setOpen?.(true));
+      expect(secondTopology).toHaveBeenCalledOnce();
+    } finally {
+      floatingPanelControl.open = true;
+      await act(() => root.unmount());
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }

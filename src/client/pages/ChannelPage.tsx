@@ -524,6 +524,14 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     else if (mobilePane === "room" && companionPane === kind) setCompanionChoice("none");
     else setMobilePane(kind);
   };
+  const toggleCompanionRef = useRef(toggleCompanion);
+  toggleCompanionRef.current = toggleCompanion;
+  const togglePeople = useCallback(() => toggleCompanionRef.current("people"), []);
+  const canEditChat = can(room, "read") ? channel.editMessage : undefined;
+  const editChatMessage = useMemo(() => canEditChat
+    ? (id: string, message: { seq: number; id: string }, text: string, mentions: Parameters<NonNullable<typeof channel.editMessage>>[4]) =>
+      canEditChat(id, message.seq, message.id, text, mentions)
+    : undefined, [canEditChat]);
   const visibleCompanion = companionVisible && (companionPane === "people" || chatAside) ? companionPane : "none";
   const peopleCoverRoom = phone && visibleCompanion === "people";
   const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen && (theaterVisible || peopleCoverRoom || !(mainChatOpen || chatAside)));
@@ -1102,7 +1110,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}
       </section>
       <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || roomListCoversRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
-      <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={() => toggleCompanion("people")}
+      <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={togglePeople}
         inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
       {can(room, "read") && <ChannelConnections key={roomId} channel={channel} roomId={roomId}
         triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : undefined} />}
@@ -1123,8 +1131,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             onHistory={channel.loadHistory} onLatest={channel.loadLatestHistory}
             findUnreadMessage={room?.historyLineage ? channel.findUnreadMessage : undefined}
             onMessage={channel.loadMessage} onRead={channel.markRead} unreadAfter={channel.readByRoom[roomId]} lastMessageSeq={room?.lastMessageSeq} selfUserId={self?.id}
-            onEditMessage={can(room, "read") && channel.editMessage
-              ? (id, message, text, mentions) => channel.editMessage(id, message.seq, message.id, text, mentions) : undefined}
+            onEditMessage={editChatMessage}
             onDeleteMessage={can(room, "read") ? channel.deleteMessage : undefined}
             canModerate={can(room, "moderate")} pending={channel.pending}
             historyChanges={channel.historyChangesByRoom[roomId]}

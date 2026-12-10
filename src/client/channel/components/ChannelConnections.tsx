@@ -1,5 +1,5 @@
 import { participantViewingLabel, roomSessionViewing, shareTitleKey, shareTitles, udpPreparationCopy } from "../presentation";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
@@ -71,7 +71,7 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
   </div>;
 }
 
-function ConnectionBody({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
+const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument();
   const [selection, setSelection] = useState<string>();
@@ -196,7 +196,7 @@ function ConnectionBody({ channel, roomId, active }: { channel: ChannelControlle
     {available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
       showGraph={active} topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} showEmpty={!observation.unavailable.length} />}
   </>;
-}
+}, (prev, next) => !prev.active && !next.active && prev.roomId === next.roomId);
 
 export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: {
   channel: ChannelController; roomId: string; triggerHome?: HTMLElement | null; triggerId?: string;
