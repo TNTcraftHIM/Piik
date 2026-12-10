@@ -466,17 +466,17 @@ visible frame callback on the same track. Auto format, Auto execution and the
 and guest remained visible in split screen, and the captured output was
 320×314. This establishes the software presentation path on that emulator.
 
-A stock beta.136 control promoted software AV1 with Auto format, Auto execution
-and a 0.75 Mbps ceiling. The same-flow acceptance and presentation receipts,
-active Native output and Chrome callbacks established the switch. It then
-applied 150 seconds of pressure to both vCPUs while App and Chrome shared the
-emulator. AV1 kept presenting through mixed CPU and bandwidth limitation and
-encoder replacement. The highest sampled CPU total in one encoder lifetime was
-9.831 seconds; the continuous 40-second CPU-return condition was not established.
-Shared-device load and low presentation cadence cannot establish that condition.
-The selected output remained AV1 and its allocation recovered after pressure.
-Sustained software-overload return remains open. Opus samples continued with zero
-measured energy, so this control does not verify audible source sound.
+Sustained software-overload return remains unverified on the emulator. An earlier
+shared-device pressure control kept presenting AV1 through mixed CPU and bandwidth
+limitation, without establishing the continuous 40-second CPU-return condition.
+The delivered beta.144 control kept the selected software encoder's logical
+lifetime and cumulative limitation readings through a MediaCodec resize from
+720×634 to 556×490. The same Browser track continued decoding and presenting.
+Its 141.8-second Watch again recorded mixed CPU and bandwidth limitation; the
+longest sampled CPU-only interval was 6.62 seconds. No background load was
+applied in that control. This establishes observed resize continuity, not the
+return condition, frame timing during the resize or behavior on physical
+devices. Neither control verifies audible source sound.
 
 An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
 output and Chrome decoder while capture continued. A reader-instrumented

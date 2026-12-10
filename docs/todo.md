@@ -71,11 +71,11 @@ independent networks continue under [Next](#next).
   Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
   Verify sustained Android software overload and visible return, including
-  receiver presentation after return. Correlate the actual output's encoding
-  lifetime and CPU, bandwidth and unrestricted durations through MediaCodec
-  resizing, including continuity after the same-provider implementation-identity
-  correction on Android and macOS. Whole-device utilization does not identify
-  the return condition.
+  receiver presentation after return. Extend the observed Android software
+  resize continuity to physical MediaCodec providers, and correlate the selected
+  output's encoding lifetime and limitation durations through macOS resizing
+  after the same-provider implementation-identity correction. Whole-device
+  utilization does not identify the return condition.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
