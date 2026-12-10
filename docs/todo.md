@@ -36,11 +36,12 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Android AVC profile compatibility.** Configure and select an encoder
-  for the H264 profile the Native output requests. Two beta.135 handset reports
-  produce High-profile keyframes which the compatible Constrained Baseline
-  output rejects before delivery. Verify the actual SPS and local preview after
-  the correction, then retest those handsets; retain the first-frame format check.
+- [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
+  that produced incompatible High-profile keyframes. Provider configuration
+  and local first-frame admission now use the requested profile. The correction
+  produced Constrained Baseline SPS and progressing local and independent
+  Browser presentation on API 35 x86_64 with software MediaCodec; the affected
+  hardware encoders remain unverified.
 - [ ] **Linked contribution reductions during channel loss.** Apply the App's
   saved decrease to the participant's combined Browser/App forwarding while
   channel signaling is unavailable. A reproduced Browser path retains third-party

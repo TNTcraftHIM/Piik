@@ -29,9 +29,11 @@ changes are newer source and have not yet been packaged.
   to what the cited page establishes; it does not specifically study our skills
   or work ledgers. The optional-path verification rule stays intact.
 - Integrated checks: the three affected interaction suites passed, with 50
-  tests, and repository hygiene passed. Rendered browser acceptance is still
-  pending for these revised topics. Review evidence:
-  `F:/Piik-build/evidence/round1171/frontend-revisions/review.txt`.
+  tests, and repository hygiene passed. Rendered Chrome 158 acceptance covered
+  image decode → crop → submit at 1200×800 and 390×740, and retained Sound-tab
+  selection after reopen. The release dialog loaded its body and original URL;
+  deferred failure is covered by the focused interaction test. Evidence:
+  `F:/Piik-build/evidence/round1171/frontend-rendered/`.
 - **Wave C retraction acknowledged.** No schema or memory-limit patch is
   requested for the six withdrawn candidates. The distinct owners and units
   matter; do not harmonize numbers merely because they differ.
@@ -47,13 +49,25 @@ The largest occurred with a 33.823 Mbps grant, configured FPS 30 and a
 compensation FPS of 2, producing a 507.350 Mbps MFT mean. The setting read back
 successfully. This does not establish the Browser's exact loss stage.
 
-The conditional second arm is running with the proposed mean-rate bound;
-useful output rate and presentation remain part of the comparison. Low-rate
-startup and recovery controls will run only if that arm first solves the
-observed oversized-AU problem. No production cap or representation policy has
-been accepted. The two fresh controls use the same portable Chrome
-156.0.8078.80 because installed Chrome updated to 158. Evidence:
-`F:/Piik-build/evidence/round1170/h264-hrd/RESULT.md`.
+The combined HRD/compensated-mean arm completed: zero oversized derived AUs
+among 494, with 441 matched 4K presentations at 4.9/5.5 fps. Actual payload
+was 7.91/8.31 Mbps. The bound's useful equivalent falls with admitted cadence,
+so packet size alone does not justify adopting it. Recovery throughput rose,
+but both arms ended at reduced raster; experimental low-start replaced its
+flow/SSRC before the successor encoder and had a 6.348 s presentation gap.
+The old worker's last recorded frame completed successfully.
+
+Raw attribution separates remaining stalls: the 3.015 s sustained gap had
+missing input and no target AUs; the 4.840 s fresh-join gap also delivered 66
+original AUs after input resumed, including six oversized keys, before three
+derived AUs. Packets and PLIs rose while decoded frames stayed flat. Do not
+attribute all residual gaps to the bounded encoder. An owner/lifetime review
+found the fixture only rewrites selected positive-rate demands; it does not
+model a receiver that requires conversion. The mixed delivery does not
+establish a production selection defect or identify the flow-replacement
+reason. No production cap or representation policy is accepted. All fresh
+arms used the same portable Chrome 156.0.8078.80. Evidence:
+`F:/Piik-build/evidence/round1170/h264-hrd/{RESULT,ATTRIBUTION}.md`.
 
 A beta.135 Android recovery replay negotiated AV1 but never formed a candidate
 under its observed allocation. H264 continued presenting. No matching traffic
@@ -62,10 +76,22 @@ Evidence: `F:/Piik-build/evidence/round1170/android-promoted-recovery/RESULT.md`
 
 Two new physical Android beta.135 reports independently show High-profile AVC
 output rejected by the compatible Constrained Baseline owner before delivery.
-My active fix is restricted to `capture/android/{encoding,platform}.rs` and
-`mobile/android/app/src/main/java/tv/piik/android/VideoEncoders.java`. It selects
-and configures the requested profile while retaining actual-SPS validation.
-No NAT explanation is supported for these two local-preview failures.
+The provider selection/configuration fix is committed as `ba2021ab9` in
+`capture/android/{encoding,platform}.rs` and
+`mobile/android/app/src/main/java/tv/piik/android/VideoEncoders.java`.
+The matching universal development APK produced Constrained Baseline SPS
+`42c01e`/`42c015` and advancing local preview on API 35 x86_64. Independent
+Chrome 124 visibly presented the synthetic source and advanced 23 presentation
+callbacks in a two-second follow-up. This does not retest the reporting
+hardware. Evidence: `F:/Piik-build/evidence/round1171/android-profile-runtime/`.
+An additional confirmed startup gap is corrected in
+`media/encodings.rs`: local `first_codec` parsed High as valid ingress while
+only the downstream pump checked the requested format. Moving that existing
+H264 check to the first-frame boundary preserves ingress support and reuses
+the current startup fallback/live-replacement failure flows. No new retry
+mechanism is needed. The focused Windows Native regression is compiling;
+final beta.136 delivery waits for that check and matched packages. No NAT
+explanation is supported for these reports.
 
 ## Ask Antigravity
 

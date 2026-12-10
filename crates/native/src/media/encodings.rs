@@ -501,7 +501,15 @@ pub(crate) fn first_codec(codec: VideoCodec, frame: &crate::EncodedFrame) -> Res
         }
         #[cfg(feature = "capture")]
         VideoCodec::Av1 => Ok(super::av1::independent_format(&frame.bytes)?.rtp()),
-        VideoCodec::H264 => H264Sps::initial_codec(&frame.bytes),
+        VideoCodec::H264 => {
+            let actual = H264Sps::initial_codec(&frame.bytes)?;
+            anyhow::ensure!(
+                codec.accepts_actual(&actual),
+                "encoder produced a different format than requested (expected H264 Constrained Baseline, actual {})",
+                super::diagnostic_format(&actual)
+            );
+            Ok(actual)
+        }
         VideoCodec::Vp8 => {
             anyhow::ensure!(super::incoming::vp8_keyframe_dimensions(&frame.bytes).is_some(), "invalid initial VP8 keyframe");
             Ok(codec.matching_format())
@@ -526,12 +534,8 @@ fn pump(
                     frame = encoding.recv(), if video.needed() => match frame {
                         Some(frame) => {
                             let frame = frame?;
-                            if video.codec().is_none() {
-                                let actual = first_codec(codec, &frame)?;
-                                anyhow::ensure!(codec.accepts_actual(&actual),
-                                    "encoder produced a different format than requested");
-                                video.set_codec(actual)?;
-                            } else if frame.keyframe && video.codec().is_some_and(RtpCodec::is_picture_family) {
+                            let current = video.codec();
+                            if current.is_none() || (frame.keyframe && current.is_some_and(RtpCodec::is_picture_family)) {
                                 let actual = first_codec(codec, &frame)?;
                                 video.set_codec(actual)?;
                             } else if codec == VideoCodec::H264 {
@@ -566,6 +570,31 @@ mod tests {
     use crate::EncodedFrame;
     use rtc_shared::time::SystemInstant;
     use std::time::Duration;
+
+    #[test]
+    fn local_h264_first_frame_requires_constrained_baseline() -> Result<()> {
+        use crate::media::{supported, MediaKind};
+
+        let mut frame = EncodedFrame {
+            bytes: [
+                &[0, 0, 1, 0x67, 0x64, 0, 0x28][..],
+                &[0, 0, 1, 0x68, 1],
+                &[0, 0, 1, 0x65, 1],
+            ].concat(),
+            presentation_time: Instant::now(),
+            keyframe: true,
+            vp8: None,
+        };
+        let high = H264Sps::initial_codec(&frame.bytes)?;
+        assert_eq!(high, RtpCodec::h264([0x64, 0, 0x28]));
+        assert!(supported(&high, MediaKind::Video));
+        let error = first_codec(VideoCodec::H264, &frame).unwrap_err();
+        assert!(error.to_string().contains("expected H264 Constrained Baseline"));
+
+        frame.bytes[4..6].copy_from_slice(&[0x42, 0xc0]);
+        assert_eq!(first_codec(VideoCodec::H264, &frame)?, RtpCodec::h264([0x42, 0xc0, 0x28]));
+        Ok(())
+    }
 
     fn demands(
         source: &Source,

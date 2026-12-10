@@ -124,19 +124,24 @@ failure. Production handling must work without requiring viewers to change
 their Browser's packet-buffer setting.
 
 Isolated Windows controls reuse `derived::Producer` and `Encodings` per output.
-A sustained replay through default Chrome 156 presented 170 and 113 derived
-4K frames over 44.9 and 43.3 seconds, including a fresh viewer. Maximum gaps
-were 3.23 and 4.02 seconds. The derived encoders themselves emitted 37
-keyframes exceeding 2048 packets, up to 3054 packets; none matched a presented
-frame. This establishes a compatibility problem in the derived output too,
-without identifying the receiver's exact rejection stage in that run. Actual
-encoding allocations reached 89 and 91 Mbps, so a permanent 300 kbps ceiling
-does not explain this control. Initial texture loss improved on later frames,
-but steady playback remains inadequate. The ordinary sibling sent original
-large frames and briefly used derived frames, so it was not a pure-forwarding
-control. Further work belongs at the existing representation and encoder
-owners; these results do not establish an automatic conversion trigger from
-PLI or a portable encoder setting that strictly bounds each access unit.
+With default Chrome 156, a 1,200,000-byte HRD setting reduced oversized derived
+access units from 55 to four, but did not prevent them. Cadence compensation
+could request an MFT mean far above the useful encoding grant. Combining HRD
+with an experimental compensated-mean bound kept all 494 measured derived
+access units below the packet threshold and presented 441 matched 4K frames,
+at about 4.9 and 5.5 fps. This is one encoder and synthetic workload, not a
+portable per-frame guarantee or an accepted production policy.
+
+Multi-second gaps remained. One coincided with missing source input; another
+also delivered oversized original frames after input resumed, while received
+packets and PLIs rose without a decoded picture. A low-rate recovery control
+replaced its recipient flow and encoder without a recorded encoder failure;
+it establishes throughput recovery after replacement, not continued recovery
+in that worker. Both stock and experimental recovery ended at reduced raster.
+Allocation exceeded the startup estimate, so a permanent 300 kbps ceiling does
+not explain these controls. The remaining work concerns representation
+selection, delivery lifetime and useful rate as well as encoder burst size;
+these results do not establish an automatic conversion trigger from PLI.
 
 ### Codec Interoperability Boundary
 
