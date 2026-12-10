@@ -64,7 +64,14 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.144 packages share one frozen revision and Web bundle. Final-package checks
+  beta.145 packages share one frozen revision and Web bundle. Final-package
+  checks covered Windows startup and resource identity, Linux startup, health,
+  served resources and normal exit, and Android startup, App link, room creation
+  and normal stop on API 35 x86_64 with WebView 124. ARM64 passed package checks
+  only. The unchanged media paths reuse the earlier controls below; the separate
+  processing-attribution control records the scope of the new return correction
+  [below](#windows-and-android).
+  The beta.144 final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
   resources and normal exit, and Android startup, App link, committed conversation
   and the same message and history after page reload. Android used API 35 x86_64

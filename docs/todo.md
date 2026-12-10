@@ -30,6 +30,8 @@ independent networks continue under [Next](#next).
 
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
+  Reconcile the development line with current `main`, retaining applicable
+  maintenance fixes before the release pull request.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
   for the owner's review of the first share. Ending 2.x maintenance is not decided.
@@ -61,7 +63,11 @@ independent networks continue under [Next](#next).
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
 - [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Evaluate output-specific CPU return
+  execution changes for the first public release. Implement load-driven hardware
+  and software changes within the same format; provider-failure fallback and
+  software-AV1-to-H264 return do not complete that behavior. Use the existing
+  provider and output owners, comparing delivered quality under matched load.
+  Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
   Field-test Windows, Android, Linux and macOS processing feedback under

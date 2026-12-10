@@ -1624,12 +1624,14 @@ impl NativePeers {
         })
     }
 }
+const OPUS_RECEIVE_BITRATE_FMTP: &str = "maxaveragebitrate=510000";
+
 pub(crate) fn codec() -> RtpCodec {
     RtpCodec {
         mime_type: "audio/opus".into(),
         clock_rate: 48000,
         channels: 2,
-        sdp_fmtp_line: "minptime=10;useinbandfec=1;stereo=1;maxaveragebitrate=510000".into(),
+        sdp_fmtp_line: format!("minptime=10;useinbandfec=1;stereo=1;{OPUS_RECEIVE_BITRATE_FMTP}"),
     }
 }
 

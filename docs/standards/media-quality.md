@@ -166,10 +166,9 @@ Piik does not automatically mute either microphone or switch between them.
   Applied settings change only after the replacement is ready and installed;
   required-output failure preserves the previous capture and profile. Failed lower
   outputs stay unavailable across preparation and installation without rejecting
-  a healthy original output. Platform quality preference uses the hardware
-  encoder's standard quality-versus-speed hint.
-  Windows VP8 uses libvpx's realtime mode; it does not claim the same hardware
-  quality-versus-speed control or per-edge Browser adaptation.
+  a healthy original output. The shared Native quality policy applies the
+  preference when reducing frame rate or resolution. Windows VP8 uses
+  libvpx's realtime mode with that policy.
 
 ## Video Profiles
 

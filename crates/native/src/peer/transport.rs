@@ -296,6 +296,28 @@ fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::
     );
     codecs
 }
+// str0m serializes the SDP, but its FormatParams cannot express the Opus receive limit.
+fn local_sdp(sdp: &<SdpOffer as std::ops::Deref>::Target) -> String {
+    let mut wire = sdp.session.to_string();
+    for media in &sdp.media_lines {
+        let mut section = media.to_string();
+        if !media.disabled && media.direction().is_receiving() && media.typ.to_string() == "audio" {
+            for opus in media.rtp_params().iter().filter(|p| p.spec().codec == Codec::Opus) {
+                let prefix = format!("a=fmtp:{} ", opus.pt());
+                if let Some(start) = section.find(&format!("\r\n{prefix}")) {
+                    let params = start + 2 + prefix.len();
+                    let end = section[params..].find("\r\n").map_or(section.len(), |n| params + n);
+                    section.insert_str(end, &format!(";{}", super::OPUS_RECEIVE_BITRATE_FMTP));
+                } else {
+                    section.push_str(&format!("{prefix}{}\r\n", super::OPUS_RECEIVE_BITRATE_FMTP));
+                }
+            }
+        }
+        wire.push_str(&section);
+    }
+    wire
+}
+
 fn validate_local_offer(offer: &SdpOffer) -> Result<()> {
     let mut video = 0;
     let mut audio = 0;
@@ -1677,7 +1699,7 @@ impl Transport {
             e.pending = Some(pending);
             Ok(Some(Description {
                 kind: "offer".into(),
-                sdp: Some(offer.to_sdp_string()),
+                sdp: Some(local_sdp(&offer)),
             }))
         })
         .await
@@ -1839,7 +1861,7 @@ impl Transport {
                 let answer = changes.accept_offer(parsed)?;
                 Some(Description {
                     kind: "answer".into(),
-                    sdp: Some(answer.to_sdp_string()),
+                    sdp: Some(local_sdp(&answer)),
                 })
             } else {
                 let pending = e.pending.take().context("answer without pending offer")?;
