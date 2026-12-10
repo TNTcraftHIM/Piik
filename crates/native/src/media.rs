@@ -361,6 +361,7 @@ pub(crate) enum SourceOrigin {
     #[cfg(any(feature = "capture", test))]
     Local,
     #[cfg(any(feature = "capture", test))]
+    // Clones share the encoding generation; a rebuilt pool publishes a fresh snapshot.
     Capture(Arc<[crate::capture::VideoCodec]>),
 }
 #[derive(Clone)]
@@ -403,6 +404,12 @@ impl Source {
             Some(VideoCodec::Av1 | VideoCodec::Hevc { .. }) => &[],
             None => &[],
         }
+    }
+
+    pub(crate) fn encoder_snapshot(&self) -> Arc<[crate::capture::VideoCodec]> {
+        #[cfg(any(feature = "capture", test))]
+        if let SourceOrigin::Capture(formats) = &self.origin { return formats.clone(); }
+        self.encoder_candidates().into()
     }
 
     pub(crate) fn picture_candidates(&self) -> impl Iterator<Item = crate::capture::VideoCodec> + '_ {

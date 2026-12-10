@@ -317,6 +317,7 @@ async fn run(
         for video in failed {
             let sent = events.send(Event::EncodingFailed {
                 retired_supply: None,
+                startup_codec: None,
                 publication_id: publication,
                 source,
                 video,

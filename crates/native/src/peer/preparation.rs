@@ -175,7 +175,9 @@ impl Pending {
         let (input, incoming) = mpsc::channel(4);
         let pair = plan.id;
         let initiator = local < plan.peer_id;
-        rtc_pair(pair, RtcPairEvent::PreparationStarted { initiator, connection_id: pc.instance });
+        rtc_pair(pair, RtcPairEvent::PreparationStarted {
+            initiator, connection_id: pc.instance, session_id: local, peer_id: plan.peer_id,
+        });
         // The Driver tells the peer when this task ends without a result.
         let task = tokio::spawn(negotiate(pair, initiator, servers, commands, incoming, in_turn));
         Self::for_transport(pc, pair, input, task)
@@ -444,6 +446,31 @@ impl Preparation {
         })
     }
 }
+#[derive(Default)]
+struct SurveySends {
+    requests_sent: usize,
+    send_os_error: Option<i32>,
+}
+
+/// Summarizes the initial survey on the retained socket, including partial progress on drop.
+struct SurveyDiagnostics {
+    pair: Uuid,
+    asked: Vec<(SocketAddrV4, Instant)>,
+    observations: [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS],
+    sends: SurveySends,
+}
+
+impl Drop for SurveyDiagnostics {
+    fn drop(&mut self) {
+        rtc_pair(self.pair, RtcPairEvent::PreparationInitialSurveyFinished {
+            destinations_attempted: self.asked.len(),
+            requests_sent: self.sends.requests_sent,
+            responses_accepted: self.observations.iter().flatten().count(),
+            send_os_error: self.sends.send_os_error,
+        });
+    }
+}
+
 async fn observe(
     pair: Uuid,
     servers: impl Stream<Item = SocketAddrV4>,
@@ -459,11 +486,20 @@ async fn observe(
     );
     let began = Instant::now();
     let deadline = expires.min(began + SURVEY_BOUND);
+    let mut diagnostics = SurveyDiagnostics {
+        pair,
+        asked: Vec::with_capacity(Observation::SURVEY_DESTINATIONS),
+        observations: [None; Observation::SURVEY_DESTINATIONS],
+        sends: SurveySends::default(),
+    };
     let socket = UdpSocket::bind((local, 0)).await?;
-    let mut observations = [None; Observation::SURVEY_DESTINATIONS];
-    let mut asked = Vec::with_capacity(observations.len());
     let destinations = stream::iter([first]).chain(servers);
-    match timeout_at(deadline.into(), bindings(&socket, destinations, &mut asked, &mut observations)).await {
+    let result = timeout_at(deadline.into(), bindings(
+        &socket, destinations, &mut diagnostics.asked, &mut diagnostics.observations,
+        Some(&mut diagnostics.sends),
+    )).await;
+    let observations = &diagnostics.observations;
+    match result {
         Ok(result) => result?,
         Err(elapsed) if observations.iter().all(Option::is_none) => return Err(elapsed.into()),
         Err(_) => {}
@@ -478,7 +514,7 @@ async fn observe(
     let observation = if endpoints.iter().any(|ep| ep.ip() != first.ip()) {
         Observation::MultipleAddresses { endpoints }
     } else if endpoints.len() > 1 {
-        varying(local, &socket, &asked, &observations, endpoints, began, expires).await?
+        varying(local, &socket, &diagnostics.asked, observations, endpoints, began, expires).await?
     } else if observations.iter().all(|seen| *seen == Some(first)) {
         Observation::Stable { address: *first.ip(), port: first.port() }
     } else {
@@ -512,7 +548,7 @@ async fn varying(
         sleep_until((wider + Duration::from_millis(u64::from(SURVEY_EVERY_MS)) * index as u32).into()).await;
         let socket = UdpSocket::bind((local, 0)).await?;
         *port = socket.local_addr()?.port();
-        bindings(&socket, stream::iter(answered.iter().copied()), sent, seen).await
+        bindings(&socket, stream::iter(answered.iter().copied()), sent, seen, None).await
     }).collect();
     // What answered in time is read, and a socket that could not ask adds nothing: with too few
     // mappings the ports are not named.
@@ -1179,6 +1215,7 @@ async fn bindings(
     // The destinations asked and when, in the order of their observations.
     asked: &mut Vec<(SocketAddrV4, Instant)>,
     observations: &mut [Option<SocketAddrV4>; Observation::SURVEY_DESTINATIONS],
+    mut survey_sends: Option<&mut SurveySends>,
 ) -> Result<()> {
     let local = socket.local_addr()?;
     let mut clients: Vec<(SocketAddrV4, Option<Client>)> = Vec::with_capacity(Observation::SURVEY_DESTINATIONS);
@@ -1201,9 +1238,19 @@ async fn bindings(
                 continue;
             }
             while let Some(packet) = client.poll_write() {
-                if socket.send_to(&packet.message, packet.transport.peer_addr).await.is_err() {
-                    *slot = None;
-                    continue 'destination;
+                match socket.send_to(&packet.message, packet.transport.peer_addr).await {
+                    Ok(_) => {
+                        if let Some(sends) = survey_sends.as_deref_mut() {
+                            sends.requests_sent += 1;
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(sends) = survey_sends.as_deref_mut() {
+                            sends.send_os_error = sends.send_os_error.or_else(|| error.raw_os_error());
+                        }
+                        *slot = None;
+                        continue 'destination;
+                    }
                 }
             }
             let deadline = client.poll_timeout().ok_or_else(|| anyhow::anyhow!("STUN transaction ended"))?;
@@ -3271,7 +3318,7 @@ pub(super) mod tests {
         let started = Instant::now();
         let (mut asked, mut observations) = (Vec::new(), [None; 3]);
         tokio::pin!(destinations);
-        tokio::time::timeout(Duration::from_secs(5), bindings(&socket, destinations, &mut asked, &mut observations)).await??;
+        tokio::time::timeout(Duration::from_secs(5), bindings(&socket, destinations, &mut asked, &mut observations, None)).await??;
         assert_eq!(asked.iter().map(|(destination, _)| *destination).collect::<Vec<_>>(), addresses);
         assert_eq!(observations.map(|seen| seen.map(|seen| seen.port())), [Some(42000), Some(42002), Some(42004)]);
         let first = seen_sources.recv().await.context("first observation source")?;
@@ -3429,7 +3476,8 @@ pub(super) mod tests {
                     else { Ok([address]) }
                 }
             });
-            let task = tokio::spawn(observe(Uuid::new_v4(), destinations,
+            let pair = Uuid::new_v4();
+            let task = tokio::spawn(observe(pair, destinations,
                 Instant::now() + Duration::from_secs(5)));
             let mut bytes = [0; 1024];
             let (_, client) = tokio::time::timeout(Duration::from_secs(5), server.recv_from(&mut bytes)).await??;
@@ -3442,6 +3490,11 @@ pub(super) mod tests {
             }
             assert_eq!(cancelled.load(Ordering::SeqCst), 1);
             std::net::UdpSocket::bind(client)?;
+            let summary = exported_initial_survey(pair)?;
+            assert_eq!(summary["destinations_attempted"], 1);
+            assert!(summary["requests_sent"].as_u64().is_some_and(|sent| sent >= 1));
+            assert_eq!(summary["responses_accepted"], 0);
+            assert!(summary.get("send_os_error").is_none());
         }
         Ok(())
     }
@@ -3467,14 +3520,38 @@ pub(super) mod tests {
         let SocketAddr::V4(good) = server.local_addr()? else { unreachable!() };
         let rejected = SocketAddrV4::new(Ipv4Addr::BROADCAST, good.port());
         let deadline = Instant::now() + Duration::from_secs(5);
+        let pair = Uuid::new_v4();
         // Bindings uses a unicast socket. The kernel rejects this send locally.
         let survey = observe(
-            Uuid::new_v4(), stream::iter([good, rejected]), deadline,
+            pair, stream::iter([good, rejected]), deadline,
         );
         let ((_, observation, retained), client) = tokio::try_join!(survey, reply_with_mapping(server, 42000))?;
         assert!(matches!(observation, Observation::Observed { port: 42000, .. }));
         assert_eq!(retained.context("missing observation socket")?.local_addr()?, client);
+        let summary = exported_initial_survey(pair)?;
+        assert_eq!(summary["destinations_attempted"], 2);
+        assert!(summary["requests_sent"].as_u64().is_some_and(|sent| sent >= 1));
+        assert_eq!(summary["responses_accepted"], 1);
+        assert!(summary["send_os_error"].as_i64().is_some());
         Ok(())
+    }
+
+    fn exported_initial_survey(pair: Uuid) -> Result<serde_json::Value> {
+        let mut bytes = Vec::new();
+        crate::diagnostics::snapshot().write_archive(
+            &mut bytes, "test", "revision", "fixture", crate::diagnostics::ExportOptions::default(),
+        )?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let connections: Vec<serde_json::Value> = serde_json::from_reader(zip.by_name("connections.json")?)?;
+        let pair = pair.to_string();
+        connections.into_iter()
+            .find(|entry| entry["pairId"] == pair)
+            .and_then(|entry| {
+                entry["facts"].as_array()?.iter()
+                    .find(|fact| fact["stage"] == "preparation_initial_survey_finished")
+                    .cloned()
+            })
+            .context("missing initial survey summary")
     }
 
     #[tokio::test]
@@ -3483,7 +3560,7 @@ pub(super) mod tests {
         let destinations = [3478, 3479].map(|port| SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
         let mut observations = [None; Observation::SURVEY_DESTINATIONS];
         tokio::time::timeout(Duration::from_secs(1), bindings(
-            &socket, stream::iter(destinations), &mut Vec::new(), &mut observations,
+            &socket, stream::iter(destinations), &mut Vec::new(), &mut observations, None,
         )).await??;
         assert_eq!(observations, [None; 3]);
         Ok(())

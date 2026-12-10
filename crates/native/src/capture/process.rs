@@ -669,6 +669,17 @@ mod tests {
             encoding.thread = Some(thread::spawn(|| Ok(())));
             encoding
         }
+
+        pub(crate) fn with_test_startup_failure() -> Self {
+            let mut encoding = proxy();
+            let shared = encoding.shared.clone();
+            encoding.thread = Some(thread::spawn(move || {
+                let result = Err(anyhow!("test encoder initialization failed"));
+                shared.finish(&result);
+                result
+            }));
+            encoding
+        }
     }
     #[test]
     fn child_completion_keeps_device_loss_before_codec_failure_before_broken_pipe() {

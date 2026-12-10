@@ -340,6 +340,9 @@ sudo env PIIK_PUBLIC_ORIGIN=https://share.example.com \
   /opt/piik3/uploads/piik-<revision>.release.json
 ```
 
+If the service listens on a different TCP port, include its `PIIK_CHANNEL_PORT`
+in the `sudo env` command so the wrapper probes the matching loopback endpoint.
+
 After the Demo is independently installed and serving through `piik3.service`,
 pass `--demo-caddy` before its descriptor. This checks Caddy as the proxy and
 checks that the retired asset is absent from the direct origin. The new asset

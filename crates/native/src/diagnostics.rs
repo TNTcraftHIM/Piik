@@ -180,6 +180,8 @@ pub(crate) enum RtcPairEvent {
     PreparationStarted {
         initiator: bool,
         connection_id: Uuid,
+        session_id: Uuid,
+        peer_id: Uuid,
     },
     Preparation {
         step: PreparationStep,
@@ -194,6 +196,16 @@ pub(crate) enum RtcPairEvent {
     },
     PreparationFinished {
         outcome: PreparationOutcome,
+    },
+    PreparationInitialSurveyFinished {
+        /// Destinations whose initial STUN transaction was started.
+        destinations_attempted: usize,
+        /// Successful STUN datagram sends, including retransmissions.
+        requests_sent: usize,
+        /// Binding successes with an IPv4 mapping accepted by the transaction.
+        responses_accepted: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        send_os_error: Option<i32>,
     },
     PreparationChecksFinished {
         #[serde(flatten)]
@@ -971,7 +983,11 @@ mod tests {
     fn a_pair_keeps_the_last_fact_of_each_stage_and_the_oldest_pair_gives_its_place() {
         let mut pairs = Pairs::new();
         let first = Uuid::new_v4();
-        pairs.note(first, RtcPairEvent::PreparationStarted { initiator: true, connection_id: first });
+        let session = Uuid::new_v4();
+        let peer = Uuid::new_v4();
+        pairs.note(first, RtcPairEvent::PreparationStarted {
+            initiator: true, connection_id: first, session_id: session, peer_id: peer,
+        });
         pairs.note(
             first,
             RtcPairEvent::Mappings {
@@ -998,7 +1014,7 @@ mod tests {
         assert_eq!(
             state,
             serde_json::json!([
-                {"stage":"preparation_started","initiator":true,"connection_id":first},
+                {"stage":"preparation_started","initiator":true,"connection_id":first,"session_id":session,"peer_id":peer},
                 {"stage":"mappings","local":"stable","remote":"irregular"},
                 {"stage":"preparation_finished","outcome":"succeeded"},
                 {"stage":"selected_pair","ipv6":false},

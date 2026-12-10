@@ -741,6 +741,7 @@ pub(crate) enum Event {
         source: Uuid,
         video: crate::media::video::Video,
         retired_supply: Option<crate::media::video::Layers>,
+        startup_codec: Option<crate::capture::VideoCodec>,
     },
     DataWriteFailed {
         pair: Uuid,
@@ -3671,6 +3672,7 @@ impl Driver {
                 source,
                 video,
                 retired_supply,
+                startup_codec,
             } => {
                 if self
                     .sources
@@ -3678,10 +3680,14 @@ impl Driver {
                     .filter(|current| current.publication_id == publication_id)
                     .is_some()
                 {
+                    let capture = picture::live_capture(&self.local_producers, source);
                     for p in self.pairs.values_mut() {
                         if p.picture.as_ref().is_some_and(|trial| trial.output.source == source &&
                             trial.output.encoding_failed(&video, retired_supply.as_ref())) {
-                            let trial = p.picture.take().unwrap();
+                            let mut trial = p.picture.take().unwrap();
+                            if let Some((codec, capture)) = startup_codec.zip(capture.as_ref()) {
+                                p.reject_picture_encoder(&mut trial, capture, codec);
+                            }
                             log::warn!(target: "piik.rtc", "encoding_supply_lost pair={} output={} trial=true", p.plan.id, trial.output.id);
                             trial.output.close(&p.pc).await;
                         }

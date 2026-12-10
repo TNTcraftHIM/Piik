@@ -353,8 +353,9 @@ the chosen provider cannot initialize. The format, fitted settings and capture
 grant stay the same; a capture or graphics failure remains with that owner.
 Windows output details report the provider and hardware/software implementation
 of the encoder that actually supplied that output. A replacement updates the
-result only after its independent frame is accepted. macOS libaom and Linux
-AOM outputs report software execution. VideoToolbox reports the active compression
+result only after its independent frame is accepted. macOS reports software
+execution for libaom; Linux does so for libaom, x264 and x265.
+VideoToolbox reports the active compression
 session's hardware/software execution after it produces a valid picture.
 Android reports the active MediaCodec provider's declared hardware or software
 execution after it produces a complete picture; provider replacement retires
@@ -373,7 +374,10 @@ Native capture can try an allowed AV1 or HEVC candidate for an output when the
 capture adapter supplies it and bandwidth is available. The compatible video remains
 until that receiver decodes and presents the candidate. Manual codec changes
 use the MID's retained negotiated formats; a new representation cannot borrow
-an old candidate's proof. Software execution and manual H264/VP8 keep their
+an old candidate's proof. A confirmed encoder startup failure excludes that
+family for the output's current capture encoding, leaving other negotiated
+families eligible. Generic rejection or elapsed proof time does not establish
+encoder failure. Software execution and manual H264/VP8 keep their
 chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
 A local trial may share the selected video's existing allocation while its

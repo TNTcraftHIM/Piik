@@ -6,7 +6,7 @@ import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, encoderLoaded, RTC_STATS_SAMPLE_MS, type LimitedWindow, type OutboundDurations, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
-import { debugTrackSample, observeDebugConnection } from "../lib/debug-webrtc";
+import { debugRemoteTrickle, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
 import { applyVideoCodecPreference, BETTER_VIDEO_CODECS, betterCodecPreferences, betterVideoFormats, floorVideoCodecs, matchesVideoCodec, switchableCodecPreferences, supplyCodecPreferences, normalizeVideoOfferSdp, type BetterVideoCodec, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
@@ -1434,11 +1434,15 @@ export class ChannelTransport {
   }
 
   signal(payload: ChannelSignal): void {
+    if (this.closed) return;
+    const description = !payload.resync ? payload.description : undefined;
+    const candidate = !payload.resync && !description && !payload.picture ? payload.candidate : undefined;
+    const applyDescription = description ? receiveRemoteDescription(this.pc, description) : undefined;
+    if (candidate) debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
     let operation = "signal";
     this.enqueue(async () => {
       if (payload.resync) { this.resendOffer(); return; }
-      if (payload.description) {
-        const description = payload.description;
+      if (description && applyDescription) {
         if (description.type === "answer" && (!this.pendingOffer || payload.exchangeId !== this.pendingOffer.payload.exchangeId)) return;
         if (description.type === "offer" && this.answer && payload.exchangeId === this.answer.exchangeId) { this.replayDescription(this.answer, true); return; }
         const collision = description.type === "offer" && this.pc.signalingState !== "stable";
@@ -1467,7 +1471,7 @@ export class ChannelTransport {
         // SRD can remove a stream's old video before adding its replacement.
         this.applyingRemote = true;
         operation = "set-remote-description";
-        try { await waitForConnectionOperation(this.lifetime.signal, () => this.pc.setRemoteDescription(description)); }
+        try { await waitForConnectionOperation(this.lifetime.signal, applyDescription); }
         finally { this.applyingRemote = false; }
         operation = "apply-remote-tracks";
         if (this.closed) return;
@@ -1536,9 +1540,10 @@ export class ChannelTransport {
         this.reviewPicture();
       } else if (payload.picture) {
         this.pictureReceipt(payload.picture);
-      } else if (payload.candidate && !this.ignoreOffer) {
-        if (this.pc.remoteDescription) await this.addCandidate(payload.candidate);
-        else this.candidates.push(payload.candidate);
+      } else if (candidate) {
+        if (this.ignoreOffer) debugRemoteTrickle(this.pc, candidate, candidate.origin, "ignoredGlare");
+        else if (this.pc.remoteDescription) await this.addCandidate(candidate);
+        else this.candidates.push(candidate);
       }
     }, () => ({ operation, exchangeId: payload.exchangeId, sdpType: payload.description?.type, flows: payload.tracks?.map(track => track.flowId) }));
   }
@@ -1554,7 +1559,11 @@ export class ChannelTransport {
   }
 
   private async addCandidate(candidate: NonNullable<ChannelSignal["candidate"]>): Promise<void> {
-    if (this.closed || candidate.origin === "linear" && !this.linearCandidates?.admit(this.pc, candidate)) return;
+    if (this.closed) return;
+    if (candidate.origin === "linear" && !this.linearCandidates?.admit(this.pc, candidate)) {
+      debugRemoteTrickle(this.pc, candidate, candidate.origin, "declinedLinear");
+      return;
+    }
     const { origin, ...ice } = candidate;
     await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, { ...ice, candidate: ice.candidate ?? "" }, origin));
   }

@@ -20,11 +20,23 @@ eval "$(extract_function wait_for_health)"
 eval "$(extract_function recover)"
 eval "$(extract_function validate_artifact_names)"
 
-# Readiness follows the Rust service's plaintext endpoint.
-(
-  curl() { printf 'piik-channel-prototype'; }
-  wait_for_health
-)
+# The Demo and readiness probes follow the same local Server port.
+for port in '' 18787; do
+  (
+    export PIIK_CHANNEL_PORT="$port"
+    set -- --demo-caddy fixture
+    source <(sed -n '/^local_port=/,/^if \[ "\$#" -ne 1 \]; then$/p' "$release_script" | sed '$d')
+    expected_origin="http://127.0.0.1:${port:-8787}"
+    test "$proxy_service" = caddy
+    test "$old_asset_origin" = "$expected_origin"
+    curl() {
+      [ "${!#}" = "$expected_origin/healthz" ] || return 1
+      printf 'piik-channel-prototype'
+    }
+    sleep() { :; }
+    wait_for_health
+  )
+done
 
 # Reject the other architecture before any deployment state is touched.
 (

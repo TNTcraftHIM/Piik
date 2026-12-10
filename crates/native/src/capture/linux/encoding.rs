@@ -664,8 +664,8 @@ impl Codec {
     }
 }
 
-struct AomInput {
-    pts: Option<gst::ClockTime>,
+struct SoftwareInput {
+    id: Option<i64>,
     started_us: i64,
     thread: thread::ThreadId,
     input: Input,
@@ -673,12 +673,12 @@ struct AomInput {
 }
 
 #[derive(Default)]
-struct AomService {
-    pending: Option<AomInput>,
+struct SoftwareService {
+    pending: Option<SoftwareInput>,
 }
 
 enum Timing {
-    Aom(AomService),
+    Software(SoftwareService),
     Hardware { aligned: bool, output_wait: u64 },
 }
 
@@ -706,10 +706,10 @@ fn admission_time(buffer: &gst::BufferRef, reference: &gst::Caps) -> Option<i64>
         .and_then(|meta| meta.timestamp().useconds().try_into().ok())
 }
 
-impl AomService {
-    fn entered(&mut self, pts: Option<gst::ClockTime>, started_us: i64, input: Input) {
-        self.pending = Some(AomInput {
-            pts,
+impl SoftwareService {
+    fn entered(&mut self, id: Option<i64>, started_us: i64, input: Input) {
+        self.pending = Some(SoftwareInput {
+            id,
             started_us,
             thread: thread::current().id(),
             input,
@@ -717,11 +717,11 @@ impl AomService {
         });
     }
 
-    fn emitted(&mut self, pts: Option<gst::ClockTime>) -> Option<AomInput> {
+    fn emitted(&mut self, id: Option<i64>) -> Option<SoftwareInput> {
         let frame = self.pending.take()?;
         (!frame.previous_pending
-            && pts.is_some()
-            && frame.pts == pts
+            && id.is_some()
+            && frame.id == id
             && frame.input.pixels > 0
             && frame.thread == thread::current().id())
             .then_some(frame)
@@ -741,7 +741,6 @@ fn install_encoder_probes(
     encoder: &gst::Element,
     feedback: &Arc<Mutex<Feedback>>,
     started: Instant,
-    hardware_timing: bool,
     shared: &Arc<Shared>,
 ) -> Result<()> {
     let probe_types = gst::PadProbeType::BUFFER
@@ -761,20 +760,20 @@ fn install_encoder_probes(
             .with_context(|| format!("encoder {pad} pad missing"))?
             .add_probe(probe_types, move |observed, info| {
                 let now_us = started.elapsed().as_micros() as i64;
-                let id = if hardware_timing {
-                    info.buffer().and_then(|buffer| frame_id(observed, buffer))
-                } else { None };
+                let id = info.buffer().and_then(|buffer| frame_id(observed, buffer));
                 let mut feedback = feedback.lock().unwrap();
                 let Feedback { service, policy, .. } = &mut *feedback;
                 let service = service.as_mut().unwrap();
                 if let Some(buffer) = info.buffer_mut() {
                     match &mut service.timing {
-                        Timing::Aom(aom) if ingress => {
-                            aom.entered(buffer.pts(), started.elapsed().as_micros() as i64, service.input)
+                        Timing::Software(software) if ingress => {
+                            software.entered(id, started.elapsed().as_micros() as i64, service.input);
                         }
-                        Timing::Aom(aom) => {
-                            if let Some(frame) = aom.emitted(buffer.pts()).filter(|_| buffer.size() > 0) {
-                                let id = service.usage.started(frame.input, frame.started_us, policy);
+                        Timing::Software(software) => {
+                            if let Some(frame) = software.emitted(id).filter(|_| buffer.size() > 0)
+                            {
+                                let id =
+                                    service.usage.started(frame.input, frame.started_us, policy);
                                 service.usage.completed(id, frame.input, now_us, policy);
                             }
                         }
@@ -819,12 +818,17 @@ fn install_encoder_probes(
                         gst::EventView::Segment(_) | gst::EventView::FlushStart(_) | gst::EventView::FlushStop(_) => {}
                         _ => return gst::PadProbeReturn::Ok,
                     }
+                    // Output CAPS/SEGMENT may arrive during the first encode.
+                    // Input reconfiguration owns retirement of pending samples.
                     match &mut service.timing {
-                        Timing::Aom(aom) => aom.pending = None,
-                        // The output's first CAPS/SEGMENT often follows the first input.
-                        // The input stream owns reconfiguration and timing retirement.
+                        Timing::Software(software)
+                            if ingress
+                                || matches!(event.type_(), gst::EventType::FlushStart | gst::EventType::FlushStop) =>
+                        {
+                            software.pending = None;
+                        }
                         Timing::Hardware { .. } if ingress => service.usage.discard_incomplete(),
-                        Timing::Hardware { .. } => {}
+                        _ => {}
                     }
                 }
                 gst::PadProbeReturn::Ok
@@ -851,15 +855,25 @@ async fn run(
         .static_pad("sink")
         .context("encoded sink pad missing")?;
     let (codec, messages) = Codec::new(&clock, settings, family, execution, sink.clone(), encoder)?;
-    let aom = aom_encoder(&codec.encoder);
-    let hardware = codec.encoder.factory().filter(|factory| factory.metadata("klass")
-        .is_some_and(|class| class.split('/').any(|part| part == "Hardware")));
-    let hardware_timing = hardware.is_some();
-    let implementation = hardware.map(|factory| EncoderImplementation {
-        provider: Some(factory.name().to_string()), execution: ActualEncoderExecution::Hardware,
-    }).or_else(|| aom.then(|| EncoderImplementation {
-        provider: Some("libaom".into()), execution: ActualEncoderExecution::Software,
-    }));
+    let implementation = codec.encoder.factory().and_then(|factory| {
+        let name = factory.name();
+        let (provider, execution) = if factory
+            .metadata("klass")
+            .is_some_and(|class| class.split('/').any(|part| part == "Hardware"))
+        {
+            (name.as_str(), ActualEncoderExecution::Hardware)
+        } else if aom_encoder(&codec.encoder) {
+            ("libaom", ActualEncoderExecution::Software)
+        } else if matches!(name.as_str(), "x264enc" | "x265enc") {
+            (name.as_str(), ActualEncoderExecution::Software)
+        } else {
+            return None;
+        };
+        Some(EncoderImplementation {
+            provider: Some(provider.into()),
+            execution,
+        })
+    });
     let started = Instant::now();
     let mut dropper = FrameDropper::new();
     dropper.set_rates(settings.bitrate as f32 / 1_000.0, 0.0);
@@ -870,15 +884,17 @@ async fn run(
         service: implementation.as_ref().map(|provider| EncoderService {
             usage: ProcessingFeedback::new(provider.execution, requested_max.unwrap_or(30), 0),
             input: Input { pixels: 0, fps: 0 },
-            timing: if hardware_timing {
-                Timing::Hardware { aligned: false, output_wait: 0 }
-            } else {
-                Timing::Aom(AomService::default())
+            timing: match provider.execution {
+                ActualEncoderExecution::Hardware => Timing::Hardware {
+                    aligned: false,
+                    output_wait: 0,
+                },
+                ActualEncoderExecution::Software => Timing::Software(SoftwareService::default()),
             },
         }),
     }));
-    if aom || hardware_timing {
-        install_encoder_probes(&codec.encoder, &feedback, started, hardware_timing, shared)?;
+    if implementation.is_some() {
+        install_encoder_probes(&codec.encoder, &feedback, started, shared)?;
     }
     // The pipeline destructor waits for streaming callbacks even on a bus error
     // or panic. Release a full output handoff before that destructor can run.
@@ -1130,22 +1146,68 @@ mod tests {
 
     #[test]
     #[ignore = "requires the system GStreamer x264 encoder"]
-    fn codec_frame_preserves_its_own_admission_stamp_and_source_pts() -> Result<()> {
+    fn codec_frame_preserves_admission_stamp_and_pairs_software_timing() -> Result<()> {
+        verify_software_timing("x264enc")
+    }
+
+    #[test]
+    #[ignore = "requires the system GStreamer x265 encoder"]
+    fn x265_frame_pairs_software_timing() -> Result<()> {
+        verify_software_timing("x265enc")
+    }
+
+    fn verify_software_timing(factory: &str) -> Result<()> {
         gst::init()?;
         let pipeline = Pipeline(gst::Pipeline::new());
         let raw = gst::Caps::builder("video/x-raw")
             .field("format", "I420").field("width", 64i32).field("height", 64i32)
             .field("framerate", gst::Fraction::new(25, 1)).build();
         let input = gst_app::AppSrc::builder().format(gst::Format::Time).caps(&raw).build();
-        let encoder = software_encoder()?;
+        let encoder = gst::ElementFactory::make(factory).build()?;
         encoder.set_property_from_str("tune", "zerolatency");
+        encoder.set_property_from_str("speed-preset", "ultrafast");
+        if factory == "x265enc" {
+            encoder.set_property("option-string", "bframes=0:open-gop=0:scenecut=0");
+        }
         let output = gst_app::AppSink::builder().sync(false).async_(false).build();
         let elements: [&gst::Element; 3] = [input.upcast_ref(), &encoder, output.upcast_ref()];
         pipeline.0.add_many(elements)?;
         gst::Element::link_many(elements)?;
-        pipeline.0.set_state(gst::State::Playing)?;
         let reference = gst::Caps::builder("timestamp/x-piik-encoder-admission").field("worker", 1u64).build();
         let src = encoder.static_pad("src").context("missing encoder src pad")?;
+        let feedback = Arc::new(Mutex::new(Feedback {
+            policy: QualityPolicy::new(
+                VideoCodec::H264,
+                piik_core::wire::DegradationPreference::Balanced,
+                0,
+            ),
+            dropper: FrameDropper::new(),
+            qp: None,
+            service: Some(EncoderService {
+                usage: ProcessingFeedback::new(ActualEncoderExecution::Software, 25, 0),
+                input: Input { pixels: 0, fps: 25 },
+                timing: Timing::Software(SoftwareService::default()),
+            }),
+        }));
+        let paired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let probe = src.add_probe(gst::PadProbeType::BUFFER, {
+            let feedback = feedback.clone();
+            let paired = paired.clone();
+            move |pad, info| {
+                let feedback = feedback.lock().unwrap();
+                let service = feedback.service.as_ref().unwrap();
+                let Timing::Software(software) = &service.timing else { unreachable!() };
+                let id = info.buffer().and_then(|buffer| frame_id(pad, buffer));
+                paired.store(software.pending.as_ref().is_some_and(|pending| {
+                    id.is_some() && pending.id == id && !pending.previous_pending
+                        && pending.input.pixels == 64 * 64
+                        && pending.thread == thread::current().id()
+                }), Ordering::Release);
+                gst::PadProbeReturn::Ok
+            }
+        }).context("missing timing observer")?;
+        install_encoder_probes(&encoder, &feedback, Instant::now(), &Arc::new(Shared::default()))?;
+        pipeline.0.set_state(gst::State::Playing)?;
         for (pts_ms, start) in [(40, Some(51_000)), (80, None)] {
             let mut buffer = gst::Buffer::from_mut_slice(vec![128u8; 64 * 64 * 3 / 2]);
             let writable = buffer.make_mut();
@@ -1153,11 +1215,19 @@ mod tests {
             writable.set_duration(gst::ClockTime::from_mseconds(40));
             if let Some(start) = start { stamp_admission(writable, &reference, start); }
             input.push_buffer(buffer)?;
-            let sample = output.try_pull_sample(gst::ClockTime::from_seconds(3)).context("missing x264 output")?;
-            let encoded = sample.buffer().context("missing x264 AU")?;
+            let sample = output.try_pull_sample(gst::ClockTime::from_seconds(3)).context("missing software encoder output")?;
+            let encoded = sample.buffer().context("missing software encoder AU")?;
             assert_eq!(frame_id(&src, encoded), Some((pts_ms * 1_000_000) as i64));
+            if factory == "x264enc" {
+                assert_ne!(encoded.pts(), Some(gst::ClockTime::from_mseconds(pts_ms)));
+            }
             assert_eq!(admission_time(encoded, &reference), start);
+            assert!(paired.swap(false, Ordering::AcqRel));
+            let feedback = feedback.lock().unwrap();
+            let service = feedback.service.as_ref().unwrap();
+            assert!(matches!(&service.timing, Timing::Software(software) if software.pending.is_none()));
         }
+        src.remove_probe(probe);
         Ok(())
     }
     fn publish(frames: &Frames, width: u32, height: u32, index: u8) -> Result<Instant> {
@@ -1192,27 +1262,26 @@ mod tests {
     }
 
     #[test]
-    fn aom_service_only_accepts_unambiguous_frame_pairs() {
-        let mut service = AomService::default();
+    fn software_service_only_accepts_unambiguous_frame_pairs() {
+        let mut service = SoftwareService::default();
         let input = Input { pixels: 320 * 192, fps: 24 };
-        let pts = |index| Some(gst::ClockTime::from_mseconds(index));
-        service.entered(pts(1), 2_000, input);
-        let frame = service.emitted(pts(1)).unwrap();
+        service.entered(Some(1), 2_000, input);
+        let frame = service.emitted(Some(1)).unwrap();
         assert_eq!(
             (frame.started_us, frame.input.pixels, frame.input.fps),
             (2_000, 320 * 192, 24)
         );
 
-        service.entered(pts(2), 35_000, input);
-        service.entered(pts(3), 68_000, input);
-        assert!(service.emitted(pts(3)).is_none());
-        service.entered(pts(4), 101_000, input);
-        assert!(service.emitted(pts(2)).is_none());
-        assert!(service.emitted(pts(4)).is_none());
+        service.entered(Some(2), 35_000, input);
+        service.entered(Some(3), 68_000, input);
+        assert!(service.emitted(Some(3)).is_none());
+        service.entered(Some(4), 101_000, input);
+        assert!(service.emitted(Some(2)).is_none());
+        assert!(service.emitted(Some(4)).is_none());
         service.entered(None, 134_000, input);
         assert!(service.emitted(None).is_none());
-        service.entered(pts(5), 167_000, input);
-        assert_eq!(service.emitted(pts(5)).unwrap().started_us, 167_000);
+        service.entered(Some(5), 167_000, input);
+        assert_eq!(service.emitted(Some(5)).unwrap().started_us, 167_000);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1340,8 +1409,17 @@ mod tests {
         let mut slow = Encoding::start_with_encoder(frames.clone(), settings, software_encoder()?)?;
         let mut healthy =
             Encoding::start_with_encoder(frames.clone(), settings, software_encoder()?)?;
+        let implementation = healthy.control().implementation_reader();
+        assert_eq!(implementation(), None);
         let first_time = publish(&frames, 1920, 1080, 0)?;
         let first = next(&mut healthy).await.context("initial healthy AU")?;
+        assert_eq!(
+            implementation(),
+            Some(EncoderImplementation {
+                provider: Some("x264enc".into()),
+                execution: ActualEncoderExecution::Software,
+            })
+        );
         ensure!(
             first.keyframe && first.presentation_time == first_time,
             "first AU lost its capture clock"
@@ -1418,6 +1496,7 @@ mod tests {
             "source stop did not finish its encoding"
         );
         stop(healthy).await?;
+        assert_eq!(implementation(), None);
         Ok(())
     }
 

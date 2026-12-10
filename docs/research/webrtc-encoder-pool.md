@@ -545,12 +545,14 @@ time, as the [media-quality standard](../standards/media-quality.md#framework-ow
 states. A Windows D3D control confirmed that after access-unit backpressure
 cleared, a requested IDR carried the newest texture at its original timestamp.
 
-Linux AOM feeds the same software-usage estimator from matched input and output
-at the selected encoder's own pads. Its src DATA probe runs before the downstream
+Linux libaom, x264 and x265 feed the same software-usage estimator from matched
+input and output at the selected encoder's own pads. The src DATA probe runs
+before the downstream
 push, following [GStreamer's probe order](https://gstreamer.freedesktop.org/documentation/additional/design/probes.html#push-dataflow).
-Only an unambiguous same-PTS, same-thread pair supplies a duration; reconfiguration
-discards a pending pair. This observes element service elapsed time, including
-scheduling, rather than CPU time or the subsequent parser and sink wait.
+Only an unambiguous pair with matching running-time PTS on the same thread
+supplies a duration; input reconfiguration discards a pending pair. This observes
+element service elapsed time, including scheduling, rather than CPU time or the
+subsequent parser and sink wait.
 
 Linux hardware encoders use the same detector, with admission timing owned by
 the input frame's `ReferenceTimestampMeta`. Matching output advances the existing
@@ -560,9 +562,10 @@ produces no new processing sample. The existing two-access-unit handoff records
 actual full-queue waits, so samples spanning downstream blockage are retired.
 The worker releases that handoff before destroying its pipeline.
 
-GStreamer 1.28.3 with software x264 verified metadata and source-time retention,
-independent output under backpressure and stop. Hardware plugins still need
-physical-device verification of their metadata propagation and load feedback.
+GStreamer 1.28.3 verified frame identity and first-frame timing with x264 and
+x265, including x264's timestamp offset. The x264 worker also retained its
+source time, independent output under backpressure and stop. Hardware plugins
+still need physical-device verification of their metadata propagation and load feedback.
 
 A GStreamer 1.28.3 / libaom 3.14.1 paired control used identical 640×360 frames
 and ten 60 ms downstream holds. The following frame's median pre-encoder wait

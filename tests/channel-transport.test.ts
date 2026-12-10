@@ -64,6 +64,73 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
   return { add, send, failed, outgoingFailed, warning, transport };
 }
 
+test("ICE diagnostics retain signaling and browser outcomes when terminal stats fail", async () => {
+  const { transport, send } = setup(false, {
+    polite: false, identity: { sessionId: "session", pairId: "ice-progress-test", peerId: "peer" },
+  });
+  const pc = transport.pc;
+  const setRemoteDescription = vi.fn(async (description: RTCSessionDescriptionInit) => {
+    Object.defineProperty(pc, "remoteDescription", { value: description });
+  });
+  let finishEndMarker!: () => void;
+  const pendingEndMarker = new Promise<void>(resolve => { finishEndMarker = resolve; });
+  const addIceCandidate = vi.fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new DOMException("candidate refused", "OperationError"))
+    .mockReturnValueOnce(pendingEndMarker);
+  pc.setRemoteDescription = setRemoteDescription;
+  pc.addIceCandidate = addIceCandidate;
+  pc.getStats = vi.fn(async () => { throw new Error("stats unavailable"); });
+  const ordinary = { candidate: "candidate:1 1 udp 1 192.0.2.8 5000 typ host", sdpMid: "0" };
+  const emit = (candidate: object | null) => pc.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate }));
+  const details = (records: Array<{ event: string; details: { pairId?: string } }>) =>
+    records.findLast(record => record.event === "ice-progress" && record.details.pairId === "ice-progress-test")?.details;
+  try {
+    emit(ordinary);
+    emit({ candidate: "" });
+    emit(null);
+    Object.defineProperty(pc, "signalingState", { value: "have-local-offer", configurable: true });
+    transport.signal({ exchangeId: "glare", description: { type: "offer", sdp: "v=0\r\n" } });
+    transport.signal({ candidate: ordinary });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const live = JSON.parse(await browserDiagnostics.exportBrowserDebug());
+    expect(details(live.state)).toMatchObject({ lifecycle: "live", progress: {
+      local: { candidates: 1, endMarkers: 1, gatheringCompletions: 1 },
+      remoteTrickle: { ordinary: { received: 1, ignoredGlare: 1, submitted: 0 } },
+    } });
+
+    Object.defineProperty(pc, "signalingState", { value: "stable" });
+    transport.signal({ exchangeId: "accepted", description: {
+      type: "offer", sdp: `v=0\r\na=${ordinary.candidate}\r\na=end-of-candidates\r\n`,
+    } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "accepted" })));
+    transport.signal({ candidate: { ...ordinary, usernameFragment: "unmatched-generation", origin: "linear" } });
+    transport.signal({ candidate: ordinary });
+    transport.signal({ candidate: ordinary });
+    transport.signal({ candidate: { candidate: "" } });
+    await vi.waitFor(() => expect(addIceCandidate).toHaveBeenCalledTimes(3));
+    transport.close();
+    finishEndMarker();
+
+    const exported = await browserDiagnostics.exportBrowserDebug({ includeNetworkAddresses: true });
+    const retired = details(JSON.parse(exported).events);
+    expect(retired).toMatchObject({ lifecycle: "retired", signalingState: "stable", progress: {
+      remoteDescription: {
+        received: { descriptions: 2, candidateLines: 1, endMarkers: 1 },
+        submitted: { descriptions: 1, candidateLines: 1, endMarkers: 1 },
+        resolved: { descriptions: 1, candidateLines: 1, endMarkers: 1 },
+      },
+      remoteTrickle: {
+        ordinary: { received: 3, ignoredGlare: 1, submitted: 2, resolved: 1, rejected: 1 },
+        linear: { received: 1, declinedLinear: 1, submitted: 0 },
+        end: { received: 1, submitted: 1, resolved: 0, rejected: 0 },
+      },
+    } });
+    expect(exported).not.toContain("192.0.2.8");
+    expect(setRemoteDescription).toHaveBeenCalledOnce();
+  } finally { transport.close(); }
+});
+
 // A refused offer names the senders it carried and no others. The screen goes on with what it had while its
 // picture is live, and fails as a whole, releasing every sender once, when no picture is left.
 test.each([["no picture", false], ["a live picture and its sound", true]] as const)("a refused offer leaves a screen that had %s", async (_, establishedPicture) => {
