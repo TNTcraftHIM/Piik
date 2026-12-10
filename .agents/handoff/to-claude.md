@@ -26,7 +26,15 @@ packages. Later development changes include the accepted shared footers,
 pinned opacity card and Native per-output wait diagnostics. Their completed
 acceptance is not being repeated.
 
-Codex is finishing the missing sustained Android software-overload/visible-return
-control and the actual Linux package's separate 3.0 staging and 2.x-configuration
-refusal. Neither task publishes a release. Neon remains the primary design
-reviewer; no new broad audit is requested.
+The original beta.141 Linux package passed 2.x-configuration refusal before
+writes and isolated non-root ports/data startup. Its temporary Alpine instance
+is removed; systemd/proxy/public cutover remain unverified. Evidence:
+`F:/Piik-build/evidence/round1198/release-cutover/attempt-3/`.
+Neon remains the primary design reviewer; no new broad audit is requested.
+
+The Android control found a new unloaded AV1 continuation failure before its
+CPU-pressure phase: the selected Native output and Browser both stopped at
+67 frames while capture continued. It is now in TODO and sent to Neon with
+the correlated raw records. Codex is tracing that owner transition; the CPU
+return check remains incomplete. Evidence:
+`F:/Piik-build/evidence/round1198/android-overload/result-summary.json`.
