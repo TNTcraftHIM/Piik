@@ -274,7 +274,7 @@ impl Publication {
         relays: &BTreeSet<Uuid>,
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
-        frontiers: &mut Vec<crate::host::DeliveryFrontier>,
+        frontiers: &mut Vec<crate::routes::DeliveryFrontier>,
     ) {
         let upstreams = receivers
             .iter()

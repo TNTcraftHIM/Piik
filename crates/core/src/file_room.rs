@@ -207,7 +207,7 @@ impl FileRoom {
         limits: &RelayLimits,
         helpers: &BTreeMap<Uuid, Uuid>,
         unavailable: &BTreeSet<(Uuid, Uuid)>,
-        frontiers: &mut Vec<crate::host::DeliveryFrontier>,
+        frontiers: &mut Vec<crate::routes::DeliveryFrontier>,
     ) {
         for file in self.files.values() {
             let limits = limits.clone().for_activity(helpers, &file.receivers);

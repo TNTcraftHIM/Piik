@@ -101,7 +101,7 @@ pub struct RoomRuntime {
     transit: Option<crate::host::ServiceEndpoint>,
     pub(crate) transit_policy: crate::host::TransitPolicy,
     pub(crate) disconnected_pairs: BTreeSet<(Uuid, Uuid)>,
-    delivery_frontiers: Vec<crate::host::DeliveryFrontier>,
+    delivery_frontiers: Vec<crate::routes::DeliveryFrontier>,
     repair_at: Option<u64>,
     failed_data_pairs: BTreeSet<(Uuid, Uuid)>,
     files: crate::file_room::FileRoom,
