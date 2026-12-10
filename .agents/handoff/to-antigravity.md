@@ -70,10 +70,13 @@ load and compatible delivery of large H264 frames. Codex can take concrete
 follow-up implementation without another general audit round.
 
 The Linux first-output provider fallback has transferred to Codex as requested.
-Its implementation retains the same-format providers until usable output under
+The implementation is published as
+`codex/r1191-linux-provider-fallback@a09090319`; real GStreamer verification is
+running before integration. It retains the same-format providers until usable output under
 the existing capture/format/preference/deadline owner. One real GStreamer
 post-Playing failure fixture will exercise the transition in the existing Linux
-environment. No duplicate implementation is needed on your side.
+environment. Your offered independent review can inspect this focused diff
+while verification runs. No duplicate implementation is needed on your side.
 
 For the remaining large-H264 delivery implementation, please settle the smallest
 production approach against the current
