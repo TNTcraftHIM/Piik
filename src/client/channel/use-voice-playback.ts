@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { listeningVoicePublications } from "./presentation";
 import type { ChannelPublication, ChannelSnapshot } from "./protocol";
 
@@ -46,11 +46,11 @@ export function roomVoiceStatus(state: ChannelSnapshot, sessionId: string | null
 
 /** Retain the current audible publication without choosing or changing any route. */
 export function useVoicePlayback(state: ChannelSnapshot | null, sessionId: string | null, streams: ReadonlyMap<string, MediaStream>) {
-  const [previous, setPrevious] = useState<readonly string[]>([]);
+  const previous = useRef<readonly string[]>([]);
   const [trackRevision, changed] = useReducer(value => value + 1, 0);
-  const publications = voicePlaybackPublications(state, sessionId, streams, previous);
+  const publications = voicePlaybackPublications(state, sessionId, streams, previous.current);
   const selected = publications.map(publication => publication.id);
-  if (selected.length !== previous.length || selected.some((id, index) => previous[index] !== id)) setPrevious(selected);
+  useLayoutEffect(() => { previous.current = selected; });
   useEffect(() => {
     const candidates = new Set(listeningVoicePublications(state, sessionId, streams).map(publication => streams.get(publication.id)!));
     const tracks = new Set([...candidates].flatMap(stream => stream.getAudioTracks()));

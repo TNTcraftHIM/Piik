@@ -1,17 +1,18 @@
-import { Component, useEffect, useRef, useState, type ReactNode } from "react";
-import { QRCodeSVG } from "qrcode.react";
+import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { ChannelAction } from "./ChannelAction";
 import { downloadBlob } from "../../lib/download";
 import { DisclosureSummary } from "../../components/living/primitives";
 import "./channel-invite-qr-code.css";
 
+const QRCodeSVG = lazy(() => import("qrcode.react").then(module => ({ default: module.QRCodeSVG })));
+
 class InvitationCode extends Component<{ value: string; label: string; failure: string; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
     return this.state.failed ? <p role="alert">{this.props.failure}</p>
-      : <><QRCodeSVG data-invitation-code value={this.props.value} size={256} level="M" marginSize={4} title={this.props.label} />{this.props.children}</>;
+      : <Suspense fallback={null}><QRCodeSVG data-invitation-code value={this.props.value} size={256} level="M" marginSize={4} title={this.props.label} />{this.props.children}</Suspense>;
   }
 }
 
