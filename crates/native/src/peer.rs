@@ -3339,7 +3339,7 @@ impl Driver {
                 p.confirm_outputs(offered, capture_source).await?;
                 if let Some(trial) = p.picture.as_ref().filter(|trial| trial.exchange == Some(exchange)) {
                     let picture_received = signal.picture.is_some();
-                    let has_floor = trial.has_floor();
+                    let has_floor = trial.floor_format_negotiated();
                     let has_trial_codec = trial.output.has_trial_codec();
                     if !picture_received || !has_floor || !has_trial_codec {
                         let trial = p.picture.take().unwrap();
