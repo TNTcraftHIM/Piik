@@ -140,6 +140,13 @@ Delivery readiness and published 2.x verification have separate records.
   invitee reading chat history. Independent Windows App and Web builds also
   passed both directions through window capture, Viewer playback and explicit
   Stop against the baseline Domain. These used headless Apps and local origins.
+  Published Windows v2.0.0 and v2.9.0 Apps and their bundled pages were also
+  paired with beta.144 in both directions. All four cases received the opposing
+  App's actual discovery response and refused pairing before approval or control.
+  The 3.0 page identified the older App and offered upgrade guidance. The old
+  pages rejected the new discovery shape with their generic retry/download
+  message; they did not display a connected App. These checks cover local App
+  discovery, not cross-major room or media interoperability.
   Public entry, in-place storage upgrade and the first public baseline remain
   open. [Open work](./todo.md#now)
 - **Separate major-version startup.** The beta.141 Linux archive refused a 2.x
