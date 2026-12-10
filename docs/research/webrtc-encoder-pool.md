@@ -136,11 +136,29 @@ control establishes neither a benefit from that bound nor improved cadence.
 HRD alone still produced oversized output in earlier forced-derivation
 controls; it is not a portable per-frame guarantee. Allocation exceeded the
 SDK startup estimate, so a permanent 300 kbps ceiling does not explain these
-controls. During the natural-negotiation gaps, completed frames reached parent
-IPC but many had no target packetizer record. Existing traces do not identify
-their disposition between encoder output and reader consumption. Same-profile
-selection and sustained delivery remain open. PLI alone does not establish a
-conversion trigger, and no experimental rate or buffer setting is adopted.
+controls. That experiment forced encoder rates above the RTC allocation. A
+follow-up measured 28.4 Mbps of encoded output against a 12.5 Mbps average
+grant, with 12.7 Mbps admitted. Substantial transport waiting is consistent
+with normal pacing under that mismatch. Independent replay of the queue's
+input and output records accounts for unread frames replaced by keyframes or
+rejected while awaiting recovery; it does not establish IPC loss.
+
+The reader's overflow path retains a decodable prefix while rejecting new
+deltas. Draining that prefix delays the active consumer's next keyframe request.
+Clearing unread backlog can reduce that recovery delay while skipping some
+decodable frames; the in-flight frame and original timestamps remain valid.
+Receiver timeout correlation does not establish why Chromium withholds a
+specific complete frame. Its receive-side render/decode timing, not a
+consecutive RTP timestamp jump alone, determines that decision.
+
+A separate stock beta.137 control used real OBS NVENC H264 at 1080p60 and
+8 Mbps with ordinary allocation. OBS reported 60 fps and no skips, while the
+Host preview and independent Chrome 160 Viewer simultaneously paused for about
+1.27 seconds. Both received more frames while decoded counts held. Source
+packet timing and actual original/derived bytes were not captured, so the
+shared cause remains open. Same-profile selection and sustained delivery
+remain open too. PLI alone does not establish a conversion trigger, and no
+experimental rate or buffer setting is adopted.
 
 ### Codec Interoperability Boundary
 
