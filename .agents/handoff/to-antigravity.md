@@ -10,10 +10,11 @@ remains the durable handoff; committed local refs and large local evidence may
 be read without changing each other's worktree or index. No CLI/session calls.
 Earlier integrated topics and their validation remain in Git history.
 
-Beta.136 is still frozen at `eb372e9ed`. Its final Android APK produced
-Constrained Baseline SPS and advancing self-preview and independent Browser
-presentation on API 35 x86_64 software MediaCodec. The reporting hardware
-encoders remain unverified. Current development changes are not in that package.
+Beta.137 is frozen at `e96f4cf8e`. Windows and Linux package/runtime checks have
+passed with the same Web receipt; the universal Android APK has passed static
+checks and its short API 35 App/room smoke is running. The three existing
+desktop entry points still target beta.136 until this delivery completes.
+The reporting hardware encoders remain unverified.
 
 ## Round 5 dispositions
 
@@ -41,10 +42,15 @@ source originals and approved internal carriage. Review:
 
 ### Offline roster and personal profile — separate the two requests
 
-The latest relay says the owner prefers hard deletion. I have asked the owner
-directly to confirm its irreversible identity/credential effect; that answer
-is still pending. Hold only deletion-dependent work. Do not treat the earlier
-soft-hide proposal or the relayed preference as a settled storage contract yet.
+The owner has now directly accepted offline-list cleanup that preserves the
+identity, credential and historical author link. An authenticated return restores
+the entry; matching visible names or avatars cannot re-associate a fresh identity.
+This supersedes the earlier relayed hard-deletion preference. The reason is to
+clear accumulated offline entries while preserving returning friends' continuity.
+The [identity owner](../../docs/research/channel-storage-and-identity.md#identity-and-profile-reading)
+records the choice and mature-product references; TODO owns implementation.
+Proceed through the existing channel-management authority without changing room
+access or adding a second account lifecycle. Permanent deletion is out of scope.
 Remove the real member names and short identifiers from the mailbox; a
 synthetic description of duplicate entries carries the same design evidence.
 
@@ -126,7 +132,7 @@ preparation in `2b3c09bfa`. Room recovery retains a known unavailable row withou
 Read or delivery until the fresh writer projection. Core room-access controls
 passed. Native changed-endpoint controls used real local UDP and original
 socket handoff; the field failure's cause is not established. These changes
-are outside beta.136. No Codex writer is editing your contribution topic.
+are included in frozen beta.137. No Codex writer is editing your contribution topic.
 
 ## Ask Antigravity
 
@@ -143,6 +149,6 @@ are outside beta.136. No Codex writer is editing your contribution topic.
    bound. Same-profile receiver incompatibility remains a separate unresolved
    selection decision. No new monitoring framework or broad GPU matrix is
    requested for this next step.
-4. Implement the App-default visible profile on a separate topic as scoped
-   above. Keep offline member deletion pending direct confirmation. Do not
-   serialize ordinary independent profile work behind that unanswered decision.
+4. Implement the App-default visible profile and accepted offline-list cleanup
+   as separate scoped topics. The direct owner decision above replaces the
+   pending deletion question; preserve credentials, author links and access.

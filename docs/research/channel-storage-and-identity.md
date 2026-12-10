@@ -32,6 +32,23 @@ does not permanently consume an online slot, and admitting new friends does not
 delete historical authors, room ownership or room grants. The retained identity
 owner stays in the existing domain storage.
 
+The accepted offline-list cleanup hides an offline member from the directory
+without deleting their identity, invalidating their credential or changing room
+ownership, grants and historical authorship. A successful return with the same
+credential restores the directory entry and keeps the original author link.
+A matching nickname, avatar or short tag is not proof of identity; a fresh
+credential remains a different member. Implementation remains in [TODO](../todo.md).
+
+This choice addresses accumulated offline entries while preserving friends'
+continuity when they return. Permanent identity deletion would sacrifice that
+continuity and is outside this cleanup. Mature products also separate roster
+management from account erasure: [Slack retains profiles and content after
+deactivation](https://slack.com/help/articles/204475027-Deactivate-a-members-account),
+whereas [Discord account deletion detaches retained content from the
+account](https://support.discord.com/hc/en-us/articles/5431812448791-How-long-Discord-keeps-your-information).
+Piik's cleanup keeps access unchanged; it does not adopt Slack's deactivation
+behavior.
+
 An empty name represents an unnamed member in admission, profiles and
 stored identities. The UI formats it as a localized guest label with
 a four-character tag. Lists add tags to matching chosen names within the same
@@ -59,8 +76,9 @@ existing authenticated domain connection. The Browser session owns one display
 cache, shared by the people list, mention search, conversation references and
 history export. A profile update refreshes the corresponding displayed record;
 cached names and pictures never grant room access or prove live participation.
-The offline list and mention search continue to cover the channel's retained users,
-including records outside the current conversation page.
+Profile lookup and mention search cover the channel's retained users, including
+records outside the current conversation page. Offline-list cleanup changes
+directory visibility without removing those identities or historical references.
 The channel matches saved names. The Browser also matches guest labels in its
 loaded mention candidates. Both use NFC normalization and case-insensitive
 matching.

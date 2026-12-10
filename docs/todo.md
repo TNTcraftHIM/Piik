@@ -475,11 +475,12 @@ independent networks continue under [Next](#next).
   channels. Reuse the existing profile editor and preserve already-saved
   channel profiles and independent credentials. Browser-only reuse remains
   within the origin; no cross-device account machinery is requested.
-- [ ] **Offline member list cleanup.** Provide a clear way to organize retained
-  offline members. Establish directory visibility, who may remove an entry,
-  what happens on return, and how history and room access remain coherent;
-  direct owner confirmation of hard deletion and credential invalidation is
-  pending. Hold only work that depends on that decision.
+- [ ] **Offline member list cleanup.** Implement the accepted directory cleanup
+  through the existing channel-management authority. Retain identities,
+  credentials, room grants and historical author links; restore the entry on
+  authenticated return. Keep profile lookup available for history and mentions.
+  [Identity semantics and rationale](./research/channel-storage-and-identity.md#identity-and-profile-reading)
+  own the decision; permanent identity deletion is outside this work.
 
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
