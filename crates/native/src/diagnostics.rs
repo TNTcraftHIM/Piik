@@ -419,29 +419,13 @@ pub enum VoicePlayException {
 }
 
 pub fn page_receiver_observed(owner: Uuid, pair: Uuid, flow: Uuid, observation: PageReceiverObservation) {
-    retained_media_fact("piik.page", serde_json::json!({
+    RECORDER.retained_media_fact("piik.page", log::Level::Info, serde_json::json!({
         "event":"page_receiver_observed","ownerId":owner,"pairId":pair,"flowId":flow,"observation":observation
     }));
 }
 
-pub(crate) fn retired_rtc_sample(mut fact: serde_json::Value) {
-    if let Some(error) = fact["error"].as_str() {
-        let mut summary = LimitedText::default();
-        let _ = summary.write_str(&technical_text(error));
-        fact["error"] = summary.text.into();
-        fact["truncated"] = summary.truncated.into();
-    }
-    retained_media_fact("piik.rtc", fact);
-}
-
-fn retained_media_fact(target: &str, fact: serde_json::Value) {
-    let mut state = RECORDER.lock();
-    if let Some(buffer) = state.buffer.as_mut() {
-        let message = fact.to_string();
-        buffer.note_session(fact);
-        buffer.push(&Record::builder().level(log::Level::Info)
-            .args(format_args!("{message}")).build(), target);
-    }
+pub(crate) fn retired_rtc_sample(level: log::Level, fact: serde_json::Value) {
+    RECORDER.retired_rtc_sample(level, fact);
 }
 
 /// Record one terminal App control or page lifetime event.
@@ -822,6 +806,31 @@ struct Recorder(Mutex<RecorderState>);
 impl Recorder {
     fn lock(&self) -> MutexGuard<'_, RecorderState> {
         self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn retired_rtc_sample(&self, level: log::Level, mut fact: serde_json::Value) {
+        if let Some(error) = fact["error"].as_str() {
+            let mut summary = LimitedText::default();
+            let _ = summary.write_str(&technical_text(error));
+            fact["error"] = summary.text.into();
+            fact["truncated"] = summary.truncated.into();
+        }
+        self.retained_media_fact("piik.rtc", level, fact);
+    }
+
+    fn retained_media_fact(&self, target: &str, level: log::Level, fact: serde_json::Value) {
+        let mut state = self.lock();
+        if let Some(buffer) = state.buffer.as_mut() {
+            let message = fact.to_string();
+            buffer.note_session(fact);
+            buffer.push(
+                &Record::builder()
+                    .level(level)
+                    .args(format_args!("{message}"))
+                    .build(),
+                target,
+            );
+        }
     }
 
     fn launcher_open_completed(&self, status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
@@ -1294,6 +1303,116 @@ mod tests {
         let events: Vec<_> = session.iter().cloned().collect();
         let removed = session_tail_removal_index(&events).expect("removable info media outcome");
         assert!(!events[removed].is_failure() && events[removed].is_media_outcome());
+    }
+
+    #[test]
+    fn retired_rtc_sample_warn_retains_typed_failure_ahead_of_info_receiver_observations() {
+        let recorder = Recorder::new();
+        recorder.lock().buffer = Some(Buffer::new());
+        let owner = Uuid::from_u128(10);
+        let pair = Uuid::from_u128(11);
+        let connection = Uuid::from_u128(12);
+        let flow = Uuid::from_u128(13);
+
+        recorder.retired_rtc_sample(
+            log::Level::Info,
+            serde_json::json!({
+                "event": "retired_connection_sample",
+                "reason": RetirementReason::ProjectionRemoved,
+                "pairId": pair,
+                "connectionId": connection,
+                "sampleTimestampMs": 1_000,
+                "bweBps": 2_000_000,
+            }),
+        );
+        recorder.retired_rtc_sample(
+            log::Level::Warn,
+            serde_json::json!({
+                "event": "retired_stream_sample",
+                "pairId": pair,
+                "connectionId": connection,
+                "stream": { "kind": "video", "packetsLost": 12 },
+            }),
+        );
+        recorder.retired_rtc_sample(
+            log::Level::Warn,
+            serde_json::json!({
+                "event": "retired_connection_sample",
+                "reason": RetirementReason::PeerFailed,
+                "pairId": pair,
+                "connectionId": connection,
+                "sample": null,
+                "error": "metrics channel closed errno=10054 token=retired-secret",
+            }),
+        );
+
+        {
+            let state = recorder.lock();
+            let buffer = state.buffer.as_ref().unwrap();
+            assert_eq!(buffer.events.len(), 3);
+            assert_eq!(buffer.events[0].level, "INFO");
+            assert_eq!(buffer.events[1].level, "WARN");
+            assert_eq!(buffer.events[2].level, "WARN");
+            assert_eq!(buffer.events[1].target, "piik.rtc");
+            assert_eq!(buffer.events[2].target, "piik.rtc");
+
+            assert!(!buffer.session[0].is_failure());
+            assert_eq!(buffer.session[0].detail["event"], "retired_connection_sample");
+
+            let stream = &buffer.session[1];
+            assert!(stream.is_failure() && !stream.is_error());
+            assert!(stream.retains_clean_session());
+            assert_eq!(stream.detail["level"], "WARN");
+            assert_eq!(stream.detail["component"], "piik.rtc");
+            assert_eq!(stream.detail["event"], "retired_stream_sample");
+
+            let connection_err = &buffer.session[2];
+            assert!(connection_err.is_failure() && !connection_err.is_error());
+            assert!(connection_err.retains_clean_session());
+            assert_eq!(connection_err.detail["level"], "WARN");
+            assert_eq!(connection_err.detail["component"], "piik.rtc");
+            assert_eq!(connection_err.detail["event"], "retired_connection_sample");
+            assert!(connection_err.detail["error"].as_str().is_some_and(|e| e.contains("errno=10054")));
+            assert!(!connection_err.detail.to_string().contains("retired-secret"));
+        }
+
+        // Flood with Info-level page_receiver_observed events past SESSION_EVENTS.
+        for index in 0..SESSION_EVENTS + 20 {
+            recorder.retained_media_fact(
+                "piik.page",
+                log::Level::Info,
+                serde_json::json!({
+                    "event": "page_receiver_observed",
+                    "ownerId": owner,
+                    "pairId": pair,
+                    "flowId": flow,
+                    "observation": PageReceiverObservation::LastDecodeSample {
+                        frames_decoded: index as u64,
+                        observed_at_ms: index as u64,
+                    },
+                }),
+            );
+        }
+
+        let state = recorder.lock();
+        let session = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(session.len(), SESSION_EVENTS);
+        assert!(
+            session.iter().any(|e| e.is_failure() && e.detail["event"] == "retired_stream_sample"),
+            "WARN retired_stream_sample evicted before info page_receiver_observed events"
+        );
+        assert!(
+            session.iter().any(|e| e.is_failure() && e.detail["event"] == "retired_connection_sample"),
+            "WARN retired_connection_sample evicted before info page_receiver_observed events"
+        );
+        assert!(
+            !session.iter().any(|e| !e.is_failure() && e.detail["event"] == "retired_connection_sample"),
+            "normal INFO retired sample should have been evicted during info media flood"
+        );
+        let events: Vec<_> = session.iter().cloned().collect();
+        let removed = session_tail_removal_index(&events).expect("removable info media outcome");
+        assert!(!events[removed].is_failure());
+        assert_eq!(events[removed].detail["event"], "page_receiver_observed");
     }
 
     #[test]
