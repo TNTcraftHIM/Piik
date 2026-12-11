@@ -36,7 +36,7 @@ Credit as its terms require: VOICEVOX:波音リツ (`mitemite-full-lead-ritsu.fl
 (`mitemite-full-reply-metan.flac`); `mitemite-full-voices.mp3` and `mitemite-full-rough.mp3` hold all four, the
 latter over the separated accompaniment of the candidate `mitemite-A`.
 
-## Finished song (`songs/r6/`)
+## Finished song (`songs/r7/`, the answers' voices in `songs/r6/`)
 
 `mitemite-final.mp3` is this project's own song: the four voices of VOICEVOX above, sung again from the revised
 score (credit as its terms require: VOICEVOX:波音リツ, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ,
@@ -48,23 +48,21 @@ synthetic (decaying noise as the room; no recording).
 `songs/v2/ato5fun-v2-1-tail-*.mp3` are `ato5fun-v2-1.mp3` with a synthetic reverberation added to its ending
 (decaying noise as the room; no recording).
 
-## Style frames (`mv/*.jpg`)
+## Style frames and drawings (`mv/*.jpg`)
 
 Original drawings of this project's own cast (the mascot and the four friends of the film), drawn with an image
 model for this project. No existing character, work or device is depicted.
 
-## Music of the film (`film/*.mp4`, `film/B-music.m4a`)
+## Music of the film (`film/final-small.mp4`, `film/B-music.m4a`)
 
-Our own composition, played with sampled instruments from the two libraries below. The first eight seconds of
-`film/open-n1.mp4` and `film/open-n2.mp4` (and their parts of `film/open-first12.mp4`) are Neon's own synthesis for
-this project (no outside material, no voice).
+Our own composition, played with sampled instruments from the two libraries below.
 
 | Library | Author | Page | Licence |
 | --- | --- | --- | --- |
 | VSCO 2 Community Edition | Versilian Studios | https://github.com/sgossner/VSCO-2-CE | CC0 1.0 |
 | Versilian Community Sample Library (VCSL) | Versilian Studios (Sam Gossner) | https://github.com/sgossner/VCSL | CC0 1.0 |
 
-## Effects (`film/*.mp4`, `film/B-effects.m4a`)
+## Effects (`film/final-small.mp4`, `film/B-effects.m4a`)
 
 Built from recordings in these sources, all CC0 1.0 or public domain. No recording of a person is used.
 

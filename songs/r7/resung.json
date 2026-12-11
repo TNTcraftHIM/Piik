@@ -1,0 +1,78 @@
+{
+ "kept_phrases": 71,
+ "sung_anew": [
+  {
+   "part": "lead",
+   "voice": "ritsu",
+   "phrase": 1,
+   "kept": false,
+   "at_s": 17.392,
+   "end_s": 29.792,
+   "notes": 57,
+   "low": 57,
+   "high": 64,
+   "text": "ぽけっとのなかのちいさなたからものだれよりさきにきみにみせたいとおいまちのよるのまどからがめんのむこおておふるきみ",
+   "shift": 8,
+   "moved": [
+    {
+     "lyric": "か",
+     "cents": -67,
+     "frames": 10,
+     "at_s": 18.59
+    },
+    {
+     "lyric": "い",
+     "cents": -221,
+     "frames": 18,
+     "at_s": 19.2
+    },
+    {
+     "lyric": "た",
+     "cents": -274,
+     "frames": 9,
+     "at_s": 19.79
+    },
+    {
+     "lyric": "み",
+     "cents": -66,
+     "frames": 19,
+     "at_s": 22.79
+    },
+    {
+     "lyric": "お",
+     "cents": -99,
+     "frames": 18,
+     "at_s": 24.0
+    },
+    {
+     "lyric": "こ",
+     "cents": -91,
+     "frames": 19,
+     "at_s": 27.79
+    },
+    {
+     "lyric": "お",
+     "cents": -96,
+     "frames": 19,
+     "at_s": 28.49
+    }
+   ],
+   "median_cents_long": 10,
+   "off": [],
+   "peak": 0.475
+  }
+ ],
+ "master": {
+  "tries": [
+   {
+    "gain_db": 4.2,
+    "ceiling_db": -1.3,
+    "lufs": -13.0,
+    "true_peak_db": -1.3
+   }
+  ],
+  "lufs": -13.0,
+  "true_peak_db": -1.3,
+  "limited_samples_share": 2e-05
+ }
+}
