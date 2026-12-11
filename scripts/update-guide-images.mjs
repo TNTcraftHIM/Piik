@@ -75,12 +75,10 @@ try {
     for (const [lang, locale] of [['en', 'en'], ['zh', 'zh-CN']]) {
       await run('open', preview.href);
       await run('wait', '#channel-guide-preview');
-      await evaluate(`localStorage.setItem("piik:ui-lang", ${JSON.stringify(lang)})`);
+      await evaluate(`localStorage.setItem("piik:ui-lang", ${JSON.stringify(lang)}); localStorage.setItem("piik:ui-theme", ${JSON.stringify(theme)})`);
       await run('reload');
       await run('wait', '#channel-guide-preview');
-      if ((await evaluate('document.documentElement.dataset.theme')).result !== theme)
-        await run('click', '.lr-top .lr-theme-toggle');
-      await run('wait', '--fn', `document.querySelector('.c3-guide-title strong')?.textContent === ${JSON.stringify(lang === 'en' ? 'Friday with friends' : '周五小聚')}`);
+      await run('wait', '--fn', `document.documentElement.dataset.theme === ${JSON.stringify(theme)} && document.querySelector('.c3-guide-title strong')?.textContent === ${JSON.stringify(lang === 'en' ? 'Friday with friends' : '周五小聚')}`);
       await evaluate(`(() => {
         const style = document.createElement('style');
         style.textContent = '.lr-top, .lr-tooltip-preview > :not(#channel-guide-preview), #channel-guide-preview > :not(.c3-guide-room) { display:none !important }';

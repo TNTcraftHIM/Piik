@@ -316,8 +316,8 @@ If you sent the link:
 
 - Check that Piik App is running and your computer is awake.
 - In the room, open the invitation beside the room title and select **Copy room link**.
-- In the invitation, select **Manage the public address in Piik App**, then **Check**. If this computer cannot open the address either, select **Get another address**, then **Replace the address**.
-- If you are still waiting for the first address, select **View the address request in Piik App**. If it shows HTTP 429, give the App time to retry.
+- In the invitation, select **Manage the public address in Piik App**, expand **Diagnostic details**, then select **Check from this device**. If this computer cannot open the address either, select **Get another address**, then confirm **Get another address**.
+- If you are still waiting for the first address, select **View request progress in Piik App**. If it shows HTTP 429, give the App time to retry.
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
 
@@ -455,14 +455,14 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Before refreshing or closing the affected page, choose **More options → Export diagnostic report…**
-(or **More options → Diagnostic report** on the local App launcher)
-to save a report from the current attempt. When a connected App responds, Piik includes its records in the ZIP.
+Before refreshing or closing the affected page, choose **More options → Export diagnostic report**
+(or **More options → Diagnostic report** on the local App launcher or channel entry page)
+to open the report dialog and save a report from the current attempt. When a connected App responds, Piik includes its records in the ZIP.
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
 
-For connection problems, turn on **Include network addresses** inside **Export diagnostic report…**
-(or under **Report options** beside the button on the local launcher), then export. Leave it off for other reports. The
+For connection problems, turn on **Include network addresses** inside the **Export diagnostic report** dialog,
+then select **Export diagnostic report**. Leave it off for other reports. The
 standard report already includes system and device details, codecs, errors, and
 what Piik was doing. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.
