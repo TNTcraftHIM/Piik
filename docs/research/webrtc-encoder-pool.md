@@ -62,9 +62,11 @@ Forwarding cost, configured quality limits and the encoder's current allocation
 have different owners. Observed input bitrate is the cost of those original
 bytes, not a maximum for a compatible encoding. The publication's explicit
 `VideoSettings` remains the quality authority; absent external settings remain
-absent. Required conversion retains a finite transport allocation even when the
-original's cost would fit. The existing SDK startup value seeds a required
-encoder before feedback and is never reported as measured capacity.
+absent. An admitted conversion without a configured ceiling keeps SDK discovery
+open across quiet input. Its encoder still receives a finite transport allocation,
+even when the original's cost would fit. Before feedback, the existing SDK startup
+value seeds the encoder; it is never reported as measured capacity.
+Paused, muted, rejected and retired conversions withdraw that discovery demand.
 
 Allocation retains relative weights and selected-before-optional admission. Capped
 relative redistribution follows [libwebrtc's allocator](https://webrtc.googlesource.com/src/+/c8e422dde9fd36e50fd8ca3e4267cf05a2b49852/call/bitrate_allocator.cc):

@@ -365,7 +365,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-picker-head > small,
 .lr-source-option-copy small,
-.lr-source-picker-status {
+.lr-source-picker-status,
+.lr-source-picker-note {
   color: var(--muted);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
@@ -373,7 +374,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-tabs.lr-toggle {
   --selection-item-min-width: 110px;
 }
-.lr-source-picker-tabs > span { min-width: 0; }
+.lr-source-picker-tabs > :is(span, button) { min-width: 0; }
 .lr-source-picker-tabs.lr-toggle button {
   width: 100%;
   height: auto;
@@ -520,6 +521,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   line-height: var(--type-label-line);
   font-weight: var(--type-weight-strong);
 }
+.lr-source-picker-options > .lr-source-picker-note { flex: 1 0 100%; }
 .lr-source-exclusion { min-width: 0; max-width: 100%; }
 .lr-source-exclusion[open] { flex-basis: 100%; }
 .lr-source-picker-option > .lr-switch-item { flex-direction: row-reverse; }
@@ -1401,6 +1403,8 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip {
   position: fixed;
   inset: auto;
+  left: var(--tooltip-left, 0px);
+  top: var(--tooltip-top, 0px);
   margin: 0;
   overflow: visible;
   transform: translate(var(--tooltip-offset-x, 0px), var(--tooltip-offset, 4px));
@@ -1410,7 +1414,7 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   padding: 10px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-feedback) ease, transform var(--motion-control) ease;
+  transition: opacity var(--motion-feedback) ease, transform var(--motion-control) var(--spring);
 }
 .lr-comic-tip { animation-play-state: paused; }
 .lr-comic-tip * { animation-play-state: inherit !important; }
@@ -1421,6 +1425,13 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   white-space: normal;
   overflow-wrap: anywhere;
   text-wrap: pretty;
+}
+.lr-comic-tip.is-text:not(.has-comic) {
+  --comic-neutral: var(--control-edge);
+  border-width: 1.5px;
+  border-radius: var(--c3-inset-radius);
+  padding: 6px 10px;
+  font: 600 12.5px/1.45 var(--font);
 }
 .lr-comic-tip.has-comic.is-text { width: 252px; }
 .lr-comic-tip-content {
@@ -1475,15 +1486,32 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 }
 .lr-comic-tip.is-left::before { left: auto; right: -7px; border-width: 2.5px 2.5px 0 0; }
 .lr-comic-tip.is-right::before { left: -7px; border-width: 0 0 2.5px 2.5px; }
+.lr-comic-tip.is-text:not(.has-comic)::before {
+  width: 8px;
+  height: 8px;
+  bottom: -5px;
+  border-width: 0 1.5px 1.5px 0;
+}
+.lr-comic-tip.is-text:not(.has-comic).is-below::before {
+  bottom: auto;
+  top: -5px;
+  border-width: 1.5px 0 0 1.5px;
+}
+.lr-comic-tip.is-text:not(.has-comic).is-left::before { left: auto; right: -5px; border-width: 1.5px 1.5px 0 0; }
+.lr-comic-tip.is-text:not(.has-comic).is-right::before { left: -5px; border-width: 0 0 1.5px 1.5px; }
 
 /* channel 1: fine-pointer hover */
 @media (hover: hover) and (pointer: fine) {
   .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { opacity: 1; pointer-events: auto; transform: translate(0, 0); }
   .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { animation-play-state: running; }
+  /* Non-interactive hover-only plain-text tooltips never block neighboring controls. */
+  .lr-comic-tip-wrap.is-hover-open:not(.is-help-only, .is-focus-open, .is-tip-open) > .lr-comic-tip.is-text:not(.has-comic) {
+    pointer-events: none;
+  }
 
   /* A tooltip held by keyboard focus hides neighboring hover tips.
      Use the tooltip's own focus-visible state, not ordinary button focus. */
-  :is(.lr-row-group, .lr-route, .lr-header-controls):has(.lr-comic-tip-wrap.is-focus-open)
+  :is(.lr-row-group, .lr-route, .lr-header-controls, [data-tooltip-controls], .c3-room-toolbar, .c3-room-tools, .c3-site-bar, .c3-voice-room-actions, .c3-voice-dock, .c3-composer, .c3-couch-track, .lr-floating-header):has(.lr-comic-tip-wrap.is-focus-open)
     .lr-comic-tip-wrap:not(.is-focus-open).is-hover-open .lr-comic-tip {
     opacity: 0;
     pointer-events: none;

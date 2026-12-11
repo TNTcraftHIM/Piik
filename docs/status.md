@@ -5,8 +5,9 @@ Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
 
 ## 3.0 Internal Beta
 
-The internal Windows x64 App, Linux x64 Server and universal Android test APK
-ship the same Web bundle. They use one Rust core shared by Server, Native and
+The locally delivered beta.146 Windows x64 App, Linux x64 Server and universal
+Android test APK share frozen revision `0cda68d1f` and the same Web bundle.
+They use one Rust core shared by Server, Native and
 Browser/WASM, and one Web UI, on `feat/channel-prototype`.
 [Architecture](./adr/0016-shared-rust-core.md)
 
@@ -24,10 +25,13 @@ for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
 
-An attachment's uploader supplies its original, including through their approved
-linked runtimes. Recipients keep their own downloaded copies for local use;
-they do not supply those copies to other members. Live relay remains separate
-from original-file ownership. [Attachments](./research/channel-storage-and-identity.md)
+An attachment's uploader supplies its original under their own identity;
+currently the uploader's browser page holds and serves the original, while an
+approved linked Native helper relays live transfers without originating a
+readable file yet ([TODO](./todo.md)). Recipients keep their own downloaded
+copies for local use; they do not supply those copies to other members. Live
+relay remains separate from original-file ownership.
+[Attachments](./research/channel-storage-and-identity.md)
 
 Automatic screen admission uses current RTC estimates across the participant's
 rooms. Approved linked runtimes share startup copies and one additional-copy

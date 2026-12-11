@@ -4,6 +4,7 @@ import { useElementWidth } from "../../lib/use-element-width";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
+import { Tooltip } from "./Tooltip";
 import { participantColor } from "./participant-color";
 import { crossingBridges, routeGraphDrawing, tracePath } from "./route-graph-drawing";
 import { mergeRouteEdges, type RouteGraphNode, type RouteGraphEdge } from "./route-tree-layout";
@@ -156,7 +157,9 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
                 host={person.owner} avatar={person.avatar} />}
               {person.kind === "sfu" && <Glyph name="server" size={19} />}
               {person.kind === "endpoint" && <Glyph name="link" size={17} />}
-              <span title={person.label}>{person.label}</span>
+              <Tooltip overflow={{ text: person.label, selector: ".c3-route-person-label" }}>
+                <span className="c3-route-person-label">{person.label}</span>
+              </Tooltip>
             </div>
           </foreignObject>
         </g>)}

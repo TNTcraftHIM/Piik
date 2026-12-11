@@ -614,7 +614,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
     let data = crate::data::DataLink::new(pair, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
-        desired_bps: Some(0),
+        desired: Bitrate::ZERO,
     });
     let (_, bandwidth) = watch::channel(Estimate::Startup(0.0));
     let screen = Uuid::new_v4();
@@ -891,7 +891,7 @@ async fn install_retirement_pair(
     let data = crate::data::DataLink::new(id, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
-        desired_bps: Some(0),
+        desired: Bitrate::ZERO,
     });
     let (_, bandwidth) = watch::channel(Estimate::Startup(0.0));
     let (started, running) = oneshot::channel();
@@ -1090,7 +1090,7 @@ async fn aborted_runtime_closes_in_progress_turn_tls_setup() -> Result<()> {
     };
     let mut runtime = Runtime::new(None);
     let (events, _events) = mpsc::channel(32);
-    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: None });
+    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
     let _pair = runtime.add(
         Uuid::new_v4(), None, events, Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicU8::new(0)), demand, Arc::new(Notify::new()), &[server],
@@ -1295,7 +1295,7 @@ async fn selected_direct_pair_supersedes_preparation_with_turn_configured() -> R
     let remote = Runtime::ipv4_loopback();
     let pair = Uuid::new_v4();
     let (events, _events) = mpsc::channel(32);
-    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: Some(0) });
+    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
     let (local, _) = runtime.add(pair, None, events, Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicU8::new(0)), demand, Arc::new(Notify::new()), &[IceServer {
             urls: vec!["turn:127.0.0.1".into()], username: String::new(), credential: String::new(),
@@ -2040,9 +2040,13 @@ fn wildcard_candidates_ignore_unusable_interfaces_without_losing_valid_paths() -
         "0.0.0.0",
         "127.0.0.1",
         "192.168.1.10",
+        "192.0.2.10",
         "::1",
         "fe80::1",
         "ff02::1",
+        "fec0::1",
+        "::192.0.2.10",
+        "::ffff:192.0.2.10",
         "fd00::1",
     ]
     .map(|ip| match ip.parse::<std::net::IpAddr>().unwrap() {
@@ -2055,11 +2059,14 @@ fn wildcard_candidates_ignore_unusable_interfaces_without_losing_valid_paths() -
             flags: Default::default(),
         },
     });
-    let v4 = host_candidates("0.0.0.0:42000".parse()?, interfaces.clone().into_iter())?;
-    let v6 = host_candidates("[::]:42000".parse()?, interfaces.clone().into_iter())?;
+    let v4 = host_candidates("0.0.0.0:42000".parse()?, [interfaces.clone()])?;
+    let v6 = host_candidates("[::]:42000".parse()?, [interfaces.clone()])?;
     assert_eq!(
         v4.iter().map(Candidate::addr).collect::<Vec<_>>(),
-        vec!["192.168.1.10:42000".parse::<SocketAddr>()?]
+        vec![
+            "192.168.1.10:42000".parse::<SocketAddr>()?,
+            "192.0.2.10:42000".parse()?,
+        ]
     );
     assert_eq!(
         v6.iter().map(Candidate::addr).collect::<Vec<_>>(),
@@ -2067,10 +2074,10 @@ fn wildcard_candidates_ignore_unusable_interfaces_without_losing_valid_paths() -
     );
     let explicit = "127.0.0.1:42000".parse()?;
     assert_eq!(
-        host_candidates(explicit, interfaces.clone().into_iter())?[0].addr(),
+        host_candidates(explicit, [interfaces.clone()])?[0].addr(),
         explicit
     );
-    assert!(host_candidates("169.254.83.107:42000".parse()?, interfaces.into_iter()).is_err());
+    assert!(host_candidates("169.254.83.107:42000".parse()?, [interfaces]).is_err());
     Ok(())
 }
 
@@ -2100,8 +2107,7 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
                     },
                 };
                 for tentative in [true, false] {
-                    let hosts =
-                        host_candidates("[::]:42000".parse()?, [address(tentative)].into_iter())?;
+                    let hosts = host_candidates("[::]:42000".parse()?, [[address(tentative)]])?;
                     e.add_refreshed_host_candidates(hosts);
                     if tentative {
                         assert_eq!(lookup(e), initial);
@@ -2113,7 +2119,7 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
                 }
                 e.add_refreshed_host_candidates(host_candidates(
                     "[::]:42000".parse()?,
-                    [address(false)].into_iter(),
+                    [[address(false)]],
                 )?);
                 e.nat64_candidate(remote);
                 assert_eq!(lookup(e), Some(started));
@@ -2268,20 +2274,98 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
         ),
     ] {
         let addresses = snapshot(flags);
-        let candidates = host_candidates(socket, addresses.clone().into_iter())?;
+        let candidates = host_candidates(socket, [addresses.clone()])?;
         assert_eq!(
             candidates.iter().map(Candidate::addr).collect::<Vec<_>>(),
             expected,
             "per-address flags were lost before SDK candidate admission"
         );
         assert_eq!(
-            host_candidates("0.0.0.0:42000".parse()?, addresses.into_iter())?
+            host_candidates("0.0.0.0:42000".parse()?, [addresses])?
                 .iter()
                 .map(Candidate::addr)
                 .collect::<Vec<_>>(),
             vec!["192.0.2.30:42000".parse::<SocketAddr>()?]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn wildcard_ipv6_privacy_selection_uses_interface_and_os_prefix() -> Result<()> {
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+
+    let address = |net: &str, temporary, deprecated| IpNet::V6 {
+        net: net.parse().unwrap(),
+        scope_id: 0,
+        flags: Ipv6AddrFlags {
+            temporary,
+            deprecated,
+            ..Default::default()
+        },
+    };
+    let first = vec![
+        address("2001:db8:0:1::1/56", false, false),
+        address("2001:db8:0:2::2/56", true, false),
+        address("2001:db8:0:2::3/56", true, false),
+        address("2001:db8::4/64", false, false),
+        address("2001:db8:0:100::5/56", false, false),
+        address("2001:db8:0:100::6/56", false, false),
+        address("2001:db8:0:100::7/56", true, true),
+        address("fd00::8/64", true, true),
+    ];
+    let second = vec![address("2001:db8:0:3::9/56", false, false)];
+    let candidates = host_candidates("[::]:42000".parse()?, [first, second])?;
+    let actual: Vec<_> = candidates.iter().map(Candidate::addr).collect();
+    let expected = [
+        "[2001:db8:0:2::2]:42000",
+        "[2001:db8:0:2::3]:42000",
+        "[2001:db8::4]:42000",
+        "[2001:db8:0:100::5]:42000",
+        "[2001:db8:0:100::6]:42000",
+        "[fd00::8]:42000",
+        "[2001:db8:0:3::9]:42000",
+    ]
+    .map(|addr| addr.parse::<SocketAddr>().unwrap());
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+#[test]
+fn windows_temporary_host_prefix_uses_longest_match_on_its_interface() -> Result<()> {
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+
+    let address = |(net, temporary): (&str, bool)| IpNet::V6 {
+        net: net.parse().unwrap(),
+        scope_id: 0,
+        flags: Ipv6AddrFlags {
+            temporary,
+            ..Default::default()
+        },
+    };
+    let first = [
+        ("2001:db8:1::1/64", false),
+        ("2001:db8:1:0:1::2/80", false),
+        ("2001:db8:1:0:1::3/128", true),
+        ("2001:db8:2::4/128", true),
+    ]
+    .map(address);
+    let second = [("2001:db8:2::5/64", false)].map(address);
+    let candidates = host_candidates(
+        "[::]:42000".parse()?,
+        [first.iter().cloned(), second.iter().cloned()],
+    )?;
+    let actual: Vec<_> = candidates.iter().map(Candidate::addr).collect();
+    let mut expected = vec!["[2001:db8:1::1]:42000".parse::<SocketAddr>()?];
+    if !cfg!(windows) {
+        expected.push("[2001:db8:1:0:1::2]:42000".parse()?);
+    }
+    expected.extend([
+        "[2001:db8:1:0:1::3]:42000".parse::<SocketAddr>()?,
+        "[2001:db8:2::4]:42000".parse()?,
+        "[2001:db8:2::5]:42000".parse()?,
+    ]);
+    assert_eq!(actual, expected);
     Ok(())
 }
 
@@ -3129,7 +3213,7 @@ async fn late_preparation_winner_releases_its_socket_after_pair_replacement() ->
 async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result<()> {
     let (runtime, _) = Runtime::fixed_loopback()?;
     let (events, _received) = mpsc::channel(16);
-    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: Some(0) });
+    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
     let (transport, bandwidth) = runtime.add(Uuid::new_v4(), None, events, Arc::default(),
         Arc::new(AtomicU8::new(PeerState::New as u8)), demand, Arc::default(), &[]).await?;
     transport.call(move |engine| {
@@ -3164,7 +3248,7 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
 
     let (runtime, _) = Runtime::fixed_loopback()?;
     let (events, _received) = mpsc::channel(16);
-    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired_bps: Some(0) });
+    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
     let (transport, bandwidth) = runtime.add(
         Uuid::new_v4(), None, events, Arc::default(),
         Arc::new(AtomicU8::new(PeerState::New as u8)), demand, Arc::default(), &[],

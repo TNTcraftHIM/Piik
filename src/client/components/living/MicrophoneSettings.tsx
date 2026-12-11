@@ -4,8 +4,8 @@ import type { CaptureDevice } from "../../media/capture-devices";
 import { AudioDevicePicker } from "./AudioDeviceSelect";
 import { AudioVolumeControl } from "./AudioVolumeControl";
 
-export function MicrophoneSettings({ enabled, disabled, volume, onVolume, deviceId, onDevice, loadDevices, voiceProcessing, onVoiceProcessing, host, browser = true, sharing = false }: {
-  enabled: boolean; disabled?: boolean; host: boolean;
+export function MicrophoneSettings({ enabled, disabled, volume, onVolume, deviceId, onDevice, loadDevices, voiceProcessing, onVoiceProcessing, browser = true, sharing = false }: {
+  enabled: boolean; disabled?: boolean;
   browser?: boolean; sharing?: boolean;
   volume: number; onVolume: (volume: number) => void;
   deviceId: string; onDevice: (id: string) => void; loadDevices: (signal?: AbortSignal) => Promise<CaptureDevice[]>;
@@ -18,13 +18,12 @@ export function MicrophoneSettings({ enabled, disabled, volume, onVolume, device
         onChange={onDevice} disabled={disabled} revision={enabled} browser={browser} />
       <div className="lr-microphone-volume lr-audio-settings">
         <AudioVolumeControl volume={volume} onVolume={onVolume} disabled={disabled}
-          label={sharing ? "host.commentary.volume" : "voice.input.volume"}
-          hint={host ? "hint-microphone-volume" : "hint-voice-microphone-volume"} />
+          label={sharing ? "host.commentary.volume" : "voice.input.volume"} />
       </div>
-        {voiceProcessing !== undefined && onVoiceProcessing ? <div className="lr-row-group">
+        {voiceProcessing !== undefined && onVoiceProcessing ? <div className="lr-door-group lr-audio-settings">
           <SwitchItem checked={voiceProcessing} onChange={onVoiceProcessing} disabled={disabled}
-            label={t("host.microphone.voiceProcessing")} note={t("host.microphone.voiceProcessingHint")}
-            hint={host ? "hint-microphone-processing" : "hint-voice-microphone-processing"} />
+            label={t("host.microphone.voiceProcessing")} note={t("host.microphone.voiceProcessingHint")} />
+          <small>{t("host.microphone.voiceProcessingHint")}</small>
         </div> : null}
   </div>;
 }

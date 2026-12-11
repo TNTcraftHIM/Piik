@@ -16,7 +16,7 @@ export function RemoteControlRequestCard({ name, peerId, state,
   return <div className={`lr-remote-request${pending ? " is-pending" : ""}`} role="group" aria-label={name}>
     <NameTag name={name} identity={peerId} />
     {!pending && <div className="lr-remote-request-stop">
-      <Btn icon="x" title="remote.stop" size="dense" hint="hint-remote-stop" disabled={stopDisabled} onClick={onStop} />
+      <Btn icon="x" title="remote.stop" size="dense" textTooltip disabled={stopDisabled} onClick={onStop} />
     </div>}
     <div className="lr-remote-request-info">
       <p className="lr-remote-request-details">
@@ -27,8 +27,8 @@ export function RemoteControlRequestCard({ name, peerId, state,
         <span>{t("remote.decisionFailed")}</span></p>}
     </div>
     {pending && <div className="lr-remote-request-actions">
-      <Btn icon="x" title="remote.decline" cap="remote.decline" hint="hint-remote-stop" disabled={stopDisabled} onClick={onDecline} />
-      <Btn icon="check" tone="primary" title="remote.allow" cap="remote.allow" hint="hint-remote-control"
+      <Btn icon="x" title="remote.decline" cap="remote.decline" disabled={stopDisabled} onClick={onDecline} />
+      <Btn icon="check" tone="primary" title="remote.allow" cap="remote.allow"
         disabled={decisionDisabled} onClick={onAllow} />
     </div>}
   </div>;

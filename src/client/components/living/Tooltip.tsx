@@ -53,7 +53,7 @@ type OverflowText = { text: string; selector: string };
 type TooltipContent =
   | { kind: ComicKind | HintKind; text?: string; overflow?: OverflowText }
   | { kind?: never; text: string; overflow?: OverflowText }
-  | { kind?: never; text?: never; overflow: OverflowText };
+  | { kind?: never; text?: string; overflow: OverflowText };
 
 export function Tooltip({
   kind,
@@ -315,13 +315,25 @@ export function Tooltip({
       caret = Math.max(14, Math.min(centerY - top, panelHeight - 14));
     }
     const border = tipRef.current ? parseFloat(view.getComputedStyle(tipRef.current).borderLeftWidth) || 0 : 0;
-    setPosition({
-      left,
-      top,
-      // The caret's absolute position starts inside the panel's border.
-      caret: caret - border,
-      placement: livePlace,
-    });
+    const nextCaret = caret - border;
+    if (tipRef.current) {
+      tipRef.current.style.setProperty("--tooltip-left", `${left}px`);
+      tipRef.current.style.setProperty("--tooltip-top", `${top}px`);
+      tipRef.current.style.setProperty("--tooltip-caret", `${nextCaret}px`);
+      tipRef.current.style.left = `${left}px`;
+      tipRef.current.style.top = `${top}px`;
+    }
+    setPosition((prev) =>
+      prev.left === left && prev.top === top && prev.caret === nextCaret && prev.placement === livePlace
+        ? prev
+        : {
+            left,
+            top,
+            // The caret's absolute position starts inside the panel's border.
+            caret: nextCaret,
+            placement: livePlace,
+          },
+    );
   };
 
   // Single owner of panel placement: while the tooltip may be open (hover,
@@ -340,16 +352,25 @@ export function Tooltip({
     if (panelMounted) {
       // Native top layer escapes couch, table and source-list overflow without
       // a portal or a second set of trigger/interaction owners.
-      // Restoring focus during native popover dismissal can open this tip.
       const view = tip?.ownerDocument.defaultView;
       if (!tip || !view) return;
-      const frame = view.requestAnimationFrame(() => {
-        tip.showPopover?.();
+      const openAndPlace = () => {
+        if (!tip.matches?.(":popover-open")) tip.showPopover?.();
         pickAlignRef.current();
-      });
-      return () => view.cancelAnimationFrame(frame);
-    } else {
-      tip?.hidePopover?.();
+      };
+      try {
+        openAndPlace();
+      } catch {
+        // Restoring focus during native popover dismissal can reject synchronous showPopover.
+        const frame = view.requestAnimationFrame(() => {
+          try { openAndPlace(); } catch { /* detached */ }
+        });
+        return () => view.cancelAnimationFrame(frame);
+      }
+    } else if (tip) {
+      if (!tip.matches || tip.matches(":popover-open")) {
+        try { tip.hidePopover?.(); } catch { /* already closed */ }
+      }
     }
   }, [panelMounted, caption, kind]);
   useLayoutEffect(() => {
@@ -473,7 +494,7 @@ export function Tooltip({
     if (!interactionOpen || !tip) return;
     return observePopover(tip, () => {
       const style = ownerDocument?.defaultView?.getComputedStyle(tip);
-      return style?.visibility === "visible" && style.pointerEvents !== "none" ? dismissPanel : null;
+      return style?.visibility === "visible" && style.opacity !== "0" ? dismissPanel : null;
     }, toggleOnClick && pressOpen);
   }, [interactionOpen, ownerDocument, toggleOnClick, pressOpen]);
   const placeClass = position.placement === "above" ? "" : ` is-${position.placement}`;
@@ -616,13 +637,6 @@ export function Tooltip({
           setPressOpen(true);
         }
       } : undefined}
-      onKeyDown={(event) => {
-        if (!enabled) return;
-        if (event.key !== "Escape" && (event.target as HTMLElement).matches(":focus-visible")) {
-          mountPanel(!interactionOpen);
-          setFocusOpen(true);
-        }
-      }}
     >
       {trigger && (caption || toggleOnClick) ? cloneElement(trigger, {
         "aria-describedby": [trigger.props["aria-describedby"], interactionOpen ? tooltipId : undefined].filter(Boolean).join(" ") || undefined,
@@ -632,7 +646,7 @@ export function Tooltip({
       <span ref={tipRef} id={tooltipId} popover="manual"
         onToggle={event => { if (event.newState === "closed" && pressOpen) dismissPanel(); }}
         data-tone={resolvedTone}
-        style={{ ...comicStyle(resolvedTone), left: position.left, top: position.top, "--tooltip-caret": `${position.caret}px` } as CSSProperties}
+        style={{ ...comicStyle(resolvedTone), left: position.left, top: position.top, "--tooltip-left": `${position.left}px`, "--tooltip-top": `${position.top}px`, "--tooltip-caret": `${position.caret}px` } as CSSProperties}
         className={`lr-comic-tip${kind ? " has-comic" : ""}${caption !== undefined ? " is-text" : ""}${placeClass}`}
         role="tooltip" aria-label={caption ? undefined : triggerLabel} aria-hidden={!interactionOpen || (!caption && !triggerLabel)}>
         {panelMounted ? <span className="lr-comic-tip-content">

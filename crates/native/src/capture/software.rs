@@ -503,7 +503,7 @@ mod tests {
                 let qpc = origin + index * 10_000_000 / 30;
                 encoding.shared.input(
                     Some(RawFrame {
-                        texture: texture.clone(),
+                        texture: Arc::new(texture.clone()),
                         color_space: DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
                         qpc,
                     }),
@@ -580,7 +580,7 @@ mod tests {
                     let texture = if index == 61 { &changed } else { &flat };
                     encoding.shared.input(
                         Some(RawFrame {
-                            texture: texture.clone(),
+                            texture: Arc::new(texture.clone()),
                             color_space: DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
                             qpc,
                         }),

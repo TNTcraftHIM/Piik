@@ -331,10 +331,12 @@ impl Driver {
                     let eligible = connected && flow.selected && self.publications.get(&flow.publication_id).is_some_and(|p| !p.paused);
                     if let Some((floor, owner)) = source.as_ref().and_then(Source::video).zip(owner).filter(|_| eligible) {
                         let state = p.state.clone();
+                        let plan = &plans[id];
                         output.consider_software_return(
                             floor,
                             &owner.producer.control,
-                            plans[id].at_ceiling(flow.id),
+                            plan.at_ceiling(flow.id),
+                            plan.video.get(&flow.id).map(|allocation| allocation.encoder_bps),
                             move || state.load(Ordering::Acquire) == PeerState::Connected as u8,
                         );
                     } else if let Some(input) = output.video_input().and_then(|i| i.upgrade()) {

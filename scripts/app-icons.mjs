@@ -46,6 +46,28 @@ function readPngEntries(iconPath) {
   return entries;
 }
 
+function readMacPngEntries(iconPath, entries) {
+  const macEntries = new Map(entries);
+  for (const size of [512, 1024]) {
+    const pngPath = join(dirname(iconPath), `piik-${size}.png`);
+    const data = readFileSync(pngPath);
+    if (
+      data.length < 24 ||
+      !data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+      data.subarray(12, 16).toString("ascii") !== "IHDR"
+    ) {
+      fail(`PNG payload ${pngPath}`);
+    }
+    const width = data.readUInt32BE(16);
+    const height = data.readUInt32BE(20);
+    if (width !== size || height !== size) {
+      fail(`expected ${size}x${size} in ${pngPath}, got ${width}x${height}`);
+    }
+    macEntries.set(size, data);
+  }
+  return macEntries;
+}
+
 function requireEntry(entries, size) {
   const data = entries.get(size);
   if (!data) fail(`missing ${size}px source`);
@@ -59,6 +81,8 @@ function writeIcns(entries, output) {
     [64, "icp6"],
     [128, "ic07"],
     [256, "ic08"],
+    [512, "ic09"],
+    [1024, "ic10"],
   ];
   const chunks = kinds.map(([size, kind]) => {
     const data = requireEntry(entries, size);
@@ -164,15 +188,12 @@ export function writeAppPlatformAssets({
 }) {
   const entries = readPngEntries(iconPath);
   if (target.goos === "linux") writeLinuxAssets(packageRoot, entries);
-  if (target.goos === "darwin") writeMacAssets(packageRoot, version, revision, entries);
+  if (target.goos === "darwin") {
+    writeMacAssets(packageRoot, version, revision, readMacPngEntries(iconPath, entries));
+  }
   return target.goos === "linux"
     ? "share/applications/piik-app.desktop"
     : target.goos === "darwin"
       ? "Piik App.app"
       : null;
-}
-
-export function writeAndroidAppIcon(iconPath, outputFile) {
-  mkdirSync(dirname(outputFile), { recursive: true });
-  writeFileSync(outputFile, requireEntry(readPngEntries(iconPath), 256));
 }

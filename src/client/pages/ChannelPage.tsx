@@ -185,7 +185,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [connectionsTriggerHome, setConnectionsTriggerHome] = useState<HTMLDivElement | null>(null);
   const [stageLayoutHome, setStageLayoutHome] = useState<HTMLDivElement | null>(null);
   const siteHome = useRef<HTMLButtonElement>(null);
-  const [managedRoomId, setManagedRoomId] = useState<string | null>(null);
+  const [managedSettings, setManagedSettings] = useState<{ id: string; task?: "relay" } | null>(null);
+  const managedRoomId = managedSettings?.id;
   const [newRoom, setNewRoom] = useState<{ after: AfterRoomCreation; interruption?: RoomCreationInterrupted } | null>(null);
   const [closedOutcome, setClosedOutcome] = useState<{ target: string; code: string | null; success?: ClosedFormSuccess; interruption?: RoomCreationInterrupted }>();
   const owner = useMemo(() => ({}), [state?.channel.id, channel.self?.id, sessionId]);
@@ -201,7 +202,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       setClosedOutcome({ target, code, success, interruption: error instanceof RoomCreationInterrupted ? error : undefined });
     }
   };
-  const closeRoomSettings = useCallback(() => setManagedRoomId(null), []);
+  const closeRoomSettings = useCallback(() => setManagedSettings(null), []);
   const previousDrawer = useRef<typeof mobilePane>("room");
   const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
@@ -330,12 +331,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         selectRoom("");
       }
       setRemovalRoom(null);
-      setManagedRoomId(current => current === deleting.id ? null : current);
+      setManagedSettings(current => current?.id === deleting.id ? null : current);
     });
   };
   useLayoutEffect(() => {
     if (!state || !managedRoomId || managedRoom || managedRemovableRoom) return;
-    setManagedRoomId(null);
+    setManagedSettings(null);
     const home = siteHome.current;
     // Native dialog focus restoration cannot reach a room control that has disappeared.
     if (home && home.ownerDocument.activeElement === home.ownerDocument.body) home.focus();
@@ -714,7 +715,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {!phone && can(room, "read") && <><div id="c3-connections-in-header" ref={setConnectionsTriggerHome} /><div ref={setToolTriggerHome} /></>}
   </div>;
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
-  const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
+  const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"}
     className={listUnread ? "c3-room-list-unread" : undefined}
     title={{ text: listUnread ? t("channel.previewPage.roomList") + " · " + t("room.item.unread") : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
@@ -732,7 +733,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
-      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedRoomId(room.id)}
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
@@ -860,7 +861,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       }} />}
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
       roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
-    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} onClosedOutcome={reportClosedOutcome}
+    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} initialTask={managedSettings?.task} onClosedOutcome={reportClosedOutcome}
       deleteError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} deleting={roomRemovalPending}
       onDelete={deleteData => removeRoom(managedRoom, deleteData)}
       onClose={closeRoomSettings} />}
@@ -928,7 +929,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
           {!roomListCompact && <div className="c3-room-list-actions">
               {interfaceMenu}
-              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet hint="hint-create-room"
+              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
               title={{ text: t("channel.previewPage.createRoom") }}
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
@@ -950,12 +951,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                   onDrag: () => setDraggedRoom(value.id), onEnd: () => setDraggedRoom(null),
                   onDrop: () => { if (activeDrag) reorderRoom(activeDrag, value.id); setDraggedRoom(null); },
                   onMove: direction => { const target = rooms[index + direction]; if (target) reorderRoom(value.id, target.id); } } : undefined}
-                onSelect={() => openRoomChat(value.id)} onManage={() => setManagedRoomId(value.id)} />)}
+                onSelect={() => openRoomChat(value.id)} onManage={() => setManagedSettings({ id: value.id })} />)}
             {removableRooms.length > 0 && <h3 className={roomListCompact ? "visually-hidden" : "c3-section-label c3-room-group-heading"}>
               {t("room.list.notJoined")}<span>{removableRooms.length}</span>
             </h3>}
             {removableRooms.map(value => <ChannelRemovableRoom key={`removable-${value.id}`} channel={channel} room={value} compact={roomListCompact}
-              open={managedRoomId === value.id} onOpen={() => setManagedRoomId(value.id)} onClose={closeRoomSettings} deleting={roomRemovalPending}
+              open={managedRoomId === value.id} onOpen={() => setManagedSettings({ id: value.id })} onClose={closeRoomSettings} deleting={roomRemovalPending}
               error={removalRoom?.id === value.id ? roomRemoval.error : null}
               onDelete={(name, deleteData) => removeRoom({ id: value.id, name }, deleteData)} />)}
           </nav>
@@ -1001,10 +1002,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 {failure && <ChannelSettingsError error={failure} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
-              {requestingScreen ? <Btn icon="x" quiet size="dense" title="common.cancel" cap="common.cancel" hint="hint-close"
+              {requestingScreen ? <Btn icon="x" quiet size="dense" title="common.cancel" cap="common.cancel"
                 busy={channel.screenUnwatchPending?.(source.id)} disabled={channel.screenUnwatchPending?.(source.id)}
                 onClick={() => attemptPicture(source.id, () => channel.unwatch(source.id))} />
-              : ended && !source.recovering ? <Btn icon="x" quiet size="dense" title="notice.dismiss" hint="hint-close"
+              : ended && !source.recovering ? <Btn icon="x" quiet size="dense" title="notice.dismiss" textTooltip
                 onClick={() => closeWaiting(source.id)} />
               : <Btn icon={owned ? "stop" : "eyeOff"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
                 title={{ text: owned ? t("screen.stopSharing", { title }) : t("screen.stopWatching", { title }) }}
@@ -1036,11 +1037,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 <ChannelSettingsError error={quickStart.error} /></div>
             </div></StageTv></div> : rooms.length ? <div className="c3-overview-rooms">{rooms.map(value => <ChannelRoomListItem key={value.id}
               channel={channel} room={value} selected={false} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
-              onSelect={() => openRoomChat(value.id)} onManage={() => setManagedRoomId(value.id)} />)}</div>
+              onSelect={() => openRoomChat(value.id)} onManage={() => setManagedSettings({ id: value.id })} />)}</div>
               : <div className="c3-first-room"><span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
                 <h2 id="c3-first-room-heading" tabIndex={-1}>{t(canCreateRoom ? "channel.previewPage.startWithARoom" : "channel.previewPage.noRoomsAvailableYet")}</h2>
                 <p>{t(canCreateRoom ? "channel.previewPage.firstRoomHint" : "channel.previewPage.ownerCreatesRooms")}</p>
-                {canCreateRoom && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary" hint="hint-create-room"
+                {canCreateRoom && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary"
                   title={{ text: t("channel.previewPage.createYourFirstRoom") }} cap={{ text: t("channel.previewPage.createYourFirstRoom") }}
                   disabled={!connected || busy("create-room")} busy={busy("create-room")}
                   onClick={() => { void createDefaultRoom(t("channel.previewPage.livingRoom"), "invite"); }} />}
@@ -1058,6 +1059,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             </div></StageTv>
           </div>}
           <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
+            diagnosticAppPort={diagnosticAppPort} selectedRoomId={roomId}
+            onOpenConnections={connectionsTriggerHome ? () => {
+              const trigger = ownerDocument?.getElementById(`${connectionsTriggerHome.id}-trigger`);
+              if (trigger?.getAttribute("aria-expanded") !== "true") trigger?.click();
+            } : undefined}
             onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),
@@ -1081,6 +1087,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,
               rooms.find(value => value.id === publication.roomId)?.delivery?.bindingId]),
             stage: screenStages.get(publication.id),
+            onOpenRoomRelaySettings: (() => {
+              const sourceRoom = rooms.find(value => value.id === publication.roomId);
+              return sourceRoom && can(sourceRoom, "manage") && can(sourceRoom, "read") && sourceRoom.available && sourceRoom.serviceRelay?.available && !sourceRoom.serviceRelay.enabled
+                ? () => setManagedSettings({ id: sourceRoom.id, task: "relay" }) : undefined;
+            })(),
             available: rooms.find(value => value.id === publication.roomId)?.available ?? false,
             subscribed: state?.subscriptions.includes(publication.id) ?? false, stream: streams.get(publication.id), inputs: channel.screenInputs.get(publication.id),
             interaction: channel.interactionsByRoom.get(publication.roomId) ?? null,

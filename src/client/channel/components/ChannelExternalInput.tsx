@@ -47,7 +47,7 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
     onOpenChange={open => { if (!open) onClose(); }}>
     <div className="c3-external-input c3-obs-panel-body">
       {error ? <>
-        <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed" unsupportedVideoFormat={input.unsupportedVideoFormat} />
+        <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed" unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />
         <ChannelDiagnosisHelp diagnosis={{ topic: "obs" }} />
       </> : <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{state}</strong>}
       <p>{t("screen.obsInstructions")}</p>

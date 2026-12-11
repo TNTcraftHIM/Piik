@@ -90,6 +90,7 @@ impl DiscoveryEdge {
 struct Pending {
     edge: DiscoveryEdge,
     restoring: bool,
+    optional: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -165,7 +166,7 @@ impl TransportBook {
             if let Some((b, edge)) = next {
                 free.remove(&b);
                 self.insert_pair(edge.endpoints, Interest::Idle, Directions::default());
-                self.start_discovery(&edge);
+                self.start_discovery(&edge, false);
                 changed.insert(edge.endpoints);
             }
         }
@@ -249,6 +250,7 @@ impl TransportBook {
         interests: &BTreeMap<DiscoveryEdge, Interest>,
         completions: &[(DiscoveryEdge, BTreeSet<(Uuid, Uuid)>)],
         required_retries: &BTreeSet<DiscoveryEdge>,
+        direct_retries: &BTreeSet<DiscoveryEdge>,
         recovering: &BTreeSet<(Uuid, Uuid)>,
         now: u64,
     ) -> BTreeSet<PairKey> {
@@ -277,14 +279,26 @@ impl TransportBook {
         }
         self.next_required_retry = required_retries
             .iter()
+            .chain(direct_retries.iter())
             .filter_map(|edge| self.retry_after(edge))
             .filter(|&deadline| deadline > now)
             .min();
         let requests: BTreeMap<_, _> = interests
             .iter()
-            .filter(|(edge, _)| {
-                self.retry_after(edge)
-                    .is_none_or(|at| at <= now && required_retries.contains(edge))
+            .filter(|(edge, &interest)| {
+                let in_flight_optional = self
+                    .discovery
+                    .get(&edge.endpoints)
+                    .is_some_and(|pending| pending.edge == **edge && pending.optional);
+                if in_flight_optional {
+                    return direct_retries.contains(edge)
+                        || required_retries.contains(edge)
+                        || interest == Interest::Activity;
+                }
+                self.retry_after(edge).is_none_or(|at| {
+                    at <= now
+                        && (required_retries.contains(edge) || direct_retries.contains(edge))
+                })
             })
             .map(|(edge, &interest)| (edge.endpoints, (edge, interest)))
             .collect();
@@ -318,12 +332,26 @@ impl TransportBook {
             changed.insert(*key);
             false
         });
+        let mut canceled_failures = Vec::new();
         self.discovery.retain(|key, pending| {
-            self.pairs.contains_key(key)
+            let keep = self.pairs.contains_key(key)
                 && requests
                     .get(key)
-                    .is_some_and(|(edge, _)| **edge == pending.edge)
+                    .is_some_and(|(edge, _)| **edge == pending.edge);
+            if !keep && pending.optional {
+                canceled_failures.push((
+                    pending.edge.clone(),
+                    Failure {
+                        retry_after: now.saturating_add(REQUIRED_RETRY_MS),
+                        was_confirmed: pending.restoring,
+                    },
+                ));
+            }
+            keep
         });
+        for (edge, failure) in canceled_failures {
+            self.rejected.entry(edge).or_insert(failure);
+        }
         for (key, flows) in needed {
             self.insert_pair(key, Interest::Activity, flows);
             changed.insert(key);
@@ -332,46 +360,83 @@ impl TransportBook {
         for (edge, prefix) in completions {
             prefixes.entry(edge).or_default().push(prefix);
         }
-        for &(edge, interest) in requests.values() {
-            let pending = self.pending(edge);
-            if !pending && (self.has_pair(edge.endpoints)
-                || !matches!(interest, Interest::Activity | Interest::Room | Interest::Channel))
-            {
-                continue;
-            }
-            if let Some(paths) = prefixes.get(edge) {
-                let mut ready = false;
-                for path in paths {
-                    if path.iter().all(|key| requests.get(key).is_some_and(|(edge, _)| {
-                        self.pairs.get(key).is_some_and(|pair|
-                            pair.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)])
-                    })) {
-                        ready = true;
-                        self.retain_path(path);
-                    }
-                }
-                if !ready {
+        let mut busy: BTreeSet<_> = self
+            .discovery
+            .keys()
+            .filter(|key| self.pairs.get(key).is_some_and(|pair| pair.interest != Interest::Idle))
+            .flat_map(|&(a, b)| [a, b])
+            .collect();
+        for optional in [false, true] {
+            for &(edge, interest) in requests.values() {
+                let direct_retry = self.rejected(edge)
+                    && direct_retries.contains(edge)
+                    && !required_retries.contains(edge);
+                if direct_retry != optional {
                     continue;
                 }
-            }
-            if !pending {
-                self.insert_pair(edge.endpoints, interest, Directions::default());
-                self.start_discovery(edge);
-                changed.insert(edge.endpoints);
+                let pending = self.pending(edge);
+                if !pending
+                    && (self.has_pair(edge.endpoints)
+                        || !matches!(
+                            interest,
+                            Interest::Activity | Interest::Room | Interest::Channel
+                        ))
+                {
+                    continue;
+                }
+                if direct_retry
+                    && (busy.contains(&edge.endpoints.0) || busy.contains(&edge.endpoints.1))
+                {
+                    continue;
+                }
+                if let Some(paths) = prefixes.get(edge) {
+                    let mut ready = false;
+                    for path in paths {
+                        if path.iter().all(|key| {
+                            requests.get(key).is_some_and(|(edge, _)| {
+                                self.pairs.get(key).is_some_and(|pair| {
+                                    pair.confirmed_by
+                                        == [Some(edge.sockets.0), Some(edge.sockets.1)]
+                                })
+                            })
+                        }) {
+                            ready = true;
+                            self.retain_path(path);
+                        }
+                    }
+                    if !ready {
+                        continue;
+                    }
+                }
+                if !pending {
+                    self.insert_pair(edge.endpoints, interest, Directions::default());
+                    self.start_discovery(edge, direct_retry);
+                    changed.insert(edge.endpoints);
+                    if interest != Interest::Idle {
+                        busy.insert(edge.endpoints.0);
+                        busy.insert(edge.endpoints.1);
+                    }
+                } else if required_retries.contains(edge) || prefixes.contains_key(edge) {
+                    if let Some(entry) = self.discovery.get_mut(&edge.endpoints) {
+                        entry.optional = false;
+                    }
+                }
             }
         }
         changed
     }
 
-    fn start_discovery(&mut self, edge: &DiscoveryEdge) {
+    fn start_discovery(&mut self, edge: &DiscoveryEdge, optional: bool) {
+        let restoring = self
+            .rejected
+            .remove(edge)
+            .is_some_and(|failure| failure.was_confirmed);
         self.discovery.insert(
             edge.endpoints,
             Pending {
                 edge: edge.clone(),
-                restoring: self
-                    .rejected
-                    .remove(edge)
-                    .is_some_and(|failure| failure.was_confirmed),
+                restoring,
+                optional,
             },
         );
     }
@@ -396,7 +461,7 @@ impl TransportBook {
                 return false;
             }
             self.insert_pair(edge.endpoints, interest, Directions::default());
-            self.start_discovery(edge);
+            self.start_discovery(edge, false);
             changed.insert(edge.endpoints);
         }
         if let Some(pair) = self.pairs.get_mut(&edge.endpoints) {
@@ -675,6 +740,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             0,
         );
         let id = confirm(&mut book, &e);
@@ -724,6 +790,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             1,
         );
         let old_id = confirm(&mut book, &old);
@@ -736,6 +803,7 @@ mod tests {
             [],
             &interests,
             &[],
+            &BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             2,
@@ -763,6 +831,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             0,
         );
         let first = confirm(&mut book, &left);
@@ -771,6 +840,7 @@ mod tests {
             [],
             &interests,
             &[],
+            &BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             1,
@@ -789,6 +859,7 @@ mod tests {
             &proposals,
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             2,
         );
         assert!(book.pending(&first_finish));
@@ -802,6 +873,7 @@ mod tests {
             &proposals,
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             8,
         );
         assert_eq!(book.pairs[&first_finish.endpoints].id, finishing);
@@ -813,6 +885,7 @@ mod tests {
             [],
             &interests,
             &proposals[1..],
+            &BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             9,
@@ -837,6 +910,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             0,
         );
         let retained = confirm(&mut book, &neighbor);
@@ -849,6 +923,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             1,
         );
         interests.insert(room.clone(), Interest::Room);
@@ -857,6 +932,7 @@ mod tests {
             [],
             &interests,
             &[],
+            &BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             2,
@@ -879,6 +955,7 @@ mod tests {
                 &interests,
                 &[],
                 retries,
+                &BTreeSet::new(),
                 &BTreeSet::new(),
                 now,
             )
@@ -952,6 +1029,7 @@ mod tests {
                 &completions,
                 &required,
                 &BTreeSet::new(),
+                &BTreeSet::new(),
                 now,
             );
         };
@@ -995,6 +1073,7 @@ mod tests {
             &[(fresh_shortcut, BTreeSet::new())],
             &required,
             &BTreeSet::new(),
+            &BTreeSet::new(),
             retry,
         );
         assert!(book.pending(&leg));
@@ -1026,6 +1105,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             0,
         );
         let first_id = book.pairs[&first.endpoints].id;
@@ -1041,6 +1121,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             1,
         );
         assert!(book.pending(&second));
@@ -1052,6 +1133,7 @@ mod tests {
             [],
             &BTreeMap::new(),
             &[],
+            &BTreeSet::new(),
             &BTreeSet::new(),
             &BTreeSet::new(),
             2,
@@ -1077,6 +1159,7 @@ mod tests {
                 [],
                 interests,
                 completions,
+                &BTreeSet::new(),
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 now,
@@ -1127,6 +1210,7 @@ mod tests {
                 completions,
                 &BTreeSet::new(),
                 &BTreeSet::new(),
+                &BTreeSet::new(),
                 now,
             );
         };
@@ -1156,7 +1240,7 @@ mod tests {
             (prefix.clone(), Interest::Activity),
             (unused.clone(), Interest::Activity),
         ].into();
-        book.reconcile_with_standby([], [], &interests, &[], &Default::default(), &Default::default(), 0);
+        book.reconcile_with_standby([], [], &interests, &[], &Default::default(), &Default::default(), &Default::default(), 0);
         let prefix_id = confirm(&mut book, &prefix);
         confirm(&mut book, &unused);
         interests.insert(prefix.clone(), Interest::Recovering);
@@ -1164,7 +1248,7 @@ mod tests {
         interests.insert(trial.clone(), Interest::Activity);
         let temporary = [prefix.endpoints, unused.endpoints].into();
         book.reconcile_with_standby([], [], &interests,
-            &[(trial.clone(), [prefix.endpoints].into())], &Default::default(), &temporary, 1);
+            &[(trial.clone(), [prefix.endpoints].into())], &Default::default(), &Default::default(), &temporary, 1);
         book.finish_completions(&temporary, &mut BTreeSet::new());
         assert!(book.pending(&trial));
         assert_eq!(book.pairs[&prefix.endpoints].id, prefix_id);
@@ -1194,6 +1278,7 @@ mod tests {
                 interests,
                 completions,
                 retries,
+                &BTreeSet::new(),
                 &BTreeSet::new(),
                 now,
             );
@@ -1278,6 +1363,7 @@ mod tests {
                 completions,
                 &BTreeSet::new(),
                 &BTreeSet::new(),
+                &BTreeSet::new(),
                 now,
             );
         };
@@ -1322,6 +1408,7 @@ mod tests {
                     interests,
                     &completions,
                     &required,
+                    &BTreeSet::new(),
                     &BTreeSet::new(),
                     now,
                 );
@@ -1370,7 +1457,7 @@ mod tests {
         let ab_id = book.pairs[&ab.endpoints].id;
         let mut interests: BTreeMap<_,_> = book.idle_attempts().map(|e| (e.clone(), Interest::Idle)).collect();
         interests.insert(ab.clone(),Interest::Activity);
-        book.reconcile_with_standby([],[],&interests,&[],&Default::default(),&Default::default(),0);
+        book.reconcile_with_standby([],[],&interests,&[],&Default::default(),&Default::default(),&Default::default(),0);
         let ce = edge(3,5);
         assert!(book.try_completion(&ce,&Default::default(),Interest::Activity,0,&mut changed));
         book.grow_idle(&online,&identity,&mut changed);

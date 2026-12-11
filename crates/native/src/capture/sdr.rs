@@ -1,6 +1,7 @@
 //! Display-referred capture becomes owned SDR once, before preview or fanout.
 use super::{Target, TargetKind};
 use anyhow::Result;
+use std::sync::Arc;
 use windows::{
     core::Interface,
     Win32::{
@@ -166,10 +167,30 @@ unsafe fn white_level(device: &[u16; 32]) -> f32 {
     80.0
 }
 
+const POOL_SLOTS: usize = 3;
+
+struct HdrInput {
+    texture: ID3D11Texture2D,
+    bitmap: ID2D1Bitmap1,
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+}
+
+struct OutputSlot {
+    texture: Arc<ID3D11Texture2D>,
+    target: Option<ID2D1Bitmap1>,
+}
+
 pub(super) struct Sdr {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     effects: Option<Effects>,
+    hdr_input: Option<HdrInput>,
+    pool: Vec<OutputSlot>,
+    pool_spec: Option<(u32, u32, DXGI_FORMAT)>,
+    #[cfg(test)]
+    allocations: usize,
 }
 struct Effects {
     drawing: ID2D1DeviceContext,
@@ -177,15 +198,64 @@ struct Effects {
     white: ID2D1Effect,
     srgb: ID2D1Effect,
 }
+enum AcquiredOutput {
+    Pooled(usize),
+    Transient(Arc<ID3D11Texture2D>),
+}
+
 impl Sdr {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         Ok(Self {
             device: device.clone(),
             context: unsafe { device.GetImmediateContext()? },
             effects: None,
+            hdr_input: None,
+            pool: Vec::with_capacity(POOL_SLOTS),
+            pool_spec: None,
+            #[cfg(test)]
+            allocations: 0,
         })
     }
-    pub fn convert(&mut self, source: &ID3D11Texture2D, color: Color) -> Result<ID3D11Texture2D> {
+
+    unsafe fn allocate_texture(&mut self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
+        let mut owned = None;
+        self.device.CreateTexture2D(desc, None, Some(&mut owned))?;
+        #[cfg(test)]
+        {
+            self.allocations += 1;
+        }
+        Ok(owned.unwrap())
+    }
+
+    unsafe fn acquire_output(&mut self, desc: &D3D11_TEXTURE2D_DESC) -> Result<AcquiredOutput> {
+        let spec = (desc.Width, desc.Height, desc.Format);
+        if self.pool_spec != Some(spec) {
+            self.pool.clear();
+            self.pool_spec = Some(spec);
+        }
+        if let Some(index) = self
+            .pool
+            .iter_mut()
+            .position(|slot| Arc::get_mut(&mut slot.texture).is_some())
+        {
+            return Ok(AcquiredOutput::Pooled(index));
+        }
+        let texture = Arc::new(self.allocate_texture(desc)?);
+        if self.pool.len() < POOL_SLOTS {
+            let index = self.pool.len();
+            self.pool.push(OutputSlot {
+                texture,
+                target: None,
+            });
+            Ok(AcquiredOutput::Pooled(index))
+        } else {
+            // All pooled slots are currently held by downstream consumers; return a
+            // transient texture so retained pool VRAM stays strictly bounded.
+            Ok(AcquiredOutput::Transient(texture))
+        }
+    }
+
+    pub fn convert(&mut self, source: &ID3D11Texture2D, color: Color) -> Result<Arc<ID3D11Texture2D>> {
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             source.GetDesc(&mut desc);
@@ -193,17 +263,18 @@ impl Sdr {
             desc.CPUAccessFlags = 0;
             desc.MiscFlags = 0;
             desc.BindFlags = (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32;
-            let mut owned = None;
-            self.device.CreateTexture2D(&desc, None, Some(&mut owned))?;
-            let owned = owned.unwrap();
-            self.context.CopyResource(&owned, source);
             if !color.hdr {
-                return Ok(owned);
+                self.hdr_input = None;
+                let output = match self.acquire_output(&desc)? {
+                    AcquiredOutput::Pooled(index) => Arc::clone(&self.pool[index].texture),
+                    AcquiredOutput::Transient(texture) => texture,
+                };
+                self.context.CopyResource(&*output, source);
+                return Ok(output);
             }
             if self.effects.is_none() {
                 self.effects = Some(Effects::new(&self.device)?);
             }
-            let e = self.effects.as_ref().unwrap();
             let properties = |format, bitmap_options| D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format,
@@ -214,10 +285,54 @@ impl Sdr {
                 bitmapOptions: bitmap_options,
                 ..Default::default()
             };
-            let input = e.drawing.CreateBitmapFromDxgiSurface(
-                &owned.cast::<IDXGISurface>()?,
-                Some(&properties(desc.Format, D2D1_BITMAP_OPTIONS_NONE)),
-            )?;
+            let input_matches = self.hdr_input.as_ref().is_some_and(|cached| {
+                cached.width == desc.Width
+                    && cached.height == desc.Height
+                    && cached.format == desc.Format
+            });
+            if !input_matches {
+                let owned = self.allocate_texture(&desc)?;
+                let drawing = &self.effects.as_ref().unwrap().drawing;
+                let bitmap = drawing.CreateBitmapFromDxgiSurface(
+                    &owned.cast::<IDXGISurface>()?,
+                    Some(&properties(desc.Format, D2D1_BITMAP_OPTIONS_NONE)),
+                )?;
+                self.hdr_input = Some(HdrInput {
+                    texture: owned,
+                    bitmap,
+                    width: desc.Width,
+                    height: desc.Height,
+                    format: desc.Format,
+                });
+            }
+            let hdr_input = self.hdr_input.as_ref().unwrap();
+            self.context.CopyResource(&hdr_input.texture, source);
+
+            let mut out_desc = desc;
+            out_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            let acquired = self.acquire_output(&out_desc)?;
+            let e = self.effects.as_ref().unwrap();
+            let target_props = properties(
+                out_desc.Format,
+                D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            );
+            let make_target = |tex: &ID3D11Texture2D| {
+                e.drawing
+                    .CreateBitmapFromDxgiSurface(&tex.cast::<IDXGISurface>()?, Some(&target_props))
+            };
+            let (output, target) = match acquired {
+                AcquiredOutput::Transient(texture) => {
+                    let target = make_target(&texture)?;
+                    (texture, target)
+                }
+                AcquiredOutput::Pooled(index) => {
+                    let slot = &mut self.pool[index];
+                    if slot.target.is_none() {
+                        slot.target = Some(make_target(&slot.texture)?);
+                    }
+                    (Arc::clone(&slot.texture), slot.target.clone().unwrap())
+                }
+            };
             e.tone.SetValue(
                 D2D1_HDRTONEMAP_PROP_INPUT_MAX_LUMINANCE.0 as u32,
                 D2D1_PROPERTY_TYPE_FLOAT,
@@ -233,20 +348,8 @@ impl Sdr {
                 D2D1_PROPERTY_TYPE_FLOAT,
                 &color.white_nits.to_ne_bytes(),
             )?;
-            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            let mut output = None;
-            self.device
-                .CreateTexture2D(&desc, None, Some(&mut output))?;
-            let output = output.unwrap();
-            let target = e.drawing.CreateBitmapFromDxgiSurface(
-                &output.cast::<IDXGISurface>()?,
-                Some(&properties(
-                    desc.Format,
-                    D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                )),
-            )?;
             let image = e.srgb.GetOutput()?;
-            e.tone.SetInput(0, &input, true);
+            e.tone.SetInput(0, &self.hdr_input.as_ref().unwrap().bitmap, true);
             e.drawing.SetTarget(&target);
             e.drawing.BeginDraw();
             e.drawing.DrawImage(
@@ -439,6 +542,49 @@ mod tests {
         unsafe {
             device.GetDeviceRemovedReason()?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sdr_pool_reuses_textures_and_caps_retained_slots() -> Result<()> {
+        let _runtime = super::super::Runtime::new()?;
+        let device = super::super::decoder::device()?;
+        let mut converter = Sdr::new(&device)?;
+        let sdr = upload(&device, 64, false)?;
+        let hdr = upload(&device, 64, true)?;
+        let hdr_color = Color {
+            hdr: true,
+            white_nits: 120.0,
+            peak_nits: 1000.0,
+        };
+        // Steady-state sequential SDR conversions reuse 1 output slot.
+        for _ in 0..20 {
+            let out = converter.convert(&sdr, Color::default())?;
+            drop(out);
+        }
+        assert_eq!(converter.allocations, 1);
+
+        // Steady-state sequential HDR conversions reuse the same output slot + 1 HDR scratch input.
+        for _ in 0..20 {
+            let out = converter.convert(&hdr, hdr_color)?;
+            drop(out);
+        }
+        assert_eq!(converter.allocations, 2);
+        assert!(converter.pool.len() <= POOL_SLOTS);
+
+        // Returning to SDR releases the FP16 HDR scratch texture.
+        let out = converter.convert(&sdr, Color::default())?;
+        drop(out);
+        assert!(converter.hdr_input.is_none());
+
+        // Holding > POOL_SLOTS frames simultaneously must allocate transient textures
+        // without growing the retained pool past POOL_SLOTS.
+        let mut held = Vec::new();
+        for _ in 0..POOL_SLOTS + 3 {
+            held.push(converter.convert(&sdr, Color::default())?);
+        }
+        assert_eq!(converter.pool.len(), POOL_SLOTS);
+        drop(held);
         Ok(())
     }
 }

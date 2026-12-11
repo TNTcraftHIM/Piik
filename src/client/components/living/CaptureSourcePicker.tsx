@@ -9,7 +9,6 @@ import { useCopy } from "../../ui/copy";
 import { useLayer } from "../../ui/layer-history";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { navigateTabs } from "../../ui/tab-navigation";
-import { Tooltip } from "./Tooltip";
 import { HintComic } from "./hints";
 import { DisclosureSummary, Btn, Pill, SwitchItem } from "./primitives";
 import { AudioDeviceSelect } from "./AudioDeviceSelect";
@@ -207,10 +206,9 @@ export function CaptureSourcePicker({
             {activeTab === "camera" || nativeTab || retryNativeTab ? <Btn
               icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
               disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
-              hint="hint-refresh-sources" hintTone={refreshing ? "busy" : undefined}
-              hintMotion={refreshing ? "progress" : undefined} hintPlace="below" hintAlign="end" /> : null}
+              textTooltip hintPlace="below" hintAlign="end" /> : null}
             <Btn icon="x" size="compact" quiet className="lr-source-picker-close" title="common.cancel"
-              onClick={onCancel} autoFocus hint="hint-close" hintPlace="below" hintAlign="end" />
+              onClick={onCancel} autoFocus textTooltip hintPlace="below" hintAlign="end" />
           </div>
         </header>
 
@@ -220,40 +218,28 @@ export function CaptureSourcePicker({
           aria-label={t("host.sourcePicker.title")}
           onKeyDown={navigateTabs}
         >
-          {tabs.map((value) => {
-            const button = (
-              <button
-                type="button"
-                role="tab"
-                id={`${pickerId}-${value}`}
-                className={activeTab === value ? "is-selected" : undefined}
-                data-source-tab={value}
-                aria-controls={`${pickerId}-panel`}
-                aria-selected={activeTab === value}
-                aria-label={t(`host.sourcePicker.tab.${value}`)}
-                tabIndex={activeTab === value ? 0 : -1}
-                onClick={() => setTab(value)}
-              >
-                <Glyph
-                  name={SOURCE_ICONS[value]}
-                  size={20}
-                  draw={`source-tab-${value}`}
-                />
-                  <span>{t(`host.sourcePicker.tab.${value}`)}</span>
-              </button>
-            );
-            return (
-              <Tooltip
-                key={value}
-                kind={value === "external" || value === "picker" ? "hint-source-picker" : `hint-capture-${value}`}
-                text={t(value === "browser" ? "host.sourcePicker.browserHint"
-                  : value === "camera" ? "host.sourcePicker.cameraHint" : `host.sourcePicker.tab.${value}`)}
-                place="below"
-              >
-                {button}
-              </Tooltip>
-            );
-          })}
+          {tabs.map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              id={`${pickerId}-${value}`}
+              className={activeTab === value ? "is-selected" : undefined}
+              data-source-tab={value}
+              aria-controls={`${pickerId}-panel`}
+              aria-selected={activeTab === value}
+              aria-label={t(`host.sourcePicker.tab.${value}`)}
+              tabIndex={activeTab === value ? 0 : -1}
+              onClick={() => setTab(value)}
+            >
+              <Glyph
+                name={SOURCE_ICONS[value]}
+                size={20}
+                draw={`source-tab-${value}`}
+              />
+              <span>{t(`host.sourcePicker.tab.${value}`)}</span>
+            </button>
+          ))}
         </WrappingSegmentedControl>}
 
         <div
@@ -271,8 +257,7 @@ export function CaptureSourcePicker({
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true"><Glyph name="window" size={19} /></span>
                   <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
-                    label={t("host.sourcePicker.showCaptureBorder")} note={t("host.sourcePicker.showCaptureBorderHint")}
-                    hint={showCaptureBorder ? "hint-hide-capture-border" : "hint-show-capture-border"} />
+                    label={t("host.sourcePicker.showCaptureBorder")} note={t("host.sourcePicker.showCaptureBorderHint")} />
                 </div>
               ) : null}
               {supportsCaptureCursor && <div className="lr-source-picker-option">
@@ -292,10 +277,15 @@ export function CaptureSourcePicker({
                     onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
                     label={audioLabel}
                     note={t(anyNativeAudio ? "host.sourcePicker.audioHint" : "host.sourcePicker.audioUnavailable")}
-                    hint={!anyNativeAudio ? "no-audio" : shareAudio ? "hint-stop-audio" : "hint-share-audio"}
                     hintPlace="below"
                   />
                 </div>
+              ) : null}
+              {sources.length > 0 && !computerCarrier && anyNativeAudio && shareAudio ? (
+                <small className="lr-source-picker-note">{t("host.sourcePicker.audioHint")}</small>
+              ) : null}
+              {supportsCaptureBorder && !showCaptureBorder ? (
+                <small className="lr-source-picker-note">{t("host.sourcePicker.showCaptureBorderHint")}</small>
               ) : null}
               {activeTab === "display" && !computerCarrier && shareAudio && !excludeAudio && nativeSources.kind === "ready" && nativeSources.renderEndpoints !== undefined &&
                 <RenderEndpointSelect onRefresh={onRefresh} devices={nativeSources.renderEndpoints} value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
@@ -314,7 +304,7 @@ export function CaptureSourcePicker({
           ) : null}
 
           {activeTab === "camera" ? <CameraSources {...cameraSources} selected={initialCamera}
-            disabled={selectionDisabled} onSelect={id => {
+            disabled={selectionDisabled} onRefresh={cameraSources.refresh} onSelect={id => {
               cameraSources.cancel();
               onCamera(id);
             }} /> : <>
@@ -366,12 +356,11 @@ export function CaptureSourcePicker({
           </div>
           </>}
 
-          {activeTab === "external" && onExternalInput && <div className="lr-source-picker-list" data-tooltip-controls><Tooltip kind="hint-source-picker"
-            text={t("host.sourcePicker.externalHint")} className="lr-source-option-hint"><button type="button" className="lr-source-option is-action"
+          {activeTab === "external" && onExternalInput && <div className="lr-source-picker-list" data-tooltip-controls><button type="button" className="lr-source-option is-action"
             aria-label={t("host.sourcePicker.externalAction")} disabled={selectionDisabled} onClick={onExternalInput}>
             <span className="lr-source-option-icon" aria-hidden="true"><Glyph name="cast" size={23} /></span>
             <span className="lr-source-option-copy"><strong>{t("host.sourcePicker.externalAction")}</strong><small>{t("host.sourcePicker.externalHint")}</small></span>
-          </button></Tooltip></div>}
+          </button></div>}
           {retryNativeTab && <p className="lr-source-picker-status" role="status">{t("channel.error.appDisconnected")}</p>}
           {nativeTab && nativeSources.kind === "loading" ? (
             <span className="lr-source-picker-status" role="status" aria-label={t("host.sourcePicker.loading")}>
@@ -390,7 +379,8 @@ export function CaptureSourcePicker({
             </span>
           ) : null}
           {nativeTab && (nativeSources.kind === "failed" || (nativeSources.kind === "ready" && sources.length === 0)) &&
-            <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis ?? { topic: "capture" }} />}
+            <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis && nativeFailure.diagnosis.topic !== "permissions"
+              ? nativeFailure.diagnosis : { topic: "capture" }} />}
         </div>
       </div>
     </div>
@@ -461,7 +451,6 @@ function CaptureSourceOption({
 
   return <CaptureSourceCard title={title} description={description} action={action}
     icon={target.kind === "picker" ? "share" : target.kind}
-    hint={target.kind === "picker" ? "hint-source-picker" : target.kind === "display" ? "hint-capture-display" : "hint-capture-window"}
     preview={target.kind === "picker" ? undefined : preview} nativeKey={nativeCaptureTargetKey(target)} buttonRef={buttonRef}
     disabled={disabled} onPreview={requestPreview} onSelect={onSelect} />;
 }

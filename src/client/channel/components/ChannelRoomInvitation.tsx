@@ -45,7 +45,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
         if (event.newState === "open" && openRequested) onOpened?.();
       }}>
       <header className="lr-anchored-dialog-heading"><h3>{t("invite.room.heading")}</h3>
-        <ChannelAction icon="x" iconOnly quiet label={t("common.close")} onClick={close} />
+        <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")} onClick={close} />
       </header>
       <div className="lr-anchored-dialog-body">
         <div ref={scrollContent} className="c3-room-invitation-content">
@@ -105,7 +105,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     </a>;
   }
   const generate = (reset = false) => <ChannelAction icon="link" label={reset ? t("invite.room.confirmReset")
-    : t("invite.room.generate")} hint="hint-rotate-invite" danger={reset}
+    : t("invite.room.generate")} danger={reset}
     busy={busy} disabled={!available || busy || invitation.state === "loading"}
     onClick={() => { void run(() => channel.createRoomInvite(room.id)); }} />;
   // A site whose public address is gone has nothing to hand out until it has one again.

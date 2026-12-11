@@ -34,14 +34,17 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active
       <MicrophoneModeSettings channel={channel} disabled={busy} captured={enabled && active}
         talk={shortcuts.bindings.talk} mac={shortcuts.mac}
         onChange={mode => { void run(() => channel.setMicrophoneMode(mode, false)); }} />
-      <MicrophoneSettings host={false} enabled={enabled} disabled={!available || busy}
+      <MicrophoneSettings enabled={enabled} disabled={!available || busy}
         loadDevices={channel.microphones} deviceId={channel.voiceInput.deviceId} onDevice={deviceId => configure({ deviceId })}
         volume={channel.voiceInput.volume} onVolume={channel.setInputVolume}
         voiceProcessing={channel.voiceInput.voiceProcessing} onVoiceProcessing={voiceProcessing => configure({ voiceProcessing })} />
-      <SwitchItem checked={Boolean(channel.voiceInput.strongerSuppression)}
-        onChange={strongerSuppression => configure({ strongerSuppression })}
-        disabled={!available || busy || !channel.voiceInput.strongerSuppression && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
-        label={t("voice.noise.enhanced")} hint="hint-voice-microphone-processing" note={t("voice.noise.enhancedHint")} />
+      <div className="lr-door-group lr-audio-settings">
+        <SwitchItem checked={Boolean(channel.voiceInput.strongerSuppression)}
+          onChange={strongerSuppression => configure({ strongerSuppression })}
+          disabled={!available || busy || !channel.voiceInput.strongerSuppression && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
+          label={t("voice.noise.enhanced")} note={t("voice.noise.enhancedHint")} />
+        <small>{t("voice.noise.enhancedHint")}</small>
+      </div>
       {!supportsEnhanced && <p role="status">{t("voice.noise.unsupported")}</p>}
       <ChannelSettingsError error={error} />
     </section>

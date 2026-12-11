@@ -9,8 +9,8 @@ export function PlaybackPictureButton({ picture, canPlay, quiet }: {
   const pipTitle = picture.failed ? "playback.pipFailed" : !picture.supported ? "playback.pipUnavailable"
     : picture.active ? "playback.exitPip" : !canPlay ? "playback.pipWaiting" : "playback.pip";
   return <Btn icon={picture.active ? "pipExit" : "pip"} draw="playback-pip" title={pipTitle} quiet={quiet}
-      hintTone={picture.failed ? "bad" : undefined}
-      hint={!picture.supported || picture.failed || (!picture.active && !canPlay) ? "hint-pip-unavailable" : picture.active ? "hint-pip-exit" : "hint-pip"}
+      hintTone={picture.failed ? "bad" : !picture.supported || (!picture.active && !canPlay) ? "warn" : undefined}
+      textTooltip
       pressed={picture.active} disabled={!picture.supported || (!picture.active && !canPlay)}
       onClick={() => { void picture.toggle(); }} />;
 }
@@ -25,13 +25,12 @@ export function PlaybackWindowControls({ theaterMode, onToggleTheater, fullscree
   return <span className="lr-playback-window" role="group" aria-label={t("playback.windowControls")}>
     {group !== "fullscreen" && !fullscreen.active && <Btn icon={theaterMode ? "theaterExit" : "theater"} draw="playback-theater" quiet={quiet}
       title={theaterMode ? "viewer.theater.exit" : "viewer.theater"}
-      hint={theaterMode ? "hint-theater-exit" : "hint-theater"}
+      textTooltip
       pressed={theaterMode} onClick={onToggleTheater} />}
     {group !== "display" && fullscreen.supported && <Btn icon={fullscreen.active ? "contract" : "expand"} draw="playback-fullscreen" quiet={quiet}
       title={fullscreenFailed ? "playback.fullscreenFailed" : fullscreen.active ? "playback.exitFullscreen"
         : !fullscreen.ready ? "playback.fullscreenWaiting" : "playback.fullscreen"}
-      hint={fullscreenFailed || (!fullscreen.active && !fullscreen.ready) ? "hint-fullscreen-unavailable"
-        : fullscreen.active ? "hint-fullscreen-exit" : "hint-fullscreen"}
+      textTooltip
       hintTone={fullscreenFailed ? "bad" : !fullscreen.ready ? "warn" : undefined}
       disabled={!fullscreen.active && !fullscreen.ready} pressed={fullscreen.active} onClick={toggleFullscreen} />}
   </span>;

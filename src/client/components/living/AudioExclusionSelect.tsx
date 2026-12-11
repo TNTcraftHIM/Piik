@@ -4,7 +4,6 @@ import { audioApplicationKey, audioApplications } from "../../native/capture-sel
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Btn } from "./primitives";
-import { Tooltip } from "./Tooltip";
 
 export function AudioExclusionSelect({ sources, value, onChange, disabled, busy, failed, onRefresh, showLabel = true }: {
   sources: NativeCaptureTarget[]; value?: NativeCaptureTarget;
@@ -17,12 +16,10 @@ export function AudioExclusionSelect({ sources, value, onChange, disabled, busy,
   const key = value ? audioApplicationKey(value) : "";
   const missing = !!value && !applications.some(target => audioApplicationKey(target) === key);
   return <div className="lr-capture-device lr-audio-exclusion-select">
-    {showLabel && <Tooltip kind="hint-exclude-audio" text={t("host.sourcePicker.excludeAudioHint")}>
-      <label htmlFor={id}>
-        <Glyph name="speakerOff" size={16} />
-        {t("host.sourcePicker.excludeAudio")}
-      </label>
-    </Tooltip>}
+    {showLabel && <label htmlFor={id}>
+      <Glyph name="speakerOff" size={16} />
+      {t("host.sourcePicker.excludeAudio")}
+    </label>}
     <div className="lr-capture-device-controls">
       <select id={id} value={key} disabled={disabled || busy}
         aria-label={t("host.sourcePicker.excludeAudio")} aria-describedby={`${id}-hint`}
@@ -31,7 +28,7 @@ export function AudioExclusionSelect({ sources, value, onChange, disabled, busy,
         {missing && <option value={key} disabled>{value.title} ({t("host.sourcePicker.excludeMissing")})</option>}
         {applications.map(target => <option key={audioApplicationKey(target)} value={audioApplicationKey(target)}>{target.title}</option>)}
       </select>
-      {onRefresh && <Btn icon="refresh" className="lr-device-refresh" title="host.sourcePicker.refreshApplications"
+      {onRefresh && <Btn icon="refresh" className="lr-device-refresh" title="host.sourcePicker.refreshApplications" textTooltip
         disabled={disabled || busy} busy={busy} onClick={onRefresh} />}
     </div>
     <small id={`${id}-hint`} role={failed ? "status" : undefined}>

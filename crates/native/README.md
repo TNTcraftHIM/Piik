@@ -26,13 +26,14 @@ releasing the frame: the
 [capture frame pool](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool)
 reuses a returned frame's surface. Each encoding owns a separate same-executable child for D3D11 conversion,
 hardware H264/AV1/HEVC or software H264/VP8/AV1, bitrate, keyframe requests and ordered output.
-Before a Windows Native share starts, its encoding method can be Automatic or
-Software. Automatic starts with hardware H264 and can retry a classified
-hardware initialization or encode-operation failure through software H264.
-A failed retry reports its error; device-loss recovery remains separate.
-Software starts with the system CPU H264 encoder. With Auto codec selection,
-a failed H264 startup can try software VP8; an explicit H264 selection keeps
-that codec family.
+Before a Windows Native share starts, its encoding method can be Automatic,
+Hardware or Software. Automatic and Hardware start with hardware encoding; for
+H264 and AV1, a classified `HardwareEncoderFailed` initialization or
+encode-operation failure can retry through software for that codec (HEVC has no
+software encoder, and device-loss recovery remains separate). A failed retry
+reports its error. With Auto codec selection, software startup uses the system
+CPU H264 encoder and a failed H264 startup can try software VP8. An explicit
+format selection keeps that codec family.
 With automatic encoding, supported adapters can also try AV1 per output and
 keep it after that receiver presents the candidate. The compatible video stays
 available during the trial. [Codec decisions](../../docs/standards/media-quality.md#codec-decision)
@@ -270,7 +271,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `a6649842`](https://github.com/TNTcraftHIM/str0m/commit/a66498422d93c985e86dcfbbfc20fe0176709700),
+from [revision `3449ec4b`](https://github.com/TNTcraftHIM/str0m/commit/3449ec4b5c8e559482159513450c47b5830be8b8),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -281,6 +282,13 @@ and retires expired paths on the SDK's existing wakeups; remote input retains
 its stricter connection and grant checks.
 Periodic bandwidth estimates respect their own update deadline, including
 [upstream #1181](https://github.com/algesten/str0m/pull/1181).
+Probe discovery sizes periodic ALR probes from the current estimate, waits for
+an outstanding allocation probe result and retires queued probes when demand
+reaches zero. Public-API regressions cover quiet traffic and resumed media.
+Probe-result deadlines are consumed once, so capped discovery cannot keep
+returning an expired wakeup; later demand and valid feedback can still probe.
+Remove this repair when a published SDK preserves those behaviors and passes
+the Native demand checks. The public BWE API is unchanged.
 Nominating an already checked pair clears its cached keepalive deadline,
 so the nomination can be sent on the next RTC processing tick
 ([upstream #1192](https://github.com/algesten/str0m/pull/1192)).
@@ -320,7 +328,10 @@ and the minimum bitrate, and preserves locked SDP payload mappings.
 The [Native consumer comparison](../../docs/research/network-lab.md#duplicate-nack-feedback)
 owns retransmission evidence for its recorded revisions. Selected Original
 supply provides the SDK's minimum transmit demand; the SDK owns padding and
-probing within its estimate. The adapter adds no retransmission-history state.
+probe scheduling. An active conversion without source settings uses
+the SDK's maximum desired rate to permit discovery; its encoder allocation still
+comes from the measured transport estimate. Paused, muted or rejected outputs
+do not keep that demand active. The adapter adds no retransmission-history state.
 
 The SDK owns ICE, DTLS/SRTP, SCTP, pacing, retransmission and congestion control.
 Piik owns source clocks, shared encodings, output demand and pair-scoped socket

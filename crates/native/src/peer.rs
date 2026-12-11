@@ -28,7 +28,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use str0m::Candidate as IceCandidate;
+use str0m::{bwe::Bitrate, Candidate as IceCandidate};
 use tokio::{
     sync::{mpsc, oneshot, watch, Notify},
     task::JoinHandle,
@@ -2867,7 +2867,7 @@ impl Driver {
         let reports = OutputStreams::default();
         let (demand, requested) = watch::channel(BandwidthDemand {
             minimum_bps: 0,
-            desired_bps: Some(0),
+            desired: Bitrate::ZERO,
         });
         let (pc, bandwidth) = Box::pin(self.transport.add(
             plan.id,

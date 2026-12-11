@@ -521,7 +521,10 @@ impl SurveyReading {
             Err(Unusable::AddressesDiffer) => return Observation::MultipleAddresses { endpoints: endpoints.clone() },
             _ => {}
         }
-        Observation::Irregular { address, observed_ports }
+        let block = piik_nat::plan::port_block(samples, RANDOM_TARGETS as u16).map(|b| piik_core::wire::UdpPortBlock {
+            low: b.low, observed_low: b.observed_low, observed_high: b.observed_high, high: b.high,
+        });
+        Observation::Irregular { block, address, observed_ports }
     }
 }
 
@@ -665,7 +668,18 @@ impl ProbePlan {
                 // endpoints measured on that socket are tried before the range.
                 let early_targets = if multiple { endpoints } else { Vec::new() };
                 let mut targets = if multiple { early_targets.clone() } else { named.iter().flat_map(Window::ports).map(at).collect() };
-                targets.extend(search_targets(&addresses)?);
+                let range = search_targets(&addresses)?;
+                if let Observation::Irregular { block: Some(b), .. } = remote {
+                    let block = piik_nat::mapping::PortBlock {
+                        low: b.low, observed_low: b.observed_low, observed_high: b.observed_high, high: b.high,
+                    };
+                    targets.extend(piik_nat::search::focused_block_prefix(block, piik_nat::plan::NAMED_PACKETS, 0)
+                        .into_iter().map(at));
+                    let focused: std::collections::HashSet<_> = targets.iter().copied().collect();
+                    targets.extend(range.into_iter().filter(|target| !focused.contains(target)).take(RANDOM_TARGETS - focused.len()));
+                } else {
+                    targets.extend(range);
+                }
                 Self { targets, early_targets, random: Some(RandomRole::Search) }
             }
             Some(Part::Pool { port }) => Self {
@@ -3178,6 +3192,46 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn surveyed_port_block_focuses_only_the_search_and_keeps_its_whole_range_fallback() -> Result<()> {
+        let address = Ipv4Addr::new(203, 0, 113, 7);
+        let mut state = 42u64;
+        let samples: Vec<_> = (0..24u32).map(|i| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            Sample {
+                socket: (i / 3) as u16, local_port: 50000 + (i / 3) as u16,
+                observer: SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 1 + (i % 3) as u8), 3478),
+                sent_ms: i * 20, mapped: SocketAddrV4::new(address, 40523 + ((state >> 33) % 4096) as u16),
+            }
+        }).collect();
+        let endpoints: Vec<_> = samples[..3].iter().map(|sample| sample.mapped).collect();
+        assert!(piik_nat::plan::port_block(&samples[..7], RANDOM_TARGETS as u16).is_none());
+        let reading = SurveyReading::Varying { samples, endpoints: endpoints.clone(), began: Instant::now() };
+        let remote: Observation = serde_json::from_slice(&serde_json::to_vec(&reading.classify())?)?;
+        let Observation::Irregular { block: Some(block), .. } = &remote else { panic!("{remote:?}") };
+        assert_eq!(remote.observed_endpoints(), endpoints);
+        let stable = Observation::Stable { address: Ipv4Addr::new(203, 0, 113, 8), port: 42000 };
+        let plan = ProbePlan::new(&stable, &remote)?;
+        assert_eq!(plan.targets.len(), RANDOM_TARGETS);
+        assert_eq!(plan.targets.iter().collect::<HashSet<_>>().len(), RANDOM_TARGETS);
+        let prefix_len = usize::from(piik_nat::plan::NAMED_PACKETS);
+        assert!(plan.targets[..prefix_len].iter().all(|target| (block.low..=block.high).contains(&target.port())));
+        let unfocused = Observation::Irregular {
+            address, observed_ports: endpoints.iter().map(SocketAddrV4::port).collect(), block: None,
+        };
+        let baseline = ProbePlan::new(&stable, &unfocused)?;
+        assert_eq!(baseline.targets.len(), RANDOM_TARGETS);
+        assert!(baseline.targets[..prefix_len].iter().any(|target| !(block.low..=block.high).contains(&target.port())));
+        // A stale hint can miss every socket. A disjoint 256-port pool still receives
+        // a request from the remaining stratified whole-range searches.
+        let missed_hint_pool = 1024..1280;
+        assert!(!plan.targets[..prefix_len].iter().any(|target| missed_hint_pool.contains(&target.port())));
+        assert!(plan.targets[prefix_len..].iter().any(|target| missed_hint_pool.contains(&target.port())));
+        assert!(matches!(ProbePlan::new(&remote, &stable)?.random, Some(RandomRole::Pool { .. })));
+        assert!(ProbePlan::new(&remote, &remote)?.random.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn search_reaches_regular_mapping_pools_without_a_fixed_residue() -> Result<()> {
         use sha2::Digest;
         let mut counter = 0u64;
@@ -3201,7 +3255,7 @@ pub(super) mod tests {
             port: 42000,
         };
         let irregular = Observation::Irregular {
-            observed_ports: vec![41000], address: "203.0.113.2".parse()?,
+            block: None, observed_ports: vec![41000], address: "203.0.113.2".parse()?,
         };
         let generated = ProbePlan::new(&stable, &irregular)?;
         // Every request of the search reaches a different port.
@@ -3245,7 +3299,7 @@ pub(super) mod tests {
             Survey {
                 preparation: Preparation::new(Exchange::fixture(pair), [73; 32], Ipv4Addr::LOCALHOST, expires)?,
                 observation: Observation::Irregular {
-                    observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
+                    block: None, observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
                 },
                 retained: None,
             }
@@ -3315,7 +3369,7 @@ pub(super) mod tests {
         let third = Survey {
             preparation: Preparation::new(Exchange::fixture(Uuid::new_v4()), [74; 32], Ipv4Addr::LOCALHOST, expires)?,
             observation: Observation::Irregular {
-                observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
+                block: None, observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST,
             },
             retained: None,
         };
@@ -3563,7 +3617,7 @@ pub(super) mod tests {
         let public = Ipv4Addr::new(203, 0, 113, 5);
         let other = Ipv4Addr::new(198, 51, 100, 2);
         let observed = Observation::Observed { address: public, port: 42000 };
-        let irregular = Observation::Irregular { observed_ports: vec![44000], address: other };
+        let irregular = Observation::Irregular { block: None, observed_ports: vec![44000], address: other };
         let named = Observation::Named {
             observed_ports: vec![44000], address: other,
             windows: vec![UdpWindow { first: 43000, step: 2, count: 3 }, UdpWindow { first: 51000, step: -1, count: 2 }],
@@ -3816,7 +3870,7 @@ pub(super) mod tests {
         let (_input, mut incoming) = mpsc::channel(2);
         let survey = Survey {
             preparation: Preparation::new(Exchange::fixture(Uuid::new_v4()), [1; 32], Ipv4Addr::LOCALHOST, Instant::now())?,
-            observation: Observation::Irregular { observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST },
+            observation: Observation::Irregular { block: None, observed_ports: vec![41000], address: Ipv4Addr::LOCALHOST },
             retained: None,
         };
         assert!(survey.check_target(target, &commands, &mut incoming).await.is_err());
@@ -4070,7 +4124,7 @@ pub(super) mod tests {
                     assert!(windows.iter().any(|window| window.holds(65534)), "{windows:?}");
                     assert!(windows.iter().any(|window| window.holds(1024)), "{windows:?}");
                 }
-                ("a counter for each destination" | "draws", Observation::Irregular { .. }, _) => {}
+                ("a counter for each destination" | "draws", Observation::Irregular { block: None, .. }, _) => {}
                 _ => panic!("{name}: {observation:?}"),
             }
             assert!(retained.is_some());
@@ -4215,7 +4269,7 @@ pub(super) mod tests {
                 let observed_ports = vec![addr.port()];
                 if named {
                     Observation::Named { address, observed_ports, windows: vec![UdpWindow { first: 41000, step: 1, count: 3 }], meet: 41002 }
-                } else { Observation::Irregular { address, observed_ports } }
+                } else { Observation::Irregular { block: None, address, observed_ports } }
             };
             let oa = observation(aa, named_a);
             let ob = observation(bb, named_b);

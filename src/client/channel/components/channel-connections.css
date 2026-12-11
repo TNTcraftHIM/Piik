@@ -51,6 +51,7 @@ svg[data-focus-active="true"] .c3-route-edge-item:not([data-related="true"]) {
 }
 .c3-route-person > .lr-person { width: 24px; height: 29px; }
 .c3-route-person > svg { flex: none; }
-.c3-route-person > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-route-person > .lr-comic-tip-wrap { min-width: 0; flex: 1; }
+.c3-route-person-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-route-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; padding: 0; }
 .c3-route-legend > li { display: inline-flex; align-items: center; gap: 5px; }

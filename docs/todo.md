@@ -15,6 +15,10 @@ The owner targets 12–13 December 2026. Work toward a matched release candidate
 on 11 December, prioritizing the remaining first-release media work and
 reproducible failures of the supported core flows.
 
+Candidate preparation keeps useful improvements open. Complete the agreed
+connectivity, encoding and interaction work, including the shared frontend and
+edge experiences; the target date does not freeze their implementation or review.
+
 The release waits for the public contract, the major-version cutover, the
 accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 and the [codec and adaptation contract](./standards/media-quality.md),
@@ -33,7 +37,10 @@ independent networks continue under [Next](#next).
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
-  for the owner's review of the first share. Ending 2.x maintenance is not decided.
+  for the owner's review of the first share. Close public-entry and in-place
+  storage-upgrade acceptance on that final baseline, retaining identities,
+  room authority and history; publish the actual 2.x-to-3.0 upgrade steps and
+  incompatible combinations. Ending 2.x maintenance is not decided.
 
 ## Now
 
@@ -85,6 +92,9 @@ independent networks continue under [Next](#next).
   Extend per-output compatible delivery for large H264 frames to real OBS
   cadence, other adapters and independent networks. Compare encoded frame
   sizes and presentation gaps without changing a viewer's receive buffer.
+  Field-test external-video conversion across quiet scenes and rate changes
+  with the corrected SDK demand path. Keep measured ingress, exploratory demand
+  and encoder allocation distinct.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
@@ -130,6 +140,9 @@ independent networks continue under [Next](#next).
   preparation regrant on retained pairs across signaling
   recovery and the first attempt after a network change, preserving the working
   RTC and current demand.
+  Field-test continued direct-pair retries after a rejected first attempt while
+  fallback media is playing, including shared-pair demand and retirement.
+  Retain the playing route until receiver proof accepts an alternative.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
   Field-test the corrected usable STUN reply admission and later-starting survey
@@ -243,7 +256,13 @@ independent networks continue under [Next](#next).
   while the source, local output and audio continued. Correlate that output's
   allocation/feed changes, independent-frame wait and first ready AU with its
   send backpressure and submission. A flat admitted-frame count does not identify
-  the blocking stage. Keep the earlier synchronized startup-return pause separate:
+  the blocking stage. The beta.146 generated 4K OBS control separately observed
+  ready AUs waiting on unsent RTP and complete received frames progressing
+  without decoding. Trace those stages separately before changing pacing,
+  encoding selection or receiver policy. At the first receiver PLI, correlate
+  ingress AUs, actual reader delivery and output admission with the receiver's
+  initial drop; a large preceding AU was shown to have presented successfully.
+  Keep the earlier synchronized startup-return pause separate:
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
   when its first IDR callback is discarded. No payload-type or matched-profile
   encoding policy has a demonstrated remedy. Distinguish these presentation gaps
@@ -488,6 +507,12 @@ independent networks continue under [Next](#next).
   and Piik relay operation before removing the override.
   [Native dependency provenance](../crates/native/README.md#rtc-dependency)
   owns its cause.
+- [ ] **SOCKS5 connector serialization.** Source review of hyper-util 0.1.21
+  found that its greeting, authentication and CONNECT requests accumulate in
+  one fixed-capacity send buffer. Reproduce the failure with individually legal
+  long credentials or destination names through its public API, then correct
+  that upstream owner. Native and reqwest use this connector; ordinary-length
+  proxy controls do not establish these protocol boundaries.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and
   Native/Browser interoperability against the candidate version using the
   [Native dependency checks](../crates/native/README.md#rtc-dependency).

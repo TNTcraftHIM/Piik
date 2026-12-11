@@ -110,7 +110,7 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
   // Blocked playback waits for a press: a listed room offers it with its words on its status line, the dock's room
   // among its controls, which give up their words in a narrow bar and keep their names in a tooltip.
   const play = onPlay && <Btn icon="play" size="compact" cap={!direct || labelled ? "voice.play" : undefined} title="voice.play"
-    textTooltip={direct} onClick={onPlay} />;
+    textTooltip={direct && !labelled} onClick={onPlay} />;
   return <div className="c3-voice-room-row" role="group" aria-labelledby={showRoomInfo ? id : undefined} aria-label={showRoomInfo ? undefined : name}
     data-current={current || undefined} data-direct={direct || undefined}>
     {showRoomInfo && <div className="c3-voice-room-info">
@@ -129,7 +129,7 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       </div>}
       {direct && play}
-      <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" hint="hint-voice-leave" size="compact" quiet
+      <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" textTooltip={!labelled} size="compact" quiet
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
     {others}

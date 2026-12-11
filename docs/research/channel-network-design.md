@@ -755,7 +755,9 @@ five-second repair wake reconsiders publication-local media refusals while
 retaining healthy branches and running screen-operation deadlines. A media
 refusal belongs to the physical edge that produced it; replacement of that edge
 permits a new media attempt. Required leases on a retired physical pair receive
-a new pair identity.
+a new pair identity. An Auto screen playing through the service can also retry
+its rejected direct pair under that cooldown. Required recovery takes precedence;
+the playing route remains selected until receiver proof accepts a handoff.
 Each admitted physical pair acquires its connection resources once. Terminal
 failure releases those resources; if signaling is interrupted, the still-current
 lease reports that failure when signaling resumes instead of recreating the pair.
@@ -763,8 +765,8 @@ A complete path on confirmed edges
 can replace an unproved screen fallback; proved media branches remain installed.
 Confirmed physical-pair failure informs both directions in every affected plan,
 including candidates first tried by another activity. A publication's media
-failure remains local to that publication. Optional
-and idle failures do not schedule retries. Adding a prepared candidate preserves
+failure remains local to that publication. Without continuing activity recovery
+demand, optional and idle failures do not schedule retries. Adding a prepared candidate preserves
 the physical pair and its ongoing negotiation.
 An affected watch retains the selected path's delivery failure while replacement
 paths prepare; only current decoded proof clears it. Unwatch, source replacement
@@ -834,8 +836,11 @@ Observation exchange follows the pair's authorization and the counterpart's
 outcome, without a separate deadline that cancels its still-active survey.
 
 The same plan selects each side's work: retained endpoints send to each other;
-a retained endpoint searches a varying peer's named windows first, then the
-stratified range, while that peer opens a pool toward the retained tuple.
+a retained endpoint searches a varying peer's named windows or its survey's
+cross-address-validated port block first, then the stratified range, while that
+peer opens a pool toward the retained tuple. Block searches share the existing
+1,024-target budget between at most 256 focused probes and the remaining
+stratified probes across the whole port range.
 Two peers with named ports open sockets toward each other's meeting port.
 When no predictive plan applies to valid observations, both peers keep their
 survey sockets and check the measured endpoints using the existing authenticated

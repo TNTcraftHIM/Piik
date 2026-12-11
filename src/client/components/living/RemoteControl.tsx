@@ -299,7 +299,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       {endedNotice}
       <span className="lr-remote-viewer-control">
         <Btn icon="mouse" title={presentation === "external" ? "remote.inlineRequired" : presentation === "paused" ? "remote.playbackRequired" : state.state === "unavailable" ? "remote.unavailable" : buttonTitle}
-          hint={holding ? "hint-remote-stop" : "hint-remote-control"}
+          textTooltip
           hintText={feedback} hintTone={state.state === "failed" || state.inputFailed ? "warn" : undefined}
           busy={requesting} pressed={controlled} disabled={!canControl || state.state === "unavailable"}
           onClick={event => { requestButton.current = event?.currentTarget ?? null; requestControl(); }} />
@@ -308,7 +308,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           <span>{t(feedback)}</span>
         </span>}
       </span>
-      <Btn icon="keyboard" title={keyboardDetached ? "floating.focus" : "remote.keyboard"} hint={keyboardDetached ? "hint-window-detach" : "hint-remote-keyboard"}
+      <Btn icon="keyboard" title={keyboardDetached ? "floating.focus" : "remote.keyboard"} textTooltip
         hintText={!active ? "remote.keyboardRequiresControl" : touchControls ? "remote.touchHelp" : undefined} expanded={keyboardOpen} disabled={!active}
         onClick={() => {
           if (keyboardDetached) keyboardDocument?.defaultView?.focus();
@@ -336,7 +336,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
               value={password} aria-label={t("remote.password")} disabled={state.state === "pending"}
               onChange={event => setPassword(event.target.value)} />
           </label>
-          <Btn icon="check" title="remote.request" size="compact" hint="hint-remote-control" type="submit" disabled={!password || state.state === "pending"} />
+          <Btn icon="check" title="remote.request" size="compact" textTooltip type="submit" disabled={!password || state.state === "pending"} />
         </div>
         {state.reason && <p role="status" className={state.reason === "password" ? "is-bad" : undefined}><Glyph name={statusIcon} size={16} />
           <span>{t(`remote.reason.${state.reason}`)}</span></p>}
@@ -423,7 +423,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         mouseControl={"requestPointerLock" in HTMLElement.prototype && matchMedia("(any-pointer: fine)").matches && <span className="lr-remote-game-mouse"><Btn icon="gamepad" size="compact"
           title={lockFailed ? "remote.lockFailed" : locked ? "remote.releaseMouse" : "remote.gameMouse"}
           cap={locked ? "remote.releaseMouse" : "remote.gameMouse"} pressed={locked}
-          hint={locked ? "hint-remote-mouse-release" : "hint-remote-mouse-lock"}
+          textTooltip
           hintText={lockFailed ? "remote.lockFailed" : locked ? "remote.unlockMouse" : "remote.gameMouseHelp"}
           hintTone={lockFailed ? "warn" : undefined}
           onClick={() => void (async () => {

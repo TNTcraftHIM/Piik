@@ -145,13 +145,11 @@ function BrowserHelpContent({ active, diagnosticControl, identity }: { active: b
   return <div className="lr-help-content">
     <header>{identity ?? <><strong>Piik Web</strong><WebVersion /></>}</header>
     <nav aria-label={t("help.title")}>
-      {active && <>
-        <Tooltip kind="hint-help" text={t("shareHelp.guide")} place="below" align="end">
-          <a className="lr-btn is-compact is-quiet" href={guide} target="_blank" rel="noopener noreferrer" aria-label={t("shareHelp.guide")}>
-            <Glyph name="book" size={16} /><span className="lr-cap">{t("help.troubleshooting")}</span>
-          </a>
-        </Tooltip>
-      </>}
+      {active && (
+        <a className="lr-btn is-compact is-quiet" href={guide} target="_blank" rel="noopener noreferrer" aria-label={t("shareHelp.guide")}>
+          <Glyph name="book" size={16} /><span className="lr-cap">{t("help.troubleshooting")}</span>
+        </a>
+      )}
       {diagnosticControl === undefined ? <DiagnosticsButton size="compact" quiet /> : diagnosticControl}
     </nav>
   </div>;
@@ -182,7 +180,7 @@ export function HeaderControls({ diagnosticControl, appControl, personalControls
         <div className="lr-header-settings">
           <LanguageControl />
           <Btn icon={dark ? "sun" : "moon"} title={dark ? "theme.light" : "theme.dark"} cap={dark ? "theme.light.short" : "theme.dark.short"}
-            size="compact" draw="theme-toggle" hint={dark ? "hint-theme-light" : "hint-theme-dark"} hintPlace="below" hintAlign="end"
+            size="compact" draw="theme-toggle"
             onClick={() => applyTheme(dark ? "light" : "dark")} />
         </div>
         {personalControls}

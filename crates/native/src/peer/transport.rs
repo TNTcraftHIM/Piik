@@ -55,36 +55,109 @@ impl Estimate {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BandwidthDemand {
     pub minimum_bps: u64,
-    // Preferred capacity to discover; None means unresolved without positive known demand.
-    pub desired_bps: Option<u64>,
+    pub desired: Bitrate,
 }
 
 fn host_candidates(
     local: SocketAddr,
-    interfaces: impl Iterator<Item = netwatch::interfaces::IpNet>,
+    interfaces: impl IntoIterator<Item = impl IntoIterator<Item = netwatch::interfaces::IpNet>>,
 ) -> Result<Vec<Candidate>> {
     if !local.ip().is_unspecified() {
         return Ok(vec![Candidate::host(local, "udp")?]);
     }
-    // Interface discovery includes addresses the ICE SDK cannot advertise.
-    // One such address must not discard the socket's other usable candidates.
+    if local.is_ipv4() {
+        return Ok(interfaces
+            .into_iter()
+            .flatten()
+            .filter_map(|address| match address {
+                netwatch::interfaces::IpNet::V4(net) if !net.addr().is_loopback() => {
+                    Candidate::host(SocketAddr::new(net.addr().into(), local.port()), "udp").ok()
+                }
+                _ => None,
+            })
+            .collect());
+    }
+    let mut seen = HashSet::new();
     Ok(interfaces
-        .filter(|address| {
-            !matches!(address, netwatch::interfaces::IpNet::V6 { flags, .. }
-                if flags.tentative || flags.duplicated)
-        })
-        .map(|address| address.addr())
-        .filter(|ip| {
-            ip.is_ipv4() == local.is_ipv4()
-                && !ip.is_unspecified()
-                && !ip.is_loopback()
-                && !matches!(ip, std::net::IpAddr::V6(ip) if ip.is_unicast_link_local())
-        })
-        .filter_map(|ip| Candidate::host(SocketAddr::new(ip, local.port()), "udp").ok())
+        .into_iter()
+        .flat_map(|addresses| ipv6_host_candidates(local.port(), addresses))
+        .filter(|candidate| seen.insert(candidate.addr()))
         .collect())
+}
+
+fn ipv6_host_candidates(
+    port: u16,
+    addresses: impl IntoIterator<Item = netwatch::interfaces::IpNet>,
+) -> Vec<Candidate> {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Preference {
+        Temporary,
+        Active,
+        Deprecated,
+    }
+
+    let mut preferred = HashMap::new();
+    let mut candidates = Vec::new();
+    for address in addresses {
+        let netwatch::interfaces::IpNet::V6 { net, flags, .. } = address else {
+            continue;
+        };
+        let ip = net.addr();
+        if flags.tentative
+            || flags.duplicated
+            || ip.is_loopback()
+            || ip.is_unicast_link_local()
+            || ip.segments()[0] & 0xffc0 == 0xfec0
+            || ip.to_ipv4().is_some()
+        {
+            continue;
+        }
+        let Ok(candidate) = Candidate::host(SocketAddr::new(ip.into(), port), "udp") else {
+            continue;
+        };
+        // RFC 8445 §5.1.1.1 limits privacy suppression to the same interface and prefix.
+        // Prefer active temporary addresses, then other active addresses, then deprecated ones.
+        let prefix = net.trunc();
+        let preference = match (flags.deprecated, flags.temporary) {
+            (true, _) => Preference::Deprecated,
+            (false, true) => Preference::Temporary,
+            (false, false) => Preference::Active,
+        };
+        preferred
+            .entry(prefix)
+            .and_modify(|current| *current = preference.min(*current))
+            .or_insert(preference);
+        candidates.push((candidate, prefix, preference));
+    }
+    if cfg!(windows) {
+        for (_, prefix, preference) in &mut candidates {
+            if *preference != Preference::Temporary || prefix.prefix_len() != 128 {
+                continue;
+            }
+            // Windows may report temporary SLAAC addresses as /128. Use the most
+            // specific containing prefix already configured on this interface.
+            let containing = preferred
+                .keys()
+                .filter(|subnet| {
+                    (1..128).contains(&subnet.prefix_len()) && subnet.contains(&prefix.addr())
+                })
+                .max_by_key(|subnet| subnet.prefix_len())
+                .copied();
+            if let Some(containing) = containing {
+                *prefix = containing;
+                preferred.insert(containing, *preference);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(candidate, prefix, preference)| {
+            (preferred[&prefix] == preference).then_some(candidate)
+        })
+        .collect()
 }
 
 #[path = "discovery.rs"]
@@ -862,9 +935,10 @@ impl Runtime {
                         Some(Command::ObserveAfterResume(pairs, interfaces, urls)) => {
                             let mut bases = HashMap::new();
                             let mut surviving = HashSet::new();
-                            let addresses = || interfaces.interfaces.values()
+                            let interface_addresses = || interfaces.interfaces.values()
                                 .filter(|iface| iface.is_up())
-                                .flat_map(|iface| iface.addrs());
+                                .map(|iface| iface.addrs());
+                            let addresses = || interface_addresses().flatten();
                             let shared_survives = pairs.iter().any(|(id, instance)| {
                                 engines.get(id).is_some_and(|engine| engine.handle.instance == *instance
                                     && engine.handle.shares_ipv4() && engine.rtc.is_alive())
@@ -891,7 +965,7 @@ impl Runtime {
                                     {
                                         continue;
                                     }
-                                    let candidates = host_candidates(bound, addresses()).unwrap_or_default();
+                                    let candidates = host_candidates(bound, interface_addresses()).unwrap_or_default();
                                     for candidate in candidates.into_iter().take(super::MAX_ICE_CANDIDATES) {
                                         let local = candidate.addr();
                                         bases.entry((Arc::as_ptr(socket) as usize, local))
@@ -1089,7 +1163,7 @@ impl Runtime {
         let (ended, end) = watch::channel(None);
         let (_, demand) = watch::channel(BandwidthDemand {
             minimum_bps: 0,
-            desired_bps: Some(0),
+            desired: Bitrate::ZERO,
         });
         let (transport, _) = self
             .add_engine(
@@ -1282,10 +1356,9 @@ impl Runtime {
         }
         let mut rtc = config.build(stats_origin);
         let requested = *demand.borrow_and_update();
-        // An unresolved source has no evidenced probe target.
         rtc.bwe().set_bitrate(
             Bitrate::bps(requested.minimum_bps),
-            Bitrate::bps(requested.desired_bps.unwrap_or(0)),
+            requested.desired,
         );
         #[cfg(not(target_os = "android"))]
         let refresh = if !local_input && self.fixed.is_none() {
@@ -1320,7 +1393,7 @@ impl Runtime {
                     .iter()
                     .flat_map(|state| state.interfaces.values())
                     .filter(|i| i.is_up())
-                    .flat_map(|i| i.addrs()),
+                    .map(|i| i.addrs()),
             )?;
             for candidate in candidates {
                 let address = candidate.addr();
@@ -1591,13 +1664,13 @@ impl Transport {
             let Ok(state) = monitor.updated().await else {
                 return;
             };
-            let addresses = || state
+            let interface_addresses = || state
                 .interfaces
                 .values()
                 .filter(|iface| iface.is_up())
-                .flat_map(|iface| iface.addrs());
+                .map(|iface| iface.addrs());
             let candidates = sockets.iter().flat_map(|socket| {
-                host_candidates(*socket, addresses()).unwrap_or_default()
+                host_candidates(*socket, interface_addresses()).unwrap_or_default()
             });
             let remaining = super::MAX_ICE_CANDIDATES - seen.len();
             let fresh: Vec<_> = candidates
@@ -2376,28 +2449,47 @@ impl Transport {
                 .context("missing RTP writer")?;
             // Padding has no media enqueue time and must yield to fresh video.
             // Keep backpressure for unsent media and actual retransmissions.
-            use crate::diagnostics::{output_elapsed_ms, VideoBlockReason, VideoBlockSample, VideoWriteSample};
-            let video_timestamp = (out.kind == MediaKind::Video)
+            use crate::diagnostics::{
+                output_elapsed_ms, VideoBlockReason, VideoBlockSample, VideoSendQueueSample,
+                VideoWriteSample,
+            };
+            let since = out.since;
+            let video_write = (out.kind == MediaKind::Video)
                 .then(|| packets.iter().find(|packet| !packet.payload.is_empty()))
                 .flatten()
-                .map(|packet| packet.header.timestamp);
+                .map(|packet| {
+                    let rtp_timestamp = packet.header.timestamp;
+                    let au_packet_count = packets.len();
+                    let au_payload_bytes = packets.iter().map(|packet| packet.payload.len()).sum();
+                    move |at| VideoWriteSample {
+                        elapsed_ms: output_elapsed_ms(since, at),
+                        rtp_timestamp,
+                        au_packet_count,
+                        au_payload_bytes,
+                    }
+                });
+            let queue = stream.queue_info();
+            let first_unsent = queue.and_then(|queue| queue.first_unsent());
             let blocked = if !can_send {
                 Some(VideoBlockReason::TransportUnavailable)
+            } else if queue.is_none() {
+                Some(VideoBlockReason::MissingQueueInfo)
             } else {
-                match stream.queue_info() {
-                    None => Some(VideoBlockReason::MissingQueueInfo),
-                    Some(queue) if queue.first_unsent().is_some() => Some(VideoBlockReason::UnsentRtp),
-                    Some(_) => None,
-                }
+                first_unsent.map(|_| VideoBlockReason::UnsentRtp)
             };
             if let Some(reason) = blocked {
-                if let Some(rtp_timestamp) = video_timestamp {
-                    out.video_outputs.entry(rid.clone()).or_default().last_blocked = Some(VideoBlockSample {
-                        write: VideoWriteSample {
-                            elapsed_ms: output_elapsed_ms(out.since, Instant::now()),
-                            rtp_timestamp,
-                        },
+                if let Some(write) = video_write {
+                    let now = Instant::now();
+                    let sdk_queue = queue.map(|queue| VideoSendQueueSample {
+                        packet_count: queue.packet_count(),
+                        byte_size: queue.byte_size(),
+                        oldest_unsent_age_ms: first_unsent.map(|since| output_elapsed_ms(since, now)),
+                    });
+                    let video = out.video_outputs.entry(rid.clone()).or_default();
+                    video.last_blocked = Some(VideoBlockSample {
+                        write: write(now),
                         reason,
+                        sdk_queue,
                     });
                 }
                 out.waiting.insert(rid);
@@ -2422,17 +2514,14 @@ impl Transport {
                     .nackable(out.kind == MediaKind::Video),
                 );
             }
-            if let Some(rtp_timestamp) = video_timestamp {
+            if let Some(write) = video_write {
                 if let Some((input, feed)) = scope.filter(|_| trial) {
                     input.sent_trial_packet(feed, selected.rtp_codec);
                 }
                 let video = out.video_outputs.entry(rid).or_default();
                 video.codec = Some(actual_codec);
                 video.frames += 1;
-                video.last_submitted = Some(VideoWriteSample {
-                    elapsed_ms: output_elapsed_ms(out.since, Instant::now()),
-                    rtp_timestamp,
-                });
+                video.last_submitted = Some(write(Instant::now()));
                 video.dimensions = dimensions;
                 match &feed {
                     Some(feed)
@@ -2869,7 +2958,7 @@ impl Engine {
             let demand = *self.demand.borrow_and_update();
             self.rtc.bwe().set_bitrate(
                 Bitrate::bps(demand.minimum_bps),
-                Bitrate::bps(demand.desired_bps.unwrap_or(0)),
+                demand.desired,
             );
         }
         loop {

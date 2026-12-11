@@ -25,12 +25,45 @@
 }
 
 /* A link to the guide is drawn one way wherever help offers it. */
-.c3-diagnosis-help a, .c3-connection-help > a {
+.c3-diagnosis-help a,
+.c3-connection-help > a,
+.c3-inline-guide-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--action);
   font-size: 13px;
+}
+
+.c3-diagnosis-actions,
+.c3-diagnosis-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.c3-device-recovery,
+.lr-source-picker-recovery {
+  display: grid;
+  gap: 8px;
+}
+
+.lr-source-picker-recovery {
+  justify-items: center;
+}
+
+.c3-device-recovery-actions,
+.lr-source-picker-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lr-source-picker-recovery-actions {
+  justify-content: center;
 }
 
 .c3-diagnosis-help details {

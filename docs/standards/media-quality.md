@@ -296,6 +296,15 @@ change and groups them again from their actual format. This operation keeps
 the existing external connection and media section. Browsers without this
 sender capability retain initial codec selection.
 
+Before declaring an advanced Browser trial or supply, Auto consults
+[Media Capabilities](https://www.w3.org/TR/media-capabilities/#media-capabilities-interface)
+for each available profile at the known source and candidate encoding settings.
+An unsupported or non-smooth result excludes that profile; smooth software
+encoding remains eligible. Unknown configuration or an unavailable query keeps
+the live trial available. This is admission advice, not a replacement for
+receiver presentation or ongoing RTC adaptation. Manual format selection keeps
+its existing behavior.
+
 After a Browser viewer proves its compatible picture, an automatic share can
 offer H265 where the sender advertises it, then AV1, on the same connection.
 A manual AV1 or HEVC choice offers only that advanced family.

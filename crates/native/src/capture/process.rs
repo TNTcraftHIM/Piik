@@ -429,6 +429,7 @@ async fn child(
     let mut input = child.stdin.take().unwrap();
     let writer_shared = shared.clone();
     let mut writer = tokio::spawn(async move {
+        let mut gpu_sender = gpu::Sender::new(process);
         let result = async {
             settings.bitrate = writer_shared
                 .state
@@ -494,8 +495,13 @@ async fn child(
                     Work::Command(command) => worker::write_json(&mut input, &command).await?,
                     Work::Frame(raw, keyframe) => {
                         let device = unsafe { raw.texture.GetDevice()? };
-                        let frame = gpu::send(raw, process as _)
+                        let (registration, frame) = gpu_sender
+                            .send(raw)
                             .map_err(|error| gpu::failure(error, &device))?;
+                        if let Some(surface) = registration {
+                            worker::write_json(&mut input, &Command::RegisterSurface { surface })
+                                .await?;
+                        }
                         worker::write_json(&mut input, &Command::Frame { frame, keyframe }).await?;
                     }
                     Work::Wait => {

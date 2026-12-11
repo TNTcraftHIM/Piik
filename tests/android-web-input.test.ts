@@ -14,7 +14,6 @@ vi.mock("node:url", async original => {
     ? join(source.root, "scripts/build-android.mjs") : url.fileURLToPath(value) };
 });
 vi.mock("../scripts/package-licenses.mjs", () => ({ writeAndroidLicenseNotices: () => undefined, writeChannelWebLicenseNotices: () => undefined }));
-vi.mock("../scripts/app-icons.mjs", () => ({ writeAndroidAppIcon: () => undefined }));
 vi.mock("../scripts/release-version.mjs", () => ({ buildVersion: () => "development" }));
 vi.mock("../scripts/app-package-targets.mjs", async original => ({
   ...await original<typeof import("../scripts/app-package-targets.mjs")>(),

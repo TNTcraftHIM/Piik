@@ -131,6 +131,32 @@ pub enum Unusable {
     AddressesDiffer,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortBlock {
+    pub observed_low: u16,
+    pub observed_high: u16,
+    pub low: u16,
+    pub high: u16,
+}
+
+/// German tank sample-range estimate with margin `ceil(2 * span / (n - 1))`
+/// on each end for an unknown, unaligned port block, clamped to the usable port range.
+pub(crate) fn estimate_port_block(ports: &[u16]) -> Option<PortBlock> {
+    if ports.len() < 2 {
+        return None;
+    }
+    let observed_low = *ports.iter().min()?;
+    let observed_high = *ports.iter().max()?;
+    if observed_low < LOWEST_PORT {
+        return None;
+    }
+    let span = u32::from(observed_high - observed_low);
+    let margin = (2 * span).div_ceil((ports.len() - 1) as u32);
+    let low = u32::from(observed_low).saturating_sub(margin).max(u32::from(LOWEST_PORT)) as u16;
+    let high = (u32::from(observed_high) + margin).min(u32::from(u16::MAX)) as u16;
+    Some(PortBlock { observed_low, observed_high, low, high })
+}
+
 impl Model {
     /// Reads the allocator from a survey. Samples may come in any order.
     pub fn read(samples: &[Sample]) -> Result<Self, Unusable> {

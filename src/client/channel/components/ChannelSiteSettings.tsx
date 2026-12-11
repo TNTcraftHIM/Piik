@@ -44,9 +44,9 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
   useLayoutEffect(() => { if (!manages && !restoring) setOpen(false); }, [manages, restoring]);
   const formResult = useSubmittedForm(open, close, onClosedOutcome);
   const tasks = [
-    { value: "site", label: t("channel.siteSettings.site"), icon: "globe", hint: "hint-advanced" },
+    { value: "site", label: t("channel.siteSettings.site"), icon: "globe" },
     { value: "rooms", label: t("channel.siteSettings.rooms"), icon: "couch" },
-    { value: "backup", label: t("channel.siteSettings.backup"), icon: "save", hint: "hint-advanced" },
+    { value: "backup", label: t("channel.siteSettings.backup"), icon: "save" },
   ] as const;
   const openSettings = () => { resetDraft(); setTask("site"); setOpen(true); };
   const identityContent = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></>;

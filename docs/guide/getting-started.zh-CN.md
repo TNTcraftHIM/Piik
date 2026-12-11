@@ -17,7 +17,9 @@
 ## 用 Piik App 分享
 
 1. 在 [Piik 首页](https://piik.tv/#download)下载 Piik App。
-   - **Windows**：解压整个下载包，再打开 Piik App。
+   - **Windows**：解压整个下载包，再打开 `piik-app.exe`。
+   - **macOS**：解压下载包，再打开 `Piik App.app`。如果 macOS 阻止首次打开，按 [Mac 打开说明](./troubleshooting.zh-CN.md#如果-macos-阻止打开-piik-app)处理。
+   - **Linux**：解压整个下载包，再运行 `./piik-app`。
    - **Android**：安装 APK，再打开 Piik App。
 2. 在 Piik App 中点击**启动**。
 3. 点击**创建第一间房间**，Piik 会打开邀请窗口。

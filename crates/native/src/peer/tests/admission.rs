@@ -41,7 +41,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
     let (events, _tx_events) = mpsc::channel(256);
     let (demand, requested) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
-        desired_bps: Some(4_000_000),
+        desired: Bitrate::bps(4_000_000),
     });
     let (tx, _) = left.add(
         pair, None, events, Arc::new(AtomicBool::new(false)),
@@ -79,7 +79,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
 
         // The existing API asks the SDK to sustain the reported OBS-rate supply.
         // No fake estimate, private SDK queue mutation, loss or NACK is injected.
-        demand.send(BandwidthDemand { minimum_bps: 8_000_000, desired_bps: Some(8_000_000) })?;
+        demand.send(BandwidthDemand { minimum_bps: 8_000_000, desired: Bitrate::bps(8_000_000) })?;
         let padding_packets = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let padding = tx.call(move |engine| {
@@ -169,6 +169,13 @@ pub async fn run() -> Result<serde_json::Value> {
         );
         let mut direct = e.rtc.direct_api();
         let stream = direct.stream_tx_by_mid(mid, None).unwrap();
+        let blocked = serde_json::to_value(video.last_blocked)?;
+        ensure!(blocked["au_packet_count"] == 1 && blocked["au_payload_bytes"] == 4);
+        let queue = &blocked["sdk_queue"];
+        if !queue.is_null() {
+            ensure!(queue["packet_count"] == 0 && queue["byte_size"] == 0);
+            ensure!(queue["oldest_unsent_age_ms"].is_null());
+        }
         ensure!(
             stream.queue_info().is_none_or(|q| q.packet_count() == 0),
             "unready queue accumulated media"
@@ -466,13 +473,26 @@ pub async fn run() -> Result<serde_json::Value> {
                             && ready["rtp_timestamp"] == blocked["rtp_timestamp"]
                             && submitted["rtp_timestamp"].is_number()
                             && submitted["rtp_timestamp"] != blocked["rtp_timestamp"]);
+                        let queue = &blocked["sdk_queue"];
+                        ensure!(blocked["au_packet_count"] == 1);
+                        ensure!(blocked["au_payload_bytes"].as_u64().is_some_and(|bytes| bytes > 512));
+                        ensure!(submitted["au_packet_count"].as_u64().is_some_and(|count| count > 1));
+                        ensure!(submitted["au_payload_bytes"]
+                            .as_u64()
+                            .is_some_and(|bytes| bytes > media::MAX_AU as u64));
+                        ensure!(queue["packet_count"].as_u64().is_some_and(|count| count > 0));
+                        ensure!(queue["byte_size"].as_u64().is_some_and(|bytes| bytes > 0));
+                        ensure!(queue["oldest_unsent_age_ms"].as_u64().is_some());
                         retired_blocked = true;
                     }
                     if sample["output"] == sibling && sample["rid"] == ""
                         && sample["admitted_video_aus"] == 2
                     {
+                        let submitted = &sample["last_submitted"];
                         ensure!(sample["reader"].is_null()
-                            && sample["last_submitted"]["rtp_timestamp"] == 93_000);
+                            && submitted["rtp_timestamp"] == 93_000
+                            && submitted["au_packet_count"] == 1
+                            && submitted["au_payload_bytes"] == 4);
                         sibling_advanced = true;
                     }
                 }

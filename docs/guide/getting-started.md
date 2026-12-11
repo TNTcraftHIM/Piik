@@ -17,7 +17,9 @@ You can type in the message box before anyone shares. To talk, select **Join voi
 ## Share with Piik App
 
 1. Get Piik App from the [Piik homepage](https://piik.tv/#download).
-   - **Windows.** Extract the entire download, then open Piik App.
+   - **Windows.** Extract the entire download, then open `piik-app.exe`.
+   - **macOS.** Extract the download, then open `Piik App.app`. If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooting.md#if-macos-blocks-piik-app).
+   - **Linux.** Extract the entire download, then run `./piik-app`.
    - **Android.** Install the APK, then open Piik App.
 2. In Piik App, select **Start**.
 3. Select **Create your first room**. Piik opens its invitation.

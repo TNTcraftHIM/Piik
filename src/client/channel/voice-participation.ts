@@ -536,7 +536,9 @@ export class VoiceParticipation {
   private async getMicrophone(): Promise<MicrophoneInput> {
     if (this.microphone?.stream.active) return this.microphone;
     if (this.microphoneRequest) return this.microphoneRequest.promise!;
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("microphone_unavailable");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error(globalThis.isSecureContext === false ? "voice_microphone_secure_context_required" : "microphone_unavailable");
+    }
     const controller = new AbortController();
     const requestSignal = anySignal([this.session.lifetime(), controller.signal]);
     // Resume during the gesture, before device permission consumes activation.

@@ -11,7 +11,7 @@ export function ChannelJoinVoice({ joined, disabled, busy, error, onJoin }: {
   return <>
     {joined ? <span className="c3-voice-joined"><Glyph name="headphones" size={18} />
       <span>{t("channel.joinVoice.voiceJoined")}</span></span>
-      : <Btn icon="headphones" title="voice.join" cap="voice.join" size="compact" hint="hint-voice-join"
+      : <Btn icon="headphones" title="voice.join" cap="voice.join" size="compact"
         className="is-tonal" disabled={disabled || busy} busy={busy} onClick={onJoin} />}
     <ChannelSettingsError error={error} />
   </>;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
 import { useLongWait } from "../../ui/long-wait";
 import { DisclosureSummary } from "../../components/living/primitives";
@@ -6,32 +6,53 @@ import { PageStatus } from "../../components/living/PageStatus";
 import { DiagnosticsButton } from "../../components/living/Header";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
-import { diagnosisGuide } from "../../ui/diagnosis";
+import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
+import { Glyph } from "../../ui/icons";
 import { currentSiteResponds } from "../site-health";
 import { Btn } from "../../components/living/primitives";
 import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
 import "../../components/channel-diagnosis-help.css";
 
-export function SiteConnectionHelp({ checkSite, children }: { checkSite: boolean; children?: React.ReactNode }) {
+export function SiteConnectionHelp({ checkSite, defaultOpen = false, children }: { checkSite: boolean; defaultOpen?: boolean; children?: React.ReactNode }) {
   const { lang, t } = useCopy();
   const [responded, setResponded] = useState<boolean | null>(null);
   const check = useRef<AbortController | null>(null);
-  useEffect(() => () => check.current?.abort(), []);
-  return <details className="c3-connection-help" onToggle={event => {
+  const runCheck = useCallback(() => {
     check.current?.abort();
     setResponded(null);
-    if (!checkSite || !event.currentTarget.open) return;
+    if (!checkSite) return;
     const request = check.current = new AbortController();
     void currentSiteResponds(request.signal).then(result => {
       if (!request.signal.aborted) setResponded(result);
     });
+  }, [checkSite]);
+  useEffect(() => {
+    if (defaultOpen && checkSite) runCheck();
+    return () => { check.current?.abort(); };
+  }, [defaultOpen, checkSite, runCheck]);
+  const failedCheck = checkSite && responded === false;
+  return <details className="c3-connection-help" open={defaultOpen || undefined} onToggle={event => {
+    if (!event.currentTarget.open) {
+      check.current?.abort();
+      setResponded(null);
+      return;
+    }
+    if (checkSite && !check.current) runCheck();
+    else if (checkSite && check.current?.signal.aborted) runCheck();
   }}>
     <DisclosureSummary>{t("channel.siteEntry.connectionHelp")}</DisclosureSummary>
-    {checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" :
-      responded ? "channel.siteEntry.siteResponded" : "channel.siteEntry.siteUnconfirmed")}</p>
+    {failedCheck ? <>
+      <p role="status">{t("channel.siteEntry.temporaryLinkAdvice")}</p>
+      <a href={diagnosisGuide("publicAddress", lang)} target="_blank" rel="noopener noreferrer">
+        <Glyph name="book" size={15} />{t(diagnosisGuideLabel("publicAddress"))}
+      </a>
+      <p>{t("channel.siteEntry.siteUnconfirmed")}</p>
+    </> : checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
       : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
-    <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">{t("diagnosis.guide")}</a>
+    <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">
+      <Glyph name="book" size={15} />{t(diagnosisGuideLabel("site"))}
+    </a>
     {children}
   </details>;
 }
@@ -65,7 +86,7 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, diagnost
     : diagnosticControl;
   return <main className="c3-site-entry" aria-labelledby="c3-site-entry-title">
     <PageStatus titleId="c3-site-entry-title" title={title} scene={!connecting && nonNetworkError ? "warning" : "signal-failed"} waiting={connecting ? <WaitingGame /> : undefined}
-      help={showConnectionHelp ? <SiteConnectionHelp key={String(checkSite)} checkSite={checkSite}>
+      help={showConnectionHelp ? <SiteConnectionHelp key={`${checkSite}:${!connecting}`} checkSite={checkSite} defaultOpen={!connecting && checkSite}>
         {report}
       </SiteConnectionHelp> : !connecting && report}>
       <p className="c3-site-entry-address">{location.host}</p>

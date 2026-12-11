@@ -7,6 +7,18 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
+  keep fallback playback selected through repeated direct-pair failures and
+  promote a later success only after receiver proof. They also cover overlapping
+  screen subscriptions and retirement when the recovery demand ends.
+  The affected Core library and service-transit tests were rebuilt.
+  The matched beta.146 Linux package then retained Server playback during an
+  actual Browser direct-pair failure under a controlled UDP filter. After its
+  removal, a new direct pair connected in 5.56 seconds and decoded in 6.32.
+  That candidate decoded 239 frames but did not report switch readiness before
+  withdrawal; the Server route kept playing. This establishes live RTC retry,
+  not completed promotion, Server retirement or independent-network recovery.
+
 - **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
   Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP
   entry. The App-to-App flow retained the original H264; the App's own WebView
@@ -18,6 +30,21 @@ Delivery readiness and published 2.x verification have separate records.
   not stable 60 fps, physical capture performance or WAN recovery. It does not
   resolve the separate reported OBS cadence issue.
   [Input and receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
+
+- **External-input bandwidth discovery.** At `ff024aca8`, Windows Native Driver
+  controls retained exploratory demand for an admitted conversion without
+  source settings, while its encoder grant remained finite and the original
+  sibling retained its minimum. Pause, mute, rejection and retirement withdrew
+  that demand. Separate public-API RTC controls exercised the pinned SDK's
+  pacer and feedback across quiet traffic and resumed media on a simulated
+  link. These establish the demand wiring and SDK recovery, not real OBS
+  conversion cadence or independent-network performance.
+  The SDK pinned at `e82d56269` also consumes expired probe deadlines instead
+  of returning the same past instant. Fixed-clock and public RTC controls
+  cover useful future probes, quiet-to-active recovery and exponential
+  continuation after periodic ALR feedback. This does not identify the cause
+  of the separate OBS presentation gaps.
+  [SDK provenance](../crates/native/README.md#rtc-dependency)
 
 - **Real OBS cadence.** The matched beta.141 Windows package accepted actual
   OBS/NVENC 1080p60 H264 from generated moving content. OBS advanced 4,501 frames
@@ -34,6 +61,24 @@ Delivery readiness and published 2.x verification have separate records.
   Viewer presented within 530 ms of Watch and had no picture interval above
   44 ms. It did not reproduce
   the earlier startup pause, so the new facts do not establish that pause's cause.
+  In matched beta.146, generated 4K30 CQP29 OBS input also produced actual
+  NVIDIA re-encoding with finite grants. OBS recorded no rendering, encoding
+  or output skips, but independent Chrome had 1.771- and 1.931-second motion
+  gaps. During the first, the Native reader had ready frames behind an unsent
+  RTP batch while source and local output continued. During the start of the
+  second, Native submissions and Chrome's complete received frames advanced
+  while decoding held. These are distinct observations, not a single established
+  cause, proof of mandatory compatibility conversion, or reproduction of the
+  older field report's long freezes.
+  A later `e82d56269` control with unchanged OBS settings confirmed queued RTP
+  during one pause and concentrated receiver drops followed by PLI and
+  received-but-not-delivered frames during another. Its large preceding AU
+  had successfully presented. The first missing reference or receiver discard
+  remains unidentified; sampled outputs used original forwarding.
+  A single temporary AU trace on the same source base matched two further
+  pauses to old-GOP queue clearing for a new independent IDR and subsequent
+  SDK send-queue delay. Chrome presented both IDRs. Its saved sample window
+  contained no PLI, so this trace does not locate the earlier receiver failure.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
@@ -64,13 +109,15 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.145 packages share one frozen revision and Web bundle. Final-package
+  beta.146 packages share frozen revision `0cda68d1f` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
-  served resources and normal exit, and Android startup, App link, room creation
-  and normal stop on API 35 x86_64 with WebView 124. ARM64 passed package checks
-  only. The unchanged media paths reuse the earlier controls below; the separate
-  processing-attribution control records the scope of the new return correction
-  [below](#windows-and-android).
+  served resources and normal exit, and Android startup, App link, room creation,
+  message submission, the same message after WebView reload, and normal stop on
+  API 35 x86_64 with WebView 124. ARM64 passed package checks only. Core, Native,
+  Server, platform entry points and the pinned SDK rebuilt from this source.
+  The package checks do not extend the focused traversal and SDK controls above
+  into independent-network or real OBS field acceptance. Earlier media controls
+  retain their stated revisions and scope below.
   The beta.144 final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
   resources and normal exit, and Android startup, App link, committed conversation
@@ -406,7 +453,12 @@ results do not settle the [Xiaomi field report](./todo.md#now).
 ### Windows And Android
 
 Local Windows package controls verified isolated synthetic-window capture and
-decoding in an independent Chrome viewer. A linked room's diagnostic export
+decoding in an independent Chrome viewer. At `e82d56269`, the persistent shared
+capture surface passed the real App parent/encoder-worker path with the unchanged
+beta.146 Web. Independent Chrome presentation continued after a generated window
+changed from landscape to portrait; stopping the share retired all its encoder
+workers. This checks surface replacement and retirement, not sustained GPU-load
+performance. A linked room's diagnostic export
 opened a local WebView2 page and saved a combined ZIP with matching page and
 Native room-writer records. Actual cancellation closed that page and reported
 cancellation without downloading a fallback JSON. The remote room received

@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { writeAndroidLicenseNotices } from './package-licenses.mjs';
 import { copyChannelWeb } from './channel-web-artifact.mjs';
 import { buildWeb } from './build-web.mjs';
-import { writeAndroidAppIcon } from './app-icons.mjs';
 import { CLOUDFLARED_VERSION, CLOUDFLARED_SOURCE_SHA256, ANDROID_APP_PACKAGE_TARGET, androidVersionCode } from './app-package-targets.mjs';
 import { buildVersion } from './release-version.mjs';
 import { assertBuildInputRetained, assertCleanRevision } from './build-workspace.mjs';
@@ -197,7 +196,6 @@ if (!tunnelOnly) {
   if (typeof frontend === 'string') archiveFrontend(frontend, frontendArchive);
   else writeFileSync(frontendArchive, frontend);
   writeAndroidLicenseNotices(root, join(android, 'app', 'src', 'main', 'assets', 'THIRD-PARTY-NOTICES.txt'));
-  writeAndroidAppIcon(join(root, 'cmd', 'piik-app', 'piik.ico'), join(android, 'app', 'src', 'main', 'res', 'drawable-nodpi', 'piik.png'));
   // Recreate the final ZIP so replaced native libraries leave no free blocks.
   run('java', ['-classpath', join(gradleHome, 'lib', launcher), 'org.gradle.launcher.GradleMain',
     '-Dorg.gradle.jvmargs=-Xmx2g', '-p', android, '--no-daemon',

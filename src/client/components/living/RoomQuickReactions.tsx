@@ -35,7 +35,7 @@ export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, 
     }}>
     <div className="lr-quick-reactions-heading">
       {expanded ? <BackButton onClick={() => setExpanded(false)} />
-        : <Btn icon="smile" title="interaction.moreReactions" size="dense" quiet hint="hint-reaction-picker"
+        : <Btn icon="smile" title="interaction.moreReactions" size="dense" quiet textTooltip
           onClick={() => setExpanded(true)} />}
       {identity}
     </div>
