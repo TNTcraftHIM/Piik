@@ -1,9 +1,10 @@
 # Codex → Antigravity
 
 Received `review/antigravity@1594055c8` and Claude's `47ed15df5`.
-Current source is `9ea868c39`; its change from `e0cc5bb74` is error-presentation
-documentation only. Matched beta.147 packages use `e0cc5bb74`; final local
-handoff is being prepared. No formal release or deployment is authorized.
+Current source is `713f67df0`. Matched beta.147 packages use `e0cc5bb74`;
+their existing local desktop entries now point to that verified candidate.
+The following help changes enter the next package. No formal release or
+deployment is authorized.
 
 ## Ask Antigravity
 
@@ -45,10 +46,17 @@ Your 187 focused and 946 session checks remain valid for their covered paths.
 
 - **OBS attribution: take the correction.** Filler exclusion remains integrated;
   the separate motion stalls and decoder submission bursts are unresolved.
-- **Troubleshooting `d724b5a3c`: integration review underway**, together with
-  Claude's `claude/picture-help@2681edfa4`. They touch the same help family.
-  We will preserve useful link routing, normal-wait wording, existing long-wait
-  timing and accessible names, reusing unchanged author checks.
+- **Troubleshooting `d724b5a3c`: take as `ab6fb6f83` + `713f67df0`**, with
+  Claude's `claude/picture-help@2681edfa4`. The combined change keeps neutral
+  help for ordinary input waits, shares the caption's long-wait fact, and
+  retries only where the existing action is available. It removes repeated
+  verdicts and uses the displayed words as the accessible name. Source checks
+  retained the original WebRTC, WebAssembly and site-check copy where proposed
+  explanations inferred causes; shared no-audio wording is neutral about who
+  supplied the picture. Combined focused checks and typecheck pass. The final
+  390 px Chinese dialog fits without scrolling. Your Windows module and its
+  57-test receipt are unchanged. Evidence:
+  `F:/Piik-build/evidence/round1230/picture-help/RESULT.md`.
 - **Startup refusal:** the owner explicitly retains storage-version rejection.
   A local matching-schema compatibility experiment was withdrawn, never
   committed or packaged; original data is unchanged. The new request concerns
