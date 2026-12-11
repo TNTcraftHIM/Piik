@@ -1521,8 +1521,9 @@ fn rejected_direct_screen_recovers_make_before_break_while_service_forwarding_is
 
 #[test]
 fn rejected_direct_recovery_continues_past_failures_shares_in_flight_pair_and_retires() {
-    // Continued service playback across 4 failed retries, then direct recovery succeeds on attempt #5
-    // (beyond the removed 3-attempt cutoff) with make-before-break promotion.
+    // Continued service playback across repeated failed optional retries backs off exponentially
+    // (5s -> 10s -> 20s -> 40s -> 80s -> 120s cap), then direct recovery still succeeds on attempt #7
+    // with make-before-break promotion.
     {
         let mut net = RoomNetwork::new();
         let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
@@ -1541,15 +1542,15 @@ fn rejected_direct_recovery_continues_past_failures_shares_in_flight_pair_and_re
             .id;
 
         let mut now = 100;
-        for _ in 0..4 {
-            expire(&mut net, now + 4_999);
+        for delay in [5_000, 10_000, 20_000, 40_000, 80_000, 120_000] {
+            expire(&mut net, now + delay - 1);
             assert!(net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
             assert!(pair(&net, viewer, relay)
                 .incoming
                 .iter()
                 .any(|flow| flow.id == service_flow && flow.selected));
 
-            now += 5_000;
+            now += delay;
             expire(&mut net, now);
             let retried = pair(&net, viewer, source);
             assert!(pair(&net, viewer, relay)
@@ -1568,8 +1569,43 @@ fn rejected_direct_recovery_continues_past_failures_shares_in_flight_pair_and_re
                 .any(|flow| flow.id == service_flow && flow.selected));
         }
 
-        // Attempt #5 succeeds and promotes make-before-break.
-        now += 5_000;
+        // If service transit disappears while optional backoff is at 120s, required delivery
+        // still retries after the ordinary 5s cooldown instead of waiting 120s.
+        {
+            let mut required_fallback = RoomNetwork::new();
+            let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+            let source = join(&mut required_fallback, host, false);
+            join(&mut required_fallback, viewer, false);
+            let relay = join(&mut required_fallback, service, true);
+            let room = private_room(&mut required_fallback, host, viewer);
+            let effects = register_service(&mut required_fallback, Some(relay)).unwrap();
+            accepted(required_fallback.deliver(effects));
+            let _picture = bridge(&mut required_fallback, host, viewer, service, source, relay, &room, true);
+            let mut t = 100;
+            for delay in [5_000, 10_000] {
+                t += delay;
+                expire(&mut required_fallback, t);
+                let retried = pair(&required_fallback, viewer, source);
+                command_at(
+                    &mut required_fallback,
+                    viewer,
+                    json!({"type":"link_state","pairId":retried.id,"state":"failed"}),
+                    t,
+                );
+            }
+            // Optional backoff is now 20s, but dropping service makes direct required at +5s.
+            let effects = required_fallback.authority.set_service_endpoint(None, t);
+            accepted(required_fallback.deliver(effects));
+            expire(&mut required_fallback, t + 4_999);
+            assert!(required_fallback.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
+            expire(&mut required_fallback, t + 5_000);
+            assert!(required_fallback.state(viewer).pairs.iter().any(|pair| pair.peer_id == source));
+        }
+
+        // Attempt #7 stays capped at 120s, succeeds, and promotes make-before-break.
+        expire(&mut net, now + 120_000 - 1);
+        assert!(net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
+        now += 120_000;
         expire(&mut net, now);
         let retried = pair(&net, viewer, source);
         confirm_hop_at(&mut net, [host, viewer], retried.id, now);
@@ -1577,7 +1613,7 @@ fn rejected_direct_recovery_continues_past_failures_shares_in_flight_pair_and_re
             .incoming
             .iter()
             .find(|flow| flow.publication_id == picture && !flow.selected)
-            .expect("attempt #5 should prepare direct shadow flow")
+            .expect("capped optional attempt should prepare direct shadow flow")
             .id;
         assert!(pair(&net, viewer, relay)
             .incoming

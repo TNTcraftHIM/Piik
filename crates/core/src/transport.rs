@@ -21,6 +21,13 @@ pub(crate) fn pair(a: Uuid, b: Uuid) -> PairKey {
 }
 
 const REQUIRED_RETRY_MS: u64 = 5_000;
+const DIRECT_RECOVERY_MAX_RETRY_MS: u64 = 120_000;
+
+fn direct_recovery_delay(optional_failures: u8) -> u64 {
+    REQUIRED_RETRY_MS
+        .saturating_mul(1u64 << optional_failures.min(5))
+        .min(DIRECT_RECOVERY_MAX_RETRY_MS)
+}
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -91,12 +98,25 @@ struct Pending {
     edge: DiscoveryEdge,
     restoring: bool,
     optional: bool,
+    optional_failures: u8,
 }
 
 #[derive(Clone, PartialEq)]
 struct Failure {
-    retry_after: u64,
+    failed_at: u64,
+    optional_failures: u8,
     was_confirmed: bool,
+}
+
+impl Failure {
+    fn retry_after(&self, optional: bool) -> u64 {
+        let delay = if optional {
+            direct_recovery_delay(self.optional_failures)
+        } else {
+            REQUIRED_RETRY_MS
+        };
+        self.failed_at.saturating_add(delay)
+    }
 }
 
 /// Current physical attempts shared by flow, room and standby interests.
@@ -184,7 +204,9 @@ impl TransportBook {
     }
 
     pub(crate) fn retry_after(&self, edge: &DiscoveryEdge) -> Option<u64> {
-        self.rejected.get(edge).map(|failure| failure.retry_after)
+        self.rejected
+            .get(edge)
+            .map(|failure| failure.retry_after(false))
     }
 
     pub(crate) fn previously_confirmed(&self, edge: &DiscoveryEdge) -> bool {
@@ -280,7 +302,10 @@ impl TransportBook {
         self.next_required_retry = required_retries
             .iter()
             .chain(direct_retries.iter())
-            .filter_map(|edge| self.retry_after(edge))
+            .filter_map(|edge| {
+                let failure = self.rejected.get(edge)?;
+                Some(failure.retry_after(!required_retries.contains(edge)))
+            })
             .filter(|&deadline| deadline > now)
             .min();
         let requests: BTreeMap<_, _> = interests
@@ -295,10 +320,14 @@ impl TransportBook {
                         || required_retries.contains(edge)
                         || interest == Interest::Activity;
                 }
-                self.retry_after(edge).is_none_or(|at| {
-                    at <= now
-                        && (required_retries.contains(edge) || direct_retries.contains(edge))
-                })
+                let Some(failure) = self.rejected.get(edge) else {
+                    return true;
+                };
+                if required_retries.contains(edge) {
+                    failure.retry_after(false) <= now
+                } else {
+                    direct_retries.contains(edge) && failure.retry_after(true) <= now
+                }
             })
             .map(|(edge, &interest)| (edge.endpoints, (edge, interest)))
             .collect();
@@ -342,7 +371,8 @@ impl TransportBook {
                 canceled_failures.push((
                     pending.edge.clone(),
                     Failure {
-                        retry_after: now.saturating_add(REQUIRED_RETRY_MS),
+                        failed_at: now,
+                        optional_failures: pending.optional_failures,
                         was_confirmed: pending.restoring,
                     },
                 ));
@@ -427,16 +457,14 @@ impl TransportBook {
     }
 
     fn start_discovery(&mut self, edge: &DiscoveryEdge, optional: bool) {
-        let restoring = self
-            .rejected
-            .remove(edge)
-            .is_some_and(|failure| failure.was_confirmed);
+        let previous = self.rejected.remove(edge);
         self.discovery.insert(
             edge.endpoints,
             Pending {
                 edge: edge.clone(),
-                restoring,
+                restoring: previous.as_ref().is_some_and(|failure| failure.was_confirmed),
                 optional,
+                optional_failures: previous.map_or(0, |failure| failure.optional_failures),
             },
         );
     }
@@ -635,10 +663,16 @@ impl TransportBook {
         let recovering = pair.was_confirmed && !pair.confirmed_for(endpoints, identity);
         if let Some(edge) = DiscoveryEdge::current(endpoints, identity).filter(|_| !recovering) {
             let was_confirmed = self.previously_confirmed(&edge) || pair.was_confirmed;
+            let optional_failures = self
+                .discovery
+                .get(&endpoints)
+                .filter(|pending| pending.edge == edge && pending.optional)
+                .map_or(0, |pending| pending.optional_failures.saturating_add(1));
             self.rejected.insert(
                 edge,
                 Failure {
-                    retry_after: now.saturating_add(REQUIRED_RETRY_MS),
+                    failed_at: now,
+                    optional_failures,
                     was_confirmed,
                 },
             );
@@ -1289,7 +1323,8 @@ mod tests {
         book.rejected.insert(
             restoration.clone(),
             Failure {
-                retry_after: REQUIRED_RETRY_MS,
+                failed_at: 0,
+                optional_failures: 0,
                 was_confirmed: true,
             },
         );
