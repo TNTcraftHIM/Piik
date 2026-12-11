@@ -1,0 +1,81 @@
+{
+ "ending": {
+  "gain_db": -7.61,
+  "final_chorus_rms_db": -21.5,
+  "seam_rms_db_by_100ms_from_123.8s": [
+   -26.4,
+   -24.3,
+   -23.4,
+   -24.4,
+   -24.9,
+   -24.6,
+   -23.2,
+   -25.9,
+   -34.0,
+   -28.6,
+   -17.9,
+   -22.0,
+   -23.0,
+   -22.7,
+   -22.4,
+   -23.4,
+   -18.4,
+   -22.3,
+   -18.5,
+   -22.5,
+   -23.4,
+   -23.1,
+   -22.8
+  ]
+ },
+ "lead_compression": {
+  "threshold_db": -26.4,
+  "reduction_median_db": 3.0,
+  "reduction_p90_db": 5.67,
+  "reduction_max_db": 9.11
+ },
+ "answers_compression": {
+  "threshold_db": -26.2,
+  "reduction_median_db": 3.0,
+  "reduction_p90_db": 7.99,
+  "reduction_max_db": 10.76
+ },
+ "levels_db": {
+  "original_vocal": -21.1,
+  "lead": -21.4,
+  "answers_bus": -21.8,
+  "lead_wet": -36.3,
+  "answers_wet": -34.8,
+  "bed": -22.6,
+  "mix_peak": -2.01
+ },
+ "mix_before_master": {
+  "lufs": -16.0,
+  "true_peak_db": -2.0
+ },
+ "glue_compression": {
+  "threshold_db": -18.4,
+  "reduction_median_db": 1.25,
+  "reduction_p90_db": 1.69,
+  "reduction_max_db": 2.14
+ },
+ "master": {
+  "tries": [
+   {
+    "gain_db": 4.2,
+    "ceiling_db": -1.3,
+    "lufs": -13.0,
+    "true_peak_db": -1.3
+   }
+  ],
+  "lufs": -13.0,
+  "true_peak_db": -1.3,
+  "limited_samples_share": 3e-05
+ },
+ "file": {
+  "seconds": 133.5,
+  "rate": 48000,
+  "bits": 24,
+  "channels": 2
+ }
+}

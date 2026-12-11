@@ -1,6 +1,6 @@
 # Sources and licences of the sound in this branch
 
-Working copies of an unreleased film and of unreleased songs. The picture and the composition of film B are
+Working copies of an unreleased film and of unreleased songs. The picture and the composition of the film are
 Piik's own.
 
 ## Songs (`songs/*.mp3`)
@@ -36,6 +36,15 @@ Credit as its terms require: VOICEVOX:波音リツ (`mitemite-full-lead-ritsu.fl
 (`mitemite-full-reply-metan.flac`); `mitemite-full-voices.mp3` and `mitemite-full-rough.mp3` hold all four, the
 latter over the separated accompaniment of the candidate `mitemite-A`.
 
+## Finished song (`songs/r6/`)
+
+`mitemite-final.mp3` is this project's own song: the four voices of VOICEVOX above, sung again from the revised
+score (credit as its terms require: VOICEVOX:波音リツ, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ,
+VOICEVOX:四国めたん; the `mitemite-full-*.flac` beside it are those voices alone), over the separated
+accompaniment of the candidate `mitemite-A`; from 124.0 s the accompaniment is the ending Neon synthesised for
+this project (`from-neon/mitemite-outro-48k.wav` on its branch; no outside material). The reverberation is
+synthetic (decaying noise as the room; no recording).
+
 `songs/v2/ato5fun-v2-1-tail-*.mp3` are `ato5fun-v2-1.mp3` with a synthetic reverberation added to its ending
 (decaying noise as the room; no recording).
 
@@ -44,22 +53,18 @@ latter over the separated accompaniment of the candidate `mitemite-A`.
 Original drawings of this project's own cast (the mascot and the four friends of the film), drawn with an image
 model for this project. No existing character, work or device is depicted.
 
-## Music of film A (`audio/film-A.mp3`, `audio/open12-A.mp3`)
+## Music of the film (`film/*.mp4`, `film/B-music.m4a`)
 
-Who Likes to Party, Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 4.0,
-https://creativecommons.org/licenses/by/4.0/. Changes: tempo conformed to 120 BPM, edited and mixed for this
-film.
-
-## Music of film B (`audio/film-B.mp3`, `audio/open12-B.mp3`, `audio/B-music.mp3`, `film-B-small.mp4`)
-
-Our own composition, played with sampled instruments from:
+Our own composition, played with sampled instruments from the two libraries below. The first eight seconds of
+`film/open-n1.mp4` and `film/open-n2.mp4` (and their parts of `film/open-first12.mp4`) are Neon's own synthesis for
+this project (no outside material, no voice).
 
 | Library | Author | Page | Licence |
 | --- | --- | --- | --- |
 | VSCO 2 Community Edition | Versilian Studios | https://github.com/sgossner/VSCO-2-CE | CC0 1.0 |
 | Versilian Community Sample Library (VCSL) | Versilian Studios (Sam Gossner) | https://github.com/sgossner/VCSL | CC0 1.0 |
 
-## Effects (both films, `audio/B-effects.mp3`)
+## Effects (`film/*.mp4`, `film/B-effects.m4a`)
 
 Built from recordings in these sources, all CC0 1.0 or public domain. No recording of a person is used.
 
