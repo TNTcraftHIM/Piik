@@ -19,8 +19,8 @@
 //! the active deadline still applies. Two sides that meet on named ports and miss have what they
 //! had before, no prepared path.
 use crate::mapping::{
-    self, made, replay, Allocator, Filtering, Granularity, Holdout, Model, PortBlock, Sample,
-    Unusable, Window, PORT_SPAN,
+    self, made, replay_with_window_limit, Allocator, Filtering, Granularity, Holdout, Model,
+    PortBlock, Sample, Unusable, Window, PORT_SPAN,
 };
 use crate::search;
 
@@ -69,13 +69,18 @@ pub enum Told {
 
 /// Reads what to tell a peer from a survey, for sockets opened `lead_ms` after the survey began.
 pub fn tell(samples: &[Sample], lead_ms: u32) -> Result<Told, Unusable> {
+    tell_with_window_limit(samples, lead_ms, usize::MAX)
+}
+
+/// Reads an observation under the adapter's limit on linear windows.
+pub fn tell_with_window_limit(samples: &[Sample], lead_ms: u32, window_limit: usize) -> Result<Told, Unusable> {
     let model = Model::read(samples)?;
     if let Allocator::Point { port, .. } = model.allocator {
         return Ok(Told::Point(port));
     }
-    let judged = replay(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS);
+    let judged = replay_with_window_limit(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS, window_limit);
     let all = judged.held + judged.missed + judged.no_aim;
-    let windows = model.aim(lead_ms, NAMED_PACKETS);
+    let windows = model.aim_with_window_limit(lead_ms, NAMED_PACKETS, window_limit);
     Ok(match model.meet(lead_ms, MEET_SOCKETS) {
         Some(meet) if all >= JUDGED && judged.held * 3 >= all * 2 && !windows.is_empty() => Told::Named { windows, meet },
         _ => Told::Unnamed,
@@ -138,6 +143,16 @@ pub struct Profile {
 
 /// Builds a [`Profile`] from survey samples, measured [`Filtering`], and target `lead_ms`.
 pub fn profile(samples: &[Sample], filtering: Filtering, lead_ms: u32) -> Result<Profile, Unusable> {
+    profile_with_window_limit(samples, filtering, lead_ms, usize::MAX)
+}
+
+/// Builds a [`Profile`] under the adapter's limit on linear windows.
+pub fn profile_with_window_limit(
+    samples: &[Sample],
+    filtering: Filtering,
+    lead_ms: u32,
+    window_limit: usize,
+) -> Result<Profile, Unusable> {
     let granularity = mapping::granularity(samples)?;
     let model = Model::read(samples)?;
     if granularity == Granularity::EndpointIndependent {
@@ -148,9 +163,9 @@ pub fn profile(samples: &[Sample], filtering: Filtering, lead_ms: u32) -> Result
         return Ok(Profile { granularity, filtering, allocation: Allocation::Point(port) });
     }
     if matches!(model.allocator, Allocator::Cursors(_)) {
-        let judged = replay(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS);
+        let judged = replay_with_window_limit(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS, window_limit);
         let all = judged.held + judged.missed + judged.no_aim;
-        let windows = model.aim(lead_ms, NAMED_PACKETS);
+        let windows = model.aim_with_window_limit(lead_ms, NAMED_PACKETS, window_limit);
         if let Some(meet) = model.meet(lead_ms, MEET_SOCKETS) {
             if all >= JUDGED && judged.held * 3 >= all * 2 && !windows.is_empty() {
                 return Ok(Profile {

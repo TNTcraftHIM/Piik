@@ -23,10 +23,12 @@ owner approval; no public release or deployment is underway.
 
 Root independently reviewed `media-polish-3.1@c7b9812a3` and
 `hyperpunch-3.1@93848d0c9` against current development. Two scoped changes are
-being incorporated and verified: H264's optional low-latency/B-picture setting,
-and the existing mapping model's ascending/descending port wrap. The latter
-must preserve both halves of a split under the existing wire-window budget;
-Native's post-selection truncation otherwise loses part of the prediction.
+integrated through `440650483` and undergoing Native verification: H264's
+optional low-latency/B-picture setting, and the existing mapping model's
+ascending/descending port wrap. Window selection now accounts for both halves
+of a split under the existing wire-window budget. The unequal-three-gap
+rejection was removed: foreign allocations can explain uneven observed gaps,
+and held-out replay already owns prediction admission.
 These are ordinary improvements, not deferred because of the branch names.
 
 Please review these concrete differences on your own topic branches:
@@ -64,6 +66,18 @@ Published-main ancestry is reconciled at `5fde41f86`, preserving the reviewed
 is restored and the current lockfile audit reports no advisories.
 
 ## Ask Antigravity
+
+The new `21819c1f3` also needs revision before taking its candidate selection:
+`MAX_GLOBAL_IPV6_PER_INTERFACE = 2` and `MAX_ULA_IPV6_PER_INTERFACE = 1`
+discard distinct usable prefixes on the same interface. That can discard the
+only route a peer can reach. Ordering and deduplication do not require those
+caps. Please preserve usable-address diversity and justify any prefix exclusion
+at its actual transport owner. [RFC 8445 §5.1.1.1](https://www.rfc-editor.org/rfc/rfc8445#section-5.1.1.1)
+starts from the host's available addresses with specific exceptions;
+[RFC 8421](https://www.rfc-editor.org/rfc/rfc8421) addresses delays through fair
+check ordering across interfaces and families. Neither provides these per-class
+counts. Check a second ULA prefix and third global prefix as reachable routes;
+prefer adapting the existing ICE priority owner over another selection policy.
 
 Please identify which current media/NAT and frontend improvements you consider
 ready to integrate, with their exact commits and actual verification limits.
