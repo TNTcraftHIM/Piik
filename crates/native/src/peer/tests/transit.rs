@@ -295,6 +295,7 @@ async fn selected_screen_metrics_keep_room_voice_and_exclude_other_room() -> Res
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> Result<()> {
+    crate::diagnostics::install()?;
     let mut f = Fixture::new(vp8()).await?;
     let sink = f.sink;
     let flow = f.plans.iter().find(|p| p.id == sink).unwrap().outgoing[0].id;
@@ -367,10 +368,27 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     );
     // Signaling authority is absent in this fixture; verified RTP is still being relayed.
     ensure!(f.driver.snapshot.borrow().is_none());
+    let before_withdrawal = crate::diagnostics::current_sequence();
+    let connection = f.driver.pairs[&sink].pc.instance;
     let mut retained = f.plans.clone();
     retained.iter_mut().for_each(|pair| pair.outgoing.clear());
     f.driver.withdraw_forwarding(retained, vec![], vec![]).await;
     ensure!(f.driver.pairs[&sink].outputs.is_empty());
+    let tail = crate::diagnostics::session_tail(before_withdrawal).context("withdrawal did not record statistics")?;
+    let tail = serde_json::to_value(tail)?;
+    let terminal: Vec<_> = tail.as_array().context("diagnostic history must be an array")?.iter().filter_map(|entry| {
+        let detail = &entry["detail"];
+        (detail["event"] == "retired_stream_sample" && detail["connectionId"] == connection.to_string())
+            .then_some(&detail["stream"])
+    }).collect();
+    ensure!(!terminal.is_empty() && terminal.iter().all(|stream| stream["direction"] == "send"));
+    for media in ["video", "audio"] {
+        ensure!(terminal.iter().any(|stream| {
+            stream["media"] == media && stream["flowId"] == flow.to_string()
+                && stream["publicationId"] == f.publication.id.to_string()
+                && stream["packets"].as_u64().is_some_and(|packets| packets > 0)
+        }), "withdrawal did not retain measured {media} under its original flow and publication: {terminal:?}");
+    }
     ensure!(source.same(f.driver.sources[&video_source].video().unwrap()));
     let drained = f.frame + 10;
     f.until(|f| f.frame >= drained).await?;
