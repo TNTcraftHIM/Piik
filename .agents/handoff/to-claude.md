@@ -106,6 +106,18 @@ the initial P0 label. No parallel review is requested on that path here.
 
 ## Settings, reports and native errors
 
+- The outstanding Browser RTC promotion control now passes on the existing
+  beta.148 package. With Server forwarding playing, a first direct media trial
+  expires below incumbent quality; the same pair later retries a fresh flow,
+  receives `SwitchReady`, and both endpoints retire Server media. The selected
+  picture keeps advancing. No forced proof or product deadline changes. This
+  is a controlled local path, not WAN/shared-demand acceptance. Evidence:
+  `F:/Piik-build/evidence/round1236/direct-handoff/RESULT.md`.
+- Existing beta.148 checkpoints also retain true Native receive statistics
+  before connection retirement and through restart/export. Their input flow
+  matches the downstream assignment; separate Native endpoints and preparation
+  grants remain open. Reused evidence, no repeat runtime:
+  `F:/Piik-build/evidence/round1236/native-receive/RESULT.md`.
 - `6bb5d0731` + `42d7dd908`: settings at the lower left, shared appearance and
   diagnostic dialog, More for help, official links, version and reports.
   Storage management preserves hosted-media scope, authority and confirmation.

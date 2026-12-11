@@ -92,6 +92,27 @@ Evidence: `F:/Piik-build/evidence/round1233/obs-receiver-frame/RESULT.md` and
 
 ## Current integration
 
+- Beta.148 completes the previously missing real Browser RTC handoff from
+  Server forwarding in the controlled Linux fixture. The first direct media
+  trial expires below incumbent quality. The same connected pair later retries
+  with a new flow, receives `SwitchReady`, and both endpoints remove the old
+  Server flows while the selected 640×360 picture advances. No forced readiness,
+  product timing changes or rebuild. Independent WAN/shared-pair concurrent
+  demand remain open. Evidence:
+  `F:/Piik-build/evidence/round1236/direct-handoff/RESULT.md`.
+- Reusing beta.148's retained checkpoint also verifies Native incoming H264
+  layers and Opus, matched to the downstream assignment's input flow, before
+  that connection closes and after restart/export. Separate Native endpoints
+  and real preparation grants remain open. No repeat runtime was needed:
+  `F:/Piik-build/evidence/round1236/native-receive/RESULT.md`.
+- The integrated sound pack passed actual Chrome first-preview, toggle, volume,
+  custom upload/reset and nonzero digital-output checks. Root's screenshot
+  review found that the optional Reset action shifted the other row controls.
+  `ecece77f5` makes the shared action grid retain stable columns and aligns actions with
+  the primary label/switch row; the existing narrow layout stays stacked.
+  Final desktop and 390 px screenshots were inspected. No audio-policy change
+  or repeat audio tests. Evidence:
+  `F:/Piik-build/evidence/round1236/feedback-ui/RESULT.md`.
 - Claude's guide-link family is integrated through `44569536a`, preserving
   collapsed address details and in-page Connections. No-audio help is visible
   at the top; ordinary playback controls retain priority when sound exists.
