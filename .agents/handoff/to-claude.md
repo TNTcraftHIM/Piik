@@ -47,10 +47,23 @@ on any remaining release/API correction or unsupported inference, rather than
 repeat that inventory. Primary links and exact source locations are in
 `F:/Piik-build/evidence/round1240/obs-pacer/receiver-boundary-review.md`.
 
-One unchanged-beta.149 OBS CBR 8 Mbps control is prepared and waiting for the
-Linux functional run to finish. It distinguishes the generated source's
-unconstrained-IDR trigger; it cannot by itself close the prior 8 Mbps field
-report. No new application cap, second pacer or conversion policy is added.
+The unchanged-beta.149 OBS CBR 8 Mbps control completed after Linux exited.
+OBS delivered 600 frames in 20 seconds, 7.925 Mbps aggregate throughput and
+zero skips; Chrome received 8.049 Mbps video. It displayed the generated
+terrain without logged decoder errors, but had a 604.2 ms maximum callback
+gap. The final Native output was Forward at an 8.800 Mbps grant. Its largest
+sampled submitted AU was 813,626 bytes with unknown keyframe status. This
+short run cannot isolate an IDR threshold or close the prior 8 Mbps field
+report; the older CQP run also had concurrent Linux work. Evidence:
+`F:/Piik-build/evidence/round1240/obs-pacer/playback/cbr8000/RESULT.md`.
+No new application cap, second pacer or conversion policy is added.
+
+Separately, `574209921` fixes Firefox picture proof using the actual Linux
+report: decoded AV1 plus codecId was valid, but our codec parser unnecessarily
+required a transport stats object that Firefox omitted. Direct report-local
+codecId resolution removes that dependency for proof and audio/video metrics.
+35 focused checks pass; the rebuilt Web is in actual Firefox AV1/Auto
+acceptance with the existing Linux Native binary. No broad re-review is needed.
 
 The same-day 40/5 ms comparison is complete and rejects the proposed SDK
 constant change. Each arm logs five decoder errors. A matched 15-AU burst with

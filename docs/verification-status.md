@@ -177,6 +177,13 @@ Delivery readiness and published 2.x verification have separate records.
   queue sizes do not establish a sender cap. Concurrent functional work excludes
   a cadence performance comparison. The OBS issue remains open.
 
+  A separate beta.149 CBR 8 Mbps control ran after that Linux workload exited.
+  OBS produced 600 frames in 20 seconds with no skips and 7.925 Mbps aggregate
+  output; Chrome received 8.049 Mbps video. Forwarded pictures were visible
+  without logged decoder errors, but one callback interval reached 604.2 ms.
+  Sampled submitted-AU sizes could not be joined to keyframe receipts. This
+  short control neither establishes an IDR threshold nor closes the field report.
+
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
   manual reacquisition and publication in the same room invitation. Cancellation

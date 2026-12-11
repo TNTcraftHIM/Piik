@@ -5,7 +5,27 @@ import {
   collectConnectionMetrics,
   collectConnectionMetricsFromReport,
   createStatsAccumulator,
+  decodedVideoFrameSamples,
 } from "../src/client/webrtc/stats.ts";
+
+it("identifies decoded AV1 by codecId in receiver stats without a transport record", () => {
+  const inbound = {
+    id: "receiver-video", type: "inbound-rtp", kind: "video", mid: "video",
+    trackIdentifier: "picture-track", framesDecoded: 415,
+  };
+  const codec = {
+    id: "av1", type: "codec", mimeType: "video/AV1", payloadType: 45, transportId: "transport_0",
+  };
+  const expected = { mid: "video", formats: [{ mimeType: "video/AV1", payloadType: 45 }] };
+  for (const codecId of ["av1", "missing", undefined]) {
+    const report = new Map<string, unknown>([
+      [inbound.id, { ...inbound, codecId }],
+      [codec.id, codec],
+    ]) as RTCStatsReport;
+    expect(decodedVideoFrameSamples(report, { trackIdentifier: "picture-track" }, expected))
+      .toEqual(codecId === "av1" ? [{ id: inbound.id, framesDecoded: 415 }] : []);
+  }
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -234,18 +254,6 @@ describe("WebRTC stats parsing", () => {
     });
 
     report.get("transport-a")!.selectedCandidatePairId = "pair-a";
-    report.get("codec-a")!.transportId = "transport-z";
-    const wrongTransportCodec = await collectConnectionMetrics(
-      connection,
-      "send",
-      accumulator,
-      { trackIdentifier: "capture-track-a" },
-    );
-    expect(wrongTransportCodec).toMatchObject({
-      rtpStatsId: "outbound-a",
-      codec: null,
-    });
-    report.get("codec-a")!.transportId = "transport-a";
 
     report.get("local-a")!.type = "remote-candidate";
     report.get("remote-candidate-a")!.type = "local-candidate";
@@ -272,7 +280,8 @@ describe("WebRTC stats parsing", () => {
     );
     expect(unboundTransport).toMatchObject({
       rtpStatsId: "outbound-a",
-      codec: null,
+      codec: "video/H264",
+      availableOutgoingKbps: null,
     });
     report.get("outbound-a")!.transportId = "transport-a";
 
@@ -695,7 +704,6 @@ describe("WebRTC stats parsing", () => {
       audioBytesReceived: number,
       audioPacketsReceived: number,
       audioPacketsLost: number,
-      audioCodecTransportId = "transport",
     ) =>
       new Map<string, unknown>([
         [
@@ -718,7 +726,7 @@ describe("WebRTC stats parsing", () => {
             id: "audio-codec",
             type: "codec",
             timestamp,
-            transportId: audioCodecTransportId,
+            transportId: "transport",
             mimeType: "audio/opus",
             clockRate: 48_000,
             channels: 2,
@@ -762,7 +770,7 @@ describe("WebRTC stats parsing", () => {
     const reports = [
       report(1_000, 100, 5, 10_000, 1_000, 5),
       report(3_000, 190, 15, 50_000, 1_180, 10),
-      report(5_000, 190, 15, 50_000, 1_180, 10, "other-transport"),
+      report(5_000, 190, 15, 50_000, 1_180, 10),
     ];
     const connection = {
       getStats: async () => reports.shift()!,
@@ -799,7 +807,7 @@ describe("WebRTC stats parsing", () => {
       packetLossPercent: null,
       audioBitrateKbps: 0,
       audioPacketLossPercent: null,
-      audioCodec: null,
+      audioCodec: "audio/opus",
     });
   });
 
