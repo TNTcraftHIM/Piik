@@ -70,9 +70,9 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
       && <p className="c3-connection-note">{t("connection.appMetricScope")}</p>}
     {rows.some(row => row.presentation)
       && <p className="c3-connection-note">{t("connection.displayMetricScope")}</p>}
-    {limitation && <Notice tone="warn" icon="alert">
-      <span>{t(limitation === "cpu" ? "connection.qualityLimitedCpu" : "connection.qualityLimitedBandwidth")}</span>{" "}
-      <GuideLink topic="pictureQuality" />
+    {limitation && <Notice bar tone="warn" icon="alert">
+      <span className="lr-notice-message">{t(limitation === "cpu" ? "connection.qualityLimitedCpu" : "connection.qualityLimitedBandwidth")}{" "}
+        <GuideLink topic="pictureQuality" /></span>
     </Notice>}
     <ConnectionDetails rows={rows} />
     {showEmpty && !rows.length && <p className="c3-connection-note">{t("connection.noMedia")}</p>}
