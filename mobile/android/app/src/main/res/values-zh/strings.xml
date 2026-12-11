@@ -4,7 +4,11 @@
  <string name="runtime_title">Piik 已就绪</string>
  <string name="runtime_body">可使用本地房间。使用完毕后可停止 Piik。</string>
  <string name="runtime_failed">Piik 已停止</string>
- <string name="runtime_restart">打开 Piik 查看并重试。</string>
+ <string name="runtime_start_failed">Piik 无法启动</string>
+ <string name="runtime_open_details">打开 Piik 查看详情。</string>
+ <string name="runtime_technical_details">技术详情</string>
+ <string name="runtime_copy_details">复制详情</string>
+ <string name="runtime_details_copied">已复制详情</string>
  <string name="runtime_open">打开</string>
  <string name="runtime_stop">停止 Piik</string>
  <string name="no_browser">请安装或启用浏览器以打开 Piik。</string>

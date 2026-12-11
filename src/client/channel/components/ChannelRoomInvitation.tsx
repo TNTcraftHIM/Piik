@@ -113,7 +113,6 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     if (managedAddress && managedAddress.state !== "published") {
       return <>
         <LauncherTemporaryAddress address={managedAddress}
-          onCheck={channel.checkTemporaryAddress}
           onReplace={channel.replaceTemporaryAddress}
           onCancel={channel.cancelTemporaryAddress} />
         {manageAddress}
@@ -130,7 +129,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
       {!manageAddress && reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}
       <ChannelSettingsError error={error} /></>;
   }
-  const showPublishedAddress = managedAddress?.state === "published";
+
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
       : room.hasPassword ? t("invite.room.passwordNote")
@@ -154,11 +153,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     {invite && <InvitationLink url={invite} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
       copyLabel={passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
-    {(showPublishedAddress || manageAddress) && <div className="c3-room-invitation-address">
-      {showPublishedAddress && <LauncherTemporaryAddress address={managedAddress} embedded
-        onCheck={channel.checkTemporaryAddress} />}
-      {manageAddress}
-    </div>}
+    {manageAddress && <div className="c3-room-invitation-address">{manageAddress}</div>}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
         <p>{t("invite.room.resetNote")}</p>{generate(true)}

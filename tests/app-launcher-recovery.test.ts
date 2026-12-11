@@ -370,7 +370,7 @@ it("renders cleanly when the App reports unfamiliar launcher states and modes", 
 
     const { AppQuitSettings } = await import("../src/client/pages/AppQuitSettings");
     Object.assign(document, { body: page.container, dispatchEvent() {} });
-    await act(() => page.root.render(createElement(AppQuitSettings, { onClose: vi.fn() })));
+    await act(() => page.root.render(createElement(AppQuitSettings, { available: true, onClose: vi.fn() })));
     expect(page.container.textContent).not.toContain(copy("client.launch.loadFailed"));
     const select = page.container.getElementsByTagName("select")[0];
     expect(select).toBeDefined();

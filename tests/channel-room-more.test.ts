@@ -1,7 +1,6 @@
 import { act, createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelRoomMore } from "../src/client/channel/components/ChannelRoomMore";
-import type { ChannelController } from "../src/client/channel/types";
 import { say } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -11,13 +10,11 @@ afterEach(() => vi.unstubAllGlobals());
 test("More moves focus through its commands and troubleshooting link in both directions", async () => {
   const { root, container, dispatch } = mountReactDOM();
   try {
-    await act(() => root.render(createElement(ChannelRoomMore, {
-      channel: { pending: new Set<string>() } as unknown as ChannelController,
-    })));
+    await act(() => root.render(createElement(ChannelRoomMore, {})));
     const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
     const items = Array.from(menu.getElementsByTagName("*")).filter(node => node.getAttribute("role") === "menuitem");
-    expect(items.map(item => item.tagName)).toEqual(["a", "button"]);
-    expect(items[1].textContent).toContain(say("debug.exportAction"));
+    const last = items.at(-1)!;
+    expect(last.textContent).toContain(say("debug.exportAction"));
     // Supply focus and role queries for the XML DOM used by the React fixture.
     const page = menu.ownerDocument;
     for (const item of items) Object.assign(item, { focus: () => Object.assign(page, { activeElement: item }) });
@@ -25,9 +22,10 @@ test("More moves focus through its commands and troubleshooting link in both dir
     Object.assign(page, { activeElement: items[0] });
     dispatch("keydown", items[0], "ArrowDown");
     expect(Reflect.get(page, "activeElement")).toBe(items[1]);
-    dispatch("keydown", items[1], "ArrowDown");
+    Object.assign(page, { activeElement: last });
+    dispatch("keydown", last, "ArrowDown");
     expect(Reflect.get(page, "activeElement")).toBe(items[0]);
     dispatch("keydown", items[0], "ArrowUp");
-    expect(Reflect.get(page, "activeElement")).toBe(items[1]);
+    expect(Reflect.get(page, "activeElement")).toBe(last);
   } finally { await act(() => root.unmount()); }
 });

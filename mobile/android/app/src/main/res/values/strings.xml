@@ -4,7 +4,11 @@
  <string name="runtime_title">Piik is ready</string>
  <string name="runtime_body">Local rooms are available. Stop Piik when finished.</string>
  <string name="runtime_failed">Piik stopped</string>
- <string name="runtime_restart">Open Piik to retry.</string>
+ <string name="runtime_start_failed">Piik could not start</string>
+ <string name="runtime_open_details">Open Piik for details.</string>
+ <string name="runtime_technical_details">Technical details</string>
+ <string name="runtime_copy_details">Copy details</string>
+ <string name="runtime_details_copied">Details copied</string>
  <string name="runtime_open">Open</string>
  <string name="runtime_stop">Stop Piik</string>
  <string name="no_browser">Install or enable a browser to open Piik.</string>

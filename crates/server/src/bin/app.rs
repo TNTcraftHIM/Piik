@@ -52,8 +52,8 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 #[cfg(target_os = "windows")]
-                if !app_cli::no_browser() {
-                    piik_server::app_windows::report_error(&format!("{error:#}"));
+                if !browser && !app_cli::no_browser() {
+                    piik_server::app_windows::report_error(&error, BUILD_VERSION, BUILD_REVISION);
                 }
                 eprintln!("Error: {error:#}");
                 ExitCode::FAILURE

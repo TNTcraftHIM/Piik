@@ -92,7 +92,7 @@ test("the countdown reaches the due state before the App confirms the next attem
   }
 });
 
-test("checking asks at once, and replacing a working address asks only after it is confirmed", async () => {
+test("checking is available in diagnostic details, and replacing a working address asks only after it is confirmed", async () => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const onCheck = vi.fn(async () => {}), onReplace = vi.fn(async () => {}), onCancel = vi.fn(async () => {});
@@ -108,6 +108,10 @@ test("checking asks at once, and replacing a working address asks only after it 
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
       address: { state: "published", origin, reachable: true }, onCheck, onReplace, onCancel,
     })));
+    const diagnostics = dom.container.getElementsByTagName("details")[0]!;
+    expect(show({ state: "published", origin, reachable: true })).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
+    diagnostics.setAttribute("open", "");
+    expect(Array.from(diagnostics.getElementsByTagName("button"))).toContain(button("client.launch.address.check"));
     await act(async () => dom.dispatch("click", button("client.launch.address.check")!));
     expect(onCheck).toHaveBeenCalledOnce();
 
@@ -288,7 +292,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   }
 });
 
-test("ChannelRoomInvitation reuses temporary address status, direct cancel, non-fatal reachability and management route", async () => {
+test("ChannelRoomInvitation reuses temporary address status, direct cancel and a separate management route", async () => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const page = new URL("http://127.0.0.1:8787/channel");
@@ -301,7 +305,6 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel, non-
   vi.stubGlobal("location", page);
   const { ChannelRoomInvitation } = await import("../src/client/channel/components/ChannelRoomInvitation");
   const cancelTemporaryAddress = vi.fn(async () => {});
-  const checkTemporaryAddress = vi.fn(async () => {});
   const room = {
     id: "friday", name: "Friday", access: "public", hidden: false, hasPassword: false,
     available: true, reading: true, can: ["manage"], participantSessionIds: [], fileActivity: [],
@@ -310,7 +313,7 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel, non-
     connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
     canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying" },
     getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
-    cancelTemporaryAddress, checkTemporaryAddress,
+    cancelTemporaryAddress,
   } as unknown as import("../src/client/channel/types").ChannelController;
 
   const findDialog = () => Array.from(dom.container.getElementsByTagName("div"))
@@ -341,7 +344,7 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel, non-
     await act(async () => { dom.dispatch("click", cancelButton!); });
     expect(cancelTemporaryAddress).toHaveBeenCalledTimes(1);
 
-    // 2. Published address with failed local check shows room link, non-fatal DNS hint, Check and management route, without destructive replace.
+    // 2. Published invitations keep the room link and management route. The last device check belongs to management.
     await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
       channel: {
         ...baseChannel,
@@ -351,14 +354,11 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel, non-
       room,
     })));
     const publishedDialog = findDialog();
-    expect(publishedDialog.textContent).toContain(t("en", "client.launch.address.unreachable"));
-    expect(publishedDialog.textContent).toContain(t("en", "client.launch.address.check"));
+    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
+    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.check"));
     expect(publishedDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
     expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
-    const checkButton = Array.from(publishedDialog.getElementsByTagName("button"))
-      .find(button => button.textContent?.includes(t("en", "client.launch.address.check")));
-    await act(async () => { dom.dispatch("click", checkButton!); });
-    expect(checkTemporaryAddress).toHaveBeenCalledTimes(1);
+    expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyLink"));
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();

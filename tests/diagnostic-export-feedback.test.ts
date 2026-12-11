@@ -15,6 +15,10 @@ vi.mock("../src/client/components/living/primitives", () => ({
   Pill: (props: unknown) => { controls.notice(props); return null; },
   SwitchItem: (props: unknown) => { controls.option(props); return null; },
 }));
+vi.mock("../src/client/channel/components/ChannelSettingsDialog", () => ({
+  ChannelSettingsDialog: ({ children }: { children: React.ReactNode }) => createElement("dialog", { open: true }, children),
+  ChannelSettingsActions: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: unknown }) => children }));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => () => {} }));
 vi.mock("../src/client/lib/debug", async importOriginal => ({
@@ -235,8 +239,9 @@ test("the report dialog presents address consent before its explicit export acti
   const download = downloader();
   try {
     await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, {
-      renderDialog: ({ body, action }) => createElement("dialog", { open: true }, body, action),
+      launcher: false,
     })));
+    await act(() => { control("debug.export").onClick?.({} as never); });
     expect(container.getElementsByTagName("dialog").length).toBe(1);
     expect(controls.option.mock.lastCall?.[0].checked).toBe(false);
     expect(controls.button.mock.calls.some(([props]) => props.popoverTarget)).toBe(false);
@@ -254,11 +259,12 @@ test("slow App keeps the main action stable and offers page-only separately, wit
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, { launcher: true })));
+    await act(() => { control("debug.export").onClick?.({} as never); });
     expect(controls.option.mock.lastCall?.[0].checked).toBe(false);
     await act(() => { controls.option.mock.lastCall![0].onChange(true); });
-    await act(() => { control("debug.export").onClick?.({} as never); });
+    await act(() => { control("debug.exportAction").onClick?.({} as never); });
     await act(() => { vi.advanceTimersByTime(LONG_WAIT_MS); });
-    expect(control("debug.export").disabled).toBe(true);expect(control("debug.pageOnly").disabled).toBeFalsy();
+    expect(control("debug.exportAction").disabled).toBe(true);expect(control("debug.pageOnly").disabled).toBeFalsy();
     await act(() => { control("debug.pageOnly").onClick?.({} as never); });
     expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
     expect(JSON.parse(await download.mock.calls[0][0].text())).toMatchObject({ app: { status: "skipped" }, partial: true, includeNetworkAddresses: true });

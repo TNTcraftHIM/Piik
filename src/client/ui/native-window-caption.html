@@ -19,6 +19,7 @@ html[data-modal-material] body[data-standalone]::before { content: ""; position:
 html[data-modal-material="image"] .controls { color: var(--primary-ink); }
 button { width: 38px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: inherit; display: grid; place-items: center; cursor: pointer; }
 button[data-action="share"] { width: auto; padding-inline: 12px; font: inherit; }
+button[data-action="bookmarks"] { width: 116px; padding-inline: 8px; white-space: nowrap; font: inherit; }
 button[hidden] { display: none; }
 button:hover { background: var(--control-hover); }
 button:active { background: var(--control-selected); color: var(--control-selected-ink); }
@@ -66,8 +67,8 @@ function render(buttons = document.querySelectorAll('button')) {
     const name = button.dataset.action === 'maximize' && maximized ? 'restore' : button.dataset.action;
     button.title = controls.labels[language][name === 'close' && window.piikCaptionStandalone ? 'closeWindow' : name];
     button.setAttribute('aria-label', button.title);
-    if (name === 'share') { button.textContent = button.title; continue; }
-    const icon = name === 'bookmarks' ? 'folder' : name;
+    if (name === 'share' || name === 'bookmarks') { button.textContent = button.title; continue; }
+    const icon = name;
     if (button.firstElementChild?.dataset.icon === icon) continue;
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.dataset.icon = icon;

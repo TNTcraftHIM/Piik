@@ -27,4 +27,6 @@
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
 .lr-launcher-address p[role="alert"] > svg { color: var(--warn); }
 .lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
-.lr-launcher-address-actions > p { flex-basis: 100%; }
+.lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; }
+.lr-launcher-address-request .lr-loading { align-self: start; text-align: start; }
+.lr-launcher-address-diagnostics > div { display: grid; justify-items: start; gap: 6px; padding: 4px 8px 0; }

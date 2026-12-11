@@ -1,6 +1,7 @@
 //! Windows owns presentation; the existing HTTP App owns all room and capture work.
 mod activity;
 mod console;
+mod startup_error;
 mod caption;
 mod reveal;
 mod watch_mount;
@@ -1306,9 +1307,9 @@ fn message_box(owner: isize, text: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(owner, text.as_ptr(), caption.as_ptr(), flags) }
 }
 
-pub fn report_error(detail: &str) {
+pub fn report_error(error: &anyhow::Error, version: &str, revision: &str) {
     if !console::shared() {
-        message_box(0, detail, 0x10);
+        startup_error::show(error, version, revision);
     }
 }
 

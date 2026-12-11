@@ -227,7 +227,6 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     sourceMicrophone: session.sourceMicrophone, setSourceMicrophone: session.setSourceMicrophone,
     sourceMicrophones: session.sourceMicrophones,
     activateApp: session.activateApp,
-    checkTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("check") : undefined,
     replaceTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("replace") : undefined,
     cancelTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("cancel") : undefined,
     browse: session.browse, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy,

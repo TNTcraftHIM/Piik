@@ -183,21 +183,10 @@ public final class MainActivity extends Activity {
   }
 
   void showRuntimeFailure(AppRuntimeService service) {
-    LinearLayout failure = new LinearLayout(this);
-    failure.setOrientation(LinearLayout.VERTICAL);
-    failure.setPadding(24, 48, 24, 24);
-    TextView message = new TextView(this);
-    message.setText(R.string.runtime_failed);
-    failure.addView(message);
-    Button restart = new Button(this);
-    restart.setText(R.string.restart_piik);
-    restart.setOnClickListener(
-        ignored -> {
+    setContentView(WindowContent.wrap(RuntimeFailureView.create(this, service.failure, () -> {
           if (AppRuntimeService.instance == service) service.stopSelf();
           finish();
           startActivity(new Intent(this, WebViewActivity.class));
-        });
-    failure.addView(restart);
-    setContentView(WindowContent.wrap(failure));
+        })));
   }
 }

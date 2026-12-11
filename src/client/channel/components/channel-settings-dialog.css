@@ -13,10 +13,11 @@
 .c3-settings-content, .c3-settings-body { display: flex; flex-direction: column; min-height: 0; }
 .c3-settings-navigation { flex: none; padding: 0 24px 16px; container-type: inline-size; }
 .c3-settings-nav { width: 100%; grid-auto-columns: minmax(0, 1fr); box-sizing: border-box; }
-.c3-settings-nav button { min-width: 0; text-align: center; }
-.c3-settings-nav .lr-cap { white-space: normal; overflow-wrap: anywhere; }
+.lr-toggle.c3-settings-nav button { min-width: 0; text-align: center; }
+.c3-settings-nav button > .lr-cap { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 @container (inline-size < 380px) {
-  .c3-settings-nav button { flex-direction: column; gap: 3px; padding: 5px 2px; }
+  .lr-toggle.c3-settings-nav button { flex-direction: column; gap: 3px; padding: 5px 2px; }
+  .c3-settings-nav button > .lr-cap { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 }
 .c3-settings-panels { --c3-settings-panels-end: 24px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px var(--c3-settings-panels-end); scrollbar-width: thin; }
 /* The body scrolls as a whole, so tabs never take the space needed to reach its fields. */
