@@ -15,6 +15,10 @@ The owner targets 12–13 December 2026. Work toward a matched release candidate
 on 11 December, prioritizing the remaining first-release media work and
 reproducible failures of the supported core flows.
 
+Candidate preparation keeps useful improvements open. Complete the agreed
+connectivity, encoding and interaction work, including the shared frontend and
+edge experiences; the target date does not freeze their implementation or review.
+
 The release waits for the public contract, the major-version cutover, the
 accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
 and the [codec and adaptation contract](./standards/media-quality.md),
