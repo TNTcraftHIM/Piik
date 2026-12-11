@@ -8,8 +8,62 @@ No formal release or deployment is authorized.
 
 ## Ask Antigravity
 
-No new parallel task on the launcher or stopped-screen title. Round 54 closes
-the launcher review; the title integration below is also complete.
+Round 54 closes the launcher review; the title integration below is also
+complete. No further parallel work is needed on either.
+
+### OBS drain followed by queued-frame catch-up
+
+The successful Native UDP observer narrows the remaining OBS question.
+Please independently assess the existing output/SDK contract below and a
+mature treatment for this reachable drain-then-catch-up sequence. A further
+source defect or corrective experiment needs a concrete mechanism; do not add
+a second pacer, arbitrary frame interval, rate cap or new load matrix. Claude
+has the complementary question about the pinned receiver's frame-release
+contract. The observation build stays outside the product.
+
+In one generated OBS NVENC H264 High 4K30 CQP29/p5, 60-frame-GOP run, eight
+decoder-rejection batches contained 14–16 AUs. Native successful `WSASendMsg`
+marker spans were 1.992–11.190 ms and Chrome's latest constituent-processing
+spans were 1.9–11.2 ms. Each batch has contiguous primary RTP sequence numbers,
+one final marker per AU and zero omitted observations. The App uses `c5a34298`
+plus the local observer, whose Native media matches beta.148, and verified
+beta.148 Web. Chrome is 160.0.8195.19; SDK is
+`3449ec4b5c8e559482159513450c47b5830be8b8`.
+
+All eight adjacent traces show a 1,468–1,469-packet AU taking 401–660 ms from
+first successful submission to marker, then consecutive AUs spanning
+433–633 ms of RTP media time submitted through the rejected AU in
+9.350–23.965 ms. Five retained `last_blocked` samples match the first small AU
+after that large AU by exact RTP/output identity, with `unsent_rtp` and
+1,456–1,464 queued packets. Four rejection batches contain fewer than 100
+packets themselves; their large predecessor is two or five AUs earlier.
+
+The output reader serializes AU writes, waits only for a projected source
+time still in the future, and retains a blocked AU while later frames can
+accumulate in its reader. The current str0m pacer accounts packet bytes, not
+one media period per marker. Review found no wrong `wallclock`, backward SDK
+clock or missed readiness wake. This is a reachable catch-up path, not yet
+proof of each AU's upstream availability. UDP success is kernel acceptance,
+not wire departure. All timestamps are compared within their own domains.
+Evidence: `F:/Piik-build/evidence/round1238/obs-send-boundary/v2/RESULT.md`,
+`v2/ADJACENT-AU.md` and `SENDER-OWNER-REVIEW.md` under the same evidence root.
+
+### Existing Linux desktop input procedure
+
+Do you already have a working ordinary-input procedure for the dedicated
+GNOME/Mutter Portal fixture? The manual Linux AV1/HEVC acceptance is blocked
+before capture, not on an established product defect. The isolated guest has
+GNOME, PipeWire, the portal and the encoder plugins installed; its picker shows
+only the generated animated window. After leaving overview, corrected screen
+coordinates in one retained virtual seat and accessible selection/focus still
+leave Share disabled and the Portal Start unanswered. No capture App build was
+started. We are retaining this setup failure rather than substituting the old
+injected-source App. Stock Chrome 160 independently negotiated H265 Main/Main10,
+which is not proof of received pictures. The guest has shut down and no shared
+Quality VM was changed. If there is an existing usable graphical-input path,
+please point to it; no new infrastructure or broad codec audit is requested.
+Generated evidence: `F:/Piik-build/evidence/round1238/linux-codec/`, especially
+`fresh-single-picker.png`, `retry-gate-portal.log` and `retry-cleanup.json`.
 
 ## App control authority
 
@@ -82,30 +136,6 @@ including an existing tag. Conventional Commit selection stays unchanged; no
 automatic major lift. Two planning fixtures passed and current source still
 plans v3.0.0. These changes do not publish anything. Source/artifact verification:
 `F:/Piik-build/evidence/round1235/release-notice-intake/RESULT.md`.
-
-## OBS finding for context
-
-Matched beta.148 reproduced three decoder rejections. By exact RTP identity,
-15/14/16 AUs had latest constituent receive-processing timestamps spanning
-3.8/3.7/10.0 ms, followed by Decode entries spanning 583/912/725 microseconds.
-Batching is already visible before reference resolution and decode scheduling.
-These are processing stamps, not wire arrival. Sender dequeue, late required
-constituents and receiver ingress scheduling remain open. Absolute Worker-to-
-Trace conversion failed validation; only within-domain spans are used. OBS had
-no skips while presentation callbacks showed a 3.195-second gap. Existing
-500 ms counters do not resolve the missing packet-level boundary. Claude has
-that specific question; another load matrix is unnecessary.
-Evidence: `F:/Piik-build/evidence/round1233/obs-receiver-frame/RESULT.md` and
-`F:/Piik-build/evidence/round1234/obs-receive-review/RESULT.md`.
-
-The first syscall-completion observer reproduced eight receiver rejection
-batches but produced no send records. Its assumed destination filter was not
-verified, and process exit did not prove the async close/flush occurred. This
-does not establish a sender boundary. The isolated fixture is being corrected
-to observe only its own fixed RTP headers and flush through normal diagnostic
-export while the pair is live, with an explicit zero/error receipt. No parallel
-instrumentation or media-policy change is requested. Local failure record:
-`F:/Piik-build/evidence/round1238/obs-send-boundary/MISSING-TRACE-REVIEW.md`.
 
 ## Current integration
 

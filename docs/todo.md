@@ -82,6 +82,10 @@ independent networks continue under [Next](#next).
   Field-test external-video conversion across quiet scenes and rate changes
   with the corrected SDK demand path. Keep measured ingress, exploratory demand
   and encoder allocation distinct.
+  Resolve the reproduced OBS send-queue drain followed by clustered frame
+  submissions and decoder rejection. The successful-UDP boundary is measured;
+  distinguish source availability and output admission before selecting a
+  correction at the existing pacing or playback owner.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
