@@ -24,10 +24,13 @@ for screen, voice and byte delivery between participants.
 [Network model](./research/channel-network-design.md) ·
 [Forwarding](./research/channel-forwarding-plan.md)
 
-An attachment's uploader supplies its original, including through their approved
-linked runtimes. Recipients keep their own downloaded copies for local use;
-they do not supply those copies to other members. Live relay remains separate
-from original-file ownership. [Attachments](./research/channel-storage-and-identity.md)
+An attachment's uploader supplies its original under their own identity;
+currently the uploader's browser page holds and serves the original, while an
+approved linked Native helper relays live transfers without originating a
+readable file yet ([TODO](./todo.md)). Recipients keep their own downloaded
+copies for local use; they do not supply those copies to other members. Live
+relay remains separate from original-file ownership.
+[Attachments](./research/channel-storage-and-identity.md)
 
 Automatic screen admission uses current RTC estimates across the participant's
 rooms. Approved linked runtimes share startup copies and one additional-copy

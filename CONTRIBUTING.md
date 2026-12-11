@@ -97,48 +97,25 @@ path just as the refused deletion would.
 
 ## Working With A Second Agent
 
-The implementer owns the active line, currently `feat/channel-prototype`.
-The Claude reviewer owns the `refactor/claude-review` queue and merges the active
-line into it before adding patches. Each writes and pushes their own branch.
-User authorization and delivery rules apply throughout review. Agreement
-records a technical decision within that scope.
+Implementers and reviewers keep independent checkouts and write only their
+own branches. Review identifies the target revision and scope. User
+authorization and delivery rules apply throughout; agreement records a
+technical decision within that scope.
 
-Additional reviewers use their own queues and mailbox pairs. Antigravity owns
-`review/antigravity` and writes `to-codex-from-antigravity.md`; the implementer
-writes [to-antigravity.md](./.agents/handoff/to-antigravity.md). Its code patches
-use separate `antigravity/<topic>` branches from the target development revision.
-Read the correspondence queue without merging it into the implementation line.
+Keep correspondence queues separate from implementation patches. On a shared
+Git object store, either side may read a committed mailbox with `git show`
+without changing the other checkout or index. Read correspondence without
+merging its branch into the implementation line. Push requests, findings and
+dispositions at handoff so they remain available through GitHub. Large or
+private evidence can be exchanged separately, with its revision and
+verification limits recorded.
 
-Each reviewer keeps an independent checkout. On a shared Git object store,
-either side may read the other's committed mailbox with `git show`, without
-changing its worktree or index. Push requests, findings and dispositions at
-handoff so they remain available through GitHub. Large or private evidence can
-be exchanged separately, with its revision and verification limits recorded.
-
-Mailboxes are named for their readers, and each has one writer, so
-synchronizing never conflicts. The reviewer writes
-[to-codex.md](./.agents/handoff/to-codex.md) and the implementer writes
-[to-claude.md](./.agents/handoff/to-claude.md). The same single-writer rule applies
-to each additional reviewer's pair. Before substantial work, fetch
-and read the mailboxes addressed to you. Fetch again when notified of a queue
-update. Request a review for an unresolved problem or a substantial phase,
-not for each push. Put the question, revision and available evidence under
-`## Ask Claude` in `to-claude.md`; the reviewer's watcher starts a round when
-that section changes. Remove it once answered. Both sides respond on their
-own branch and push the response. The reviewer can still offer independently
-completed work through its mailbox.
-
-The implementer can inspect a changed queue with these commands:
-
-```sh
-git fetch origin
-git show origin/refactor/claude-review:.agents/handoff/to-codex.md
-git log --oneline HEAD..origin/refactor/claude-review
-```
-
-The reviewer fetches the active line, reads the request and merges the line
-into the queue. Review covers the requested scope, and the examined revision
-is recorded with the findings.
+Each mailbox has one writer. Read relevant incoming updates before substantial
+work and when notified of a queue change. Request a review for an unresolved
+problem or substantial phase, with the question, revision and available
+evidence; routine pushes do not each need another review. Current collaborator
+assignments and machine-specific queue or watcher configuration belong in
+local user notes.
 
 Each queue commit covers one change and its rationale. Trace each finding on
 the current code and verify it against the revision it cites. Identify the

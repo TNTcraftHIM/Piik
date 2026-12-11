@@ -41,7 +41,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
     let (events, _tx_events) = mpsc::channel(256);
     let (demand, requested) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
-        desired_bps: Some(4_000_000),
+        desired: Bitrate::bps(4_000_000),
     });
     let (tx, _) = left.add(
         pair, None, events, Arc::new(AtomicBool::new(false)),
@@ -79,7 +79,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
 
         // The existing API asks the SDK to sustain the reported OBS-rate supply.
         // No fake estimate, private SDK queue mutation, loss or NACK is injected.
-        demand.send(BandwidthDemand { minimum_bps: 8_000_000, desired_bps: Some(8_000_000) })?;
+        demand.send(BandwidthDemand { minimum_bps: 8_000_000, desired: Bitrate::bps(8_000_000) })?;
         let padding_packets = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let padding = tx.call(move |engine| {

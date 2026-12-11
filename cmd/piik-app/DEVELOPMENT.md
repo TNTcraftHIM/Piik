@@ -46,7 +46,8 @@ the App executable and its helpers. For terminal use, the executable is
 
 The editable badge is [public/favicon.svg](../../public/favicon.svg).
 Export it at 16/24/32/48/64/128/256 px as PNG entries in `cmd/piik-app/piik.ico`;
-the package builder derives Linux and macOS icons from those entries. The
+also export 512 and 1024 px PNGs as `cmd/piik-app/piik-512.png` and
+`cmd/piik-app/piik-1024.png` for the macOS Retina ICNS entries. The
 website exports come from the same SVG and are updated by hand:
 `public/favicon.png` at 96 px, and `public/favicon.ico` with 16/32/48 px
 entries. Render the SVG at each target size so its small-icon styling applies,

@@ -89,9 +89,9 @@ independent networks continue under [Next](#next).
   Extend per-output compatible delivery for large H264 frames to real OBS
   cadence, other adapters and independent networks. Compare encoded frame
   sizes and presentation gaps without changing a viewer's receive buffer.
-  Complete the external-video conversion's SDK demand path when source
-  settings are absent, including quiet scenes and rate changes. Keep measured
-  ingress, exploratory demand and encoder allocation distinct.
+  Field-test external-video conversion across quiet scenes and rate changes
+  with the corrected SDK demand path. Keep measured ingress, exploratory demand
+  and encoder allocation distinct.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
@@ -137,6 +137,9 @@ independent networks continue under [Next](#next).
   preparation regrant on retained pairs across signaling
   recovery and the first attempt after a network change, preserving the working
   RTC and current demand.
+  Restore useful direct-pair retries after a rejected first attempt while
+  fallback media is playing. Use the existing retry and admission owners;
+  retain the playing route until receiver proof accepts an alternative.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
   Field-test the corrected usable STUN reply admission and later-starting survey

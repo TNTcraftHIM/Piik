@@ -18,6 +18,29 @@ describe("App package targets", () => {
         expect(plist).toContain(`<key>CFBundleShortVersionString</key><string>${numeric}</string>`);
         expect(plist).toContain(`<key>PiikProductVersion</key><string>${version}</string>`);
       }
+      const icns = readFileSync(join(packageRoot, "Piik App.app/Contents/Resources/piik.icns"));
+      expect(icns.subarray(0, 4).toString("ascii")).toBe("icns");
+      expect(icns.readUInt32BE(4)).toBe(icns.length);
+      const chunks: Array<[string, number, number]> = [];
+      for (let offset = 8; offset < icns.length; ) {
+        const type = icns.subarray(offset, offset + 4).toString("ascii");
+        const size = icns.readUInt32BE(offset + 4);
+        expect(size).toBeGreaterThanOrEqual(32);
+        expect(offset + size).toBeLessThanOrEqual(icns.length);
+        const payload = icns.subarray(offset + 8, offset + size);
+        expect(payload.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        chunks.push([type, payload.readUInt32BE(16), payload.readUInt32BE(20)]);
+        offset += size;
+      }
+      expect(chunks).toEqual([
+        ["icp4", 16, 16],
+        ["icp5", 32, 32],
+        ["icp6", 64, 64],
+        ["ic07", 128, 128],
+        ["ic08", 256, 256],
+        ["ic09", 512, 512],
+        ["ic10", 1024, 1024],
+      ]);
     } finally { rmSync(packageRoot, { recursive: true, force: true }); }
   });
   it("derives monotonically ordered Android codes from the product version", () => {

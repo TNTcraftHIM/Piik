@@ -80,7 +80,7 @@ public final class AppRuntimeService extends Service {
     int body =
         failure != null ? R.string.runtime_restart : runtime != null ? R.string.runtime_body : R.string.runtime_channel;
     return new Notification.Builder(this, "piik-runtime")
-            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setSmallIcon(R.drawable.ic_stat_piik)
             .setContentTitle(getString(title))
             .setContentText(getString(body))
             .setContentIntent(open)

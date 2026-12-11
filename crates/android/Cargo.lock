@@ -2674,7 +2674,7 @@ dependencies = [
 [[package]]
 name = "is"
 version = "0.12.1"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a66498422d93c985e86dcfbbfc20fe0176709700#a66498422d93c985e86dcfbbfc20fe0176709700"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2c6b09232b7ad88beacb3db71f0037dab120e97e#2c6b09232b7ad88beacb3db71f0037dab120e97e"
 dependencies = [
  "crc",
  "serde",
@@ -3918,6 +3918,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "piik-nat"
+version = "0.5.5"
+
+[[package]]
 name = "piik-native"
 version = "0.1.0"
 dependencies = [
@@ -4044,10 +4048,6 @@ dependencies = [
  "wry",
  "zip",
 ]
-
-[[package]]
-name = "piik-nat"
-version = "0.5.5"
 
 [[package]]
 name = "pin-project"
@@ -5379,7 +5379,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a66498422d93c985e86dcfbbfc20fe0176709700#a66498422d93c985e86dcfbbfc20fe0176709700"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2c6b09232b7ad88beacb3db71f0037dab120e97e#2c6b09232b7ad88beacb3db71f0037dab120e97e"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -5399,7 +5399,7 @@ dependencies = [
 [[package]]
 name = "str0m-proto"
 version = "0.8.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a66498422d93c985e86dcfbbfc20fe0176709700#a66498422d93c985e86dcfbbfc20fe0176709700"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2c6b09232b7ad88beacb3db71f0037dab120e97e#2c6b09232b7ad88beacb3db71f0037dab120e97e"
 dependencies = [
  "base64ct",
  "dimpl",
@@ -5412,7 +5412,7 @@ dependencies = [
 [[package]]
 name = "str0m-rust-crypto"
 version = "0.7.0"
-source = "git+https://github.com/TNTcraftHIM/str0m?rev=a66498422d93c985e86dcfbbfc20fe0176709700#a66498422d93c985e86dcfbbfc20fe0176709700"
+source = "git+https://github.com/TNTcraftHIM/str0m?rev=2c6b09232b7ad88beacb3db71f0037dab120e97e#2c6b09232b7ad88beacb3db71f0037dab120e97e"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",

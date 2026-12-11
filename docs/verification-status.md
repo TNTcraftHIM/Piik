@@ -19,6 +19,16 @@ Delivery readiness and published 2.x verification have separate records.
   resolve the separate reported OBS cadence issue.
   [Input and receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly)
 
+- **External-input bandwidth discovery.** At `ff024aca8`, Windows Native Driver
+  controls retained exploratory demand for an admitted conversion without
+  source settings, while its encoder grant remained finite and the original
+  sibling retained its minimum. Pause, mute, rejection and retirement withdrew
+  that demand. Separate public-API RTC controls exercised the pinned SDK's
+  pacer and feedback across quiet traffic and resumed media on a simulated
+  link. These establish the demand wiring and SDK recovery, not real OBS
+  conversion cadence or independent-network performance.
+  [SDK provenance](../crates/native/README.md#rtc-dependency)
+
 - **Real OBS cadence.** The matched beta.141 Windows package accepted actual
   OBS/NVENC 1080p60 H264 from generated moving content. OBS advanced 4,501 frames
   in 75 seconds without reported rendering, encoding or output skips. Both local

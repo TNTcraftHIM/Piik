@@ -196,11 +196,7 @@ impl Driver {
             .map(|(id, pair)| {
                 let mut minimum = 0;
                 let mut known_desired = 0;
-                let mut unresolved = false;
-                let mut add_desired = |desired| match desired {
-                    Some(rate) => known_desired += rate,
-                    None => unresolved = true,
-                };
+                let mut unspecified_conversions = Vec::new();
                 let mut requests = pair
                     .plan
                     .outgoing
@@ -223,7 +219,7 @@ impl Driver {
                         let mut measured = sources.iter()
                             .any(|source| establishes_flow(publication.kind, source.kind));
                         if !measured {
-                            add_desired(video_intent);
+                            known_desired += video_intent.unwrap_or(0);
                         }
                         let mut opaque_bps = 0;
                         let mut video = None;
@@ -282,7 +278,17 @@ impl Driver {
                                 .flatten();
                             let source_desired =
                                 desired_bitrate(configured, intent, rate, requires_conversion);
-                            add_desired(source_desired);
+                            known_desired += source_desired.unwrap_or(0);
+                            let stable = output.is_some_and(|out| {
+                                pair.stable_outputs.as_ref().is_some_and(|ids| ids.contains(&out.id))
+                            });
+                            if requires_conversion
+                                && encodable
+                                && source_desired.is_none()
+                                && pair.rejected_outputs.get(&(flow.id, source.kind)) != Some(&source.id)
+                            {
+                                unspecified_conversions.push(flow.id);
+                            }
                             if let Some(full_bps) = self.video_cap(source, configured, rate) {
                                 measured &= full_bps.is_some();
                                 video = Some(VideoRequest {
@@ -295,13 +301,7 @@ impl Driver {
                                             .video_settings
                                             .map(|settings| settings.ceiling.max_bitrate)
                                     }),
-                                    stable: output.is_some_and(|out| {
-                                        out.source == source.id
-                                            && pair
-                                                .stable_outputs
-                                                .as_ref()
-                                                .is_some_and(|ids| ids.contains(&out.id))
-                                    }),
+                                    stable,
                                 });
                             } else {
                                 let rate = configured
@@ -345,7 +345,7 @@ impl Driver {
                     let rate = picture.and_then(|picture| picture.bitrate(now))
                         .map(|rate| rate.min(u64::from(u32::MAX)) as u32);
                     if carrier {
-                        add_desired(rate.or(ceiling).map(u64::from));
+                        known_desired += u64::from(rate.or(ceiling).unwrap_or(0));
                     }
                     requests.push(Request { id:output, selected:false, present:true,
                         started, opaque_bps:0, measured:base.measured,
@@ -361,9 +361,20 @@ impl Driver {
                     .filter(|reference| reference.pair == *id && reference.instance == pair.pc.instance)
                     .map_or(0, |reference| reference.extra_bps);
                 let known_desired = known_desired.saturating_add(extra);
+                let estimate = *pair.bandwidth.borrow();
+                let mut plan = allocate(estimate, &requests);
+                let unspecified = unspecified_conversions.into_iter().any(|flow| {
+                    !plan.waiting.contains(&flow) && !plan.rejected.contains(&flow)
+                });
                 let requested = BandwidthDemand {
                     minimum_bps: minimum,
-                    desired_bps: (known_desired > 0 || !unresolved).then_some(known_desired),
+                    // A conversion without an output ceiling can explore the link.
+                    // Its encoder grant still comes from allocate above.
+                    desired: if unspecified {
+                        Bitrate::MAX
+                    } else {
+                        Bitrate::bps(known_desired)
+                    },
                 };
                 pair.demand.send_if_modified(|current| {
                     if *current == requested {
@@ -372,8 +383,6 @@ impl Driver {
                     *current = requested;
                     true
                 });
-                let estimate = *pair.bandwidth.borrow();
-                let mut plan = allocate(estimate, &requests);
                 #[cfg(feature = "capture")]
                 if estimate.feedback().is_some() && carrier_slot.is_none() {
                     if let Some((flow, output, accepted, _, false)) = picture {
@@ -1172,7 +1181,8 @@ mod tests {
             ensure!(waiting_audio.0 == before_audio.0 && waiting_audio.1 == before_audio.1
                 && waiting_audio.2.wrapping_sub(before_audio.2) > 0);
             let waiting_demand = *f.driver.pairs[&sink].demand.borrow();
-            ensure!(waiting_demand.desired_bps.is_some_and(|bps| bps > 180_000 && bps < 400_000),
+            let desired = waiting_demand.desired.as_u64();
+            ensure!(desired > 180_000 && desired < 400_000,
                 "known optional cost must reach SDK desired: {waiting_demand:?}");
             ensure!(waiting_demand.minimum_bps < 180_000,
                 "unselected optional flow must not become the selected minimum");
@@ -1210,7 +1220,7 @@ mod tests {
             ensure!(f.observed(&selected_audio.1, MediaKind::Audio).unwrap().2.wrapping_sub(active_audio.2) > 0);
             f.driver.bandwidth_plans(Instant::now());
             let retired_demand = *f.driver.pairs[&sink].demand.borrow();
-            ensure!(retired_demand.desired_bps.is_some_and(|bps| bps < 180_000));
+            ensure!(retired_demand.desired.as_u64() < 180_000);
             ensure!(!f.reported.iter().any(|command| matches!(command,
                 Command::FlowState { flow_id, state: FlowState::Failed, .. } if *flow_id == selected)),
                 "optional admission retired selected media");
@@ -1506,7 +1516,7 @@ mod tests {
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
                 minimum_bps: 0,
-                desired_bps: None,
+                desired: Bitrate::ZERO,
             }
         );
         // Supply without a measured rate tells the route owner nothing.
@@ -1532,7 +1542,7 @@ mod tests {
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
                 minimum_bps: original_bps,
-                desired_bps: Some(original_bps),
+                desired: Bitrate::bps(original_bps),
             }
         );
         // The route owner still learns that the estimate alone does not carry the copy,
@@ -1619,7 +1629,7 @@ mod tests {
         f.driver.bandwidth_plans(measured);
         assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
             minimum_bps: original_bps,
-            desired_bps: Some(original_bps + cost),
+            desired: Bitrate::bps(original_bps + cost),
         });
         f.driver.bandwidth_plans(measured);
         assert!(!observed.has_changed()?);
@@ -1627,7 +1637,7 @@ mod tests {
         f.driver.bandwidth_plans(measured);
         assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
             minimum_bps: original_bps,
-            desired_bps: Some(original_bps),
+            desired: Bitrate::bps(original_bps),
         });
         f.driver
             .publications
@@ -1639,7 +1649,7 @@ mod tests {
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
                 minimum_bps: 0,
-                desired_bps: Some(0),
+                desired: Bitrate::ZERO,
             }
         );
         f.driver
@@ -1655,7 +1665,7 @@ mod tests {
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
                 minimum_bps: 0,
-                desired_bps: None,
+                desired: Bitrate::ZERO,
             }
         );
         f.driver
@@ -1670,9 +1680,182 @@ mod tests {
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
                 minimum_bps: 0,
-                desired_bps: Some(0),
+                desired: Bitrate::ZERO,
             }
         );
+        f.close().await;
+        Ok(())
+    }
+
+    #[cfg(all(
+        feature = "capture",
+        any(target_os = "windows", target_os = "linux", target_os = "macos")
+    ))]
+    #[tokio::test]
+    async fn sdk_exploration_tracks_active_conversion_and_known_sibling() -> Result<()> {
+        use crate::capture::VideoCodec;
+        use crate::media::RtpCodecParameters;
+        use crate::peer::tests::support::Fixture;
+
+        let codec = VideoCodec::H264.matching_format();
+        let mut f = Fixture::new(codec.clone()).await?;
+        let epoch = Instant::now();
+        let video = Video::new(
+            SourceTime::local(epoch, SystemInstant::now(epoch)),
+            Arc::new(Notify::new()),
+        );
+        video.set_codec(codec.clone())?;
+        let mut bytes = vec![1; 2_500_000];
+        bytes[..5].copy_from_slice(&[0, 0, 0, 1, 0x65]);
+        let frame = crate::EncodedFrame {
+            bytes,
+            presentation_time: epoch,
+            keyframe: true,
+            vp8: None,
+        };
+        video.observe_initial_h264(&frame);
+        assert!(!video.fits_receiver(false));
+        video.write(frame);
+
+        f.publication.video_settings = None;
+        let mut sibling = f.publication.clone();
+        sibling.id = Uuid::new_v4();
+        f.driver
+            .publications
+            .insert(f.publication.id, f.publication.clone());
+        f.driver.publications.insert(sibling.id, sibling.clone());
+        let source = Source {
+            id: Uuid::new_v4(),
+            publication_id: f.publication.id,
+            origin: SourceOrigin::Local,
+            kind: MediaKind::Video,
+            feed: SourceFeed::Video(video.clone()),
+            layers: None,
+        };
+        f.driver.sources.insert(source.id, source.clone());
+        f.driver.derived.insert(
+            source.id,
+            crate::media::derived::Producer::start(
+                f.publication.id,
+                source.id,
+                video.clone(),
+                VideoCodec::H264,
+                piik_core::wire::DegradationPreference::Balanced,
+                f.driver.events.clone(),
+            ),
+        );
+        let sibling_video = Video::new(video.time(), Arc::new(Notify::new()));
+        sibling_video.set_codec(codec.clone())?;
+        sibling_video.write(crate::EncodedFrame {
+            bytes: vec![1; 100_000],
+            presentation_time: epoch,
+            keyframe: true,
+            vp8: None,
+        });
+        let sibling_source = Source {
+            id: Uuid::new_v4(),
+            publication_id: sibling.id,
+            feed: SourceFeed::Video(sibling_video.clone()),
+            ..source.clone()
+        };
+        f.driver.sources.insert(sibling_source.id, sibling_source.clone());
+
+        let pair = f.driver.pairs.get_mut(&f.sink).unwrap();
+        pair.plan.can_receive_large_h264 = false;
+        pair.plan.outgoing.retain(|flow| flow.selected);
+        pair.plan.outgoing[0].input_flow_id = None;
+        let mut sibling_flow = pair.plan.outgoing[0].clone();
+        sibling_flow.id = Uuid::new_v4();
+        sibling_flow.publication_id = sibling.id;
+        let sibling_flow_id = sibling_flow.id;
+        pair.plan.outgoing.push(sibling_flow);
+        let flow_id = pair.plan.outgoing[0].id;
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(4_000_000.0)).1;
+        let mut stable = HashSet::new();
+        for (flow, source) in [(flow_id, &source), (sibling_flow_id, &sibling_source)] {
+            let key = (flow, MediaKind::Video);
+            let output = Output::new(
+                &pair.pc,
+                source,
+                flow.to_string(),
+                f.sink,
+                key,
+                f.driver.events.clone(),
+                pair.reports.clone(),
+                false,
+                false,
+                false,
+            )
+            .await?;
+            assert!(output.confirm(
+                Some(vec![RtpCodecParameters {
+                    payload_type: 102,
+                    rtp_codec: codec.clone(),
+                }]),
+                None,
+            ));
+            stable.insert(output.id);
+            pair.outputs.insert(key, output);
+        }
+        pair.stable_outputs = Some(stable);
+
+        let measured = epoch + Duration::from_secs(2);
+        let sibling_bps = sibling_video.bitrate(measured).unwrap();
+        assert!(sibling_bps > 0);
+        let plan = f.driver.bandwidth_plans(measured);
+        let grant = plan[&f.sink].video[&flow_id].encoder_bps;
+        assert!(grant > 0 && grant < 4_000_000);
+        let sink = f.sink;
+        let key = (flow_id, MediaKind::Video);
+        let demand = |driver: &Driver, at| {
+            driver.bandwidth_plans(at);
+            *driver.pairs[&sink].demand.borrow()
+        };
+        let mixed = demand(&f.driver, measured);
+        assert_eq!(mixed.minimum_bps, sibling_bps);
+        assert_eq!(mixed.desired, Bitrate::MAX);
+
+        let pair = f.driver.pairs.get_mut(&sink).unwrap();
+        let stable = pair.stable_outputs.take();
+        assert_eq!(demand(&f.driver, measured), mixed);
+        f.driver.pairs.get_mut(&sink).unwrap().stable_outputs = stable;
+
+        let publication = f.publication.id;
+        f.driver.publications.get_mut(&publication).unwrap().paused = true;
+        let sibling_only = demand(&f.driver, measured);
+        assert_eq!(sibling_only.minimum_bps, sibling_bps);
+        assert_eq!(sibling_only.desired, Bitrate::bps(sibling_bps));
+        f.driver.publications.get_mut(&publication).unwrap().paused = false;
+        f.driver.pairs.get_mut(&sink).unwrap().outputs.get_mut(&key).unwrap()
+            .network_muted = true;
+        assert_eq!(demand(&f.driver, measured), sibling_only);
+        let pair = f.driver.pairs.get_mut(&sink).unwrap();
+        pair.outputs.get_mut(&key).unwrap().network_muted = false;
+        pair.rejected_outputs.insert(key, source.id);
+        assert_eq!(demand(&f.driver, measured), sibling_only);
+        f.driver.pairs.get_mut(&sink).unwrap().rejected_outputs.remove(&key);
+        assert_eq!(demand(&f.driver, measured), mixed);
+
+        let pair = f.driver.pairs.get_mut(&sink).unwrap();
+        pair.plan.outgoing[0].selected = false;
+        let feedback = std::mem::replace(
+            &mut pair.bandwidth,
+            watch::channel(transport::Estimate::Startup(300_000.0)).1,
+        );
+        assert_eq!(demand(&f.driver, measured), sibling_only);
+        let pair = f.driver.pairs.get_mut(&sink).unwrap();
+        pair.plan.outgoing[0].selected = true;
+        pair.bandwidth = feedback;
+
+        let quiet = measured + Duration::from_secs(2);
+        assert_eq!(video.bitrate(quiet), Some(0));
+        let quiet_demand = demand(&f.driver, quiet);
+        assert_eq!(quiet_demand.minimum_bps, 0);
+        assert_eq!(quiet_demand.desired, Bitrate::MAX);
+        f.driver.sources.remove(&source.id);
+        let unresolved = demand(&f.driver, quiet);
+        assert_eq!(unresolved.minimum_bps, 0);
+        assert_eq!(unresolved.desired, Bitrate::ZERO);
         f.close().await;
         Ok(())
     }
@@ -1724,7 +1907,7 @@ mod tests {
         f.driver.sources.insert(video.id, video);
         f.driver.sources.insert(audio.id, audio);
         f.driver.bandwidth_plans(epoch);
-        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired_bps, Some(5_000_000));
+        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(5_000_000));
         assert_eq!(f.driver.pairs[&f.sink].demand.borrow().minimum_bps, 0);
 
         for (video, bytes) in [(&low, 128_000), (&high, 512_000)] {
@@ -1745,7 +1928,7 @@ mod tests {
             *f.driver.pairs[&f.sink].demand.borrow(),
             transport::BandwidthDemand {
                 minimum_bps: high_bps,
-                desired_bps: Some(5_000_000),
+                desired: Bitrate::bps(5_000_000),
             }
         );
         f.driver.relay.set(audio_id, vec![]);
@@ -1760,8 +1943,7 @@ mod tests {
         assert!(audio_bps > 0);
         f.driver.bandwidth_plans(measured);
         assert_eq!(
-            f.driver.pairs[&f.sink].demand.borrow().desired_bps,
-            Some(5_000_000 + audio_bps)
+            f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(5_000_000 + audio_bps)
         );
 
         // OBS-style absent settings use preferred original supply, not the grant.
@@ -1772,8 +1954,7 @@ mod tests {
             .video_settings = None;
         f.driver.bandwidth_plans(measured);
         assert_eq!(
-            f.driver.pairs[&f.sink].demand.borrow().desired_bps,
-            Some(high_bps + audio_bps)
+            f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(high_bps + audio_bps)
         );
         f.driver
             .pairs
@@ -1783,8 +1964,7 @@ mod tests {
             .can_receive_video_layers = true;
         f.driver.bandwidth_plans(measured);
         assert_eq!(
-            f.driver.pairs[&f.sink].demand.borrow().desired_bps,
-            Some(aggregate_bps + audio_bps)
+            f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(aggregate_bps + audio_bps)
         );
 
         // A second publication retains its announced intent before source arrival.
@@ -1799,20 +1979,18 @@ mod tests {
         pair.plan.outgoing.push(flow);
         f.driver.bandwidth_plans(measured);
         assert_eq!(
-            f.driver.pairs[&f.sink].demand.borrow().desired_bps,
-            Some(aggregate_bps + audio_bps + 2_000_000)
+            f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(aggregate_bps + audio_bps + 2_000_000)
         );
         f.driver.publications.get_mut(&second.id).unwrap().paused = true;
         f.driver.bandwidth_plans(measured);
         assert_eq!(
-            f.driver.pairs[&f.sink].demand.borrow().desired_bps,
-            Some(aggregate_bps + audio_bps)
+            f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(aggregate_bps + audio_bps)
         );
 
         let idle = measured + Duration::from_secs(2);
         f.driver.bandwidth_plans(idle);
         // Complete zero observations are idle, not unknown source ceilings.
-        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired_bps, Some(0));
+        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::ZERO);
         f.driver
             .publications
             .get_mut(&f.publication.id)
@@ -1820,8 +1998,7 @@ mod tests {
             .video_settings = f.publication.video_settings;
         f.driver.bandwidth_plans(idle);
         assert_eq!(
-            f.driver.pairs[&f.sink].demand.borrow().desired_bps,
-            Some(5_000_000)
+            f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::bps(5_000_000)
         );
         f.driver
             .publications
@@ -1829,7 +2006,7 @@ mod tests {
             .unwrap()
             .paused = true;
         f.driver.bandwidth_plans(idle);
-        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired_bps, Some(0));
+        assert_eq!(f.driver.pairs[&f.sink].demand.borrow().desired, Bitrate::ZERO);
         f.close().await;
         Ok(())
     }

@@ -4,8 +4,7 @@ Received `origin/refactor/claude-review@bf45cb783`.
 
 ## Current coordination
 
-Neon remains the primary media/design collaborator. Its concrete encoder
-configuration and Opus receiving-SDP corrections are integrated through
+The encoder configuration and Opus receiving-SDP corrections are integrated through
 `06ffb1f85` and passed rebuilt Windows capture/no-capture checks. Matched local
 beta.145 (`ecf3a5b6b`) is delivered and predates those new corrections.
 Published-main maintenance ancestry is reconciled at `5fde41f86`, without
