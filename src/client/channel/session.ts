@@ -3223,7 +3223,7 @@ export class ChannelSession {
     if (typeof target === "string") { await this.selectWatchingPage(target, candidateId); return true; }
     return this.action(sourceActionKey(roomId, target), () => this.selectPageCandidate(roomId, target, candidateId, mode), false);
   };
-  private async selectPageCandidate(roomId: string, target: SourceTarget, candidateId: string, mode?: "choose-source" | "original-page"): Promise<boolean> {
+  private async selectPageCandidate(roomId: string, target: SourceTarget, candidateId: string, mode?: "choose-source" | "original-page", deferIndexed = false): Promise<boolean> {
     const selection = this.stages.get(roomId)?.sourceSelection(target), page = selection?.page;
     const candidate = page?.candidates.find(value => value.id === candidateId);
     if (!selection || !page || !candidate) throw new Error("watch_page_unavailable");
@@ -3254,7 +3254,7 @@ export class ChannelSession {
         Object.assign(watchSources, sources);
         if (!sources.error) delete watchSources.error;
         this.patch({});
-      }, selection.pendingCandidateId);
+      }, selection.pendingCandidateId, { deferIndexed });
       await discovery.ready;
     };
     if (!selected.url || mode === "choose-source") { await discover(); return false; }
@@ -3270,7 +3270,7 @@ export class ChannelSession {
   /** Preview the selected element's source, or leave its frame resources available for a choice. */
   startPageWatch = (roomId: string, target: SourceTarget, candidateId: string): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     const selection = this.stages.get(roomId)?.sourceSelection(target);
-    await this.selectPageCandidate(roomId, target, candidateId, "choose-source");
+    await this.selectPageCandidate(roomId, target, candidateId, "choose-source", true);
     selection?.controller.signal.throwIfAborted();
     const sources = selection?.watchSources;
     if (!selection?.page || !sources) throw new Error("watch_page_unavailable");
@@ -3281,10 +3281,19 @@ export class ChannelSession {
       try { return await this.commitWatchOffer(roomId, target, offer); }
       catch (error) {
         // A room refusal leaves the picker available for an explicit retry.
-        if (error instanceof ChannelCommandRejected || error instanceof BrowserUpdateRequired
+        if (error instanceof ChannelCommandRejected) {
+          if (this.stages.get(roomId)?.current(selection) && !selection.controller.signal.aborted) {
+            void selection.discovery?.ensureIndexed().catch(() => {});
+          }
+          throw error;
+        }
+        if (error instanceof BrowserUpdateRequired
           || !this.stages.get(roomId)?.current(selection) || selection.controller.signal.aborted) throw error;
         failure = error;
       }
+    }
+    if (this.stages.get(roomId)?.current(selection) && !selection.controller.signal.aborted) {
+      await selection.discovery?.ensureIndexed().catch(() => {});
     }
     throw failure;
   }, false);
@@ -3391,6 +3400,9 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection(target);
     if (!selection || selection.prepared?.media !== preview) throw new Error("watch_source_unavailable");
     await releasePreparedWatch(selection);
+    if (this.stages.get(roomId)?.current(selection) && !selection.controller.signal.aborted) {
+      void selection.discovery?.ensureIndexed().catch(() => {});
+    }
   }, false);
 
   confirmWatchPreview = (roomId: string, target: SourceTarget, preview: WatchMedia): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {

@@ -861,7 +861,7 @@ and handless: gaze, body lean and short hops express their action, at a scale
 consistent with neighbouring scenes in the same family. The relevant
 door, credential or media object carries the explanation; people provide scale
 and a response, with space around them so the action is legible. The
-room-admission examples in `/__tooltip-preview` are the reference for compact
+route and client-site scenes in `/__tooltip-preview` are the reference for compact
 proportions and detail; other subjects get their own appropriate scene.
 Large introduction illustrations may use small floating round hands to hold a prop.
 A held gamepad is a scene prop; a separate role crown identifies the host and

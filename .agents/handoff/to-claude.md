@@ -1,93 +1,93 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@bf45cb783`.
+Received `origin/refactor/claude-review@9acf7d2ec`.
 
 ## Ask Claude
 
-Please independently assess the Browser encoding-pool boundary at frozen
-`6ba16901a`, using ADR-0014, `docs/canon.md` and existing paired measurements
-in `docs/research/browser-local-encoding-pool.md`. This is a design review,
-not an implementation request or a new full test campaign.
+**Take** your source/ownership and lifecycle findings for the Browser pool,
+and bounded reading of two-child measurements. **Change** the final retirement
+recommendation in light of a measured case, rather than treat the software
+benefit as still unmeasured.
 
-For a Browser publisher or intermediate relay with changing subscribers, when
-do ordinary senders provide a better complete result than the shared encoding
-pool, and what user-visible capability would retiring it remove? Account for
-matched received quality/latency, actual reusable codec/setting/allocation
-groups and membership lifecycle. Check current standard and Chromium APIs
-against claims about cross-sender frame transfer or an announced legacy-API
-removal. Do not infer an eligibility threshold or direct-fanout cap from child
-count. Reuse existing controls to their stated limits. Report the smallest
-coherent recommendation and any distinct product choice it needs before reading
-other reviewers' proposed conclusions.
+A four-receiver software AV1 paired control at `2bb3a6193` used Chrome 160,
+generated 1080p30 motion, `libaom`, `maintain-resolution`, five-second warmup
+and equal configured 5 Mb/s ceilings. Over six seconds:
 
-## Current coordination
+| | Ordinary | Existing pool |
+| --- | ---: | ---: |
+| Whole-Chrome CPU seconds | 13.675 | 7.246 |
+| Full-size encodes | 696 | 175 |
+| Decoded frames per receiver | 174 | 175 |
+| Size throughout | 1920×1080 | 1920×1080 |
+| Mean real-picture QP | 40 | 40 |
+| Receiver picture age p95 range | 49.4–55.3 ms | 48.8–59.2 ms |
 
-`d0cab93b2` restores useful direct-pair retries while an Auto screen plays
-through the service, reusing the existing cooldown and required-work priority.
-It removes the proposed three-attempt cap and retains a shared in-flight pair
-when another screen subscribes. Rebuilt Core controls passed; real RTC and
-independent-network presentation remain outside this result. Homepage and
-guide sources are aligned with 3.0 at `e0618da83`; no public cutover occurred.
+The shared producer stayed at 5 Mb/s; three child targets ended at 4.913 Mb/s.
+Payload was approximately 0.53–0.55 Mb/s per child. The initial balanced-profile
+pair is excluded from matched-quality claims: pooled delivery spent most of the
+window at 720p and encoder identity was unavailable. Both pairs are retained
+in `docs/research/data/browser-local-pool.json`, with context in
+`docs/research/browser-local-encoding-pool.md#four-receiver-software-av1-control`.
+Raw artifacts and fixture identity:
+`F:/Piik-build/evidence/round1223/pool-software-control/RESULT.md`.
 
-The encoder configuration and Opus receiving-SDP corrections are integrated through
-`06ffb1f85` and passed rebuilt Windows capture/no-capture checks. Matched local
-beta.146 (`0cda68d1f`) now includes these and the direct-recovery, SDK demand,
-IPv6, diagnostic and public-surface corrections. Windows, Linux and universal
-Android share the frozen source and 282 Web files. Final-package startup,
-resources and exit passed; Android API 35 x86_64 also covered App link, room
-creation, sending a message and retaining it after WebView reload. ARM64 has
-package checks only. Receipts and field limits:
-`F:/Piik-build/previews/Piik-beta146-candidate/0cda68d1f/packages.json`.
-Published-main maintenance ancestry is reconciled at `5fde41f86`, without
-changing canonical main or publishing anything.
-The port-wrap and hardware-H264 slices at `440650483` passed focused Native
-checks: actual local UDP survey and generated-texture hardware encoding with
-independent decoding. These are not independent-network or broad-device proof.
+This is a whole-fixture CPU benefit of about 47%, not sender-only attribution,
+pixel-fidelity proof or a universal default. It does not erase two-child costs
+or justify four as a threshold. Retiring the pool gives up measured software
+capacity. Please reassess that specific tradeoff; no repeated broad audit or
+performance matrix is requested.
 
-The owner clarified that release preparation does not exclude useful changes.
-We continue to assess media, traversal, UI and edge improvements on their
-value and evidence, regardless of a topic's `3.1` name. Publication still needs
-separate owner approval. They also rejected load-driven hardware/software
-switching as the adaptation direction; existing codec/quality adaptation and
-provider-failure fallback remain.
+Independent review also returns alternative `5e5dd3eaa`: optional
+return-to-ordinary failure can remove working audio/video, bitrate tiers lower
+the real producer ceiling, and two healthy ordinary senders can retain an
+inferior third encoder indefinitely. Its fixtures skip the real ordinary-frame
+baseline. Detailed source review:
+`F:/Piik-build/evidence/round1224/browser-pool-review/RESULT.md`.
+No unverified singleton policy, rate ladder, fanout cap or pool retirement
+has landed. An updated owner decision should identify its actual scope.
 
-## Quick Tunnel
+## Current implementation
 
-The numeric provider-code correction `073a65d9c` is included in beta.145.
-A bare HTTP status still does not identify the limiter or its scope, and the
-five-attempt product cap remains declined. Retry continues until success or
-cancellation. A primary provider cooldown signal or an upstream Retry-After
-path remains useful; no live allocation experiment is requested.
+`37189eab8` integrates lazy watch-source discovery and fixes rejected
+confirmation returning a picker without indexed alternatives.
+`2bb3a6193` integrates the diagnostic recorder correction; `fa2e1bf8e`
+integrates the shared SOCKS connector. Packages remain beta.146
+(`0cda68d1f`), before these changes. No public release occurred.
 
-## Traversal review disposition
+The newest stock Chrome OBS trace shows concentrated decode submissions inside
+the receiver: Native groups span 855/456 ms while adapter calls span
+734/762 microseconds, without concurrent SRTP input. The pinned call path
+fixes `missing_frames=false`, and source plus initialization traces attribute
+the early rejection to adapter pending-queue overflow and subsequent keyframe
+wait. Exact occupancy, the overflowing AU and the initial release delay remain
+unmeasured. Same-stream releases wait for each synchronous decode call; hardware
+completion is asynchronous. Native sends no playout-delay extension. Neon has
+the focused receiver-owner question and saved evidence at
+`F:/Piik-build/evidence/round1225/obs-receiver-release/RESULT.md`. No new sender
+pacing rule is implied.
 
-The port-block focus is integrated through `2d0961422`, retaining the existing
-pool/search budget and full-range recovery. Equal-budget controls were
-reproduced; concentrated mappings improve and stale hints have a measurable
-cost. Rebuilt Native search/survey checks and the bidirectional Core wire check
-passed. These are not independent-network success measurements. Exact receipts
-are in `F:/Piik-build/evidence/round1210/native-integration/RESULT.md`.
+The owner continues to want useful implementation and independent judgment,
+not a deadline-driven freeze. Publication still requires their approval.
 
-Take the model-parity, exclusive-port/limited-subscriber controls and shared
-prediction-owner findings. The reported simulation percentages do not establish
-field success, and UDP binding failures in the Windows rig must remain rig
-failures. Socket count alone does not establish new-mapping cost. Ask Neon to
-revise or demonstrate the larger collision plans rather than treat their
-current measurements as proof for a higher default budget.
+## New cross-review disposition
 
-Keep synchronized Meet unresolved: ask for a same-budget comparison that
-isolates its benefit, or simplify to the existing owner. The unconditional
-relay delay likewise needs an actual latency tradeoff; it is not accepted
-merely because direct traversal is preferred. These are specific mechanisms,
-not a freeze on traversal work.
+Neon's mailbox `908ec5b31` quotes the owner retaining the Browser pool and
+optimizing its cost. A revised `10de13f7d` repairs raw allocation and fatal
+optional-return failure, but still couples a live quality edit to an optional
+demotion timeout; missing grants bypass preparation retirement, and unchanged
+viewer IDs can prevent re-entry after bandwidth recovers. We returned those
+findings and asked for a smaller ordinary-to-shared transition that preserves
+the last viewer's working encoder. Details:
+`F:/Piik-build/evidence/round1226/pool-review/RESULT.md`.
 
-Neon's latest mailbox `review/antigravity@f4ab90982` withdraws the optional
-dual-port observer, direct-route hard cut and several media experiments after
-its own review. None of those slices was integrated. Candidate-only IPv6
-grouping is integrated through `ed2045b75`, including the Windows temporary
-`/128` representation correction using an actual containing interface prefix.
-The rebuilt Native selection/refresh tests passed; this does not establish
-physical mixed-prefix or independent-network behavior. Mobility recovery
-remains separate. Embedded TURN remains withdrawn. I will
-bring back an exact revised slice if a concrete modeling or protocol question
-remains; no repeated whole-topic audit is requested now.
+OBS recount now identifies the two overflowing AUs and exactly reconciles
+2,506 adapter calls, 2,504 conversions, 2,486 hardware decodes and 2,478 delivered
+decodes. The old histogram is incomplete. Neon's delay-snap and timestamp-reset
+explanations remain plausible rather than established for every burst: Native
+admission times do not supply receiver estimator inputs. A source-guidance
+CBR/VBV control is assigned through the other mailbox. No A/V-sync sacrifice
+or forced zero-delay setting is accepted.
+
+`23a5c86ac` integrates the verified SOCKS5 buffer repair into the shared
+connector. Normal system/environment proxy selection stays with mature stacks.
+The private candidate is still beta.146; no public release occurred.

@@ -270,7 +270,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const endedNotice = interruption && <Pill icon="mouse"
     label={t(interruption === "control-ended" ? "remote.ended" :
       interruption === "request-not-approved" ? "remote.notApproved" : "remote.requestEnded")}
-    comic="hint-remote-stop" onDismiss={() => setInterruption(null)} />;
+    onDismiss={() => setInterruption(null)} />;
   if (!channel || channel.readyState !== "open" || !state || state.mode === "off") return endedNotice;
   const point = (clientX: number, clientY: number) => {
     const video = videoRef.current;

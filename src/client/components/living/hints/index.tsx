@@ -7,33 +7,15 @@
 
 import { createElement, memo, type CSSProperties } from "react";
 import type { HintKind, HintScene } from "../../../ui/visual-kinds";
-import { SET1_SCENES } from "./set1";
-import { SET2_SCENES } from "./set2";
-import { SET3_SCENES } from "./set3";
-import { SET4_SCENES } from "./set4";
-import { PLAYBACK_SCENES } from "./playback";
-import { CONTROL_SCENES } from "./controls";
+import { GENERAL_SCENES } from "./scenes";
 import { METRIC_SCENES } from "./metrics";
-import { ADMISSION_SCENES } from "./admission";
-import { INTERACTION_SCENES } from "./interactions";
-import { REMOTE_SCENES } from "./remote-control";
-import { VOICE_SCENES } from "./voice";
 import { comicStyle, getComicPresentation, type ComicTone, type ComicMotion } from "../comic-presentation";
 
 export type { HintKind, HintScene };
 
 export const HINT_SCENES: Record<HintKind, HintScene> = {
-  ...SET1_SCENES,
-  ...SET2_SCENES,
-  ...SET3_SCENES,
-  ...SET4_SCENES,
-  ...PLAYBACK_SCENES,
-  ...CONTROL_SCENES,
+  ...GENERAL_SCENES,
   ...METRIC_SCENES,
-  ...ADMISSION_SCENES,
-  ...INTERACTION_SCENES,
-  ...REMOTE_SCENES,
-  ...VOICE_SCENES,
 };
 
 export const HINT_KINDS = Object.keys(HINT_SCENES) as HintKind[];

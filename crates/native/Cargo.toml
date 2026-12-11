@@ -131,6 +131,7 @@ gst-video = { package = "gstreamer-video", version = "=0.24.5", optional = true,
 rusty-opus = { version = "=1.0.2", optional = true }
 
 [patch.crates-io]
+hyper-util = { path = "../../native/third_party/hyper-util" }
 ndk = { path = "../../native/third_party/ndk" }
 rtc-turn = { path = "../../native/third_party/rtc-turn" }
 

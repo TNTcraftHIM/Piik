@@ -36,7 +36,6 @@ export const METRIC_PRESENTATION = {
   "stats.freezeCount": { icon: "pause", hint: "hint-metric-freezes" },
   "stats.freezeDuration": { icon: "clock", hint: "hint-metric-freeze-time", description: "stats.freezeDurationHint" },
   "stats.audio": { icon: "speaker", hint: "hint-metric-audio-bitrate" },
-  "stats.group.sourceAudio": { icon: "speaker", hint: "hint-source-audio" },
   "stats.audioLoss": { icon: "packetLoss", hint: "hint-metric-audio-loss" },
   "stats.audioJitter": { icon: "jitter", hint: "hint-metric-audio-jitter" },
   "stats.playoutDelta": { icon: "clock", hint: "hint-metric-playout" },

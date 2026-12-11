@@ -21,12 +21,12 @@ import { LauncherDesignPreview } from "./LauncherDesignPreview";
 import "./tooltip-preview.css";
 
 const EXAMPLES: { label: string; kind: HintKind | ComicKind; tone: ComicTone; motion: ComicMotion; text: CopyKey }[] = [
-  { label: "说明 / Neutral", kind: "hint-volume", tone: "off", motion: "demo", text: "playback.volume" },
-  { label: "成功 / Success", kind: "hint-copy-code", tone: "live", motion: "still", text: "common.copied" },
-  { label: "受限 / Limited", kind: "hint-route-p2p-required", tone: "warn", motion: "still", text: "host.advanced.route.peerOnlyRequired" },
+  { label: "说明 / Neutral", kind: "hint-route-p2p", tone: "off", motion: "demo", text: "host.advanced.route.peerOnly" },
+  { label: "成功 / Success", kind: "hint-app-ready", tone: "live", motion: "still", text: "client.connect.ready" },
+  { label: "受限 / Limited", kind: "bandwidth-limited", tone: "warn", motion: "still", text: "stats.quality.bandwidth" },
   { label: "App incompatible", kind: "warning", tone: "warn", motion: "still", text: "native.incompatible" },
-  { label: "Fullscreen waiting", kind: "hint-fullscreen-unavailable", tone: "warn", motion: "still", text: "playback.fullscreenWaiting" },
-  { label: "Fullscreen failed", kind: "hint-fullscreen-unavailable", tone: "bad", motion: "still", text: "playback.fullscreenFailed" },
+  { label: "Encoder limited", kind: "encoder-limited", tone: "warn", motion: "still", text: "stats.quality.cpu" },
+  { label: "Export failed", kind: "debug-export-failed", tone: "bad", motion: "still", text: "debug.exportFailed" },
   { label: "失败 / Failed", kind: "warning", tone: "bad", motion: "still", text: "common.copyFailed" },
   { label: "连接中 / Connecting", kind: "signal-connecting", tone: "busy", motion: "progress", text: "state.signal.connecting" },
   { label: "恢复中 / Recovering", kind: "recovering", tone: "warn", motion: "progress", text: "state.peer.reconnecting" },

@@ -17749,6 +17749,63 @@ test('rejected indexed start releases its reader and keeps the page open for ret
   } finally { session.close(); }
 });
 
+test.each(['hls', 'direct'] as const)('rejected %s preview confirmation restores deferred indexed alternatives for picker retry', async mode => {
+  localProviderVideo();
+  const hlsId = crypto.randomUUID();
+  const video = indexedInspection('video');
+  const inspect = vi.spyOn(indexedSource, 'inspectIndexedTrack').mockResolvedValue(video);
+  const { session, page, socket, candidateId, commit, dispose } = await websiteSourceSelection(async () => (
+    mode === 'hls'
+      ? {
+          currentChoiceId: hlsId,
+          choices: [{ id: hlsId, order: 0, displayURL: 'https://fixture.test/live.m3u8', name: 'HLS', format: 'hls' }],
+          indexedCandidates: [video.candidate],
+          byteSource: null,
+        }
+      : {
+          currentChoiceId: null,
+          currentURL: 'https://media.test/film.mp4',
+          choices: [],
+          indexedCandidates: [video.candidate],
+          byteSource: null,
+        }
+  ));
+  commit.mockRestore();
+  if (mode === 'direct') {
+    vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
+    vi.spyOn(page, 'read').mockResolvedValue({ position: 0, paused: false, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [[0, 60]] });
+  }
+  const stop = vi.spyOn(page, 'stopMedia');
+  vi.spyOn(page, 'prepareMedia').mockResolvedValue({ sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'hls' });
+  try {
+    await session.startPageWatch('first', fixtureAdd, candidateId);
+    const preview = session.watchPreview('first', fixtureAdd)!;
+    expect(preview).toBeDefined();
+    expect(Boolean(preview.retainedByteSource)).toBe(mode === 'hls');
+    expect(inspect).not.toHaveBeenCalled();
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed).toEqual([]);
+
+    const rejected = expect(session.confirmWatchPreview('first', fixtureAdd, preview)).rejects.toThrow('watch_source_unavailable');
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'start_watch')).toBe(true));
+    const start = socket.sent.findLast(command => command.type === 'start_watch')!;
+    socket.receive({ type: 'reply', roomId: 'first', requestId: start.requestId, result: { type: 'error', code: 'watch_source_unavailable' } });
+    await rejected;
+
+    expect(session.watchPreview('first', fixtureAdd)).toBeUndefined();
+    expect(session.watchPage('first', fixtureAdd)?.watchSources?.candidateId).toBe(candidateId);
+    expect(session.sourceSelectionCommitting('first', fixtureAdd)).toBe(false);
+    expect(dispose).not.toHaveBeenCalled();
+    if (mode === 'hls') expect(stop).toHaveBeenCalledExactlyOnceWith(undefined);
+    else expect(stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(session.watchPage('first', fixtureAdd)?.watchSources?.indexed).toHaveLength(1));
+
+    await session.cancelScreenSelection('first', fixtureAdd);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(session.watchPage('first', fixtureAdd)).toBeUndefined();
+  } finally { session.close(); }
+});
+
 test('local provider preparation failure releases only its reader and candidate, keeping the Page and incumbent', async () => {
   const video = indexedInspection('video');
   vi.spyOn(indexedSource, 'inspectIndexedTrack').mockResolvedValue(video);
