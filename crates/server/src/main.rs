@@ -78,6 +78,7 @@ Environment variables:
   PIIK_UDP_PORT                Direct media UDP port (default: TCP port)
   PIIK_UDP_BIND_ADDRESS        Direct media UDP bind IP or hostname
   PIIK_UDP_PUBLIC_ADDRESS      Advertised media UDP IP:port
+  PIIK_STUN_OBSERVER_PORTS     Optional self-hosted dual-port RFC 5780 STUN observer (port1,port2)
   PIIK_ICE_SERVERS             WebRTC ICE servers JSON array
   PIIK_TLS_CERT                TLS certificate chain PEM file (enables HTTPS/WSS/TURNS)
   PIIK_TLS_KEY                 TLS private key PEM file (requires PIIK_TLS_CERT)";
@@ -260,6 +261,10 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         .map(|value| value.parse::<SocketAddr>())
         .transpose()
         .context("PIIK_UDP_PUBLIC_ADDRESS must be an IP:port")?;
+    let stun_observer_ports = setting("PIIK_STUN_OBSERVER_PORTS")?
+        .as_deref()
+        .map(piik_server::stun_observer::parse_ports)
+        .transpose()?;
     let tls_cert = std::env::var_os("PIIK_TLS_CERT").map(PathBuf::from);
     let tls_key = std::env::var_os("PIIK_TLS_KEY").map(PathBuf::from);
     let tls_config = match (tls_cert, tls_key) {
@@ -267,7 +272,7 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         (None, None) => None,
         _ => anyhow::bail!("PIIK_TLS_CERT and PIIK_TLS_KEY must both be set"),
     };
-    let ice_servers = piik_server::ice_servers_from_environment()?;
+    let mut ice_servers = piik_server::ice_servers_from_environment()?;
     let frontend = std::env::var_os("PIIK_WEB_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| resources.join("web"));
@@ -313,7 +318,8 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         "UDP public address has no listener of its family"
     );
     let bindings: Vec<_> = addresses
-        .into_iter()
+        .iter()
+        .copied()
         .map(|ip| {
             (
                 SocketAddr::new(ip, udp_port),
@@ -322,6 +328,27 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         })
         .collect();
     let udp = ServerUdp::bind(&bindings)?;
+    let _stun_observer = if let Some(ports) = stun_observer_ports {
+        let bind_v4 = piik_server::stun_observer::select_ipv4_bind(&addresses)?;
+        let advertised_v4 = advertised.and_then(|addr| match addr.ip() {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        });
+        let observer = piik_server::stun_observer::StunObserver::bind(bind_v4, ports, advertised_v4)
+            .await
+            .context("Start optional RFC 5780 STUN observer")?;
+        if let Some(stun_url) = piik_server::stun_observer::public_stun_url(
+            &origin,
+            invitation_origin.as_deref(),
+            advertised,
+            observer.ports().0,
+        ) {
+            piik_server::stun_observer::prepend_ice_server(&mut ice_servers, stun_url);
+        }
+        Some(observer)
+    } else {
+        None
+    };
     let state = Domain::open_with_options(
         &directory,
         Some(&owner),

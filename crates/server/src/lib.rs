@@ -8,6 +8,7 @@ pub mod app_macos;
 pub mod app_windows;
 mod backup;
 pub mod domain;
+pub mod stun_observer;
 pub mod tls_mux;
 pub mod turn;
 pub mod web;

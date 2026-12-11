@@ -4006,6 +4006,7 @@ dependencies = [
  "objc2-foundation",
  "piik-core",
  "piik-mpd",
+ "piik-nat",
  "piik-native",
  "rcgen",
  "reqwest",

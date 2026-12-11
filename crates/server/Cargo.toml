@@ -22,6 +22,7 @@ capture = ["piik-native/capture", "dep:wry", "dep:tao", "dep:webview2-com", "dep
 piik-mpd = { path = "../mpd" }
 m3u8-rs = "=6.0.1"
 piik-core = { path = "../core", features = ["sqlite"] }
+piik-nat = { path = "../nat" }
 piik-native = { path = "../native", default-features = false }
 rtc-stun = "=0.21.2"
 rtc-turn = "=0.21.2"
