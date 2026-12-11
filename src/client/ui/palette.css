@@ -21,6 +21,7 @@
   --action-deep: var(--primary);
   --action-ink: var(--primary-ink);
   --action-text: #2055b2;
+  --brand-accent: #e77d38;
   --idle: #8ea3b8;
   --busy: #3478e5;
   /* Live decoration and readable status foreground. */
@@ -57,9 +58,11 @@
   --piik-dark-action: #f6f3eb;
   --piik-dark-action-ink: #29374a;
   --piik-dark-action-text: var(--piik-dark-action);
+  --piik-dark-brand-accent: #f29b5e;
   --piik-dark-hover: #414f67;
 }
 :root[data-theme="dark"], :root.dark {
+  color-scheme: dark;
   --wall: var(--piik-dark-wall);
   --surface-frame: #1b2029;
   --wall-2: var(--piik-dark-wall-2);
@@ -78,6 +81,7 @@
   --action-deep: var(--piik-dark-action);
   --action-ink: var(--piik-dark-action-ink);
   --action-text: var(--piik-dark-action-text);
+  --brand-accent: var(--piik-dark-brand-accent);
   --control-hover: var(--piik-dark-hover);
   --control-edge: var(--piik-dark-control-edge);
   --surface-rim: var(--piik-dark-surface-rim);

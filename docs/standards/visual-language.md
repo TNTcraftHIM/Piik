@@ -841,13 +841,14 @@ The brand mascot is named **Piika**. It keeps its own identity, separate from or
 Participant characters leave room for that distinctive presence.
 
 The App badge and favicons derive from [one SVG](../../public/favicon.svg):
-a dark navy tile, warm white television outline and small gold sparkle. The
-unfilled television, antenna, feet and wink keep the proportions of `BrandMark`;
-the badge has no filled case or separate screen. This palette stays fixed across
-system themes. The television fills the tile with optical padding so the
-surrounding tile does not make the mascot look undersized.
-At 16–24 px, the outline and open eye are strengthened, and the decorative
-sparkle and tile rim are omitted. The antenna, feet and wink stay at every size.
+a snow-white porcelain squircle tile with a subtle cool contact rim, a cobalt
+television outline over a softly lit white-to-ice screen, and a bright gold
+four-point sparkle. The television, antenna, feet and wink keep the proportions
+of `BrandMark`. This palette stays fixed across system themes. The television
+fills the tile with optical padding so the surrounding tile does not make the
+mascot look undersized.
+At 16–24 px, the outline, open eye and contact rim are strengthened, and the
+decorative sparkle is omitted. The antenna, feet and wink stay at every size.
 Each export is rendered at its target viewport and judged at actual 16/24/32/48 px
 on light and dark backgrounds rather than as an enlarged master. This follows
 [Microsoft's small-size silhouette guidance](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-design)

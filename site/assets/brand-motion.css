@@ -67,7 +67,7 @@
     /* Drawing paints on the main thread. Release composited gestures only after
        its last stroke ends, so a busy page cannot wink on an unfinished shell. */
     .lr-brand-mark:is(.is-animated, .is-once).is-drawing :is(.lr-brand-face, .lr-brand-sparkles) { visibility: hidden; }
-    .lr-brand-mark .lr-brand-antenna-motion { transform-origin: 16px 8px; }
+    .lr-brand-mark .lr-brand-antenna-motion { transform-origin: 16px 7.8px; }
     .lr-brand-mark:is(.is-animated.is-loop-intro, .is-once):not(.is-drawing) .lr-brand-antenna-motion { animation: lr-brand-antenna-wiggle 1.6s ease-in-out both; }
     .lr-brand-mark.is-animated.is-loop-active .lr-brand-antenna-motion { animation: lr-brand-antenna-wiggle 3.6s ease-in-out infinite; }
   }
@@ -132,3 +132,6 @@
 }
 .lr-brand-sparkles { stroke: #d08a22; }
 :root:is([data-theme="dark"], .dark) .lr-brand-sparkles { stroke: #f4c14d; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .lr-brand-sparkles { stroke: #f4c14d; }
+}
