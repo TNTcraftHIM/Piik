@@ -1,14 +1,13 @@
+import "./fixtures/wasm-runtime";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { snapshotSchema, type ChannelMessage, type StoredMessage } from '../src/client/channel/protocol';
 
 test('Node text conversation ignores unrelated media descriptions and retains delivery checks', async () => {
   const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
   const message = { id: randomUUID(), seq: 1, userId: user, text: 'fixture', time: 1, attachments: [] };
@@ -275,7 +274,6 @@ test('reconnect during stop preserves the socket until leave receives its reply'
 
 test('narrow conversation verification keeps authority required and records closed', async () => {
   const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
   const [host, local, binding] = Array.from({ length: 3 }, () => randomUUID());
   const address = { roomId: 'room', bindingId: binding, sender: host, recipient: local, requestId: 'reply' };
   const state = { channel: { rooms: [{ id: 'room', can: ["read"], available: true,
@@ -303,7 +301,6 @@ test('narrow conversation verification keeps authority required and records clos
 
 test('text pagination, replies and mentions use Core commands and host confirmations', async () => {
   const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
   const room = new rust.RoomHost(rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
@@ -406,7 +403,6 @@ test('text pagination, replies and mentions use Core commands and host confirmat
 
 test('text retries keep one nonce across a lost confirmation and address the current host binding', async () => {
   const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner] = Array.from({ length: 4 }, () => randomUUID());
   const policy = rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
@@ -494,7 +490,6 @@ test('text retries keep one nonce across a lost confirmation and address the cur
 
 test('text message reactions use Core counted-history nonce semantics', async () => {
   const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, user, owner] = Array.from({ length: 3 }, () => randomUUID());
   let local = randomUUID(), binding = randomUUID(), revision = 0;

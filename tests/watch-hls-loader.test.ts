@@ -1,4 +1,5 @@
-﻿import "./fixtures/wasm-runtime";
+import "./fixtures/wasm-runtime";
+import { waitUntil } from "./fixtures/wait-until";
 import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 vi.mock("../src/shared/media-resource", () => ({
@@ -92,7 +93,7 @@ test.each([
   const read = vi.fn<WatchByteReader>(async () => { throw new Error(code); });
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load(context(), config(), cb);
-  await vi.waitFor(() => expect(cb.onTimeout.mock.calls.length + cb.onError.mock.calls.length).toBe(1));
+  await waitUntil(() => expect(cb.onTimeout.mock.calls.length + cb.onError.mock.calls.length).toBe(1));
   if (report === "timeout") expect(cb.onError).not.toHaveBeenCalled();
   else {
     expect(cb.onTimeout).not.toHaveBeenCalled();
@@ -164,22 +165,22 @@ test("out-of-order windows preserve media bytes and lifetime stop cancels siblin
   };
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load(context(0, 300000), config(), cb);
-  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  await waitUntil(() => expect(pending).toHaveLength(1));
   const first = pending.shift()!;
   first.resolve(result(first.offset, first.length));
-  await vi.waitFor(() => expect(pending).toHaveLength(4));
+  await waitUntil(() => expect(pending).toHaveLength(4));
   for (const part of pending.toReversed()) part.resolve(result(part.offset, part.length));
-  await vi.waitFor(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
   expect(new Uint8Array(cb.onSuccess.mock.calls[0][0].data as ArrayBuffer)).toEqual(bytes.slice(0, 300000));
   pending.length = 0;
   const siblings = Array.from({ length: 2 }, () => ({ loader: new Loader(Hls.DefaultConfig), cb: callbacks() }));
   for (const item of siblings) item.loader.load(context(), config(), item.cb);
-  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  await waitUntil(() => expect(pending).toHaveLength(2));
   for (const part of pending.splice(0)) part.resolve(result(part.offset, part.length));
   // Each sibling reads the rest of the resource at once: both together stay within the window.
-  await vi.waitFor(() => expect(pending).toHaveLength(2 * Math.ceil((bytes.length - 65536) / 65536)));
+  await waitUntil(() => expect(pending).toHaveLength(2 * Math.ceil((bytes.length - 65536) / 65536)));
   lifetime.abort();
-  await vi.waitFor(() => expect(pending.every(part => part.signal.aborted)).toBe(true));
+  await waitUntil(() => expect(pending.every(part => part.signal.aborted)).toBe(true));
   for (const item of siblings) {
     expect(item.cb.onAbort).toHaveBeenCalledOnce(); expect(item.cb.onSuccess).not.toHaveBeenCalled(); expect(item.cb.onError).not.toHaveBeenCalled();
   }
@@ -189,9 +190,9 @@ test("only admitted UUID locators reach the Reader and source errors retain thei
   const read = vi.fn<WatchByteReader>(async () => { throw new Error("watch_source_retired"); });
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load({ ...context(), url: "https://origin.test/media.ts" }, config(), cb);
-  await vi.waitFor(() => expect(cb.onError).toHaveBeenCalledOnce()); expect(read).not.toHaveBeenCalled();
+  await waitUntil(() => expect(cb.onError).toHaveBeenCalledOnce()); expect(read).not.toHaveBeenCalled();
   const source = callbacks(); new Loader(Hls.DefaultConfig).load(context(), config(), source);
-  await vi.waitFor(() => expect(source.onError).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(source.onError).toHaveBeenCalledOnce());
   expect(source.onError.mock.calls[0][0].text).toBe("watch_source_retired");
 });
 
@@ -204,7 +205,7 @@ test("each live playlist reload consumes one complete atomic window without a st
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal);
   for (const sequence of [100, 101]) {
     const cb = callbacks(); new Loader(Hls.DefaultConfig).load({ ...context(), responseType: "text" }, config(), cb);
-    await vi.waitFor(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
     expect(cb.onSuccess.mock.calls[0][0].data).toContain(`SEQUENCE:${sequence}`);
   }
   expect(read).toHaveBeenCalledTimes(2);
@@ -215,7 +216,7 @@ test("large immutable VOD playlists are delivered in one snapshot", async () => 
   const read = vi.fn<WatchByteReader>(async () => result(0, bytes.length));
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load({ ...context(), responseType: "text" }, config(), cb);
-  await vi.waitFor(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
   expect(read.mock.calls.map(([, offset, length]) => [offset, length])).toEqual([[0, null]]);
   expect(cb.onSuccess.mock.calls[0][0].data).toBe(new TextDecoder().decode(bytes));
 });
@@ -230,7 +231,7 @@ test.each([
   });
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load({ ...context(), responseType }, config(), cb);
-  await vi.waitFor(() => expect(cb.onError).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(cb.onError).toHaveBeenCalledOnce());
   expect(cb.onError.mock.calls[0][0]).toEqual({ code: 0, text: "watch_resource_limit" });
   expect(cb.onSuccess).not.toHaveBeenCalled();
   expect(read.mock.calls.map(([, offset, length]) => [offset, length])).toEqual([[0, statLength]]);
@@ -245,7 +246,7 @@ test("HLS keeps small byte ranges from a file larger than the fragment budget", 
   });
   const lifetime = new AbortController(), Loader = createWatchHlsLoader(read, lifetime.signal), cb = callbacks();
   new Loader(Hls.DefaultConfig).load(context(310, 553), config(), cb);
-  await vi.waitFor(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(cb.onSuccess).toHaveBeenCalledOnce());
   expect(new Uint8Array(cb.onSuccess.mock.calls[0][0].data as ArrayBuffer))
     .toEqual(Uint8Array.from({ length: 243 }, (_, i) => (310 + i) % 251));
   expect(read.mock.calls.map(([, offset, length]) => [offset, length])).toEqual([[310, 243]]);
@@ -263,11 +264,11 @@ test("switching movies drops the old playlist even when its reader replies after
   const old = callbacks(), current = callbacks();
   const request = { ...context(), responseType: "text" } as LoaderContext;
   new OldLoader(Hls.DefaultConfig).load(request, config(), old);
-  await vi.waitFor(() => expect(finishOld).toBeTypeOf("function"));
+  await waitUntil(() => expect(finishOld).toBeTypeOf("function"));
   oldLifetime.abort();
   const NewLoader = createWatchHlsLoader(async () => playlist("replacement"), new AbortController().signal);
   new NewLoader(Hls.DefaultConfig).load(request, config(), current);
-  await vi.waitFor(() => expect(current.onSuccess).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(current.onSuccess).toHaveBeenCalledOnce());
   finishOld(playlist("retired"));
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(current.onSuccess.mock.calls[0][0].data).toContain("replacement.ts");

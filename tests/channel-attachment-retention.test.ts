@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { stubTransferStorage } from "./fixtures/transfer-storage";
+import { waitUntil } from "./fixtures/wait-until";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelAttachments } from "../src/client/channel/attachments";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
@@ -36,7 +37,7 @@ test("retention cancels the source when permission is withdrawn while reading", 
   }, { highWaterMark: 0 }));
 
   const result = await store.retain({ key, attachment, file }, { maxRetainedBytes: 1024, maxRetainedFiles: 8 }, () => bytesRead === 0);
-  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+  await waitUntil(() => expect(cancel).toHaveBeenCalledOnce());
   expect(bytesRead).toBeGreaterThan(0);
   expect(bytesRead).toBeLessThan(file.size);
   expect(result).toEqual({ file: null, evicted: [] });
@@ -142,7 +143,7 @@ test("a rejected replacement restores the previous file observation", async () =
     update({ fileAvailability: { observationId: first.observationId, available: [true] } });
     command.mockRejectedValueOnce(new Error("control_frame_too_large"));
     files.observe({ ...key, messageSeq: 2 });
-    await vi.waitFor(() => {
+    await waitUntil(() => {
       expect(observations()).toHaveLength(2);
       expect(files.originalAvailability(key, attachment)).toBe(true);
     });
@@ -225,7 +226,7 @@ test("gaining access to another room reads only its cached attachments and downl
     files.update("endpoint", scope, [], [room, second]);
     const expected = [[[room.id]], [[second.id]]];
     expect(vi.mocked(FileStore.prototype.list).mock.calls).toEqual(expected);
-    await vi.waitFor(() => expect(receipts.mock.calls).toEqual(expected));
+    await waitUntil(() => expect(receipts.mock.calls).toEqual(expected));
   } finally { files.reset(); vi.unstubAllGlobals(); }
 });
 
@@ -244,10 +245,10 @@ test("a pending peer read follows the committed copy and withdraws an unreadable
   try {
     files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: original }]);
     const pending = files.read(key, 2, 3);
-    await vi.waitFor(() => expect(readOriginal).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(commit).toBeTypeOf("function"));
+    await waitUntil(() => expect(readOriginal).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(commit).toBeTypeOf("function"));
     commit();
-    await vi.waitFor(async () => expect(await files.content(key, attachment, new AbortController().signal)).toBe(copy));
+    await waitUntil(async () => expect(await files.content(key, attachment, new AbortController().signal)).toBe(copy));
     const moved = new DOMException("The selected disk file moved", "NotReadableError");
     rejectRead(moved);
     await expect(pending).resolves.toEqual(new TextEncoder().encode("F89"));
@@ -255,7 +256,7 @@ test("a pending peer read follows the committed copy and withdraws an unreadable
 
     vi.spyOn(copy, "slice").mockReturnValue(slice);
     const gone = files.read(key, 2, 3);
-    await vi.waitFor(() => expect(readOriginal).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(readOriginal).toHaveBeenCalledTimes(2));
     rejectRead(moved);
     await expect(gone).rejects.toBe(moved);
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: false });
@@ -295,7 +296,7 @@ test("background downloads follow the removed message sequence and room", async 
     [key.roomId, other.roomId].map(id => ({ id, can: ["read"], available: true, reading: false })) as ChannelRoom[]);
   const downloads = keys.map(fileKey => files.download(fileKey, attachment).catch(error => error));
   try {
-    await vi.waitFor(() => expect(command.mock.calls.filter(([event]) => event.type === "file_receive" && event.enabled)).toHaveLength(3));
+    await waitUntil(() => expect(command.mock.calls.filter(([event]) => event.type === "file_receive" && event.enabled)).toHaveLength(3));
     files.removeMessages(key.roomId, seq => seq === key.messageSeq);
     expect(await downloads[0]).toMatchObject({ name: "AbortError" });
     expect(keys.map(fileKey => files.status(fileKey).busy)).toEqual([false, true, true]);
@@ -340,12 +341,12 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
     .mockResolvedValue([{ ...other, authorId: "self" }]);
   try {
     files.update("endpoint", scope, [], rooms);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ ...other.key, available: true })));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ ...other.key, available: true })));
     files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file }]);
-    await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(retain).toHaveBeenCalledOnce());
     await new Promise(resolve => setImmediate(resolve));
     files.confirmed(key.roomId, { ...message, seq: selected.key.messageSeq }, [{ id: attachment.id, attachment, file }]);
-    await vi.waitFor(() => expect(retain).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(retain).toHaveBeenCalledTimes(2));
     const staleInventory = files.retained(key.roomId);
     files.update("endpoint", scope, [], [rooms[0]]);
     files.update("endpoint", scope, [], rooms);
@@ -372,7 +373,7 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
     files.reset();
     command.mockClear();
     files.update("another-endpoint", scope, [], rooms);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(command).toHaveBeenCalledOnce());
     expect(command).toHaveBeenCalledWith({ type: "file_offer", ...other.key, sha256: attachment.sha256, available: true });
   } finally { files.reset(); }
 });
@@ -394,7 +395,7 @@ test("a host cleanup invalidates older reads and restores only through its confi
     vi.mocked(FileStore.prototype.list).mockReturnValueOnce(snapshot);
     const inventory = files.retained(key.roomId);
     const restore = files.restoreRetained(key.roomId, rows);
-    await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(retain).toHaveBeenCalledOnce());
     await expect(files.clearRetainedFor(key.roomId, "stale", 2)).rejects.toThrow("room_unavailable");
     expect(clear).not.toHaveBeenCalled();
     await files.clearRetainedFor(key.roomId, lineage, 2);
@@ -442,7 +443,7 @@ test("host cleanup switches a cached upload to the selected file and permits a l
   try {
     files.update("endpoint", scope, [], [{ id: key.roomId, available: true, can: ["read"], historyLineage: lineage }] as ChannelRoom[]);
     files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: original }]);
-    await vi.waitFor(async () => expect(await files.content(key, attachment, signal)).toBe(copy));
+    await waitUntil(async () => expect(await files.content(key, attachment, signal)).toBe(copy));
     await files.clearRetainedFor(key.roomId, lineage, key.messageSeq);
     expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "file_offer", available: false }));
     expect(await files.content(key, attachment, signal)).toBe(original);
@@ -469,7 +470,7 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
   try {
     files.confirmed(key.roomId, { ...message, seq: selected.messageSeq }, [{ id: attachment.id, attachment, file: upload }]);
     const downloaded = files.content(key, attachment, signal);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     files.complete(key);
     expect(await downloaded).toBe(file);
     expect(command).not.toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true });
@@ -532,7 +533,7 @@ test.each(["resolve", "reject"])("cancelling while the download starts permits a
   const first = files.download(key, attachment);
   void first.catch(() => {});
   try {
-    await vi.waitFor(() => expect(delivery.startDownload).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(delivery.startDownload).toHaveBeenCalledOnce());
     expect(files.status(key)).toMatchObject({ busy: true });
     files.cancelDownload(key);
     expect(files.status(key)).toMatchObject({ busy: false, outcome: "cancelled", error: null });
@@ -567,13 +568,13 @@ test.each(["attachment_unavailable", "disconnected"])("a reopened room reconcile
   try {
     files.update("new-endpoint", { domainId: "domain", userId: "reader" }, [],
       [{ id: key.roomId, can: ["read"], available: true }] as ChannelRoom[]);
-    await vi.waitFor(() => expect(files.hasSavedCopy(key, attachment)).toBe(true));
+    await waitUntil(() => expect(files.hasSavedCopy(key, attachment)).toBe(true));
     rejectOffer(new Error(code));
     if (code === "attachment_unavailable") {
-      await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(key, attachment, { forgetReceipt: true }));
+      await waitUntil(() => expect(remove).toHaveBeenCalledWith(key, attachment, { forgetReceipt: true }));
       expect(files.hasSavedCopy(key, attachment)).toBe(false);
     } else {
-      await vi.waitFor(() => expect(files.status(key).error).toBe("file_offer_failed"));
+      await waitUntil(() => expect(files.status(key).error).toBe("file_offer_failed"));
       expect(remove).not.toHaveBeenCalled();
       expect(files.hasSavedCopy(key, attachment)).toBe(true);
       await expect(files.content(key, attachment, new AbortController().signal)).resolves.toBe(file);
@@ -592,7 +593,7 @@ test("recipient cache and archive copies stay readable locally across reconnect 
   try {
     for (const endpoint of ["before-reconnect", "after-reconnect"]) {
       files.update(endpoint, scope, [], [room]);
-      await vi.waitFor(() => expect(files.originalAvailability(key, attachment)).toBe(true));
+      await waitUntil(() => expect(files.originalAvailability(key, attachment)).toBe(true));
       await expect(files.content(key, attachment, new AbortController().signal)).resolves.toBe(file);
       await expect(files.restoreRetained(key.roomId, [entry])).resolves.toBe(true);
       files.resume();
@@ -600,7 +601,7 @@ test("recipient cache and archive copies stay readable locally across reconnect 
     }
     expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: "file_offer" }));
     files.update("own-endpoint", { ...scope, userId: "uploader" }, [], [room]);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true }));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_offer", ...key, sha256: attachment.sha256, available: true }));
     await expect(files.read(key, 0, 1)).resolves.toEqual(Uint8Array.of(71));
   } finally { files.reset(); }
 });
@@ -619,7 +620,7 @@ test("a rejection from the old room writer cannot discard a source offered to it
   const scope = { domainId: "domain", userId: "reader" };
   try {
     files.update("endpoint", scope, [], [room]);
-    await vi.waitFor(() => expect(offers).toBe(1));
+    await waitUntil(() => expect(offers).toBe(1));
     files.update("endpoint", scope, [], [{ ...room, delivery: { ...room.delivery!, bindingId: "new-writer" } }]);
     rejectOldOffer(new Error("attachment_unavailable"));
     await new Promise(resolve => setImmediate(resolve));
@@ -637,7 +638,7 @@ test("a file offer failure keeps its warning until a personal download supplies 
   vi.spyOn(downloads, "downloadBlob").mockImplementation((_file, _name, options) => { report = options!; report.outcome?.("requested"); });
   try {
     files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: new File(["GIF89a"], attachment.name) }]);
-    await vi.waitFor(() => expect(files.status(key).error).toBe("file_offer_failed"));
+    await waitUntil(() => expect(files.status(key).error).toBe("file_offer_failed"));
     await files.download(key, attachment);
     expect(files.status(key)).toMatchObject({ outcome: "requested", error: null });
     report.outcome?.("started"); report.progress?.({ received: 3, total: attachment.size });
@@ -684,7 +685,7 @@ test("a platform save follows its participant across room views and ignores resu
 
     reports[1].rememberSaved?.("new");
     reports[1].outcome?.("saved");
-    await vi.waitFor(() => expect(files.hasSavedCopy(key, attachment)).toBe(true));
+    await waitUntil(() => expect(files.hasSavedCopy(key, attachment)).toBe(true));
     expect(files.status(key)).toMatchObject({ outcome: "saved", error: null });
     expect(saveReceipt).toHaveBeenCalledOnce();
     expect(saveReceipt.mock.calls[0]?.[0].receipt).toBe("new");
@@ -738,7 +739,7 @@ test.each(["in progress", "completed without retention"])("restore replaces a re
     update("old");
     const old = read(a);
     void old.catch(() => {});
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     if (phase === "completed without retention") {
       files.complete(key);
       await expect(old).resolves.toBe("AAA");
@@ -747,7 +748,7 @@ test.each(["in progress", "completed without retention"])("restore replaces a re
     await expect(read(b)).rejects.toThrow("attachment_unavailable");
     row = { ...message, attachments: [b] };
     const next = read(b), download = files.download(key, b);
-    await vi.waitFor(() => expect(getFileHandle).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(getFileHandle).toHaveBeenCalledTimes(2));
     if (phase === "in progress") await expect(old).rejects.toThrow("attachment_unavailable");
     files.complete(key);
     await expect(next).resolves.toBe("BBB");
@@ -772,7 +773,7 @@ test("restoring new bytes retires a preview receiver before its old file can fin
     const signal = new AbortController().signal;
     const preview = files.content(key, attachment, signal);
     void preview.catch(() => {});
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     await files.restoreRetained(key.roomId, [{ key, attachment: replacement, file: newFile }]);
     files.complete(key);
     await expect(preview).rejects.toThrow("attachment_unavailable");
@@ -791,13 +792,13 @@ test.each(["confirmed", "restored"])("a late %s source cannot retain over its su
   try {
     if (origin === "confirmed") files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file: old }]);
     else void files.restoreRetained(key.roomId, [{ key, attachment, file: old }]);
-    await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(retain).toHaveBeenCalledOnce());
     const allowed = retain.mock.calls[0][2]!;
     expect(allowed()).toBe(true);
     files.confirmed(key.roomId, { ...message, attachments: [successor] }, [{ id: successor.id, attachment: successor, file: next }]);
     expect(allowed()).toBe(false);
     complete({ file: old, evicted: [] });
-    await vi.waitFor(() => expect(retain).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(retain).toHaveBeenCalledTimes(2));
     expect(await files.content(key, successor, new AbortController().signal)).toBe(next);
   } finally { files.reset(); }
 });
@@ -865,14 +866,14 @@ test.each(["before", "after"])("a new room writer completes a pending download w
     files.update("endpoint", scope, [], [room("previous")]);
     const result = vi.fn();
     void files.content(key, attachment, controller.signal).then(result, result);
-    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(1));
+    await waitUntil(() => expect(receive).toHaveBeenCalledTimes(1));
     files.update("endpoint", scope, [], [room("current")]);
-    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(receive).toHaveBeenCalledTimes(2));
     if (timing === "before") rejectOldReceive(new Error("retired_writer"));
     files.update("endpoint", scope, [{ roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
       sourceId: "source", upstream: "source", downstream: [], receiving: true }], [room("current")]);
     files.write(key, 0, new TextEncoder().encode("GIF89a"));
-    await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(file));
+    await waitUntil(() => expect(result).toHaveBeenCalledExactlyOnceWith(file));
     if (timing === "after") rejectOldReceive(new Error("retired_writer"));
     await oldReceive.catch(() => {});
     expect(open).toHaveBeenCalledOnce();
@@ -884,7 +885,7 @@ test.each(["before", "after"])("a new room writer completes a pending download w
       await expect((await files.content(key, attachment, controller.signal)).text()).resolves.toBe("GIF89a");
       expect(files.progress(key)).toBeNull();
       files.reset();
-      await vi.waitFor(() => expect(removeEntry).toHaveBeenCalledOnce());
+      await waitUntil(() => expect(removeEntry).toHaveBeenCalledOnce());
     }
   } finally { controller.abort(); rejectOldReceive(new Error("retired_writer")); files.reset(); vi.unstubAllGlobals(); }
 });
@@ -899,7 +900,7 @@ test.each([
   stubTransferStorage({ getFileHandle: async () => ({ createWritable: async () => ({ abort: async () => {} }) }), removeEntry: async () => {} });
   try {
     const download = files.download(key, attachment);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     files.failed(key, code);
     await expect(download).rejects.toThrow(outcome);
     expect(files.status(key)).toMatchObject({ busy: false, error: outcome });
@@ -916,10 +917,10 @@ test("the card follows written bytes and the upstream's lane: receiving, connect
   files.update("endpoint", { domainId: "domain", userId: "self" }, [plan], [room]);
   const download = files.download(key, attachment); void download.catch(() => {});
   try {
-    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 0, state: "waiting" }));
+    await waitUntil(() => expect(files.progress(key)).toMatchObject({ received: 0, state: "waiting" }));
     // A write is evidence that bytes arrive, whoever handed the extent to the sink.
     files.write(key, 0, Uint8Array.of(1, 2));
-    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 2, state: "receiving" }));
+    await waitUntil(() => expect(files.progress(key)).toMatchObject({ received: 2, state: "receiving" }));
     lanes.delete("source"); files.peerState("source");
     expect(files.progress(key)).toMatchObject({ received: 2, state: "connecting" });
     lanes.add("source"); files.peerState("source");
@@ -938,7 +939,7 @@ test.each(["write", "peer", "start"] as const)("a %s failure reports its cause a
     const code = failure === "write" ? "file_storage_full" : "file_transfer_interrupted";
     const rejected = expect(files.download(key, attachment)).rejects.toThrow(code);
     if (failure !== "start") {
-      await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+      await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
       if (failure === "write") files.write(key, 0, Uint8Array.of(1));
       else files.failed(key, "interrupted");
     }
@@ -950,7 +951,7 @@ test.each(["write", "peer", "start"] as const)("a %s failure reports its cause a
     for (const fallback of ["channel.attachment.downloadFailed", "channel.attachment.previewFailed"] as const)
       expect(channelErrorPresentation(code, key => key, fallback).message).toBe(message);
     expect(abort).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]));
+    await waitUntil(() => expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]));
     expect(files.progress(key)).toBeNull();
   } finally { files.reset(); vi.unstubAllGlobals(); }
 });
@@ -976,7 +977,7 @@ test("cancel while waiting for a source permits retry before the old receive com
     files.update("endpoint", scope, [plan], [room]);
     const first = files.download(key, attachment);
     void first.catch(() => {});
-    await vi.waitFor(() => expect(starts).toBe(1));
+    await waitUntil(() => expect(starts).toBe(1));
     files.update("endpoint", scope, [plan], [room]);
     expect(files.progress(key)).toMatchObject({ received: 0, state: "waiting-source" });
     files.cancelDownload(key);
@@ -986,9 +987,9 @@ test("cancel while waiting for a source permits retry before the old receive com
     const retry = files.download(key, attachment);
     void retry.catch(() => {});
     await expect(first).rejects.toMatchObject({ name: "AbortError" });
-    await vi.waitFor(() => expect(starts).toBe(2));
+    await waitUntil(() => expect(starts).toBe(2));
     rejectOldReceive(new Error("retired_receive_failed"));
-    await vi.waitFor(() => expect(removeEntry).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(removeEntry).toHaveBeenCalledOnce());
     expect(cancel).toHaveBeenCalledOnce();
     expect(files.status(key)).toMatchObject({ busy: true, error: null });
     expect(files.progress(key)).toMatchObject({ received: 0 });
@@ -1020,19 +1021,19 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
   const a = files.content(key, attachment, first.signal), b = files.download(key, attachment);
   void a.catch(() => {}); void b.catch(() => {});
   try {
-    await vi.waitFor(() => expect(files.progress(key)).toEqual({ received: 0, total: attachment.size, state: "waiting" }));
+    await waitUntil(() => expect(files.progress(key)).toEqual({ received: 0, total: attachment.size, state: "waiting" }));
     expect(files.progress(key)).toBe(files.progress(key)); // Stable useSyncExternalStore snapshot.
     files.write(key, 0, Uint8Array.of(1, 2, 3));
-    await vi.waitFor(() => expect(finishWrite).toBeTypeOf("function"));
+    await waitUntil(() => expect(finishWrite).toBeTypeOf("function"));
     expect(files.progress(key)?.received).toBe(0); expect(written).not.toHaveBeenCalled();
     const firstWrite = finishWrite;
     files.write(key, 3, Uint8Array.of(4));
     const sourceGone = { ...plan, sourceId: null, upstream: null };
     files.update("endpoint", scope, [sourceGone], [room]);
     finishWrite();
-    await vi.waitFor(() => expect(files.progress(key)).toEqual({ received: 3, total: attachment.size, state: "waiting-source" }));
+    await waitUntil(() => expect(files.progress(key)).toEqual({ received: 3, total: attachment.size, state: "waiting-source" }));
     expect(written).toHaveBeenCalledWith(key, 0, 3);
-    await vi.waitFor(() => expect(finishWrite).not.toBe(firstWrite));
+    await waitUntil(() => expect(finishWrite).not.toBe(firstWrite));
     first.abort(); await expect(a).rejects.toMatchObject({ name: "AbortError" });
     expect(files.progress(key)?.received).toBe(3); expect(cancel).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: false });
@@ -1044,7 +1045,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     expect(files.progress(key)).toMatchObject({ received: 3, state: "connecting" });
     const queuedWrite = finishWrite;
     queuedWrite();
-    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 4, state: "connecting" }));
+    await waitUntil(() => expect(files.progress(key)).toMatchObject({ received: 4, state: "connecting" }));
     // The newly selected upstream may already have an open room connection: written bytes and an open lane say receiving.
     files.update("endpoint", scope, [plan], [room]);
     expect(files.progress(key)).toMatchObject({ received: 4, state: "receiving" });
@@ -1054,10 +1055,10 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     expect(files.progress(key)).toMatchObject({ received: 4, state: "connecting" });
     openPeers.add("alternate");
     files.write(key, 4, Uint8Array.of(4));
-    await vi.waitFor(() => expect(finishWrite).not.toBe(queuedWrite));
+    await waitUntil(() => expect(finishWrite).not.toBe(queuedWrite));
     const resumedWrite = finishWrite;
     resumedWrite();
-    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 5, state: "receiving" }));
+    await waitUntil(() => expect(files.progress(key)).toMatchObject({ received: 5, state: "receiving" }));
     files.update("endpoint", scope, [alternate], [room]);
     expect(files.progress(key)).toMatchObject({ received: 5, state: "receiving" });
     openPeers.delete("alternate");
@@ -1069,7 +1070,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     files.peerState("alternate");
     expect(files.progress(key)).toMatchObject({ received: 5, state: "receiving" });
     files.write(key, 0, Uint8Array.of(1, 2, 3));
-    await vi.waitFor(() => expect(finishWrite).not.toBe(resumedWrite));
+    await waitUntil(() => expect(finishWrite).not.toBe(resumedWrite));
     const oldWrite = finishWrite;
     const cancellationSnapshots: boolean[] = [];
     const unsubscribe = files.subscribe(() => cancellationSnapshots.push(files.status(key).busy));
@@ -1086,7 +1087,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     expect(cancellationSnapshots).toContain(false);
     expect(cancellationSnapshots).not.toContain(true);
     expect(files.progress(key)).toBeNull();
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(retiredCancels));
+    await waitUntil(() => expect(cancel).toHaveBeenCalledTimes(retiredCancels));
     if (retirement === "revoke") {
       await expect(files.content(key, attachment, new AbortController().signal)).rejects.toThrow("room_unavailable");
       files.update("new-endpoint", scope, [alternate], [room]);
@@ -1094,18 +1095,18 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     const retry = files.download(key, attachment);
     void retry.catch(() => {});
     await expect(b).rejects.toMatchObject({ name: "AbortError" });
-    await vi.waitFor(() => expect(files.progress(key)).toEqual({ received: 0, total: attachment.size, state: "waiting" }));
+    await waitUntil(() => expect(files.progress(key)).toEqual({ received: 0, total: attachment.size, state: "waiting" }));
     expect(remove).not.toHaveBeenCalled();
     expect(removeSession).not.toHaveBeenCalled();
     oldWrite();
-    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
-    if (retirement === "identity switch") await vi.waitFor(() => expect(removeSession).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(remove).toHaveBeenCalledOnce());
+    if (retirement === "identity switch") await waitUntil(() => expect(removeSession).toHaveBeenCalledOnce());
     expect(files.progress(key)).toEqual({ received: 0, total: attachment.size, state: "waiting" });
     expect(written).toHaveBeenCalledTimes(3);
     expect(cancel).toHaveBeenCalledTimes(retiredCancels);
     expect(save).not.toHaveBeenCalled();
     files.write(key, 0, new TextEncoder().encode("GIF89a"));
-    await vi.waitFor(() => expect(finishWrite).not.toBe(oldWrite));
+    await waitUntil(() => expect(finishWrite).not.toBe(oldWrite));
     finishWrite();
     await retry;
     expect(save).toHaveBeenCalledExactlyOnceWith(file, attachment.name, expect.anything());
@@ -1129,9 +1130,9 @@ test.each(["cancel", "revoke"])("a retired download cannot retain its OPFS file 
   const pending = files.download(key, attachment);
   void pending.catch(() => {});
   try {
-    await vi.waitFor(() => expect(delivery.startDownload).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(delivery.startDownload).toHaveBeenCalledOnce());
     files.complete(key);
-    await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(retain).toHaveBeenCalledOnce());
     expect(files.progress(key)?.state).toBe("finishing");
     if (retirement === "cancel") files.cancelDownload(key);
     else {
@@ -1141,10 +1142,10 @@ test.each(["cancel", "revoke"])("a retired download cannot retain its OPFS file 
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     const retry = files.download(key, attachment);
     void retry.catch(() => {});
-    await vi.waitFor(() => expect(getFileHandle).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(getFileHandle).toHaveBeenCalledTimes(2));
     expect(retain.mock.calls[0][2]?.()).toBe(false);
     commit();
-    await vi.waitFor(() => expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]));
+    await waitUntil(() => expect(removeEntry).toHaveBeenCalledExactlyOnceWith(getFileHandle.mock.calls[0][0]));
     expect(files.progress(key)?.state).toBe("waiting");
     expect(save).not.toHaveBeenCalled();
   } finally { commit?.(); files.reset(); vi.unstubAllGlobals(); }
@@ -1218,7 +1219,7 @@ test("a late receive timeout preserves the completed session file until cache cl
   try {
     const signal = new AbortController().signal;
     const read = files.content(key, attachment, signal);
-    await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
+    await waitUntil(() => expect(command).toHaveBeenCalledWith({ type: "file_receive", ...key, enabled: true }));
     files.update("endpoint", { domainId: "domain", userId: "self" }, [{
       roomId: key.roomId, messageSeq: key.messageSeq, attachment, authorId: "author",
       sourceId: "source", upstream: "source", downstream: [], receiving: true,

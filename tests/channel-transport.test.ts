@@ -1,5 +1,6 @@
 import * as browserDiagnostics from "../src/client/lib/debug";
 import { afterEach, expect, test, vi } from "vitest";
+import { waitUntil } from "./fixtures/wait-until";
 import type { ChannelSignal, PictureSignal } from "../src/client/channel/protocol";
 import { ChannelTransport } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
@@ -112,12 +113,12 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
     transport.signal({ exchangeId: "accepted", description: {
       type: "offer", sdp: `v=0\r\na=${ordinary.candidate}\r\na=end-of-candidates\r\n`,
     } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "accepted" })));
+    await waitUntil(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "accepted" })));
     transport.signal({ candidate: { ...ordinary, usernameFragment: "unmatched-generation", origin: "linear" } });
     transport.signal({ candidate: ordinary });
     transport.signal({ candidate: ordinary });
     transport.signal({ candidate: { candidate: "" } });
-    await vi.waitFor(() => expect(addIceCandidate).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(addIceCandidate).toHaveBeenCalledTimes(3));
     transport.close();
     finishEndMarker();
 
@@ -167,7 +168,7 @@ test("withdrawing one receiver samples its old tracks while the shared pair stay
   });
   const assign = async (exchangeId: string, bindings: ChannelSignal["tracks"]) => {
     transport.signal({ exchangeId, description: { type: "offer", sdp: "offer" }, tracks: bindings });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId })));
+    await waitUntil(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId })));
   };
   try {
     await assign("initial", tracks);
@@ -199,7 +200,7 @@ test.each([["no picture", false], ["a live picture and its sound", true]] as con
   try {
     transport.setOutgoing(outputs);
     transport.signal({ exchangeId: "established", description: { type: "offer", sdp: "offer" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "established" })));
+    await waitUntil(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "established" })));
     const report = JSON.parse(await browserDiagnostics.exportBrowserDebug());
     const applied = report.events.findLast((record: { event: string }) => record.event === "description-applied");
     expect(applied.details).toMatchObject({ sdpType: "offer", exchangeId: "established",
@@ -211,7 +212,7 @@ test.each([["no picture", false], ["a live picture and its sound", true]] as con
     source.addTrack(addition);
     transport.setOutgoing(outputs);
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", expect.any(DOMException), expect.objectContaining({ flows: ["screen"] })));
+    await waitUntil(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", expect.any(DOMException), expect.objectContaining({ flows: ["screen"] })));
 
     expect(transport.pc.getSenders().filter(sender => sender.track)).toEqual(establishedPicture ? established : []);
     expect(wrapper.getTracks()).toEqual(establishedPicture ? [picture, audio] : []);
@@ -292,7 +293,7 @@ test.each([["current", "exchange", "missing-receiver"], ["obsolete", "prior", un
         tracks: [{ flowId: "flow", streamId: "floor" }],
         picture: { flowId: "flow", streamId: "trial", exchangeId: pictureExchange, state: "offered" },
       });
-      await vi.waitFor(() => expect(send).toHaveBeenCalledWith(
+      await waitUntil(() => expect(send).toHaveBeenCalledWith(
         expect.objectContaining({ exchangeId: caseExchange }),
       ));
       const report = await browserDiagnostics.exportBrowserDebug();
@@ -325,11 +326,11 @@ test.each([
       expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
       picture.currentDirection = "inactive";
       transport.signal({ exchangeId: "muted", description: { type: "offer", sdp: "offer" }, tracks: [] });
-      await vi.waitFor(() => expect(send.mock.lastCall![0]).toMatchObject({ exchangeId: "muted", description: { type: "answer" } }));
+      await waitUntil(() => expect(send.mock.lastCall![0]).toMatchObject({ exchangeId: "muted", description: { type: "answer" } }));
     }
     pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", expect.any(DOMException),
+    await waitUntil(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", expect.any(DOMException),
       expect.objectContaining({ flows: confirmedFirst ? [] : ["screen"] })));
     expect(outgoingFailed.mock.calls).toEqual(confirmedFirst ? [] : [["screen"]]);
     expect(picture.stop).toHaveBeenCalledTimes(confirmedFirst ? 0 : 1);
@@ -383,7 +384,7 @@ function sharedScreen(codecs: RTCRtpCodec[] = [vp8, h264, av1], videoPool?: Brow
   const offer = async (): Promise<ChannelSignal> => {
     const sent = send.mock.calls.length;
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     return send.mock.lastCall![0];
   };
   const answer = (to: ChannelSignal, picture?: PictureSignal) =>
@@ -396,7 +397,7 @@ async function offeredPicture(codecs?: RTCRtpCodec[], codec?: BrowserVideoCodecP
   const context = sharedScreen(codecs), { add, publish, offer, answer } = context;
   publish("offer", codec);
   answer(await offer());
-  await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+  await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
   const offered = await offer();
   return { ...context, offered, picture: offered.picture!, candidate: add.mock.results[2].value,
     flow: { flowId: "screen", streamId: add.mock.calls[0][1].streams![0].id }, better: { flowId: "screen", streamId: add.mock.calls[2][1].streams![0].id } };
@@ -413,19 +414,19 @@ test("a better picture that falls due while this side makes an offer goes whole 
     pc.createOffer = vi.fn(() => new Promise<RTCSessionDescriptionInit>(resolve => { finish = () => resolve({ type: "offer", sdp: "offer" }); }));
     const sent = send.mock.calls.length;
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(pc.createOffer).toHaveBeenCalled());
+    await waitUntil(() => expect(pc.createOffer).toHaveBeenCalled());
     publish();
     pc.createOffer = immediate;
     finish();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     const first: ChannelSignal = send.mock.lastCall![0];
     expect(first.picture).toBeUndefined();
 
     answer(first);
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const offered = await offer();
     answer(offered, { ...offered.picture!, state: "accepted" });
-    await vi.waitFor(() => expect(add.mock.results[2].value.sender.track).not.toBeNull());
+    await waitUntil(() => expect(add.mock.results[2].value.sender.track).not.toBeNull());
   } finally { transport.close(); }
 });
 
@@ -441,13 +442,13 @@ test("a viewer that shows a screen is offered AV1 beside it, and the screen move
     const ceiling = () => candidate.sender.getParameters().encodings[0].maxBitrate;
     expect(add.mock.calls[2][1].sendEncodings![0].maxBitrate).toBe(1_000_000);
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     publish("offer", undefined, 15);
-    await vi.waitFor(() => expect(candidate.sender.getParameters().encodings[0].maxFramerate).toBe(15));
+    await waitUntil(() => expect(candidate.sender.getParameters().encodings[0].maxFramerate).toBe(15));
     expect(ceiling()).toBe(1_000_000);
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...picture, state: "presented" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     // The picture it now is takes the flow's ceiling.
     expect(ceiling()).toBe(4_000_000);
 
@@ -466,10 +467,10 @@ test("a screen moved to AV1 and then set to a manual family returns to AV1 throu
   const chosen = () => candidate.sender.getParameters().encodings[0].codec;
   try {
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...picture, state: "presented" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     answer(send.mock.lastCall![0]);
 
     // The automatic choice leaves the picture its viewer proved where it is.
@@ -484,7 +485,7 @@ test("a screen moved to AV1 and then set to a manual family returns to AV1 throu
     publish();
     expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
     expect(chosen()).toEqual(h264);
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
     const again = await offer();
     expect(again.picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
 
@@ -510,8 +511,8 @@ test("a sender that makes H265 offers it first, and AV1 once the viewer's answer
     // The viewer took the candidate's media section and negotiated no H265 in it.
     knows(vp8, h264, av1);
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    await waitUntil(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
     expect(add.mock.calls[3][1].sendEncodings).toEqual([expect.objectContaining({ codec: av1 })]);
     // One offer withdraws the first candidate and carries the next.
     const next = await offer();
@@ -519,7 +520,7 @@ test("a sender that makes H265 offers it first, and AV1 once the viewer's answer
 
     // AV1 is the last family: once the viewer has judged it too, the screen stays as it is.
     answer(next);
-    await vi.waitFor(() => expect(add.mock.results[3].value.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add.mock.results[3].value.stop).toHaveBeenCalledOnce());
     answer(await offer());
     expect((await offer()).picture).toBeUndefined();
     expect(add).toHaveBeenCalledTimes(4);
@@ -534,15 +535,15 @@ test("a candidate is held to a quarter of what its floor is granted where the pa
     Object.assign(add.mock.results[0].value.sender, { getStats: async () => new Map([["floor",
       { id: "floor", type: "outbound-rtp", kind: "video", targetBitrate: 1_200_000 }]]) });
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const candidate = add.mock.results[2].value, offered = await offer();
     expect(add.mock.calls[2][1].sendEncodings![0].maxBitrate).toBe(300_000);
 
     // The trial keeps that ceiling when its flow is given other settings meanwhile.
     answer(offered, { ...offered.picture!, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     publish("offer", undefined, 15);
-    await vi.waitFor(() => expect(candidate.sender.getParameters().encodings[0].maxFramerate).toBe(15));
+    await waitUntil(() => expect(candidate.sender.getParameters().encodings[0].maxFramerate).toBe(15));
     expect(candidate.sender.getParameters().encodings[0].maxBitrate).toBe(300_000);
   } finally { transport.close(); }
 });
@@ -558,11 +559,11 @@ test("a candidate outside the encoding pool sends through the ordinary video sen
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const candidate = add.mock.results[2].value.sender;
     const offered = await offer();
     answer(offered, { ...offered.picture!, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.track?.kind).toBe("video"));
+    await waitUntil(() => expect(candidate.track?.kind).toBe("video"));
     expect(candidate.getParameters().encodings[0].codec).toMatchObject({ mimeType: "video/H265" });
     expect(createElement).toHaveBeenCalledTimes(1);
     expect(create.mock.calls).toHaveLength(1);
@@ -582,18 +583,18 @@ test("a pool that may encode for a candidate is given the trial's ceiling, and t
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const floor = add.mock.results[0].value.sender, candidate = add.mock.results[2].value.sender, offered = await offer();
     answer(offered, { ...offered.picture!, state: "accepted" });
-    await vi.waitFor(() => expect(asked.get(candidate)).toBeDefined());
+    await waitUntil(() => expect(asked.get(candidate)).toBeDefined());
     publish("offer", undefined, 15);
-    await vi.waitFor(() => expect(asked.get(candidate)!.length).toBeGreaterThan(1));
+    await waitUntil(() => expect(asked.get(candidate)!.length).toBeGreaterThan(1));
     expect(new Set(asked.get(candidate))).toEqual(new Set([1_000_000]));
     expect(new Set(asked.get(floor))).toEqual(new Set([4_000_000]));
 
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...offered.picture!, state: "presented" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(asked.get(candidate)!.at(-1)).toBe(4_000_000);
   } finally { transport.close(); }
 });
@@ -629,13 +630,13 @@ test("an explicit edit of a screen's settings withdraws the better picture on tr
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const floor = add.mock.results[0].value, candidate = add.mock.results[2].value, offered = await offer();
     answer(offered, { ...offered.picture!, state: "accepted" });
-    await vi.waitFor(() => expect(members.has(candidate.sender)).toBe(true));
+    await waitUntil(() => expect(members.has(candidate.sender)).toBe(true));
 
     const edit = transport.configureVideo("screen", { ...profile(), maxBitrate: 800_000 });
-    await vi.waitFor(() => expect(members.get(floor.sender)!.asked).toContain(800_000));
+    await waitUntil(() => expect(members.get(floor.sender)!.asked).toContain(800_000));
     // The viewer shows the candidate while the pool is still taking the edit: its word is read a queue turn before the pool answers.
     transport.signal({ picture: { ...offered.picture!, state: "presented" } });
     await transport.configureAudio("screen", 96_000);
@@ -646,7 +647,7 @@ test("an explicit edit of a screen's settings withdraws the better picture on tr
     expect(floor.stop).not.toHaveBeenCalled();
     expect(candidate.stop).toHaveBeenCalledOnce();
     expect(members.get(floor.sender)!.asked).toEqual([4_000_000, 800_000]);
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
     expect(add.mock.calls[3][1].sendEncodings![0].maxBitrate).toBe(200_000);
   } finally { transport.close(); }
 });
@@ -672,10 +673,10 @@ test.each([
   const family = () => candidate.sender.getParameters().encodings[0].codec;
   try {
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...picture, state: "presented" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     answer(send.mock.lastCall![0]);
     expect(family()).toEqual(h265);
     if (ends === vp8) knows(vp8, h265, av1);
@@ -693,7 +694,7 @@ test.each([
     // The floor's family is one the sender negotiated beside the better picture, so the section stays.
     expect(candidate.stop).not.toHaveBeenCalled();
     if (ends === h264) {
-      await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+      await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
       expect(add.mock.calls[3][1].sendEncodings![0]).toMatchObject({ codec: av1 });
     } else expect(add).toHaveBeenCalledTimes(3);
   } finally { transport.close(); }
@@ -716,15 +717,15 @@ test("a better picture a pool's producer encodes returns on that producer's repo
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const candidate = add.mock.results[2].value, offered = await offer();
     // The sender's own report would say nothing of the producer.
     candidate.sender.getStats = vi.fn(async () => new Map());
     answer(offered, { ...offered.picture!, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...offered.picture!, state: "presented" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     const family = () => candidate.sender.getParameters().encodings[0].codec;
     await vi.advanceTimersByTimeAsync(30_000);
     // A replacement or a pending selection leaves no producer to vouch, and the next producer starts its own run.
@@ -745,7 +746,7 @@ test("editing another screen keeps the active picture trial and its source audio
   const second = new MediaStream([track("video")]);
   try {
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     const audio = add.mock.results[1].value.sender.track;
     transport.setOutgoing(new Map([
       ["screen", { kind: "screen", stream: source, codec: automaticVideoCodecPreference("h264"), better: "offer", profile: profile() }],
@@ -756,7 +757,7 @@ test("editing another screen keeps the active picture trial and its source audio
     expect(add.mock.results[1].value.sender.track).toBe(audio);
     expect(add.mock.results[3].value.sender.getParameters().encodings[0]).toMatchObject({ maxBitrate: 1_800_000, maxFramerate: 24 });
     transport.signal({ picture: { ...picture, state: "presented" } });
-    await vi.waitFor(() => expect(add.mock.results[0].value.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add.mock.results[0].value.stop).toHaveBeenCalledOnce());
     expect(candidate.stop).not.toHaveBeenCalled();
     expect(add.mock.results[1].value.sender.track).toBe(audio);
   } finally { transport.close(); }
@@ -783,12 +784,12 @@ test.each([
       answer(offered);
     } else {
       answer(offered, { ...picture, state: "accepted" });
-      await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+      await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
       if (ending.startsWith("the viewer's failure")) transport.signal({ picture: { ...picture, state: "failed" } });
       else if (ending === "the end of its wait") vi.advanceTimersByTime(SCREEN_PREPARE_MS);
       else publish("hold");
     }
-    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(candidate.stop).toHaveBeenCalledOnce());
     const withdrawn = await offer();
     expect(withdrawn).toMatchObject({ tracks: [flow] });
     expect(withdrawn.picture).toBeUndefined();
@@ -801,7 +802,7 @@ test.each([
     if (changed) publish("hold", undefined, 15);
     else publish(meanwhile);
     publish(undefined, undefined, changed ? 15 : 30);
-    if (again) await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    if (again) await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
     expect((await offer()).picture?.state).toBe(again ? "offered" : undefined);
   } finally { transport.close(); }
 });
@@ -812,7 +813,7 @@ test("a better picture whose sender cannot take the picture is withdrawn, and th
   candidate.sender.replaceTrack = async () => { throw new DOMException("refused", "InvalidModificationError"); };
   try {
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(candidate.stop).toHaveBeenCalledOnce());
     expect(copy).toHaveBeenCalledOnce();
     expect(copy.mock.results[0].value.stop).toHaveBeenCalled();
   } finally { transport.close(); }
@@ -823,15 +824,15 @@ test("a confirmed trial tells the viewer it ended after an unrelated local offer
   const pc = transport.pc as unknown as { createOffer(): Promise<RTCSessionDescriptionInit> };
   try {
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     const sent = send.mock.calls.length;
     const failure = new DOMException("local offer refused", "OperationError");
     pc.createOffer = vi.fn(pc.createOffer).mockRejectedValueOnce(failure);
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", failure,
+    await waitUntil(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", failure,
       expect.objectContaining({ flows: [] })));
     transport.signal({ picture: { ...picture, state: "failed" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(candidate.stop).toHaveBeenCalledOnce();
     expect(send.mock.lastCall![0].tracks).toEqual([flow]);
     expect(send.mock.lastCall![0].picture).toBeUndefined();
@@ -844,10 +845,10 @@ test("a better picture this side cannot offer is withdrawn and not tried again, 
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
     publish();
     expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
     expect(add).toHaveBeenCalledTimes(3);
@@ -863,17 +864,17 @@ test("a better picture that falls due after a failed local offer is offered with
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     const make = pc.createOffer;
     pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
     pc.createOffer = make;
     const sent = send.mock.calls.length;
     // Other settings are judged anew.
     publish("offer", undefined, 60);
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(send.mock.lastCall![0].picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
   } finally { transport.close(); }
 });
@@ -886,8 +887,8 @@ test("a better picture whose offer this side gives way on is withdrawn and offer
     pc.signalingState = "have-local-offer";
     pc.setRemoteDescription = async () => { pc.signalingState = "stable"; };
     transport.signal({ exchangeId: "crossing", description: { type: "offer", sdp: "offer" }, tracks: [] });
-    await vi.waitFor(() => expect(candidate.stop).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
+    await waitUntil(() => expect(candidate.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(4));
     expect((await offer()).picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
   } finally { transport.close(); }
 });
@@ -911,19 +912,19 @@ test.each([
   const settled = async () => {
     const sent = send.mock.calls.length;
     transport.resync();
-    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(sent));
+    await waitUntil(() => expect(send.mock.calls.length).toBeGreaterThan(sent));
   };
   /** An exchange the viewer begins, answered with what the sender's flow names. */
   const own = async (tracks: NonNullable<ChannelSignal["tracks"]>) => {
     const sent = send.mock.calls.length;
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     transport.signal({ exchangeId: send.mock.lastCall![0].exchangeId, description: { type: "answer", sdp: "answer" }, tracks });
     await settled();
   };
   try {
     transport.signal({ exchangeId: "offered", description: { type: "offer", sdp: "offer" }, tracks: [flow], picture: offered });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ picture: { ...offered, state: "accepted" } })));
+    await waitUntil(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ picture: { ...offered, state: "accepted" } })));
 
     transport.setOutgoing(new Map([["voice", { kind: "voice", stream: new MediaStream([track("audio")]) }]]));
     await own([flow]);
@@ -1013,7 +1014,7 @@ test("replacing the source starts a new limitation interval on the retained send
     const previousTrack = sender.track;
     const replacement = track("video");
     transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([replacement]) }]]));
-    await vi.waitFor(() => expect(sender.track).not.toBe(previousTrack));
+    await waitUntil(() => expect(sender.track).not.toBe(previousTrack));
     sender.getStats = async () => report(2000, 2);
     const result = await transport.screenLimited("screen");
     expect(result).toBeNull();
@@ -1038,12 +1039,12 @@ test.each([["AV1", av1], ["HEVC", h265]] as const)("quality windows follow the s
     expect(await transport.screenLimited("screen")).toEqual([1_000, 2_000, true]);
 
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     expect(await transport.screenLimited("screen")).toEqual([1_000, 2_000, true]);
     expect(trialStats).not.toHaveBeenCalled();
 
     transport.signal({ picture: { ...picture, state: "presented" } });
-    await vi.waitFor(() => expect(add.mock.results[0].value.stop).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(add.mock.results[0].value.stop).toHaveBeenCalledOnce());
     const floorReads = floorStats.mock.calls.length;
     expect(await transport.screenLimited("screen")).toBeNull();
     expect(floorStats).toHaveBeenCalledTimes(floorReads);
@@ -1071,7 +1072,7 @@ test.each([
   const offered: PictureSignal = { flowId: "screen", streamId: stream.id, exchangeId: "offered", state: "offered" };
   try {
     transport.signal({ exchangeId: "offered", description: { type: "offer", sdp: "offer" }, tracks: [{ flowId: "screen", streamId: "first" }], picture: offered });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "offered" })));
+    await waitUntil(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "offered" })));
     const answered: ChannelSignal = send.mock.calls.find(([signal]) => signal.exchangeId === "offered")![0];
     if (payloadTypes === undefined) {
       expect(picture).not.toHaveBeenCalled();
@@ -1101,10 +1102,10 @@ test.each(["replace source", "manual edit", "pause"] as const)(
     };
     try {
       answer(offered, { ...picture, state: "accepted" });
-      await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+      await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
       const sent = send.mock.calls.length;
       transport.signal({ picture: { ...picture, state: "presented" } });
-      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+      await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
       answer(send.mock.lastCall![0]);
       await vi.advanceTimersByTimeAsync(40_000);
       expect(candidate.sender.getParameters().encodings[0].codec).toEqual(h265);
@@ -1139,10 +1140,10 @@ test("a return decided on before a pause is not made after it", async () => {
     qualityLimitationReason: "cpu", qualityLimitationDurations: { none: 0, bandwidth: 0, cpu: (Date.now() - began) / 1000, other: 0 } }]]);
   try {
     answer(offered, { ...picture, state: "accepted" });
-    await vi.waitFor(() => expect(candidate.sender.track).not.toBeNull());
+    await waitUntil(() => expect(candidate.sender.track).not.toBeNull());
     const sent = send.mock.calls.length;
     transport.signal({ picture: { ...picture, state: "presented" } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     answer(send.mock.lastCall![0]);
     await vi.advanceTimersByTimeAsync(40_000);
     // Another sender's operation holds the queue while the run completes.
@@ -1188,7 +1189,7 @@ test("a Native receiver is declared each better picture in the sender's order, a
     expect(declared.picture).toBeUndefined();
     answer(declared);
     transport.signal({ exchangeId: "unasked", description: { type: "offer", sdp: "offer" }, tracks: [] });
-    await vi.waitFor(() => expect(transport.pc.localDescription?.type).toBe("answer"));
+    await waitUntil(() => expect(transport.pc.localDescription?.type).toBe("answer"));
     expect([hevc.sender.track, film.sender.track]).toEqual([null, null]);
     // What it has not asked for sends nothing, so the flow's rate is its floor's and its sound's.
     expect(transport.outgoingRateSenders("screen")).toHaveLength(2);
@@ -1196,7 +1197,7 @@ test("a Native receiver is declared each better picture in the sender's order, a
     // It asks for one by its own offer, and the answer to that starts the one it asked for.
     film.currentDirection = "sendonly";
     transport.signal({ exchangeId: "asked", description: { type: "offer", sdp: "offer" }, tracks: [] });
-    await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    await waitUntil(() => expect(film.sender.track).not.toBeNull());
     expect(hevc.sender.track).toBeNull();
     expect(transport.outgoingRateSenders("screen").map(({ sender }) => sender)).toContain(film.sender);
     expect(add).toHaveBeenCalledTimes(4);
@@ -1213,7 +1214,7 @@ test("a supply the receiver's answer rejects is withdrawn alone and not declared
     const sent = send.mock.calls.length;
     answer(await offer());
     // The flow names one stream fewer, so this side offers again by itself.
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 2));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 2));
     const next: ChannelSignal = send.mock.lastCall![0];
     expect(next.tracks).toEqual([flow, supplies[1]]);
     expect(hevc.stop).toHaveBeenCalledOnce();
@@ -1246,18 +1247,18 @@ test("a loaded supply withdraws its declaration after an unrelated local offer f
     // The receiver asked for AV1 and left H265.
     hevc.currentDirection = "inactive";
     answer(await offer());
-    await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    await waitUntil(() => expect(film.sender.track).not.toBeNull());
     const sent = send.mock.calls.length;
     const failure = new DOMException("local offer refused", "OperationError");
     pc.createOffer = vi.fn(pc.createOffer).mockRejectedValueOnce(failure);
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", failure,
+    await waitUntil(() => expect(warning).toHaveBeenCalledWith("webrtc", "local-offer-failed", failure,
       expect.objectContaining({ flows: [] })));
     await vi.advanceTimersByTimeAsync(38_000);
     expect(film.stop).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(6_000);
     expect(film.stop).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(send.mock.lastCall![0].tracks).toEqual([flow, supplies[0]]);
     expect(add).toHaveBeenCalledTimes(4);
     expect(hevc.stop).not.toHaveBeenCalled();
@@ -1280,7 +1281,7 @@ test("supplies declared or withdrawn after a failed local offer are offered, and
     expect(add).toHaveBeenCalledTimes(4);
     const firstRefusal = refuse();
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(add.mock.results.slice(2).map(result => result.value.stop.mock.calls.length)).toEqual([1, 1]));
+    await waitUntil(() => expect(add.mock.results.slice(2).map(result => result.value.stop.mock.calls.length)).toEqual([1, 1]));
     const sent = send.mock.calls.length;
 
     // The same source at the same settings is judged: nothing is declared and nothing offered.
@@ -1295,7 +1296,7 @@ test("supplies declared or withdrawn after a failed local offer are offered, and
     // Other settings are judged anew, and their declarations go out without the connection asking.
     publish("hold", undefined, 60);
     expect(add).toHaveBeenCalledTimes(6);
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     const declared: ChannelSignal = send.mock.lastCall![0];
     expect(declared.tracks).toEqual([stream(0), { ...stream(4), family: "h265" }, { ...stream(5), family: "av1" }]);
     const [hevc, film] = add.mock.results.slice(4).map(result => result.value);
@@ -1305,13 +1306,13 @@ test("supplies declared or withdrawn after a failed local offer are offered, and
     // An offer that fails with nothing new of theirs leaves them declared, and a fixed format withdraws them aloud.
     const refused = refuse();
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(refused).toHaveBeenCalled());
+    await waitUntil(() => expect(refused).toHaveBeenCalled());
     await settled();
     pc.createOffer = make;
     expect([hevc.stop, film.stop].map(spy => spy.mock.calls.length)).toEqual([0, 0]);
     publish(null, manualVideoCodecPreference("h264"));
     expect([hevc.stop, film.stop].map(spy => spy.mock.calls.length)).toEqual([1, 1]);
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 2));
+    await waitUntil(() => expect(send).toHaveBeenCalledTimes(sent + 2));
     expect(send.mock.lastCall![0].tracks).toEqual([stream(0)]);
     expect(outgoingFailed).not.toHaveBeenCalled();
   } finally { transport.close(); }
@@ -1333,13 +1334,13 @@ test("a supply its receiver gives up is left out of the flow's rate and unread, 
   const ask = async (exchangeId: string, direction: "sendonly" | "inactive") => {
     film.currentDirection = direction;
     transport.signal({ exchangeId, description: { type: "offer", sdp: "offer" }, tracks: [] });
-    await vi.waitFor(() => expect(send.mock.lastCall![0]).toMatchObject({ exchangeId, description: { type: "answer" } }));
+    await waitUntil(() => expect(send.mock.lastCall![0]).toMatchObject({ exchangeId, description: { type: "answer" } }));
   };
   const rated = () => transport.outgoingRateSenders("screen").map(({ sender }) => sender);
   try {
     hevc.currentDirection = "inactive";
     answer(await offer());
-    await vi.waitFor(() => expect(film.sender.track).not.toBeNull());
+    await waitUntil(() => expect(film.sender.track).not.toBeNull());
     const picture = film.sender.track;
     await vi.advanceTimersByTimeAsync(30_000);
 
@@ -1375,7 +1376,7 @@ test("sender Auto nomination filters all negotiated profiles and admits survivin
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     // Rejected codecs[0] does not discard surviving codecs[1], and powerEfficient: false with smooth: true is accepted.
     expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265Smooth })]);
     expect(encodingInfo.mock.calls.map(([cfg]) => cfg.video?.contentType)).toEqual([
@@ -1398,7 +1399,7 @@ test("sender Auto supply declaration filters all negotiated profiles and skips o
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265Smooth })]);
     expect(encodingInfo.mock.calls.map(([cfg]) => cfg.video?.contentType)).toEqual([
       `${h265Rejected.mimeType}; ${h265Rejected.sdpFmtpLine}`,
@@ -1419,7 +1420,7 @@ test("sender Auto nomination skips better codecs when MediaCapabilities reports 
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: av1 })]);
     expect(encodingInfo.mock.calls.map(([cfg]) => cfg.video?.contentType)).toEqual([
       `${h265.mimeType}; ${h265.sdpFmtpLine}`,
@@ -1435,7 +1436,7 @@ test("sender Auto nomination stays on H264 when MediaCapabilities reports no smo
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(encodingInfo).toHaveBeenCalledTimes(2));
+    await waitUntil(() => expect(encodingInfo).toHaveBeenCalledTimes(2));
     expect(await transport.configureVideoCodec("screen", "h264", BETTER_VIDEO_CODECS)).toEqual(["applied"]);
     expect(add).toHaveBeenCalledTimes(2);
   } finally { transport.close(); }
@@ -1466,7 +1467,7 @@ test("receiver admits incoming picture offer without a decoder prediction when t
       tracks: [{ flowId: "screen", streamId: floorStream.id }],
       picture: offered,
     });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "mc-unknown" })));
+    await waitUntil(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "mc-unknown" })));
     const answered: ChannelSignal = send.mock.calls.find(([signal]) => signal.exchangeId === "mc-unknown")![0];
     // Receiver track dimensions and frame rate do not reveal the sender's bitrate ceiling.
     expect(decodingInfo).not.toHaveBeenCalled();
@@ -1483,7 +1484,7 @@ test("sender Auto uses negotiated live proof when source settings are incomplete
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     expect(encodingInfo).not.toHaveBeenCalled();
     expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265 })]);
   } finally { transport.close(); }
@@ -1498,10 +1499,10 @@ test("picture nomination rechecks the current codec mode after an Auto capabilit
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(encodingInfo).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(encodingInfo).toHaveBeenCalledOnce());
     publish("offer", automaticVideoCodecPreference("h264", "h265"));
     resolveVerdict({ supported: true, smooth: false, powerEfficient: true });
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265 })]);
   } finally { transport.close(); }
 });
@@ -1516,10 +1517,10 @@ test("picture nomination rechecks the requested profile after an Auto capability
   try {
     publish();
     answer(await offer());
-    await vi.waitFor(() => expect(encodingInfo).toHaveBeenCalledOnce());
+    await waitUntil(() => expect(encodingInfo).toHaveBeenCalledOnce());
     publish("offer", automaticVideoCodecPreference("h264"), 60);
     resolveVerdict({ supported: true, smooth: false, powerEfficient: true });
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    await waitUntil(() => expect(add).toHaveBeenCalledTimes(3));
     expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265, maxFramerate: 60 })]);
     expect(encodingInfo).toHaveBeenLastCalledWith({ type: "webrtc", video: {
       contentType: `${h265.mimeType}; ${h265.sdpFmtpLine}`, width: 1280, height: 720, framerate: 48, bitrate: 1_000_000,

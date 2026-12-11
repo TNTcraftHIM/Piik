@@ -1,11 +1,10 @@
-import { readFile } from "node:fs/promises";
+import "./fixtures/wasm-runtime";
 import { expect, test } from "vitest";
-import init, { create_room_policy } from "../crates/browser/pkg/piik_browser.js";
+import { create_room_policy } from "../crates/browser/pkg/piik_browser.js";
 import { createRoomCommand, roomSummarySchema } from "../src/client/channel/protocol";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE, MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../src/shared/core-limits";
 
 test("restored room summaries accept the same opaque room IDs as Core", async () => {
-  await init({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const room = { creatorId: crypto.randomUUID(), name: "Room", icon: "couch", access: "public", hidden: false, hasPassword: false };
   for (const id of ["a".repeat(128), "é".repeat(64), "🎥".repeat(32)]) {
     const policy = JSON.parse(create_room_policy(JSON.stringify({ ...room, id })));
@@ -19,7 +18,6 @@ test("restored room summaries accept the same opaque room IDs as Core", async ()
 });
 
 test("room summaries read u32 voice bitrates while Core enforces the creation range", async () => {
-  await init({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const settings = { id: "room", creatorId: crypto.randomUUID(), name: "Room", icon: "couch", access: "public", hidden: false };
   const schema = roomSummarySchema.shape.voiceBitrate;
 
@@ -46,7 +44,6 @@ test("room summaries read u32 voice bitrates while Core enforces the creation ra
 });
 
 test("lightweight creation shares password presence while writer settings remain local", async () => {
-  await init({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const settings = { name: "Room", icon: "couch", access: "private" as const, hidden: true,
     password: "local-only", picture: "data:image/png;base64,AAAA", allowServiceRelay: false, voiceBitrate: 96_000, relayCapacity: 24 };
   const room = { name: settings.name, icon: settings.icon, access: settings.access, hidden: settings.hidden,

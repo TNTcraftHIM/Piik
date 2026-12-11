@@ -1,11 +1,10 @@
-import { readFile } from "node:fs/promises";
+import "./fixtures/wasm-runtime";
 import { expect, test } from "vitest";
 
 const fallbackTransit = { screen: "auto", voice: "auto", files: "auto" };
 
 test("Browser WASM saves room consent, keeps Read separate and derives fresh service socket proof", async () => {
   const rust = await import("../crates/browser/pkg/piik_browser.js");
-  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const [ownerUser, viewerUser, operatorUser, owner, viewer, service, binding, ownerSocket, serviceSocket] = Array.from({ length: 9 }, () => crypto.randomUUID());
   const settings = { name: "Private", icon: "couch", access: "private", hidden: true };
   const policy = JSON.parse(rust.create_room_policy(JSON.stringify({ ...settings, id: "transit-adapter", creatorId: ownerUser, password: null })));
@@ -65,7 +64,6 @@ test("Browser WASM saves room consent, keeps Read separate and derives fresh ser
 
 test("public Read does not retain pure site forwarding after the saved preference is Off", async () => {
   const rust = await import("../crates/browser/pkg/piik_browser.js");
-  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   const [owner, viewer, service, binding] = Array.from({ length: 4 }, () => crypto.randomUUID());
   const settings = { name: "Public", icon: "couch", access: "public", hidden: false };
   const policy = JSON.parse(rust.create_room_policy(JSON.stringify({ id: "public-transit", creatorId: owner, ...settings })));
