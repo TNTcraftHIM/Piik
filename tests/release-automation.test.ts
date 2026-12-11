@@ -178,6 +178,8 @@ describe("release automation", () => {
   it("plans from immutable tags and all unreleased main changes without editing version files", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-plan-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    mkdirSync(join(root, "crates/core"), { recursive: true });
+    writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 1, minor: 0 }));
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
     const fullValidation = (before: string, mode = "build") => {
       const output = join(root, ".git", "ci-outputs");
@@ -198,6 +200,7 @@ describe("release automation", () => {
       git("config", "user.name", "Piik fixture");
       git("config", "user.email", "fixture@example.invalid");
       git("config", "commit.gpgSign", "false");
+      git("add", "crates/core/development-version.json");
       commit("chore: initial");
       expect(plan().version).toBe("v1.0.0");
       const candidate = JSON.parse(execFileSync(process.execPath, [planner, "build"], {
@@ -246,6 +249,10 @@ describe("release automation", () => {
       expect(fullValidation(product, "plan")).toBe("full_validation=true");
       commit("feat(app): add a sharing option");
       expect(plan().version).toBe("v1.1.0");
+      writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 2, minor: 0 }));
+      git("add", "crates/core/development-version.json");
+      git("commit", "-m", "feat: update protocol");
+      expect(plan).toThrow(/below source major 2/);
       commit("refactor!: replace the public contract");
       expect(plan().version).toBe("v2.0.0");
       expect(git("tag")).toBe("v1.0.0");
@@ -260,6 +267,8 @@ describe("release automation", () => {
   it("keeps shipped assets, build inputs and moves across the website boundary release-worthy", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-paths-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    mkdirSync(join(root, "crates/core"), { recursive: true });
+    writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 1, minor: 0 }));
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
     try {
       git("init", "--quiet", "--initial-branch=main");

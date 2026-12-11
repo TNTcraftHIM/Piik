@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import semver from "semver";
 import developmentVersion from "../crates/core/development-version.json" with { type: "json" };
@@ -98,7 +99,7 @@ export function planRelease(root) {
   const previous = stableTags(root, "--merged", "HEAD")[0];
   if (previous && git(root, "rev-parse", `${previous}^{commit}`) === revision) {
     // A tag may predate its Release. Draft creation itself does not create a tag.
-    return { version: previous, revision, publish: true };
+    return publication(previous);
   }
   let version = "v1.0.0";
   if (previous) {
@@ -112,7 +113,14 @@ export function planRelease(root) {
     const feature = subjects.some((subject) => /^feat(?:\([^\r\n)]+\))?: /i.test(subject));
     version = `v${semver.inc(previous, breaking ? "major" : feature ? "minor" : "patch")}`;
   }
-  return { version: buildVersion(root, revision, version), revision, publish: true };
+  return publication(buildVersion(root, revision, version));
+
+  function publication(version) {
+    const identity = JSON.parse(readFileSync(join(root, "crates/core/development-version.json"), "utf8"));
+    if (semver.major(version) < identity.major)
+      throw new Error(`Planned release ${version} is below source major ${identity.major}; check the breaking-change declaration.`);
+    return { version, revision, publish: true };
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
