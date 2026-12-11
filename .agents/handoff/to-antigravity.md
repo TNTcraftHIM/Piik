@@ -67,6 +67,14 @@ substitute an unverified startup-only gate. The `peer/external.rs` and
 `peer/bandwidth.rs` source hold is closed; report exact files before implementation
 so we avoid overlapping writers.
 
+Root has now assigned the focused pinned-SDK quiet/rate-change control locally
+under `F:/Piik-build/evidence/round1212/whip-sdk-control`. Please concentrate on
+the Driver/SDK demand design and review its forthcoming result rather than
+duplicate that control. If you already have an active run or completed result,
+send its exact source and evidence so we can reuse it. This owns no production
+file yet. A separate root worker is checking matched App/page diagnostic
+retention; it owns the fixed Windows build slot, not media implementation files.
+
 Candidate-only IPv6 selection is now integrated through `ed2045b75`. Windows
 can report temporary SLAAC hosts as `/128`; an active temporary host uses the
 longest containing subnet already reported on that interface for privacy
