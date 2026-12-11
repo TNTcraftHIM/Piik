@@ -69,6 +69,7 @@ test.each([undefined, "x86_64-pc-windows-msvc"])(
     await import("../scripts/check-rust.mjs");
     const cargo = build.calls.filter(call => call.command === "cargo");
     expect(cargo.every(call => call.env.CARGO_BUILD_TARGET === target)).toBe(true);
+    expect(cargo.some(call => call.args[1] === "test" && call.args.includes("crates/nat/Cargo.toml"))).toBe(true);
     const serverTests = cargo.find(call => call.args[1] === "test" && call.args.includes("crates/server/Cargo.toml"))!;
     expect(serverTests.env.CHANNEL_NATIVE_EXECUTABLE).toBe(build.paths["piik-native"]);
     const protocol = build.calls.find(call => call.args[0] === "crates/server/run-browser-check.mjs")!;

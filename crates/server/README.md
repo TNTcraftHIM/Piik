@@ -940,7 +940,7 @@ cargo +1.91.0 test --release --locked --manifest-path crates/core/Cargo.toml --f
 
 The `check:rust` entry point uses Rust 1.91.0 and the Browser adapter's pinned `wasm-bindgen`
 and `cargo-about` tools. It checks the generated MPD resolver and its pure parser
-tests, core tests with and without SQLite, Native
+tests, NAT allocator and plan tests, core tests with and without SQLite, Native
 forwarding tests, Server tests including `native_session`, the shared Web/WASM
 build, Browser-adapter TypeScript and the finite WebSocket protocol check. The
 Web build uses development identity. It builds Native before

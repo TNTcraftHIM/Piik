@@ -60,6 +60,8 @@ run(process.execPath, ["scripts/build-mpd-resolver.mjs", "--check"]);
 // Android owns a separate lock even though its runtime uses the shared Server.
 cargo("fetch", "android");
 cargo("test", "mpd");
+// Run piik-nat's Monte Carlo plan tests optimized (~2s vs ~15-28s in debug).
+cargo("test", "nat", "--release");
 cargo("test", "core");
 cargo("test", "core", "--features", "sqlite");
 // Native's default capture feature needs platform SDKs; forwarding does not.
