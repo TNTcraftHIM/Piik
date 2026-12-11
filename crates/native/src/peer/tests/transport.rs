@@ -2331,6 +2331,44 @@ fn wildcard_ipv6_privacy_selection_uses_interface_and_os_prefix() -> Result<()> 
     Ok(())
 }
 
+#[test]
+fn windows_temporary_host_prefix_uses_longest_match_on_its_interface() -> Result<()> {
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+
+    let address = |(net, temporary): (&str, bool)| IpNet::V6 {
+        net: net.parse().unwrap(),
+        scope_id: 0,
+        flags: Ipv6AddrFlags {
+            temporary,
+            ..Default::default()
+        },
+    };
+    let first = [
+        ("2001:db8:1::1/64", false),
+        ("2001:db8:1:0:1::2/80", false),
+        ("2001:db8:1:0:1::3/128", true),
+        ("2001:db8:2::4/128", true),
+    ]
+    .map(address);
+    let second = [("2001:db8:2::5/64", false)].map(address);
+    let candidates = host_candidates(
+        "[::]:42000".parse()?,
+        [first.iter().cloned(), second.iter().cloned()],
+    )?;
+    let actual: Vec<_> = candidates.iter().map(Candidate::addr).collect();
+    let mut expected = vec!["[2001:db8:1::1]:42000".parse::<SocketAddr>()?];
+    if !cfg!(windows) {
+        expected.push("[2001:db8:1:0:1::2]:42000".parse()?);
+    }
+    expected.extend([
+        "[2001:db8:1:0:1::3]:42000".parse::<SocketAddr>()?,
+        "[2001:db8:2::4]:42000".parse()?,
+        "[2001:db8:2::5]:42000".parse()?,
+    ]);
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
 #[tokio::test]
 async fn metrics_batch_driver_preserves_scoped_siblings() -> Result<()> {
     use crate::peer::tests::support::{vp8, Fixture};

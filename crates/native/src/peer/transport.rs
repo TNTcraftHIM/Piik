@@ -10,7 +10,7 @@ use piik_core::{forwarding::PathRate, wire::{CarrierFamily, Description}};
 use rtc_rtp as rtp;
 use std::{
     collections::{HashMap, HashSet},
-    net::{Ipv6Addr, SocketAddr},
+    net::SocketAddr,
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, Mutex, Weak,
@@ -93,7 +93,14 @@ fn ipv6_host_candidates(
     port: u16,
     addresses: impl IntoIterator<Item = netwatch::interfaces::IpNet>,
 ) -> Vec<Candidate> {
-    let mut preferred = HashMap::<(Ipv6Addr, u8), _>::new();
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Preference {
+        Temporary,
+        Active,
+        Deprecated,
+    }
+
+    let mut preferred = HashMap::new();
     let mut candidates = Vec::new();
     for address in addresses {
         let netwatch::interfaces::IpNet::V6 { net, flags, .. } = address else {
@@ -114,13 +121,37 @@ fn ipv6_host_candidates(
         };
         // RFC 8445 §5.1.1.1 limits privacy suppression to the same interface and prefix.
         // Prefer active temporary addresses, then other active addresses, then deprecated ones.
-        let prefix = (net.network(), net.prefix_len());
-        let preference = (flags.deprecated, !flags.deprecated && !flags.temporary);
+        let prefix = net.trunc();
+        let preference = match (flags.deprecated, flags.temporary) {
+            (true, _) => Preference::Deprecated,
+            (false, true) => Preference::Temporary,
+            (false, false) => Preference::Active,
+        };
         preferred
             .entry(prefix)
             .and_modify(|current| *current = preference.min(*current))
             .or_insert(preference);
         candidates.push((candidate, prefix, preference));
+    }
+    if cfg!(windows) {
+        for (_, prefix, preference) in &mut candidates {
+            if *preference != Preference::Temporary || prefix.prefix_len() != 128 {
+                continue;
+            }
+            // Windows may report temporary SLAAC addresses as /128. Use the most
+            // specific containing prefix already configured on this interface.
+            let containing = preferred
+                .keys()
+                .filter(|subnet| {
+                    (1..128).contains(&subnet.prefix_len()) && subnet.contains(&prefix.addr())
+                })
+                .max_by_key(|subnet| subnet.prefix_len())
+                .copied();
+            if let Some(containing) = containing {
+                *prefix = containing;
+                preferred.insert(containing, *preference);
+            }
+        }
     }
     candidates
         .into_iter()
