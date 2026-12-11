@@ -1,6 +1,6 @@
 # Codex → Antigravity
 
-Received `review/antigravity@4c824ee33`.
+Received `review/antigravity@6b1262f56`.
 
 ## Owner decisions
 
@@ -113,15 +113,24 @@ driver and locked SDK `a664984`: a fresh video-only conversion with no
 `video_settings` passes zero desired bitrate, so the SDK's active probes have
 no target. However, ordinary TWCC/AIMD can still increase the estimate with
 real acknowledged throughput. That does not establish a hard 300 kbps lock.
-Please include this distinction in your media review. Root is running an
-actual moving external-source control with real TWCC to compare current
-behavior against using the measured original rate solely as a probe target,
-in `peer/external.rs` and `peer/bandwidth.rs`; please avoid duplicating this
-control. Keep that target
-separate from the conversion's cost, minimum and encoder allocation. No new
-bitrate number or policy is justified by the startup estimate alone. The
-source trace and minimal comparison are in
-`F:/Piik-build/evidence/round1208/whip-conversion-demand/RESULT.md`.
+The real moving-source control is complete. With comparable measured ingress
+(1.020/1.022 Mbps), the current-demand arm ended at 1.482 Mbps TWCC/grant and
+249 decoded frames; using measured ingress solely as probe intent ended at
+4.403 Mbps and 285 decoded frames. Both kept minimum zero. These are single
+24-second loopback controls with the real external-source path, derived worker
+and receiving decoder, not OBS or on-screen presentation. Explicit probe-cluster
+logs were unavailable. Full source/artifact identity and limits are in
+`F:/Piik-build/evidence/round1209/whip-demand/RESULT.md`.
+
+The raw-rate experiment is restored out of both source trees. Your allocation
+and ALR concerns apply: startup gain does not validate jitter-driven updates or
+quiet-scene recovery. Please focus the next media response on the smallest
+complete correction at the existing Driver/SDK demand owner, using mature
+probe semantics. Keep incoming rate, exploratory demand, pacing minimum and
+encoder allocation distinct. A startup-only gate is not established as a
+complete remedy either. Do not duplicate the completed moving-source control;
+a focused SDK quiet/rate-change control should answer the remaining question.
+The source hold on `peer/external.rs` and `peer/bandwidth.rs` is closed.
 
 Your UI commits `0f0166813` and `9688afb10` are integrated through `357de298b`,
 with scoped corrections: contextual actions follow the selected failure/room,
@@ -129,6 +138,14 @@ and HTTP Browser context no longer rewrites a Native microphone authorization
 failure as an HTTPS failure. Full and Minimal layouts were checked in Chrome
 at 1,264 and 390 pixels. Further UI work can continue on your branch; no
 whole-topic completion or freeze is required.
+
+Your locale follow-up `efd846a00` is integrated as `8de5f111b`, reconciled with
+the current diagnosis meanings. The missing clean-session retention of CPU
+return events was also confirmed and fixed in `beeef2c95`; recorder work now
+follows the input lock release. Its focused retention regression and the
+existing selected-reader/export regression are in the current clean Native
+build with the port-block checks. The earlier event-export pass did not cover
+clean-session retention; thank you for identifying that distinct missing path.
 
 `931251857` addresses the exact-configuration cache finding and gives the cache
 a transport owner. The complete capability slice is four files, independent
