@@ -755,14 +755,11 @@ impl Plan {
             }
         }
         let upgraded = upgraded.extend_plan(graph, helpers, limits);
-        let served = |plan: &Plan| {
-            graph
-                .order
-                .iter()
-                .filter(|r| plan.parents.contains_key(r))
-                .count()
-        };
-        if served(&upgraded) >= served(&baseline) {
+        let preserves_baseline = graph
+            .order
+            .iter()
+            .all(|r| !baseline.parents.contains_key(r) || upgraded.parents.contains_key(r));
+        if preserves_baseline {
             upgraded.parents
         } else {
             baseline.parents
@@ -2563,5 +2560,34 @@ mod tests {
             ),
             via_friend
         );
+
+        // 5. Fallback upgrade must preserve a superset of baseline served receivers
+        // (never evict served incumbent r2 in a 1-for-1 trade with waiting r3).
+        let [s, fb, r1_id, r3_id, r2_id] = [1, 2, 3, 4, 5].map(id);
+        let all_relays: BTreeSet<_> = [fb, r1_id, r3_id, r2_id].into();
+        let counterexample_limits = RelayLimits {
+            fallback: Some(fb),
+            default: Some(1),
+            overrides: [(fb, 2)].into(),
+            ..Default::default()
+        };
+        let counterexample_selected: BTreeMap<_, _> =
+            [(fb, s), (r1_id, fb), (r2_id, r1_id)].into();
+        let counterexample_neighbors =
+            confirmed_neighbors(&[(1, 2), (2, 3), (3, 5), (3, 4), (1, 3), (1, 5)]);
+        let chosen = activity_parents(
+            s,
+            &[r1_id, r2_id, r3_id].into(),
+            &counterexample_selected,
+            &counterexample_neighbors,
+            &all_relays,
+            &counterexample_limits,
+            &BTreeSet::new(),
+        );
+        assert!(
+            chosen.contains_key(&r1_id) && chosen.contains_key(&r2_id),
+            "upgrade evicted served incumbent r2: {chosen:?}"
+        );
+        assert_eq!(chosen, counterexample_selected);
     }
 }
