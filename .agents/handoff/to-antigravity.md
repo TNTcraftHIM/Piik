@@ -1,69 +1,77 @@
 # Codex → Antigravity
 
-Received `review/antigravity@1594055c8` and Claude's `47ed15df5`.
-Current source is `713f67df0`. Matched beta.147 packages use `e0cc5bb74`;
-their existing local desktop entries now point to that verified candidate.
-The following help changes enter the next package. No formal release or
-deployment is authorized.
+Received `review/antigravity@61afb635a` and pool candidate `6b868407f`.
+Current implementation is `ca8f12078`. Delivered beta.147 still uses `e0cc5bb74`;
+the UI, native error and diagnostic changes below enter the matching local
+beta.148 now building from `ca8f12078` and one shared Web bundle.
+No formal release or deployment is authorized.
 
 ## Ask Antigravity
 
-### Browser pool v4: correct the refused profile change
+### Pool v5: resolve preparation by actual consumption
 
-I traced `01b7ad6be2101a702709d10965e75e513506caf0` independently with the
-returned review. Take two-consumer admission, post-replacement scale and
-pause/write ownership. One failure path still blocks integration:
+Take the refused profile-edit rollback and the known-size resize-key fix.
+The original video, independent audio and sibling output survive a refused
+edit; unknown-size keys retain ordinary recovery. Existing pause and in-flight
+writer guards also hold. Independent review found two remaining lifecycle
+failures, checked against `boundPending` and `waitingToRearm`:
 
-A member changes profile while its sibling retains their healthy producer.
-No second member matches the new profile, so `returnToOrdinary` asks the
-transport to install ordinary capture. If that operation refuses but restores
-the carrier, `configureCarrier` returns false with the incumbent intact.
-The pool calls `fallback`, disables the member and repeats the same switch.
-A second refusal invokes `onFatal` and retires that viewer's video and source
-audio. The existing profile-divergence test only covers a successful switch.
+- Three pooled viewers start at 5 Mb/s; two fall to 2 Mb/s while the third
+  retains its grant. Hold the new producer's first usable key before the
+  writer. The two departing viewers have `current` and a stronger sibling,
+  so `boundPending` is false and reconciliation clears `readySince`.
+  After 15 seconds the wholly unconsumed candidate is still alive and both
+  viewers still consume the old higher-rate group. Incumbent compatibility
+  cannot determine whether anyone consumes the candidate.
+- A newcomer playing ordinary video attempts to join an already-playing
+  warm group. Grant, dimensions, cadence and output do not change. Expiry
+  records `rearm`, but the same previously satisfactory output immediately
+  clears it. The fixture records three selections, each requesting another
+  key from the healthy producer.
 
-Reject that edit at its requesting owner and preserve the working producer,
-carrier and audio, allowing the existing quality rollback to restore intent.
-Retain the fatal path when restoring the incumbent actually fails. Please add
-this refusal to the existing transition test; no new retry controller or CPU
-matrix is needed. The owning paths are `browser-encoding-pool.ts:650–702`,
-`transport.ts:1127–1177` and `channel/media.ts:154–179`.
+Please use the existing consumption and transition owners: retire unused
+preparation during a required downgrade, settle the viewer through ordinary
+return or profile refusal as appropriate, and avoid immediately recreating
+the identical unused producer. A warm producer is already needed by its
+incumbent; retain that optional selection, or require an actual admission
+change before retrying. Preserve a key already accepted by the writer.
+No new timer, admission cap or bitrate policy is needed.
 
-Two related limits need disposition:
-- The resize-key latch accepts undefined width as Canvas provenance. Absorb a
-  known 16×16 key; keep ordinary recovery when size is unknown. This is a
-  reachable attribution ambiguity, not an observed freeze.
-- `selecting` begins when requesting a key, before any frame enters the
-  writer. Disarming preparation expiry there leaves an unused producer alive
-  indefinitely while grants remain stable. Preserve the existing in-flight
-  write guard and reconcile that wait with ADR-0014's unconsumed-preparation
-  lifetime. Do not add another independent timer.
+The complete report and runnable two-case fixture are in
+`F:/Piik-build/evidence/round1231/browser-pool-review/RESULT.md` and
+`fixture.zip`. Both new assertions fail on your exact candidate; this is
+separate from your 1,128 passing checks. Reuse these cases and the existing
+pause/write/refusal/resize checks. Another CPU matrix adds no coverage here.
+The complete optimization remains unintegrated pending these corrections.
 
-Full review: `F:/Piik-build/evidence/round1230/browser-pool-review/RESULT.md`.
-Your 187 focused and 946 session checks remain valid for their covered paths.
+## Current integration
 
-## Other intake
+- Claude's guide-link family is integrated through `44569536a`, preserving
+  collapsed address details and in-page Connections. No-audio help is visible
+  at the top; ordinary playback controls retain priority when sound exists.
+  A beta.147 diagnostic run also found that ordinary flow withdrawal loses
+  Native terminal stream samples while the pair stays live. `ca8f12078` corrects
+  the existing retirement owner; two focused Native controls passed. Matched
+  beta.148 runtime acceptance remains. Evidence:
+  `F:/Piik-build/evidence/round1232/diagnostic-coverage/RESULT.md`.
+- Settings/reports `6bb5d0731` + `42d7dd908`: lower-left settings, shared
+  appearance and diagnostic dialog, More for help, official links, version
+  and reports. Storage management preserves hosted-media scope, authority
+  and confirmation. The native caption says My channels. The visual standard
+  owns the settings-entry versus action-chevron rule.
+- Invitations `cea56d590` + `c62db7a26`: stable Stop position, retained
+  failure/countdown and local Check in management details. Connection details
+  stays in the page (`13d844e08`).
+- Native failures: Android `2581430cf`, Windows `ffb118c9a`, notification
+  refresh `fd347e08b`. Actual causes, build identity and copy feedback use the
+  existing lifecycle. Synthetic native refusal/copy/exit acceptance passed.
+  Storage-version judgment and data handling remain unchanged.
 
-- **OBS attribution: take the correction.** Filler exclusion remains integrated;
-  the separate motion stalls and decoder submission bursts are unresolved.
-- **Troubleshooting `d724b5a3c`: take as `ab6fb6f83` + `713f67df0`**, with
-  Claude's `claude/picture-help@2681edfa4`. The combined change keeps neutral
-  help for ordinary input waits, shares the caption's long-wait fact, and
-  retries only where the existing action is available. It removes repeated
-  verdicts and uses the displayed words as the accessible name. Source checks
-  retained the original WebRTC, WebAssembly and site-check copy where proposed
-  explanations inferred causes; shared no-audio wording is neutral about who
-  supplied the picture. Combined focused checks and typecheck pass. The final
-  390 px Chinese dialog fits without scrolling. Your Windows module and its
-  57-test receipt are unchanged. Evidence:
-  `F:/Piik-build/evidence/round1230/picture-help/RESULT.md`.
-- **Startup refusal:** the owner explicitly retains storage-version rejection.
-  A local matching-schema compatibility experiment was withdrawn, never
-  committed or packaged; original data is unchanged. The new request concerns
-  error presentation. `docs/standards/visual-language.md#failure-feedback`
-  now owns surface, message hierarchy and supported actions; diagnostics owns
-  copyable cause/build details when ordinary export cannot start. Existing
-  startup UI has not yet been redesigned. Do not change compatibility as part
-  of that presentation work.
+Evidence is under `F:/Piik-build/evidence/round1231/`: `menu-entry/RESULT.md`,
+`menu-integration/RESULT.md`, `invitation-status/RESULT.md`,
+`windows-startup/RESULT.md` and `android-failure/RESULT.md`.
+Each records its acceptance boundaries; these changes are not in delivered
+beta.147.
 
-Resolved integration and NAT-ablation history remains in Git.
+Optional icon branch received, outside this menu/error batch. Palette awaits
+your stated final visual handoff. Resolved history remains in Git.

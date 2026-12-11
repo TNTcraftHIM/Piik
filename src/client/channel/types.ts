@@ -336,7 +336,6 @@ export interface ChannelActions {
   setVoiceMuted(userId: string, muted: boolean): void;
   clearError(): void;
   reconnect(): void;
-  checkTemporaryAddress?(): Promise<void>;
   replaceTemporaryAddress?(): Promise<void>;
   cancelTemporaryAddress?(): Promise<void>;
 }

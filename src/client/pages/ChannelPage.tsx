@@ -822,7 +822,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   </div>;
   if (!state) {
     return <div className="lr-app c3-app">
-      <AppHeader appControl={appControl} personalControls={previewOptions}
+      <AppHeader appControl={appControl} previewControls={previewOptions}
         diagnosticControl={<DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />} />
       <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")}
         failure={failure} diagnosticControl={null} />
@@ -890,7 +890,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             {appControl}{previewOptions}
             <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
                 open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-              } : undefined} channel={channel} appPort={diagnosticAppPort} />
+              } : undefined} appPort={diagnosticAppPort} />
           </div>
         </div>
       </header>

@@ -1,14 +1,4 @@
 .lr-diagnostic-export { display: grid; gap: 6px; min-width: 0; }
-.lr-diagnostic-actions { display: flex; align-items: center; gap: 0; min-width: 0; justify-self: start; }
-.lr-diagnostic-actions > .lr-comic-tip-wrap { flex: 1; min-width: 0; }
-.lr-diagnostic-actions > span:last-child { flex: none; }
-.lr-diagnostic-actions > .lr-comic-tip-wrap > .lr-btn { width: 100%; justify-content: start; }
-.lr-diagnostic-options { width: min(360px, calc(100vw - 16px)); }
-.lr-diagnostic-options:popover-open { display: grid; gap: 12px; }
-.lr-diagnostic-options p, .lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-site-entry .lr-diagnostic-actions { justify-self: center; }
-.lr-header-options .lr-diagnostic-actions { margin-inline: -8px; justify-self: stretch; }
-.lr-header-controls > .lr-header-options[popover] .lr-help-content .lr-diagnostic-actions .lr-btn.is-compact { width: 100%; margin: 0; padding-inline: calc(8px - var(--control-border-width)); }
-.lr-header-controls > .lr-header-options[popover] .lr-help-content .lr-diagnostic-actions > span:last-child .lr-btn.is-compact { width: var(--control-compact-size); justify-content: center; }
+.lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-report-fields { display: grid; gap: 12px; margin-bottom: 10px; }
 .lr-report-fields p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }

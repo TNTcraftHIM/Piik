@@ -10,8 +10,7 @@ import { RouteGraph } from "../../components/living/RouteGraph";
 import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
-import "../../components/channel-diagnosis-help.css";
+import { GuideLink } from "../../components/GuideLink";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, hasSelectedLocalDisplay } from "./channel-connection-data";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../native-connection-metrics";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -57,7 +56,7 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
   state: ChannelSnapshot; roomId: string; sessionId: string; topology: ChannelTopology | null;
   metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean; showGraph?: boolean;
 }) {
-  const { lang, t } = useCopy();
+  const { t } = useCopy();
   const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
   const limitation = rows.find(row => !row.detailOnly && row.direction === "send" && row.media === "video"
@@ -71,11 +70,9 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
       && <p className="c3-connection-note">{t("connection.appMetricScope")}</p>}
     {rows.some(row => row.presentation)
       && <p className="c3-connection-note">{t("connection.displayMetricScope")}</p>}
-    {limitation && <Notice tone="warn" icon="alert">
-      <span>{t(limitation === "cpu" ? "connection.qualityLimitedCpu" : "connection.qualityLimitedBandwidth")}</span>{" "}
-      <a className="c3-inline-guide-link" href={diagnosisGuide("pictureQuality", lang)} target="_blank" rel="noopener noreferrer">
-        {t(diagnosisGuideLabel("pictureQuality"))}
-      </a>
+    {limitation && <Notice bar tone="warn" icon="alert">
+      <span className="lr-notice-message">{t(limitation === "cpu" ? "connection.qualityLimitedCpu" : "connection.qualityLimitedBandwidth")}{" "}
+        <GuideLink topic="pictureQuality" /></span>
     </Notice>}
     <ConnectionDetails rows={rows} />
     {showEmpty && !rows.length && <p className="c3-connection-note">{t("connection.noMedia")}</p>}
@@ -83,7 +80,7 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
 }
 
 const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
-  const { lang, t } = useCopy();
+  const { t } = useCopy();
   const ownerDocument = useSurfaceDocument();
   const [selection, setSelection] = useState<string>();
   const [result, setResult] = useState<Observations>();
@@ -203,9 +200,7 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
       </p>;
     })}
     {available && preparation.some(attempt => attempt.state === "unsuccessful") && <p className="c3-connection-note">
-      <a className="c3-inline-guide-link" href={diagnosisGuide("strictNat", lang)} target="_blank" rel="noopener noreferrer">
-        <Glyph name="book" size={14} />{t(diagnosisGuideLabel("strictNat"))}
-      </a>
+      <GuideLink topic="strictNat" />
     </p>}
     {available && observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
@@ -226,7 +221,7 @@ export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: 
     textTooltip expanded={open} controls={id} popoverTarget={id} />;
   return <>
     {triggerHome === undefined ? gauge : triggerHome && createPortal(gauge, triggerHome)}
-    <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen className="c3-connections"
+    <FloatingPanel id={id} trigger={trigger} title={title} anchorOnOpen className="c3-connections"
       onOpenChange={setOpen}>
       <ConnectionBody channel={channel} roomId={roomId} active={open} />
     </FloatingPanel>

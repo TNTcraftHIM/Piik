@@ -111,7 +111,7 @@ describe("Playback audio controls", () => {
     expect(html).toContain('aria-label="Own screen的分享控制"');
     expect(html.split("<footer>")[0]).not.toContain("所有观众");
     expect(html).not.toContain('c3-mini-volume');
-    expect(html.match(/<button\b[^>]*aria-label="对方未分享声音"[^>]*>/)?.[0]).toContain("disabled");
+    expect(html.match(/<button\b[^>]*aria-label="这路分享没有声音"[^>]*>/)?.[0]).toContain("disabled");
 
     const live = { ...sourceAudio, hasAudio: true, available: true };
     const silent = render({ ...live, muted: true, level: 0 });

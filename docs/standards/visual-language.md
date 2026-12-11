@@ -197,14 +197,14 @@ frame. This does not remove meaningful content cards or create separate page
 implementations. One application identity is visible. Shared modal materials
 stay consistent across the content and any separately trusted window controls,
 whose commands stay with the native host.
-The main Windows caption provides the **My channels** folder button alongside
+The main Windows caption provides the labelled **My channels** button alongside
 minimize, maximize/restore and close. It opens channel management and preserves
 the current page until an explicit switch. The interface lists saved channels,
 channels with App access and the App's own channel. **Save a channel** opens
 the address form and **Manage** opens an existing channel's details. The
-launcher's channel list opens saved addresses. Language, theme and help
-share the same More options menu in the launcher and room workspace, identified
-by the ellipsis rather than a settings icon.
+launcher's channel list opens saved addresses. The ellipsis opens More options
+in both workspaces. The settings icon opens a settings surface; a chevron opens
+choices attached to the current action.
 The launcher's integrated header and navigation use the same frame surface in
 both themes; the room canvas keeps its own surface.
 
@@ -468,9 +468,12 @@ Each reusable component loads the styles required for its own appearance and
 state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
-Channel personal settings open beside the user's profile. More contains help,
-diagnostic export and available media cleanup, plus People on a phone. In the
-App launcher, More contains language, theme and help.
+Personal settings open beside the user's profile at the lower left of both
+workspaces. Appearance preferences live there in both workspaces. Closing
+behavior is edited by the App launcher. The room's Storage tab exposes hosted
+media cleanup only for targets this session can manage. More contains help,
+project links and version information, diagnostic export, and People on a phone.
+The same diagnostic dialog handles report options and export in both workspaces.
 `segmented-control.css` owns the sliding treatment for language, mode selection,
 tabs and native radio groups. Consumers supply selection and layout; they do
 not duplicate the selected colours or press animation. Language choices keep
@@ -504,7 +507,11 @@ that every popup should acquire.
 | Choose a source inside the television | TV-local nonmodal dialog; keep its own Tab loop, inner guidance before Escape cancellation, and return focus to the current share action on close. Surrounding room controls remain available to the pointer |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
 | Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
-| Use a tool outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
+| Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
+
+Independent windows serve an ongoing task alongside other applications.
+Connection details, invitations and temporary settings stay inside the current
+window. Their shared panel's ability to detach is not a reason to expose it.
 
 A card groups an object's details and actions. Keep immediate adjustments beside
 the object. Titled contextual cards share a body-role title and a 44 px close

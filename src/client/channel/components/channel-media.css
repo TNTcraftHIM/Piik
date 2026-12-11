@@ -262,8 +262,8 @@
 .c3-playback-help {
   display: grid;
   gap: 6px;
-  padding-block-start: 8px;
-  border-block-start: 1px solid var(--line);
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--line);
 }
 .c3-playback-help-note {
   margin: 0;

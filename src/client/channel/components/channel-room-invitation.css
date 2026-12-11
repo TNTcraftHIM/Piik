@@ -7,6 +7,5 @@
 .c3-room-invitation-content > a.lr-btn .lr-cap,
 .c3-room-invitation-address > a.lr-btn .lr-cap { white-space: normal; }
 .c3-room-invitation-address { display: grid; gap: 8px; justify-items: start; padding-top: 10px; border-top: 1px solid var(--line); }
-.c3-room-invitation-address > .lr-launcher-address { padding-top: 0; width: 100%; }
 .c3-room-invitation-mode { width: 100%; }
 .c3-room-invitation-content > p, .c3-room-invitation details p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }

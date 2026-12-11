@@ -9,7 +9,7 @@ import type { AppMode } from "../../lib/app-launch";
 import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
-import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
+import { GuideLink } from "../GuideLink";
 import "./launcher-form.css";
 
 export interface LocalCertificate { origin: string; sha256Fingerprint: string }
@@ -62,13 +62,11 @@ function RetryCountdown({ retryAt }: { retryAt: number }) {
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel, embedded = false }: {
+export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel }: {
   address: TemporaryAddress;
   onCheck?(): Promise<void>;
   onReplace?(): Promise<void>;
   onCancel?(): Promise<void>;
-  /** Embedded inside a room invitation popover: omit duplicate origin copy and site-wide replace. */
-  embedded?: boolean;
 }) {
   const { t } = useCopy();
   const [busy, setBusy] = useState<"check" | "replace" | "cancel">();
@@ -91,15 +89,15 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   };
   if (address.state === "acquiring") {
     return <div className="lr-launcher-address" data-state="acquiring">
-      <div className="lr-launcher-address-actions">
+      <div className="lr-launcher-address-request">
         <LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
           vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />
-        {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
-          {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
-        </p>}
         {onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />}
       </div>
+      {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
+        {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
+      </p>}
       {requestNotice}
     </div>;
   }
@@ -112,31 +110,32 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
       </div>}
-      {!stopped && <ChannelDiagnosisHelp diagnosis={{ topic: "publicAddress" }} />}
+      {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
   }
   const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
-  const showActions = !embedded || Boolean(onCheck);
-  if (embedded && address.reachable === null && !showActions && !unconfirmed) return null;
   return <div className="lr-launcher-address" data-state="published">
-    {!embedded && <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
-      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>}
-    {address.reachable !== null && <p role="status" data-reachable={address.reachable}>
-      <Glyph name={address.reachable ? "check" : "clock"} size={16} />
-      <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span>
-    </p>}
-    {showActions && <div className="lr-launcher-address-actions">
-      {!embedded && <>
-        <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
-        <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
-      </>}
-      {onCheck && <Btn icon="refresh" size="dense" quiet={address.reachable !== false} title="client.launch.address.check" cap="client.launch.address.check"
-        busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />}
-      {!embedded && onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
+    <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
+      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
+    <div className="lr-launcher-address-actions">
+      <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
+      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
+      {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
-    </div>}
-    {address.reachable === false && <ChannelDiagnosisHelp diagnosis={{ topic: "publicAddress" }} />}
+    </div>
+    {(onCheck || address.reachable !== null) && <details className="lr-client-access-options lr-launcher-address-diagnostics">
+      <DisclosureSummary>{t("diagnosis.details")}</DisclosureSummary>
+      <div>
+        {address.reachable !== null && <p role="status" data-reachable={address.reachable}>
+          <Glyph name={address.reachable ? "check" : "clock"} size={16} />
+          <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span>
+        </p>}
+        {onCheck && <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
+          busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />}
+        {address.reachable === false && <GuideLink topic="publicAddress" />}
+      </div>
+    </details>}
     {requestNotice}
   </div>;
 }

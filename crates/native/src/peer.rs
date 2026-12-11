@@ -927,6 +927,33 @@ impl Pair {
         }
     }
 
+    async fn record_withdrawn_streams(&self, withdrawn: impl Fn(&FlowBinding, bool) -> bool) {
+        let outgoing = |flow: &FlowBinding| withdrawn(flow, true);
+        let incoming = |flow: &FlowBinding| withdrawn(flow, false);
+        if !self.plan.outgoing.iter().any(outgoing) && !self.plan.incoming.iter().any(incoming) {
+            return;
+        }
+        match self.pc.connection_metrics().await {
+            Ok(measured) => {
+                let sample = self.project_metrics(measured, |_| true);
+                for stream in sample.streams {
+                    let (flows, outgoing) = if stream.direction == "send" {
+                        (&self.plan.outgoing, true)
+                    } else {
+                        (&self.plan.incoming, false)
+                    };
+                    if flows.iter().any(|flow| flow.id == stream.flow_id && withdrawn(flow, outgoing)) {
+                        record_retired_stream(self.plan.id, sample.connection_id, stream, log::Level::Info);
+                    }
+                }
+            }
+            Err(error) => crate::diagnostics::retired_rtc_sample(log::Level::Info, serde_json::json!({
+                "event": "withdrawn_stream_sample_unavailable", "pairId": self.plan.id, "connectionId": self.pc.instance,
+                "error": format!("{error:#}")
+            })),
+        }
+    }
+
     fn connected(&self) -> bool {
         self.state.load(Ordering::Acquire) == PeerState::Connected as u8
     }
@@ -2855,6 +2882,7 @@ impl Driver {
     ) {
         let outgoing: HashSet<_> = plans.iter().flat_map(|plan| plan.outgoing.iter().map(|flow| flow.id)).collect();
         for pair in self.pairs.values_mut() {
+            pair.record_withdrawn_streams(|flow, send| send && !outgoing.contains(&flow.id)).await;
             pair.plan.outgoing.retain(|flow| outgoing.contains(&flow.id));
         }
         self.bytes.update(files, watches, &plans).await;
@@ -2936,6 +2964,10 @@ impl Driver {
                 output.set_large_h264_capability(plan.can_receive_large_h264);
             }
         }
+        p.record_withdrawn_streams(|flow, send| {
+            let retained = if send { &plan.outgoing } else { &plan.incoming };
+            !retained.iter().any(|binding| binding.id == flow.id)
+        }).await;
         p.plan = plan;
         p.latest.retain(|(flow_id, _), _| {
             p.plan.incoming.iter().any(|flow| {
@@ -4675,6 +4707,12 @@ fn spawn_reader(
     })
 }
 
+fn record_retired_stream(pair: Uuid, connection: Uuid, stream: NativeStreamMetric, level: log::Level) {
+    crate::diagnostics::retired_rtc_sample(level, serde_json::json!({
+        "event": "retired_stream_sample", "pairId": pair, "connectionId": connection, "stream": stream
+    }));
+}
+
 fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Future<Output = ()> {
     crate::diagnostics::rtc_pair(
         pair.plan.id,
@@ -4695,22 +4733,15 @@ fn close_pair(mut pair: Pair, reason: RetirementReason) -> impl std::future::Fut
             mapping.close().await;
         }
         let normal = matches!(reason, RetirementReason::ProjectionRemoved | RetirementReason::DriverShutdown);
-        let record = |fact| {
-            crate::diagnostics::retired_rtc_sample(
-                if normal { log::Level::Info } else { log::Level::Warn },
-                fact,
-            );
-        };
+        let level = if normal { log::Level::Info } else { log::Level::Warn };
+        let record = |fact| crate::diagnostics::retired_rtc_sample(level, fact);
         match pair.pc.connection_metrics().await {
             Ok(measured) => {
                 let sample = pair.project_metrics(measured, |_| true);
 
                 // One bounded record per stream keeps an active room's other streams readable.
                 for stream in sample.streams {
-                    record(serde_json::json!({
-                        "event": "retired_stream_sample", "pairId": pair.plan.id,
-                        "connectionId": sample.connection_id, "stream": stream
-                    }));
+                    record_retired_stream(pair.plan.id, sample.connection_id, stream, level);
                 }
                 record(serde_json::json!({
                     "event": "retired_connection_sample", "reason": reason,
