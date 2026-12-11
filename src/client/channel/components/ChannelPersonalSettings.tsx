@@ -7,6 +7,7 @@ import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { currentThemePreference } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
+import { Glyph } from "../../ui/icons";
 import { GuideLink } from "../../components/GuideLink";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
@@ -27,7 +28,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   channel: ChannelController; layout: RoomLayout; onLayout(value: RoomLayout): void;
   shortcuts: ReturnType<typeof useVoiceShortcuts>; entry: PersonalSettingsEntry; onClose(): void;
 }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const id = useId();
   const [section, setSection] = useState<PersonalSettingsSection>(entry.section);
   const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>([entry.section]));
@@ -91,7 +92,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           {visited.has("audio") && <div className="c3-audio-settings">
             <section className="lr-audio-settings">
               <h3>{t("stats.group.playback")}</h3>
-              <PlaybackDeviceSelect />
+              <PlaybackDeviceSelect showRecoveryGuide={false} />
               <div className="c3-setting-row c3-setting-wide lr-audio-settings">
                 <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
               </div>

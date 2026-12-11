@@ -12,7 +12,7 @@ async function loadOutputs() {
   return devices.filter(device => device.kind === "audiooutput" && device.deviceId && device.deviceId !== "default")
     .map(device => ({ id: device.deviceId, label: device.label }));
 }
-export function PlaybackDeviceSelect() {
+export function PlaybackDeviceSelect({ showRecoveryGuide = true }: { showRecoveryGuide?: boolean }) {
   const { t } = useCopy();
   const media = navigator.mediaDevices as OutputDevices | undefined;
   const selected = useSyncExternalStore(playbackOutput.subscribe, () => playbackOutput.selected);
@@ -43,7 +43,7 @@ export function PlaybackDeviceSelect() {
       <div className="c3-device-recovery-actions">
         <Btn icon="refresh" size="dense" quiet title="voice.output.restoreDefault" cap="voice.output.restoreDefault"
           disabled={busy} onClick={() => void change("")} />
-        <GuideLink topic="voiceAudio" />
+        {showRecoveryGuide && <GuideLink topic="voiceAudio" />}
       </div>
     </div>}
   </>;

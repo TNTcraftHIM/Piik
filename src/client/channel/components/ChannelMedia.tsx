@@ -812,6 +812,13 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           if (event.target === event.currentTarget) setPictureOpen(event.newState === "open");
         }}>
         <PlaybackSettingsHeading onClose={() => picturePanel.current?.hidePopover()} />
+        {pictureOpen && !owned && !localSource && <div className="c3-playback-help">
+          {!hasAudio && <p className="c3-playback-help-note">{t("playback.noAudio")}</p>}
+          <div className="c3-playback-help-links">
+            <GuideLink topic="noSound" />
+            <GuideLink topic="pictureQuality" />
+          </div>
+        </div>}
         {pictureOpen && thumbnail && !localSource && <div className="lr-audio-settings">
           <AudioVolumeControl volume={hasAudio ? audio.level : 0} max={audio.boostAvailable ? 2 : 1}
             disabled={!hasAudio} label={volumeTitle} onVolume={level => {
@@ -832,13 +839,6 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {
             picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
           }} /> : null} />}
-        {pictureOpen && !owned && !localSource && <div className="c3-playback-help">
-          {!hasAudio && <p className="c3-playback-help-note">{t("playback.noAudio")}</p>}
-          <div className="c3-playback-help-links">
-            <GuideLink topic="noSound" />
-            <GuideLink topic="pictureQuality" />
-          </div>
-        </div>}
         {pictureOpen && !owned && !localSource && <footer className="lr-playback-settings-more"><Btn icon="branch" quiet size="dense"
           title="personal.openPlayback" cap="personal.openPlayback" hasPopup="dialog" onClick={() => {
             picturePanel.current?.hidePopover();
