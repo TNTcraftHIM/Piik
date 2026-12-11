@@ -2093,7 +2093,7 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
                 let initial = lookup(e);
                 assert_eq!(initial.is_some(), has_ipv6);
                 let address = |tentative| IpNet::V6 {
-                    net: "2001:db8::10/64".parse().unwrap(),
+                    net: "2000:1::10/64".parse().unwrap(),
                     scope_id: 0,
                     flags: Ipv6AddrFlags {
                         tentative,
@@ -2233,7 +2233,7 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
     let snapshot = |flags| {
         [
             IpNet::V6 {
-                net: "2001:db8::10/64".parse().unwrap(),
+                net: "2000:1::10/64".parse().unwrap(),
                 scope_id: 0,
                 flags,
             },
@@ -2250,7 +2250,7 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
         ]
     };
     let stable: SocketAddr = "[fd00::20]:42000".parse()?;
-    let changing: SocketAddr = "[2001:db8::10]:42000".parse()?;
+    let changing: SocketAddr = "[2000:1::10]:42000".parse()?;
     for (flags, expected) in [
         (
             Ipv6AddrFlags {
@@ -2283,6 +2283,105 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
             vec!["192.0.2.30:42000".parse::<SocketAddr>()?]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_prioritizes_global_over_ula() -> Result<()> {
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+    let v6_net = |cidr: &str, flags: Ipv6AddrFlags| IpNet::V6 {
+        net: cidr.parse().unwrap(),
+        scope_id: 0,
+        flags,
+    };
+    let active = Ipv6AddrFlags::default();
+    let deprecated = Ipv6AddrFlags { deprecated: true, temporary: true, ..Default::default() };
+
+    let raw = [
+        // Must all be excluded:
+        v6_net("::/128", active),                    // unspecified
+        v6_net("::1/128", active),                   // loopback
+        v6_net("ff02::1/128", active),               // multicast
+        v6_net("fe80::1/64", active),                // link-local
+        v6_net("2001::1/32", active),                // Teredo (2001:0000::/32)
+        v6_net("2002:c000:0201::1/48", active),      // 6to4 (2002::/16)
+        v6_net("2001:db8::10/64", active),           // documentation (2001:db8::/32)
+        v6_net("::ffff:192.0.2.1/96", active),       // IPv4-mapped (::ffff:0:0/96)
+        v6_net("2606:4700::99/64", Ipv6AddrFlags { tentative: true, ..Default::default() }),
+        v6_net("2606:4700::98/64", Ipv6AddrFlags { duplicated: true, ..Default::default() }),
+        // ULA presented BEFORE global addresses to verify reordering + 1-ULA cap:
+        v6_net("fc00::1/64", deprecated),
+        v6_net("fd12:3456::1/64", active),
+        v6_net("fd12:3456::2/64", active),
+        // Deprecated global presented before active globals to verify non-deprecated wins cap of 2:
+        v6_net("2a00:1450::dead/64", deprecated),
+        v6_net("2606:4700::1/64", active),
+        v6_net("2606:4700::2/64", Ipv6AddrFlags { temporary: true, ..Default::default() }),
+        v6_net("2606:4700::3/64", active),
+    ];
+    let admitted: Vec<SocketAddr> = host_candidates("[::]:42000".parse()?, raw.into_iter())?
+        .into_iter()
+        .map(|c| c.addr())
+        .collect();
+    assert_eq!(
+        admitted,
+        vec![
+            "[2606:4700::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700::2]:42000".parse::<SocketAddr>()?,
+            "[fd12:3456::1]:42000".parse::<SocketAddr>()?,
+        ],
+        "expected at most 2 non-deprecated global IPv6 before 1 active ULA, excluding special prefixes"
+    );
+
+    // IPv4 global unicast sorts before RFC 1918 private and CGNAT (100.64.0.0/10).
+    let v4_raw = [
+        IpNet::V4("192.168.1.10/24".parse().unwrap()),
+        IpNet::V4("100.64.0.5/10".parse().unwrap()),
+        IpNet::V4("198.51.100.42/24".parse().unwrap()),
+    ];
+    let v4_admitted: Vec<SocketAddr> = host_candidates("0.0.0.0:42000".parse()?, v4_raw.into_iter())?
+        .into_iter()
+        .map(|c| c.addr())
+        .collect();
+    assert_eq!(v4_admitted[0], "198.51.100.42:42000".parse::<SocketAddr>()?);
+    assert_eq!(v4_admitted.len(), 3);
+
+    // Multi-interface state: default route interface globals come first, and ALL globals precede ULA.
+    let secondary = [
+        v6_net("fd22::1/64", active),
+        v6_net("fd22::2/64", active),
+        v6_net("2001:4860::1/64", active),
+        v6_net("2001:4860::2/64", active),
+        v6_net("2001:4860::3/64", active),
+    ];
+    let primary = [
+        v6_net("fd11::1/64", active),
+        v6_net("2606:4700::a/64", active),
+        v6_net("2606:4700::b/64", active),
+        v6_net("2606:4700::c/64", active),
+    ];
+    let state_admitted: Vec<SocketAddr> = host_candidates_by_interface(
+        "[::]:42000".parse()?,
+        Some("wlan0"),
+        [
+            ("eth0", secondary.iter().cloned()),
+            ("wlan0", primary.iter().cloned()),
+        ],
+    )?
+    .into_iter()
+    .map(|c| c.addr())
+    .collect();
+    assert_eq!(
+        state_admitted,
+        vec![
+            "[2606:4700::a]:42000".parse::<SocketAddr>()?,
+            "[2606:4700::b]:42000".parse::<SocketAddr>()?,
+            "[2001:4860::1]:42000".parse::<SocketAddr>()?,
+            "[2001:4860::2]:42000".parse::<SocketAddr>()?,
+            "[fd11::1]:42000".parse::<SocketAddr>()?,
+            "[fd22::1]:42000".parse::<SocketAddr>()?,
+        ],
+    );
     Ok(())
 }
 

@@ -64,8 +64,30 @@ pub(crate) struct BandwidthDemand {
 
 const SPECULATIVE_TURN_DELAY: Duration = Duration::from_secs(3);
 const MOBILITY_RESTART_WINDOW: Duration = Duration::from_secs(10);
+const MAX_GLOBAL_IPV6_PER_INTERFACE: usize = 2;
+const MAX_ULA_IPV6_PER_INTERFACE: usize = 1;
 #[cfg(not(target_os = "android"))]
 const INTERFACE_CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
+
+fn usable_ipv6(v6: std::net::Ipv6Addr) -> bool {
+    let s = v6.segments();
+    let is_teredo = s[0] == 0x2001 && s[1] == 0x0000;
+    let is_6to4 = s[0] == 0x2002;
+    let is_documentation = s[0] == 0x2001 && s[1] == 0x0db8;
+    !v6.is_unspecified()
+        && !v6.is_loopback()
+        && !v6.is_multicast()
+        && !v6.is_unicast_link_local()
+        && !is_teredo
+        && !is_6to4
+        && !is_documentation
+        && v6.to_ipv4_mapped().is_none()
+}
+
+fn is_private_or_cgnat_v4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64)
+}
 
 fn usable_ip(address: &netwatch::interfaces::IpNet) -> Option<std::net::IpAddr> {
     if matches!(
@@ -82,10 +104,7 @@ fn usable_ip(address: &netwatch::interfaces::IpNet) -> Option<std::net::IpAddr> 
             std::net::IpAddr::V4(v4)
                 if v4.is_link_local() || v4.is_multicast() || v4.is_broadcast()
         )
-        && !matches!(
-            ip,
-            std::net::IpAddr::V6(v6) if v6.is_unicast_link_local() || v6.is_multicast()
-        );
+        && !matches!(ip, std::net::IpAddr::V6(v6) if !usable_ipv6(v6));
     ok.then_some(ip)
 }
 
@@ -99,6 +118,86 @@ fn usable_ips(state: &netwatch::interfaces::State) -> HashSet<std::net::IpAddr> 
         .collect()
 }
 
+/// Filter, prioritize, and cap usable host IPs for a single interface group.
+/// Returns `(ip, deprecated, is_default_iface)` tuples.
+fn select_interface_ips(
+    addresses: impl Iterator<Item = netwatch::interfaces::IpNet>,
+    want_v4: bool,
+    is_default_iface: bool,
+) -> Vec<(std::net::IpAddr, bool, bool)> {
+    let mut entries: Vec<(std::net::IpAddr, bool)> = Vec::new();
+    for address in addresses {
+        let Some(ip) = usable_ip(&address) else {
+            continue;
+        };
+        if ip.is_ipv4() != want_v4 {
+            continue;
+        }
+        let deprecated = matches!(
+            address,
+            netwatch::interfaces::IpNet::V6 { flags, .. } if flags.deprecated
+        );
+        if let Some(existing) = entries.iter_mut().find(|(seen, _)| *seen == ip) {
+            existing.1 &= deprecated;
+        } else {
+            entries.push((ip, deprecated));
+        }
+    }
+    if want_v4 {
+        entries.sort_by_key(|(ip, _)| match ip {
+            std::net::IpAddr::V4(v4) => is_private_or_cgnat_v4(*v4),
+            std::net::IpAddr::V6(_) => true,
+        });
+        return entries
+            .into_iter()
+            .map(|(ip, deprecated)| (ip, deprecated, is_default_iface))
+            .collect();
+    }
+    entries.sort_by_key(|(ip, deprecated)| match ip {
+        std::net::IpAddr::V6(v6) => (v6.is_unique_local(), *deprecated),
+        std::net::IpAddr::V4(_) => (true, *deprecated),
+    });
+    let mut global_count = 0usize;
+    let mut ula_count = 0usize;
+    let mut kept = Vec::new();
+    for (ip, deprecated) in entries {
+        let std::net::IpAddr::V6(v6) = ip else {
+            continue;
+        };
+        if v6.is_unique_local() {
+            if ula_count >= MAX_ULA_IPV6_PER_INTERFACE {
+                continue;
+            }
+            ula_count += 1;
+        } else {
+            if global_count >= MAX_GLOBAL_IPV6_PER_INTERFACE {
+                continue;
+            }
+            global_count += 1;
+        }
+        kept.push((ip, deprecated, is_default_iface));
+    }
+    kept
+}
+
+fn build_host_candidates(
+    local: SocketAddr,
+    mut selected: Vec<(std::net::IpAddr, bool, bool)>,
+) -> Vec<Candidate> {
+    selected.sort_by_key(|(ip, deprecated, is_default_iface)| match ip {
+        std::net::IpAddr::V4(v4) => (is_private_or_cgnat_v4(*v4), false, !*is_default_iface),
+        std::net::IpAddr::V6(v6) => (v6.is_unique_local(), *deprecated, !*is_default_iface),
+    });
+    let mut seen = HashSet::new();
+    // Interface discovery includes addresses the ICE SDK cannot advertise.
+    // One such address must not discard the socket's other usable candidates.
+    selected
+        .into_iter()
+        .filter(|(ip, _, _)| seen.insert(*ip))
+        .filter_map(|(ip, _, _)| Candidate::host(SocketAddr::new(ip, local.port()), "udp").ok())
+        .collect()
+}
+
 fn host_candidates(
     local: SocketAddr,
     interfaces: impl Iterator<Item = netwatch::interfaces::IpNet>,
@@ -106,13 +205,50 @@ fn host_candidates(
     if !local.ip().is_unspecified() {
         return Ok(vec![Candidate::host(local, "udp")?]);
     }
-    // Interface discovery includes addresses the ICE SDK cannot advertise.
-    // One such address must not discard the socket's other usable candidates.
-    Ok(interfaces
-        .filter_map(|address| usable_ip(&address))
-        .filter(|ip| ip.is_ipv4() == local.is_ipv4())
-        .filter_map(|ip| Candidate::host(SocketAddr::new(ip, local.port()), "udp").ok())
-        .collect())
+    let selected = select_interface_ips(interfaces, local.is_ipv4(), true);
+    Ok(build_host_candidates(local, selected))
+}
+
+fn host_candidates_by_interface<'a, I>(
+    local: SocketAddr,
+    default_iface: Option<&str>,
+    interfaces: impl IntoIterator<Item = (&'a str, I)>,
+) -> Result<Vec<Candidate>>
+where
+    I: Iterator<Item = netwatch::interfaces::IpNet>,
+{
+    if !local.ip().is_unspecified() {
+        return Ok(vec![Candidate::host(local, "udp")?]);
+    }
+    let mut ifaces: Vec<_> = interfaces.into_iter().collect();
+    ifaces.sort_by_key(|(name, _)| (Some(*name) != default_iface, *name));
+    let mut selected = Vec::new();
+    for (name, addrs) in ifaces {
+        let is_default = Some(name) == default_iface;
+        selected.extend(select_interface_ips(addrs, local.is_ipv4(), is_default));
+    }
+    Ok(build_host_candidates(local, selected))
+}
+
+fn host_candidates_from_state(
+    local: SocketAddr,
+    state: Option<&netwatch::interfaces::State>,
+) -> Result<Vec<Candidate>> {
+    if !local.ip().is_unspecified() {
+        return Ok(vec![Candidate::host(local, "udp")?]);
+    }
+    let Some(state) = state else {
+        return Ok(Vec::new());
+    };
+    host_candidates_by_interface(
+        local,
+        state.default_route_interface.as_deref(),
+        state
+            .interfaces
+            .iter()
+            .filter(|(_, iface)| iface.is_up())
+            .map(|(name, iface)| (name.as_str(), iface.addrs())),
+    )
 }
 
 #[path = "discovery.rs"]
@@ -1087,7 +1223,7 @@ impl Runtime {
                                     {
                                         continue;
                                     }
-                                    let candidates = host_candidates(bound, addresses()).unwrap_or_default();
+                                    let candidates = host_candidates_from_state(bound, Some(&interfaces)).unwrap_or_default();
                                     for candidate in candidates.into_iter().take(super::MAX_ICE_CANDIDATES) {
                                         let local = candidate.addr();
                                         bases.entry((Arc::as_ptr(socket) as usize, local))
@@ -1528,14 +1664,7 @@ impl Runtime {
         let mut local_candidates = Vec::new();
         for socket in &sockets {
             let local = socket.local_addr()?;
-            let candidates = host_candidates(
-                local,
-                interfaces
-                    .iter()
-                    .flat_map(|state| state.interfaces.values())
-                    .filter(|i| i.is_up())
-                    .flat_map(|i| i.addrs()),
-            )?;
+            let candidates = host_candidates_from_state(local, interfaces.as_ref())?;
             for candidate in candidates {
                 let address = candidate.addr();
                 let Some(candidate) = rtc.add_local_candidate(candidate).cloned() else {
@@ -1883,13 +2012,8 @@ impl Transport {
             let Ok(state) = monitor.updated().await else {
                 return;
             };
-            let addresses = || state
-                .interfaces
-                .values()
-                .filter(|iface| iface.is_up())
-                .flat_map(|iface| iface.addrs());
             let candidates = sockets.iter().flat_map(|socket| {
-                host_candidates(*socket, addresses()).unwrap_or_default()
+                host_candidates_from_state(*socket, Some(&state)).unwrap_or_default()
             });
             let remaining = super::MAX_ICE_CANDIDATES - seen.len();
             let fresh: Vec<_> = candidates
@@ -3033,7 +3157,7 @@ impl Engine {
             if !bound.ip().is_unspecified() && !bound.ip().is_loopback() {
                 return addresses().any(|ip| ip.addr() == bound.ip());
             }
-            !host_candidates(bound, addresses()).unwrap_or_default().is_empty()
+            !host_candidates_from_state(bound, Some(state)).unwrap_or_default().is_empty()
         })
     }
 
@@ -3060,7 +3184,7 @@ impl Engine {
             {
                 continue;
             }
-            let candidates = host_candidates(bound, addresses()).unwrap_or_default();
+            let candidates = host_candidates_from_state(bound, Some(state)).unwrap_or_default();
             for candidate in candidates.into_iter().take(super::MAX_ICE_CANDIDATES) {
                 to_add.push((candidate, socket.clone()));
             }
