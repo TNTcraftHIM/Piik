@@ -94,10 +94,10 @@ Absence of known source defects does not establish a benefit from thread-priorit
 or encoder-parameter changes; include the smallest relevant control with those
 proposals.
 
-## Collaboration and delivery
+## Related evidence and delivery
 
-Neon remains the primary architecture/design collaborator. Claude's independent
-NAT review is at `origin/refactor/claude-review@bf45cb783:.agents/handoff/to-codex.md`.
+An independent NAT review is at
+`origin/refactor/claude-review@bf45cb783:.agents/handoff/to-codex.md`.
 Read its original controls when reconciling observation or search proposals.
 Preserve the integrated optional `UdpPortBlock` and existing total search budget.
 No repeated whole-topic audit is requested.
