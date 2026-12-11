@@ -10,7 +10,7 @@ import { PawnSvg } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
-import { joinCompleteSentences, joinItems, useCopy } from "../ui/copy";
+import { joinCompleteSentences, useCopy } from "../ui/copy";
 import { useChannel } from "../channel/use-channel";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
@@ -900,9 +900,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
             onClick={error.retry} />
         </Notice>)}
-        {state && failure.message && <Notice bar tone="bad" icon="alert" role="alert" onDismiss={channel.clearError}>
-          <span className="lr-notice-message">{errorRoomName
-          ? joinItems(lang, [errorRoomName, failure.message]) : failure.message}</span>
+        {state && failure.message && <Notice bar tone="bad" icon="alert" role="group" onDismiss={channel.clearError}>
+          <div className="lr-notice-message">{errorRoomName && <strong>{errorRoomName}</strong>}<ChannelSettingsError error={channel.error} /></div>
         </Notice>}
         {closedOutcome && <Notice bar tone={closedOutcome.success ? "live" : "bad"} role={closedOutcome.success ? "status" : "group"}
           icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}>

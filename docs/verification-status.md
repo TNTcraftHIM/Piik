@@ -126,11 +126,12 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.146 packages share frozen revision `0cda68d1f` and one Web bundle. Final-package
+  beta.147 packages share frozen revision `e0cc5bb74` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
   served resources and normal exit, and Android startup, App link, room creation,
   message submission, the same message after WebView reload, and normal stop on
-  API 35 x86_64 with WebView 124. ARM64 passed package checks only. Core, Native,
+  API 35 x86_64 with WebView 124. Its notification remained at "Preparing Piik…"
+  after the room was usable; notification Stop worked. ARM64 passed package checks only. Core, Native,
   Server, platform entry points and the pinned SDK rebuilt from this source.
   The package checks do not extend the focused traversal and SDK controls above
   into independent-network or real OBS field acceptance. Earlier media controls

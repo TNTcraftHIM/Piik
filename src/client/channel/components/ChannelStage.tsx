@@ -7,7 +7,7 @@ import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy, type CopyKey } from "../../ui/copy";
-import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
+import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, useScreenStageLongWait, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import type { ScreenPlaybackError } from "../../media/viewer-playback";
@@ -37,8 +37,8 @@ import { DiagnosticsButton } from "../../components/living/Header";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 
-function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections }: {
-  diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean;
+function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, needsAttention, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections }: {
+  diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; needsAttention: boolean;
   stage?: ScreenStageStatus; diagnosticAppPort?: number;
   onRetry?: () => void; onOpenRoomRelay?: () => void; onOpenConnections?: () => void;
 }) {
@@ -51,13 +51,11 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
     : diagnosis;
   const details: CopyKey[] = [];
   if (admitted && !playbackFailed) details.push("diagnosis.roomAdmitted");
-  if (!playbackFailed && udpPreparation) details.push(udpPreparationCopy[udpPreparation]);
-  if (routeFailed) details.push("diagnosis.pictureRouteFailed");
-  if (playbackFailed) details.push("diagnosis.picturePlaybackFailed");
-  if (stage?.peer === "site") details.push("diagnosis.viaSiteForwarding");
+  if (!playbackFailed && udpPreparation && !udpUnsuccessful) details.push(udpPreparationCopy[udpPreparation]);
+  if (stage?.peer === "site") details.push("connection.siteForwarding");
   if (!playbackFailed && stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
   return <>
-    <ChannelAction icon="help" label={t("screen.troubleConnecting")} accessibleLabel={t("screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
+    <ChannelAction icon="help" label={t(needsAttention ? "screen.troubleConnecting" : "screen.pictureHelp")} hasPopup="dialog" quiet onClick={() => setOpen(true)} />
     {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
         {routeFailed && <Comic kind="route-failed" theme="paper" />}
@@ -80,6 +78,34 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
       </div>
     </ChannelSettingsDialog>}
   </>;
+}
+
+function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFailed, failed, retryable, selectedRoomId, diagnosticAppPort, onRetryPicture, onOpenConnections }: {
+  source: ScreenStageSource; canSubscribe: boolean; waitingForInput: boolean; playbackFailed: boolean; failed: boolean; retryable: boolean;
+  selectedRoomId?: string; diagnosticAppPort?: number; onRetryPicture?: (id: string) => void; onOpenConnections?: () => void;
+}) {
+  const stage = source.stage;
+  const waiting = stage?.step === "routing" || stage?.step === "connecting" || stage?.step === "connected";
+  const slowWait = useScreenStageLongWait(waiting && !failed && canSubscribe ? stage : undefined);
+  const retryDisabled = !canSubscribe || source.available === false || source.pending;
+  const diagnosis = diagnoseChannelFact({
+    area: "screen", paused: source.paused,
+    deliveryFailed: source.deliveryFailed, waitingForInput, slowWait, playbackError: source.playbackError,
+  });
+  const help = diagnosis && canSubscribe && !source.pending && !source.hidden;
+  if (!(onRetryPicture && retryable) && !help) return null;
+  return <div className="c3-monitor-wait-actions">
+    {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet
+      title="screen.retryPicture" cap="screen.retryPicture" disabled={retryDisabled}
+      onClick={() => onRetryPicture(source.id)} />}
+    {help && <PictureDeliveryHelp
+      key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
+      routeFailed={!playbackFailed && !!source.deliveryFailed} needsAttention={failed || slowWait} stage={stage}
+      diagnosticAppPort={diagnosticAppPort}
+      onRetry={onRetryPicture && retryable && !retryDisabled ? () => onRetryPicture(source.id) : undefined}
+      onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
+      onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} />}
+  </div>;
 }
 
 interface SourceAudioControl {
@@ -542,7 +568,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const title = stageTitle(source, t);
           const sourceLabel = `${title} / ${source.name} / ${source.roomName}${!waiting && source.localSource ? ` / ${t("screen.localPreview")}` : ""}`;
           const playbackFailed = !waiting && source.playbackError !== undefined;
-          const failed = !waiting && !source.paused && (playbackFailed || source.deliveryFailed);
+          const failed = !waiting && !source.paused && Boolean(playbackFailed || source.deliveryFailed);
           const waitingForInput = !waiting && !source.localSource && canSubscribe && source.stage?.step === "routing";
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
             deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
@@ -553,21 +579,13 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const canWaitForPicture = !waiting && source.subscribed && !source.owned && !source.localSource && !source.hidden && !thumbnail
             && canSubscribe && source.available !== false && !source.paused && !failed && !source.pictureFailure
             && !!source.stage;
-          const help = diagnosis && canSubscribe && !waiting && !source.pending && !source.hidden;
           // What the person can do about a picture that is not there: one rule, for the tile's wait and the player's.
-          const waitActions = !waiting && !source.paused && !source.owned && !source.localSource && (retryable || help) &&
-            <div className="c3-monitor-wait-actions">
-            {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet
-              title="screen.retryPicture" cap="screen.retryPicture" disabled={!canSubscribe || source.available === false || source.pending}
-              onClick={() => onRetryPicture(source.id)} />}
-            {help && <PictureDeliveryHelp
-              key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
-              routeFailed={!playbackFailed && !!source.deliveryFailed} stage={source.stage}
-              diagnosticAppPort={diagnosticAppPort}
-              onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined}
-              onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
-              onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} />}
-          </div>;
+          const waitActions = !waiting && !source.paused && !source.owned && !source.localSource && (
+            <ScreenWaitActions source={source} canSubscribe={canSubscribe} waitingForInput={waitingForInput}
+              playbackFailed={playbackFailed} failed={failed} retryable={retryable}
+              selectedRoomId={selectedRoomId} diagnosticAppPort={diagnosticAppPort}
+              onRetryPicture={onRetryPicture} onOpenConnections={onOpenConnections} />
+          );
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
             {microphone && <VoiceMicrophoneButton title="host.commentary.device" draw="voice-microphone" active={microphone.enabled}

@@ -111,7 +111,7 @@ describe("Playback audio controls", () => {
     expect(html).toContain('aria-label="Own screen的分享控制"');
     expect(html.split("<footer>")[0]).not.toContain("所有观众");
     expect(html).not.toContain('c3-mini-volume');
-    expect(html.match(/<button\b[^>]*aria-label="分享源没有音频"[^>]*>/)?.[0]).toContain("disabled");
+    expect(html.match(/<button\b[^>]*aria-label="对方未分享声音"[^>]*>/)?.[0]).toContain("disabled");
 
     const live = { ...sourceAudio, hasAudio: true, available: true };
     const silent = render({ ...live, muted: true, level: 0 });
@@ -204,7 +204,7 @@ describe("Local source playback", () => {
     }));
     expect(html).toContain("<video");
     expect(html).not.toContain('c3-mini-volume');
-    expect(html).not.toContain("No audio in this share");
+    expect(html).not.toContain(en["playback.noAudio"]);
     const source = { kind: "screen" as const, id: "screen", userId: "self", name: "Me", roomName: "Room", source: { kind: "screen" as const, name: null },
       title: null, owned: false, localSource: true, audience: [], subscribed: true, paused: false, stream };
     const props: ChannelStageProps = { companion: "none", theaterMode: [false, vi.fn()], sources: [source], focusedId: null, canSubscribe: true,
@@ -223,6 +223,9 @@ describe("Local source playback", () => {
 
 const comicOf = (kind: ComicKind) => renderToStaticMarkup(createElement(PictureComic, { kind }));
 
+// The help entry under either of its names: quiet in a wait, a question once the picture failed.
+const helpEntry = /aria-label="(Picture help|Trouble connecting\?)"/;
+
 describe("Screen delivery result", () => {
   it("shows the watch failure without replacing an existing picture or changing its controls", () => {
     setCopy({ lang: "en" });
@@ -233,7 +236,7 @@ describe("Screen delivery result", () => {
       onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(failed).toContain("Picture delivery failed. Retrying.");
-    expect(failed).toContain('aria-label="Picture help"');
+    expect(failed).toContain('aria-label="Trouble connecting?"');
     expect(failed).not.toContain("Connecting picture");
     expect(failed).toContain('aria-label="Stop watching Shared screen"');
 
@@ -242,7 +245,7 @@ describe("Screen delivery result", () => {
         sources: [{ ...source, stage: { step: "routing" }, deliveryFailed: false, playbackError }] }));
       expect(result).toContain(copy);
       expect(result).toContain('aria-label="Retry picture"');
-      expect(result).toContain('aria-label="Picture help"');
+      expect(result).toContain('aria-label="Trouble connecting?"');
       expect(result).not.toContain(en["screen.deliveryRetry"]);
       expect(result).toContain(comicOf("playback-failed"));
     }
@@ -254,7 +257,7 @@ describe("Screen delivery result", () => {
     expect(retained).toContain('aria-label="Stop watching Shared screen"');
     const paused = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, paused: true }] }));
     expect(paused).not.toContain("Picture delivery failed");
-    expect(paused).not.toContain('aria-label="Picture help"');
+    expect(paused).not.toMatch(helpEntry);
     const pausedWithStream = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, stream, paused: true }] }));
     expect(pausedWithStream).toContain(en["host.pauseNotice"]);
     expect(pausedWithStream).not.toContain(en["screen.waitingPicture"]);
@@ -264,9 +267,9 @@ describe("Screen delivery result", () => {
     expect(retained).not.toContain(en["host.pauseNotice"]);
 
     const reconnecting = renderToStaticMarkup(createElement(ChannelStage, { ...props, canSubscribe: false }));
-    expect(reconnecting).not.toContain('aria-label="Picture help"');
+    expect(reconnecting).not.toMatch(helpEntry);
     const retrying = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, pending: true }] }));
-    expect(retrying).not.toContain('aria-label="Picture help"');
+    expect(retrying).not.toMatch(helpEntry);
   });
 });
 

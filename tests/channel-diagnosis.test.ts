@@ -1,17 +1,26 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { githubSlug } from "../scripts/markdown-slug.mjs";
+import { pages } from "../site/docs/pages.mjs";
 import { sectionAnchors } from "../site/docs/section-anchors.mjs";
 import { diagnoseChannelFact, diagnosisGuide, diagnosisGuideLabel, guideSections, type ChannelHelpTopic } from "../src/client/ui/diagnosis";
 import { channelErrorCopy, channelErrorPresentation } from "../src/client/ui/error-presentation";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
-import { ChannelStage } from "../src/client/channel/components/ChannelStage";
+import { ChannelVideo } from "../src/client/channel/components/ChannelMedia";
+import { ChannelPersonalSettings } from "../src/client/channel/components/ChannelPersonalSettings";
+import { ChannelStage, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";
 import { SiteConnectionHelp } from "../src/client/channel/components/ChannelSiteEntry";
+import { ChannelVoiceRooms } from "../src/client/channel/components/ChannelVoiceRooms";
 import { ChannelConnectionReport } from "../src/client/channel/components/ChannelConnections";
 import { CameraSources } from "../src/client/components/living/CameraSources";
 import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
-import { roomOpenFailure } from "../src/client/channel/types";
+import type { ChannelSnapshot } from "../src/client/channel/protocol";
+import { roomOpenFailure, type ChannelController } from "../src/client/channel/types";
 import { SurfaceDocument } from "../src/client/ui/panel-window";
 import { setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
@@ -136,12 +145,47 @@ describe("diagnosis using the current operation", () => {
     expect(diagnoseChannelFact({ area: "roomOpen", failure: "unreadable" })).toEqual({ message: "room.unopened.unreadable", topic: "storage" });
   });
 
-  it("aligns every diagnosis topic with site/docs/section-anchors.mjs and bilingual guide labels", () => {
+  it("aligns every diagnosis topic with site/docs/section-anchors.mjs, real headings in both EN/ZH guides, and bilingual guide labels", () => {
+    const repoRoot = resolve(import.meta.dirname, "..");
+    const headingAnchors = (source: string, anchors: ReadonlyMap<string, string>) => {
+      let fence: string | null = null;
+      const counts = new Map<string, number>();
+      const resolved = new Set<string>();
+      for (const line of readFileSync(resolve(repoRoot, source), "utf8").split(/\r?\n/u)) {
+        const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1] ?? null;
+        if (fence) {
+          if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+          continue;
+        }
+        if (marker) { fence = marker; continue; }
+        const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/u.exec(line)?.[2];
+        if (!heading) continue;
+        const base = githubSlug(heading);
+        if (!base) continue;
+        const count = counts.get(base) ?? 0;
+        counts.set(base, count + 1);
+        const slug = count === 0 ? base : `${base}-${count}`;
+        const id = anchors.get(slug);
+        if (id) resolved.add(id);
+      }
+      return resolved;
+    };
+    const cache = new Map<string, Set<string>>();
     for (const [topic, [page, anchor]] of Object.entries(guideSections) as [ChannelHelpTopic, readonly [string, string]][]) {
       const entries = sectionAnchors[`${page}.md` as keyof typeof sectionAnchors];
       expect(entries, `${topic}: page ${page}.md`).toBeDefined();
       if (anchor) {
         expect(entries.some(([id]) => id === anchor), `${topic}: ${page}.md#${anchor}`).toBe(true);
+        for (const docPath of [`${page}.md`, `zh/${page}.md`]) {
+          const docPage = pages.find(candidate => candidate.path === docPath);
+          expect(docPage, `${topic}: published page ${docPath}`).toBeDefined();
+          let resolved = cache.get(docPath);
+          if (!resolved) {
+            resolved = headingAnchors(docPage!.source, docPage!.anchors);
+            cache.set(docPath, resolved);
+          }
+          expect(resolved.has(anchor), `${topic}: missing real heading for #${anchor} in ${docPage!.source}`).toBe(true);
+        }
       }
       const labelKey = diagnosisGuideLabel(topic);
       expect(t("zh", labelKey).trim(), `zh ${topic}`).not.toBe("");
@@ -196,7 +240,7 @@ describe("diagnosis using the current operation", () => {
     expect(optedOut).not.toContain("<a ");
   });
 
-  it("auto-checks currentSiteResponds on a failed entry and leads with Quick Tunnel advice when unreachable", async () => {
+  it("suppresses dead-origin /docs/ links when currentSiteResponds fails and preserves them otherwise", async () => {
     setCopy({ lang: "zh" });
     vi.stubGlobal("location", new URL("https://site.invalid/"));
     const fetchSpy = vi.fn().mockRejectedValue(new Error("unreachable"));
@@ -212,8 +256,19 @@ describe("diagnosis using the current operation", () => {
       const adminIdx = text.indexOf(t("zh", "channel.siteEntry.siteUnconfirmed"));
       expect(tempIdx).toBeGreaterThanOrEqual(0);
       expect(adminIdx).toBeGreaterThan(tempIdx);
-      const links = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
-      expect(links).toContain("/docs/zh/troubleshooting.html#public-address-will-not-open-or-shows-1033");
+      const deadLinks = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
+      expect(deadLinks).toEqual([]);
+
+      fetchSpy.mockResolvedValueOnce(new Response("piik-channel", { status: 200 }));
+      await act(async () => {
+        root.render(createElement(SiteConnectionHelp, { key: "responding", checkSite: true, defaultOpen: true }));
+      });
+      expect(container.textContent).toContain(t("zh", "channel.siteEntry.siteResponded"));
+      const liveLinks = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
+      expect(liveLinks).toContain("/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect");
+
+      const staticHelp = renderToStaticMarkup(createElement(SiteConnectionHelp, { checkSite: false, defaultOpen: true }));
+      expect(staticHelp).toContain('href="/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"');
     } finally {
       await act(() => root.unmount());
       vi.restoreAllMocks();
@@ -292,7 +347,7 @@ describe("diagnosis using the current operation", () => {
           onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
         }))));
       const helpTrigger = Array.from(container.getElementsByTagName("button"))
-        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.pictureHelp"))!;
+        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.troubleConnecting"))!;
       expect(helpTrigger).toBeDefined();
       expect(helpTrigger.textContent).toContain(t("en", "screen.troubleConnecting"));
 
@@ -305,7 +360,7 @@ describe("diagnosis using the current operation", () => {
       expect(text).toContain(t("en", "diagnosis.enableForwarding"));
       expect(text).toContain(t("en", "host.details"));
       expect(text).toContain(t("en", "diagnosis.roomAdmitted"));
-      expect(text).toContain(t("en", "diagnosis.pictureRouteFailed"));
+      expect(text.split(t("en", "connection.udpUnsuccessful"))).toHaveLength(2);
       const links = Array.from(dialog.getElementsByTagName("a")).map(node => node.getAttribute("href"));
       expect(links).toContain("/docs/network.html#campus-networks-and-strict-nat");
     } finally {
@@ -333,5 +388,185 @@ describe("diagnosis using the current operation", () => {
       address: { state: "unavailable", reason: "tunnel-exited", status: 1 },
     }));
     expect(unavailableHtml).toContain('href="/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
+  });
+
+  it("surfaces PictureDeliveryHelp after LONG_WAIT_MS on connecting/connected waits and renders waitActions without WaitingGame", () => {
+    setCopy({ lang: "en" });
+    expect(diagnoseChannelFact({ area: "screen", paused: false, slowWait: true }))
+      .toEqual({ message: "diagnosis.waitingForPicture", next: "screen.retryPicture", topic: "picture" });
+    expect(diagnoseChannelFact({ area: "screen", paused: true, slowWait: true })).toBeNull();
+
+    const baseSource = {
+      kind: "screen" as const, id: "pic", roomId: "room", userId: "friend", name: "Friend", roomName: "Room",
+      source: { kind: "screen" as const, name: null }, title: null, owned: false, localSource: false,
+      subscribed: true, paused: false, audience: [], roomAdmitted: true,
+    };
+    const stageProps: Omit<ChannelStageProps, "sources"> = {
+      companion: "none", theaterMode: [false, vi.fn()], focusedId: null, canSubscribe: true,
+      onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture: vi.fn(), async onPause() {}, onStop() {},
+      onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {},
+      onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    };
+    const fresh = renderToStaticMarkup(createElement(ChannelStage, {
+      ...stageProps, sources: [{ ...baseSource, stage: { step: "connecting", since: performance.now() } }],
+    }));
+    expect(fresh).not.toMatch(/aria-label="(Picture help|Trouble connecting\?)"/);
+
+    for (const step of ["connecting", "connected"] as const) {
+      const slow = renderToStaticMarkup(createElement(ChannelStage, {
+        ...stageProps, sources: [{ ...baseSource, stage: { step, since: performance.now() - LONG_WAIT_MS } }],
+      }));
+      expect(slow).toContain('aria-label="Trouble connecting?"');
+      expect(slow).toContain(t("en", "screen.troubleConnecting"));
+    }
+
+    const stream = { id: "s1", getAudioTracks: () => [] } as unknown as MediaStream;
+    const withFailure = renderToStaticMarkup(createElement(ChannelVideo, {
+      stream, owned: false, localSource: false, label: "Screen", waitingGame: false, failure: "capture_failed",
+      waitActions: createElement("div", { className: "c3-monitor-wait-actions" }, "wait-actions-marker"),
+      theaterMode: false, onToggleTheater: vi.fn(), onPlaybackSettings: vi.fn(),
+    }));
+    expect(withFailure).toContain("wait-actions-marker");
+  });
+
+  it("shows quiet noSound and pictureQuality help links inside viewer PlaybackSettings popover", async () => {
+    setCopy({ lang: "en" });
+    const renderPopover = async (hasAudioTrack: boolean) => {
+      const { root, container } = mountReactDOM();
+      const page = container.ownerDocument!;
+      const observer = class { observe() {} disconnect() {} };
+      const view = Object.assign(new EventTarget(), {
+        innerWidth: 1024, innerHeight: 768, HTMLIFrameElement: class {}, performance,
+        ResizeObserver: observer, IntersectionObserver: observer,
+        getComputedStyle: () => ({ getPropertyValue: () => "0px", paddingTop: "0px", paddingBottom: "0px", gap: "0px", rowGap: "0px", columnGap: "0px", maxHeight: "none", flexGrow: "0" }),
+        requestAnimationFrame: vi.fn(() => 1), cancelAnimationFrame: vi.fn(),
+      });
+      Object.assign(page, { body: container, defaultView: view, querySelectorAll: () => [] });
+      Object.assign(page.documentElement!, { dataset: {} });
+      vi.stubGlobal("window", Object.assign(view, { document: page }));
+      vi.stubGlobal("document", page);
+      vi.stubGlobal("getComputedStyle", view.getComputedStyle);
+      vi.stubGlobal("ResizeObserver", observer);
+      const create = vi.mocked(page.createElement).getMockImplementation()!;
+      vi.mocked(page.createElement).mockImplementation(tag => {
+        const node = create(tag);
+        Object.assign(node, {
+          children: [], querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }),
+          ...(tag === "video" ? { play: () => Promise.resolve(), pause() {}, dataset: {}, requestVideoFrameCallback: () => 1, cancelVideoFrameCallback() {} } : {}),
+        });
+        return node;
+      });
+      const stream = {
+        id: hasAudioTrack ? "with-audio" : "no-audio",
+        getAudioTracks: () => hasAudioTrack ? [{ readyState: "live" }] : [],
+        addEventListener() {}, removeEventListener() {},
+      } as unknown as MediaStream;
+      try {
+        await act(() => root.render(createElement(ChannelVideo, {
+          stream, owned: false, localSource: false, label: "Screen",
+          theaterMode: false, onToggleTheater: vi.fn(), onPlaybackSettings: vi.fn(),
+        })));
+        const panel = Array.from(container.getElementsByTagName("div"))
+          .find(node => node.getAttribute("popover") === "auto" && node.getAttribute("aria-label") === t("en", "playback.more"))!;
+        expect(panel).toBeDefined();
+        const toggleListener = vi.mocked(panel.addEventListener).mock.calls.find(([name, , capture]) => name === "toggle" && !capture)?.[1]
+          ?? vi.mocked(container.addEventListener).mock.calls.find(([name, , capture]) => name === "toggle" && !capture)?.[1];
+        expect(toggleListener).toBeDefined();
+        await act(() => (toggleListener as (event: object) => void)({ type: "toggle", target: panel, currentTarget: panel, newState: "open" }));
+        return {
+          text: panel.textContent ?? "",
+          links: Array.from(panel.getElementsByTagName("a")).map(node => node.getAttribute("href")),
+        };
+      } finally {
+        await act(() => root.unmount());
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+      }
+    };
+
+    const silent = await renderPopover(false);
+    expect(silent.text).toContain(t("en", "playback.noAudio"));
+    expect(silent.links).toContain("/docs/troubleshooting.html#picture-but-no-source-sound");
+    expect(silent.links).toContain("/docs/troubleshooting.html#picture-blurs-stutters-or-stops");
+
+    const audible = await renderPopover(true);
+    expect(audible.text).not.toContain(t("en", "playback.noAudio"));
+    expect(audible.links).toContain("/docs/troubleshooting.html#picture-but-no-source-sound");
+    expect(audible.links).toContain("/docs/troubleshooting.html#picture-blurs-stutters-or-stops");
+  });
+
+  it("keeps explicit voice.play caption in rail density and exposes voiceAudio help in Audio & voice settings", async () => {
+    setCopy({ lang: "zh" });
+    const state = {
+      channel: { id: "ch", rooms: [{ id: "r1", name: "Room 1" }] },
+      users: [],
+      voice: [
+        { roomId: "r1", sessionId: "me", muted: false, deafened: false },
+        { roomId: "r1", sessionId: "friend", muted: false, deafened: false },
+      ],
+      publications: [{ id: "v1", kind: "voice", roomId: "r1", sessionId: "friend", userId: "u2", paused: false }],
+      subscriptions: ["v1"],
+    } as unknown as ChannelSnapshot;
+    const channel = {
+      sessionId: "me", state, connection: "connected",
+      listeningVolume: 1, setListeningVolume: vi.fn(),
+      voiceBusy: () => false,
+      voiceInput: { deviceId: "", volume: 1, voiceProcessing: true, strongerSuppression: false },
+      voiceTransmission: { mode: "open", activationThreshold: -45 },
+      microphones: vi.fn(), configureVoiceInput: vi.fn(), setMicrophoneMode: vi.fn(),
+      setInputVolume: vi.fn(), setActivationThreshold: vi.fn(), microphoneLevel: () => undefined,
+      feedbackSound: { enabled: false, volume: 1, custom: {} },
+      setFeedbackSoundsEnabled: vi.fn(), setFeedbackSoundsVolume: vi.fn(),
+      setCustomFeedbackSound: vi.fn(), resetCustomFeedbackSound: vi.fn(), previewFeedbackSound: vi.fn(),
+      receiveStage: () => undefined, voiceActivity: () => new Map(), leaveVoice: vi.fn(),
+      voiceToggle: vi.fn(),
+    } as unknown as ChannelController;
+    const shortcuts = {
+      bindings: { microphone: null, listening: null, talk: null }, mac: false,
+      save: vi.fn(), reset: vi.fn(), recording: null, setRecording: vi.fn(),
+      background: { available: false, enabled: false, enable: vi.fn(), pending: false, error: null, recordReady: true, report: null },
+    } as unknown as Parameters<typeof ChannelPersonalSettings>[0]["shortcuts"];
+    const renderingBySpeaker = new Map([["friend", { retry: vi.fn() }]]);
+
+    const railHtml = renderToStaticMarkup(createElement(ChannelVoiceRooms, {
+      channel, state, joined: state.voice, browsingRoomId: "r1", onBrowse: vi.fn(),
+      renderingBySpeaker, shortcuts, density: "rail", directRoomId: "r1",
+    }));
+    expect(railHtml).toContain("c3-voice-play");
+    expect(railHtml).toContain(`<span class="lr-cap">${t("zh", "voice.play")}</span>`);
+
+    const { root, container } = mountReactDOM();
+    const page = container.ownerDocument!;
+    const view = Object.assign(new EventTarget(), {
+      innerWidth: 1024, innerHeight: 768, HTMLIFrameElement: class {}, performance,
+      requestAnimationFrame: vi.fn(() => 1), cancelAnimationFrame: vi.fn(),
+    });
+    Object.assign(page, { body: container, defaultView: view, querySelectorAll: () => [] });
+    Object.assign(page.documentElement!, { dataset: {} });
+    vi.stubGlobal("window", Object.assign(view, { document: page }));
+    vi.stubGlobal("document", page);
+    const create = vi.mocked(page.createElement).getMockImplementation()!;
+    vi.mocked(page.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      Object.assign(node, { children: [], querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 600 }) });
+      if (tag === "dialog") {
+        const dialog = node as unknown as HTMLDialogElement;
+        Object.assign(node, { open: false, showModal() { dialog.open = true; }, close() { dialog.open = false; } });
+      }
+      return node;
+    });
+    try {
+      await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+        createElement(ChannelPersonalSettings, {
+          channel, layout: "full", onLayout: vi.fn(), shortcuts,
+          entry: { section: "audio", trigger: {} as HTMLButtonElement }, onClose: vi.fn(),
+        }))));
+      const links = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
+      expect(links).toContain("/docs/zh/troubleshooting.html#cannot-hear-someone-speaking");
+    } finally {
+      await act(() => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 });

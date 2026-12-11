@@ -531,12 +531,6 @@ and [focus order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html).
 Use `role="toolbar"` only with its [toolbar keyboard behavior](https://www.w3.org/WAI/ARIA/apg/patterns/toolbar/);
 ordinary button groups need not acquire that role for appearance alone.
 
-Show an operation's failure beside its affected object and task. A settings
-dialog retains that feedback while working on the same object; another object's
-details do not inherit it. Playback and connection errors keep their own
-surfaces. Retrying clears the operation's local feedback, and retiring its owner
-discards late UI results.
-
 Channel's shell Settings gathers personal interface, sound and playback
 preferences. A voice or player shortcut opens the relevant section of the same
 dialog. Microphone mute and listening stay directly available in the voice
@@ -605,6 +599,50 @@ motion. The native popover owns visibility, outside-click dismissal and Escape;
 the language control owns menu navigation, focus and viewport placement. Touch
 rows are large and long lists scroll. Locale labels belong to the shared
 registry.
+
+### Failure Feedback
+
+Choose the primary error surface by what stopped and what the person can still
+use. Preserve the [operation's owner](./engineering.md#failure-boundaries);
+the renderer does not decide compatibility, reset data or invent recovery.
+
+| Situation | Presentation |
+| --- | --- |
+| A field or requested action was rejected | Beside the field or affected object, inside its existing form/dialog; retain the input and the rest of the task |
+| An ongoing connection, share or playback needs attention | Its existing persistent status and contextual help; keep unrelated room activities usable |
+| The App cannot start and its usual interface is unavailable | One platform-native error surface; on desktop a blocking dialog can explain the failed launch and offer exit. On mobile use the existing foreground Activity; a background notification leads there |
+| A terminal or service operation fails | A useful stderr message and the existing failure exit status; no additional GUI |
+
+The message states the failed action or affected object, the known reason and
+impact, and a useful next step when one exists. Follow the
+[copy rules](./naming.md#voice-and-terminology). Use a specific outcome such as
+"Piik could not start", not "Error" or an internal exception as the heading.
+Do not guess the cause or promise that data is unchanged unless the failing
+operation establishes that fact. A cancellation, ordinary wait or unavailable
+optional capability is not presented as a crash.
+
+Use the interface language, or the platform language when saved preferences
+are unavailable. Put error codes, cause chains, format numbers and configuration
+commands in selectable/copyable details or contextual help. Include available
+build and affected-component context under the existing
+[diagnostic rules](./diagnostics.md); concise copy does not justify discarding
+technical evidence.
+
+Buttons name the action they actually perform, such as Retry, Open settings,
+Copy details or Exit. Offer only actions supported by the current owner and
+state; retry is useful only when another attempt can change the result.
+Destructive recovery retains its own explicit decision and consequences.
+
+Show one primary presentation per failure. Keep feedback with its affected
+object and current attempt; another object's details do not inherit it. Retry
+replaces stale feedback with current progress, and retiring the owner discards
+late UI results. Background retries update the existing status instead of
+repeatedly opening dialogs. Actionable errors remain available to read and use.
+
+Inline alerts do not steal focus. Blocking dialogs have an accessible heading,
+description and reachable actions; closing returns focus when the task survives.
+Use platform controls before the Web UI exists and the shared Web shells once
+it is available. The same meaning need not have identical window chrome.
 
 ### Guidance
 
@@ -1281,6 +1319,18 @@ and a useful static pose for reduced motion.
   effects; remove additions that do not help the meaning or the gesture.
 
 ## Interaction References
+
+Error-presentation references reviewed on 2026-12-11:
+[Microsoft error-message guidance](https://learn.microsoft.com/en-us/windows/win32/debug/error-message-guidelines)
+separates the problem, its impact and an actionable explanation, with details
+for technical audiences. [Apple alerts](https://developer.apple.com/design/human-interface-guidelines/alerts)
+and [GNOME dialogs](https://developer.gnome.org/hig/patterns/feedback/dialogs.html)
+reserve interruption for information that requires attention and response.
+[WAI alerts](https://www.w3.org/WAI/ARIA/apg/patterns/alert/)
+keep nonmodal feedback readable without taking keyboard focus.
+[Firefox profile protection](https://support.mozilla.org/en-US/kb/dedicated-profiles-firefox-installation)
+is a product example of explaining a refused startup and retained data; it does
+not determine Piik's [compatibility policy](./versioning.md).
 
 [Radix colour roles](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale)
 separate surfaces, interaction states, borders and text instead of tinting every

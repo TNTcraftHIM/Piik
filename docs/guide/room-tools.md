@@ -48,7 +48,7 @@ To react to a picture, select an existing reaction beside its viewer count, or s
 <details>
 <summary>Turn on message alerts and interaction sounds</summary>
 
-1. Beside your name, open **Sound settings**.
+1. Beside your name at the bottom-left, open **Personal settings** (the sliders icon) → **Audio & voice**.
 2. Turn on **Feedback sounds**.
 3. Adjust the volume, then use a sound's preview button to listen to it.
 
@@ -70,10 +70,10 @@ Use the controls for the room you joined to do one of the following:
 - **Listen without speaking:** Select the microphone button to turn it off. You stay in voice and can still hear your friends.
 - **Pause listening:** Select the headphones button. Select it again to hear the room.
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
-- **Change microphone or voice volume:** Open **Voice settings** using the arrow beside the voice controls. Choose **Room voice microphone**, adjust its volume or change **Master voice volume**. You can also open **More options → Personal settings → Audio & voice**.
+- **Change microphone or voice volume:** Open **Voice settings** using the settings button in the voice controls. Choose **Room voice microphone**, adjust its volume or change **Master voice volume**. You can also open **Personal settings** beside your name → **Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
 - **Adjust one person's volume:** Open **Users**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
-- **Choose where sound plays:** Open **Sound settings** beside your name, then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
+- **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice** (or **Voice settings** in the voice controls), then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
 Switching rooms, stopping a share or closing the room's small window keeps voice connected. You can join voice in several rooms; each has its own microphone, listening and **Leave voice** controls. On a narrow screen, the headphones button with a count opens the other joined rooms.
 
@@ -198,7 +198,7 @@ Making a room public keeps its private invitation. People who enter while it is 
 
 In **Room settings → Network**, change **Direct recipients** or **Room voice bitrate**, then select **Save**.
 
-To change what your own device forwards for others, open **More options → Personal settings → Playback & connections**. Under **Forwarding for others**, choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
+To change what your own device forwards for others, open **Personal settings** beside your name → **Playback & connections**. Under **Forwarding for others**, choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
 
 </details>
 

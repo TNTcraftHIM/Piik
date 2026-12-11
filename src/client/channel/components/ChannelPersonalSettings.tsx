@@ -5,6 +5,8 @@ import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { applyTheme, currentThemePreference, subscribeTheme } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
+import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
+import { Glyph } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
@@ -15,6 +17,7 @@ import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
 import { ChannelForwardingSettingsForm } from "./ChannelForwardingSettings";
 import "./channel-personal-settings.css";
+import "../../components/channel-diagnosis-help.css";
 
 export type PersonalSettingsSection = "interface" | "audio" | "playback";
 export type PersonalSettingsEntry = { section: PersonalSettingsSection; microphone?: boolean; trigger: HTMLButtonElement };
@@ -24,7 +27,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   channel: ChannelController; layout: RoomLayout; onLayout(value: RoomLayout): void;
   shortcuts: ReturnType<typeof useVoiceShortcuts>; entry: PersonalSettingsEntry; onClose(): void;
 }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const id = useId();
   const [section, setSection] = useState<PersonalSettingsSection>(entry.section);
   const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>([entry.section]));
@@ -89,6 +92,9 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
               <div className="c3-setting-row c3-setting-wide lr-audio-settings">
                 <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
               </div>
+              <a className="c3-inline-guide-link" href={diagnosisGuide("voiceAudio", lang)} target="_blank" rel="noopener noreferrer">
+                <Glyph name="book" size={14} />{t(diagnosisGuideLabel("voiceAudio"))}
+              </a>
             </section>
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />

@@ -46,6 +46,13 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Startup failure presentation.** Apply the shared
+  [failure-feedback contract](./standards/visual-language.md#failure-feedback)
+  to native startup refusal and mobile runtime failure: localized outcome,
+  known impact, supported next step and copyable technical details when the
+  ordinary App/report UI is unavailable. Keep the existing storage-version
+  rejection unchanged. Verify the refusal, intact data, useful copied details
+  and the existing process/Activity exit behavior.
 - [ ] **Diagnostic field coverage.** Exercise the matched App/page package with
   a failed attempt, a presented receiver, ordinary leave and restart/export.
   Correlate retained grant, flow and publication identities with terminal

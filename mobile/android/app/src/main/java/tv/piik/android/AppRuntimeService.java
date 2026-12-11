@@ -116,7 +116,7 @@ public final class AppRuntimeService extends Service {
         started.stopped.thenAccept(exit -> main.post(() -> runtimeStopped(started, exit)));
         android.util.Log.i("PiikRuntime", "runtime ready: " + started.entryURL());
       }
-      refreshNotification();
+      foreground();
       notifyActivity();
     }));
   }
