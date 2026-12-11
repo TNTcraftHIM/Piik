@@ -10,10 +10,9 @@ import { navigateTabs } from "../../ui/tab-navigation";
 import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
-import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
+import { GuideLink } from "../../components/GuideLink";
 import { reloadFromRoomLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import "../../components/channel-diagnosis-help.css";
 import "./channel-settings-dialog.css";
 
 /** The footer of the dialog a step renders in: `undefined` outside a dialog, `null` until that footer exists. */
@@ -141,7 +140,7 @@ export function ChannelSettingsTabs<T extends string>({ id, label, tasks, select
 export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat, showHelp = true }: {
   error: ChannelErrorInput; fallback?: CopyKey; unsupportedVideoFormat?: UnsupportedVideoFormat; showHelp?: boolean;
 }) {
-  const { lang, t } = useCopy();
+  const { t } = useCopy();
   const code = typeof error === "string" ? error : error?.code;
   if (code === "deferred_module_load_failed") {
     return <div className="c3-settings-error">
@@ -156,8 +155,6 @@ export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat, 
   if (!topic) return <p className="c3-settings-error" role="alert">{message}</p>;
   return <div className="c3-settings-error">
     <p role="alert">{message}</p>
-    <a className="c3-inline-guide-link" href={diagnosisGuide(topic, lang)} target="_blank" rel="noopener noreferrer">
-      <Glyph name="book" size={14} />{t(diagnosisGuideLabel(topic))}
-    </a>
+    <GuideLink topic={topic} />
   </div>;
 }

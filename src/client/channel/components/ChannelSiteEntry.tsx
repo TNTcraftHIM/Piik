@@ -6,16 +6,14 @@ import { PageStatus } from "../../components/living/PageStatus";
 import { DiagnosticsButton } from "../../components/living/Header";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
-import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
-import { Glyph } from "../../ui/icons";
+import { GuideLink } from "../../components/GuideLink";
 import { currentSiteResponds } from "../site-health";
 import { Btn } from "../../components/living/primitives";
 import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
-import "../../components/channel-diagnosis-help.css";
 
 export function SiteConnectionHelp({ checkSite, defaultOpen = false, children }: { checkSite: boolean; defaultOpen?: boolean; children?: React.ReactNode }) {
-  const { lang, t } = useCopy();
+  const { t } = useCopy();
   const [responded, setResponded] = useState<boolean | null>(null);
   const check = useRef<AbortController | null>(null);
   const runCheck = useCallback(() => {
@@ -48,9 +46,7 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false, children }:
     </> : <>
       {checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
         : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
-      <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">
-        <Glyph name="book" size={15} />{t(diagnosisGuideLabel("site"))}
-      </a>
+      <GuideLink topic="site" />
     </>}
     {children}
   </details>;

@@ -24,10 +24,7 @@
   font-size: 13px;
 }
 
-/* A link to the guide is drawn one way wherever help offers it. */
-.c3-diagnosis-help a,
-.c3-connection-help > a,
-.c3-inline-guide-link {
+.c3-guide-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
