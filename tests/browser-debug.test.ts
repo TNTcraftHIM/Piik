@@ -939,6 +939,113 @@ describe("Browser diagnostics", () => {
       expect(detailed).toContain(network);
     }
   });
+
+  it("records ordinary events and 1 Hz RTC stats ticks without hot-path JSON.stringify or TextEncoder work", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    const encoderSpy = vi.spyOn(globalThis, "TextEncoder");
+    const connection = Object.assign(new EventTarget(), {
+      connectionState: "connected", getSenders: () => [], getReceivers: () => [],
+      getStats: async () => new Map(),
+    }) as unknown as RTCPeerConnection;
+    const release = rtc.observeDebugConnection(connection, { connectionId: "hot-path", role: "receive" });
+    try {
+      for (let i = 0; i < 600; i++) {
+        debug.debugEvent("signal", "tick", { i, state: "connected", url: "https://user:secret@example.test/p?token=secret-hot" });
+      }
+      const stats = (requestsSent: number) => new Map<string, object>([
+        ["chosen", { type: "candidate-pair", state: "succeeded", localCandidateId: "l", remoteCandidateId: "r", requestsSent, currentRoundTripTime: 0.02 }],
+        ["l", { type: "local-candidate", candidateType: "host", protocol: "udp", address: "192.0.2.1" }],
+        ["r", { type: "remote-candidate", candidateType: "srflx", foundation: "1", address: "192.0.2.2" }],
+        ["t", { type: "transport", selectedCandidatePairId: "chosen", dtlsState: "connected" }],
+      ]) as unknown as RTCStatsReport;
+      rtc.debugRtcStats(connection, stats(1));
+      rtc.debugRtcStats(connection, stats(2));
+      expect(stringifySpy).not.toHaveBeenCalled();
+      expect(encoderSpy).not.toHaveBeenCalled();
+      stringifySpy.mockRestore();
+      encoderSpy.mockRestore();
+      const report = await debug.exportBrowserDebug();
+      expect(report).not.toContain("secret-hot");
+      expect(report).not.toContain("user:secret");
+      const ticks = JSON.parse(report).events.filter((e: { event: string }) => e.event === "tick");
+      expect(ticks).toHaveLength(512);
+      expect(ticks[0].details.i).toBe(88);
+      expect(ticks.at(-1).details.i).toBe(599);
+    } finally {
+      release();
+    }
+  });
+
+  it("scrubs inline data URLs at capture time so an 8 MiB resource in an error does not evict the failure", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const uninstall = debug.installBrowserDebug();
+    try {
+      window.__PIIK_DEBUG__!.clear();
+      const hugeDataUrl = `data:video/mp4;base64,${"A".repeat(8 * 1024 * 1024)}`;
+      const returned = debug.debugError("playback", "play-failed", new Error(`failed to load ${hugeDataUrl}`), { operationId: 42 });
+      expect((returned as { message?: string })?.message).toBe("failed to load [redacted resource]");
+      const liveEvents = window.__PIIK_DEBUG__!.events();
+      expect(liveEvents).toHaveLength(1);
+      expect(JSON.stringify(liveEvents[0])).not.toContain("AAAA");
+
+      const report = JSON.parse(await debug.exportBrowserDebug());
+      expect(report.events).toHaveLength(1);
+      expect(report.events[0].details.operationId).toBe(42);
+      expect(report.events[0].details.error.message).toBe("failed to load [redacted resource]");
+      expect(report.history.evictedEvents).toBe(1); // only the pre-clear app/loaded event
+      expect(report.history.truncatedEvents).toBe(0);
+      expect(report.history.retainedBytes).toBe(new TextEncoder().encode(JSON.stringify(report.events[0])).byteLength);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it("accounts exact compact JSON UTF-8 bytes including escapes, Unicode, lone surrogates and truncated multiline payloads", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const uninstall = debug.installBrowserDebug();
+    try {
+      window.__PIIK_DEBUG__!.clear();
+      const encoder = new TextEncoder();
+
+      // Benign 1.5M-line payload expands from 7.5M chars to >9M compact JSON bytes because of \n escaping.
+      debug.debugEvent("diag", "multiline", { textNote: "word\n".repeat(1_500_000) });
+
+      // Tricky JSON escaping, multibyte UTF-8, lone surrogates, key collision after redaction, circular & throwing getter.
+      const circular: Record<string, unknown> = { ok: true };
+      circular.self = circular;
+      const tricky: Record<string, unknown> = {
+        escapes: 'quote"slash\\bs\bff\fnl\ncr\rtab\tctrl\x00\x07\x1f',
+        unicode: "café 中文 🚀",
+        surrogates: "hi\ud800mid\udfffend",
+        numbers: [0, -0, 123.45, Number.NaN, Number.POSITIVE_INFINITY, true, false, null, undefined],
+        circular,
+        "token=first": "alpha",
+        "token=second": "beta",
+      };
+      Object.defineProperty(tricky, "broken", { enumerable: true, get() { throw new Error("boom"); } });
+      debug.debugEvent("diag", "tricky", tricky);
+
+      const report = JSON.parse(await debug.exportBrowserDebug());
+      expect(report.events).toHaveLength(2);
+      expect(report.events[0].truncated).toBe(true);
+      expect(report.events[0].details.textNote).toBe("[truncated]");
+      expect(report.history.retainedBytes).toBeLessThanOrEqual(report.history.maxBytes);
+
+      const exactCompactBytes = report.events.reduce(
+        (sum: number, event: unknown) => sum + encoder.encode(JSON.stringify(event)).byteLength,
+        0,
+      );
+      expect(report.history.retainedBytes).toBe(exactCompactBytes);
+      expect(exactCompactBytes).toBeLessThanOrEqual(report.history.maxBytes);
+    } finally {
+      uninstall();
+    }
+  });
 });
 
 

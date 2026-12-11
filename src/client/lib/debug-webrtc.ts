@@ -273,14 +273,22 @@ function rtcRecords(report: RTCStatsReport): object[] {
   return stats;
 }
 
+function icePathSignature(ice: ReturnType<typeof rtcConnectivity>): string {
+  const { pairs, selected } = ice;
+  let signature = `${pairs.total},${pairs.waiting},${pairs["in-progress"]},${pairs.succeeded},${pairs.failed},${pairs.frozen},${pairs.unknown}`;
+  for (const candidate of selected) {
+    signature += `|${candidate.state ?? ""},${candidate.dtlsState ?? ""},${candidate.localType ?? ""},${candidate.remoteType ?? ""},${candidate.protocol ?? ""},${candidate.localFamily ?? ""},${candidate.remoteFamily ?? ""},${candidate.natTraversalPath}`;
+  }
+  return signature;
+}
+
 /** Existing live samples enter history only when their path changes; retirement keeps its final sample. */
 export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsReport): void {
   const identity = connections.get(connection);
   if (!identity) return;
   const ice = rtcConnectivity(report, remote => remoteCandidateTraversalPath(connection, remote));
   // Counters and the round-trip time move with every sample; the path is the rest.
-  const path = JSON.stringify(ice, (key, value) =>
-    key === "requestsSent" || key === "responsesReceived" || key === "currentRoundTripTime" ? undefined : value);
+  const path = icePathSignature(ice);
   if (paths.get(connection) !== path) {
     paths.set(connection, path);
     debugEvent("webrtc", "path", { ...identity, ice });
