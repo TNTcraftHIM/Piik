@@ -1,0 +1,42 @@
+# Sources and licences of the sound in this branch
+
+Working copies of an unreleased film. The picture and the composition of film B are Piik's own.
+
+## Music of film A (`audio/film-A.mp3`, `audio/open12-A.mp3`)
+
+Who Likes to Party, Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 4.0,
+https://creativecommons.org/licenses/by/4.0/. Changes: tempo conformed to 120 BPM, edited and mixed for this
+film.
+
+## Music of film B (`audio/film-B.mp3`, `audio/open12-B.mp3`, `audio/B-music.mp3`, `film-B-small.mp4`)
+
+Our own composition, played with sampled instruments from:
+
+| Library | Author | Page | Licence |
+| --- | --- | --- | --- |
+| VSCO 2 Community Edition | Versilian Studios | https://github.com/sgossner/VSCO-2-CE | CC0 1.0 |
+| Versilian Community Sample Library (VCSL) | Versilian Studios (Sam Gossner) | https://github.com/sgossner/VCSL | CC0 1.0 |
+
+## Effects (both films, `audio/B-effects.mp3`)
+
+Built from recordings in these sources, all CC0 1.0 or public domain. No recording of a person is used.
+
+| Source | Author | Page | Licence |
+| --- | --- | --- | --- |
+| Versilian Community Sample Library (VCSL) | Versilian Studios (Sam Gossner) | https://github.com/sgossner/VCSL | CC0 1.0 |
+| Dull thud | gregoryweir (PDSounds, transferred to Wikimedia Commons) | https://commons.wikimedia.org/wiki/File:Dull_thud.ogg | Public domain (released by its author) |
+| Swishes Sound Pack | artisticdude | https://opengameart.org/content/swishes-sound-pack | CC0 1.0 |
+| 54 casino sound effects (Casino Audio) | Kenney | https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips | CC0 1.0 |
+| 50 RPG sound effects (RPG Audio) | Kenney | https://opengameart.org/content/50-rpg-sound-effects | CC0 1.0 |
+| 51 UI sound effects (buttons, switches and clicks) | Kenney | https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks | CC0 1.0 |
+| Various Sound Effects | laleksic | https://opengameart.org/content/various-sound-effects | CC0 1.0 |
+| 202 More Sound Effects | OwlishMedia | https://opengameart.org/content/202-more-sound-effects | CC0 1.0 |
+| Sound Effects Pack | OwlishMedia | https://opengameart.org/content/sound-effects-pack | CC0 1.0 |
+| 100 CC0 SFX | rubberduck | https://opengameart.org/content/100-cc0-sfx | CC0 1.0 |
+| 100 CC0 SFX #2 | rubberduck | https://opengameart.org/content/100-cc0-sfx-2 | CC0 1.0 |
+| 100 CC0 metal and wood SFX | rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx | CC0 1.0 |
+| 40 CC0 water / splash / slime SFX | rubberduck | https://opengameart.org/content/40-cc0-water-splash-slime-sfx | CC0 1.0 |
+| 75 CC0 breaking / falling / hit sfx | rubberduck | https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | CC0 1.0 |
+| Purchasing Sound Effect | spring-spring | https://opengameart.org/content/purchasing-sound-effect | CC0 1.0 |
+| Camera | themightyglider | https://opengameart.org/content/camera | CC0 1.0 |
+| Keyboard Soundpack #1 | unicaegames | https://opengameart.org/content/keyboard-soundpack-1-typing-and-single-keystrokes | CC0 1.0 |
