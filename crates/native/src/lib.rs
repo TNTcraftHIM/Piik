@@ -23,6 +23,7 @@ pub mod proxy;
 pub mod session;
 mod shutdown;
 
+pub use peer::notify_network_change;
 pub use shutdown::shutdown_signal;
 #[cfg(unix)]
 pub use process::raise_open_file_limit;

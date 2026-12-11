@@ -34,6 +34,7 @@ use tokio::{
     task::JoinHandle,
 };
 use transport::{BandwidthDemand, Channel, ChannelEvent, DeclaredFamily, Track, TrackEvent, Transport};
+pub use transport::notify_network_change;
 use uuid::Uuid;
 #[path = "peer/metrics.rs"]
 mod metrics;

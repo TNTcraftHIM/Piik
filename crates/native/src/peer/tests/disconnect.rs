@@ -713,3 +713,55 @@ async fn speculative_turn_gate_skips_direct_p2p_and_activates_when_blocked() -> 
 
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_notify_network_change_triggers_online_ice_restart_and_signaling_probe() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, exchange, open};
+
+    let mut left_runtime = Runtime::new(None);
+    left_runtime.test_binds = Some(&["127.0.0.1:0"]);
+    let right_runtime = Runtime::ipv4_loopback();
+    let mut net_changes = left_runtime.network_changes();
+
+    let pair = Uuid::new_v4();
+    let (left, mut left_events) = endpoint(&left_runtime, pair).await?;
+    let (right, mut right_events) = endpoint(&right_runtime, pair).await?;
+    let (send, receive) = open(&left, &right, &mut right_events).await?;
+    while left_events.try_recv().is_ok() {}
+    let ufrag_before = left
+        .call(|e| Ok(e.rtc.direct_api().local_ice_credentials().ufrag))
+        .await?;
+
+    // Trigger platform-style explicit network change (as Android ConnectivityManager does).
+    left_runtime.notify_network_change();
+    tokio::time::timeout(Duration::from_secs(2), net_changes.changed()).await??;
+    ensure!(*net_changes.borrow() >= 1, "notify_network_change did not bump network_changes");
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(event) = left_events.recv().await {
+            if matches!(event, Event::Negotiate(id) if id == pair) {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+        anyhow::bail!("left event stream closed before Negotiate")
+    })
+    .await??;
+
+    ensure!(
+        left.call(|e| Ok(e.ice_restart_pending && e.mobility_restart_until.is_some())).await?,
+        "notify_network_change did not arm online ICE restart"
+    );
+
+    let Description { kind, sdp } = left.offer().await?.context("missing restart offer")?;
+    let offer_sdp = sdp.context("missing restart offer SDP")?;
+    ensure!(!offer_sdp.contains(&format!("a=ice-ufrag:{ufrag_before}")));
+    let Description { kind: ans_kind, sdp: ans_sdp } = right.accept(kind, offer_sdp).await?.context("missing answer")?;
+    left.accept(ans_kind, ans_sdp.context("missing answer SDP")?).await?;
+    exchange(&send, &receive, "after-explicit-notify").await?;
+
+    left.close().await?;
+    right.close().await?;
+    left_runtime.close().await;
+    right_runtime.close().await;
+    Ok(())
+}

@@ -87,6 +87,19 @@ pub fn nativeWebViewSslError<'local>(
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
+#[jni_mangle("tv.piik.android.NativeRuntime")]
+pub fn nativeNetworkChanged<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    let _ = unowned
+        .with_env(|_env| -> jni::errors::Result<()> {
+            piik_native::notify_network_change();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
 fn java_result<T>(env: &mut Env, result: Result<T>) -> jni::errors::Result<T> {
     result.map_err(|error| {
         let message = jni::strings::JNIString::from(format!("{error:#}"));
@@ -111,6 +124,8 @@ pub fn nativeStart<'local>(
 ) -> jlong {
     #[cfg(target_os = "android")]
     stderr::init();
+    #[cfg(unix)]
+    piik_native::raise_open_file_limit();
     unowned
         .with_env(|env| {
             let result = (|| -> Result<jlong> {

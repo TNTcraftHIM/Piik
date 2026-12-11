@@ -278,7 +278,11 @@ enum Command {
     ),
     #[cfg(not(target_os = "android"))]
     RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
-    InterfacesChanged(netwatch::interfaces::State),
+    InterfacesChanged {
+        state: netwatch::interfaces::State,
+        force_restart: bool,
+    },
+    NetworkChanged,
     CheckMobility(Uuid, Uuid),
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
     ObserveAfterResume(Vec<(Uuid, Uuid)>, netwatch::interfaces::State, Vec<discovery::IceServerUrl>),
@@ -878,6 +882,25 @@ impl Runtime {
         self.network_changes.subscribe()
     }
 
+    /// Notify this runtime that the host's active network changed (e.g. Android ConnectivityManager).
+    /// Immediately bumps `network_changes` for signaling fast-probe and triggers online ICE restart
+    /// on established non-local engines.
+    pub(crate) fn notify_network_change(&self) {
+        if self.fixed.is_some() {
+            return;
+        }
+        self.network_changes.send_modify(|gen| *gen = gen.wrapping_add(1));
+        #[cfg(all(test, not(target_os = "android")))]
+        if let Some(states) = &self.test_interfaces {
+            let _ = self.tx.try_send(Command::InterfacesChanged {
+                state: states.get(),
+                force_restart: true,
+            });
+            return;
+        }
+        let _ = self.tx.try_send(Command::NetworkChanged);
+    }
+
     #[cfg(not(target_os = "android"))]
     pub(crate) async fn start_mobility_watcher(&self) {
         if self.fixed.is_some() {
@@ -916,6 +939,9 @@ impl Runtime {
     ) -> Self {
         let (tx, mut commands) = mpsc::channel::<Command>(64);
         let (network_changes, _) = watch::channel(0u64);
+        let network_changes_tx = network_changes.clone();
+        let mut os_changes = os_network_changes().subscribe();
+        os_changes.borrow_and_update();
         let fixed_run = fixed.clone();
         let task = tokio::spawn(async move {
             // Held for the task's whole life; declared first so that it drops last.
@@ -941,6 +967,7 @@ impl Runtime {
             let mut sockets: Vec<Socket> = vec![];
             let mut engines: HashMap<Uuid, Box<Engine>> = HashMap::new();
             let mut resume: Option<discovery::Resume> = None;
+            let mut pending_network_refresh: Option<JoinHandle<netwatch::interfaces::State>> = None;
             if let Some(fixed) = &fixed_run {
                 for socket in &fixed.sockets {
                     add_reader(&mut readers, &mut sockets, socket.clone(), None, network.clone());
@@ -1017,54 +1044,31 @@ impl Runtime {
                                 engine.drain();
                             }
                         }
-                        Some(Command::InterfacesChanged(state)) => {
+                        Some(Command::InterfacesChanged { state, force_restart }) => {
                             if fixed_run.is_none() {
-                                let addresses = || state
-                                    .interfaces
-                                    .values()
-                                    .filter(|iface| iface.is_up())
-                                    .flat_map(|iface| iface.addrs());
-                                let shared_survives = engines.values().any(|engine| {
-                                    engine.handle.shares_ipv4() && engine.rtc.is_alive()
-                                });
-                                if shared_survives
-                                    && gateway.as_ref().is_some_and(|mapping| {
-                                        mapping.finished()
-                                            || !mapping.base().is_some_and(|base| {
-                                                addresses().any(|address| address.addr() == base.ip())
-                                            })
-                                    })
-                                {
-                                    if let Some(mut retired) = gateway.take() {
-                                        retired.close().await;
-                                    }
-                                    mapped = None;
+                                let (retired, shared) = apply_interfaces_changed(
+                                    &mut engines,
+                                    &mut gateway,
+                                    &mut mapped,
+                                    &state,
+                                    force_restart,
+                                );
+                                if let Some(mut retired) = retired {
+                                    retired.close().await;
                                 }
-                                let mut shared = HashMap::new();
-                                for engine in engines.values_mut() {
-                                    if engine.events.local() || !engine.rtc.is_alive() {
-                                        continue;
-                                    }
-                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&state);
-                                    for host in fresh_shared {
-                                        shared
-                                            .entry(host.addr())
-                                            .or_insert_with(|| (host, engine.handle.clone()));
-                                    }
-                                    if restarted {
-                                        if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
-                                            engine.admit_gateway(candidate.clone());
-                                        }
-                                        engine.drain();
-                                    }
-                                }
-                                for (host, transport) in shared.into_values() {
+                                for (host, transport) in shared {
                                     if let Some(mapping) = &gateway {
                                         mapping.observe(&host);
                                     } else {
                                         gateway = start_mapping(&host, transport);
                                     }
                                 }
+                            }
+                        }
+                        Some(Command::NetworkChanged) => {
+                            if fixed_run.is_none() && pending_network_refresh.is_none() {
+                                pending_network_refresh =
+                                    Some(tokio::spawn(netwatch::interfaces::State::new()));
                             }
                         }
                         Some(Command::CheckMobility(id, instance)) => {
@@ -1202,7 +1206,7 @@ impl Runtime {
                                     e.handle.instance == instance && !e.events.local() && e.rtc.is_alive()
                                 ) else { continue };
                                 if fixed_run.is_none() {
-                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&interfaces);
+                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&interfaces, false);
                                     if restarted {
                                         for host in fresh_shared {
                                             shared.entry(host.addr()).or_insert_with(|| (host, engine.handle.clone()));
@@ -1283,6 +1287,35 @@ impl Runtime {
                         }
                         Some(Command::Stop)|None=>break,
                     },
+                    Ok(()) = os_changes.changed(), if fixed_run.is_none() => {
+                        network_changes_tx.send_modify(|gen| *gen = gen.wrapping_add(1));
+                        if pending_network_refresh.is_none() {
+                            pending_network_refresh =
+                                Some(tokio::spawn(netwatch::interfaces::State::new()));
+                        }
+                    },
+                    refreshed = async { pending_network_refresh.as_mut().unwrap().await }, if pending_network_refresh.is_some() => {
+                        pending_network_refresh = None;
+                        if let Ok(state) = refreshed {
+                            let (retired, shared) = apply_interfaces_changed(
+                                &mut engines,
+                                &mut gateway,
+                                &mut mapped,
+                                &state,
+                                true,
+                            );
+                            if let Some(mut retired) = retired {
+                                retired.close().await;
+                            }
+                            for (host, transport) in shared {
+                                if let Some(mapping) = &gateway {
+                                    mapping.observe(&host);
+                                } else {
+                                    gateway = start_mapping(&host, transport);
+                                }
+                            }
+                        }
+                    },
                     observation = async { resume.as_mut().unwrap().observations.next().await }, if resume.is_some() => {
                         if let Some((socket, local, mapped)) = observation {
                             for &(id, instance) in &resume.as_ref().unwrap().pairs {
@@ -1345,6 +1378,9 @@ impl Runtime {
                         }
                     }
                 }
+            }
+            if let Some(refresh) = pending_network_refresh.take() {
+                refresh.abort();
             }
             drop(resume);
             if let Some(mut mapping) = gateway {
@@ -1848,6 +1884,68 @@ impl Drop for Runtime {
     }
 }
 
+static OS_NETWORK_CHANGES: std::sync::OnceLock<watch::Sender<u64>> = std::sync::OnceLock::new();
+
+fn os_network_changes() -> &'static watch::Sender<u64> {
+    OS_NETWORK_CHANGES.get_or_init(|| watch::channel(0u64).0)
+}
+
+/// Signal all active native peer runtimes that the platform's active network changed.
+/// Safe to call from any thread (including Android's ConnectivityManager callback thread).
+pub fn notify_network_change() {
+    os_network_changes().send_modify(|gen| *gen = gen.wrapping_add(1));
+}
+
+fn apply_interfaces_changed(
+    engines: &mut HashMap<Uuid, Box<Engine>>,
+    gateway: &mut Option<super::mapping::Mapping>,
+    mapped: &mut Option<Candidate>,
+    state: &netwatch::interfaces::State,
+    force_restart: bool,
+) -> (Option<super::mapping::Mapping>, Vec<(Candidate, Transport)>) {
+    let addresses = || {
+        state
+            .interfaces
+            .values()
+            .filter(|iface| iface.is_up())
+            .flat_map(|iface| iface.addrs())
+    };
+    let shared_survives = engines
+        .values()
+        .any(|engine| engine.handle.shares_ipv4() && engine.rtc.is_alive());
+    let retired = if shared_survives
+        && gateway.as_ref().is_some_and(|mapping| {
+            mapping.finished()
+                || !mapping
+                    .base()
+                    .is_some_and(|base| addresses().any(|address| address.addr() == base.ip()))
+        }) {
+        *mapped = None;
+        gateway.take()
+    } else {
+        None
+    };
+    let mut shared = HashMap::new();
+    for engine in engines.values_mut() {
+        if engine.events.local() || !engine.rtc.is_alive() {
+            continue;
+        }
+        let (restarted, fresh_shared) = engine.on_interfaces_changed(state, force_restart);
+        for host in fresh_shared {
+            shared
+                .entry(host.addr())
+                .or_insert_with(|| (host, engine.handle.clone()));
+        }
+        if restarted {
+            if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
+                engine.admit_gateway(candidate.clone());
+            }
+            engine.drain();
+        }
+    }
+    (retired, shared.into_values().collect())
+}
+
 #[cfg(not(target_os = "android"))]
 async fn run_mobility_watcher(
     mut monitor: n0_watcher::Direct<netwatch::interfaces::State>,
@@ -1883,7 +1981,14 @@ async fn run_mobility_watcher(
         last_ips = ips;
         last_default_iface = default_iface;
         network_changes.send_modify(|gen| *gen = gen.wrapping_add(1));
-        if tx.send(Command::InterfacesChanged(latest)).await.is_err() {
+        if tx
+            .send(Command::InterfacesChanged {
+                state: latest,
+                force_restart: false,
+            })
+            .await
+            .is_err()
+        {
             return;
         }
     }
@@ -3282,6 +3387,7 @@ impl Engine {
     fn on_interfaces_changed(
         &mut self,
         state: &netwatch::interfaces::State,
+        force_restart: bool,
     ) -> (bool, Vec<Candidate>) {
         self.latest_interfaces = Some(state.clone());
         if !PeerState::established(self.state.load(Ordering::Acquire)) {
@@ -3295,7 +3401,8 @@ impl Engine {
             .selected_local_ip()
             .is_some_and(|ip| !ip.is_loopback() && !live_ips.contains(&ip));
         let has_fresh_usable_ip = self.has_fresh_usable_ip(&live_ips);
-        if !(selected_ip_gone
+        if !(force_restart
+            || selected_ip_gone
             || default_route_changed
             || (self.ice_disconnected && has_fresh_usable_ip))
         {

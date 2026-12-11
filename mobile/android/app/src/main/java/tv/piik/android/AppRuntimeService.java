@@ -3,7 +3,11 @@ package tv.piik.android;
 import android.app.*;
 import android.content.*;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.os.*;
+import java.util.Objects;
 import java.util.concurrent.*;
 
 // One user-started Service owns the Rust App until stop and join complete.
@@ -12,11 +16,18 @@ public final class AppRuntimeService extends Service {
   static final Handler main = new Handler(Looper.getMainLooper());
   // One queue also orders the old Service's join before a replacement's start.
   static final ExecutorService work = Executors.newSingleThreadExecutor();
+  private static final long NETWORK_CHANGE_DEBOUNCE_MS = 150L;
   NativeRuntime runtime;
   CompletableFuture<NativeRuntime> startup;
   Throwable failure;
   final ConcurrentLinkedQueue<CaptureRequest> captureRequests = new ConcurrentLinkedQueue<>();
   int projections, microphones;
+  private ConnectivityManager.NetworkCallback networkCallback;
+  private Network activeNetwork;
+  private String activeLinkKey;
+  private final Runnable notifyNetworkChange = () -> {
+    if (runtime != null) NativeRuntime.nativeNetworkChanged();
+  };
 
   @Override
   public void onCreate() {
@@ -114,6 +125,7 @@ public final class AppRuntimeService extends Service {
           return;
         }
         started.stopped.thenAccept(exit -> main.post(() -> runtimeStopped(started, exit)));
+        registerNetworkCallback();
         android.util.Log.i("PiikRuntime", "runtime ready: " + started.entryURL());
       }
       refreshNotification();
@@ -123,6 +135,7 @@ public final class AppRuntimeService extends Service {
 
   void runtimeStopped(NativeRuntime started, String reason) {
     if (runtime != started) return;
+    unregisterNetworkCallback();
     runtime = null;
     failure = new IllegalStateException(reason.isEmpty() ? "App runtime stopped" : reason);
     android.util.Log.e("PiikRuntime", "runtime stopped", failure);
@@ -146,8 +159,78 @@ public final class AppRuntimeService extends Service {
     if (window != null) window.runtimeAvailable(this);
   }
 
+  private static String linkKey(LinkProperties properties) {
+    if (properties == null) return null;
+    return String.valueOf(properties.getInterfaceName()) + "|" + properties.getLinkAddresses();
+  }
+
+  private void scheduleNetworkChange() {
+    main.removeCallbacks(notifyNetworkChange);
+    main.postDelayed(notifyNetworkChange, NETWORK_CHANGE_DEBOUNCE_MS);
+  }
+
+  private void registerNetworkCallback() {
+    if (networkCallback != null) return;
+    ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+    if (manager == null) return;
+    activeNetwork = manager.getActiveNetwork();
+    activeLinkKey = activeNetwork != null ? linkKey(manager.getLinkProperties(activeNetwork)) : null;
+    ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+      @Override
+      public void onAvailable(Network network) {
+        if (!Objects.equals(network, activeNetwork)) {
+          activeNetwork = network;
+          activeLinkKey = null;
+          scheduleNetworkChange();
+        }
+      }
+
+      @Override
+      public void onLost(Network network) {
+        if (Objects.equals(network, activeNetwork)) {
+          activeNetwork = null;
+          activeLinkKey = null;
+          scheduleNetworkChange();
+        }
+      }
+
+      @Override
+      public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+        String key = linkKey(properties);
+        if (!Objects.equals(network, activeNetwork) || !Objects.equals(key, activeLinkKey)) {
+          activeNetwork = network;
+          activeLinkKey = key;
+          scheduleNetworkChange();
+        }
+      }
+    };
+    try {
+      manager.registerDefaultNetworkCallback(callback, main);
+      networkCallback = callback;
+    } catch (RuntimeException error) {
+      android.util.Log.w("PiikRuntime", "network callback registration failed", error);
+    }
+  }
+
+  private void unregisterNetworkCallback() {
+    main.removeCallbacks(notifyNetworkChange);
+    ConnectivityManager.NetworkCallback callback = networkCallback;
+    networkCallback = null;
+    activeNetwork = null;
+    activeLinkKey = null;
+    if (callback == null) return;
+    ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+    if (manager != null) {
+      try {
+        manager.unregisterNetworkCallback(callback);
+      } catch (RuntimeException ignored) {
+      }
+    }
+  }
+
   @Override
   public void onDestroy() {
+    unregisterNetworkCallback();
     if (instance == this) {
       instance = null;
     }

@@ -32,6 +32,8 @@ pub fn raise_open_file_limit() {
         }
         target.min(max_files as libc::rlim_t)
     };
+    #[cfg(target_os = "android")]
+    let target = target.min(4096 as libc::rlim_t);
     if target > limit.rlim_cur {
         limit.rlim_cur = target;
         // SAFETY: limit preserves the inherited hard limit. A failed raise leaves it unchanged.
