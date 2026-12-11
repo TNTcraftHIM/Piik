@@ -100,7 +100,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     tone={failed ? "bad" : busy ? "busy" : "off"}
     motion={failed ? "still" : busy ? "progress" : "demo"}
     text={t(exportTitle)} place="below" align="end">
-    <Btn size={size} quiet={quiet} tone="primary" title={exportTitle} disabled={busy} busy={busy}
+    <Btn size={size} quiet={quiet} tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
       icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
       onClick={() => beginExport(false)} />
   </Tooltip>;

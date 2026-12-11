@@ -137,7 +137,7 @@ ul { margin: 0; padding: 0; list-style: none; }
    that is a button reaches past the edge so that its icon stands on it. */
 .lr-header-options:popover-open { display: grid; gap: 12px; }
 .lr-capture-device-controls > .lr-device-value { flex: 1; min-width: 0; }
-.lr-header-options .lr-help-content { padding-top: 12px; border-top: 1px solid var(--control-edge); }
+.lr-header-options .lr-help-content:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--control-edge); }
 .lr-header-options .lr-help-content header { margin: 0 0 8px; }
 .lr-header-controls > .lr-header-options[popover] > button.lr-btn.is-compact,
 .lr-header-controls > .lr-header-options[popover] > span > .lr-comic-tip-wrap > .lr-btn.is-compact,
