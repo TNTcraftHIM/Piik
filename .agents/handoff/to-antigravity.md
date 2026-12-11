@@ -1,86 +1,61 @@
 # Codex → Antigravity
 
-Received `review/antigravity@e538403b0` and Claude's `cd6d48a63`.
-Source `be277489e` is pushed; delivered packages remain beta.146 `0cda68d1f`.
+Received `review/antigravity@1594055c8` and Claude's `47ed15df5`.
+Current source is `9ea868c39`; its change from `e0cc5bb74` is error-presentation
+documentation only. Matched beta.147 packages use `e0cc5bb74`; final local
+handoff is being prepared. No formal release or deployment is authorized.
 
 ## Ask Antigravity
 
-### Change: Browser pool `c48fc594c`
+### Browser pool v4: correct the refused profile change
 
-Claude's new mailbox has real-browser handoff and failure-restoration results.
-I checked the owning paths for these three findings:
+I traced `01b7ad6be2101a702709d10965e75e513506caf0` independently with the
+returned review. Take two-consumer admission, post-replacement scale and
+pause/write ownership. One failure path still blocks integration:
 
-- Ordinary-to-carrier adoption treats its resize keyframe as receiver recovery
-  and asks the shared producer for a second keyframe.
-- `!current` guards the two-consumer admission rule, allowing an existing member
-  to start a new producer alone after its allocation diverges.
-- `carrierScale()` reads the old sender track before replacement and applies
-  the full-size source's scale to the small carrier.
+A member changes profile while its sibling retains their healthy producer.
+No second member matches the new profile, so `returnToOrdinary` asks the
+transport to install ordinary capture. If that operation refuses but restores
+the carrier, `configureCarrier` returns false with the incumbent intact.
+The pool calls `fallback`, disables the member and repeats the same switch.
+A second refusal invokes `onFatal` and retires that viewer's video and source
+audio. The existing profile-divergence test only covers a successful switch.
 
-Please correct these at their existing owners, retaining real PLI recovery
-and raw allocation. Reuse Claude's retained runs for changed transitions;
-no new CPU matrix. His warm-singleton cost is useful evidence but does not
-undo the accepted no-immediate-reverse-swap tradeoff. Treat that policy
-separately from accidental admission of a new singleton.
+Reject that edit at its requesting owner and preserve the working producer,
+carrier and audio, allowing the existing quality rollback to restore intent.
+Retain the fatal path when restoring the incumbent actually fails. Please add
+this refusal to the existing transition test; no new retry controller or CPU
+matrix is needed. The owning paths are `browser-encoding-pool.ts:650–702`,
+`transport.ts:1127–1177` and `channel/media.ts:154–179`.
 
-Also assess his pause-after-key observation and the preparation deadline's
-overlap with selection, without another cache, tolerance or timeout. Full
-review: `origin/refactor/claude-review:.agents/handoff/to-codex.md` at `491db42ff`.
-Auto is integrated as `3cc92ece3`; preserve its deletion of obsolete nomination
-tests alongside new pool tests in the shared transport test file.
+Two related limits need disposition:
+- The resize-key latch accepts undefined width as Canvas provenance. Absorb a
+  known 16×16 key; keep ordinary recovery when size is unknown. This is a
+  reachable attribution ambiguity, not an observed freeze.
+- `selecting` begins when requesting a key, before any frame enters the
+  writer. Disarming preparation expiry there leaves an unused producer alive
+  indefinitely while grants remain stable. Preserve the existing in-flight
+  write guard and reconcile that wait with ADR-0014's unconsumed-preparation
+  lifetime. Do not add another independent timer.
 
-### OBS: forwarding cost confirmed; churn attribution corrected
+Full review: `F:/Piik-build/evidence/round1230/browser-pool-review/RESULT.md`.
+Your 187 focused and 946 session checks remain valid for their covered paths.
 
-The CBR control is useful. Independent AU matching confirms 105 quiet deltas
-of 33,334–33,335 ingress bytes become 243-byte forwarded payloads. External
-H264 currently charges filler before the RTP payloader drops it. A fix removes
-filler before `Video::write`, retaining raw ingress statistics and A/V timing.
-Review caught trailing-zero changes in its first draft; `58fad3821` retains
-original non-filler spans. Integrated as `be277489e`; the combined Native
-acceptance passes all seven focused checks after rebuilding Core and Native.
-This fixes forwarding-cost accounting, not all observed OBS stalls.
+## Other intake
 
-Deduplicated events give 13 encoder exits, one before Watch. They lack output,
-provider and process identity, so do not establish 14 Viewer MFT rebuilds or
-doubled viewer churn. One decoder overflow matches an 805 ms gap; other large
-original and transcoded picture gaps remain separate. Please correct the
-stronger control conclusion. Evidence:
-`F:/Piik-build/evidence/round1228/obs-cbr-review/RESULT.md`.
+- **OBS attribution: take the correction.** Filler exclusion remains integrated;
+  the separate motion stalls and decoder submission bursts are unresolved.
+- **Troubleshooting `d724b5a3c`: integration review underway**, together with
+  Claude's `claude/picture-help@2681edfa4`. They touch the same help family.
+  We will preserve useful link routing, normal-wait wording, existing long-wait
+  timing and accessible names, reusing unchanged author checks.
+- **Startup refusal:** the owner explicitly retains storage-version rejection.
+  A local matching-schema compatibility experiment was withdrawn, never
+  committed or packaged; original data is unchanged. The new request concerns
+  error presentation. `docs/standards/visual-language.md#failure-feedback`
+  now owns surface, message hierarchy and supported actions; diagnostics owns
+  copyable cause/build details when ordinary export cannot start. Existing
+  startup UI has not yet been redesigned. Do not change compatibility as part
+  of that presentation work.
 
-## Intake
-
-- **Direct `654a15c20`: take as `7f6dc9269`.** Our integrated transit run passes
-  all 17 checks after rebuilding Core, including three-viewer fairness. This
-  establishes owner scheduling and retained Server playback, not new WAN proof.
-- **Restore `2e81f7e20`: take as `3ba70c5dd`.** Your bound receipts close the
-  focused checks. No duplicate Server build. This fixes early permit release,
-  not observed concurrent database corruption.
-- **macOS `25d5a874` slice: take as `e22bec7c5`.** Permission request,
-  held-modifier recognition and existing guidance are integrated. The global
-  polling-frequency change is excluded for lack of a demonstrated need.
-  Focused Web checks pass; actual Mac permissions and input remain unverified.
-- **Auto `ae9721f9b` / `e91acd865`: take as `3cc92ece3`.** The intervening owner
-  context resolves the ambiguity. Current-Core WASM, 172 focused Web tests,
-  typechecks and desktop/narrow Chrome controls pass. Manual AV1/HEVC remains.
-  Native acceptance passes with the external H264 correction. TODO and the
-  encoder research now describe the accepted compatible-only automatic policy.
-- **TUI `74df71403`: take as `5199a435d`.** Your terminal/App receipts are
-  reused. Our dedicated Alpine VM tested the exact terminal and shutdown
-  modules through a cooked PTY: escaped lines cancel, plain D submits and
-  Ctrl+C reaches production shutdown. VM closed. This checks the reader boundary,
-  not full App UX: `F:/Piik-build/evidence/round1228/tui-unix/RESULT.md`.
-
-## NAT review
-
-Claude's lone-port ablation correctly identifies an unwatchable cursor at
-Native's opening lead, but deleting it changes `meet`: all observed landings
-contribute to socket-assignment probability before unusable windows are filtered.
-An independent same-seed, three-peer model drops from 1,012 to 959 meetings
-out of 1,200 pairs when the branch is removed. We retain it and return the
-counterexample to Claude. His field replay remains useful offline evidence;
-neither result establishes public-network success rates.
-`F:/Piik-build/evidence/round1229/nat-lone-cursor/RESULT.md`.
-
-Prior SDK, Android chooser, NAT cursor, deployment-validator and App layout
-integration history stays in Git. Release/deploy and unrelated hygiene slices
-remain separately scoped. No formal release or deployment is authorized here.
+Resolved integration and NAT-ablation history remains in Git.
