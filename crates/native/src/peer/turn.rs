@@ -46,10 +46,25 @@ where
             ))
         })
         .map(|url| {
-            let query = lookup(url.host.clone(), url.port);
+            let remote_dns = url.transport != IceTransport::Udp
+                && crate::proxy::turn_uses_remote_dns(
+                    &url.host,
+                    url.port,
+                    url.transport == IceTransport::Tls,
+                );
+            let query = (!remote_dns).then(|| lookup(url.host.clone(), url.port));
             async move {
+                let Some(query) = query else {
+                    return Ok::<_, anyhow::Error>((url, vec![vec![None]]));
+                };
                 let addresses = tokio::time::timeout(Duration::from_secs(5), query).await??;
-                Ok::<_, anyhow::Error>((url, super::discovery::address_families(addresses)))
+                Ok::<_, anyhow::Error>((
+                    url,
+                    super::discovery::address_families(addresses)
+                        .into_iter()
+                        .map(|group| group.into_iter().map(Some).collect())
+                        .collect(),
+                ))
             }
         })
         .collect();
@@ -81,7 +96,7 @@ where
                                 let causes: Vec<_> = error.chain().map(ToString::to_string).collect();
                                 log::warn!("{}", serde_json::json!({
                                     "event":"turn_endpoint_setup_failed", "serverHost":url.host,
-                                    "remoteAddress":address.ip(), "remotePort":address.port(),
+                                    "remoteAddress":address.map(|a| a.ip()), "remotePort":address.map(|a| a.port()).unwrap_or(url.port),
                                     "causes":causes, "certificate":certificate
                                 }));
                                 continue;
@@ -146,12 +161,13 @@ pub(super) struct Endpoint {
     received_at: Instant,
 }
 impl Endpoint {
-    async fn setup(url: IceServerUrl, server: SocketAddr, handle: Transport) -> Result<Self> {
+    async fn setup(url: IceServerUrl, server: Option<SocketAddr>, handle: Transport) -> Result<Self> {
         ensure!(
             !url.username.is_empty() && !url.password.is_empty(),
             "TURN credentials missing"
         );
-        let (io, local, protocol) = if url.transport == IceTransport::Udp {
+        let (io, local, server, protocol) = if url.transport == IceTransport::Udp {
+            let server = server.ok_or_else(|| anyhow!("missing resolved TURN UDP address"))?;
             let socket = UdpSocket::bind(if server.is_ipv4() {
                 "0.0.0.0:0"
             } else {
@@ -163,15 +179,16 @@ impl Endpoint {
             (
                 Io::Udp(Arc::new(UdpIo::new(socket)?)),
                 local,
+                server,
                 TransportProtocol::UDP,
             )
         } else {
-            let (stream, local) = tokio::time::timeout(
+            let (stream, local, server) = tokio::time::timeout(
                 Duration::from_secs(5),
                 stream::Stream::connect(&url, server, handle),
             )
             .await??;
-            (Io::Stream(stream), local, TransportProtocol::TCP)
+            (Io::Stream(stream), local, server, TransportProtocol::TCP)
         };
         ensure!(!local.ip().is_unspecified(), "no concrete TURN route");
         // DNS has completed asynchronously. The public constructor only sees a
@@ -658,6 +675,110 @@ mod tests {
             result
         }).await??;
         tokio::time::timeout(Duration::from_secs(60), permission_io(&peer, &turn, relay)).await??;
+        peer.close().await?;
+        runtime.close().await;
+        tokio::time::timeout(Duration::from_secs(2), bridge).await???;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn socks5h_turn_stream_skips_local_dns_and_allocates() -> Result<()> {
+        const FIXTURE: &str = "PIIK_TEST_TURN_SOCKS5H";
+        if std::env::var_os(FIXTURE).is_none() {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "peer::transport::turn::tests::socks5h_turn_stream_skips_local_dns_and_allocates",
+                ])
+                .env(FIXTURE, "1")
+                .output()?;
+            ensure!(
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "fixture failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return Ok(());
+        }
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let proxy_url = format!("socks5h://{}", proxy.local_addr()?);
+        for key in ["ALL_PROXY", "all_proxy"] {
+            std::env::set_var(key, &proxy_url);
+        }
+        for key in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"] {
+            std::env::remove_var(key);
+        }
+        let turn = UdpSocket::bind("127.0.0.1:0").await?;
+        let frames = UdpSocket::bind("127.0.0.1:0").await?;
+        frames.connect(turn.local_addr()?).await?;
+        let bridge = tokio::spawn(async move {
+            let (mut stream, _) = proxy.accept().await?;
+            let mut greet = [0u8; 3];
+            stream.read_exact(&mut greet).await?;
+            ensure!(greet == [0x05, 0x01, 0x00]);
+            stream.write_all(&[0x05, 0x00]).await?;
+            let mut head = [0u8; 4];
+            stream.read_exact(&mut head).await?;
+            ensure!(head == [0x05, 0x01, 0x00, 0x03]);
+            let dlen = usize::from(stream.read_u8().await?);
+            let mut domain = vec![0u8; dlen];
+            stream.read_exact(&mut domain).await?;
+            ensure!(domain == b"test.invalid");
+            let mut port = [0u8; 2];
+            stream.read_exact(&mut port).await?;
+            ensure!(u16::from_be_bytes(port) == 3478);
+            stream
+                .write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0])
+                .await?;
+            let mut decoder = rtc_shared::turn_framing::TurnStreamDecoder::new();
+            let (mut tcp_buf, mut udp_buf) = ([0; 4096], [0; 4096]);
+            loop {
+                tokio::select! {
+                    n = stream.read(&mut tcp_buf) => {
+                        let n = n?;
+                        if n == 0 { break; }
+                        decoder.extend_from_slice(&tcp_buf[..n]);
+                        while let Some(frame) = decoder.next_message()? { frames.send(&frame).await?; }
+                    }
+                    n = frames.recv(&mut udp_buf) => { stream.write_all(&udp_buf[..n?]).await?; }
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        });
+        let runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
+        let (peer, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+        let (ready, receiver) = mpsc::channel(1);
+        peer.call(move |engine| { engine.turn_setup = receiver; Ok(()) }).await?;
+        let ice = IceServer {
+            urls: vec!["turn:test.invalid:3478?transport=tcp".into()],
+            username: USERNAME.into(),
+            credential: PASSWORD.into(),
+        };
+        let config = Setup {
+            ready,
+            urls: super::super::discovery::urls(&[ice]),
+        };
+        let setup = setup_with(peer.clone(), config, |_, _| async {
+            panic!("socks5h TURN stream must not invoke local DNS");
+            #[allow(unreachable_code)]
+            Ok::<[SocketAddr; 0], std::io::Error>([])
+        });
+        let relay = "127.0.0.2:55003".parse()?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let serve = async {
+                allocation(&turn, Some(relay)).await?;
+                while let Some(event) = events.recv().await {
+                    if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+                anyhow::bail!("candidate stream closed")
+            };
+            let ((), result) = tokio::join!(setup, serve);
+            result
+        })
+        .await??;
         peer.close().await?;
         runtime.close().await;
         tokio::time::timeout(Duration::from_secs(2), bridge).await???;

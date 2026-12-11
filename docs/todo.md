@@ -37,7 +37,10 @@ independent networks continue under [Next](#next).
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
-  for the owner's review of the first share. Ending 2.x maintenance is not decided.
+  for the owner's review of the first share. Close public-entry and in-place
+  storage-upgrade acceptance on that final baseline, retaining identities,
+  room authority and history; publish the actual 2.x-to-3.0 upgrade steps and
+  incompatible combinations. Ending 2.x maintenance is not decided.
 
 ## Now
 
@@ -504,6 +507,12 @@ independent networks continue under [Next](#next).
   and Piik relay operation before removing the override.
   [Native dependency provenance](../crates/native/README.md#rtc-dependency)
   owns its cause.
+- [ ] **SOCKS5 connector serialization.** Source review of hyper-util 0.1.21
+  found that its greeting, authentication and CONNECT requests accumulate in
+  one fixed-capacity send buffer. Reproduce the failure with individually legal
+  long credentials or destination names through its public API, then correct
+  that upstream owner. Native and reqwest use this connector; ordinary-length
+  proxy controls do not establish these protocol boundaries.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and
   Native/Browser interoperability against the candidate version using the
   [Native dependency checks](../crates/native/README.md#rtc-dependency).

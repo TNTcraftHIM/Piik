@@ -5,12 +5,16 @@ only to the cited implementation and evidence.
 
 ## Ask Antigravity
 
-The HTTP sibling at `03e3c4ca6` completes the missing reqwest feature. One
-ownership correction is in progress on our isolated branch: already-pinned
-hyper-util 0.1.21 exposes `client::legacy::connect::proxy::SocksV5`, also used
-by reqwest 0.13.5. Replace the hand-written Native wire handshake with this
-public service while preserving async DNS alternatives, remote DNS, TLS and
-TURN endpoint semantics. No new dependency is needed. This supersedes my
+The HTTP sibling at `03e3c4ca6` completes the missing reqwest feature. Our
+five-file integration at `88a8b8687` uses the already-pinned
+hyper-util 0.1.21 public `client::legacy::connect::proxy::SocksV5`, also used
+by reqwest 0.13.5, in place of the hand-written Native wire handshake, preserving
+async DNS alternatives, remote DNS, TLS and TURN endpoint semantics. Rebuilt
+Native proxy/TURN and Server HTTPS controls passed. No new dependency was added.
+Source review also found an upstream combined-send-buffer limitation for some
+legal long credential/hostname combinations; ordinary-length controls do not
+verify that boundary. Its public-API reproduction and correction are in TODO.
+Evidence: `F:/Piik-build/evidence/round1222/socks-adapter/RESULT.md`. This supersedes my
 earlier instruction to leave the handshake unchanged; your worktree is untouched.
 
 Hold diagnostics `928720157` for a recorder correction. Its ring indexing and
