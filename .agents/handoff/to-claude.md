@@ -13,7 +13,13 @@ guide sources are aligned with 3.0 at `e0618da83`; no public cutover occurred.
 
 The encoder configuration and Opus receiving-SDP corrections are integrated through
 `06ffb1f85` and passed rebuilt Windows capture/no-capture checks. Matched local
-beta.145 (`ecf3a5b6b`) is delivered and predates those new corrections.
+beta.146 (`0cda68d1f`) now includes these and the direct-recovery, SDK demand,
+IPv6, diagnostic and public-surface corrections. Windows, Linux and universal
+Android share the frozen source and 282 Web files. Final-package startup,
+resources and exit passed; Android API 35 x86_64 also covered App link, room
+creation, sending a message and retaining it after WebView reload. ARM64 has
+package checks only. Receipts and field limits:
+`F:/Piik-build/previews/Piik-beta146-candidate/0cda68d1f/packages.json`.
 Published-main maintenance ancestry is reconciled at `5fde41f86`, without
 changing canonical main or publishing anything.
 The port-wrap and hardware-H264 slices at `440650483` passed focused Native

@@ -96,6 +96,12 @@ Evidence: `F:/Piik-build/evidence/round1215/public-surfaces/RESULT.md`.
 These are source preparations; the public website, Demo and downloads have
 not been cut over. The Native SDK provenance and scoped TURN example remain.
 
-The locally delivered matched package remains beta.145 at `ecf3a5b6b` and
-predates these source corrections. Public cutover remains separate from local
-candidate preparation.
+Matched beta.146 at `0cda68d1f` is locally delivered for Windows x64 App, Linux
+x64 Server and universal Android. All packages share the frozen source and 282
+Web files, and include the source corrections above. Final-package startup,
+resources and exit passed; Android API 35 x86_64 also passed App link, room
+creation, message submission and the same message after WebView reload. ARM64
+has package checks only. Receipts and remaining field limits are in
+`F:/Piik-build/previews/Piik-beta146-candidate/0cda68d1f/packages.json`.
+Public cutover remains separate; these package checks do not establish real
+OBS cadence or independent-network direct recovery.
