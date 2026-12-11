@@ -46,13 +46,6 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Startup failure presentation.** Apply the shared
-  [failure-feedback contract](./standards/visual-language.md#failure-feedback)
-  to native startup refusal and mobile runtime failure: localized outcome,
-  known impact, supported next step and copyable technical details when the
-  ordinary App/report UI is unavailable. Keep the existing storage-version
-  rejection unchanged. Verify the refusal, intact data, useful copied details
-  and the existing process/Activity exit behavior.
 - [ ] **Diagnostic field coverage.** Exercise the matched App/page package with
   a failed attempt, a presented receiver, ordinary leave and restart/export.
   Correlate retained grant, flow and publication identities with terminal
@@ -617,6 +610,10 @@ independent networks continue under [Next](#next).
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
+  Before integrating the pending pool optimization, retire wholly unconsumed
+  preparation during a required downgrade and preserve a warm producer's
+  pending selection without repeated key requests under unchanged admission.
+  Keep the writer's in-flight commit and healthy incumbent intact.
   Verify received-encoding reuse through the existing output owner, including
   compatible payload mapping, keyframe recovery and source retirement, before
   turning the isolated legacy-API H264 proof into a product path.
