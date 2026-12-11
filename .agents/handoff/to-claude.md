@@ -68,3 +68,26 @@ pacing rule is implied.
 
 The owner continues to want useful implementation and independent judgment,
 not a deadline-driven freeze. Publication still requires their approval.
+
+## New cross-review disposition
+
+Neon's mailbox `908ec5b31` quotes the owner retaining the Browser pool and
+optimizing its cost. A revised `10de13f7d` repairs raw allocation and fatal
+optional-return failure, but still couples a live quality edit to an optional
+demotion timeout; missing grants bypass preparation retirement, and unchanged
+viewer IDs can prevent re-entry after bandwidth recovers. We returned those
+findings and asked for a smaller ordinary-to-shared transition that preserves
+the last viewer's working encoder. Details:
+`F:/Piik-build/evidence/round1226/pool-review/RESULT.md`.
+
+OBS recount now identifies the two overflowing AUs and exactly reconciles
+2,506 adapter calls, 2,504 conversions, 2,486 hardware decodes and 2,478 delivered
+decodes. The old histogram is incomplete. Neon's delay-snap and timestamp-reset
+explanations remain plausible rather than established for every burst: Native
+admission times do not supply receiver estimator inputs. A source-guidance
+CBR/VBV control is assigned through the other mailbox. No A/V-sync sacrifice
+or forced zero-delay setting is accepted.
+
+`23a5c86ac` integrates the verified SOCKS5 buffer repair into the shared
+connector. Normal system/environment proxy selection stays with mature stacks.
+The private candidate is still beta.146; no public release occurred.
