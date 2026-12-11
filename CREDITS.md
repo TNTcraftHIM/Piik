@@ -9,6 +9,21 @@ Words written for this project (`songs/lyrics.md`). Voice and accompaniment were
 machine by the open-source song model ACE-Step 1.5 from those words and a style description; no recording of a
 person and no other source is in them.
 
+`songs/v2/*.mp3` are the same model's re-singing of two of those candidates with this project's revised words.
+`songs/work/` holds the candidate `mitemite-A` separated into singing and accompaniment (Demucs, model
+`htdemucs`) and its sung melody written out as notes; nothing else is in them.
+
+## Voice tests (`songs/voice-test/*.wav`)
+
+One short test phrase sung by four voices of the free singing synthesiser VOICEVOX on the project's own machine.
+Credit as its terms require: VOICEVOX:波音リツ (`hook-ritsu.wav`), VOICEVOX:ずんだもん (`hook-zunda.wav`),
+VOICEVOX:春日部つむぎ (`hook-tsumugi.wav`), VOICEVOX:四国めたん (`hook-metan.wav`).
+
+## Style frames (`mv/*.jpg`)
+
+Original drawings of this project's own cast (the mascot and the four friends of the film), drawn with an image
+model for this project. No existing character, work or device is depicted.
+
 ## Music of film A (`audio/film-A.mp3`, `audio/open12-A.mp3`)
 
 Who Likes to Party, Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 4.0,
