@@ -178,6 +178,10 @@ denial. When an error prevents completion, stop the affected operation and
 report it to the waiting owner. Reuse recovery whenever the required action
 is the same. [Error-handling philosophy](https://erlang.org/download/armstrong_thesis_2003.pdf)
 
+The [failure-feedback contract](./visual-language.md#failure-feedback) owns its
+user-facing surface, explanation and actions. Presentation preserves the
+operation's outcome and the existing recovery authority.
+
 Place recovery at the owner that can safely repeat and bound the work, and
 trace the failure the existing path leaves unresolved
 ([End-to-end argument](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf)).

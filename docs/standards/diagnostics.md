@@ -76,6 +76,14 @@ hidden or replaced by Android logcat. Do not duplicate every message through
 several collectors or add per-frame logs. Retain important lifecycle transitions
 and export the runtime's existing statistics rather than adding another poller.
 
+A failed startup remains reportable when the App service or Web interface never
+became available. Its platform error surface exposes the available cause and
+build context for copying, independently of a full ZIP export. Retain the
+failure in the existing recorder when it is available; a recorder/export failure
+must not replace the original cause. Link only to logs or reports actually
+produced. [Failure feedback](./visual-language.md#failure-feedback) owns the
+visible summary and actions.
+
 Each report identifies its build, collection time and covered interval, selected
 detail option, truncation/eviction and collection failures. Preserve the existing
 interrupted-session record. A successful export means that the indicated file
