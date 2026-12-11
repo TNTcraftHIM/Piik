@@ -64,18 +64,18 @@
       </g></g>
     </g>
     <ellipse id="hero-rpg-shadow" rx="46" ry="13" fill="#31594b" opacity=".22"/>
-    <g id="hero-rpg-player" style="color:#203037"><g transform="translate(-36 -44) scale(2.4)"><rect x="1" y="13" width="10" height="14" rx="3" fill="#db8755"/><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-    <g class="mascot-shell"><rect pathLength="1" x="4" y="8" width="24" height="18" rx="4" fill="#faf5e7"/>
-      <path class="mascot-antenna" pathLength="1" d="m11 4 5 4 5-4"/>
-      <path class="mascot-feet" pathLength="1" d="M10 29l2-3m10 3-2-3"/></g>
+    <g id="hero-rpg-player" style="color:#203037"><g transform="translate(-36 -44) scale(2.4)"><rect x="1" y="13" width="10" height="14" rx="3" fill="#db8755"/><g fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+    <g class="mascot-shell"><rect pathLength="1" x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4" fill="#faf5e7"/>
+      <path class="mascot-antenna" pathLength="1" d="M10.4 3.6 16 7.8 21.6 3.6"/>
+      <path class="mascot-feet" pathLength="1" d="M9.8 29.2 12 26m10.2 3.2L20 26"/></g>
     <g id="hero-rpg-hero-eyes" class="mascot-face">
-      <circle cx="11.5" cy="16.5" r="1.25" fill="currentColor" stroke="none"/>
-      <circle id="hero-rpg-hero-open" class="mascot-eye-open" cx="21.35" cy="16.5" r="1.25" fill="currentColor" stroke="none" opacity="0"/>
-      <path id="hero-rpg-hero-wink" class="mascot-eye-wink" pathLength="1" d="M19 17c1.5-1.8 3.2-1.8 4.7 0"/>
+      <circle cx="11.4" cy="17.5" r="1.85" fill="currentColor" stroke="none"/>
+      <circle id="hero-rpg-hero-open" class="mascot-eye-open" cx="20.6" cy="17.5" r="1.85" fill="currentColor" stroke="none" opacity="0"/>
+      <path id="hero-rpg-hero-wink" class="mascot-eye-wink" pathLength="1" d="M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0"/>
     </g>
     <g id="hero-rpg-hero-sparkles" class="mascot-sparkles" stroke="#d7982b" stroke-width="1.2" fill="#f4c14d" opacity="0">
-      <path d="m25 11.5 .8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-1.9Z"/>
-      <path d="m25 17.2 .45 1.1 1.1.45-1.1.45-.45 1.1-.45-1.1-1.1-.45 1.1-.45.45-1.1Z"/>
+      <path d="m26.5 6.5 .75 1.75 1.75.75-1.75.75-.75 1.75-.75-1.75-1.75-.75 1.75-.75.75-1.75Z"/>
+      <path d="m27.2 12.2 .45 1.05 1.05.45-1.05.45-.45 1.05-.45-1.05-1.05-.45 1.05-.45.45-1.05Z"/>
     </g></g></g></g>
     <g id="hero-rpg-treasure"><circle r="53" fill="#fff3bd" opacity=".22"/><path d="m0-31 24 31-24 31-24-31Z" fill="#ffe391" stroke="#bb8537" stroke-width="3"/><path d="m0-31 0 62-24-31Z" fill="#fff5cd"/><path d="m-45-8-12-6m11 37-10 9m102-40 12-6m-11 37 10 9M0-55v-12" stroke="#fff5ce" stroke-width="5" stroke-linecap="round"/></g>
     <g transform="translate(1435 779) scale(1.6)"><ellipse cy="65" rx="73" ry="23" fill="#31594b" opacity=".18"/><path d="M-7 9h14v57H-7Z" fill="#816947"/><path d="M-69 12q-2-48 38-46 6-66 54-38 43-3 40 40 42 36 4 65-24 24-57 3-46 13-79-24Z" fill="#428570"/><path d="M-58-6q-9-32 29-32 11-45 44-34 37 8 35 35-21 29-47 14-20 36-61 17Z" fill="#72aa7e"/></g><g transform="translate(744 952) scale(1.22)"><ellipse cy="65" rx="73" ry="23" fill="#31594b" opacity=".18"/><path d="M-7 9h14v57H-7Z" fill="#816947"/><path d="M-69 12q-2-48 38-46 6-66 54-38 43-3 40 40 42 36 4 65-24 24-57 3-46 13-79-24Z" fill="#428570"/><path d="M-58-6q-9-32 29-32 11-45 44-34 37 8 35 35-21 29-47 14-20 36-61 17Z" fill="#72aa7e"/></g>
@@ -215,7 +215,7 @@
     <path d="m103 334 6 40c2 9 32 9 34 0l6-40Z" fill="#e0bd99"/><path d="M103 334h46"/>
     <g transform="rotate(8 746 154)">
       <rect x="702" y="109" width="88" height="79" rx="26" fill="#fffdf5" stroke="none"/>
-      <g transform="translate(715 117) scale(1.9)" stroke-width="2.3"><path d="m11 4 5 4 5-4"/><rect x="4" y="8" width="24" height="18" rx="5"/><circle cx="11.5" cy="16.5" r="1.25" fill="#22303e" stroke="none"/><path d="M19 17q2.3-3 4.7 0M10 29l2-3m10 3-2-3"/></g>
+      <g transform="translate(715 117) scale(1.9)" stroke-width="2.45"><path d="M10.4 3.6 16 7.8 21.6 3.6"/><rect x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4"/><circle cx="11.4" cy="17.5" r="1.85" fill="#22303e" stroke="none"/><path d="M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0M9.8 29.2 12 26m10.2 3.2L20 26"/></g>
     </g>
     <path d="m749 237 5 11 12 3-12 4-5 11-3-12-11-3 11-4Z" fill="#f4cc74" stroke="none"/>
     <!-- The same simple figures as the UI; each has its own quiet cadence. -->

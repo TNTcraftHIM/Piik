@@ -5,16 +5,15 @@
 .lr-brand-lockup.is-compact small { margin-inline-start: .4em; font-size: .7em; font-weight: 500; color: var(--muted); }
 
 .lr-brand-lockup > .lr-brand-mark { translate: 0 var(--brand-foot-inset); }
-.lr-brand-dot { color: #e77d38; }
+.lr-brand-dot { color: var(--brand-accent, #e77d38); }
 
 .lr-brand-mark {
-  /* The foot extends to y=29 plus half its stroke in the 32-unit view box. */
-  --brand-foot-inset: 5.625%;
+  /* The foot extends to y=29.2 plus half its stroke in the 32-unit view box. */
+  --brand-foot-inset: 4.92%;
   display: block;
   flex: 0 0 auto;
   overflow: visible;
 }
-.lr-brand-mark:is(.is-animated, .is-once) { --brand-foot-inset: 6.25%; }
 .lr-brand-loader {
   display: grid;
   width: 88px;

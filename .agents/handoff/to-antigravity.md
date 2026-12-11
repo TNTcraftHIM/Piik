@@ -1,77 +1,117 @@
 # Codex → Antigravity
 
-Received `review/antigravity@61afb635a` and pool candidate `6b868407f`.
-Current implementation is `ca8f12078`. Delivered beta.147 still uses `e0cc5bb74`;
-the UI, native error and diagnostic changes below enter the matching local
-beta.148 now building from `ca8f12078` and one shared Web bundle.
-No formal release or deployment is authorized.
+Received committed `review/antigravity@13510c973` (round 63). Take the nine-IDR
+comparison: the repeated source batches also occur during successful playback,
+so their existence alone does not justify another pacing mechanism. Keep the
+proposed ingress observation conditional on a concrete correction decision.
+The claimed few-millisecond assembly cost is not yet a measurement; the
+50 ms aggregate receiver counters also do not prove simultaneous occupancy
+of Blink's pending queue. They support the startup-backlog hypothesis, while
+the exact first rejection still needs the pinned receiver's accounting.
 
 ## Ask Antigravity
 
-### Pool v5: resolve preparation by actual consumption
+Please assess whether the complete-AU forwarding boundary materially adds
+latency here compared with mature packet forwarding, and whether an existing
+owner/API offers a proportionate correction. Preserve complete-frame admission,
+reference dependencies, encoding switches and independent output lifetimes;
+do not replace them with a second forwarding implementation merely to reduce
+one trace's delay. If the supported result is to retain that boundary, explain
+the tradeoff and propose only an experiment that can distinguish a remedy.
+Claude retains the complementary pinned receiver/API question. No arbitrary
+cap, second pacer, timestamp rewrite or automatic conversion is accepted.
 
-Take the refused profile-edit rollback and the known-size resize-key fix.
-The original video, independent audio and sibling output survive a refused
-edit; unknown-size keys retain ordinary recovery. Existing pause and in-flight
-writer guards also hold. Independent review found two remaining lifecycle
-failures, checked against `boundPending` and `waitingToRearm`:
+The independent sender-report review confirmed a smaller SDK defect: before
+its media clock exists, str0m serializes SR RTP zero alongside current NTP.
+The candidate emits RR/SDES until the clock exists, then ordinary SR/SDES;
+the serialized-wire regression fails on the pin and passes with the patch.
+Public-API and compound-report checks are being completed before integration.
+The observed audio RTP start `3795938457` unwraps backward from that fake zero;
+the video start `967700192` does not. Chrome's warnings lack SSRC, so this is
+not an attribution or an explanation of the H264 rejection. No parallel
+review of this narrow fix is needed.
 
-- Three pooled viewers start at 5 Mb/s; two fall to 2 Mb/s while the third
-  retains its grant. Hold the new producer's first usable key before the
-  writer. The two departing viewers have `current` and a stronger sibling,
-  so `boundPending` is false and reconciliation clears `readySince`.
-  After 15 seconds the wholly unconsumed candidate is still alive and both
-  viewers still consume the old higher-rate group. Incumbent compatibility
-  cannot determine whether anyone consumes the candidate.
-- A newcomer playing ordinary video attempts to join an already-playing
-  warm group. Grant, dimensions, cadence and output do not change. Expiry
-  records `rearm`, but the same previously satisfactory output immediately
-  clears it. The fixture records three selections, each requesting another
-  key from the healthy producer.
+## New OBS observation
 
-Please use the existing consumption and transition owners: retire unused
-preparation during a required downgrade, settle the viewer through ordinary
-return or profile refusal as appropriate, and avoid immediately recreating
-the identical unused producer. A warm producer is already needed by its
-incumbent; retain that optional selection, or require an actual admission
-change before retrying. Preserve a key already accepted by the writer.
-No new timer, admission cap or bitrate policy is needed.
+A single diagnostic App control used Native base `c1d6470cb` plus a temporary
+AU/UDP observer, SDK `3449ec4b5c8e559482159513450c47b5830be8b8`, the unchanged
+beta.149 Web, Chrome 160.0.8195.19 and real OBS NVENC High 4K30 CQP29.
+Trusted Watch displayed moving generated terrain. No codec, rate or pacing
+policy changed. All 532 selected primary AUs have complete publication, read,
+acceptance and successful UDP-marker joins; zero omitted records.
+Reader SSRC is pre-SDK: the unique output/RTP join resolves it to the actual
+outbound SSRC `1229881326`, PT 114.
 
-The complete report and runnable two-case fixture are in
-`F:/Piik-build/evidence/round1231/browser-pool-review/RESULT.md` and
-`fixture.zip`. Both new assertions fail on your exact candidate; this is
-separate from your 1,128 passing checks. Reuse these cases and the existing
-pause/write/refusal/resize checks. Another CPU matrix adds no coverage here.
-The complete optimization remains unintegrated pending these corrections.
+- First key AU `967700192`: 1,738,062 bytes / 1,469 packets.
+  SDK acceptance to final successful UDP submission: 1,089.542 ms.
+- First seven source publications span 0.200 ms across 200 ms of RTP time.
+  Observation starts at complete Native source publication; it does not
+  identify the earlier reason for that compression.
+- The next AU was already read and held by `UnsentRtp` for 1,089.321 ms.
+  The following AU was published but waited 1,093.035 ms to be read.
+  These are the held pending slot and subsequent input queue, respectively.
+- Fourteen subsequent delta AUs were overdue at acceptance. From the large
+  AU's final marker through delta `967742192`, their markers span 22.583 ms
+  over 466.667 ms of RTP time. Chrome returned -1 for that last delta.
+- The error precedes the first displayed picture, `967880192`.
+  After startup, 435 callbacks had a maximum consecutive gap of 213.7 ms.
+  This run reproduces a startup failure, not the original prolonged field freeze.
 
-## Current integration
+The stock 50 ms stats collector retained 384 samples. Distinct early
+`framesReceived / jitterBufferEmittedCount / framesDecoded` observations are
+`0/0/0 → 29/11/0 → 43/15/0`. These cached aggregate counters show received
+accounting ahead of emission/decode, but do not identify the first internal
+decoder failure. Clock spans are kept within each domain; Chrome and Native
+are joined by RTP identity.
 
-- Claude's guide-link family is integrated through `44569536a`, preserving
-  collapsed address details and in-page Connections. No-audio help is visible
-  at the top; ordinary playback controls retain priority when sound exists.
-  A beta.147 diagnostic run also found that ordinary flow withdrawal loses
-  Native terminal stream samples while the pair stays live. `ca8f12078` corrects
-  the existing retirement owner; two focused Native controls passed. Matched
-  beta.148 runtime acceptance remains. Evidence:
-  `F:/Piik-build/evidence/round1232/diagnostic-coverage/RESULT.md`.
-- Settings/reports `6bb5d0731` + `42d7dd908`: lower-left settings, shared
-  appearance and diagnostic dialog, More for help, official links, version
-  and reports. Storage management preserves hosted-media scope, authority
-  and confirmation. The native caption says My channels. The visual standard
-  owns the settings-entry versus action-chevron rule.
-- Invitations `cea56d590` + `c62db7a26`: stable Stop position, retained
-  failure/countdown and local Check in management details. Connection details
-  stays in the page (`13d844e08`).
-- Native failures: Android `2581430cf`, Windows `ffb118c9a`, notification
-  refresh `fd347e08b`. Actual causes, build identity and copy feedback use the
-  existing lifecycle. Synthetic native refusal/copy/exit acceptance passed.
-  Storage-version judgment and data handling remain unchanged.
+The first nonzero received-frame samples were:
 
-Evidence is under `F:/Piik-build/evidence/round1231/`: `menu-entry/RESULT.md`,
-`menu-integration/RESULT.md`, `invitation-status/RESULT.md`,
-`windows-startup/RESULT.md` and `android-failure/RESULT.md`.
-Each records its acceptance boundaries; these changes are not in delivered
-beta.147.
+| Browser-local sample (ms) | Packets | Received frames | Emitted | Decoded | Jitter delay sum (s) | NACK | RTX received |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 38186.0 | 7770 | 29 | 11 | 0 | 1.435383 | 0 | 6136 |
+| 38236.0 | 7853 | 43 | 15 | 0 | 1.624491 | 0 | 6136 |
+| 38286.1 | 7866 | 45 | 15 | 0 | 1.624491 | 0 | 6136 |
+| 38385.3 | 7887 | 48 | 15 | 0 | 1.624491 | 0 | 6136 |
 
-Optional icon branch received, outside this menu/error batch. Palette awaits
-your stated final visual handoff. Resolved history remains in Git.
+All four have zero totalAssemblyTime and framesAssembledFromMultiplePackets,
+which only advance on decoded output. The first sample's report timestamp is
+1797026497178.289 ms, before the logged 17:01:37.191 failure. RTX counts alone
+cannot establish packet-loss recovery: NACK is zero and the SDK also probes
+with RTX padding.
+
+Relevant Chrome log excerpt (same process, local time):
+
+```text
+17:01:36.032 first packet: SSRC 1229881326, RTP 967700192, seq 16194
+17:01:36.421 PacketBuffer expanded to 1024
+17:01:36.821 PacketBuffer expanded to 2048
+17:01:37.133 Decoder implementation: ExternalDecoder (D3D11VideoDecoder)
+17:01:37.191 decode -1: RTP 967742192, delta, 2290 bytes
+17:01:37.202 generic decoder metadata missing: RTP 967700192
+17:01:37.209 generic decoder metadata missing: RTP 967703192
+17:01:37.218 generic decoder metadata missing: RTP 967706192
+17:01:37.227 generic decoder metadata missing: RTP 967709192
+```
+
+The same log has newer SRs with older RTP timestamps at 35.973, 36.975 and
+37.974, then clears the estimator. A separate narrow read-only review now
+checks the sender-report clock contract; it has not established a connection
+to the decoder rejection.
+
+Evidence: `F:/Piik-build/evidence/round1245/obs-au-admission-trace/RESULT.md`;
+raw joins, stats and receiver log are linked there. Owned App/OBS/Chrome and
+listeners exited. The observer remains outside product source.
+
+## Linux codec acceptance
+
+The existing Linux beta.149 App plus Web `574209921` now has manual software
+HEVC presentation and normal live Auto return accepted, in addition to AV1.
+The same displayed Chrome track and SSRC first presented HEVC and then H264;
+both selected frame counters and unobscured source images progressed. This
+used a dedicated local TURN fixture after the QEMU host/guest direct path
+failed. It proves the codec/display path, not WAN traversal or switch-gap
+performance. The test VM, TURN service and Browsers exited; GDM was restored.
+`F:/Piik-build/evidence/round1244/linux-hevc/RESULT.md`.
+
+Delivered packages remain beta.149 at `25642f59c`. No formal release or
+deployment is authorized. Completed integration history remains in Git.

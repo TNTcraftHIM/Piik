@@ -46,12 +46,10 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Diagnostic field coverage.** Verify Native terminal stream retention
-  after ordinary withdrawal in the next matched package. The matched Browser
-  receive, failed-open and restart/export control is recorded in
-  [verification status](./verification-status.md#current-evidence).
-  Correlate retained grants and Native-owned receive paths with terminal
-  flow/publication statistics and observed presentation on separate endpoints.
+- [ ] **Diagnostic field coverage.** Extend the
+  [matched local lifecycle](./verification-status.md#current-evidence) to
+  retained preparation grants and independent network paths.
+  Correlate terminal flow/publication statistics with observed presentation.
   Distinguish unavailable measurement from zero and transport from presentation.
   Field-test the retained voice element play rejection and subsequent
   retry/playing outcomes; received audio does not establish audible output.
@@ -84,10 +82,18 @@ independent networks continue under [Next](#next).
   Field-test external-video conversion across quiet scenes and rate changes
   with the corrected SDK demand path. Keep measured ingress, exploratory demand
   and encoder allocation distinct.
+  Resolve the reproduced OBS send-queue drain followed by clustered frame
+  submissions and decoder rejection. One control now correlates complete source
+  publication, Reader receipt, SDK admission and successful UDP submission;
+  select a correction at the existing ingress, pacing or playback owner that
+  preserves reference dependencies, rate recovery and interactive latency.
+  Distinguish its startup failure from the reported prolonged freezes.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
-  first-release manual AV1/HEVC acceptance in Android, macOS and Linux,
+  first-release manual AV1/HEVC acceptance on macOS and HEVC on a capable
+  Android sender and receiver. Extend the verified Android software
+  AV1 selection and live return to Auto to physical providers,
   using mature encoders and actual platform capabilities, with a compatible
   software path where hardware is unavailable. Field-test the selected AV1 or HEVC family on additional Windows
   capture adapters and receiving browsers. Extend the
@@ -128,8 +134,9 @@ independent networks continue under [Next](#next).
   preparation regrant on retained pairs across signaling
   recovery and the first attempt after a network change, preserving the working
   RTC and current demand.
-  Field-test continued direct-pair retries after a rejected first attempt while
-  fallback media is playing, including shared-pair demand and retirement.
+  Field-test the locally verified direct-pair retries, repeated media trials and
+  receiver-proved handoff from Server forwarding, including shared-pair demand
+  and retirement.
   Retain the playing route until receiver proof accepts an alternative.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
@@ -239,23 +246,22 @@ independent networks continue under [Next](#next).
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** Retest the reported long freezes in the matched
-  package. The beta.141 real-OBS control did not reproduce repeated long stalls;
-  its separate 1.9-second viewing-start pause first appeared at one Native output
-  while the source, local output and audio continued. Correlate that output's
-  allocation/feed changes, independent-frame wait and first ready AU with its
-  send backpressure and submission. A flat admitted-frame count does not identify
-  the blocking stage. The beta.146 generated 4K OBS control separately observed
-  ready AUs waiting on unsent RTP and complete received frames progressing
-  without decoding. A matched-frame trace now locates concentrated decoder
-  submissions and pre-conversion rejection inside Chrome, after earlier send
-  backpressure. Source and trace correlate this rejection with the adapter's
-  pending-queue overflow. Locate the initial release delay and a supported
-  recovery before changing pacing, encoding selection or receiver policy;
-  neither a bitstream fault nor a sender-rate remedy follows from that trace.
-  Keep the earlier synchronized startup-return pause separate:
+  package. Resolve the decoder errors and picture gaps in ordinary trusted-click
+  playback of the generated 4K source. The pinned receiver and actual input
+  narrow the active gaps to pending-buffer overflow and keyframe recovery.
+  Resolve the output burst at the existing forwarding/compatible-output owner;
+  receiver bookkeeping capacities alone do not define a sender limit.
+  The earlier paused-Viewer
+  pacing comparison is not evidence of ordinary-playback fix efficacy.
+  The source-rate and existing-conversion controls do not establish a remedy
+  or explain the field report. Normal trusted-click CQP29 still reproduces
+  decoder failure without the dedicated Linux test workload, and the existing
+  derived H264 path also fails; do not infer a conversion trigger from the
+  shorter maximum gap in one window.
+  Keep the earlier viewing-start and synchronized startup-return pauses separate:
+  correlate output allocation, ready AUs and send backpressure for the former;
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
-  when its first IDR callback is discarded. No payload-type or matched-profile
-  encoding policy has a demonstrated remedy. Distinguish these presentation gaps
+  when the latter's first IDR callback is discarded. Distinguish these gaps
   from sustained freezes and capture under CPU load.
   [Queue policy and control](./research/webrtc-encoder-pool.md) ·
   [Current evidence](./verification-status.md#current-evidence)
@@ -612,10 +618,9 @@ independent networks continue under [Next](#next).
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
-  Before integrating the pending pool optimization, retire wholly unconsumed
-  preparation during a required downgrade and preserve a warm producer's
-  pending selection without repeated key requests under unchanged admission.
-  Keep the writer's in-flight commit and healthy incumbent intact.
+  Field-test ordinary-first pooling and retained warm selections with real
+  browser keyframe metadata and changing allocations, preserving the writer's
+  in-flight commit and healthy incumbent.
   Verify received-encoding reuse through the existing output owner, including
   compatible payload mapping, keyframe recovery and source retirement, before
   turning the isolated legacy-API H264 proof into a product path.

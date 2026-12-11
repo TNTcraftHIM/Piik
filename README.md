@@ -1,6 +1,6 @@
 <p align="center"><img src="./docs/assets/brand-mark.svg" width="64" height="64" alt="Piik mascot"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>Share the good stuff.</strong><br>A free, open-source, self-hosted living room for friends to talk, watch, and share screens.</p>
+<p align="center"><strong>Share the good stuff.</strong><br>Open-source, self-hosted group chat &amp; screen sharing for friends.</p>
 <p align="center">
   <a href="https://piik.tv">Website</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">Download</a> ·
@@ -9,16 +9,16 @@
   <a href="./docs/guide/README.md">Documentation</a>
 </p>
 <p align="center">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-36564f?style=flat-square" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/media-P2P_first-36564f?style=flat-square" alt="P2P-first media">
-  <img src="https://img.shields.io/badge/join-in_a_browser-36564f?style=flat-square" alt="Join in a browser">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2765ce?style=flat-square" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/media-P2P_first-2765ce?style=flat-square" alt="P2P-first media">
+  <img src="https://img.shields.io/badge/join-in_a_browser-2765ce?style=flat-square" alt="Join in a browser">
 </p>
 <p align="center">English · <a href="./README.zh-CN.md">简体中文</a></p>
 
-Piik is a free, open-source, self-hosted place for friends to talk, watch, and
-share their screens—P2P first. Run a persistent channel with multiple rooms from
-**Piik App** or **Piik Server**, send a room link, and friends join right in
-their browsers.
+Piik is a free, open-source group chat and screen-sharing space you host for
+your friends. Run persistent rooms for voice, multi-screen sharing, chat,
+watch-together, and co-play from **Piik App** or **Piik Server** — send a link,
+and friends join right in their browsers with no accounts or installs.
 
 <details open>
 <summary>A little room · Show / hide animation</summary>

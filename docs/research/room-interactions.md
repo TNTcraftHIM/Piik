@@ -161,18 +161,34 @@ media path or input grant.
 
 ### Sound Feedback
 
-Personal feedback sounds are off by default and set per browser origin. A new
-message from another user plays a cue while the main page is hidden or
-unfocused, unless the recipient is reading that room in a visible, focused
-popout; tomato and poop throws play for their sender and target. Other
-reactions and connection changes stay silent. The interaction owner
+Personal feedback sounds are on by default at 70% volume and set per browser
+origin, grouped into four customizable cues: message, reaction, throw, and
+voice. Built-in cues are synthesized purely with Web Audio API (including lazily
+cached deterministic physical wet-foley PCM buffers for tomato and poop throws)
+so they ship with no external audio assets. A new message from another user
+(ignoring own messages and already-read history) stays silent when the
+recipient is actively focused on that room in the main page or a focused
+popout; when the window is hidden or unfocused, mentions and notifying replies
+play a mention chime and other messages play the standard message alert; when
+the main window is focused on a different room or overview, mentions and
+notifying replies play the mention chime and other messages play a softer pop.
+Tomato and poop throws (for their sender and target) and all 14 non-throw
+reactions play tailored cues only while that room is visible (selected in an
+unhidden main window or in a focused popout), bounded by a short reaction
+cooldown (~160 ms) to prevent emoji-spam cacophony; hidden or non-selected
+background rooms stay silent. Voice cues (wooden fifth join/leave and studio
+switch unmute/mute) play regardless of foreground or background focus on self
+join, leave, mute, and unmute actions and on live remote join or leave deltas
+in voice rooms the user is already joined to, never replaying on initial
+snapshots, reconnects, or failed or aborted joins. The interaction owner
 deduplicates events before notifying the page's audio owner, so history and
 retries replay nothing. One page holds one AudioContext and plays one cue at a
 time; disabling feedback or zero volume releases it. Cues play to the local
 output, separate from voice and share mixers, so OS or tab capture can still
 include them.
 
-Choose a short local audio file for either the message or throw cue. The
+Choose a short local audio file for any of the four cue groups (message,
+reaction, throw, or voice) to override that group's built-in sounds. The
 browser decodes the file to validate it and saves it in the origin's
 preferences. A failed decode or save keeps the previous choice.
 

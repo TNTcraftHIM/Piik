@@ -7,28 +7,56 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
-- **Diagnostic lifecycle.** The matched beta.147 App and page retained a failed
-  invitation attempt, Browser-owned receive statistics and their original
-  flow/publication/connection identities across ordinary Stop watching and a
-  same-profile App restart/export. Independent frame callbacks and the rendered
-  picture established presentation; unavailable audio decode counts remained
-  distinct from measured zero video drops. This exposed missing Native terminal
-  stream samples when a flow leaves a still-live connection. The correction at
-  `ca8f12078` samples departing bindings before removing their identities; focused
-  Native controls passed, with matched-package acceptance pending. This local
-  control does not establish grant recovery, audible output or network handoff.
+- **Launcher read authority.** At `c5a34298c`, the rebuilt Windows App rejects
+  launcher state and bookmark reads without same-origin browser request metadata.
+  Two focused HTTP lifecycle controls passed. Stock Chrome 160's normal launcher
+  supplied that metadata automatically and read, saved and reloaded a generated
+  bookmark. That first runtime check used the updated App with the verified
+  beta.148 Web. The matched beta.149 package subsequently passed normal reads
+  in stock Chrome 160 and Android WebView 124; direct reads without that context
+  returned 403. The media reader, CDN, proxy and local-media
+  source policies were unchanged. This checks browser request context, not local
+  process authentication.
+
+- **Diagnostic lifecycle.** The matched beta.148 App and page retained Native
+  incoming and outgoing audio/video statistics and their original flow,
+  publication, pair and connection identities after ordinary Stop watching
+  while the pair remained live. A same-profile App restart/export preserved
+  those records and sequence numbers. A second control used two independent
+  App profiles and Native sessions: an owned animated window reached the
+  receiving App and its page. Both ends retained the same publication, flow
+  and pair, with distinct local connection identities. The receiver's two H264
+  layers recorded 1,077 and 907 packets; its downstream assignment matched the
+  Native input flow, and frame callbacks plus the screenshot confirmed a picture.
+  Browser receive statistics remained separate from Native transport
+  measurements. Independent frame callbacks and the rendered picture established
+  presentation; unavailable audio decode counts remained distinct from measured
+  zero video drops. The earlier beta.147 control also retained a failed invitation
+  attempt. These same-machine controls used ordinary ICE and produced no
+  preparation grants. Preparation-grant recovery, audible output and independent
+  network handoff remain unverified.
+  A separate Firefox 151 report exposed a missing ordinary ICE RTT: its codec
+  and explicitly selected candidate pair share a transport ID, but the report
+  omits the transport object. `ffc7cad3e` retains that selected-path measurement;
+  the real report shape reproduced the omission before the correction. No
+  available bitrate was supplied by that report, and sender admission was not
+  changed.
 
 - **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
   keep fallback playback selected through repeated direct-pair failures and
   promote a later success only after receiver proof. They also cover overlapping
   screen subscriptions and retirement when the recovery demand ends.
   The affected Core library and service-transit tests were rebuilt.
-  The matched beta.146 Linux package then retained Server playback during an
+  The matched beta.148 Linux package retained Server playback during an
   actual Browser direct-pair failure under a controlled UDP filter. After its
-  removal, a new direct pair connected in 5.56 seconds and decoded in 6.32.
-  That candidate decoded 239 frames but did not report switch readiness before
-  withdrawal; the Server route kept playing. This establishes live RTC retry,
-  not completed promotion, Server retirement or independent-network recovery.
+  removal, the first direct media trial decoded but remained below the playing
+  picture's quality and expired. A later trial reused that connected pair with
+  a fresh flow and received `SwitchReady`; both endpoints then retired their old
+  Server flows. The selected 640×360 picture continued advancing, with visible
+  composed output and no reported freeze/pause in the final sample. This
+  establishes live RTC retry, repeated media trials and completed handoff in
+  the local control. Independent networks and shared-pair concurrent demand
+  remain unverified by this run.
 
 - **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
   Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP
@@ -57,56 +85,56 @@ Delivery readiness and published 2.x verification have separate records.
   of the separate OBS presentation gaps.
   [SDK provenance](../crates/native/README.md#rtc-dependency)
 
-- **Real OBS cadence.** The matched beta.141 Windows package accepted actual
-  OBS/NVENC 1080p60 H264 from generated moving content. OBS advanced 4,501 frames
-  in 75 seconds without reported rendering, encoding or output skips. Both local
-  and independent Chrome presentation progressed. The independent output paused
-  for about 1.9 seconds after its first pictures while the same source, local
-  output and independent audio continued. The first observed stall was at that
-  output's Native admission; contemporaneous allocation and send-queue evidence
-  do not establish its cause. Playback then recovered without reproducing the
-  reported repeated long freezes. Both outputs used original H264; this control
-  does not verify derived encoding, other adapters or WAN behavior.
-  A subsequent diagnostic build retained reader readiness and transport admission
-  facts in its ordinary App export. In its single OBS control, the independent
-  Viewer presented within 530 ms of Watch and had no picture interval above
-  44 ms. It did not reproduce
-  the earlier startup pause, so the new facts do not establish that pause's cause.
-  In matched beta.146, generated 4K30 CQP29 OBS input also produced actual
-  NVIDIA re-encoding with finite grants. OBS recorded no rendering, encoding
-  or output skips, but independent Chrome had 1.771- and 1.931-second motion
-  gaps. During the first, the Native reader had ready frames behind an unsent
-  RTP batch while source and local output continued. During the start of the
-  second, Native submissions and Chrome's complete received frames advanced
-  while decoding held. These are distinct observations, not a single established
-  cause, proof of mandatory compatibility conversion, or reproduction of the
-  older field report's long freezes.
-  A later `e82d56269` control with unchanged OBS settings confirmed queued RTP
-  during one pause and concentrated receiver drops followed by PLI and
-  received-but-not-delivered frames during another. Its large preceding AU
-  had successfully presented. The first missing reference or receiver discard
-  remains unidentified; sampled outputs used original forwarding.
-  A single temporary AU trace on the same source base matched two further
-  pauses to old-GOP queue clearing for a new independent IDR and subsequent
-  SDK send-queue delay. Chrome presented both IDRs. Its saved sample window
-  contained no PLI, so this trace does not locate the earlier receiver failure.
-  A subsequent stock Chrome 160 trace located two D3D11 adapter rejections
-  before buffer conversion, followed by keyframe requests. The same groups of
-  frames were admitted by Native over 855 and 456 ms, then submitted to the
-  decoder over 734 and 762 microseconds, with no traced SRTP input during either
-  burst. This locates the demonstrated compression inside the receiver, after
-  earlier send backpressure. The pinned call path fixes `missing_frames` to
-  false, and the failing calls contain no decoder reinitialization. Together
-  with preceding successful conversions, this attributes the rejection to the
-  adapter's pending-queue overflow and subsequent keyframe wait. Queue depth,
-  the overflowing input and the initial release delay remain unmeasured.
-  The receive stream releases each next frame after the preceding synchronous
-  decode submission returns; these are not a backlog of already-posted decode
-  tasks. Hardware completion remains asynchronous. Native sends no playout-delay
-  extension, and the page uses default buffering. Decoder error/fallback
-  histograms had no samples. The page probe did not survive
-  navigation, so this trace does not measure visible pause duration. It does not
-  establish a sender-pacing or source-rate change as the remedy.
+- **Real OBS cadence.** The reported prolonged freezes remain unresolved.
+  Trusted-click controls on unchanged beta.149 used actual OBS/NVENC High
+  4K30 CQP29 and visible generated motion. Ordinary forwarding had one decoder
+  error and a 1,363.6 ms maximum callback gap in the 20-second window. A serial
+  Constrained-Baseline-only receiver used actual NVIDIA H264 MFT derivation at
+  3840×2160 but still had one error and a 580.3 ms gap. The shorter maximum
+  does not establish stable conversion; there is no automatic conversion policy.
+  A CBR 8 Mbps control had no decoder errors and no OBS skips, but a 604.2 ms
+  callback gap. It does not close the original approximately 8 Mbps field report.
+  These controls ran after the dedicated Linux VM exited; the protected
+  background VM remained and transient host work was recorded.
+
+  An isolated observer on Native base `c1d6470cb`, with the unchanged beta.149
+  Web and SDK `3449ec4b5c8e559482159513450c47b5830be8b8`, joined all 532
+  selected primary AUs across complete source publication, Reader receipt,
+  transport acceptance and successful UDP submission, with no omitted records.
+  The first seven AUs covered 200 ms of RTP time but were published in 0.200 ms.
+  This locates initial bunching by source publication, not its earlier cause.
+  The 1,738,062-byte key AU took 1,089.542 ms from transport acceptance to its
+  final UDP marker. The next AU waited outside the input queue after being read;
+  later published AUs waited to be read. Fourteen overdue deltas covering
+  466.667 ms of media time submitted their markers in 22.583 ms after the large
+  AU's marker; Chrome returned -1 for the last delta. This rejection preceded
+  the first displayed picture. Visible motion then progressed for 435 callbacks
+  with a maximum gap of 213.7 ms.
+
+  The same run sampled stock Browser statistics at 50 ms. Distinct early
+  received/emitted/decoded frame counts advanced from 0/0/0 to 29/11/0 and
+  43/15/0. Received-frame accounting led jitter-buffer emission and decoding,
+  but these cached aggregates do not identify the first internal rejection.
+  Native spans share one monotonic clock; Browser association uses RTP identity.
+  UDP success is kernel acceptance, not wire departure. The temporary observer
+  remains outside product source.
+
+  Earlier exact-RTP controls likewise located 14–16-AU batches at successful
+  UDP submission before receiver decode. Pinned Chrome 160 analysis attributes
+  two already-playing delta failures to NeedKeyFrame after Blink pending-buffer
+  overflow, excluding missing-frame input, color reinitialization and adapter
+  replacement for those episodes. Generic backed-up warnings mean decoded
+  images have lost their RTP metadata; they do not measure hardware queue
+  occupancy. The triggering AU and D3D credits were not observed, and that
+  active-playback diagnosis is not automatically the cause of the later
+  startup error. Chrome's internal queue sizes do not establish a sender cap.
+
+  The earlier 40 ms versus 5 ms SDK pacing comparison retained decoder errors
+  in both arms and used synthetic clicks with a paused Viewer. It cannot
+  establish ordinary-playback efficacy. Trusted activation subsequently
+  restored visible playback without a product change; the SDK retains its
+  existing 40 ms policy. Neither new pacing nor HRD configuration is adopted.
+  [Receive boundary and encoder recovery](./research/webrtc-encoder-pool.md#large-h264-reassembly)
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
@@ -137,13 +165,19 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.147 packages share frozen revision `e0cc5bb74` and one Web bundle. Final-package
+  beta.149 packages share frozen revision `25642f59c` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
   served resources and normal exit, and Android startup, App link, room creation,
   message submission, the same message after WebView reload, and normal stop on
-  API 35 x86_64 with WebView 124. Its notification remained at "Preparing Piik…"
-  after the room was usable; notification Stop worked. ARM64 passed package checks only. Core, Native,
-  Server, platform entry points and the pinned SDK rebuilt from this source.
+  API 35 x86_64 with WebView 124. Android's normal save dialog wrote a diagnostic
+  ZIP to Downloads; the saved file contained both App and page records with
+  matching revisions and no collector errors. Its notification reached
+  "Piik is ready" and Stop joined the runtime. The earlier beta.148 synthetic
+  startup failure exposed copyable cause
+  and build details; restoring the test path and selecting Restart returned to
+  Ready. ARM64 passed package checks only. Core, Native, Server and platform
+  entry points rebuilt from this source; the unchanged pinned SDK reused its
+  existing cache where available.
   The package checks do not extend the focused traversal and SDK controls above
   into independent-network or real OBS field acceptance. Earlier media controls
   retain their stated revisions and scope below.
@@ -577,6 +611,18 @@ lifetime and cumulative limitation readings through a MediaCodec resize from
 This establishes observed resize continuity, not the CPU-return condition or
 frame timing during resize.
 
+With the matched beta.148 APK, the API 35 x86_64 App selected AV1 and Software
+through the normal share controls. Its generated single-app projection first
+reached independent Chrome 124 as H264, then as AV1 from
+`c2.android.av1.encoder`, with decoded and presented frames advancing. Changing
+the active share to Auto retained Software and returned the same Native output
+and Browser track to H264 through `c2.android.avc.encoder`; the AV1 demand
+retired. Decoded frames advanced from 2,140 to 3,041 after the change, and normal
+Stop released projection. This verifies manual selection and live return on
+the emulator. The App briefly took foreground during the interaction, so this
+run does not measure frame-by-frame handoff interruption. The receiver did not
+negotiate HEVC; physical providers and HEVC remain outside this control.
+
 The separate `c9920cf69` test APK included the processing-observation correction;
 it did not replace delivered beta.144. On API 35 x86_64 with Chrome/WebView 124,
 after the App's own Watch was withdrawn, the sole visible Chrome receiver
@@ -689,6 +735,26 @@ permissions, physical capture, sound and input require device acceptance.
 Linux VM evidence covers software encoding, decoded picture and Opus, picker
 cancellation/retry, and sound-service loss with chat and picture continuing.
 GNOME Portal/PipeWire checks exercised real consent, input and global stop.
+Firefox 151 exposed a picture-proof defect: its valid inbound codecId reference
+was rejected because no transport statistics object was supplied. Web revision
+`574209921` resolves that codec reference directly. With the existing beta.149
+Linux App, manual software AV1 then became the selected picture: decoded frames
+advanced from 499 to 950 and presented frames from 500 to 955. Returning the
+active share to Auto switched the same selected stream and SSRC to H264, with
+decoded frames advancing from 1,045 to 1,462 and presented frames from 1,046 to
+1,466. Unobscured screenshots showed the generated source counter progressing.
+This local mixed-revision acceptance does not change the delivered beta.149
+packages or establish hardware-provider, handoff-gap or WAN performance.
+A separate Linux control used the same App/Web revisions and generated Portal
+capture to present software HEVC through `x265enc` in Windows Chrome 160.
+The current displayed track matched the HEVC Main RTP stream and advanced its
+playback frames from 497 to 500. Changing the active share to Auto switched
+that same displayed track and SSRC to H264, with playback frames advancing
+from 1,068 to 1,071. Independent screenshots showed the source counter progressing.
+The local QEMU network needed a dedicated TURN fixture after direct ICE failed;
+this verifies codec selection and actual display, not direct traversal or WAN.
+The observation did not measure frame-level continuity at the switch. The
+test Browser, App, TURN service and VM exited, and GDM configuration was restored.
 GNOME can retain cancelled shortcut prompts and Mutter can leak an unstarted
 session after Piik releases its resources. Stock Alpine OBS Studio 32.1.2 and
 Flathub OBS Studio 33.0.1 with libnice passed picture, sound and stop/restart

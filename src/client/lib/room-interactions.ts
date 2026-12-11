@@ -19,6 +19,7 @@ export interface RoomInteraction {
   sender: { peerId: string; displayName: string };
   payload: InteractionPayload;
   contentTarget?: ContentReactionTarget;
+  mentionedUserIds?: readonly string[];
 }
 export type Rejection = "rate-limited" | "target-unavailable" | "not-subscribed" | "busy";
 type ReactionPayload = Extract<InteractionPayload, { kind: "reaction" }>;

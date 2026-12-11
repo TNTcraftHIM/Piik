@@ -794,6 +794,17 @@ outgoing serialization at the existing whole-AU owner and the SDK
 | PeakConstrainedVBR with Chromium's [paired Mean/Max updates](https://chromium.googlesource.com/chromium/src/+/cf3aaf4828707a1c8cc3c6e8f6df91d37bea418b/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc#1106) | Max stayed at the initial 100 kbps while Mean read 2 Mbps; about 208 kbps. Rejected. |
 | CBR | About 2.07 Mbps at 30 fps from the same low start, all AUs decoded. Kept. |
 
+The earlier NVIDIA RTX 4070 SUPER / 617.42 HRD controls wrote the buffer at
+every rate change. Initial readback matched, but successful live writes retained
+the previous value until encoder recreation. One-frame buffering stayed at
+360p 69 seconds after restoration; four-frame recovery took 13.3 seconds against
+1.9 seconds in that control. These are retained
+[2.x experimental records](https://github.com/TNTcraftHIM/Piik/blob/9925486cec9910c0a76e47208b29b6f39942e096/docs/research/realtime-quality-adaptation.md#budget-restoration),
+not an untried initialization setting. The current Rust H264 MFT requests low
+latency but leaves HRD at the driver default; it does not rebuild encoders to
+force live HRD writes. A new proposal must account for the recorded rate-recovery
+failure as well as burst size.
+
 The SDK [minimum transmit demand](https://github.com/algesten/str0m/blob/3b5b7ed1ff25d9432a87336a20bc2de336896db3/src/bwe/api.rs)
 receives the selected original cost separately from desired capacity; the SDK
 fills the gap within its estimate and owns congestion suppression and probes.

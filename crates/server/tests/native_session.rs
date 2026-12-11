@@ -198,10 +198,19 @@ async fn app_http(
 ) -> (u16, Value) {
     let mut socket = TcpStream::connect(address).await.unwrap();
     let body = body.map(|value| value.to_string()).unwrap_or_default();
+    let local = format!("http://{address}");
+    let fetch_site = if matches!(method, "GET" | "HEAD")
+        && path.starts_with("/api/app-launcher")
+        && origin.is_none_or(|value| value == local)
+    {
+        "Sec-Fetch-Site: same-origin\r\n"
+    } else {
+        ""
+    };
     let origin = origin
         .map(|value| format!("Origin: {value}\r\n"))
         .unwrap_or_default();
-    let request = format!("{method} {path} HTTP/1.1\r\nHost: {address}\r\n{origin}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let request = format!("{method} {path} HTTP/1.1\r\nHost: {address}\r\n{origin}{fetch_site}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     socket.write_all(request.as_bytes()).await.unwrap();
     let mut response = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut response))

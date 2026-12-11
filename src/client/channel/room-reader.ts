@@ -172,9 +172,13 @@ export class RoomReader {
     const displayName = memberName(message.userId, message.archivedAuthorName ?? this.options.userName(message.userId));
     const points = Array.from(message.text.replace(/\s+/gu, " ").normalize("NFC").trim());
     const text = points.length > MAX_CHAT_CODE_POINTS ? `${points.slice(0, MAX_CHAT_CODE_POINTS - 1).join("")}…` : points.join("");
+    const mentioned = new Set<string>();
+    for (const mention of message.mentions ?? []) mentioned.add(mention.userId);
+    if (message.reply?.notify && "userId" in message.reply) mentioned.add(message.reply.userId);
     interaction.receiveConfirmedChat({
       type: "room-interaction", id: message.id, occurredAt: message.time, messageSeq: message.seq,
       sender: { peerId: message.userId, displayName }, payload: { kind: "chat", text },
+      ...(mentioned.size ? { mentionedUserIds: [...mentioned] } : {}),
     });
   }
 

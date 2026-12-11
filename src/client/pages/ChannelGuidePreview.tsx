@@ -90,10 +90,13 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const [encodingExecution, setEncodingExecution] = useState<ChannelController["encodingExecution"]>("auto");
   const [captureOptions, setCaptureOptions] = useState<ChannelController["captureOptions"]>({});
   const [codec, setCodec] = useState<BrowserVideoCodecMode>("auto");
-  const [feedbackSound, setFeedbackSound] = useState<ChannelController["feedbackSound"]>({ enabled: false, volume: 1 });
+  const [feedbackSound, setFeedbackSound] = useState<ChannelController["feedbackSound"]>({ enabled: true, volume: 0.7 });
   const feedbackCurrent = useRef(feedbackSound), feedbackImport = useRef(0);
   const [feedbackAudio] = useState(() => new FeedbackAudio());
-  useEffect(() => () => { feedbackImport.current++; feedbackAudio.close(); }, [feedbackAudio]);
+  useEffect(() => {
+    feedbackAudio.configure(feedbackCurrent.current);
+    return () => { feedbackImport.current++; feedbackAudio.close(); };
+  }, [feedbackAudio]);
   function updateFeedback(patch: Partial<typeof feedbackSound>) {
     const next = { ...feedbackCurrent.current, ...patch,
       ...(patch.muted && { muted: { ...feedbackCurrent.current.muted, ...patch.muted } }) };

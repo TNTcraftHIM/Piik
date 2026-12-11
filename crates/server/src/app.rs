@@ -1108,6 +1108,12 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
     };
     if path.starts_with("/api/app-launcher") {
         let local = origin.as_ref().is_some_and(|site| local_origin(&app, site));
+        if matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
+            let mut sites = headers.get_all("sec-fetch-site").iter();
+            if !sites.next().is_some_and(|site| site == "same-origin") || sites.next().is_some() {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+        }
         if !matches!(
             *request.method(),
             axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
@@ -4208,6 +4214,7 @@ mod lifecycle_tests {
         let bookmarks = "/api/app-launcher/bookmarks";
         let allowed = stale(bookmarks)
             .header(header::ORIGIN, &origin)
+            .header("Sec-Fetch-Site", "same-origin")
             .send()
             .await
             .unwrap();
@@ -4216,10 +4223,12 @@ mod lifecycle_tests {
         assert_eq!(allowed, json!({"bookmarks":[]}));
         let forbidden = stale(bookmarks)
             .header(header::ORIGIN, "https://other.example")
+            .header("Sec-Fetch-Site", "same-origin")
             .send()
             .await
             .unwrap();
         assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+        assert_eq!(stale(bookmarks).send().await.unwrap().status(), StatusCode::FORBIDDEN);
 
         stop.send(()).unwrap();
         timeout(deadline, service).await.unwrap().unwrap().unwrap();
@@ -4299,7 +4308,12 @@ mod lifecycle_tests {
         let health = || client.get(format!("{origin}/health")).header("Origin", &site).send();
         assert_eq!(health().await.expect("local health independent of startup site").status(), StatusCode::OK);
         assert_eq!(entry.await.unwrap(), format!("{origin}/app?start=1"));
-        let state = client.get(format!("{origin}/api/app-launcher")).send().await.unwrap();
+        let state = client
+            .get(format!("{origin}/api/app-launcher"))
+            .header("Sec-Fetch-Site", "same-origin")
+            .send()
+            .await
+            .unwrap();
         let state: Value = serde_json::from_slice(&state.bytes().await.unwrap()).unwrap();
         assert_eq!(state["startupSite"], site);
         let navigation = tokio::spawn(reqwest::Client::new().post(format!("{origin}/api/app-launcher/open"))
@@ -4408,9 +4422,16 @@ mod lifecycle_tests {
         app.registry.lock().await.sites.save_bookmark(&sites::Bookmark {
             id: old_id, name: "Previous link".into(), origin: old_origin.into(),
         }).unwrap();
-        let listed = client.get(&endpoint).send().await.unwrap();
+        let listed = client
+            .get(&endpoint)
+            .header("Sec-Fetch-Site", "same-origin")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
         let listed: Value = serde_json::from_str(&listed.text().await.unwrap()).unwrap();
         assert_eq!(listed["bookmarks"][0]["origin"], old_origin);
+        assert_eq!(client.get(&endpoint).send().await.unwrap().status(), StatusCode::FORBIDDEN);
         let renamed = client.post(&endpoint).header("Origin", &local)
             .header("Content-Type", "application/json")
             .body(json!({"id":old_id,"name":"Old link","origin":old_origin}).to_string())
@@ -4643,6 +4664,7 @@ mod lifecycle_tests {
         let current = client
             .get(&endpoint)
             .header("Origin", &local)
+            .header("Sec-Fetch-Site", "same-origin")
             .send()
             .await
             .unwrap()
@@ -4902,6 +4924,7 @@ mod lifecycle_tests {
             serde_json::from_slice(
                 &client
                     .get(format!("{control}/api/app-launcher"))
+                    .header("Sec-Fetch-Site", "same-origin")
                     .send()
                     .await
                     .unwrap()
@@ -5542,7 +5565,15 @@ mod lifecycle_tests {
         };
 
         // Initial default profile is empty in launcher state.
-        let initial = json_body(client.get(format!("{origin}/api/app-launcher")).send().await.unwrap()).await;
+        let initial = json_body(
+            client
+                .get(format!("{origin}/api/app-launcher"))
+                .header("Sec-Fetch-Site", "same-origin")
+                .send()
+                .await
+                .unwrap(),
+        )
+        .await;
         assert_eq!(initial["defaultProfile"], json!({"name": "", "avatar": null}));
 
         // Foreign origins cannot read or write launcher profile management.

@@ -858,6 +858,7 @@ test("confirmed room events own personal feedback across text, attachments and t
   const close = vi.spyOn(FeedbackAudio.prototype, "close");
   const { session, socket, peer } = await setup();
   const fresh = (seq: number, userId = "friend-user-1234") => ({ ...message(seq), userId, time: Date.now() });
+  let afterVisibleReactions = 0;
   try {
     const state = structuredClone(session.getSnapshot().state!);
     state.users[0].id = "self-user-1234";
@@ -871,7 +872,8 @@ test("confirmed room events own personal feedback across text, attachments and t
     socket.receive({ type: "state", state });
     await vi.waitFor(() => expect(session.getSnapshot().self?.id).toBe("self-user-1234"));
     await vi.waitFor(() => expect(session.getSnapshot().interactionsByRoom.get("first")?.getSnapshot().ready).toBe(true));
-    expect(session.getSnapshot().feedbackSound.enabled).toBe(false);
+    expect(session.getSnapshot().feedbackSound).toEqual({ enabled: true, volume: 0.7 });
+    session.setFeedbackSound({ enabled: false });
     peer.live(fresh(1));
     expect(play).not.toHaveBeenCalled();
     session.setFeedbackSound({ enabled: true, volume: .4 });
@@ -892,58 +894,194 @@ test("confirmed room events own personal feedback across text, attachments and t
     expect(session.getSnapshot().readByRoom.first).toBe(delayed.seq);
     peer.live(delayed);
     expect(play.mock.calls.map(([cue]) => cue)).toEqual(["message", "message"]);
+    // Background mention and notifying reply play "message-mention".
+    peer.live({ ...fresh(910), text: "@Self hi", mentions: [{ userId: "self-user-1234", start: 0, end: 5 }] });
+    peer.live({ ...fresh(911), reply: { seq: 90, userId: "self-user-1234", text: "Earlier", notify: true } });
+    expect(play.mock.calls.map(([cue]) => cue)).toEqual(["message", "message", "message-mention", "message-mention"]);
+
+    // Actively viewing the same room in a focused popout stays silent (zero chat-spam fatigue).
     const popout = { hidden: false, hasFocus: () => true } as Document;
     session.setConversationPopout("first", popout);
     peer.live(fresh(92));
-    expect(play).toHaveBeenCalledTimes(2);
+    peer.live({ ...fresh(920), text: "@Self ping", mentions: [{ userId: "self-user-1234", start: 0, end: 5 }] });
+    expect(play).toHaveBeenCalledTimes(4);
+
+    // Popout on a different room while main is hidden plays background "message".
     session.setConversationPopout("second", popout);
     peer.live(fresh(93));
-    expect(play).toHaveBeenCalledTimes(3);
+    expect(play).toHaveBeenLastCalledWith("message");
 
+    // Unfocused visible main window plays background "message".
     document.hidden = false;
     document.hasFocus = () => false;
     peer.live(fresh(94));
     expect(play).toHaveBeenLastCalledWith("message");
-    expect(play).toHaveBeenCalledTimes(4);
+
+    // Actively focused main window on the same room stays silent.
     document.hasFocus = () => true;
     peer.live(fresh(95));
+    expect(play).toHaveBeenCalledTimes(6);
+
+    // Focused main window on a different room (while "first" stays subscribed via voice participation)
+    // plays "message-soft" for chat and "message-mention" for mentions/notifying replies.
+    const listening = session.joinVoice("first", true);
+    state.voice.push({ roomId: "first", sessionId: state.sessions[0].id, muted: true, deafened: false });
+    socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    await listening;
+    session.setConversationPopout("second", null);
+    session.browse("second");
+    peer.live(fresh(950));
+    peer.live({ ...fresh(951), text: "@Self other room", mentions: [{ userId: "self-user-1234", start: 0, end: 5 }] });
+    peer.live({ ...fresh(952), reply: { seq: 90, userId: "self-user-1234", text: "Earlier", notify: true } });
+    peer.live({ ...fresh(953), reply: { seq: 90, notify: false } });
+    const messageCalls = play.mock.calls.length;
+    expect(play.mock.calls.map(([cue]) => cue)).toEqual([
+      "message", "message", "message-mention", "message-mention",
+      "message", "message",
+      "voice-join",
+      "message-soft", "message-mention", "message-mention", "message-soft",
+    ]);
+
     const reaction = (id: string, senderUserId: string, target: import("../src/client/channel/protocol").ReactionTarget, reaction = "tomato") => {
       peer.reply(peer.interactions[0], { type: "reaction", nonce: 1, snapshot: null,
         event: { id, senderUserId, target, reaction, occurredAt: Date.now() } });
     };
+    // Throws and reactions in a non-selected background room stay silent.
+    reaction("other-room-throw", "friend-user-1234", { type: "person", userId: "self-user-1234" });
+    reaction("other-room-emoji", "friend-user-1234", { type: "person", userId: "self-user-1234" }, "heart");
+    expect(play).toHaveBeenCalledTimes(messageCalls);
+
+    session.browse("first");
     reaction("self-person", "self-user-1234", { type: "person", userId: "friend-user-1234" });
-    expect(play.mock.calls.length, "self-person").toBe(5);
+    expect(play.mock.calls.length, "self-person").toBe(messageCalls + 1);
     reaction("self-person", "self-user-1234", { type: "person", userId: "friend-user-1234" });
     reaction("to-person", "friend-user-1234", { type: "person", userId: "self-user-1234" });
-    expect(play.mock.calls.length, "to-person").toBe(6);
+    expect(play.mock.calls.length, "to-person").toBe(messageCalls + 2);
     reaction("to-message", "friend-user-1234", { type: "message", messageSeq: 90, messageId: message(90).id }, "poop");
-    expect(play.mock.calls.length, "to-message").toBe(7);
+    expect(play.mock.calls.length, "to-message").toBe(messageCalls + 3);
     reaction("to-screen", "friend-user-1234", { type: "source", source: { kind: "screen", id: "own-screen" } });
-    expect(play.mock.calls.length, "to-screen").toBe(8);
+    expect(play.mock.calls.length, "to-screen").toBe(messageCalls + 4);
     reaction("self-message", "self-user-1234", { type: "message", messageSeq: 91, messageId: message(91).id });
-    expect(play.mock.calls.length, "self-message").toBe(9);
+    expect(play.mock.calls.length, "self-message").toBe(messageCalls + 5);
     reaction("self-screen", "self-user-1234", { type: "source", source: { kind: "screen", id: "own-screen" } }, "poop");
-    expect(play.mock.calls.length, "self-screen").toBe(10);
-    expect(play.mock.calls.map(([cue]) => cue)).toEqual(["message", "message", "message", "message", ...Array(6).fill("throw")]);
-    reaction("emoji", "friend-user-1234", { type: "person", userId: "self-user-1234" }, "heart");
+    expect(play.mock.calls.length, "self-screen").toBe(messageCalls + 6);
+    expect(play.mock.calls.slice(messageCalls).map(([cue]) => cue)).toEqual([
+      "throw-tomato", "throw-tomato", "throw-poop", "throw-tomato", "throw-tomato", "throw-poop",
+    ]);
+
+    // All non-throw reactions play their tailored reaction-* sound when visible.
+    reaction("emoji-heart", "friend-user-1234", { type: "person", userId: "self-user-1234" }, "heart");
+    reaction("emoji-party", "friend-user-1234", { type: "person", userId: "bystander" }, "party");
+    reaction("emoji-fire", "self-user-1234", { type: "message", messageSeq: 91, messageId: message(91).id }, "fire");
+    expect(play.mock.calls.slice(messageCalls + 6).map(([cue]) => cue)).toEqual([
+      "reaction-heart", "reaction-party", "reaction-fire",
+    ]);
+    afterVisibleReactions = play.mock.calls.length;
     reaction("bystander", "friend-user-1234", { type: "person", userId: "bystander" });
     reaction("other-message", "friend-user-1234", { type: "message", messageSeq: 91, messageId: message(91).id });
     reaction("unknown-screen", "friend-user-1234", { type: "source", source: { kind: "screen", id: "other-screen" } });
     reaction("unknown-watch", "friend-user-1234", { type: "source", source: { kind: "watch", id: "own-screen" } });
     document.hidden = true;
     reaction("hidden-throw", "friend-user-1234", { type: "person", userId: "self-user-1234" });
-    expect(play).toHaveBeenCalledTimes(10);
+    reaction("hidden-emoji", "friend-user-1234", { type: "person", userId: "self-user-1234" }, "clap");
+    expect(play).toHaveBeenCalledTimes(afterVisibleReactions);
     session.setConversationPopout("first", popout);
     reaction("popout-throw", "friend-user-1234", { type: "person", userId: "self-user-1234" });
-    expect(play).toHaveBeenCalledTimes(11);
-    expect(play).toHaveBeenLastCalledWith("throw");
+    expect(play).toHaveBeenCalledTimes(afterVisibleReactions + 1);
+    expect(play).toHaveBeenLastCalledWith("throw-tomato");
+    reaction("popout-emoji", "friend-user-1234", { type: "person", userId: "self-user-1234" }, "clap");
+    expect(play).toHaveBeenCalledTimes(afterVisibleReactions + 2);
+    expect(play).toHaveBeenLastCalledWith("reaction-clap");
     session.setFeedbackSound({ enabled: false });
-    peer.live(fresh(93));
-    expect(play).toHaveBeenCalledTimes(11);
+    peer.live(fresh(96));
+    expect(play).toHaveBeenCalledTimes(afterVisibleReactions + 2);
   } finally { session.close(); }
   expect(close).toHaveBeenCalledOnce();
-  peer.live(fresh(94));
-  expect(play).toHaveBeenCalledTimes(11);
+  peer.live(fresh(97));
+  expect(play).toHaveBeenCalledTimes(afterVisibleReactions + 2);
+});
+
+test("voice feedback fires for self actions and live peer deltas even when hidden without replaying snapshots or failed joins", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: true, hasFocus: () => false }));
+  const play = vi.spyOn(FeedbackAudio.prototype, "play").mockImplementation(() => {});
+  const { session, socket, state, idle } = await shortcutRooms();
+  try {
+    // Initial snapshot with existing voice participants stays silent.
+    state.voice.push({ roomId: "first", sessionId: "peer-1", muted: false, deafened: false });
+    socket.receive({ type: "state", state });
+    expect(play).not.toHaveBeenCalled();
+
+    // Failed join (microphone permission denied) fires neither join nor leave.
+    const denied = vi.fn().mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: denied } });
+    await expect(session.joinVoice("first", false, false)).rejects.toThrow("voice_microphone_permission_denied");
+    expect(play).not.toHaveBeenCalled();
+
+    // Aborted join (left before confirmation) fires neither join nor leave.
+    const originalSend = socket.send.bind(socket);
+    let holdJoin = true;
+    socket.send = data => {
+      const command = JSON.parse(data);
+      if (holdJoin && command.type === "voice" && command.joined) return;
+      originalSend(data);
+    };
+    const pendingJoin = session.joinVoice("second", true, false);
+    void session.leaveVoice("second");
+    await expect(pendingJoin).rejects.toThrow();
+    expect(play).not.toHaveBeenCalled();
+    holdJoin = false;
+    socket.send = originalSend;
+
+    // Self joins voice in "first" (where peer-1 is already present) -> single "voice-join".
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => remoteStream("raw", [remoteTrack("audio")]) } });
+    await session.joinVoice("first");
+    expect(play.mock.calls.map(([sound]) => sound)).toEqual(["voice-join"]);
+
+    // Live peer delta in joined room plays join/leave; other unjoined rooms stay silent.
+    state.voice.push({ roomId: "first", sessionId: "peer-2", muted: false, deafened: false });
+    socket.receive({ type: "state", state });
+    expect(play.mock.calls.map(([sound]) => sound)).toEqual(["voice-join", "voice-join"]);
+
+    state.voice = state.voice.filter(member => member.sessionId !== "peer-2");
+    socket.receive({ type: "state", state });
+    expect(play.mock.calls.map(([sound]) => sound)).toEqual(["voice-join", "voice-join", "voice-leave"]);
+
+    state.voice.push({ roomId: "second", sessionId: "peer-3", muted: false, deafened: false });
+    socket.receive({ type: "state", state });
+    state.voice = state.voice.filter(member => member.sessionId !== "peer-3");
+    socket.receive({ type: "state", state });
+    expect(play).toHaveBeenCalledTimes(3);
+
+    // Self mute/unmute, deafen/undeafen, and voice shortcut cues.
+    await session.setMuted("first", true);
+    await session.setMuted("first", true); // no-op when already muted
+    await session.setMuted("first", false);
+    await session.setDeafened("first", true);
+    await session.setDeafened("first", false);
+    expect(session.toggleVoiceShortcut("microphone")).toBe(true);
+    await idle();
+    expect(session.toggleVoiceShortcut("microphone")).toBe(true);
+    await idle();
+    expect(play.mock.calls.slice(3).map(([sound]) => sound)).toEqual([
+      "voice-mute", "voice-unmute", "voice-mute", "voice-unmute", "voice-mute", "voice-unmute",
+    ]);
+
+    // Reconnect snapshot (welcome restoring state) does not replay join sounds.
+    const countBeforeReconnect = play.mock.calls.length;
+    session.reconnect();
+    await ChannelSocket.current.onopen?.();
+    ChannelSocket.current.receive({
+      type: "welcome", sessionId: "endpoint", credential: "cred", resumed: true,
+      selfProfile: { id: "self", name: "Self", avatar: null, version: profileVersion },
+      state,
+    });
+    expect(play).toHaveBeenCalledTimes(countBeforeReconnect);
+
+    // Self leaves voice -> "voice-leave".
+    await session.leaveVoice("first");
+    expect(play.mock.calls.slice(countBeforeReconnect).map(([sound]) => sound)).toEqual(["voice-leave"]);
+  } finally { session.close(); }
 });
 
 function stubFeedbackAudio() {
@@ -3390,6 +3528,7 @@ test("voice shortcut preserves the whole batch, each room's buttons and membersh
 
 test("the microphone shortcut restores both rooms after their shared device ends", async () => {
   const { session, active, toggle } = await shortcutRooms();
+  const play = vi.spyOn(FeedbackAudio.prototype, "play");
   const raw = remoteTrack("audio");
   const getUserMedia = vi.fn().mockResolvedValueOnce(remoteStream("raw", [raw]))
     .mockResolvedValueOnce(remoteStream("replacement", [remoteTrack("audio")]));
@@ -3403,7 +3542,9 @@ test("the microphone shortcut restores both rooms after their shared device ends
     Object.defineProperty(raw, "readyState", { value: "ended" });
     raw.onended?.call(raw, new Event("ended"));
     expect(active("microphone")).toEqual([]);
+    play.mockClear();
     await toggle("microphone", ["first", "second"]);
+    expect(play.mock.calls.map(([sound]) => sound)).toEqual(["voice-unmute"]);
   } finally { session.close(); }
 });
 
@@ -11245,7 +11386,16 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
     expect(report).toHaveBeenCalledOnce();
     expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
     if (outcome === "edit") await media.configureLocal("screen", { ...profile, degradationPreference: "maintain-framerate" });
-    if (outcome === "replace") media.setLocal("screen", remoteStream("next", [remoteTrack("video")]), profile);
+    if (outcome === "replace") {
+      media.setLocal("screen", remoteStream("next", [remoteTrack("video")]), profile);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      // The replacement video source owns a fresh five-new-frames baseline from count = 1.
+      count = 5;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      count = 6;
+    }
     if (outcome === "progress") {
       // Direction renegotiation keeps the same sender, track and startup observation.
       const transceiver = pc.getTransceivers().find(tx => tx.sender === sender)!;
@@ -11265,7 +11415,7 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
     if (outcome === "unavailable") count = undefined;
     await vi.advanceTimersByTimeAsync(2000);
     expect(sender.getParameters().degradationPreference).toBe(outcome === "edit" ? "maintain-framerate" : "balanced");
-    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "unavailable" ? 2 : 1);
+    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "replace" ? 4 : outcome === "unavailable" ? 2 : 1);
   } finally { media.reset(); session.close(); vi.useRealTimers(); }
 });
 
@@ -20724,12 +20874,17 @@ test.each(['accepted', 'rejected'])('screen quality commits only after its poole
     socket.receive({ type: 'reply', requestId: request.requestId, result: { type: 'done' } }); await starting;
     const state = structuredClone(session.getSnapshot().state!);
     state.publications = [{ audience: [], title: null, ...publication, paused: false, sessionId: 'endpoint', userId: 'self' }];
-    state.pairs = [{ id: 'proof-pair', peerId: 'z', canReceiveVideoLayers: false, rooms: ['first'], incoming: [],
-      outgoing: [{ id: 'proof-flow', publicationId: publication.id, selected: true, inputFlowId: null }] }];
+    state.pairs = [
+      { id: 'proof-pair', peerId: 'z', canReceiveVideoLayers: false, rooms: ['first'], incoming: [],
+        outgoing: [{ id: 'proof-flow', publicationId: publication.id, selected: true, inputFlowId: null }] },
+      { id: 'proof-pair-2', peerId: 'y', canReceiveVideoLayers: false, rooms: ['first'], incoming: [],
+        outgoing: [{ id: 'proof-flow-2', publicationId: publication.id, selected: true, inputFlowId: null }] },
+    ];
     socket.receive({ type: 'state', state });
     RoomPeerConnection.instances[0].connected();
+    RoomPeerConnection.instances[1].connected();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(members).toHaveLength(1);
+    expect(members).toHaveLength(2);
     expect(production.size).toBe(1);
     expect(chosen.get(members[0].output)).toBe([...production.keys()][0].id);
     expect(members[0].sender.track).toBe(members[0].output.track);
@@ -20769,8 +20924,9 @@ test.each(['accepted', 'rejected'])('screen quality commits only after its poole
     expect(JSON.parse(localStorage.getItem('piik:quality-preference:v1')!)).toEqual(expected);
     expect(publishes()).toBe(before + Number(result === 'accepted'));
     expect(source.stop).not.toHaveBeenCalled();
-    expect(RoomPeerConnection.instances).toHaveLength(1);
+    expect(RoomPeerConnection.instances).toHaveLength(2);
     expect(RoomPeerConnection.instances[0].close).not.toHaveBeenCalled();
+    expect(RoomPeerConnection.instances[1].close).not.toHaveBeenCalled();
   } finally { session.close(); }
 });
 
