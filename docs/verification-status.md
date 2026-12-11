@@ -7,16 +7,16 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
-- **Diagnostic lifecycle.** The matched beta.147 App and page retained a failed
-  invitation attempt, Browser-owned receive statistics and their original
-  flow/publication/connection identities across ordinary Stop watching and a
-  same-profile App restart/export. Independent frame callbacks and the rendered
-  picture established presentation; unavailable audio decode counts remained
-  distinct from measured zero video drops. This exposed missing Native terminal
-  stream samples when a flow leaves a still-live connection. The correction at
-  `ca8f12078` samples departing bindings before removing their identities; focused
-  Native controls passed, with matched-package acceptance pending. This local
-  control does not establish grant recovery, audible output or network handoff.
+- **Diagnostic lifecycle.** The matched beta.148 App and page retained Native
+  outgoing audio/video statistics and their original flow, publication, pair and
+  connection identities after ordinary Stop watching while the pair remained
+  live. A same-profile App restart/export preserved those records and sequence
+  numbers. Browser receive statistics remained separate from Native send
+  measurements. Independent frame callbacks and the rendered picture established
+  presentation; unavailable audio decode counts remained distinct from measured
+  zero video drops. The earlier beta.147 control also retained a failed invitation
+  attempt. These local controls do not establish grant recovery, audible output
+  or network handoff.
 
 - **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
   keep fallback playback selected through repeated direct-pair failures and
@@ -137,13 +137,16 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.147 packages share frozen revision `e0cc5bb74` and one Web bundle. Final-package
+  beta.148 packages share frozen revision `ca8f12078` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
   served resources and normal exit, and Android startup, App link, room creation,
   message submission, the same message after WebView reload, and normal stop on
-  API 35 x86_64 with WebView 124. Its notification remained at "Preparing Piik…"
-  after the room was usable; notification Stop worked. ARM64 passed package checks only. Core, Native,
-  Server, platform entry points and the pinned SDK rebuilt from this source.
+  API 35 x86_64 with WebView 124. Its notification reached "Piik is ready" and
+  Stop joined the runtime. A synthetic startup failure exposed copyable cause
+  and build details; restoring the test path and selecting Restart returned to
+  Ready. ARM64 passed package checks only. Core, Native, Server and platform
+  entry points rebuilt from this source; the unchanged pinned SDK reused its
+  existing cache where available.
   The package checks do not extend the focused traversal and SDK controls above
   into independent-network or real OBS field acceptance. Earlier media controls
   retain their stated revisions and scope below.

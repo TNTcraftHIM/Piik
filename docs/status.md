@@ -5,8 +5,8 @@ Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
 
 ## 3.0 Internal Beta
 
-The locally delivered beta.147 Windows x64 App, Linux x64 Server and universal
-Android test APK share frozen revision `e0cc5bb74` and the same Web bundle.
+The locally delivered beta.148 Windows x64 App, Linux x64 Server and universal
+Android test APK share frozen revision `ca8f12078` and the same Web bundle.
 They use one Rust core shared by Server, Native and
 Browser/WASM, and one Web UI, on `feat/channel-prototype`.
 [Architecture](./adr/0016-shared-rust-core.md)
