@@ -256,7 +256,10 @@ independent networks continue under [Next](#next).
   the blocking stage. The beta.146 generated 4K OBS control separately observed
   ready AUs waiting on unsent RTP and complete received frames progressing
   without decoding. Trace those stages separately before changing pacing,
-  encoding selection or receiver policy. Keep the earlier synchronized startup-return pause separate:
+  encoding selection or receiver policy. At the first receiver PLI, correlate
+  ingress AUs, actual reader delivery and output admission with the receiver's
+  initial drop; a large preceding AU was shown to have presented successfully.
+  Keep the earlier synchronized startup-return pause separate:
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
   when its first IDR callback is discarded. No payload-type or matched-profile
   encoding policy has a demonstrated remedy. Distinguish these presentation gaps

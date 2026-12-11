@@ -70,6 +70,11 @@ Delivery readiness and published 2.x verification have separate records.
   while decoding held. These are distinct observations, not a single established
   cause, proof of mandatory compatibility conversion, or reproduction of the
   older field report's long freezes.
+  A later `e82d56269` control with unchanged OBS settings confirmed queued RTP
+  during one pause and concentrated receiver drops followed by PLI and
+  received-but-not-delivered frames during another. Its large preceding AU
+  had successfully presented. The first missing reference or receiver discard
+  remains unidentified; sampled outputs used original forwarding.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
