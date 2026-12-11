@@ -18,7 +18,9 @@ if grep -q '^cleanup_release() {' "$release_script"; then
 fi
 eval "$(extract_function wait_for_health)"
 eval "$(extract_function recover)"
+eval "$(extract_function validate_version)"
 eval "$(extract_function validate_artifact_names)"
+eval "$(extract_function validate_manifest_paths)"
 
 # The Demo and readiness probes follow the same local Server port.
 for port in '' 18787; do
@@ -55,6 +57,61 @@ done
   done
   architecture='riscv64'
   if validate_artifact_names; then exit 1; fi
+)
+
+# Accept development, stable and semver prerelease tags; reject malformed versions.
+(
+  for version in development v3.0.0 v3.0.0-rc.1 v3.0.0-beta.4 v3.0.0-alpha-1.2; do
+    if ! validate_version; then
+      printf 'rejected valid version: %s\n' "$version" >&2; exit 1
+    fi
+  done
+  for version in '' 3.0.0 v03.0.0 v3.0.0- v3.0.0-.rc1 v3.0.0-rc.1. v3.0.0-rc..1 v3.0.0-rc.1+build; do
+    if validate_version; then
+      printf 'accepted invalid version: %s\n' "$version" >&2; exit 1
+    fi
+  done
+)
+
+# Allow VitePress local-search chunks containing '@', while still rejecting traversal and invalid paths.
+(
+  manifest_root="$(mktemp -d)"
+  trap 'command rm -rf -- "$manifest_root"' EXIT
+  manifest="$manifest_root/manifest.tsv"
+  digest='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  {
+    printf '%s\t10\tLICENSE\n' "$digest"
+    printf '%s\t41\tREVISION\n' "$digest"
+    printf '%s\t100\tTHIRD-PARTY-NOTICES.txt\n' "$digest"
+    printf '%s\t2048\tpiik-server\n' "$digest"
+    printf '%s\t512\tweb/index.html\n' "$digest"
+    printf '%s\t1024\tweb/docs/assets/chunks/@localSearchIndexroot.abc123.js\n' "$digest"
+    printf '%s\t512\tweb/docs/assets/chunks/@localSearchIndexzh.abc123.js.br\n' "$digest"
+  } > "$manifest"
+  validate_manifest_paths
+  for bad_path in \
+    'web/../escape.js' \
+    'web/docs/../../escape.js' \
+    'web/./index.html' \
+    'web/assets//index.js' \
+    'web/assets/' \
+    'web/..' \
+    'web/.' \
+    'web/' \
+    'web/bad name.js' \
+    'web/bad;cmd.js' \
+    'other/file.txt' \
+    '/etc/passwd'; do
+    printf '%s\t10\t%s\n' "$digest" "$bad_path" > "$manifest"
+    set +e
+    validate_manifest_paths 2>/dev/null
+    code=$?
+    set -e
+    if [ "$code" -ne 63 ]; then
+      printf 'expected exit 63 for invalid manifest path %s, got %s\n' "$bad_path" "$code" >&2
+      exit 1
+    fi
+  done
 )
 
 test_root="$(mktemp -d)"
