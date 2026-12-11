@@ -137,6 +137,9 @@ independent networks continue under [Next](#next).
   preparation regrant on retained pairs across signaling
   recovery and the first attempt after a network change, preserving the working
   RTC and current demand.
+  Restore useful direct-pair retries after a rejected first attempt while
+  fallback media is playing. Use the existing retry and admission owners;
+  retain the playing route until receiver proof accepts an alternative.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
   Field-test the corrected usable STUN reply admission and later-starting survey

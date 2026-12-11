@@ -26,13 +26,14 @@ releasing the frame: the
 [capture frame pool](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool)
 reuses a returned frame's surface. Each encoding owns a separate same-executable child for D3D11 conversion,
 hardware H264/AV1/HEVC or software H264/VP8/AV1, bitrate, keyframe requests and ordered output.
-Before a Windows Native share starts, its encoding method can be Automatic or
-Software. Automatic starts with hardware H264 and can retry a classified
-hardware initialization or encode-operation failure through software H264.
-A failed retry reports its error; device-loss recovery remains separate.
-Software starts with the system CPU H264 encoder. With Auto codec selection,
-a failed H264 startup can try software VP8; an explicit H264 selection keeps
-that codec family.
+Before a Windows Native share starts, its encoding method can be Automatic,
+Hardware or Software. Automatic and Hardware start with hardware encoding; for
+H264 and AV1, a classified `HardwareEncoderFailed` initialization or
+encode-operation failure can retry through software for that codec (HEVC has no
+software encoder, and device-loss recovery remains separate). A failed retry
+reports its error. With Auto codec selection, software startup uses the system
+CPU H264 encoder and a failed H264 startup can try software VP8. An explicit
+format selection keeps that codec family.
 With automatic encoding, supported adapters can also try AV1 per output and
 keep it after that receiver presents the candidate. The compatible video stays
 available during the trial. [Codec decisions](../../docs/standards/media-quality.md#codec-decision)

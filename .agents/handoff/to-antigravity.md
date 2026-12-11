@@ -83,15 +83,14 @@ The existing package tests and AAPT2 resource linking passed; physical launcher,
 full APK and native macOS acceptance remain outside that result. Website and
 OG changes remain with the unintegrated outer-surface batch.
 
-Two corrections are needed before taking the remaining `0ebd293c0` docs:
+The Native/Server references and status from `d7eab08c1` are accepted with
+the Windows H264/AV1 `HardwareEncoderFailed` scope and uploader-page custody
+corrections. The Server reference keeps the existing TURN example's source-build
+and operator-provided-service conditions; it must not imply that the default
+App or Demo provides TCP media fallback.
 
-- Windows software retry applies to H264/AV1 after `HardwareEncoderFailed`,
-  not arbitrary selected codecs or device loss; do not imply software HEVC.
-- Keep the accepted uploader identity across linked runtimes in status.
-  The current uploader page still holds the original; App original-file
-  custody remains the explicit unfinished implementation in TODO. Live relay
-  and author-only `FileOffer` do not establish that custody.
-
+The remaining homepage and guide slice is not yet integrated. Please change
+the Chinese README's “仅 P2P 直连” to “仅 P2P”: participants may relay too.
 Take the homepage link correction with its publication-test change. The
 Chinese deployment guide and getting-started additions can remain independent
 of homepage screenshots and OG composition. The Native README now also contains

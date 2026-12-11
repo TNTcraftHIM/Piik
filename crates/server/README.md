@@ -748,11 +748,10 @@ watching while continuing to serve downstream viewers; its transit ends when tha
 demand ends. A failed DataChannel repairs its room paths without closing healthy
 media on the same connection. Stopping one share keeps unrelated received and
 forwarded media alive. Browser relays can decode and re-encode. The Native
-participant forwards encoded Opus, VP8 and H264, and publishes App capture through
-those same plans. When available, [server forwarding](#server-forwarding) uses the
-same publication plan to repair failed participant paths.
-The 2.x-specific SFU-only and peer-only operator policies are not implemented.
-WebRTC owns ICE and congestion control.
+participant forwards encoded Opus, VP8, H264, AV1 and HEVC, and publishes App
+capture through those same plans. [Server forwarding](#server-forwarding) uses
+the same publication plan according to `PIIK_SERVICE_TRANSIT` (`off`, `auto` or
+`required`). WebRTC owns ICE and congestion control.
 
 A signaling interruption preserves working media under the channel's
 [session lifetime](../../docs/research/channel-network-design.md#activity-and-lifecycle).
@@ -891,9 +890,10 @@ three default Server rooms. The domain database stores no file content.
 
 Concurrent recipients share requested ranges through relays. Each recipient
 advances after its local write; cancellation only removes that recipient's demand.
-Network repair retains written progress. Completed copies may supply later
-requests, and idle copies alone do not keep room connections alive. If all copies
-disappear, the message remains but its file is unavailable.
+Network repair retains written progress. Only the attachment's author may offer
+the original for later requests; recipients' downloaded copies stay local-use
+only, and idle offers alone do not keep room connections alive. If the author's
+copy disappears, the message remains but its file is unavailable.
 
 File transfers stream through a bounded range window across rooms, separate from the media/control
 queues. The Browser writes temporary files through OPFS and verifies the full
@@ -912,7 +912,7 @@ Current access controls offers and downloads; already downloaded bytes cannot be
 
 Replicated history, federation and authority handoff remain outside this slice.
 Browser, App and Server endpoints use separate sessions. A person's endpoints
-share one user identity. Each endpoint may publish one screen and one voice
+share one user identity. Each endpoint may publish multiple screens and one voice
 source per room. Multi-room acceptance has exercised 20 users per room.
 Live user summaries are lightweight; full profiles and the offline directory
 use bounded pages of up to 32 records over the existing channel connection.
