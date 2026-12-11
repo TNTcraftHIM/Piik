@@ -19,13 +19,21 @@ export const nativeBookmarkWindow = window.piikNativeWindow === "system"
 // The Windows host supplies these capabilities. Content requests bar gestures
 // and describes appearance and the slot for the separately trusted caption controls.
 
+function mouseGesture(event: MouseEvent): "drag" | "maximize" | "systemmenu" | null {
+  if (event.type === "contextmenu") return event.button === 2 ? "systemmenu" : null;
+  if (event.button !== 0 || event.detail > 2) return null;
+  return event.detail === 2 ? "maximize" : "drag";
+}
+
+function containsPoint(rect: DOMRectReadOnly, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 /** What a press on a window's bar means: the first one moves the window, the second maximizes. */
 export function barGesture(event: MouseEvent, bar: string, controls: string): "drag" | "maximize" | "systemmenu" | null {
   const target = event.target instanceof Element ? event.target : null;
   if (!target?.closest(bar) || target.closest(controls)) return null;
-  if (event.type === "contextmenu") return event.button === 2 ? "systemmenu" : null;
-  if (event.button !== 0 || event.detail > 2) return null;
-  return event.detail === 2 ? "maximize" : "drag";
+  return mouseGesture(event);
 }
 if (window.piikNativeWindow) {
   const root = document.documentElement;
@@ -53,9 +61,41 @@ if (window.piikNativeWindow && window.ipc) {
   let scheduled = false;
   const resize = integrated ? new ResizeObserver(schedule) : null;
 
+  function topModal(): Element | undefined {
+    return [...document.querySelectorAll("dialog:modal")].at(-1);
+  }
+
+  function captionMetric(property: "--native-caption-width" | "--native-caption-height", fallback: number): number {
+    const raw = typeof getComputedStyle === "function" ? getComputedStyle(root)?.getPropertyValue?.(property) : "";
+    const parsed = parseFloat(raw ?? "");
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  }
+
+  function activeHeader(): Element | undefined {
+    const width = captionMetric("--native-caption-width", controls.width);
+    const height = captionMetric("--native-caption-height", controls.height);
+    return [...document.querySelectorAll(headers)].find(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.width >= width && rect.height >= height
+        && rect.top >= 0 && rect.top + height <= innerHeight
+        && getComputedStyle(element).visibility === "visible";
+    });
+  }
+
+  function modalBarPoint(event: Pick<MouseEvent, "target" | "clientX" | "clientY">, modal = topModal()): boolean {
+    if (!modal || document.fullscreenElement || event.target !== modal) return false;
+    if (containsPoint(modal.getBoundingClientRect(), event.clientX, event.clientY)) return false;
+    const header = activeHeader();
+    if (!header) return false;
+    const rect = header.getBoundingClientRect();
+    const width = captionMetric("--native-caption-width", controls.width);
+    const height = captionMetric("--native-caption-height", controls.height);
+    return event.clientX >= rect.left && event.clientX < rect.right - width
+      && event.clientY >= rect.top && event.clientY < Math.min(rect.bottom, rect.top + height);
+  }
+
   function modalMaterial(): "surface" | "image" | null {
-    const dialog = [...document.querySelectorAll("dialog:modal")].at(-1);
-    const material = dialog?.getAttribute("data-modal-material");
+    const material = topModal()?.getAttribute("data-modal-material");
     return material === "surface" || material === "image" ? material : null;
   }
 
@@ -67,22 +107,18 @@ if (window.piikNativeWindow && window.ipc) {
       previousAppearance = appearance;
     }
     if (!integrated) return;
-    const header = [...document.querySelectorAll(headers)].find(element => {
-      const rect = element.getBoundingClientRect();
-      return rect.width >= controls.width && rect.height >= controls.height
-        && rect.top >= 0 && rect.top + controls.height <= innerHeight
-        && getComputedStyle(element).visibility === "visible";
-    });
+    const header = activeHeader();
     if (header !== observed) {
       resize?.disconnect();
       removeTouch?.();
-      removeTouch = header && installCaptionTouch(header, barControls);
+      removeTouch = header && installCaptionTouch(header, barControls, event => modalBarPoint(event));
       observed = header;
       if (header) resize?.observe(header);
     }
     const rect = header?.getBoundingClientRect();
+    const width = captionMetric("--native-caption-width", controls.width);
     const message = JSON.stringify({ kind: "header", slot: rect && !document.fullscreenElement
-      ? [rect.right - controls.width, rect.top] : null });
+      ? [rect.right - width, rect.top] : null });
     if (message !== previousHeader) {
       ipc.postMessage(message);
       previousHeader = message;
@@ -102,14 +138,24 @@ if (window.piikNativeWindow && window.ipc) {
     // thread after each layout change and answers each pointer move over it there, which stalls
     // every window of the App; so the bar is ordinary content that asks on a press.
     const handleBar = (event: MouseEvent) => {
-      const gesture = document.fullscreenElement ? null : barGesture(event, headers, barControls);
+      if (document.fullscreenElement) return;
+      const modal = topModal();
+      if (modal) {
+        const gesture = mouseGesture(event);
+        if (!gesture || !modalBarPoint(event, modal)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        ipc.postMessage(JSON.stringify({ kind: gesture }));
+        return;
+      }
+      const gesture = barGesture(event, headers, barControls);
       if (!gesture) return;
       // The system's move loop takes the release, so the page must not start a gesture of its own.
       event.preventDefault();
       ipc.postMessage(JSON.stringify({ kind: gesture }));
     };
-    addEventListener("mousedown", handleBar);
-    addEventListener("contextmenu", handleBar);
+    addEventListener("mousedown", handleBar, true);
+    addEventListener("contextmenu", handleBar, true);
     addEventListener("resize", schedule);
     addEventListener("scroll", schedule, { capture: true, passive: true });
     document.addEventListener("fullscreenchange", schedule);

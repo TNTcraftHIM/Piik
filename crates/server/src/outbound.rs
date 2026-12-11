@@ -10,24 +10,33 @@ pub fn client(target: &url::Url) -> reqwest::ClientBuilder {
 
 // Reqwest shares its custom certificate verifier with HTTPS proxy handshakes.
 // If both peers have the same host, this verifier cannot distinguish them.
-pub(crate) fn https_proxy_shares_host(target: &url::Url) -> bool {
+// Inspect once so direct targets skip a second system-proxy lookup when building a client.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TargetProxy {
+    Direct,
+    System { shares_https_host: bool },
+}
+
+pub(crate) fn inspect_proxy(target: &url::Url) -> TargetProxy {
     use hyper_util::client::proxy::matcher::Matcher;
     if piik_native::proxy::is_loopback(target) {
-        return false;
+        return TargetProxy::Direct;
     }
-    target
+    let Some(proxy) = target
         .as_str()
         .parse::<axum::http::Uri>()
         .ok()
         .and_then(|uri| Matcher::from_system().intercept(&uri))
-        .is_some_and(|proxy| {
-            proxy.uri().scheme_str() == Some("https")
-                && proxy
-                    .uri()
-                    .host()
-                    .zip(target.host_str())
-                    .is_some_and(|(proxy, target)| same_tls_host(proxy, target))
-        })
+    else {
+        return TargetProxy::Direct;
+    };
+    let shares_https_host = proxy.uri().scheme_str() == Some("https")
+        && proxy
+            .uri()
+            .host()
+            .zip(target.host_str())
+            .is_some_and(|(proxy, target)| same_tls_host(proxy, target));
+    TargetProxy::System { shares_https_host }
 }
 
 fn same_tls_host(proxy: &str, target: &str) -> bool {

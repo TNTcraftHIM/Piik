@@ -509,12 +509,12 @@ independent networks continue under [Next](#next).
   and Piik relay operation before removing the override.
   [Native dependency provenance](../crates/native/README.md#rtc-dependency)
   owns its cause.
-- [ ] **SOCKS5 connector serialization.** Source review of hyper-util 0.1.21
-  found that its greeting, authentication and CONNECT requests accumulate in
-  one fixed-capacity send buffer. Reproduce the failure with individually legal
-  long credentials or destination names through its public API, then correct
-  that upstream owner. Native and reqwest use this connector; ordinary-length
-  proxy controls do not establish these protocol boundaries.
+- [ ] **Return hyper-util to an upstream release.** Follow the SOCKS5 request
+  buffer correction upstream. Replace the temporary shared crate when a
+  published release passes the legal-length connector regressions and Piik's
+  proxy, TURN and outbound HTTP controls.
+  [Native dependency provenance](../crates/native/README.md#socks5-connector)
+  owns the patch and removal procedure.
 - [ ] **Return str0m to a published release.** Verify consent, ICE restart and
   Native/Browser interoperability against the candidate version using the
   [Native dependency checks](../crates/native/README.md#rtc-dependency).

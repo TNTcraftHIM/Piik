@@ -14,6 +14,7 @@ html[data-piik-native-window="integrated"] :is(.c3-site-bar, .lr-app > .lr-top, 
   top: 0;
   user-select: none;
 }
+html[data-piik-native-window="integrated"] dialog::backdrop { touch-action: none; }
 html[data-piik-native-window] .lr-header-controls .lr-btn.is-quiet:not([popover] .lr-btn) {
   --muted: var(--ink);
 }

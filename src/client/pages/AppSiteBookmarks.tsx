@@ -1,6 +1,7 @@
 import { CertificateFingerprint, fingerprintBytes } from "../components/living/CertificateFingerprint";
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
+import { BrandMark } from "../components/living/BrandMark";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
 import { Btn, DisclosureSummary } from "../components/living/primitives";
@@ -21,7 +22,7 @@ function watchEntry(changed: () => void) {
 const readAddressEntry = () => new URLSearchParams(location.hash.slice(1)).get("address");
 
 type BookmarkView = {
-  bookmarks?: SiteBookmark[]; loadError: boolean; retry(): void;
+  bookmarks?: SiteBookmark[]; loadError: boolean; opening: boolean; retry(): void;
   open(site: SiteBookmark): void; manage(origin?: string): void; add(): void; invitationForm: ReactNode;
 };
 
@@ -35,26 +36,34 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     const hash = new URLSearchParams(location.hash.slice(1));
     const startup = render && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
       ? access.startupSite : undefined;
-    return { site: hash.get("site"), open: hash.get("open") ?? startup, startup };
+    const external = !render ? hash.get("open") : null;
+    return { site: hash.get("site"), activeSite: hash.get("site") ?? hash.get("address"), open: external, startup };
   });
   const [bookmarks, setBookmarks] = useState<z.infer<typeof bookmarksSchema>["bookmarks"]>();
   const [loadError, setLoadError] = useState(false);
   const bookmarkRead = useRef<AbortController | null>(null);
-  const [address, setAddress] = useState(entry.open ?? "");
-  const [pending, setPending] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
+  const [address, setAddress] = useState(entry.startup ?? "");
+  const [externalOpen, setExternalOpen] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
+  const [pending, setPending] = useState<string>();
   const [openError, setOpenError] = useState<CopyKey>();
   const [opening, setOpening] = useState(false);
   const openRequest = useRef<AbortController | null>(null);
   const promptId = useId();
   const originId = useId();
+  const externalTitleId = useId();
   const [certificatePrompt, setCertificatePrompt] = useState<{ details: SiteCertificateRequired; decide(trust: boolean): void }>();
   const [management, setManagement] = useState<{ origin?: string; adding?: boolean }>();
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const busy = bookmarkBusy || access.busy;
+  const hasActiveChannel = Boolean(!render && entry.activeSite && siteEntryURL(entry.activeSite));
+  const confirmSwitch = windowNavigation && hasActiveChannel;
+  const externalURL = externalOpen ? siteEntryURL(externalOpen) : null;
+  const externalApproved = Boolean(externalURL && (externalURL.origin === access.localSite || access.sites.includes(externalURL.origin)));
   const openAction = openError ? "common.retry" : windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite";
   const invalidAddress = openError === "client.bookmarks.invalidAddress";
-  const retryInvitation = !pending && !!openError && !invalidAddress;
-  const cancelInvitation = !pending && opening;
+  const inlineOpen = !pending && !externalOpen;
+  const retryInvitation = inlineOpen && !!openError && !invalidAddress;
+  const cancelInvitation = inlineOpen && opening;
   const collectBookmarks = useEffectEvent(() => debugSample("launcher", "bookmarks-snapshot", () => ({
     loaded: bookmarks !== undefined,
     bookmarkCount: bookmarks?.length,
@@ -151,8 +160,9 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     const url = siteEntryURL(value);
     setOpenError(undefined);
     if (!url) { setOpenError("client.bookmarks.invalidAddress"); return; }
-    if (windowNavigation || saved) setPending(url.href);
-    if (!windowNavigation) void open(url.href);
+    if (confirmSwitch) { setPending(url.href); return; }
+    if (saved) setAddress(value);
+    void open(url.href);
   }
   function cancelNavigation(): void {
     openRequest.current?.abort();
@@ -161,7 +171,19 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     setPending(undefined);
     setOpenError(undefined);
   }
-  async function open(target = pending): Promise<void> {
+  function cancelExternalOpen(): void {
+    if (openRequest.current) {
+      openRequest.current.abort();
+      openRequest.current = null;
+      setOpening(false);
+      setOpenError(undefined);
+      return;
+    }
+    setOpenError(undefined);
+    setExternalOpen(undefined);
+    if (closeOnOpen) window.close();
+  }
+  async function open(target = pending ?? externalOpen): Promise<void> {
     if (!target || busy || openRequest.current) return;
     const controller = openRequest.current = new AbortController();
     const { signal } = controller;
@@ -170,6 +192,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       await withCertificateConfirmation(certificate => openLauncherSite(entryURL(target), certificate, signal), signal);
       if (signal.aborted) return;
       setPending(undefined);
+      setExternalOpen(undefined);
       if (closeOnOpen && windowNavigation) window.close();
     } catch (error) {
       if (signal.aborted) return;
@@ -196,19 +219,42 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>
       <label><span>{t("client.bookmarks.openInvitation")}</span>
         <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || opening}
-          aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} aria-invalid={!pending && invalidAddress} aria-describedby={!pending && openError ? promptId : undefined}
+          aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} aria-invalid={inlineOpen && invalidAddress} aria-describedby={inlineOpen && openError ? promptId : undefined}
           onChange={event => { setAddress(event.target.value); setOpenError(undefined); }} /></span></label>
       {cancelInvitation ? <Btn icon="x" size={render ? undefined : "compact"} title="common.cancel" cap="common.cancel" onClick={event => { event?.preventDefault(); cancelNavigation(); }} />
         : <Btn icon={retryInvitation ? "refresh" : "arrowRight"} type="submit" size={render ? undefined : "compact"}
           title={retryInvitation ? "common.retry" : "client.connect.openSite"} cap={retryInvitation ? "common.retry" : "client.bookmarks.open"}
           disabled={busy || opening} />}
     </form>
-    {!pending && opening && <p role="status">{t("channel.siteEntry.checkingSite")}</p>}
-    {!pending && openError && <p id={promptId} role="alert">{t(openError)}</p>}
+    {inlineOpen && opening && <p role="status">{t("channel.siteEntry.checkingSite")}</p>}
+    {inlineOpen && openError && <p id={promptId} role="alert">{t(openError)}</p>}
   </>;
   return <>
-    {render ? render({ bookmarks, loadError, retry: refreshBookmarks,
+    {render ? render({ bookmarks, loadError, opening, retry: refreshBookmarks,
       open: site => choose(site.origin, true), add: () => setManagement({ adding: true }), manage: origin => setManagement({ origin }), invitationForm })
+      : externalURL ? <section className="lr-client-approval" aria-labelledby={externalTitleId}>
+        <header className="lr-client-approval-heading">
+          <BrandMark size={48} motion="once" />
+          <h1 id={externalTitleId}>{t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")}</h1>
+        </header>
+        <div className="lr-client-approval-site">
+          <div className="lr-client-approval-origin">
+            <Glyph name="globe" size={20} />
+            <strong id={originId} dir="ltr">{externalURL.origin}</strong>
+            {externalApproved && <Glyph name="check" size={20} className="lr-client-approval-check" />}
+          </div>
+          {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : <>
+            {windowNavigation && <p id={promptId}>{t("client.bookmarks.switchHint")}</p>}
+            {!externalApproved && <p>{t("client.sites.appHint")}</p>}
+          </>}
+        </div>
+        {openError && <p role="alert">{t(openError)}</p>}
+        <div className="lr-client-approval-actions">
+          <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={cancelExternalOpen} />
+          <Btn icon={openError ? "refresh" : "arrowRight"} tone="primary" title={openAction}
+            cap={openAction} busy={opening} disabled={busy || opening} onClick={() => void open(externalOpen)} />
+        </div>
+      </section>
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2>{appSettings}</header>
         <div className="lr-site-bookmark-body">

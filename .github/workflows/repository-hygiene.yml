@@ -561,6 +561,15 @@ jobs:
           gstreamer1.0-pipewire
           gstreamer1.0-plugins-bad
           gstreamer1.0-pulseaudio
+      - name: Prepare libaom build tools
+        if: startsWith(matrix.target, 'darwin-')
+        shell: bash
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v perl >/dev/null || brew install perl
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            command -v nasm >/dev/null || brew install nasm
+          fi
       - name: Build and verify App candidate
         if: matrix.target != 'android-universal'
         run: >-
