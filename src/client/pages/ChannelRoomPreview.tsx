@@ -770,7 +770,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const optionsLabel = { text: zh ? "预览选项" : "Preview options" };
   const previewOptions = <>
     <span ref={optionsTrigger}><Btn icon="sliders" title={optionsLabel} cap={optionsLabel}
-      quiet size="compact" hint="hint-advanced" expanded={optionsOpen} controls={optionsId} popoverTarget={optionsId} /></span>
+      quiet size="compact" expanded={optionsOpen} controls={optionsId} popoverTarget={optionsId} /></span>
     <div ref={optionsPanelRef} id={optionsId} popover="auto" role="dialog" aria-label={zh ? "预览选项" : "Preview options"}
           className="lr-anchored-card c3-room-preview-options" onToggle={event => {
             if (event.target === event.currentTarget) setOptionsOpen(event.newState === "open");

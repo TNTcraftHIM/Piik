@@ -44,11 +44,6 @@ export const COMIC_KINDS = Object.keys(STATES) as ComicKind[];
 const PRESENTATIONS: Partial<Record<ComicKind | HintKind, ComicPresentation>> = {
   ...STATES,
   "hint-app-ready": { tone: "live", motion: "still" },
-  "hint-admission-code": { tone: "off", motion: "still" },
-  "hint-route-p2p-required": LIMITED,
-  "hint-no-audio": LIMITED,
-  "hint-pip-unavailable": LIMITED,
-  "hint-fullscreen-unavailable": LIMITED,
 };
 
 export function getComicPresentation(kind?: ComicKind | HintKind): ComicPresentation {

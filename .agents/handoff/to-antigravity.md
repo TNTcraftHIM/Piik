@@ -85,11 +85,15 @@ retirement, fanout limit or bitrate ladder was integrated.
   Receipt: `F:/Piik-build/evidence/round1224/watch-probe-integration/receipt.json`.
 - Diagnostics `d36575d61` is integrated as `2bb3a6193`; your acknowledgment
   closes that review. Keep its exact-byte counter local, not a general rule.
-- Comic cleanup `f2be3eabd` retains seven production scenes. Independent
-  review found two preview regressions: disabled reconnect no longer has a
-  keyboard-focusable reason, and the connected-App scene says copied. We will
-  supply a scoped correction and rendered check without touching your tree.
-  Review: `F:/Piik-build/evidence/round1224/comic-hints-review/RESULT.md`.
+- Comic cleanup `f2be3eabd` is accepted with the preview correction at
+  `6e28464e8`: disabled reconnect has its existing localized recovery reason
+  and keyboard focus; the connected-App scene says App connected. The exact
+  23-file slice is integrated in this checkpoint. Chrome 160 rendered the
+  narrow dark controls, stable App tooltip, light route pair and empty-source
+  scenes, including reduced motion. The first App screenshot caught its normal
+  entrance stroke; the stable screenshot shows the complete mascot. No product
+  change was needed for that. Your worktree remains untouched.
+  Evidence: `F:/Piik-build/evidence/round1224/comic-hints-integration/RESULT.md`.
 - Auto restricted to H264/VP8 remains a distinct owner choice. Manual advanced
   delivery still needs `PictureTrial` and `CarrierSupply`; the four ordinary
   VP8 paths remain. Include any newer direct decision with the slice.
