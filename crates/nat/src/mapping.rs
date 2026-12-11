@@ -11,6 +11,14 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 pub const LOWEST_PORT: u16 = 1024;
 const PORT_SPAN: i32 = u16::MAX as i32 - LOWEST_PORT as i32 + 1;
 
+/// Maximum inferred width for a CGNAT port block (`PortBlock`).
+const MAX_PORT_BLOCK_WIDTH: u32 = 2048;
+/// Minimum new mappings required to infer a bounded CGNAT port block.
+const PORT_BLOCK_MIN_SAMPLES: usize = 8;
+/// Minimum earlier cross-address samples before a port-block holdout judgement counts.
+const PORT_BLOCK_KNOWN_BEFORE: usize = 4;
+/// Minimum judged cross-address holdout samples to accept a port block.
+const PORT_BLOCK_MIN_JUDGED: u32 = 4;
 /// A cursor's step is at most this.
 const MAX_STEP: u32 = 16;
 /// A port joins a run when it lies at most this far past one of the run's ends.
@@ -129,6 +137,71 @@ pub enum Unusable {
     TooFew,
     /// The observers saw different addresses.
     AddressesDiffer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortBlock {
+    pub observed_low: u16,
+    pub observed_high: u16,
+    pub low: u16,
+    pub high: u16,
+}
+
+/// German tank sample-range estimate with margin `ceil(2 * span / (n - 1))`
+/// on each end for an unknown, unaligned port block, clamped to `[LOWEST_PORT, u16::MAX]` and bounded by [`MAX_PORT_BLOCK_WIDTH`].
+fn estimate_port_block(ports: &[u16]) -> Option<PortBlock> {
+    if ports.len() < 2 {
+        return None;
+    }
+    let observed_low = *ports.iter().min()?;
+    let observed_high = *ports.iter().max()?;
+    if observed_low < LOWEST_PORT {
+        return None;
+    }
+    let span = u32::from(observed_high - observed_low);
+    let margin = (2 * span).div_ceil((ports.len() - 1) as u32);
+    let low = u32::from(observed_low).saturating_sub(margin).max(u32::from(LOWEST_PORT)) as u16;
+    let high = (u32::from(observed_high) + margin).min(u32::from(u16::MAX)) as u16;
+    if low > high || u32::from(high - low) + 1 > MAX_PORT_BLOCK_WIDTH {
+        return None;
+    }
+    Some(PortBlock { observed_low, observed_high, low, high })
+}
+
+/// Infers a bounded CGNAT port block from survey samples using a German Tank margin and a
+/// cross-address holdout gate (`>= 8` new mappings, `>= 2` observer IPs, `>= 4` earlier cross-IP
+/// samples per judgement, `>= 4` judged, `>= 75%` held, final width `<= 2048`).
+pub fn port_block(samples: &[Sample]) -> Option<PortBlock> {
+    let address = *samples.first()?.mapped.ip();
+    if samples.iter().any(|sample| *sample.mapped.ip() != address) {
+        return None;
+    }
+    let made = made(samples);
+    if made.len() < PORT_BLOCK_MIN_SAMPLES {
+        return None;
+    }
+    let (mut judged, mut held) = (0u32, 0u32);
+    for (index, target) in made.iter().enumerate() {
+        let earlier: Vec<u16> = made[..index]
+            .iter()
+            .filter(|sample| sample.observer.ip() != target.observer.ip())
+            .map(|sample| sample.mapped.port())
+            .collect();
+        if earlier.len() < PORT_BLOCK_KNOWN_BEFORE {
+            continue;
+        }
+        judged += 1;
+        if let Some(block) = estimate_port_block(&earlier) {
+            if (block.low..=block.high).contains(&target.mapped.port()) {
+                held += 1;
+            }
+        }
+    }
+    if judged < PORT_BLOCK_MIN_JUDGED || held * 4 < judged * 3 {
+        return None;
+    }
+    let ports: Vec<u16> = made.iter().map(|sample| sample.mapped.port()).collect();
+    estimate_port_block(&ports)
 }
 
 impl Model {

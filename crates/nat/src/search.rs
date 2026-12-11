@@ -4,7 +4,7 @@
 //! The side that cannot say opens a pool of sockets and sends from each to the one endpoint of
 //! the side that can. The side that can then sends to ports of the pool's address until a packet
 //! reaches a pool mapping. Which ports it sends to, and in which order, is this module.
-use crate::mapping::LOWEST_PORT;
+use crate::mapping::{PortBlock, LOWEST_PORT};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// `parts` ports, one drawn from `draw` inside each of `parts` equal parts of the range from
@@ -62,6 +62,67 @@ pub fn dealt_targets<E>(
         }
     }
     Ok(targets)
+}
+
+/// Bit-reversed stratified permutation covering `[low..=high]` exactly once with even early density.
+fn block_order(low: u16, high: u16, start: u16) -> Vec<u16> {
+    if low > high {
+        return Vec::new();
+    }
+    let len = u32::from(high - low) + 1;
+    if len == 1 {
+        return vec![low];
+    }
+    let pow2 = len.next_power_of_two();
+    let shift = u32::BITS - pow2.trailing_zeros();
+    let rot = u32::from(start) % len;
+    let mut out = Vec::with_capacity(len as usize);
+    for index in 0..pow2 {
+        let slot = index.reverse_bits() >> shift;
+        if slot < len {
+            out.push(low + ((slot + rot) % len) as u16);
+        }
+    }
+    out
+}
+
+/// Stratified target order for a [`PortBlock`]: visits `[observed_low..=observed_high]` in
+/// bit-reversed order first, then interleaves the lower `[low..observed_low)` and upper
+/// `(observed_high..=high]` margins in bit-reversed order, capped at `max_ports`.
+pub fn focused_block_prefix(block: PortBlock, max_ports: u16, start: u16) -> Vec<u16> {
+    let cap = usize::from(max_ports);
+    if cap == 0 || block.low > block.high {
+        return Vec::new();
+    }
+    let obs_low = block.observed_low.max(block.low).min(block.high);
+    let obs_high = block.observed_high.max(obs_low).min(block.high);
+    let mut out = block_order(obs_low, obs_high, start);
+    if out.len() >= cap {
+        out.truncate(cap);
+        return out;
+    }
+    let left = if block.low < obs_low {
+        block_order(block.low, obs_low - 1, start.wrapping_add(1))
+    } else {
+        Vec::new()
+    };
+    let right = if obs_high < block.high {
+        block_order(obs_high + 1, block.high, start.wrapping_add(2))
+    } else {
+        Vec::new()
+    };
+    let (mut li, mut ri) = (0usize, 0usize);
+    while out.len() < cap && (li < left.len() || ri < right.len()) {
+        if li < left.len() {
+            out.push(left[li]);
+            li += 1;
+        }
+        if out.len() < cap && ri < right.len() {
+            out.push(right[ri]);
+            ri += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

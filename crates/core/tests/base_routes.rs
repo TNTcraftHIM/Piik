@@ -5319,8 +5319,15 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
     .valid());
     assert!(serde_json::from_value::<UdpObservation>(
         json!({"kind":"observed","address":"203.0.113.5"})).is_err());
-    assert!(UdpObservation::Irregular { observed_ports: vec![41000], address }.valid());
-    assert!(UdpObservation::Irregular { observed_ports: vec![41000], address }.target().is_none());
+    for (low, observed_low, observed_high, high) in [
+        (1023, 1100, 1200, 1300), (2001, 2000, 2100, 2200), (2000, 2100, 2050, 2200),
+        (2000, 2100, 2200, 2199), (2000, 2100, 2200, 4048),
+    ] {
+        let block = piik_core::wire::UdpPortBlock { low, observed_low, observed_high, high };
+        assert!(!UdpObservation::Irregular { block: Some(block), observed_ports: vec![2100], address }.valid());
+    }
+    assert!(UdpObservation::Irregular { block: None, observed_ports: vec![41000], address }.valid());
+    assert!(UdpObservation::Irregular { block: None, observed_ports: vec![41000], address }.target().is_none());
     for address in [
         "0.0.0.0",
         "10.0.0.1",
@@ -5332,7 +5339,7 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
         "255.255.255.255",
     ] {
         assert!(!UdpObservation::Irregular {
-            observed_ports: vec![41000], address: address.parse().unwrap()
+            block: None, observed_ports: vec![41000], address: address.parse().unwrap()
         }
         .valid());
     }
@@ -5342,7 +5349,7 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
     assert!(serde_json::from_value::<UdpObservation>(
         json!({"kind":"irregular","address":"203.0.113.5"})
     ).is_err());
-    assert!(!UdpObservation::Irregular { address, observed_ports: vec![] }.valid());
+    assert!(!UdpObservation::Irregular { block: None, address, observed_ports: vec![] }.valid());
     let observed = |endpoints: &[&str]| serde_json::from_value::<UdpObservation>(
         json!({"kind":"multiple_addresses","endpoints":endpoints})
     ).unwrap();
