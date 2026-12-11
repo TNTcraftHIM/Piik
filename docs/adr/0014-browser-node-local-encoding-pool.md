@@ -27,9 +27,28 @@ eligible Browser outputs. The ordinary Browser path remains available.
    are compatible when $K(c)=K(g)$. Here $K$ is the tuple of source track
    identity, negotiated codec key and video quality profile. The profile
    includes resolution, maximum frame rate, maximum bitrate and degradation
-   preference; adapted dimensions alone are not a key. Allocation and observed
-   output determine whether to reuse a compatible group. Current and pending
-   consumers both keep a producer live.
+   preference; adapted dimensions alone are not a key. Raw native bitrate
+   allocation (bounded by the profile ceiling, with no application bitrate
+   ladder) and observed output determine producer budgets and group reuse.
+   Senders start on ordinary direct encoding; a shared producer starts only
+   when at least two active compatible consumers share the same raw allocation,
+   or when a compatible newcomer joins an existing compatible group.
+   Preparation of an unconsumed producer is bounded and retired independently of
+   admission eligibility (including when native grants disappear or during
+   required downgrades and profile edits, settling departing consumers through
+   ordinary return or profile refusal without recreating the unused producer);
+   pause time does not count against preparation, an already-consumed warm
+   producer retains a compatible newcomer's optional selection until a usable
+   key commits or admission changes, and deferred preparation or adoption
+   preserves healthy senders and re-arms when admission conditions change.
+   Warm-singleton retention keeps a successfully selected producer live
+   for its last remaining consumer until normal lifecycle retirement (stop,
+   disconnect, source replacement, codec change or producer failure), trading
+   additional loopback work after a departure for picture continuity and
+   uninterrupted live settings updates. A pooled consumer that must leave its
+   group alone without a compatible existing group or second matching peer
+   returns to ordinary direct encoding rather than starting a new singleton
+   producer. Current and pending consumers both keep a producer live.
    [Browser encoding pool](../../src/client/media/browser-encoding-pool.ts)
 2. Each group uses stock WebRTC encoding and adaptation through an independent
    local producer. Each outgoing connection retains stock ICE, DTLS-SRTP,

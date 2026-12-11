@@ -259,9 +259,10 @@ and removing its detached player did not remove that work. An H264 pair cut
 summed encode time from about 1,649 to 927 ms while whole-fixture CPU rose from
 4.17 to 4.56 CPU-seconds. Less full-resolution encoding therefore does not
 guarantee lower overall CPU on hardware codecs, one percentage does not
-generalize, and dropped frames are not an optimization. The owner accepts a
-uniform path from the first eligible consumer, without an audience-count
-threshold; singleton and hardware costs remain explicit.
+generalize, and dropped frames are not an optimization.
+[ADR-0014](../adr/0014-browser-node-local-encoding-pool.md) now owns the
+ordinary-first entry and warm-singleton retention policy; the singleton and
+hardware measurements above remain explicit.
 
 ### Four-receiver software AV1 control
 

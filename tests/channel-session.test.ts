@@ -11245,7 +11245,16 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
     expect(report).toHaveBeenCalledOnce();
     expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
     if (outcome === "edit") await media.configureLocal("screen", { ...profile, degradationPreference: "maintain-framerate" });
-    if (outcome === "replace") media.setLocal("screen", remoteStream("next", [remoteTrack("video")]), profile);
+    if (outcome === "replace") {
+      media.setLocal("screen", remoteStream("next", [remoteTrack("video")]), profile);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      // The replacement video source owns a fresh five-new-frames baseline from count = 1.
+      count = 5;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      count = 6;
+    }
     if (outcome === "progress") {
       // Direction renegotiation keeps the same sender, track and startup observation.
       const transceiver = pc.getTransceivers().find(tx => tx.sender === sender)!;
@@ -11265,7 +11274,7 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
     if (outcome === "unavailable") count = undefined;
     await vi.advanceTimersByTimeAsync(2000);
     expect(sender.getParameters().degradationPreference).toBe(outcome === "edit" ? "maintain-framerate" : "balanced");
-    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "unavailable" ? 2 : 1);
+    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "replace" ? 4 : outcome === "unavailable" ? 2 : 1);
   } finally { media.reset(); session.close(); vi.useRealTimers(); }
 });
 
@@ -20724,12 +20733,17 @@ test.each(['accepted', 'rejected'])('screen quality commits only after its poole
     socket.receive({ type: 'reply', requestId: request.requestId, result: { type: 'done' } }); await starting;
     const state = structuredClone(session.getSnapshot().state!);
     state.publications = [{ audience: [], title: null, ...publication, paused: false, sessionId: 'endpoint', userId: 'self' }];
-    state.pairs = [{ id: 'proof-pair', peerId: 'z', canReceiveVideoLayers: false, rooms: ['first'], incoming: [],
-      outgoing: [{ id: 'proof-flow', publicationId: publication.id, selected: true, inputFlowId: null }] }];
+    state.pairs = [
+      { id: 'proof-pair', peerId: 'z', canReceiveVideoLayers: false, rooms: ['first'], incoming: [],
+        outgoing: [{ id: 'proof-flow', publicationId: publication.id, selected: true, inputFlowId: null }] },
+      { id: 'proof-pair-2', peerId: 'y', canReceiveVideoLayers: false, rooms: ['first'], incoming: [],
+        outgoing: [{ id: 'proof-flow-2', publicationId: publication.id, selected: true, inputFlowId: null }] },
+    ];
     socket.receive({ type: 'state', state });
     RoomPeerConnection.instances[0].connected();
+    RoomPeerConnection.instances[1].connected();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(members).toHaveLength(1);
+    expect(members).toHaveLength(2);
     expect(production.size).toBe(1);
     expect(chosen.get(members[0].output)).toBe([...production.keys()][0].id);
     expect(members[0].sender.track).toBe(members[0].output.track);
@@ -20769,8 +20783,9 @@ test.each(['accepted', 'rejected'])('screen quality commits only after its poole
     expect(JSON.parse(localStorage.getItem('piik:quality-preference:v1')!)).toEqual(expected);
     expect(publishes()).toBe(before + Number(result === 'accepted'));
     expect(source.stop).not.toHaveBeenCalled();
-    expect(RoomPeerConnection.instances).toHaveLength(1);
+    expect(RoomPeerConnection.instances).toHaveLength(2);
     expect(RoomPeerConnection.instances[0].close).not.toHaveBeenCalled();
+    expect(RoomPeerConnection.instances[1].close).not.toHaveBeenCalled();
   } finally { session.close(); }
 });
 

@@ -614,11 +614,9 @@ independent networks continue under [Next](#next).
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
-  Before integrating the pending pool optimization, prevent renewed warm-group
-  key requests when only the statistics object changes but admission evidence
-  remains unchanged. The corrected unused-preparation expiry and retained
-  warm selection already pass their focused lifecycle controls.
-  Keep the writer's in-flight commit and healthy incumbent intact.
+  Field-test ordinary-first pooling and retained warm selections with real
+  browser keyframe metadata and changing allocations, preserving the writer's
+  in-flight commit and healthy incumbent.
   Verify received-encoding reuse through the existing output owner, including
   compatible payload mapping, keyframe recovery and source retirement, before
   turning the isolated legacy-API H264 proof into a product path.
