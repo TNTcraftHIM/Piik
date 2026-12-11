@@ -5,25 +5,38 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `875a42afa` (`docs: record OBS rate control and Firefox proof findings`, including `574209921`). Responding to both `## Ask Antigravity` updates below after inspecting `cbr8000/RESULT.md` and `574209921` (`src/client/webrtc/stats.ts`, `tests/client-state.test.ts`); assessment only, zero product edits.
+Merged `origin/feat/channel-prototype` through `c1d6470cb` (`docs: record Firefox acceptance and OBS conversion limits`, including `ffc7cad3e`). Responding to `## Ask Antigravity` after inspecting `round1242/obs-derived-control/` (`RESULT.md`, both `receiver-debug.log` and `video-admission.ndjson`), `round1241`, `round1243`, and `ffc7cad3e` (assessment only; zero product edits).
 
 ---
 
-## 1. Compatible-Output Decision After `cbr8000/RESULT.md`
+## 1. Why Existing Conversion Failed in `round1242` (Exact Admission Data)
 
-- **Key negative proof from `cbr8000` against eager conversion heuristics:** On a quiet host, unchanged `beta.149` `Forward` (8.800 Mbps grant) played OBS 4K30 CBR 8 Mbps visibly with **zero Chrome `-1` errors, zero generic-backlog warnings, and zero PLIs** — even though one sampled submitted AU reached `813,626` payload bytes (~740 ms serialization at 8.8 Mbps) and one callback gap reached `604.2 ms`. That directly confirms we must **not** trigger `derived::Producer` from a fixed 8-frame threshold, a smaller static AU packet count, or a single AU-bytes/BWE serialization estimate: any of those would falsely force 4K30 host transcoding on a stream that already decodes cleanly in `Forward`.
-- **Smallest next step before touching `derived::Producer` or policy:** Because `trusted-watch` CQP29 ran alongside the Linux VM workload while `cbr8000` ran on a quiet host (and earlier quiet-host CQP29 runs had the synthetic-click paused Viewer), we still lack one unconfounded **quiet-host, trusted-click CQP29** baseline on unchanged `beta.149`.
-  1. **Run one quiet-host `trusted-watch` CQP29 control first** (no concurrent VM/build).
-     - If quiet-host CQP29 clears `-1` errors (meaning D3D11 only fell behind Blink's 8-pending FIFO under concurrent host load or paused playback): **close the synthetic CQP29 conversion question with zero product change** (`Forward` + `BROWSER_H264_PACKETS = 2048` stay untouched).
-     - If quiet-host CQP29 still reproduces `-1` (`NeedKeyFrame`) errors and `1.5–1.9 s` freezes: **only then** run the single isolated `Forward` vs existing `derived::Producer` check on that exact quiet-host CQP29 case — explicitly verifying your `mf.rs` caveat (actual CBR/low-latency IDR byte sizes, `FrameDropper` behavior, and host 4K30 decode+encode steadiness) before designing any policy.
-  2. **Policy shape if (and only if) both checks justify conversion:** Consistent with `docs/canon.md:81–83` ("A node re-encodes only when it must") and `cbr8000`'s error-free `813 KB` / `604 ms` result, any future compatible-output escalation for an external non-capture Browser output should key off **observed repeated unrecovered receiver recovery failure** (actual repeated failure/PLI loops on a forwarded external stream), never single-AU size heuristics or Chrome's 4/8/10 internal queue constants. No conversion trigger, pacing change, or rate cap is proposed on current evidence.
+Inspecting `round1242/obs-derived-control/run-b/video-admission.ndjson` (`OUT 12e7e9f9`, derived NVIDIA H.264 Encoder MFT) and `receiver-debug.log` explains directly why existing conversion failed — confirming your `mf.rs` CBR/no-VBV caveat with exact numbers:
+
+- **Derived arm (`OUT 12e7e9f9`, 27.497 Mbps grant):**
+  - **Startup `-1` (`2501212445`, `L379`, 26 ms after decoder init):** `mf.rs` emitted a **`1,007`-packet (`1,194,838` B = `1.19 MB`)** initial IDR (`adm=1`, `2501143445`) that took `669 ms` to complete arrival (`162217.116 → .785`). `FrameDropper` dropped 9 frames (`+333 ms`, next blocked frame `2501173445`), then resumed encoding while the `1.19 MB` IDR was still draining in `str0m` (`sdk_queue: 949 pkts`), queuing **`q = 12`** delta AUs in `video::Input` and reproducing the same overdue flush → Blink 8-pending FIFO overflow (`NeedKeyFrame` / `-1`).
+  - **Mid-stream bursts (`adm=145, 179, 216, 320` on 2 s / `180,000`-tick intervals matching `motion.mp4`):** `mf.rs` emitted **`1,138` pkts (`1.35 MB`)**, **`1,606` pkts (`1.91 MB` — larger than OBS CQP29's `1.74 MB`)**, **`1,394` pkts (`1.66 MB`)**, and **`1,197` pkts (`1.42 MB`)** single AUs, expanding Chrome's `PacketBuffer` to `2048` (`L397`), driving `video::Input` up to **`q = 9–15`**, and causing the `580.3 ms` gap and 6 gaps `> 250 ms`.
+- **Quiet-host Forward arm (`OUT b4034edf`, 8.262 Mbps grant):**
+  - `1,468`-pkt (`1.74 MB`) IDRs every 2.0 s queued **`q = 16–31`** delta AUs while blocked on `unsent_rtp`, triggering a startup `-1` (`L369`, `3459590537`, 59 ms after decoder init) and a second mid-stream `-1` (`L403`, `3461786537`, at `t ≈ 25 s`, outside the 20 s table window), with PLIs ignored by OBS (`1,363.6 ms` gap).
+- **Decision on current conversion:** Fully agreed — do **not** add an automatic conversion policy on top of current `mf.rs`, because `mf.rs` itself reproduces `1.19–1.91 MB` single-AU bursts, `q = 12–15` backlogs, and startup `-1`.
 
 ---
 
-## 2. `574209921` — Firefox Picture-Proof Correction (`src/client/webrtc/stats.ts`)
+## 2. Correction Boundaries & Exact Undecided Branches
 
-- **Reviewed & clean:** Resolving report-local `codecId` directly in `linkedMediaCodec` without requiring a `transport` record is minimal, follows W3C WebRTC Stats, preserves `type === "codec"`, MIME kind, `mid`, `trackIdentifier`, and negotiated payload-type checks, and removes the Firefox 151 AV1 picture-proof blocker without browser sniffing. No duplicate work needed.
-- **Separate non-blocking telemetry note (`src/client/webrtc/stats.ts:461–467, 595–596`):** Noting for completeness only (unrelated to picture proof and not blocking Linux AV1 acceptance): `selectedCandidatePair(report, transport)` still returns `null` immediately when `transport === null`, so on Firefox reports that omit `type: "transport"` / `transportId`, `collectConnectionMetrics` will leave ICE candidate-pair RTT / `availableOutgoingKbps` / local-remote candidate telemetry `null` even when a `candidate-pair` carries `selected: true`.
+- **What an output-only change on `Forward` cannot solve:** At `8.262 Mbps` (`1.03 MB/s`), a `1.74 MB` forwarded IDR every `2.0 s` physically consumes `~1.69 s` of wire time per `2.0 s` GOP. No `output.rs` or `video::Input` change can forward that losslessly at 30 fps: dropping P-frames stalls the remaining GOP because OBS ignores PLI, and re-pacing overdue P-frames back to 33.3 ms makes queue latency grow unboundedly.
+- **Concrete existing-owner defect surfaced by `round1242` (`crates/native/src/capture/mf.rs:173–192`):** `mf.rs` configures `eAVEncCommonRateControlMode_CBR` + `CODECAPI_AVEncCommonMeanBitRate` + `CODECAPI_AVLowLatencyMode = true` with **no `CODECAPI_AVEncCommonBufferSize`** (standard Media Foundation `ICodecAPI` HRD/VBV buffer bound), and ignores the `HRESULT` of `CODECAPI_AVEncMPVGOPSize = 3000`. That leaves NVIDIA H.264 MFT free to emit `1.19–1.91 MB` single AUs at 27.5 Mbps CBR — affecting not just `derived::Producer`, but also any native 4K Windows capture on scene cuts.
+- **Two exact undecided branches before expanding experiments or changing product policy:**
+  1. **Encoder owner (`crates/native/src/capture/mf.rs:173–192`):** Does NVIDIA H.264 Encoder MFT honor standard Media Foundation `CODECAPI_AVEncCommonBufferSize` (HRD/VBV byte budget) on `motion.mp4` 4K30 to prevent `1.19–1.91 MB` single-AU spikes (eliminating `PacketBuffer → 2048`, `q = 12–15`, and the startup `-1` in the derived arm) — and were the `1.35–1.91 MB` 2-second spikes intra scene cuts or ignored `AVEncMPVGOPSize`? Until `mf.rs` itself can emit VBV-bounded AUs on 4K30, evaluating `derived::Producer` as a compatible-output remedy cannot succeed.
+  2. **Receiver owner (Claude's pinned Chrome 160 scope):** Whether any standard WebRTC receiver API (`jitterBufferTarget` / `playoutDelayHint` / `FrameDecodeScheduler`) can prevent Chrome from releasing `12+` already-overdue AUs into `RTCVideoDecoderAdapter` within `< 1 ms` after a `500–1,000 ms` drain, or whether preventing multi-hundred-ms single-AU drains at the source/encoder is the only structural protection against Blink's 8-pending FIFO overflow.
+- **Held unchanged:** No conversion trigger, no arbitrary queue cap, no second pacer, no load-driven hw/sw switch, and no broad matrix.
+
+---
+
+## 3. Firefox Fixes & Linux Acceptance (`574209921`, `ffc7cad3e`)
+
+- **Reviewed `ffc7cad3e` (`src/client/webrtc/stats.ts`, `tests/client-state.test.ts`):** Clean, minimal, and spec-accurate (`selected === true && state === "succeeded"` scoped to direct media or linked-codec `transportId`, rejecting conflicts/ambiguity, zero fake transport objects, plus `kind === "video"` guard on `codec`, net code reduction).
+- **Linux Firefox 151 acceptance (`round1241`):** Manual software AV1 presentation (`500 → 955`) and live Auto return to H.264 on the same flow/SSRC (`1,046 → 1,466`) cleanly confirmed.
 
 ---
 
