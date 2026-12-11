@@ -83,36 +83,36 @@ export function ControlsPreview() {
         <p>{en ? "Hover, press, or use Tab and Enter. The disabled one keeps its explanation." : "悬停、按下，或用 Tab 和回车试试。禁用时也能查看原因。"}</p>
         <div className="cp-tools">
           <BackButton onClick={notify} />
-          <Btn icon="cast" tone="primary" title="host.start" cap="host.start" hint="hint-share-start" onClick={notify} />
-          <Btn icon="stop" tone="danger" title="host.stop" cap="host.stop" hint="hint-share-stop" onClick={notify} />
+          <Btn icon="cast" tone="primary" title="host.start" cap="host.start" onClick={notify} />
+          <Btn icon="stop" tone="danger" title="host.stop" cap="host.stop" onClick={notify} />
           <Btn icon={paused ? "play" : "pause"} title={paused ? "host.resume" : "host.pause"} cap={paused ? "host.resume" : "host.pause"}
-            hint={paused ? "hint-resume" : "hint-pause"} draw="preview-pause" pressed={paused} onClick={() => setPaused(!paused)} />
-          <Btn icon="gauge" tone="on" title="host.details.hide" cap="host.details" hint="hint-collapse" pressed onClick={notify} />
-          <Btn icon="refresh" title="viewer.reconnect" cap="viewer.reconnect" hint="hint-reconnect" disabled />
-          <Btn icon="cast" title="host.starting" cap="host.starting" busy disabled hint="hint-share-start" />
+            draw="preview-pause" pressed={paused} onClick={() => setPaused(!paused)} />
+          <Btn icon="gauge" tone="on" title="host.details.hide" cap="host.details" textTooltip pressed onClick={notify} />
+          <Btn icon="refresh" title="viewer.reconnect" cap="viewer.reconnect" hintText="state.peer.reconnecting" disabled />
+          <Btn icon="cast" title="host.starting" cap="host.starting" busy disabled />
         </div>
         <div className="cp-tools">
-          <Btn icon="switchSource" title="host.switchSource" hint="hint-switch-source" onClick={notify} />
-          <Btn icon="link" title="host.invite.copy" hint="hint-copy-invite" onClick={notify} />
-          <Btn icon="linkOff" title="host.invite.revoke" hint="hint-revoke-invite" onClick={notify} />
-          <Btn icon="network" title="host.topology.show" hint="hint-topology" onClick={notify} />
-          <Btn icon="sliders" title="host.advanced" hint="hint-advanced" onClick={notify} />
+          <Btn icon="switchSource" title="host.switchSource" textTooltip onClick={notify} />
+          <Btn icon="link" title="host.invite.copy" textTooltip onClick={notify} />
+          <Btn icon="linkOff" title="host.invite.revoke" textTooltip onClick={notify} />
+          <Btn icon="network" title="host.topology.show" textTooltip onClick={notify} />
+          <Btn icon="sliders" title="host.advanced" textTooltip onClick={notify} />
         </div>
         <p>{en ? "The same button family has regular, compact and dense sizes. Quiet actions keep a usable target without a visible frame."
           : "同一按钮族提供常规、紧凑和小尺寸；弱化操作保留点击范围，不强调边框。"}</p>
         <div className="cp-tools">
           {([undefined, "compact", "dense"] as const).map((size, index) => <figure className="cp-control-sample" key={size ?? "regular"}>
-            <Btn icon="link" title="host.invite.copy" hint="hint-copy-invite" size={size} onClick={notify} />
+            <Btn icon="link" title="host.invite.copy" textTooltip size={size} onClick={notify} />
             <figcaption>{en ? ["Regular", "Compact", "Dense"][index] : ["常规", "紧凑", "小尺寸"][index]}</figcaption>
           </figure>)}
           <figure className="cp-control-sample">
-            <Btn icon="help" title="help.title" hint="hint-help" size="compact" quiet onClick={notify} />
+            <Btn icon="help" title="help.title" textTooltip size="compact" quiet onClick={notify} />
             <figcaption>{en ? "Quiet" : "弱化"}</figcaption>
           </figure>
         </div>
         <div className="cp-tools cp-surface-samples">
           <figure className="cp-control-sample cp-surface-frame">
-            <Btn icon="help" title="help.title" hint="hint-help" size="compact" className="is-tonal" onClick={notify} />
+            <Btn icon="help" title="help.title" textTooltip size="compact" className="is-tonal" onClick={notify} />
             <figcaption>{en ? "Channel and personal controls" : "频道与个人控件"}</figcaption>
           </figure>
           <figure className="cp-control-sample cp-surface-room">
@@ -127,7 +127,7 @@ export function ControlsPreview() {
         <header><h2>{t("host.advanced")}</h2></header>
         <div className="cp-tools">
           <Btn icon="sliders" cap="host.settings.button" title={sharingSettings ? "host.advanced.hide" : "host.advanced"}
-            hint={sharingSettings ? "hint-collapse" : "hint-advanced"} tone={sharingSettings ? "on" : undefined}
+            textTooltip tone={sharingSettings ? "on" : undefined}
             expanded={sharingSettings} controls="preview-sharing-settings" onClick={() => setSharingSettings(value => !value)} />
           <HostRemoteControl mode={remoteMode} platform="windows" requests={[]}
             disabled={paused} onPolicy={async mode => setRemoteMode(mode)} onDecide={async () => undefined} />
@@ -146,8 +146,7 @@ export function ControlsPreview() {
           </>}
           audio={<>
           <div className="lr-door-group lr-source-audio-settings">
-            <SwitchItem checked={sound} onChange={setSound} label={t("host.sourcePicker.systemAudio")}
-              hint={sound ? "hint-stop-audio" : "hint-share-audio"} />
+            <SwitchItem checked={sound} onChange={setSound} label={t("host.sourcePicker.systemAudio")} />
             <LiveAudioExclusion initialSources={SOURCES.sources} load={previewApplications} value={excludedAudio} onChange={setExcludedAudio} disabled={!sound || paused} />
           </div>
           <ShareMicrophoneSettings available enabled={commentary} onEnabled={setCommentary}
@@ -162,7 +161,7 @@ export function ControlsPreview() {
           connection={
             <div className="lr-row-group" role="group" aria-label={t("host.advanced.route")}>
               <SwitchItem checked disabled onChange={notify} label={t("host.advanced.route.topo")}
-                note={t("host.advanced.route.topoHint")} hint="hint-topology" />
+                note={t("host.advanced.route.topoHint")} />
               <SwitchItem checked={false} disabled onChange={notify} label={t("host.advanced.route.peerOnly")}
                 note={t("host.advanced.route.peerOnlyHint")} hint="hint-route-p2p" />
             </div>
@@ -172,15 +171,15 @@ export function ControlsPreview() {
       <section id="option-preview" className="cp-card">
         <header><span className="cp-number">02</span><h2>{en ? "Pick, toggle, adjust" : "选一个，再拨一下。"}</h2></header>
         <div className="cp-tools">
-          <SwitchItem checked={sound} onChange={setSound} label={t("host.sourcePicker.audioOn")} hint="hint-share-audio" />
+          <SwitchItem checked={sound} onChange={setSound} label={t("host.sourcePicker.audioOn")} />
           <SwitchItem checked disabled locked onChange={() => undefined} label={t("host.advanced.route.peerOnly")}
-            note={t("host.advanced.route.peerOnlyRequired")} hint="hint-route-p2p-required" />
+            note={t("host.advanced.route.peerOnlyRequired")} hint="hint-route-p2p" />
           <SwitchItem checked disabled locked onChange={() => undefined} label={t("host.advanced.route.sfuOnly")}
             note={t("host.advanced.route.sfuOnlyHint")} hint="hint-route-sfu" />
         </div>
         <div className="cp-tools" id="admission-preview">
           <span className="lr-toggle" role="group" aria-label={t("host.policy")}>
-            {(["open", "private"] as const).map(value => <Tooltip key={value} kind={value === "open" ? "hint-admission-code" : "hint-policy-private"}
+            {(["open", "private"] as const).map(value => <Tooltip key={value}
               text={`${t(`host.policy.${value}`)}\n${t(value === "private" && roomPassword ? "host.policy.privatePasswordHint" : `host.policy.${value}Hint`)}`}>
               <button type="button" className={policy === value ? "is-selected" : undefined} aria-pressed={policy === value}
                 aria-label={t(`host.policy.${value}`)} onClick={() => setPolicy(value)}>
@@ -190,17 +189,17 @@ export function ControlsPreview() {
           <SwitchItem checked={roomPassword} onChange={setRoomPassword} label={t("host.password.set")} />
         </div>
         <div className="lr-invite-field">
-          <Tooltip kind="hint-invite-link" text={roomLink} className="lr-invite-hint">
+          <Tooltip text={roomLink} className="lr-invite-hint">
             <input className="lr-invite-url" readOnly dir="ltr" value={roomLink}
               aria-label={t(includeCredential ? "host.invite" : "host.invite.address")} />
           </Tooltip>
           <span className="lr-row-group"><Glyph name="key" size={17} />
             <SwitchItem checked={includeCredential} onChange={setIncludeCredential}
-              label={t("host.invite.includeCredential")} note={t("host.invite.credentialHint")} hint="hint-invite-link" />
+              label={t("host.invite.includeCredential")} note={t("host.invite.credentialHint")} />
           </span>
         </div>
         {!includeCredential && policy === "private" && !roomPassword ? <Pill icon="lock" tone="warn"
-          comic="hint-policy-private" label={t("host.invite.credentialRequired")} /> : null}
+          label={t("host.invite.credentialRequired")} /> : null}
         <p>{en ? "The website's architecture picker uses the same sliding style with native radio buttons. Arrow keys change the choice."
           : "官网的架构选择也复用滑动样式，使用原生单选项；聚焦后可用方向键切换。"}</p>
         <fieldset className="lr-toggle">
@@ -220,7 +219,7 @@ export function ControlsPreview() {
             placeholder={t("join.password")} aria-label={t("join.password")} aria-invalid={invalid} aria-describedby={invalid ? "preview-input-error" : undefined} autoComplete="off" />
           </label>
           <Btn icon={passwordVisible ? "eyeOff" : "eye"} title={passwordVisible ? "host.password.hide" : "host.password.show"}
-            pressed={passwordVisible} hint={passwordVisible ? "hint-password-hide" : "hint-password-show"} onClick={() => setPasswordVisible(!passwordVisible)} />
+            pressed={passwordVisible} textTooltip onClick={() => setPasswordVisible(!passwordVisible)} />
           <SwitchItem checked={invalid} onChange={setInvalid} label={en ? "Show error" : "看看错误态"} />
         </div>
         {invalid ? <p id="preview-input-error" className="cp-input-error" role="alert">{en ? "That password did not match. Try again." : "密码没对上，再试一次。"}</p> : null}
@@ -233,11 +232,11 @@ export function ControlsPreview() {
           <LedStrip state="warn" label={t("state.signal.reconnecting")} comic="signal-recovering" />
           <LedStrip state="off" label={t("state.signal.offline")} comic="signal-offline" />
         </div>
-        <div className="cp-tools">{copiedNotice && <Pill icon="check" tone="live" label={t("common.copied")} comic="hint-copy-code" onDismiss={() => setCopiedNotice(false)} />}
-          <Pill icon="lock" label={t("host.advanced.route.peerOnlyRequired")} comic="hint-route-p2p-required" />
+        <div className="cp-tools">{copiedNotice && <Pill icon="check" tone="live" label={t("common.copied")} onDismiss={() => setCopiedNotice(false)} />}
+          <Pill icon="lock" label={t("host.advanced.route.peerOnlyRequired")} />
           {copyFailure && <Pill icon="alert" tone="bad" label={t("common.copyFailed")} comic="warning" onDismiss={() => setCopyFailure(false)} />}</div>
         <div className="cp-tools">{operationNotice
-          ? <Pill icon="check" tone="live" label={t("host.notice.qualityApplied")} comic="hint-quality" onDismiss={() => setOperationNotice(false)} />
+          ? <Pill icon="check" tone="live" label={t("host.notice.qualityApplied")} onDismiss={() => setOperationNotice(false)} />
           : <button type="button" className="lr-btn is-compact" onClick={() => setOperationNotice(true)}>{en ? "Show operation result" : "显示操作结果"}</button>}</div>
         <p className="cp-feedback" aria-live="polite">{feedback || (en ? "Button feedback appears here." : "点一下上面的按钮，回应会出现在这里。")}</p>
       </section>
@@ -290,7 +289,7 @@ export function ControlsPreview() {
             <Btn icon="window" tone="primary" title="native.confirmInApp" cap="native.confirmInApp"
               onClick={() => { setNativePermissionPreview(false); notify(); }} />
             <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={() => setNativePermissionPreview(false)} />
-          </div> : <div className="cp-stage-action"><Btn icon="cast" tone="primary" title="host.start" cap="host.start" hint="hint-share-start" onClick={() => setSourceOpen(true)} /></div>}
+          </div> : <div className="cp-stage-action"><Btn icon="cast" tone="primary" title="host.start" cap="host.start" onClick={() => setSourceOpen(true)} /></div>}
       </StageTv></div>
     </section>
     <section id="launcher-preview" className="cp-section">

@@ -119,7 +119,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderDialog
       {offerPageOnly && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
         onClick={() => beginExport(true)} />}
       {result && <Pill icon={debugExport === "saved" ? "check" : "arrowDown"}
-        tone={debugExport === "saved" ? "live" : "off"} comic="hint-debug-export" onDismiss={() => setDebugExport("idle")} label={t(result)} />}
+        tone={debugExport === "saved" ? "live" : "off"} onDismiss={() => setDebugExport("idle")} label={t(result)} />}
       {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
       {result && coverage && <p role="status" className="lr-diagnostic-result">
         {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
