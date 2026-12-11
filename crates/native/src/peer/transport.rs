@@ -198,6 +198,7 @@ fn build_host_candidates(
         .collect()
 }
 
+#[cfg(test)]
 fn host_candidates(
     local: SocketAddr,
     interfaces: impl Iterator<Item = netwatch::interfaces::IpNet>,
@@ -282,6 +283,7 @@ enum Command {
         state: netwatch::interfaces::State,
         force_restart: bool,
     },
+    #[cfg_attr(not(test), allow(dead_code))]
     NetworkChanged,
     CheckMobility(Uuid, Uuid),
     SharedMapped(Weak<UdpIo>, Option<Candidate>),
@@ -773,6 +775,8 @@ pub(crate) struct Engine {
     test_ice_states: Option<Arc<Mutex<Vec<str0m::IceConnectionState>>>>,
     #[cfg(test)]
     test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
+    #[cfg(test)]
+    test_selected_local_ip: Option<std::net::IpAddr>,
     udp_send_failures: udp_diagnostics::UdpSendFailures,
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
@@ -885,6 +889,7 @@ impl Runtime {
     /// Notify this runtime that the host's active network changed (e.g. Android ConnectivityManager).
     /// Immediately bumps `network_changes` for signaling fast-probe and triggers online ICE restart
     /// on established non-local engines.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn notify_network_change(&self) {
         if self.fixed.is_some() {
             return;
@@ -1769,6 +1774,8 @@ impl Runtime {
             test_ice_states: None,
             #[cfg(test)]
             test_received_pli: self.test_received_pli.clone(),
+            #[cfg(test)]
+            test_selected_local_ip: None,
             shared_hosts,
             udp_send_failures: udp_diagnostics::UdpSendFailures::default(),
             source_error: None,
@@ -3227,6 +3234,10 @@ impl Engine {
     }
 
     fn selected_local_ip(&self) -> Option<std::net::IpAddr> {
+        #[cfg(test)]
+        if let Some(ip) = self.test_selected_local_ip {
+            return Some(ip);
+        }
         let addr = self.rtc.consented_send_path()?.source;
         Some(
             self.turn
@@ -3403,8 +3414,8 @@ impl Engine {
         let has_fresh_usable_ip = self.has_fresh_usable_ip(&live_ips);
         if !(force_restart
             || selected_ip_gone
-            || default_route_changed
-            || (self.ice_disconnected && has_fresh_usable_ip))
+            || !self.rtc.has_send_consent()
+            || (self.ice_disconnected && (has_fresh_usable_ip || default_route_changed)))
         {
             return (false, Vec::new());
         }
@@ -4070,7 +4081,10 @@ impl Engine {
                 }
                 if state.is_connected() {
                     self.linear_enabled = false;
-                    if !self.ice_restart_pending && !self.pending_offer_ice_restart {
+                    if !self.ice_restart_pending
+                        && !self.pending_offer_ice_restart
+                        && self.rtc.consented_send_path().is_some()
+                    {
                         self.mobility_restart_until = None;
                     }
                     self.nat64.take();

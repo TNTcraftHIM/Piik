@@ -415,14 +415,53 @@ async fn interface_change_triggers_ice_restart_preserving_dtls_and_sctp() -> Res
         exchange(&receive, &send, "before-mobility-reply").await?;
         while left_events.try_recv().is_ok() {}
 
-        // Simulate Wi-Fi IP disappearing and default route switching to cellular.
+        // 1. Default route change alone while selected_ip_gone == false and send consent holds
+        //    must keep the healthy nominated path untouched (no ICE restart / no Negotiate).
+        let mut route_only_state = initial_state.clone();
+        route_only_state.default_route_interface = Some("vpn0".into());
+        states.set(route_only_state).unwrap();
+
+        tokio::time::timeout(Duration::from_secs(3), net_changes.changed()).await??;
+        let gen_after_route_only = *net_changes.borrow();
+        ensure!(gen_after_route_only >= 1, "network change counter did not advance");
+        ensure!(
+            tokio::time::timeout(Duration::from_millis(120), async {
+                while let Some(event) = left_events.recv().await {
+                    if matches!(event, Event::Negotiate(id) if id == pair) {
+                        return true;
+                    }
+                }
+                false
+            })
+            .await
+            .is_err(),
+            "default_route_changed on healthy consented path unexpectedly triggered ICE restart"
+        );
+        let (restarted_on_route_only, route_updated) = left
+            .call(|e| {
+                Ok((
+                    e.ice_restart_pending || e.mobility_restart_until.is_some(),
+                    e.default_route_interface.as_deref() == Some("vpn0"),
+                ))
+            })
+            .await?;
+        ensure!(!restarted_on_route_only, "healthy consented path armed mobility restart");
+        ensure!(route_updated, "default_route_interface was not updated");
+
+        // 2. When the selected local IP actually disappears (selected_ip_gone == true),
+        //    trigger online mobility ICE restart immediately.
+        left.call(move |e| {
+            e.test_selected_local_ip = Some(fake_ip);
+            Ok(())
+        })
+        .await?;
         let mut next_state = initial_state.clone();
         next_state.interfaces.clear();
         next_state.default_route_interface = Some("cell0".into());
         states.set(next_state).unwrap();
 
         tokio::time::timeout(Duration::from_secs(3), net_changes.changed()).await??;
-        ensure!(*net_changes.borrow() >= 1, "network change counter did not advance");
+        ensure!(*net_changes.borrow() > gen_after_route_only, "network change counter did not advance");
 
         tokio::time::timeout(Duration::from_secs(3), async {
             while let Some(event) = left_events.recv().await {
@@ -527,7 +566,10 @@ async fn interface_change_triggers_ice_restart_preserving_dtls_and_sctp() -> Res
 
         // Verify consent-loss grace window: invalidating active candidate withdraws send consent,
         // keeps media blocked (can_send_media == false) in Disconnected until deadline, then fails.
+        // Also verify IceConnectionState::Connected does NOT prematurely clear mobility_restart_until
+        // while consented_send_path() is None.
         left.call(|e| {
+            e.test_selected_local_ip = None;
             e.mobility_restart_until = Some(Instant::now() + Duration::from_millis(250));
             let local_candidates = e.local_candidates.clone();
             for candidate in &local_candidates {
@@ -535,6 +577,17 @@ async fn interface_change_triggers_ice_restart_preserving_dtls_and_sctp() -> Res
             }
             e.drain();
             ensure!(!e.rtc.has_send_consent(), "invalidation did not withdraw send consent");
+            ensure!(e.rtc.consented_send_path().is_none(), "expected no consented send path");
+            e.event(RtcEvent::IceConnectionStateChange(
+                str0m::IceConnectionState::Connected,
+            ));
+            ensure!(
+                e.mobility_restart_until.is_some(),
+                "IceConnectionState::Connected cleared mobility_restart_until without consented_send_path"
+            );
+            e.event(RtcEvent::IceConnectionStateChange(
+                str0m::IceConnectionState::Disconnected,
+            ));
             ensure!(!e.can_send_media(), "unconsented media was permitted during mobility grace");
             ensure!(e.rtc.is_alive(), "engine failed before mobility grace elapsed");
             ensure!(
