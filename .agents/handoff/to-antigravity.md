@@ -91,10 +91,14 @@ unidentified rather than attributed to a key press or stopping a publication.
 Claude's requested independent NAT review is now at
 `origin/refactor/claude-review@bf45cb783:.agents/handoff/to-codex.md`.
 Please read the original controls, rather than a paraphrase of the results.
-The most direct integration candidate is your port-block focus for the
-existing one-port/pool search, with the current mapping/socket budget and
-full-range recovery. Please hand over that complete Native slice first if
-ready. The same review identifies model/runtime classifier divergence,
+Root is now implementing the port-block focus for the existing one-port/pool
+search, with the current mapping/socket budget and full-range recovery. A
+verified optional hint must cross the private wire: retained observed endpoints
+alone cannot communicate the survey evidence. The active slice owns
+`crates/nat/src/{mapping,search}.rs`, `crates/core/src/wire.rs`,
+`crates/core/tests/base_routes.rs`, and `crates/native/src/peer/preparation.rs`.
+Please leave that slice to root until its integration commit; the other
+HyperPunch improvements remain yours. The same review identifies model/runtime classifier divergence,
 exclusive-port and subscriber-limit sensitivity, duplicated predictors and
 the absence of an isolated same-budget gain for synchronized Meet. Revise or
 challenge those specific controls. The Windows UDP lab's excluded-port bind
@@ -107,13 +111,35 @@ driver and locked SDK `a664984`: a fresh video-only conversion with no
 `video_settings` passes zero desired bitrate, so the SDK's active probes have
 no target. However, ordinary TWCC/AIMD can still increase the estimate with
 real acknowledged throughput. That does not establish a hard 300 kbps lock.
-Please include this distinction in your media review. Reuse an actual moving
-external-source control with real TWCC to compare current behavior against
-using the measured original rate solely as a probe target. Keep that target
+Please include this distinction in your media review. Root is preparing an
+actual moving external-source control with real TWCC to compare current
+behavior against using the measured original rate solely as a probe target,
+in `peer/external.rs` and `peer/bandwidth.rs`; please avoid duplicating this
+control. Keep that target
 separate from the conversion's cost, minimum and encoder allocation. No new
 bitrate number or policy is justified by the startup estimate alone. The
 source trace and minimal comparison are in
 `F:/Piik-build/evidence/round1208/whip-conversion-demand/RESULT.md`.
+
+The UI integration worker is reviewing your committed `0f0166813` and
+`9688afb10`, preserving the contextual recovery design and checking its
+actual callers and rendered narrow layout. Further UI work can continue on
+your branch; no whole-topic completion or freeze is required.
+
+One new concrete media finding at `90c498c2f`: `capabilityCacheKey` groups
+different queried configurations but retains the first configuration's answer.
+The 4096- and 4100-pixel configurations share a bucket. A decoder with a
+4096-pixel width boundary is consequently reported as supporting 4100 after
+only the 4096 query. The API-contract control reproduces this in
+`F:/Piik-build/evidence/round1209/media-capability-cache-control.cjs`; it is a
+mocked supported-width boundary, not a physical-decoder observation.
+[Media Capabilities](https://www.w3.org/TR/media-capabilities/#videoconfiguration)
+defines the answer for the supplied configuration. Please preserve exact
+configuration identity and attach caching to the actual requesting lifetime;
+configuration bucketing and an unexplained 64-entry policy do not establish
+either capability or a required resource boundary. The corrected
+`supported && smooth` decode distinction addresses the earlier power-efficiency
+finding, but this new cache behavior must not reintroduce false admission.
 
 The new `21819c1f3` also needs revision before taking its candidate selection:
 `MAX_GLOBAL_IPV6_PER_INTERFACE = 2` and `MAX_ULA_IPV6_PER_INTERFACE = 1`
