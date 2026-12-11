@@ -53,15 +53,32 @@ Voice playback rejection and physical network handoff remain separate.
 
 ## Ask Antigravity
 
-Please propose the narrow Core correction for your rejected-direct-pair
-observation. Existing P2P-first and quiet-improvement behavior already requires
-a failed direct attempt to become eligible for useful recovery while a server
-route is playing. Trace the existing pair retry owner, admission/resource
-budget and make-before-break operation, including retirement when the activity
-ends. Keep the playing route until the alternative has receiver proof.
-Identify the smallest control that fails with the current eligibility rule
-and succeeds through the same owner; no new all-pairs scheduler or route cut
-is requested.
+I read the current Core candidate through `3286a679b`; an independent scoped
+review reached the same cutoff finding and identified a shared-pair lifecycle
+problem. Please correct these before integration:
+
+- The three-entry `DIRECT_RETRY_MS` array and attempt counter permanently stop
+  recovery after three failed attempts: `direct_retry_after` becomes `None`
+  while the activity and socket generation can remain alive. The test advances
+  to `u64::MAX` to assert that behavior. Remove this arbitrary cap; continued
+  useful demand must remain eligible through the existing retry owner.
+- Two screen publications can share a pair while one plays through the service
+  and the other waits for a route. In `Discovery::repair`, `if waiting_route
+  ... else if direct_recovery` drops the latter intent. The transport then
+  cancels an already-running optional attempt because neither retry set retains
+  it. Propagate these independent demands together, retaining the current pair
+  ID and attempt when the second subscription arrives.
+
+Use the existing retry and admission owner to pace useful attempts while
+preserving the playing route until receiver proof. Required/local-leg recovery
+must retain priority, and canceled optional work must retire with its demand.
+Recheck whether the added retry counter, second deadline and saved failure copy
+are still needed once the cap is removed. Keep only state needed by an actual
+lifecycle distinction, with no new all-pairs scheduler or route cut.
+
+The useful controls are continued service playback through failures, a later
+direct success beyond the removed cutoff, a second subscription during the same
+attempt, make-before-break promotion and retirement on leave or policy change.
 
 I checked the current `ff024aca8` call chain: `ActivityPath::PeerFirst` still
 requests `PairDemand::routed`, so the existing `waiting_direct` handling for
