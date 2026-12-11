@@ -87,7 +87,7 @@ export function isAppConnectionIssue(state: string | null): state is AppConnecti
 }
 type ChannelFact =
   | { area: "app"; state: AppConnectionState }
-  | { area: "screen"; paused: boolean; deliveryFailed?: boolean; waitingForInput?: boolean; playbackError?: ScreenPlaybackError }
+  | { area: "screen"; paused: boolean; deliveryFailed?: boolean; waitingForInput?: boolean; slowWait?: boolean; playbackError?: ScreenPlaybackError }
   | { area: "error"; code: string | null | undefined }
   | { area: "roomOpen"; failure: RoomOpenFailure | NativeRoomOpenReason };
 
@@ -118,7 +118,8 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
       : fact.deliveryFailed ? "diagnosis.noPicture" : null;
     if (message) return { message, next: "screen.retryPicture", topic: "picture" };
     // Missing input only proves that delivery has not assigned this viewer a picture.
-    return fact.waitingForInput ? { message: "diagnosis.waitingForPicture", topic: "picture" } : null;
+    if (fact.waitingForInput) return { message: "diagnosis.waitingForPicture", topic: "picture" };
+    return fact.slowWait ? { message: "diagnosis.waitingForPicture", next: "screen.retryPicture", topic: "picture" } : null;
   }
 
   return channelErrorCopy(fact.code)?.diagnosis ?? null;

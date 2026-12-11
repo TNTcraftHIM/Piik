@@ -113,7 +113,7 @@ the border. Windows 10 does not provide this control for its capture API.
 
 Windows requires consent and can retain the border when another capture requests
 it ([Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)).
-If it persists, include the Windows version and an [App report](#reporting-a-problem).
+If it persists, include the Windows version and a [diagnostic report](#reporting-a-problem).
 
 <details>
 <summary>Advanced: optional Windows 10 workaround</summary>
@@ -173,12 +173,12 @@ If you can’t hear a friend:
 
 - Check that both of you selected **Join voice** in the same room.
 - Check that **Listen to voice** is on and that you haven’t muted your friend in **Users**.
-- In **Sound settings**, check the **Playback device**.
+- Open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Audio & voice** (or **Voice settings** in the voice controls) and check the **Playback device**.
 
 If friends can’t hear you:
 
 - Turn on your microphone in the room voice controls. If the browser asks for permission, allow it.
-- Open **More options → Personal settings → Audio & voice** and choose your **Room voice microphone**.
+- Open **Personal settings → Audio & voice** (or **Voice settings** in the voice controls) and choose your **Room voice microphone**.
 
 If voice still won’t connect, see the [network guide](./network.md) or [report the problem](#reporting-a-problem).
 
@@ -203,7 +203,7 @@ If muting source sound leaves the echo audible, try turning off the sharer’s *
    APIs only on an HTTPS or `localhost` page (a secure context). A plain HTTP LAN
    page can still play video, chat and listen to voice. Changing only the
    URL scheme does not enable HTTPS; `localhost` means the current device.
-2. For a microphone, review browser permissions for this address and check the selected input.
+2. For a microphone or camera, review browser permissions for this address, make sure no other app is using the device, and check the selected input.
 3. For remote control, update the sharer's App and the App or Server running the channel, then refresh the watching
    page. Check that the share is one that [can receive control](./remote-control.md#allow-a-friend-to-control-your-computer)
    and follow the [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
@@ -275,8 +275,8 @@ with the codec comparison. If both codecs fail, also check
    running, copy its displayed address into your browser.
 2. If Local mode lists several addresses, choose the adapter and IP that friends
    can reach. See [Local invitation checks](#if-a-local-invitation-wont-open).
-3. If startup still fails, save the complete error and download the App report
-   from **More options → App report** on the local launcher.
+3. If startup still fails, save the complete error and download the diagnostic report
+   from **More options → Diagnostic report** on the local launcher.
 
 If startup opens an expired temporary channel address, return to the App launcher,
 start your channel and select startup on its current entry again. **Open my channel
@@ -455,14 +455,14 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Before refreshing or closing the affected page, choose **More options → Diagnostic report**
-to save a report from the current attempt. The same button is available on the local
-App launcher. When a connected App responds, Piik includes its records in the ZIP.
+Before refreshing or closing the affected page, choose **More options → Export diagnostic report…**
+(or **More options → Diagnostic report** on the local App launcher)
+to save a report from the current attempt. When a connected App responds, Piik includes its records in the ZIP.
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
 
-For connection problems, open **Report options** beside the export button, turn on
-**Include network addresses**, then export. Leave it off for other reports. The
+For connection problems, turn on **Include network addresses** inside **Export diagnostic report…**
+(or under **Report options** beside the button on the local launcher), then export. Leave it off for other reports. The
 standard report already includes system and device details, codecs, errors, and
 what Piik was doing. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.

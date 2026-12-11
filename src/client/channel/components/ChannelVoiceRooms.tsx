@@ -107,10 +107,9 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
 }) {
   const id = useId();
   const { error, run } = useSettingsAction(true, JSON.stringify([channel.state?.channel.id, channel.sessionId, roomId]));
-  // Blocked playback waits for a press: a listed room offers it with its words on its status line, the dock's room
-  // among its controls, which give up their words in a narrow bar and keep their names in a tooltip.
-  const play = onPlay && <Btn icon="play" size="compact" cap={!direct || labelled ? "voice.play" : undefined} title="voice.play"
-    textTooltip={direct && !labelled} onClick={onPlay} />;
+  // Blocked playback waits for a press: keep an explicit visible caption in every density so autoplay blocks are never missed.
+  const play = onPlay && <Btn icon="play" size="compact" tone="primary" className="c3-voice-play"
+    cap="voice.play" title="voice.play" onClick={onPlay} />;
   return <div className="c3-voice-room-row" role="group" aria-labelledby={showRoomInfo ? id : undefined} aria-label={showRoomInfo ? undefined : name}
     data-current={current || undefined} data-direct={direct || undefined}>
     {showRoomInfo && <div className="c3-voice-room-info">

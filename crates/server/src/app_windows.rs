@@ -611,23 +611,62 @@ impl WorkspaceOrigins {
             (origin == self.local_room || origin == self.launcher) && matches!(url.path(), "/" | "/index.html")
         })
     }
-    fn handles(&self, address: &str, open_external: bool) -> bool {
+    fn is_docs_url(url: &url::Url) -> bool {
+        matches!(url.scheme(), "http" | "https")
+            && (url.path() == "/docs" || url.path().starts_with("/docs/"))
+    }
+
+    fn handles_with(&self, address: &str, open_external: bool, open: impl FnOnce(&str)) -> bool {
         if address == "about:blank" {
             return true;
         }
         let Ok(url) = url::Url::parse(address) else { return false };
         let origin = url.origin();
-        if matches!(url.scheme(), "http" | "https" | "blob")
+        if !Self::is_docs_url(&url)
+            && matches!(url.scheme(), "http" | "https" | "blob")
             && (self.launcher.as_ref() == Some(&origin) || self.site.as_ref() == Some(&origin) || self.opening.as_ref().is_some_and(|(pending, _)| pending == &origin))
         {
             return true;
         }
         if open_external && matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none() {
-            if let Err(error) = webbrowser::open(url.as_str()) {
-                eprintln!("Open link in browser: {error}");
-            }
+            open(url.as_str());
         }
         false
+    }
+
+    fn handles(&self, address: &str, open_external: bool) -> bool {
+        self.handles_with(address, open_external, open_external_url)
+    }
+
+    fn main_new_window_with(&self, address: &str, open: impl FnOnce(&str)) -> MainNewWindow {
+        if !self.handles_with(address, true, open) {
+            return MainNewWindow::Deny;
+        }
+        if url::Url::parse(address).is_ok_and(|page| {
+            self.launcher.as_ref() == Some(&page.origin()) && page.path() == "/app"
+                && page.query_pairs().any(|(key, _)| key == "bookmarks")
+                && page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
+        }) {
+            return MainNewWindow::OpenBookmarksAddress;
+        }
+        MainNewWindow::CreatePopup
+    }
+
+    fn main_new_window(&self, address: &str) -> MainNewWindow {
+        self.main_new_window_with(address, open_external_url)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainNewWindow {
+    CreatePopup,
+    OpenBookmarksAddress,
+    Deny,
+}
+
+fn open_external_url(target: &str) {
+    if let Err(error) = webbrowser::open(target) {
+        eprintln!("Open link in browser: {error}");
     }
 }
 
@@ -673,6 +712,88 @@ fn pending_site_keeps_current_local_overlay_until_commit() {
     assert!(origins.overlay_document(local.as_str()));
     assert!(origins.commit_opening(Some(&next.origin())));
     assert!(!origins.overlay_document(local.as_str()));
+}
+
+#[cfg(test)]
+#[test]
+fn docs_paths_open_in_system_browser_from_main_and_popup_windows() {
+    let launcher = url::Url::parse("http://127.0.0.1:19883/app").unwrap();
+    let site = url::Url::parse("https://channel.example/view").unwrap();
+    let pending = url::Url::parse("https://pending.example/").unwrap();
+    let origins = WorkspaceOrigins {
+        launcher: Some(launcher.origin()),
+        site: Some(site.origin()),
+        opening: Some((pending.origin(), false)),
+        local_room: None,
+    };
+
+    for docs_url in [
+        "http://127.0.0.1:19883/docs",
+        "http://127.0.0.1:19883/docs/",
+        "http://127.0.0.1:19883/docs/troubleshooting.html#when-video-will-not-connect",
+        "https://channel.example/docs/zh/network.html#campus-networks-and-strict-nat",
+        "https://pending.example/docs/sharing.html",
+    ] {
+        // MainWindow new-window handler denies spawning a chromeless PopupWindow and opens externally.
+        let mut main_opened = None;
+        assert_eq!(
+            origins.main_new_window_with(docs_url, |target| main_opened = Some(target.to_string())),
+            MainNewWindow::Deny,
+            "MainWindow should deny popup for {docs_url}",
+        );
+        assert_eq!(main_opened.as_deref(), Some(docs_url));
+
+        // PopupWindow new-window handler (handles(&url, true) + Deny) opens externally instead of swallowing the click.
+        let mut popup_opened = None;
+        assert!(
+            !origins.handles_with(docs_url, true, |target| popup_opened = Some(target.to_string())),
+            "PopupWindow should not keep {docs_url} in-workspace",
+        );
+        assert_eq!(popup_opened.as_deref(), Some(docs_url));
+
+        // Non-user-initiated navigation does not launch an external browser.
+        let mut silent_opened = None;
+        assert!(!origins.handles_with(docs_url, false, |target| silent_opened = Some(target.to_string())));
+        assert!(silent_opened.is_none());
+    }
+
+    // Credentialed /docs/ URLs are neither handled in-workspace nor passed to the system browser.
+    let mut credentialed_opened = None;
+    assert_eq!(
+        origins.main_new_window_with(
+            "https://user:pass@channel.example/docs/troubleshooting.html",
+            |target| credentialed_opened = Some(target.to_string()),
+        ),
+        MainNewWindow::Deny,
+    );
+    assert!(credentialed_opened.is_none());
+
+    // Same-origin workspace, approval, bookmarks, popup, and non-/docs/ prefix routes stay intact.
+    let mut bookmarks_opened = None;
+    assert_eq!(
+        origins.main_new_window_with(
+            "http://127.0.0.1:19883/app?bookmarks#address",
+            |target| bookmarks_opened = Some(target.to_string()),
+        ),
+        MainNewWindow::OpenBookmarksAddress,
+    );
+    assert!(bookmarks_opened.is_none());
+
+    for internal_url in [
+        "about:blank",
+        "http://127.0.0.1:19883/app?approve=token",
+        "https://channel.example/view#room=one",
+        "https://channel.example/docs-archive",
+        "blob:https://channel.example/00000000-0000-0000-0000-000000000000",
+    ] {
+        let mut opened = None;
+        assert_eq!(
+            origins.main_new_window_with(internal_url, |target| opened = Some(target.to_string())),
+            MainNewWindow::CreatePopup,
+            "MainWindow should still allow workspace popup for {internal_url}",
+        );
+        assert!(opened.is_none());
+    }
 }
 
 fn workspace_navigation(view: &WebView, origins: Rc<RefCell<WorkspaceOrigins>>) -> Result<()> {
@@ -1017,14 +1138,13 @@ impl MainWindow {
                 }
             })
             .with_new_window_req_handler(move |url, features| {
-                if !popup_origins.borrow().handles(&url, true) { return NewWindowResponse::Deny; }
-                if url::Url::parse(&url).is_ok_and(|page| {
-                    popup_origins.borrow().launcher.as_ref() == Some(&page.origin()) && page.path() == "/app"
-                        && page.query_pairs().any(|(key, _)| key == "bookmarks")
-                        && page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
-                }) {
-                    let _ = popup_events.send_event(ServiceEvent::OpenBookmarks { window: id, address: true });
-                    return NewWindowResponse::Deny;
+                match popup_origins.borrow().main_new_window(&url) {
+                    MainNewWindow::Deny => return NewWindowResponse::Deny,
+                    MainNewWindow::OpenBookmarksAddress => {
+                        let _ = popup_events.send_event(ServiceEvent::OpenBookmarks { window: id, address: true });
+                        return NewWindowResponse::Deny;
+                    }
+                    MainNewWindow::CreatePopup => {}
                 }
                 let create = || -> Result<NewWindowResponse> {
                     let focused = activity::foreground(&popup_opener);
