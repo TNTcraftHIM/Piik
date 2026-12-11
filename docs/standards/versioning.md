@@ -281,8 +281,8 @@ Older installed Apps cannot acquire new warning UI from release metadata.
 Their historical download behavior is accepted; do not split release feeds or
 force a stepping-stone release solely to make advisory presentation identical.
 Before a major release, put bilingual upgrade guidance near the top of its
-release notes and on the website download entry. Name the actual incompatible
-App/Site combinations, required upgrade order, interruptions and any persistent
+release notes and in the documentation center. Name the actual incompatible
+App/Channel combinations, required upgrade order, interruptions and any persistent
 data implications. Do not assume everyone installed the preceding minor/patch.
 Verify the oldest relevant public App/page and the last preceding-major release
 against the candidate: actual mismatches must fail clearly at their owning
