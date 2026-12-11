@@ -64,24 +64,25 @@ pub(crate) struct BandwidthDemand {
 
 const SPECULATIVE_TURN_DELAY: Duration = Duration::from_secs(3);
 const MOBILITY_RESTART_WINDOW: Duration = Duration::from_secs(10);
-const MAX_GLOBAL_IPV6_PER_INTERFACE: usize = 2;
-const MAX_ULA_IPV6_PER_INTERFACE: usize = 1;
 #[cfg(not(target_os = "android"))]
 const INTERFACE_CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
 
 fn usable_ipv6(v6: std::net::Ipv6Addr) -> bool {
     let s = v6.segments();
+    let is_site_local = (s[0] & 0xffc0) == 0xfec0;
     let is_teredo = s[0] == 0x2001 && s[1] == 0x0000;
     let is_6to4 = s[0] == 0x2002;
-    let is_documentation = s[0] == 0x2001 && s[1] == 0x0db8;
+    let is_documentation =
+        (s[0] == 0x2001 && s[1] == 0x0db8) || (s[0] == 0x3fff && (s[1] & 0xf000) == 0);
     !v6.is_unspecified()
         && !v6.is_loopback()
         && !v6.is_multicast()
         && !v6.is_unicast_link_local()
+        && !is_site_local
         && !is_teredo
         && !is_6to4
         && !is_documentation
-        && v6.to_ipv4_mapped().is_none()
+        && v6.to_ipv4().is_none()
 }
 
 fn is_private_or_cgnat_v4(v4: std::net::Ipv4Addr) -> bool {
@@ -118,75 +119,95 @@ fn usable_ips(state: &netwatch::interfaces::State) -> HashSet<std::net::IpAddr> 
         .collect()
 }
 
-/// Filter, prioritize, and cap usable host IPs for a single interface group.
+/// Filter and deduplicate usable host IPs for a single interface.
+/// For IPv6, groups by `/64` prefix and keeps 1 best address per `/64` ranked by
+/// `(deprecated, !temporary)` per RFC 8445 §5.1.1.1 / RFC 6724 §5.
 /// Returns `(ip, deprecated, is_default_iface)` tuples.
 fn select_interface_ips(
     addresses: impl Iterator<Item = netwatch::interfaces::IpNet>,
     want_v4: bool,
     is_default_iface: bool,
 ) -> Vec<(std::net::IpAddr, bool, bool)> {
-    let mut entries: Vec<(std::net::IpAddr, bool)> = Vec::new();
-    for address in addresses {
-        let Some(ip) = usable_ip(&address) else {
-            continue;
-        };
-        if ip.is_ipv4() != want_v4 {
-            continue;
-        }
-        let deprecated = matches!(
-            address,
-            netwatch::interfaces::IpNet::V6 { flags, .. } if flags.deprecated
-        );
-        if let Some(existing) = entries.iter_mut().find(|(seen, _)| *seen == ip) {
-            existing.1 &= deprecated;
-        } else {
-            entries.push((ip, deprecated));
-        }
-    }
     if want_v4 {
-        entries.sort_by_key(|(ip, _)| match ip {
-            std::net::IpAddr::V4(v4) => is_private_or_cgnat_v4(*v4),
-            std::net::IpAddr::V6(_) => true,
-        });
-        return entries
-            .into_iter()
-            .map(|(ip, deprecated)| (ip, deprecated, is_default_iface))
-            .collect();
+        let mut seen = HashSet::new();
+        let mut kept = Vec::new();
+        for address in addresses {
+            let Some(ip) = usable_ip(&address) else {
+                continue;
+            };
+            if ip.is_ipv4() && seen.insert(ip) {
+                kept.push((ip, false, is_default_iface));
+            }
+        }
+        return kept;
     }
-    entries.sort_by_key(|(ip, deprecated)| match ip {
-        std::net::IpAddr::V6(v6) => (v6.is_unique_local(), *deprecated),
-        std::net::IpAddr::V4(_) => (true, *deprecated),
-    });
-    let mut global_count = 0usize;
-    let mut ula_count = 0usize;
-    let mut kept = Vec::new();
-    for (ip, deprecated) in entries {
-        let std::net::IpAddr::V6(v6) = ip else {
+    let mut best_by_prefix: Vec<([u16; 4], std::net::Ipv6Addr, bool, bool)> = Vec::new();
+    for address in addresses {
+        let Some(std::net::IpAddr::V6(v6)) = usable_ip(&address) else {
             continue;
         };
-        if v6.is_unique_local() {
-            if ula_count >= MAX_ULA_IPV6_PER_INTERFACE {
-                continue;
+        let (deprecated, temporary) = match address {
+            netwatch::interfaces::IpNet::V6 { flags, .. } => (flags.deprecated, flags.temporary),
+            netwatch::interfaces::IpNet::V4(_) => continue,
+        };
+        let s = v6.segments();
+        let prefix = [s[0], s[1], s[2], s[3]];
+        let rank = (deprecated, !temporary);
+        if let Some(existing) = best_by_prefix.iter_mut().find(|(p, _, _, _)| *p == prefix) {
+            let existing_rank = (existing.2, !existing.3);
+            if rank < existing_rank {
+                *existing = (prefix, v6, deprecated, temporary);
             }
-            ula_count += 1;
         } else {
-            if global_count >= MAX_GLOBAL_IPV6_PER_INTERFACE {
-                continue;
-            }
-            global_count += 1;
+            best_by_prefix.push((prefix, v6, deprecated, temporary));
         }
-        kept.push((ip, deprecated, is_default_iface));
     }
-    kept
+    best_by_prefix
+        .into_iter()
+        .map(|(_, v6, deprecated, _)| (std::net::IpAddr::V6(v6), deprecated, is_default_iface))
+        .collect()
+}
+
+fn admitted_ips_by_interface<'a, I>(
+    default_iface: Option<&str>,
+    interfaces: impl IntoIterator<Item = (&'a str, I)>,
+) -> HashSet<std::net::IpAddr>
+where
+    I: Iterator<Item = netwatch::interfaces::IpNet>,
+{
+    let mut ips = HashSet::new();
+    for (name, addrs) in interfaces {
+        let is_default = Some(name) == default_iface;
+        let addrs: Vec<_> = addrs.collect();
+        for want_v4 in [true, false] {
+            for (ip, _, _) in select_interface_ips(addrs.iter().cloned(), want_v4, is_default) {
+                ips.insert(ip);
+            }
+        }
+    }
+    ips
+}
+
+fn admitted_ips(state: &netwatch::interfaces::State) -> HashSet<std::net::IpAddr> {
+    admitted_ips_by_interface(
+        state.default_route_interface.as_deref(),
+        state
+            .interfaces
+            .iter()
+            .filter(|(_, iface)| iface.is_up())
+            .map(|(name, iface)| (name.as_str(), iface.addrs())),
+    )
 }
 
 fn build_host_candidates(
     local: SocketAddr,
     mut selected: Vec<(std::net::IpAddr, bool, bool)>,
 ) -> Vec<Candidate> {
+    // Single sort pass feeding str0m's insertion-order default_local_preference
+    // (65535, 65533, ... for IPv6; 65534, 65532, ... for IPv4 per RFC 8421).
     selected.sort_by_key(|(ip, deprecated, is_default_iface)| match ip {
-        std::net::IpAddr::V4(v4) => (is_private_or_cgnat_v4(*v4), false, !*is_default_iface),
-        std::net::IpAddr::V6(v6) => (v6.is_unique_local(), *deprecated, !*is_default_iface),
+        std::net::IpAddr::V4(v4) => (false, is_private_or_cgnat_v4(*v4), !*is_default_iface),
+        std::net::IpAddr::V6(v6) => (*deprecated, v6.is_unique_local(), !*is_default_iface),
     });
     let mut seen = HashSet::new();
     // Interface discovery includes addresses the ICE SDK cannot advertise.
@@ -1967,7 +1988,7 @@ async fn run_mobility_watcher(
 ) {
     use n0_watcher::Watcher;
     let initial = monitor.get();
-    let mut last_ips = usable_ips(&initial);
+    let mut last_ips = admitted_ips(&initial);
     let mut last_default_iface = initial.default_route_interface.clone();
     loop {
         let Ok(mut latest) = monitor.updated().await else {
@@ -1985,7 +2006,7 @@ async fn run_mobility_watcher(
                 }
             }
         }
-        let ips = usable_ips(&latest);
+        let ips = admitted_ips(&latest);
         let default_iface = latest.default_route_interface.clone();
         if ips == last_ips && default_iface == last_default_iface {
             continue;
@@ -3411,12 +3432,13 @@ impl Engine {
             return (false, Vec::new());
         }
         let live_ips = usable_ips(state);
+        let admitted = admitted_ips(state);
         let default_route_changed = self.default_route_interface != state.default_route_interface;
         self.default_route_interface = state.default_route_interface.clone();
         let selected_ip_gone = self
             .selected_local_ip()
             .is_some_and(|ip| !ip.is_loopback() && !live_ips.contains(&ip));
-        let has_fresh_usable_ip = self.has_fresh_usable_ip(&live_ips);
+        let has_fresh_usable_ip = self.has_fresh_usable_ip(&admitted);
         if !(force_restart
             || selected_ip_gone
             || !self.rtc.has_send_consent()

@@ -2287,7 +2287,7 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
 }
 
 #[test]
-fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_prioritizes_global_over_ula() -> Result<()> {
+fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_deduplicates_per_64() -> Result<()> {
     use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
     let v6_net = |cidr: &str, flags: Ipv6AddrFlags| IpNet::V6 {
         net: cidr.parse().unwrap(),
@@ -2295,29 +2295,40 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_prioritizes_global_o
         flags,
     };
     let active = Ipv6AddrFlags::default();
-    let deprecated = Ipv6AddrFlags { deprecated: true, temporary: true, ..Default::default() };
+    let temp = Ipv6AddrFlags { temporary: true, ..Default::default() };
+    let deprecated_temp = Ipv6AddrFlags { deprecated: true, temporary: true, ..Default::default() };
+    let deprecated = Ipv6AddrFlags { deprecated: true, ..Default::default() };
 
     let raw = [
-        // Must all be excluded:
+        // Must all be excluded (RFC 8445 §5.1.1.1 / RFC 9637):
         v6_net("::/128", active),                    // unspecified
         v6_net("::1/128", active),                   // loopback
         v6_net("ff02::1/128", active),               // multicast
-        v6_net("fe80::1/64", active),                // link-local
-        v6_net("2001::1/32", active),                // Teredo (2001:0000::/32)
+        v6_net("fe80::1/64", active),                // link-local (fe80::/10)
+        v6_net("fec0::1/64", active),                // deprecated site-local (fec0::/10)
+        v6_net("2001::1/32", active),                // Teredo (2001::/32)
         v6_net("2002:c000:0201::1/48", active),      // 6to4 (2002::/16)
         v6_net("2001:db8::10/64", active),           // documentation (2001:db8::/32)
+        v6_net("3fff::1/64", active),                // RFC 9637 documentation (3fff::/20)
+        v6_net("3fff:0fff::1/64", active),           // RFC 9637 documentation upper edge
+        v6_net("::192.0.2.1/96", active),            // IPv4-compatible (::/96)
         v6_net("::ffff:192.0.2.1/96", active),       // IPv4-mapped (::ffff:0:0/96)
         v6_net("2606:4700::99/64", Ipv6AddrFlags { tentative: true, ..Default::default() }),
         v6_net("2606:4700::98/64", Ipv6AddrFlags { duplicated: true, ..Default::default() }),
-        // ULA presented BEFORE global addresses to verify reordering + 1-ULA cap:
-        v6_net("fc00::1/64", deprecated),
-        v6_net("fd12:3456::1/64", active),
-        v6_net("fd12:3456::2/64", active),
-        // Deprecated global presented before active globals to verify non-deprecated wins cap of 2:
-        v6_net("2a00:1450::dead/64", deprecated),
-        v6_net("2606:4700::1/64", active),
-        v6_net("2606:4700::2/64", Ipv6AddrFlags { temporary: true, ..Default::default() }),
-        v6_net("2606:4700::3/64", active),
+        // Sole deprecated global in its own /64 falls back after active ULAs:
+        v6_net("2a00:1450:99::dead/64", deprecated),
+        // Two distinct ULA /64 prefixes (both MUST be preserved, no per-class cap):
+        v6_net("fd12:3456:1::1/64", active),
+        v6_net("fd12:3456:2::1/64", active),
+        // Same global /64 with stable + temporary + deprecated siblings -> ONLY temporary emitted:
+        v6_net("2606:4700:1::1/64", active),
+        v6_net("2606:4700:1::2/64", temp),
+        v6_net("2606:4700:1::dead/64", deprecated_temp),
+        // 2nd and 3rd distinct global /64 prefixes on the same interface (ALL preserved):
+        v6_net("2606:4700:2::1/64", active),
+        v6_net("2606:4700:3::1/64", active),
+        // Non-documentation global just above 3fff::/20 IS valid:
+        v6_net("3fff:1000::1/64", active),
     ];
     let admitted: Vec<SocketAddr> = host_candidates("[::]:42000".parse()?, raw.into_iter())?
         .into_iter()
@@ -2326,11 +2337,15 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_prioritizes_global_o
     assert_eq!(
         admitted,
         vec![
-            "[2606:4700::1]:42000".parse::<SocketAddr>()?,
-            "[2606:4700::2]:42000".parse::<SocketAddr>()?,
-            "[fd12:3456::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:1::2]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:2::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:3::1]:42000".parse::<SocketAddr>()?,
+            "[3fff:1000::1]:42000".parse::<SocketAddr>()?,
+            "[fd12:3456:1::1]:42000".parse::<SocketAddr>()?,
+            "[fd12:3456:2::1]:42000".parse::<SocketAddr>()?,
+            "[2a00:1450:99::dead]:42000".parse::<SocketAddr>()?,
         ],
-        "expected at most 2 non-deprecated global IPv6 before 1 active ULA, excluding special prefixes"
+        "expected per-/64 temporary preference, all distinct global/ULA /64s preserved, and (deprecated, is_ula) ordering"
     );
 
     // IPv4 global unicast sorts before RFC 1918 private and CGNAT (100.64.0.0/10).
@@ -2346,19 +2361,22 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_prioritizes_global_o
     assert_eq!(v4_admitted[0], "198.51.100.42:42000".parse::<SocketAddr>()?);
     assert_eq!(v4_admitted.len(), 3);
 
-    // Multi-interface state: default route interface globals come first, and ALL globals precede ULA.
+    // Multi-interface state: default route interface precedes secondary within each
+    // (deprecated, is_unique_local) tier, while preserving every distinct /64 per interface.
     let secondary = [
-        v6_net("fd22::1/64", active),
-        v6_net("fd22::2/64", active),
-        v6_net("2001:4860::1/64", active),
-        v6_net("2001:4860::2/64", active),
-        v6_net("2001:4860::3/64", active),
+        v6_net("fd22:1::1/64", active),
+        v6_net("fd22:2::1/64", active),
+        v6_net("2001:4860:1::1/64", active),
+        v6_net("2001:4860:1::2/64", temp), // same /64 -> temp beats stable
+        v6_net("2001:4860:2::1/64", active),
+        v6_net("2001:4860:3::1/64", active),
     ];
     let primary = [
-        v6_net("fd11::1/64", active),
-        v6_net("2606:4700::a/64", active),
-        v6_net("2606:4700::b/64", active),
-        v6_net("2606:4700::c/64", active),
+        v6_net("fd11:1::1/64", active),
+        v6_net("fd11:2::1/64", active),
+        v6_net("2606:4700:a::1/64", active),
+        v6_net("2606:4700:b::1/64", active),
+        v6_net("2606:4700:c::1/64", active),
     ];
     let state_admitted: Vec<SocketAddr> = host_candidates_by_interface(
         "[::]:42000".parse()?,
@@ -2374,14 +2392,77 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_prioritizes_global_o
     assert_eq!(
         state_admitted,
         vec![
-            "[2606:4700::a]:42000".parse::<SocketAddr>()?,
-            "[2606:4700::b]:42000".parse::<SocketAddr>()?,
-            "[2001:4860::1]:42000".parse::<SocketAddr>()?,
-            "[2001:4860::2]:42000".parse::<SocketAddr>()?,
-            "[fd11::1]:42000".parse::<SocketAddr>()?,
-            "[fd22::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:a::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:b::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:c::1]:42000".parse::<SocketAddr>()?,
+            "[2001:4860:1::2]:42000".parse::<SocketAddr>()?,
+            "[2001:4860:2::1]:42000".parse::<SocketAddr>()?,
+            "[2001:4860:3::1]:42000".parse::<SocketAddr>()?,
+            "[fd11:1::1]:42000".parse::<SocketAddr>()?,
+            "[fd11:2::1]:42000".parse::<SocketAddr>()?,
+            "[fd22:1::1]:42000".parse::<SocketAddr>()?,
+            "[fd22:2::1]:42000".parse::<SocketAddr>()?,
         ],
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deprecated_ipv6_sibling_rotation_does_not_trigger_mobility_churn() -> Result<()> {
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+    let v6_net = |cidr: &str, flags: Ipv6AddrFlags| IpNet::V6 {
+        net: cidr.parse().unwrap(),
+        scope_id: 0,
+        flags,
+    };
+    let active = Ipv6AddrFlags::default();
+    let temp = Ipv6AddrFlags { temporary: true, ..Default::default() };
+    let deprecated_temp = Ipv6AddrFlags { deprecated: true, temporary: true, ..Default::default() };
+
+    let before = [
+        v6_net("2606:4700:1::1/64", active),
+        v6_net("2606:4700:1::cafe/64", temp),
+        v6_net("2606:4700:1::dead/64", deprecated_temp),
+    ];
+    let after = [
+        v6_net("2606:4700:1::1/64", active),
+        v6_net("2606:4700:1::cafe/64", temp),
+        v6_net("2606:4700:1::beef/64", deprecated_temp),
+        v6_net("2606:4700:1::fade/64", deprecated_temp),
+    ];
+    let admitted_before = admitted_ips_by_interface(Some("wlan0"), [("wlan0", before.iter().cloned())]);
+    let admitted_after = admitted_ips_by_interface(Some("wlan0"), [("wlan0", after.iter().cloned())]);
+    assert_eq!(admitted_before, admitted_after);
+    assert_eq!(
+        admitted_after,
+        HashSet::from(["2606:4700:1::cafe".parse::<std::net::IpAddr>()?])
+    );
+    // Deprecated addresses remain valid in usable_ip() so selected_ip_gone does not disrupt
+    // an active flow on a newly-deprecated address (RFC 4862).
+    assert_eq!(
+        usable_ip(&after[2]),
+        Some("2606:4700:1::beef".parse::<std::net::IpAddr>()?)
+    );
+
+    // Confirm an Engine whose local host candidate is the admitted temp IP sees NO fresh IP
+    // when deprecated siblings rotate inside the same /64.
+    let (runtime, _) = Runtime::fixed_loopback()?;
+    let (pc, _) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
+    pc.call(move |e| {
+        let host = Candidate::host("[2606:4700:1::cafe]:42000".parse()?, "udp")?;
+        e.local_candidates.push(host);
+        assert!(
+            !e.has_fresh_usable_ip(&admitted_after),
+            "rotating deprecated IPv6 siblings must not trigger has_fresh_usable_ip"
+        );
+        // A genuinely new /64 prefix IS detected as fresh.
+        let mut with_new_prefix = admitted_after.clone();
+        with_new_prefix.insert("2606:4700:2::1".parse()?);
+        assert!(e.has_fresh_usable_ip(&with_new_prefix));
+        Ok(())
+    })
+    .await?;
+    runtime.close().await;
     Ok(())
 }
 
