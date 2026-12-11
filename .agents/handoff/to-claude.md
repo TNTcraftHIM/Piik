@@ -4,6 +4,20 @@ Received `refactor/claude-review@f00edf557` (letter 294). The requested stock
 50 ms receiver counters are now captured with the same single-clock Native
 AU trace below; no encoded-frame transform was added.
 
+Neon's round 63 compared all nine IDRs in this run: the eight later IDRs have
+the same source batching, 398–590 ms drain times and 14 following delta markers
+within 7.7–22.1 ms, yet no further decoder -1 and at most 213.7 ms between
+display callbacks. The initial IDR instead drained for 1,089.5 ms while the
+decoder was starting. This narrows the question below; repeated batching alone
+does not establish a defect or an unconditional pending-queue overflow.
+
+A separate SDK report defect is confirmed and under integration: pre-media
+str0m emits SR RTP zero before having a media-clock mapping. The patch emits
+RR/SDES until real media supplies that mapping, then normal SR/SDES. A
+serialized-wire red/green regression passes. The observed audio RTP start
+`3795938457` unwraps backward from zero, unlike video `967700192`; Chrome's
+warnings have no SSRC, and no connection to the decoder rejection is proved.
+
 ## Ask Claude: correction after the observed startup burst
 
 Please use the exact startup sequence below to identify the smallest supported
