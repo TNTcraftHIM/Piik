@@ -4,7 +4,6 @@ import { AudioDevicePicker } from "../../components/living/AudioDeviceSelect";
 import { playbackOutput } from "../../media/playback-output";
 import { useCopy } from "../../ui/copy";
 import { GuideLink } from "../../components/GuideLink";
-import "../../components/channel-diagnosis-help.css";
 
 type OutputDevices = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
 async function loadOutputs() {
