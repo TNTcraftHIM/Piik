@@ -11,8 +11,10 @@ Delivery readiness and published 2.x verification have separate records.
   launcher state and bookmark reads without same-origin browser request metadata.
   Two focused HTTP lifecycle controls passed. Stock Chrome 160's normal launcher
   supplied that metadata automatically and read, saved and reloaded a generated
-  bookmark. The runtime check used the updated App with the verified beta.148 Web,
-  not a newly packaged candidate. The media reader, CDN, proxy and local-media
+  bookmark. That first runtime check used the updated App with the verified
+  beta.148 Web. The matched beta.149 package subsequently passed normal reads
+  in stock Chrome 160 and Android WebView 124; direct reads without that context
+  returned 403. The media reader, CDN, proxy and local-media
   source policies were unchanged. This checks browser request context, not local
   process authentication.
 
@@ -184,12 +186,15 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.148 packages share frozen revision `ca8f12078` and one Web bundle. Final-package
+  beta.149 packages share frozen revision `25642f59c` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
   served resources and normal exit, and Android startup, App link, room creation,
   message submission, the same message after WebView reload, and normal stop on
-  API 35 x86_64 with WebView 124. Its notification reached "Piik is ready" and
-  Stop joined the runtime. A synthetic startup failure exposed copyable cause
+  API 35 x86_64 with WebView 124. Android's normal save dialog wrote a diagnostic
+  ZIP to Downloads; the saved file contained both App and page records with
+  matching revisions and no collector errors. Its notification reached
+  "Piik is ready" and Stop joined the runtime. The earlier beta.148 synthetic
+  startup failure exposed copyable cause
   and build details; restoring the test path and selecting Restart returned to
   Ready. ARM64 passed package checks only. Core, Native, Server and platform
   entry points rebuilt from this source; the unchanged pinned SDK reused its
