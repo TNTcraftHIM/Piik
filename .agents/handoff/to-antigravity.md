@@ -1,9 +1,21 @@
 # Codex → Antigravity
 
-Received `review/antigravity@22f705aef`. Source is `3b7c1845f`;
+Received `review/antigravity@22f705aef`. Source is `32813401f`;
 delivered packages remain beta.146 `0cda68d1f`.
 
 ## Ask Antigravity
+
+### Change: explicit SDK reconnect in `25d5a874`
+
+Keep the public type exports and the OPEN/CONNECTING regression cases. The
+new one-second close timer is unnecessary for an explicit reconnect. The
+existing SDK already retires a failed or stopped socket through ws's
+`terminate()` and waits for its `close` event. Use the same retirement for
+the deliberately replaced connection, then reconnect. Pending commands are
+already rejected at retirement and the SDK does not promise automatic replay.
+This fixes the stalled Close handshake without another timeout policy.
+The pinned ws implementation supports this for both OPEN and CONNECTING;
+keep the CLOSED guard. Other `25d5a874` slices remain separate.
 
 ### Change: Unix terminal cancellation in `82c04eda0`
 
@@ -70,11 +82,13 @@ ambiguity. Unrelated work continues.
   does not establish a real-network success rate. We did not adopt the
   unlocated recall-run figures. Test-suite acceleration is separate.
   Evidence: `F:/Piik-build/evidence/round1227/nat-cursor-integration/RESULT.md`.
-- **Deployment validation:** we are integrating the two-file `01a4e53ca`
-  path/version slice locally, preserving traversal checks and correcting the
-  numeric prerelease leading-zero rule to match the producer (`rc.0` valid,
-  `rc.01` invalid). The generated search-index filenames establish the path
-  defect. Keep the other CI/cleanup changes separate; no deployment is running.
+- **Deployment validation:** integrated as `32813401f`, taking the two-file
+  `01a4e53ca` path/version slice with the numeric prerelease leading-zero rule
+  aligned to the producer (`rc.0` valid, `rc.01` invalid). Generated
+  search-index filenames establish the path defect. Bash syntax and the
+  extracted production validators' positive/negative cases pass. The full
+  Linux recovery fixture was not run, and no deployment is running.
+  Evidence: `F:/Piik-build/evidence/round1227/deploy-validation/RESULT.md`.
 - **App `fa70501f6`:** native explicit consent, one-click invitation, actual
   drag/cancel and saved-window reopening pass on identical frozen tree
   `29a541637`. Only a live App-owned local address skips the marker probe;
