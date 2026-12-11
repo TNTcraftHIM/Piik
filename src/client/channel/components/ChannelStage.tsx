@@ -35,15 +35,21 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { DiagnosticsButton } from "../../components/living/Header";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
+import { useLongWait } from "../../ui/long-wait";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 
-function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections }: {
-  diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean;
+/** `early`: this wait leaves the person nothing else to do, so its help is there from the start. */
+function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, early, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections }: {
+  diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; early: boolean;
   stage?: ScreenStageStatus; diagnosticAppPort?: number;
   onRetry?: () => void; onOpenRoomRelay?: () => void; onOpenConnections?: () => void;
 }) {
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
+  const failed = playbackFailed || routeFailed;
+  // The question is asked once the picture failed or its wait ran long, the moment the stage's caption says so.
+  // Until then a wait keeps at most the quiet help it always had.
+  const asked = useLongWait(failed || stage?.waitingForCapacity ? undefined : stage?.since) || failed;
   const udpPreparation = stage?.udpPreparation;
   const udpUnsuccessful = routeFailed && udpPreparation === "unsuccessful";
   const effectiveDiagnosis: ChannelDiagnosis = udpUnsuccessful
@@ -56,8 +62,9 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
   if (playbackFailed) details.push("diagnosis.picturePlaybackFailed");
   if (stage?.peer === "site") details.push("diagnosis.viaSiteForwarding");
   if (!playbackFailed && stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
+  if (!asked && !early) return null;
   return <>
-    <ChannelAction icon="help" label={t("screen.troubleConnecting")} accessibleLabel={t("screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
+    <ChannelAction icon="help" label={t(asked ? "screen.troubleConnecting" : "screen.pictureHelp")} iconOnly={!asked} quiet onClick={() => setOpen(true)} />
     {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
         {routeFailed && <Comic kind="route-failed" theme="paper" />}
@@ -544,8 +551,9 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const playbackFailed = !waiting && source.playbackError !== undefined;
           const failed = !waiting && !source.paused && (playbackFailed || source.deliveryFailed);
           const waitingForInput = !waiting && !source.localSource && canSubscribe && source.stage?.step === "routing";
+          const connecting = !waiting && !source.localSource && canSubscribe && (source.stage?.step === "connecting" || source.stage?.step === "connected");
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
-            deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
+            deliveryFailed: source.deliveryFailed, waitingForInput, connecting, playbackError: source.playbackError });
           const retryable = failed || !waiting && !waitingForInput;
           const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? (source.recovering ? "recovering" : "share-ended")
             : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
@@ -562,7 +570,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               onClick={() => onRetryPicture(source.id)} />}
             {help && <PictureDeliveryHelp
               key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
-              routeFailed={!playbackFailed && !!source.deliveryFailed} stage={source.stage}
+              routeFailed={!playbackFailed && !!source.deliveryFailed} early={waitingForInput} stage={source.stage}
               diagnosticAppPort={diagnosticAppPort}
               onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined}
               onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}

@@ -117,6 +117,9 @@ describe("diagnosis using the current operation", () => {
     expect(diagnoseChannelFact({ area: "screen", paused: false, waitingForInput: true, playbackError: 3 })?.message).toBe("screen.decodeFailed");
     expect(diagnoseChannelFact({ area: "screen", paused: true, waitingForInput: true })).toBeNull();
     expect(diagnoseChannelFact({ area: "screen", paused: false, waitingForInput: false })).toBeNull();
+    // With a peer assigned the same wait can be asked for again.
+    expect(diagnoseChannelFact({ area: "screen", paused: false, connecting: true }))
+      .toEqual({ message: "diagnosis.waitingForPicture", next: "screen.retryPicture", topic: "picture" });
   });
 
   it("keeps source permissions, failed reads and incompatible storage tied to their own operations", () => {
@@ -292,7 +295,7 @@ describe("diagnosis using the current operation", () => {
           onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
         }))));
       const helpTrigger = Array.from(container.getElementsByTagName("button"))
-        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.pictureHelp"))!;
+        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.troubleConnecting"))!;
       expect(helpTrigger).toBeDefined();
       expect(helpTrigger.textContent).toContain(t("en", "screen.troubleConnecting"));
 

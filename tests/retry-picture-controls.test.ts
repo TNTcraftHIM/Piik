@@ -4,6 +4,9 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {ChannelStage,type ChannelStageProps} from "../src/client/channel/components/ChannelStage";
 import {setCopy,t} from "../src/client/ui/copy";
 
+// The help entry under either of its names: quiet in a wait, a question once the picture failed.
+const helpEntry = /aria-label="(Picture help|Trouble connecting\?)"/;
+
 test("picture retry is immediately available for waiting remote screens",()=>{
   setCopy({lang:"en"});
   const source={kind:"screen" as const,audience:[],id:"screen",userId:"friend",name:"Friend",roomName:"Room",source:{kind:"screen" as const,name:null},title:null,owned:false,localSource:false,subscribed:true,paused:false,deliveryFailed:true};
@@ -15,13 +18,13 @@ test("picture retry is immediately available for waiting remote screens",()=>{
   const disabled=renderToStaticMarkup(createElement(ChannelStage,{...props,canSubscribe:false}));
   const buttons = disabled.match(/<button\b[^>]*>/g) ?? [];
   const retry = buttons.find(tag => tag.includes('aria-label="Retry picture"'));
-  const help = buttons.find(tag => tag.includes('aria-label="Picture help"'));
+  const help = buttons.find(tag => helpEntry.test(tag));
   const disabledAttribute = /\s(?:disabled(?=[\s=>])|aria-disabled="true")/;
   expect(retry).toMatch(disabledAttribute);
   expect(help).toBeUndefined();
   for (const state of [{ deliveryFailed: false }, { paused: true }, { owned: true }, { localSource: true }, { stream }, { hidden: true }]) {
     const markup = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, ...state }] }));
-    expect(markup).not.toContain('aria-label="Picture help"');
+    expect(markup).not.toMatch(helpEntry);
   }
 });
 
