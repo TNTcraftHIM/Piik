@@ -116,14 +116,11 @@ const DEFAULT_WEBRTC_VIDEO_PROBE = {
   framerate: 30,
 } as const;
 
-interface CachedWebrtcCapability {
-  promise: Promise<boolean | null>;
-  settled?: boolean | null;
-}
+export type WebrtcVideoCapabilityCache = Map<string, Promise<boolean | null>>;
 
-const MAX_MEDIA_CAPABILITY_CACHE_ENTRIES = 64;
-
-const mediaCapabilityCache = new WeakMap<object, Map<string, CachedWebrtcCapability>>();
+// Tracks settled values by Promise identity so synchronous peeks do not retain
+// any entries beyond the owning cache Map's lifetime.
+const settledWebrtcCapabilities = new WeakMap<Promise<boolean | null>, boolean | null>();
 
 function normalizedVideoProbe(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
@@ -143,61 +140,49 @@ function normalizedVideoProbe(
 }
 
 function capabilityCacheKey(direction: "encode" | "decode", video: VideoConfiguration): string {
-  const bucket = (value: number, step: number) => Math.max(step, Math.round(value / step) * step);
-  const width = bucket(video.width, 64);
-  const height = bucket(video.height, 64);
-  const framerate = bucket(video.framerate, 5);
-  const bitrate = bucket(video.bitrate, 250_000);
-  return `${direction}|${video.contentType}|${width}x${height}@${framerate}|${bitrate}`;
+  return `${direction}|${video.contentType}|${video.width}x${video.height}@${video.framerate}|${video.bitrate}`;
 }
 
-function cachedWebrtcVideoCapability(
+function probeWebrtcVideoCapability(
   direction: "encode" | "decode",
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
-): CachedWebrtcCapability | null {
+  cache?: WebrtcVideoCapabilityCache,
+): Promise<boolean | null> {
   const capabilities = typeof navigator !== "undefined" ? navigator.mediaCapabilities : undefined;
   const method = direction === "encode" ? capabilities?.encodingInfo : capabilities?.decodingInfo;
-  if (!capabilities || typeof method !== "function") return null;
+  if (!capabilities || typeof method !== "function") return Promise.resolve(null);
   const video = normalizedVideoProbe(codec, config);
-  const key = capabilityCacheKey(direction, video);
-  let entries = mediaCapabilityCache.get(method);
-  if (!entries) {
-    entries = new Map();
-    mediaCapabilityCache.set(method, entries);
+  const key = cache ? capabilityCacheKey(direction, video) : undefined;
+  if (cache && key !== undefined) {
+    const existing = cache.get(key);
+    if (existing) return existing;
   }
-  let entry = entries.get(key);
-  if (!entry) {
-    const record: CachedWebrtcCapability = { promise: Promise.resolve(null) };
-    record.promise = (async () => {
-      let result: boolean | null = null;
-      try {
-        const info = direction === "encode"
-          ? await capabilities.encodingInfo({ type: "webrtc", video })
-          : await capabilities.decodingInfo({ type: "webrtc", video });
-        if (direction === "decode") {
-          if (info && typeof info.supported === "boolean" && typeof info.smooth === "boolean") {
-            // Smooth software decoders such as dav1d report powerEfficient: false while
-            // still decoding smoothly; require supported && smooth for playback admission.
-            result = info.supported && info.smooth;
-          }
-        } else if (info && typeof info.supported === "boolean" && typeof info.powerEfficient === "boolean") {
-          result = info.supported && info.powerEfficient && (typeof info.smooth !== "boolean" || info.smooth);
+  const raw = (async (): Promise<boolean | null> => {
+    try {
+      const info = direction === "encode"
+        ? await capabilities.encodingInfo({ type: "webrtc", video })
+        : await capabilities.decodingInfo({ type: "webrtc", video });
+      if (direction === "decode") {
+        if (info && typeof info.supported === "boolean" && typeof info.smooth === "boolean") {
+          // Smooth software decoders such as dav1d report powerEfficient: false while
+          // still decoding smoothly; require supported && smooth for playback admission.
+          return info.supported && info.smooth;
         }
-      } catch {
-        result = null;
+      } else if (info && typeof info.supported === "boolean" && typeof info.powerEfficient === "boolean") {
+        return info.supported && info.powerEfficient && (typeof info.smooth !== "boolean" || info.smooth);
       }
-      record.settled = result;
-      return result;
-    })();
-    if (entries.size >= MAX_MEDIA_CAPABILITY_CACHE_ENTRIES) {
-      const oldest = entries.keys().next().value;
-      if (oldest !== undefined) entries.delete(oldest);
+    } catch {
+      return null;
     }
-    entries.set(key, record);
-    entry = record;
-  }
-  return entry;
+    return null;
+  })();
+  const promise: Promise<boolean | null> = raw.then(result => {
+    settledWebrtcCapabilities.set(promise, result);
+    return result;
+  });
+  if (cache && key !== undefined) cache.set(key, promise);
+  return promise;
 }
 
 /**
@@ -208,20 +193,25 @@ function cachedWebrtcVideoCapability(
 export function webrtcVideoEncodeEfficient(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
+  cache?: WebrtcVideoCapabilityCache,
 ): Promise<boolean | null> {
-  return cachedWebrtcVideoCapability("encode", codec, config)?.promise ?? Promise.resolve(null);
+  return probeWebrtcVideoCapability("encode", codec, config, cache);
 }
 
 /**
- * Synchronous peek for cached WebRTC encode efficiency: returns `undefined` while
- * an active probe is still settling, or `null` when MediaCapabilities is unavailable.
+ * Synchronous peek for a cached WebRTC encode efficiency verdict: returns `undefined`
+ * when no settled entry exists in `cache` yet, or `null` when MediaCapabilities is unavailable.
  */
 export function peekWebrtcVideoEncodeEfficient(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
+  cache?: WebrtcVideoCapabilityCache,
 ): boolean | null | undefined {
-  const entry = cachedWebrtcVideoCapability("encode", codec, config);
-  return entry ? entry.settled : null;
+  const capabilities = typeof navigator !== "undefined" ? navigator.mediaCapabilities : undefined;
+  if (!capabilities || typeof capabilities.encodingInfo !== "function") return null;
+  if (!cache) return undefined;
+  const existing = cache.get(capabilityCacheKey("encode", normalizedVideoProbe(codec, config)));
+  return existing ? settledWebrtcCapabilities.get(existing) : undefined;
 }
 
 /**
@@ -232,8 +222,9 @@ export function peekWebrtcVideoEncodeEfficient(
 export function webrtcVideoDecodeSmooth(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
+  cache?: WebrtcVideoCapabilityCache,
 ): Promise<boolean | null> {
-  return cachedWebrtcVideoCapability("decode", codec, config)?.promise ?? Promise.resolve(null);
+  return probeWebrtcVideoCapability("decode", codec, config, cache);
 }
 
 // The settings render where WebRTC is unavailable too, and list nothing to send there.

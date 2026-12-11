@@ -202,6 +202,7 @@ export class ChannelTransport {
   private stableSenders: Map<RTCRtpSender, MediaStreamTrack | null> | null = null;
   private remoteIds = new Map<string, string>();
   private frameBaselines = new Map<string, ReadonlyMap<string, number | null> | null>();
+  private readonly mediaCapabilityCache = new Map<string, Promise<boolean | null>>();
   private receiving = new Map<string, MediaStream>();
   private applyingRemote = false;
   private ignoreOffer = false;
@@ -891,7 +892,11 @@ export class ChannelTransport {
       const [flowId, owner, floor, family, codecs] = initial;
       const source = floor.source, profile = owner.profile!;
       if (owner.codec!.automatic) {
-        const efficient = await webrtcVideoEncodeEfficient(codecs[0], encodeProbeConfig(profile));
+        const efficient = await webrtcVideoEncodeEfficient(
+          codecs[0],
+          encodeProbeConfig(profile),
+          this.mediaCapabilityCache,
+        );
         if (this.closed) return;
         if (efficient === false) {
           const current = this.dueFloor();
@@ -1126,9 +1131,9 @@ export class ChannelTransport {
         if (!codecs) continue;
         if (owner.codec!.automatic) {
           const probe = encodeProbeConfig(profile);
-          const efficient = peekWebrtcVideoEncodeEfficient(codecs[0], probe);
+          const efficient = peekWebrtcVideoEncodeEfficient(codecs[0], probe, this.mediaCapabilityCache);
           if (efficient === undefined) {
-            void webrtcVideoEncodeEfficient(codecs[0], probe).then(() => { if (!this.closed) this.reviewPicture(); });
+            void webrtcVideoEncodeEfficient(codecs[0], probe, this.mediaCapabilityCache).then(() => { if (!this.closed) this.reviewPicture(); });
             continue;
           }
           if (efficient === false) {
@@ -1610,7 +1615,9 @@ export class ChannelTransport {
                   height: floorSettings.height,
                   framerate: floorSettings.frameRate,
                 } : undefined;
-                const verdicts = await Promise.all(formats.map(format => webrtcVideoDecodeSmooth(format, decodeProbe)));
+                const verdicts = await Promise.all(
+                  formats.map(format => webrtcVideoDecodeSmooth(format, decodeProbe, this.mediaCapabilityCache)),
+                );
                 if (this.closed) return;
                 const smooth = formats.filter((_, index) => verdicts[index] !== false);
                 if (!smooth.length) reason = "picture-decode-unsmooth";
@@ -1758,6 +1765,7 @@ export class ChannelTransport {
     this.sending.clear();
     this.receiving.clear();
     this.frameBaselines.clear();
+    this.mediaCapabilityCache.clear();
     this.pendingOffer = null;
     this.stableSenders = null;
     this.answer = null;
