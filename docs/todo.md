@@ -83,14 +83,16 @@ independent networks continue under [Next](#next).
   with the corrected SDK demand path. Keep measured ingress, exploratory demand
   and encoder allocation distinct.
   Resolve the reproduced OBS send-queue drain followed by clustered frame
-  submissions and decoder rejection. The successful-UDP boundary is measured;
-  distinguish source availability and output admission before selecting a
-  correction at the existing pacing or playback owner.
+  submissions and decoder rejection. One control now correlates complete source
+  publication, Reader receipt, SDK admission and successful UDP submission;
+  select a correction at the existing ingress, pacing or playback owner that
+  preserves reference dependencies, rate recovery and interactive latency.
+  Distinguish its startup failure from the reported prolonged freezes.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
-  first-release manual AV1/HEVC acceptance on macOS, HEVC on Linux, and Android
-  HEVC on a capable sender and receiver. Extend the verified Android software
+  first-release manual AV1/HEVC acceptance on macOS and HEVC on a capable
+  Android sender and receiver. Extend the verified Android software
   AV1 selection and live return to Auto to physical providers,
   using mature encoders and actual platform capabilities, with a compatible
   software path where hardware is unavailable. Field-test the selected AV1 or HEVC family on additional Windows

@@ -85,121 +85,56 @@ Delivery readiness and published 2.x verification have separate records.
   of the separate OBS presentation gaps.
   [SDK provenance](../crates/native/README.md#rtc-dependency)
 
-- **Real OBS cadence.** The matched beta.141 Windows package accepted actual
-  OBS/NVENC 1080p60 H264 from generated moving content. OBS advanced 4,501 frames
-  in 75 seconds without reported rendering, encoding or output skips. Both local
-  and independent Chrome presentation progressed. The independent output paused
-  for about 1.9 seconds after its first pictures while the same source, local
-  output and independent audio continued. The first observed stall was at that
-  output's Native admission; contemporaneous allocation and send-queue evidence
-  do not establish its cause. Playback then recovered without reproducing the
-  reported repeated long freezes. Both outputs used original H264; this control
-  does not verify derived encoding, other adapters or WAN behavior.
-  A subsequent diagnostic build retained reader readiness and transport admission
-  facts in its ordinary App export. In its single OBS control, the independent
-  Viewer presented within 530 ms of Watch and had no picture interval above
-  44 ms. It did not reproduce
-  the earlier startup pause, so the new facts do not establish that pause's cause.
-  In matched beta.146, generated 4K30 CQP29 OBS input also produced actual
-  NVIDIA re-encoding with finite grants. OBS recorded no rendering, encoding
-  or output skips, but independent Chrome had 1.771- and 1.931-second motion
-  gaps. During the first, the Native reader had ready frames behind an unsent
-  RTP batch while source and local output continued. During the start of the
-  second, Native submissions and Chrome's complete received frames advanced
-  while decoding held. These are distinct observations, not a single established
-  cause, proof of mandatory compatibility conversion, or reproduction of the
-  older field report's long freezes.
-  A later `e82d56269` control with unchanged OBS settings confirmed queued RTP
-  during one pause and concentrated receiver drops followed by PLI and
-  received-but-not-delivered frames during another. Its large preceding AU
-  had successfully presented. The first missing reference or receiver discard
-  remains unidentified; sampled outputs used original forwarding.
-  A single temporary AU trace on the same source base matched two further
-  pauses to old-GOP queue clearing for a new independent IDR and subsequent
-  SDK send-queue delay. Chrome presented both IDRs. Its saved sample window
-  contained no PLI, so this trace does not locate the earlier receiver failure.
-  A subsequent stock Chrome 160 trace located two D3D11 adapter rejections
-  before buffer conversion, followed by keyframe requests. The same groups of
-  frames were admitted by Native over 855 and 456 ms, then submitted to the
-  decoder over 734 and 762 microseconds, with no traced SRTP input during either
-  burst. Admission and decode timestamps alone do not locate where that
-  compression began; UDP submission was not observed in that run.
-  The pinned call path fixes `missing_frames` to
-  false, and the failing calls contain no decoder reinitialization. Together
-  with preceding successful conversions, this attributes the rejection to the
-  adapter's pending-queue overflow and subsequent keyframe wait. Queue depth,
-  the overflowing input and the initial release delay remain unmeasured.
-  The receive stream releases each next frame after the preceding synchronous
-  decode submission returns; these are not a backlog of already-posted decode
-  tasks. Hardware completion remains asynchronous. Native sends no playout-delay
-  extension, and the page uses default buffering. Decoder error/fallback
-  histograms had no samples. The page probe did not survive
-  navigation, so this trace does not measure visible pause duration. It does not
-  establish a sender-pacing or source-rate change as the remedy.
-  Matched beta.148 reproduced three further rejections with a pass-through
-  encoded-frame observer in stock Chrome 160. By exact RTP identity, the
-  respective 15, 14 and 16 frames had latest constituent-packet processing
-  timestamps spanning 3.8, 3.7 and 10.0 ms; their Decode calls spanned 583, 912
-  and 725 microseconds. Batching was already present before reference
-  resolution and decode scheduling. These timestamps do not distinguish
-  actual sender dequeue, network arrival, late constituents or receiver
-  ingress scheduling. The observer adds a Worker hop; the same failure also
-  reproduced without it, but that run has no receive-stage metadata.
-  Cross-context absolute clock conversion failed validation, so only
-  within-domain spans are used. Actual presentation callbacks had a maximum
-  3.195-second gap while OBS recorded no skips. Captured screenshots were dark
-  and do not establish a visible moving picture.
-  A subsequent isolated Native observer on `c5a34298`, with unchanged beta.148
-  media and verified beta.148 Web, records eight rejection batches at successful
-  Windows UDP submission. Their 14–16 AU markers span 1.992–11.190 ms, matching
-  Chrome's 1.9–11.2 ms latest-constituent processing spans. Every batch has
-  contiguous primary sequence numbers and one final marker per AU, with no
-  omitted send records. Before each batch, a 1,468–1,469-packet AU takes
-  401–660 ms to submit; subsequent AUs spanning 433–633 ms of RTP media time
-  submit through the rejected AU in 9.350–23.965 ms. Five retained admission
-  snapshots match the first small AU blocked behind the large unsent queue.
-  This locates bunching at or before Native UDP success, not only receiver
-  release. Kernel acceptance is not wire departure; source availability and
-  per-AU admission timing remain unmeasured. The observer is outside the
-  product, and the stall remains unresolved.
+- **Real OBS cadence.** The reported prolonged freezes remain unresolved.
+  Trusted-click controls on unchanged beta.149 used actual OBS/NVENC High
+  4K30 CQP29 and visible generated motion. Ordinary forwarding had one decoder
+  error and a 1,363.6 ms maximum callback gap in the 20-second window. A serial
+  Constrained-Baseline-only receiver used actual NVIDIA H264 MFT derivation at
+  3840×2160 but still had one error and a 580.3 ms gap. The shorter maximum
+  does not establish stable conversion; there is no automatic conversion policy.
+  A CBR 8 Mbps control had no decoder errors and no OBS skips, but a 604.2 ms
+  callback gap. It does not close the original approximately 8 Mbps field report.
+  These controls ran after the dedicated Linux VM exited; the protected
+  background VM remained and transient host work was recorded.
 
-  A same-day 40 ms versus 5 ms SDK pacing comparison retained the rejection
-  in both arms, which logged five decoder errors, with one fully matched
-  15-AU burst each. The marker-submission spans were 7.059 and 13.222 ms;
-  Decode-entry spans were 801 and 637 microseconds. The product retains its
-  existing 40 ms policy. Both arms used synthetic DOM clicks and a paused
-  Viewer, so this is not evidence of ordinary-playback fix efficacy. A beta.149
-  control resolves the screenshot discrepancy: the same connected video stays
-  paused at time zero after an early AbortError while callbacks advance.
-  Trusted mouse input grants user activation and restores visible playback
-  without a product change. That trusted control still records decoder errors
-  within two callback gaps on the same selected, connected, unpaused element,
-  followed by keyframe requests. Generic backed-up warnings describe decoded
-  images missing their RTP metadata, not hardware queue occupancy. Pinned
-  receiver analysis excludes missing-frame input, color reinitialization and
-  adapter replacement for the two active gaps. Their delta failures therefore
-  reflect NeedKeyFrame after Blink pending-buffer overflow. The triggering AU,
-  D3D credits and why service fell behind remain unmeasured; Chrome's internal
-  queue sizes do not establish a sender cap. Concurrent functional work excludes
-  a cadence performance comparison. The OBS issue remains open.
+  An isolated observer on Native base `c1d6470cb`, with the unchanged beta.149
+  Web and SDK `3449ec4b5c8e559482159513450c47b5830be8b8`, joined all 532
+  selected primary AUs across complete source publication, Reader receipt,
+  transport acceptance and successful UDP submission, with no omitted records.
+  The first seven AUs covered 200 ms of RTP time but were published in 0.200 ms.
+  This locates initial bunching by source publication, not its earlier cause.
+  The 1,738,062-byte key AU took 1,089.542 ms from transport acceptance to its
+  final UDP marker. The next AU waited outside the input queue after being read;
+  later published AUs waited to be read. Fourteen overdue deltas covering
+  466.667 ms of media time submitted their markers in 22.583 ms after the large
+  AU's marker; Chrome returned -1 for the last delta. This rejection preceded
+  the first displayed picture. Visible motion then progressed for 435 callbacks
+  with a maximum gap of 213.7 ms.
 
-  A separate beta.149 CBR 8 Mbps control ran after that Linux workload exited.
-  OBS produced 600 frames in 20 seconds with no skips and 7.925 Mbps aggregate
-  output; Chrome received 8.049 Mbps video. Forwarded pictures were visible
-  without logged decoder errors, but one callback interval reached 604.2 ms.
-  Sampled submitted-AU sizes could not be joined to keyframe receipts. This
-  short control neither establishes an IDR threshold nor closes the field report.
+  The same run sampled stock Browser statistics at 50 ms. Distinct early
+  received/emitted/decoded frame counts advanced from 0/0/0 to 29/11/0 and
+  43/15/0. Received-frame accounting led jitter-buffer emission and decoding,
+  but these cached aggregates do not identify the first internal rejection.
+  Native spans share one monotonic clock; Browser association uses RTP identity.
+  UDP success is kernel acceptance, not wire departure. The temporary observer
+  remains outside product source.
 
-  With the dedicated Linux test VM closed, trusted-click CQP29 on unchanged
-  beta.149 still produced one decoder error and a 1,363.6 ms callback gap.
-  A serial control restricted the receiver to Constrained Baseline through
-  standard codec preferences. The same output then used the actual NVIDIA
-  H264 Encoder MFT at 3840×2160, but still logged one decoder error and a
-  580.3 ms maximum gap. Callback counts were 413 and 367; intervals over
-  250 ms were five and six. Both selected videos visibly played the generated
-  terrain. The protected background VM remained, and transient host work was
-  recorded. These short controls establish neither stable conversion nor a
-  general cadence improvement; no automatic conversion trigger follows.
+  Earlier exact-RTP controls likewise located 14–16-AU batches at successful
+  UDP submission before receiver decode. Pinned Chrome 160 analysis attributes
+  two already-playing delta failures to NeedKeyFrame after Blink pending-buffer
+  overflow, excluding missing-frame input, color reinitialization and adapter
+  replacement for those episodes. Generic backed-up warnings mean decoded
+  images have lost their RTP metadata; they do not measure hardware queue
+  occupancy. The triggering AU and D3D credits were not observed, and that
+  active-playback diagnosis is not automatically the cause of the later
+  startup error. Chrome's internal queue sizes do not establish a sender cap.
+
+  The earlier 40 ms versus 5 ms SDK pacing comparison retained decoder errors
+  in both arms and used synthetic clicks with a paused Viewer. It cannot
+  establish ordinary-playback efficacy. Trusted activation subsequently
+  restored visible playback without a product change; the SDK retains its
+  existing 40 ms policy. Neither new pacing nor HRD configuration is adopted.
+  [Receive boundary and encoder recovery](./research/webrtc-encoder-pool.md#large-h264-reassembly)
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
@@ -809,7 +744,17 @@ active share to Auto switched the same selected stream and SSRC to H264, with
 decoded frames advancing from 1,045 to 1,462 and presented frames from 1,046 to
 1,466. Unobscured screenshots showed the generated source counter progressing.
 This local mixed-revision acceptance does not change the delivered beta.149
-packages or establish HEVC, hardware-provider, handoff-gap or WAN performance.
+packages or establish hardware-provider, handoff-gap or WAN performance.
+A separate Linux control used the same App/Web revisions and generated Portal
+capture to present software HEVC through `x265enc` in Windows Chrome 160.
+The current displayed track matched the HEVC Main RTP stream and advanced its
+playback frames from 497 to 500. Changing the active share to Auto switched
+that same displayed track and SSRC to H264, with playback frames advancing
+from 1,068 to 1,071. Independent screenshots showed the source counter progressing.
+The local QEMU network needed a dedicated TURN fixture after direct ICE failed;
+this verifies codec selection and actual display, not direct traversal or WAN.
+The observation did not measure frame-level continuity at the switch. The
+test Browser, App, TURN service and VM exited, and GDM configuration was restored.
 GNOME can retain cancelled shortcut prompts and Mutter can leak an unstarted
 session after Piik releases its resources. Stock Alpine OBS Studio 32.1.2 and
 Flathub OBS Studio 33.0.1 with libnice passed picture, sound and stop/restart
