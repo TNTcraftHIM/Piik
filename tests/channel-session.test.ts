@@ -9476,7 +9476,7 @@ function channelEncodingFixture() {
     const member: Member = { pool: this, source, sender, encoded, configure, requestKey, fatal, carrier: true,
       handle: { changeCodec: apply => apply(), updateProfile: vi.fn(async () => {}),
         carrierScale: () => member.carrier ? Math.max(1, (sender.track?.getSettings().width ?? profile.resolution.width) / 16) : undefined,
-        encoderReport: () => undefined, setPaused: vi.fn(), metrics: (value => value), limited: () => undefined, dispose: vi.fn(),
+        setPaused: vi.fn(), metrics: (value => value), limited: () => undefined, dispose: vi.fn(),
       } as BrowserPooledSender };
     members.push(member);
     return member.handle;
@@ -11186,7 +11186,7 @@ test("a Browser codec edit reports a refused output without undoing a sibling's 
   } finally { media.reset(); session.close(); }
 });
 
-test("a Browser sharer on the automatic choice offers a better picture to the viewer that shows its screen", async () => {
+test("a Browser sharer offers a better picture only for manual AV1 or HEVC, and clears it on Auto", async () => {
   const { session, media, state } = await setupRoomMedia();
   const outgoing = vi.spyOn(ChannelTransport.prototype, "setOutgoing");
   const screen = { id: "screen-flow", publicationId: "screen", selected: true, inputFlowId: null };
@@ -11199,16 +11199,24 @@ test("a Browser sharer on the automatic choice offers a better picture to the vi
     return outgoing.mock.lastCall![0].get("screen-flow")?.better;
   };
   try {
+    // Auto stays on the compatible floor without offering shadow AV1 or HEVC trials.
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.automaticVideoCodecPreference("h264"));
-    // The viewer has not shown the screen yet, or the pair is comparing another route for it.
+    expect(told("active")).toBeUndefined();
+
+    // Manual AV1 (or HEVC) offers a trial once the viewer has proved the floor and no route comparison is in flight.
+    media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.automaticVideoCodecPreference("h264", "av1"));
     expect(told("preparing")).toBe("hold");
     expect(told("active")).toBe("offer");
     expect(told("active", [screen, { ...screen, id: "trial-flow", selected: false }])).toBe("hold");
-    // A paused screen, or a format its sharer fixed, has no better picture to offer.
+    // A paused screen, Auto, or a fixed compatible floor has no better picture to offer.
     media.setLocalPaused("screen", true);
     expect(told("active")).toBeUndefined();
     media.setLocalPaused("screen", false);
     expect(told("active")).toBe("offer");
+    const apply = vi.spyOn(ChannelTransport.prototype, "configureVideoCodec").mockResolvedValueOnce(["refused"]);
+    await expect(media.configureLocalCodec("screen", videoCodec.automaticVideoCodecPreference("h264"))).rejects.toThrow("capture_codec_not_negotiated");
+    expect(outgoing.mock.lastCall![0].get("screen-flow")?.better).toBeUndefined();
+    expect(apply).toHaveBeenCalledExactlyOnceWith("screen-flow", "h264", []);
     media.setLocal("screen", remoteStream("source", [remoteTrack("video")]), undefined, videoCodec.manualVideoCodecPreference("h264"));
     expect(told("active")).toBeUndefined();
   } finally { media.reset(); session.close(); }

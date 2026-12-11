@@ -17,12 +17,14 @@ use piik_native::{
     session::{self, ExistingRoomRestore, HostCommand},
 };
 use std::sync::MutexGuard;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 use uuid::Uuid;
 
 pub(crate) struct RestoreDomain {
     pub metadata: DomainMetadata,
     pub credential: String,
+    /// Holds Server scratch admission until the service finishes or drops this restore.
+    _scratch: OwnedSemaphorePermit,
     pub result: oneshot::Sender<Result<Uuid, String>>,
 }
 
@@ -340,12 +342,18 @@ pub(super) async fn restore_domain(
             "domain_restore_unavailable",
         )
     })?;
-    let (staged, directory) = backup::stage(&headers, body, true).await?;
+    let scratch = domain
+        .room_restore
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
+    let (staged, directory, scratch) = backup::stage(&headers, body, Some(scratch)).await?;
     let metadata = match staged {
         StagedBackup::Domain(metadata) => metadata,
         other => {
             // Close a wrong-kind room's SQLite handle before its temp directory.
             drop(other);
+            drop(directory);
             return Err(backup::error(
                 StatusCode::BAD_REQUEST,
                 "expected_domain_backup",
@@ -353,11 +361,13 @@ pub(super) async fn restore_domain(
         }
     };
     drop(directory);
+    let scratch = scratch.expect("domain restore owns its scratch permit");
     let (result, response) = oneshot::channel();
     commands
         .send(RestoreDomain {
             metadata,
             credential,
+            _scratch: scratch,
             result,
         })
         .await
@@ -439,5 +449,115 @@ mod tests {
             .await
             .unwrap();
         assert!(bytes.starts_with(b"PK"));
+    }
+
+    #[tokio::test]
+    async fn restore_domain_transfers_scratch_permit_to_service_across_request_cancellation() {
+        use futures_util::stream;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let (restores_tx, mut restores_rx) = mpsc::channel(1);
+        let mut domain = Domain::open(
+            dir.path(),
+            Some("owner-key"),
+            "http://127.0.0.1:8787".into(),
+            None,
+            vec![],
+        )
+        .unwrap();
+        domain.restores = Some(restores_tx);
+        let (domain_id, credential) = {
+            let mut hub = domain.hub.lock().unwrap();
+            let (domain_id, owner_id) = hub.authority.identity();
+            let join = piik_core::wire::Request::parse(
+                &serde_json::json!({
+                    "type": "join",
+                    "name": "Owner",
+                    "ownerKey": "owner-key",
+                    "major": piik_core::PRODUCT_VERSION.major,
+                    "minor": piik_core::PRODUCT_VERSION.minor,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let effects = hub.authority.handle(Uuid::new_v4(), join, super::super::now());
+            let (_, event) = effects
+                .events
+                .into_iter()
+                .find(|(_, e)| matches!(e, piik_core::wire::Event::Welcome { .. }))
+                .expect("welcome");
+            let piik_core::wire::Event::Welcome { credential, .. } = event else {
+                unreachable!()
+            };
+            let hub = &mut *hub;
+            hub.storage.save_user(&hub.authority, owner_id).unwrap();
+            (domain_id, credential)
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {credential}").parse().unwrap(),
+        );
+        let exported = export_domain(State(domain.clone()), headers.clone())
+            .await
+            .unwrap();
+        let archive = axum::body::to_bytes(exported.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+
+        let first = tokio::spawn(restore_domain(
+            State(domain.clone()),
+            headers.clone(),
+            Body::from(archive.clone()),
+        ));
+        let pending = tokio::time::timeout(std::time::Duration::from_secs(5), restores_rx.recv())
+            .await
+            .expect("first domain restore staged")
+            .expect("restore request delivered");
+        assert_eq!(domain.room_restore.available_permits(), 0);
+
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        assert!(pending.result.is_closed());
+        assert_eq!(domain.room_restore.available_permits(), 0);
+
+        let polled = Arc::new(AtomicBool::new(false));
+        let observed = polled.clone();
+        let second_body = Body::from_stream(stream::once(async move {
+            observed.store(true, Ordering::SeqCst);
+            Ok::<_, std::io::Error>(axum::body::Bytes::new())
+        }));
+        let (status, body) = restore_domain(State(domain.clone()), headers.clone(), second_body)
+            .await
+            .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body.0["error"], "room_busy");
+        assert!(!polled.load(Ordering::SeqCst));
+
+        drop(pending);
+        assert_eq!(domain.room_restore.available_permits(), 1);
+
+        let followup = tokio::spawn(restore_domain(
+            State(domain.clone()),
+            headers,
+            Body::from(archive),
+        ));
+        {
+            let accepted =
+                tokio::time::timeout(std::time::Duration::from_secs(5), restores_rx.recv())
+                    .await
+                    .expect("follow-up domain restore staged")
+                    .expect("follow-up restore delivered");
+            assert_eq!(domain.room_restore.available_permits(), 0);
+            accepted.result.send(Ok(domain_id)).unwrap();
+        }
+        let response = followup.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(domain.room_restore.available_permits(), 1);
     }
 }

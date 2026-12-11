@@ -136,11 +136,6 @@ pub(super) struct BandwidthPlan {
 }
 impl BandwidthPlan {
     #[cfg(feature = "capture")]
-    pub(super) fn at_ceiling(&self, flow: Uuid) -> bool {
-        self.under_ceiling.get(&flow) == Some(&false)
-    }
-
-    #[cfg(feature = "capture")]
     pub(super) fn retire_local_picture(&mut self, output: Uuid) {
         if let Some((candidate, flow, ordinary)) = self.local_picture_split.take() {
             debug_assert_eq!(candidate, output);

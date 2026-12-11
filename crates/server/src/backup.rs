@@ -124,9 +124,7 @@ pub(crate) async fn restore(
     headers: &HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let bounded = scratch.is_some();
-    let (staged, directory, scratch) =
-        stage_upload(headers, body, scratch, bounded).await?;
+    let (staged, directory, scratch) = stage(headers, body, scratch).await?;
     let StagedBackup::Room { snapshot: room, .. } = staged else {
         return Err(error(StatusCode::BAD_REQUEST, "expected_room_backup"));
     };
@@ -147,10 +145,20 @@ pub(crate) async fn restore(
 pub(crate) async fn stage(
     headers: &HeaderMap,
     body: Body,
-    bounded: bool,
-) -> std::result::Result<(StagedBackup, tempfile::TempDir), ApiError> {
-    let (staged, directory, _) = stage_upload(headers, body, None, bounded).await?;
-    Ok((staged, directory))
+    scratch: Option<OwnedSemaphorePermit>,
+) -> std::result::Result<Upload, ApiError> {
+    require_zip(headers)?;
+    let (mut reader, _request) = upload_reader(body);
+    tokio::task::spawn_blocking(move || -> Result<Upload> {
+        // Keep the permit until copying, staging and any temp cleanup finish.
+        let scratch = scratch;
+        let (archive, directory) = receive_zip(&mut reader, scratch.is_some())?;
+        let staged = backup::stage(archive, directory.path())?;
+        Ok((staged, directory, scratch))
+    })
+    .await
+    .map_err(|error| self::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
+    .map_err(upload_error)
 }
 
 pub(crate) async fn receive_copy_upload(
@@ -171,16 +179,45 @@ pub(crate) async fn receive_copy_upload(
     .map_err(upload_error)
 }
 
-pub(crate) fn upload_error(cause: anyhow::Error) -> ApiError {
-    match cause.downcast_ref::<io::Error>().map(io::Error::kind) {
-        Some(io::ErrorKind::StorageFull) => {
-            error(StatusCode::INSUFFICIENT_STORAGE, "restore_scratch_limit")
-        }
-        Some(io::ErrorKind::FileTooLarge) => {
-            error(StatusCode::PAYLOAD_TOO_LARGE, "restore_scratch_limit")
-        }
-        _ => error(StatusCode::BAD_REQUEST, cause),
+fn classify_upload_error(err: &(dyn std::error::Error + 'static)) -> Option<ApiError> {
+    if let Some(io_error) = err.downcast_ref::<io::Error>() {
+        return match io_error.kind() {
+            io::ErrorKind::StorageFull => {
+                Some(error(StatusCode::INSUFFICIENT_STORAGE, "restore_scratch_limit"))
+            }
+            io::ErrorKind::FileTooLarge => {
+                Some(error(StatusCode::PAYLOAD_TOO_LARGE, "restore_scratch_limit"))
+            }
+            _ => None,
+        };
     }
+    if err
+        .downcast_ref::<rusqlite::Error>()
+        .is_some_and(|sqlite| sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull))
+    {
+        return Some(error(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "restore_scratch_limit",
+        ));
+    }
+    None
+}
+
+pub(crate) fn upload_error(cause: anyhow::Error) -> ApiError {
+    if let Some(boxed) = cause.downcast_ref::<Box<dyn std::error::Error + Send + Sync>>() {
+        if let Some(mapped) = std::iter::successors(
+            Some(boxed.as_ref() as &(dyn std::error::Error + 'static)),
+            |err| err.source(),
+        )
+        .find_map(classify_upload_error)
+        {
+            return mapped;
+        }
+    }
+    cause
+        .chain()
+        .find_map(classify_upload_error)
+        .unwrap_or_else(|| error(StatusCode::BAD_REQUEST, cause))
 }
 
 type Upload = (
@@ -188,24 +225,6 @@ type Upload = (
     tempfile::TempDir,
     Option<OwnedSemaphorePermit>,
 );
-
-async fn stage_upload(
-    headers: &HeaderMap,
-    body: Body,
-    scratch: Option<OwnedSemaphorePermit>,
-    bounded: bool,
-) -> std::result::Result<Upload, ApiError> {
-    require_zip(headers)?;
-    let (mut reader, _request) = upload_reader(body);
-    tokio::task::spawn_blocking(move || -> Result<Upload> {
-        let (archive, directory) = receive_zip(&mut reader, bounded)?;
-        let staged = backup::stage(archive, directory.path())?;
-        Ok((staged, directory, scratch))
-    })
-    .await
-    .map_err(|error| self::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
-    .map_err(upload_error)
-}
 
 fn require_zip(headers: &HeaderMap) -> Result<(), ApiError> {
     if headers
@@ -358,5 +377,41 @@ mod upload_tests {
             .await
             .unwrap();
         assert!(bytes.starts_with(b"PK"));
+    }
+
+    #[test]
+    fn upload_error_classifies_boxed_sqlite_disk_full_and_wrapped_storage_errors() {
+        let sqlite_full: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                Some("database or disk is full".into()),
+            ));
+        let (status, body) = upload_error(anyhow::Error::from_boxed(sqlite_full));
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(body.0["error"], "restore_scratch_limit");
+
+        let wrapped_full =
+            anyhow::Error::from(io::Error::new(io::ErrorKind::StorageFull, "no space left"))
+                .context("staging backup");
+        let (status, body) = upload_error(wrapped_full);
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(body.0["error"], "restore_scratch_limit");
+
+        let boxed_full: Box<dyn std::error::Error + Send + Sync> =
+            Box::new(io::Error::new(io::ErrorKind::StorageFull, "no space left"));
+        let (status, body) = upload_error(anyhow::Error::from_boxed(boxed_full));
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(body.0["error"], "restore_scratch_limit");
+
+        let wrapped_too_large =
+            anyhow::Error::from(io::Error::new(io::ErrorKind::FileTooLarge, "limit"))
+                .context("receiving archive");
+        let (status, body) = upload_error(wrapped_too_large);
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body.0["error"], "restore_scratch_limit");
+
+        let (status, body) = upload_error(anyhow::anyhow!("invalid_backup_entries"));
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body.0["error"], "invalid_backup_entries");
     }
 }

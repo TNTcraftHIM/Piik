@@ -8,11 +8,11 @@ import {
 } from "../../media/quality";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { Cap, Chip, RangeSlider } from "./primitives";
+import { Cap, Chip, DisclosureSummary, RangeSlider } from "./primitives";
 import { QualityTileGlyph } from "./QualityTileGlyph";
 import { NumberControl } from "./NumberControl";
 import { Tooltip } from "./Tooltip";
-import { floorVideoCodecs, type BrowserVideoCodecMode, type SenderVideoCodec } from "../../webrtc/video-codec";
+import { floorVideoCodecs, isBetterVideoCodec, type BrowserVideoCodecMode, type SenderVideoCodec } from "../../webrtc/video-codec";
 import type { EncodingExecution } from "../../native/wire";
 
 const PRESET_LABELS: Record<QualityProfileId, CopyKey> = {
@@ -27,24 +27,38 @@ const RESOLUTION_HINTS: Partial<Record<keyof typeof QUALITY_RESOLUTIONS, CopyKey
 };
 
 /** `lockedReason` disables the choice and replaces each hint with why it cannot change now. */
-/** Auto first, then the floor families, then the better formats this share's encoder can send. */
+/** Auto and compatible floor formats stay primary; advanced codecs open under More codecs. */
 export function VideoCodecControl({ value, formats = floorVideoCodecs("h264"), disabled, lockedReason, unavailableReason, onChange }: {
   value: BrowserVideoCodecMode; formats?: readonly SenderVideoCodec[]; disabled?: boolean; lockedReason?: string; unavailableReason?: string; onChange: (mode: BrowserVideoCodecMode) => void;
 }) {
   const { t } = useCopy();
   const id = useId();
+  const primary = (["auto", "h264", "vp8"] as const).filter(mode => mode === "auto" || mode === value || formats.includes(mode));
+  const more = (["av1", "h265"] as const).filter(mode => mode === value || formats.includes(mode));
+  const labelFor = (mode: BrowserVideoCodecMode) => mode === "auto" ? t("host.advanced.codec.auto") : mode === "h265" ? "HEVC" : mode.toUpperCase();
+  const chip = (mode: BrowserVideoCodecMode) => {
+    const unavailable = mode !== "auto" && !formats.includes(mode);
+    const label = labelFor(mode);
+    return <Chip key={mode} name={`${id}-codec`} value={mode} selected={mode === value} disabled={disabled || !!lockedReason || unavailable}
+      title={label} textTooltip hintText={lockedReason ?? (unavailable ? unavailableReason ?? t("channel.error.videoCodecUnsupported") : t(`host.advanced.codec.${mode}Hint`))} onClick={() => onChange(mode)}>
+      {label}
+    </Chip>;
+  };
+  const selectedMore = isBetterVideoCodec(value) ? labelFor(value) : undefined;
   return <div className="lr-door-group">
     <span className="lr-door-glyph"><Glyph name="puzzle" size={19} />{t("host.advanced.codec")}</span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.codec")}>
-      {(["auto", "h264", "vp8", "av1", "h265"] as const).filter(mode => mode === "auto" || mode === value || formats.includes(mode)).map(mode => {
-        const unavailable = mode !== "auto" && !formats.includes(mode);
-        const label = mode === "auto" ? t("host.advanced.codec.auto") : mode === "h265" ? "HEVC" : mode.toUpperCase();
-        return <Chip key={mode} name={`${id}-codec`} value={mode} selected={mode === value} disabled={disabled || !!lockedReason || unavailable}
-          title={label} textTooltip hintText={lockedReason ?? (unavailable ? unavailableReason ?? t("channel.error.videoCodecUnsupported") : t(`host.advanced.codec.${mode}Hint`))} onClick={() => onChange(mode)}>
-          {label}
-        </Chip>;
-      })}
+      {primary.map(chip)}
     </div>
+    {more.length > 0 && <details className="lr-codec-more" open={selectedMore ? true : undefined}>
+      <DisclosureSummary>
+        <span>{t("host.advanced.codec.more")}</span>
+        {selectedMore && <span className="c3-settings-value">{selectedMore}</span>}
+      </DisclosureSummary>
+      <div className="lr-row-group" role="group" aria-label={t("host.advanced.codec.more")}>
+        {more.map(chip)}
+      </div>
+    </details>}
   </div>;
 }
 

@@ -977,14 +977,23 @@ it("pooled copies do not turn mixed producer windows into sustained limitation",
   expect(result).toBeNull();
 });
 
-it("a paused pool viewer does not inherit its active sibling's encoder load", async () => {
+it("a paused pool viewer does not inherit its active sibling's bandwidth limitation", async () => {
   const paused = member(), active = member();
+  paused.demand.budget = active.demand.budget = 1_000_000;
   await sample(4);
   expect(paused.producerId()).not.toBeNull();
   expect(paused.producerId()).toBe(active.producerId());
   paused.handle.setPaused(true);
-  for (const producer of producers.values()) producer.reason = "cpu";
+  let time = Date.now(), counter = 0;
+  vi.mocked(BrowserEncodingProducer.prototype.report).mockImplementation(async function (this: BrowserEncodingProducer) {
+    counter += 1; time += 500;
+    return stats({ timestamp: time, bytesSent: 125_000 * counter, framesEncoded: 15 * counter,
+      frameWidth: 1280, frameHeight: 720, qualityLimitationReason: "bandwidth",
+      targetBitrate: 1_000_000, qualityLimitationDurations: { none: 0, bandwidth: counter * .5, cpu: 0, other: 0 } });
+  });
   await sample(2);
-  expect(active.handle.encoderReport()?.report.get("video")?.qualityLimitationReason).toBe("cpu");
-  expect(paused.handle.encoderReport()).toBeNull();
+  expect(active.handle.limited()).toBeNull();
+  await sample(2);
+  expect(active.handle.limited()).toEqual([expect.any(Number), expect.any(Number), true]);
+  expect(paused.handle.limited()).toBeNull();
 });

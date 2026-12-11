@@ -1491,6 +1491,7 @@ export const en: Record<CopyKey, string> = {
     "This service supports peer-to-peer (P2P) media only, so Privacy mode is always on",
   "host.advanced.codec": "Video codec",
   "host.advanced.codec.auto": "Auto",
+  "host.advanced.codec.more": "More codecs",
   "host.advanced.codec.av1Hint": "AV1 for viewers who can play it, a compatible format for others",
   "host.advanced.codec.h265Hint": "HEVC for viewers who can play it, a compatible format for others",
   "host.advanced.codec.autoHint": "Pick automatically",

@@ -681,30 +681,6 @@ impl Output {
             .iter()
             .any(|p| self.permits_picture_family(&p.rtp_codec) && super::picture_compatible(&p.rtp_codec, &p.rtp_codec))
     }
-    #[cfg(feature = "capture")]
-    pub(crate) fn consider_software_return(
-        &self,
-        floor: &video::Video,
-        control: &crate::media::local::Control,
-        at_ceiling: bool,
-        allocation_bps: Option<u32>,
-        connected: impl Fn() -> bool + Send + Sync + 'static,
-    ) {
-        let Some(input) = self.video_input().and_then(|i| i.upgrade()) else { return };
-        if self.trial_attempt.as_ref().is_some_and(|old| old.same(floor))
-            && floor.codec().is_some_and(|c| c.mime_type.eq_ignore_ascii_case("video/H264"))
-            && self.has_floor(floor)
-            && input.presented_feed().is_some_and(|feed| feed.codec()
-                .is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/AV1"))) {
-            if let Some(current) = control.auto_h264_settings() {
-                input.observe_cpu_return(floor, self.id, at_ceiling, allocation_bps, move || {
-                    current() && connected()
-                });
-                return;
-            }
-        }
-        input.cancel_cpu_return();
-    }
 
     pub fn has_floor(&self, source: &video::Video) -> bool {
         source.fits_receiver(self.can_receive_large_h264()) && self.floor_format_negotiated(source)
@@ -771,8 +747,6 @@ impl Output {
         codecs: Option<Vec<RtpCodecParameters>>,
         capture: Option<&Source>,
     ) -> bool {
-        #[cfg(feature = "capture")]
-        if let Some(input) = self.video_input().and_then(|i| i.upgrade()) { input.cancel_cpu_return(); }
         if let Some(candidate) = &self.carrier_supply {
             let codecs: Vec<_> = codecs.unwrap_or_default().into_iter()
                 .filter(|format| super::compatible(candidate, &format.rtp_codec))

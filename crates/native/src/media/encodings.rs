@@ -668,6 +668,8 @@ mod tests {
         let formats: Vec<_> = [VideoCodec::H264, VideoCodec::Av1, hevc].into_iter().enumerate()
             .map(|(n, codec)| RtpCodecParameters { rtp_codec: codec.matching_format(), payload_type: 100 + n as u8 })
             .collect();
+        assert!(!VideoCodecMode::Auto.allows_picture(VideoCodec::Av1));
+        assert!(!VideoCodecMode::Auto.allows_picture(hevc));
         for (mode, expected) in [(VideoCodecMode::Hevc, hevc), (VideoCodecMode::Av1, VideoCodec::Av1)] {
             assert_eq!(mode.initial(), VideoCodec::H264);
             let mut candidates = vec![VideoCodec::H264];

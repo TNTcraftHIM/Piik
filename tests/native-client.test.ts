@@ -493,6 +493,46 @@ describe("Native capture and input schemas", () => {
     }
   });
 
+  it("shows macOS Accessibility permission guidance when changing the stop shortcut rejects with input_permission_required on darwin", async () => {
+    setCopy({ lang: "en" });
+    const { root, dispatch } = mountReactDOM();
+    const body = document.createElement("body");
+    Object.assign(document, { body });
+    try {
+      for (const [platform, errorCode, expectedKey, unexpectedKey] of [
+        ["darwin", "input_permission_required", "remote.macPermission", "remote.shortcutFailed"],
+        ["darwin", "input_shortcut_unavailable", "remote.shortcutFailed", "remote.macPermission"],
+        ["windows", "input_permission_required", "remote.shortcutFailed", "remote.macPermission"],
+      ] as const) {
+        const onShortcut = vi.fn(async (key?: number) => {
+          if (key === undefined) return { key: 10, available: true };
+          throw new Error(errorCode);
+        });
+        await act(() => root.render(createElement(HostRemoteControl, {
+          key: `${platform}-${errorCode}`,
+          mode: "off",
+          platform,
+          requests: [],
+          onPolicy: vi.fn(async () => {}),
+          onDecide: vi.fn(async () => {}),
+          onShortcut,
+        })));
+        const select = body.getElementsByTagName("select")[0];
+        expect(select).toBeDefined();
+        await act(async () => {
+          Object.assign(select!, { value: "9" });
+          dispatch("change", select);
+        });
+        expect(onShortcut).toHaveBeenCalledWith(9);
+        expect(body.textContent ?? "").toContain(t("en", expectedKey));
+        expect(body.textContent ?? "").not.toContain(t("en", unexpectedKey));
+      }
+    } finally {
+      await act(() => root.unmount());
+      setCopy({ lang: "zh" });
+    }
+  });
+
   it("uses one controller identity in the current source approval view", () => {
     const request = { id: "a".repeat(32), peerId: crypto.randomUUID(), state: "pending" };
     const view = { mode: "ask", platform: "windows", requests: [request], simultaneous: true, gamepad: false };

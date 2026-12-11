@@ -1288,6 +1288,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-sharing-section .lr-tile > svg { height: 30px; }
 .lr-sharing-section .lr-tile strong { font-size: 14px; font-weight: 650; }
 .lr-sharing-section .lr-row-group { gap: 8px; }
+.lr-codec-more > .lr-row-group { padding-top: 8px; }
 .lr-sharing-section .lr-chip { min-height: 40px; padding: 7px 12px; }
 .lr-sharing-audio-controls { display: grid; gap: 20px; min-width: 0; }
 /* The drawn slider. RangeSlider supplies --range-fill; what aligns to the thumb reads its size here. */

@@ -1489,6 +1489,7 @@ export const zh = {
     "当前服务仅支持设备间连接（P2P），隐私模式无法关闭",
   "host.advanced.codec": "视频编码",
   "host.advanced.codec.auto": "自动",
+  "host.advanced.codec.more": "更多编码",
   "host.advanced.codec.av1Hint": "能播放的观众看 AV1，其他人看兼容格式",
   "host.advanced.codec.h265Hint": "能播放的观众看 HEVC，其他人看兼容格式",
   "host.advanced.codec.autoHint": "自动选择",

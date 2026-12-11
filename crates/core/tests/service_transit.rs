@@ -1827,3 +1827,516 @@ fn rejected_direct_recovery_continues_past_failures_shares_in_flight_pair_and_re
         );
     }
 }
+
+#[test]
+fn expired_direct_comparison_reenters_on_same_pair_promotes_on_proof_and_retires_cleanly() {
+    use piik_core::SCREEN_PREPARE_MS;
+
+    let setup_expired_trial = || {
+        let mut net = RoomNetwork::new();
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let effects = register_service(&mut net, Some(relay)).unwrap();
+        accepted(net.deliver(effects));
+        let picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+        let service_flow = pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && flow.selected)
+            .expect("service screen flow is selected")
+            .id;
+
+        // Recover and confirm the direct pair after the initial physical cooldown.
+        let retry_at = 100 + 5_000;
+        expire(&mut net, retry_at);
+        let direct_pair_id = pair(&net, viewer, source).id;
+        confirm_hop_at(&mut net, [host, viewer], direct_pair_id, retry_at);
+        let trial1 = pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && !flow.selected)
+            .expect("confirmed direct pair opens trial #1")
+            .id;
+
+        // Receiver decodes without SwitchReady; trial #1 expires while keeping the same pair and incumbent.
+        command_at(
+            &mut net,
+            viewer,
+            json!({"type":"flow_state","pairId":direct_pair_id,"flowId":trial1,"state":"decoded"}),
+            retry_at + 1_000,
+        );
+        assert_eq!(expire(&mut net, retry_at + SCREEN_PREPARE_MS - 1), 0);
+        assert!(pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == trial1 && !flow.selected));
+
+        let expired_at = retry_at + SCREEN_PREPARE_MS;
+        assert!(expire(&mut net, expired_at) > 0);
+        assert_eq!(
+            pair(&net, viewer, source).id,
+            direct_pair_id,
+            "expired trial retains the exact same confirmed physical direct pair"
+        );
+        assert!(pair(&net, viewer, source).incoming.is_empty());
+        assert!(pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == service_flow && flow.selected));
+
+        (
+            net,
+            host,
+            viewer,
+            service,
+            source,
+            relay,
+            room,
+            picture,
+            direct_pair_id,
+            service_flow,
+            trial1,
+            expired_at,
+        )
+    };
+
+    // 1. Quiet interval -> fresh flow on same pair -> promotes only on SwitchReady -> no trailing wake.
+    {
+        let (
+            mut net,
+            host,
+            viewer,
+            service,
+            source,
+            relay,
+            room,
+            picture,
+            direct_pair_id,
+            service_flow,
+            trial1,
+            expired_at,
+        ) = setup_expired_trial();
+        let quiet_until = expired_at + SCREEN_PREPARE_MS;
+        assert_eq!(expire(&mut net, quiet_until - 1), 0);
+        assert_eq!(pair(&net, viewer, source).id, direct_pair_id);
+        assert!(pair(&net, viewer, source).incoming.is_empty());
+        assert!(pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == service_flow && flow.selected));
+
+        assert!(expire(&mut net, quiet_until) > 0);
+        assert_eq!(pair(&net, viewer, source).id, direct_pair_id);
+        let trial2 = pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && !flow.selected)
+            .expect("fresh direct flow opens after quiet interval")
+            .id;
+        assert_ne!(trial2, trial1);
+        assert!(pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == service_flow && flow.selected));
+
+        // Decoded alone keeps incumbent playing; SwitchReady promotes and retires Server playback.
+        command_at(
+            &mut net,
+            viewer,
+            json!({"type":"flow_state","pairId":direct_pair_id,"flowId":trial2,"state":"decoded"}),
+            quiet_until + 100,
+        );
+        assert!(pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == service_flow && flow.selected));
+        assert!(pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == trial2 && !flow.selected));
+
+        command_at(
+            &mut net,
+            viewer,
+            json!({"type":"flow_state","pairId":direct_pair_id,"flowId":trial2,"state":"switch_ready"}),
+            quiet_until + 200,
+        );
+        assert!(pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == trial2 && flow.selected));
+        assert_no_payload(&net, service);
+        assert_eq!(topology(&mut net, host, &room).transit_session, None);
+        assert_eq!(expire(&mut net, u64::MAX), 0);
+    }
+
+    // 2. Non-spinning while another operation owns preparation past viewer1's elapsed quiet interval.
+    {
+        let (
+            mut net,
+            host,
+            viewer1,
+            _service,
+            source,
+            relay,
+            room,
+            picture,
+            direct_pair_id,
+            service_flow,
+            trial1,
+            expired_at,
+        ) = setup_expired_trial();
+        let viewer2 = Uuid::new_v4();
+        let _receiver2 = net
+            .command_at(
+                viewer2,
+                json!({"type":"join","name":"Viewer 2","ownerKey":null}),
+                expired_at + 100,
+            )
+            .events
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                Event::Welcome { session_id, .. } => Some(session_id),
+                _ => None,
+            })
+            .unwrap();
+        let invite = net
+            .command_at(
+                host,
+                json!({"type":"room_invite","roomId":room,"requestId":"invite-busy"}),
+                expired_at + 100,
+            )
+            .events
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                Event::Reply { room_id: Some(_), result: ReplyResult::Invite { key }, .. } => Some(key),
+                _ => None,
+            })
+            .unwrap();
+        command_at(
+            &mut net,
+            viewer2,
+            json!({"type":"enter_room","roomId":room,"inviteKey":invite}),
+            expired_at + 100,
+        );
+        // Connect viewer2 directly so subscribing opens a Prepare operation past quiet_until
+        // without introducing an unrelated physical-pair retry timer.
+        let busy_at = expired_at + SCREEN_PREPARE_MS - 5_000;
+        command_at(
+            &mut net,
+            viewer2,
+            json!({"type":"subscribe","publicationId":picture,"enabled":true}),
+            busy_at,
+        );
+        let v2_direct = pair(&net, viewer2, source).id;
+        confirm_hop_at(&mut net, [host, viewer2], v2_direct, busy_at);
+        let v2_flow = pair(&net, viewer2, source)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && flow.selected)
+            .expect("viewer2 is preparing directly from source")
+            .id;
+
+        let quiet_until = expired_at + SCREEN_PREPARE_MS;
+        // Elapsed viewer1 retry must not spin while viewer2's Prepare owns preparation.
+        assert_eq!(expire(&mut net, quiet_until), 0);
+        assert_eq!(expire(&mut net, quiet_until + 1), 0);
+        assert_eq!(expire(&mut net, quiet_until + 1_000), 0);
+        assert!(pair(&net, viewer1, source).incoming.is_empty());
+
+        // Once viewer2 finishes preparing, viewer1 immediately opens its fresh direct flow on the same pair.
+        command_at(
+            &mut net,
+            viewer2,
+            json!({"type":"flow_state","pairId":v2_direct,"flowId":v2_flow,"state":"decoded"}),
+            quiet_until + 2_000,
+        );
+        assert_eq!(pair(&net, viewer1, source).id, direct_pair_id);
+        let trial2 = pair(&net, viewer1, source)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && !flow.selected)
+            .expect("viewer1's elapsed retry starts immediately when preparation becomes free")
+            .id;
+        assert_ne!(trial2, trial1);
+        assert!(pair(&net, viewer1, relay)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == service_flow && flow.selected));
+    }
+
+    // 3. Demand retirement during the quiet interval leaves no wake:
+    //    pause, unsubscribe, required-Server policy, and loss of eligibility.
+    for retirement in ["pause", "unsubscribe", "required", "direct_limit"] {
+        let (
+            mut net,
+            host,
+            viewer,
+            _service,
+            source,
+            relay,
+            _room,
+            picture,
+            _direct_pair_id,
+            service_flow,
+            _trial1,
+            expired_at,
+        ) = setup_expired_trial();
+        let retire_at = expired_at + 100;
+        let quiet_until = expired_at + SCREEN_PREPARE_MS;
+        match retirement {
+            "pause" => {
+                command_at(
+                    &mut net,
+                    host,
+                    json!({"type":"set_paused","publicationId":picture,"paused":true}),
+                    retire_at,
+                );
+            }
+            "unsubscribe" => {
+                command_at(
+                    &mut net,
+                    viewer,
+                    json!({"type":"subscribe","publicationId":picture,"enabled":false}),
+                    retire_at,
+                );
+            }
+            "required" => {
+                let endpoint = net
+                    .authority
+                    .current_connection(relay)
+                    .map(|connection_id| ServiceEndpoint { session_id: relay, connection_id });
+                net.authority
+                    .set_transit_policy(TransitPolicy::uniform(TransitMode::Required));
+                let effects = net.authority.set_service_endpoint(endpoint, retire_at);
+                accepted(net.deliver(effects));
+            }
+            "direct_limit" => {
+                // Limit source to 1 direct output (occupied by source -> service): direct shadow no longer fits.
+                command_at(
+                    &mut net,
+                    host,
+                    json!({"type":"set_screen_direct_limit","publicationId":picture,"limit":1}),
+                    retire_at,
+                );
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            expire(&mut net, quiet_until),
+            0,
+            "{retirement} must retire the quiet-interval wake"
+        );
+        assert_eq!(
+            expire(&mut net, u64::MAX),
+            0,
+            "{retirement} must leave no trailing wake"
+        );
+        if retirement == "required" || retirement == "direct_limit" {
+            assert!(pair(&net, viewer, relay)
+                .incoming
+                .iter()
+                .any(|flow| flow.id == service_flow && flow.selected));
+        }
+        assert!(net
+            .state(viewer)
+            .pairs
+            .iter()
+            .filter(|pair| pair.peer_id == source)
+            .all(|pair| pair.incoming.is_empty()));
+    }
+}
+
+#[test]
+fn three_equal_viewers_prioritize_untried_direct_comparison_before_due_retries() {
+    use piik_core::SCREEN_PREPARE_MS;
+
+    let mut net = RoomNetwork::new();
+    let required = TransitPolicy::uniform(TransitMode::Required);
+    net.authority.set_transit_policy(required);
+    let [host, v1, v2, v3, service] = std::array::from_fn(|_| Uuid::new_v4());
+    let source = join(&mut net, host, false);
+    let mut viewers = [
+        (v1, join(&mut net, v1, false)),
+        (v2, join(&mut net, v2, false)),
+        (v3, join(&mut net, v3, false)),
+    ];
+    // Sort by session ID so Plan::branches_first() deterministically orders [va, vb, vc].
+    viewers.sort_by_key(|&(_, session)| session);
+    let [(va, _), (vb, _), (vc, _)] = viewers;
+    let relay = join(&mut net, service, true);
+
+    let room = private_room(&mut net, host, va);
+    for (idx, viewer) in [vb, vc].into_iter().enumerate() {
+        let invite = net
+            .command(
+                host,
+                json!({"type":"room_invite","roomId":room,"requestId":format!("invite-fair-{idx}")}),
+            )
+            .events
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                Event::Reply { room_id: Some(_), result: ReplyResult::Invite { key }, .. } => Some(key),
+                _ => None,
+            })
+            .unwrap();
+        command(
+            &mut net,
+            viewer,
+            json!({"type":"enter_room","roomId":room,"inviteKey":invite}),
+        );
+    }
+
+    let effects = register_service_kinds(&mut net, Some(relay), required).unwrap();
+    accepted(net.deliver(effects));
+    set_preference(&mut net, host, &room, true);
+    let picture = screen(&mut net, host, va, &room);
+    for viewer in [vb, vc] {
+        command(
+            &mut net,
+            viewer,
+            json!({"type":"subscribe","publicationId":picture,"enabled":true}),
+        );
+    }
+
+    confirm_service_path(&mut net, service, host, va);
+    for viewer in [vb, vc] {
+        let hop = pair(&net, viewer, relay).id;
+        confirm_hop(&mut net, [service, viewer], hop);
+    }
+    prove_service_screen(&mut net, va, service, source, relay, picture);
+    for viewer in [vb, vc] {
+        let out = pair(&net, viewer, relay);
+        let flow_id = out
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture)
+            .expect("viewer receives service screen")
+            .id;
+        command(
+            &mut net,
+            viewer,
+            json!({"type":"flow_state","pairId":out.id,"flowId":flow_id,"state":"decoded"}),
+        );
+    }
+    let service_flow = |net: &RoomNetwork, viewer: Uuid| {
+        pair(net, viewer, relay)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && flow.selected)
+            .expect("service flow is selected")
+            .id
+    };
+    let (a_service, b_service, c_service) = (
+        service_flow(&net, va),
+        service_flow(&net, vb),
+        service_flow(&net, vc),
+    );
+
+    // Switch to Auto so all three equal-level viewers get direct pairs to source with full capacity.
+    let t0 = 1_000;
+    let endpoint = net
+        .authority
+        .current_connection(relay)
+        .map(|connection_id| ServiceEndpoint { session_id: relay, connection_id });
+    net.authority.set_transit_policy(ALL_KINDS);
+    let effects = net.authority.set_service_endpoint(endpoint, t0);
+    accepted(net.deliver(effects));
+
+    let (a_direct, b_direct, c_direct) = (
+        pair(&net, va, source).id,
+        pair(&net, vb, source).id,
+        pair(&net, vc, source).id,
+    );
+    confirm_hop_at(&mut net, [host, va], a_direct, t0);
+    confirm_hop_at(&mut net, [host, vb], b_direct, t0);
+    confirm_hop_at(&mut net, [host, vc], c_direct, t0);
+
+    let shadow = |net: &RoomNetwork, viewer: Uuid| {
+        pair(net, viewer, source)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && !flow.selected)
+            .map(|flow| flow.id)
+    };
+
+    // Viewer A runs first (t0 .. t0 + 20s), reaches Decoded only, and expires.
+    let a_trial1 = shadow(&net, va).expect("viewer A starts trial #1");
+    assert_eq!(shadow(&net, vb), None);
+    assert_eq!(shadow(&net, vc), None);
+    command_at(
+        &mut net,
+        va,
+        json!({"type":"flow_state","pairId":a_direct,"flowId":a_trial1,"state":"decoded"}),
+        t0 + 500,
+    );
+
+    // At t1 (t0 + 20s): A expires (retry_after = t2) and B starts (t1 .. t2).
+    let t1 = t0 + SCREEN_PREPARE_MS;
+    assert!(expire(&mut net, t1) > 0);
+    assert_eq!(shadow(&net, va), None);
+    assert_eq!(service_flow(&net, va), a_service);
+    let b_trial1 = shadow(&net, vb).expect("viewer B starts trial #1");
+    assert_eq!(shadow(&net, vc), None);
+    command_at(
+        &mut net,
+        vb,
+        json!({"type":"flow_state","pairId":b_direct,"flowId":b_trial1,"state":"decoded"}),
+        t1 + 500,
+    );
+
+    // At t2 (t0 + 40s): B expires (retry_after = t2 + 20s) right as A's quiet interval becomes due.
+    // Untried viewer C must be chosen before due retry A so A/B alternation never starves C.
+    let t2 = t1 + SCREEN_PREPARE_MS;
+    assert!(expire(&mut net, t2) > 0);
+    assert_eq!(shadow(&net, va), None);
+    assert_eq!(shadow(&net, vb), None);
+    assert_eq!(service_flow(&net, va), a_service);
+    assert_eq!(service_flow(&net, vb), b_service);
+    assert_eq!(service_flow(&net, vc), c_service);
+    let c_trial1 = shadow(&net, vc).expect("untried viewer C must get its fresh direct flow");
+
+    // While C owns the single publication operation, elapsed retry A must not spin route wakes.
+    assert_eq!(expire(&mut net, t2 + 1), 0);
+    assert_eq!(expire(&mut net, t2 + 100), 0);
+
+    // Decoded keeps C on Server; SwitchReady promotes C to direct and retires its Server flow.
+    command_at(
+        &mut net,
+        vc,
+        json!({"type":"flow_state","pairId":c_direct,"flowId":c_trial1,"state":"decoded"}),
+        t2 + 100,
+    );
+    assert_eq!(service_flow(&net, vc), c_service);
+    assert_eq!(shadow(&net, vc), Some(c_trial1));
+
+    command_at(
+        &mut net,
+        vc,
+        json!({"type":"flow_state","pairId":c_direct,"flowId":c_trial1,"state":"switch_ready"}),
+        t2 + 200,
+    );
+    assert!(pair(&net, vc, source)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == c_trial1 && flow.selected));
+    assert!(pair(&net, vc, relay).incoming.is_empty());
+
+    // Once C completes, earliest due retry A (due at t2) starts a fresh flow before B (due at t2 + 20s).
+    let a_trial2 = shadow(&net, va).expect("earliest due retry A starts once C finishes");
+    assert_ne!(a_trial2, a_trial1);
+    assert_eq!(service_flow(&net, va), a_service);
+    assert_eq!(shadow(&net, vb), None);
+    assert_eq!(service_flow(&net, vb), b_service);
+
+    // When A's retry expires (new retry_after = t3 + 20s), B (due at t2 + 20s <= t3) goes next.
+    let t3 = t2 + 200 + SCREEN_PREPARE_MS;
+    assert!(expire(&mut net, t3) > 0);
+    assert_eq!(shadow(&net, va), None);
+    let b_trial2 = shadow(&net, vb).expect("earliest due retry B starts after A's retry expires");
+    assert_ne!(b_trial2, b_trial1);
+    assert_eq!(service_flow(&net, vb), b_service);
+}

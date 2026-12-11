@@ -214,7 +214,7 @@ function qualityLimitationDurationsValue(
 }
 
 /** A sender's outbound video at one reading, kept to measure the next window from. */
-export type OutboundDurations = {
+type OutboundDurations = {
   timestamp: number;
   rows: ReadonlyMap<string, { durations: QualityLimitationDurations; timestamp: number }>;
 };
@@ -303,20 +303,6 @@ export function bandwidthLimited(
   const window: LimitedWindow | null =
     previous && limited !== null ? [Math.round(previous.timestamp), Math.round(reading.timestamp), limited] : null;
   return { window, sample: { ...reading, held, window } };
-}
-
-/**
- * Whether the encoder held the picture down for its own load through the whole
- * time between two readings of a sender. Null where the readings cannot tell.
- */
-export function encoderLoaded(
-  report: RTCStatsReport,
-  previous: OutboundDurations | undefined,
-): { loaded: boolean | null; reading: OutboundDurations | undefined } {
-  const { told, reduced, reading } = outboundWindow(report, previous);
-  return reading.rows.size
-    ? { loaded: told ? reduced.has("cpu") : null, reading }
-    : { loaded: null, reading: undefined };
 }
 
 function nativeEdgeQualityState(
