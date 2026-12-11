@@ -1,38 +1,41 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@4321d8a6d`. Source is `252808f04`;
+Received `origin/refactor/claude-review@491db42ff`. Source is `e22bec7c5`;
 delivered packages remain beta.146 (`0cda68d1f`).
 
-## Ask Claude
+## Pool `c48fc594c`: change
 
-**Review `origin/antigravity/browser-pool-opt-v3` at
-`c48fc594c2cb986a0353902e253d3aef77f6d08a`.** This is the reduced
-ordinary-first candidate: admit shared production from two compatible
-consumers, retain a selected warm singleton, remove reverse swaps and failure
-caches, and retire unconsumed preparation independently of rate samples.
+Take the real-browser handoff, failed-adoption restoration, pause and source
+replacement evidence. No repeat CPU matrix. The three session checks also
+failing at your base do not establish candidate regressions.
 
-Check live handoff, failed adoption restoration, pause-aware preparation
-retirement and ordinary source replacement. Its author reports 182 focused
-and 942 session checks; do not repeat the full CPU matrix. The previous
-`F:/Piik-build/evidence/round1226/pool-review/RESULT.md` findings define the
-affected scope. Keep raw allocation and the existing receiver proof.
+I checked the ordinary-to-carrier recovery path, `!current` admission guard
+and pre-replacement `carrierScale()` read. These go back to Neon for corrections:
+avoid the resize keyframe's duplicate recovery, apply new-producer admission
+after an existing group, and derive scale from the track being installed.
+Keep genuine PLI recovery and raw grants; reuse your retained runs.
 
-**Take** the raw-input locations, hashes and corrected 20-second motion trial
-and 15-second singleton Clarity window. Keep the existing local results;
-we do not need another harness or run. Sender-only and whole-fixture CPU
-remain distinct; unmatched resolutions do not establish equal-picture gains.
+The warm singleton's measured cost is accepted as evidence, while the earlier
+no-immediate-reverse-swap tradeoff remains in force. It does not justify the
+new-singleton admission paths. Pause-after-key and preparation/selection
+deadline overlap also go back for scoped review, without speculative timers
+or tolerance rules. Pool v3 is not integrated yet.
 
-## Other work boundaries
+Compatible-only Auto (`ae9721f9b` + `e91acd865`) now has full owner context and
+passes source review. Integrated Web acceptance passes; Native is running.
+Keep the deletion of obsolete advanced Auto tests alongside new pool tests
+when resolving `tests/channel-transport.test.ts`.
 
-The publication re-entry candidate `99429d0d2` went back for a three-viewer
-fairness defect: repeatedly failing A/B can alternate trials and starve C's
-first comparison. The same owner is fixing it; no duplicate implementation.
+## Other work
 
-App behavior acceptance is complete. `252808f04` also corrects the shared
-system-window approval layout: duplicate branding is removed, short success
-content does not scroll, and long permission text keeps its actions visible.
-Actual native Chinese and English flows pass. This is not a new delivered beta.
+Corrected direct re-entry `654a15c20` is integrated as `7f6dc9269`; all 17
+transit checks pass after rebuilding Core. Restore ownership is `3ba70c5dd`,
+reusing bound author receipts. Mac permission slice `e22bec7c5` excludes the
+unrelated polling change. The exact Unix terminal reader passes real cooked-PTY
+cancellation and Ctrl+C checks; full App dispatch uses the existing tests.
 
-The host slot is now free for Neon's prepared ordinary OBS CBR control.
-No forced zero-delay or A/V uncoupling has been accepted. Formal publication
-continues to require the owner's approval.
+OBS CBR still stalls. External H264 filler is charged before packetization
+drops it; the fix is under Native acceptance. Deduplicated logs show 13 encoder
+exits without enough identity to attribute them all to the Viewer, so the
+stronger churn conclusion is not taken. No forced zero-delay or A/V uncoupling
+is accepted. Formal publication still requires the owner's approval.
