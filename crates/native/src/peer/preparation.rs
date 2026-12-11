@@ -10,7 +10,7 @@ use futures_util::{
 use piik_core::wire::{UdpObservation as Observation, UdpWindow};
 use piik_nat::{
     mapping::{Sample, Unusable, Window},
-    plan::{part, tell, Part, Told, MEET_SOCKETS, READY_SOCKETS, SURVEY_EVERY_MS, SURVEY_SOCKETS},
+    plan::{part, tell_with_window_limit, Part, Told, MEET_SOCKETS, READY_SOCKETS, SURVEY_EVERY_MS, SURVEY_SOCKETS},
 };
 use piik_core::{
     udp::StunServer,
@@ -507,11 +507,11 @@ impl SurveyReading {
         let observed_ports = endpoints.iter().map(SocketAddrV4::port).collect::<Vec<_>>();
         let horizon_ms = (began.elapsed() + OPENING_LEAD)
             .as_millis().try_into().unwrap_or(u32::MAX);
-        match tell(samples, horizon_ms) {
+        match tell_with_window_limit(samples, horizon_ms, Observation::NAMED_WINDOWS) {
             Ok(Told::Named { windows, meet }) => {
                 let named = Observation::Named {
                     address, observed_ports: observed_ports.clone(),
-                    windows: windows.iter().take(Observation::NAMED_WINDOWS)
+                    windows: windows.iter()
                         .map(|window| UdpWindow { first: window.first, step: window.step, count: window.count }).collect(),
                     meet,
                 };
@@ -4039,10 +4039,12 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn mapping_surveys_keep_stable_named_and_irregular_observations_distinct() -> Result<()> {
-        let kinds: [(&str, fn(usize, usize, usize) -> u16); 5] = [
+        let kinds: [(&str, fn(usize, usize, usize) -> u16); 7] = [
             ("one port", |_, _, _| 42000),
             ("one counter", |_, all, _| 42000 + 2 * all as u16),
             ("one counter, counting down", |_, all, _| 42000 - 2 * all as u16),
+            ("one counter, wrapping up", |_, all, _| 1024 + ((64462 + 2 * all) % 64512) as u16),
+            ("one counter, wrapping down", |_, all, _| 1024 + (48 - 2 * all as i32).rem_euclid(64512) as u16),
             ("a counter for each destination", |destination, _, toward| 42000 + 5000 * destination as u16 + toward as u16),
             ("draws", |_, all, _| 1024 + (all * 40503 % 64000) as u16),
         ];
@@ -4062,6 +4064,11 @@ pub(super) mod tests {
                 ("one counter, counting down", _, Told::Named { windows, meet }) => {
                     assert!(windows.iter().any(|window| window.holds(next(-2))), "{windows:?}");
                     assert!((reach(-2)..=next(-2)).contains(&meet), "{meet}");
+                }
+                ("one counter, wrapping up" | "one counter, wrapping down", _, Told::Named { windows, .. }) => {
+                    assert!(observation.valid(), "{observation:?}");
+                    assert!(windows.iter().any(|window| window.holds(65534)), "{windows:?}");
+                    assert!(windows.iter().any(|window| window.holds(1024)), "{windows:?}");
                 }
                 ("a counter for each destination" | "draws", Observation::Irregular { .. }, _) => {}
                 _ => panic!("{name}: {observation:?}"),

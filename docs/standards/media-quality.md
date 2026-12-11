@@ -437,13 +437,19 @@ derived representations from current bandwidth demand; a moving bitrate is
 not codec incompatibility. Allocation failure affects that representation's
 consumers under the existing failure boundary. Selecting Auto during Native
 sharing retains the compatible capture codec and updates which output
-representations may be tried. The first public release
-includes automatic codec/execution changes under load and AV1/HEVC sending
-through Browser and supported platform adapters. Use mature implementations
-and actual encoder/receiver capabilities; device labels do not establish
-availability. A compatible software path is required when hardware encoding
-is unavailable. The load-aware switching policy, remaining platform paths and
-physical-device acceptance remain unfinished; [TODO](../todo.md#now) tracks them.
+representations may be tried. The first public release includes automatic
+encoder selection, provider-failure fallback, the existing quality and codec
+adaptation, and AV1/HEVC sending through Browser and supported platform adapters.
+Use mature implementations and actual encoder/receiver capabilities; device
+labels do not establish availability. A compatible software path is required
+when hardware encoding is unavailable.
+
+Load adaptation uses the current encoder and the accepted RTC/encoder policy
+to adjust bitrate, frame rate and resolution, alongside the existing
+software-AV1-to-H264 return. Piik does not switch hardware/software providers
+merely because load changes. Buffering changes must account for their effect on
+end-to-end latency. Platform and physical-device acceptance remain open;
+[TODO](../todo.md#now) tracks them.
 
 ## Framework-Owned Adaptation
 

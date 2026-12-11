@@ -18,7 +18,7 @@
 //! from the named ports to the whole range. A wrong name adds packets and time before that range;
 //! the active deadline still applies. Two sides that meet on named ports and miss have what they
 //! had before, no prepared path.
-use crate::mapping::{made, replay, Allocator, Holdout, Model, Sample, Unusable, Window};
+use crate::mapping::{made, replay_with_window_limit, Allocator, Holdout, Model, Sample, Unusable, Window};
 
 /// The packets a searching side spends on named ports before the whole range, and the budget a
 /// survey's own mappings are judged with.
@@ -55,13 +55,18 @@ pub enum Told {
 
 /// Reads what to tell a peer from a survey, for sockets opened `lead_ms` after the survey began.
 pub fn tell(samples: &[Sample], lead_ms: u32) -> Result<Told, Unusable> {
+    tell_with_window_limit(samples, lead_ms, usize::MAX)
+}
+
+/// Reads an observation under the adapter's limit on linear windows.
+pub fn tell_with_window_limit(samples: &[Sample], lead_ms: u32, window_limit: usize) -> Result<Told, Unusable> {
     let model = Model::read(samples)?;
     if let Allocator::Point { port, .. } = model.allocator {
         return Ok(Told::Point(port));
     }
-    let judged = replay(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS);
+    let judged = replay_with_window_limit(&made(samples), KNOWN_BEFORE, Holdout::Address, NAMED_PACKETS, window_limit);
     let all = judged.held + judged.missed + judged.no_aim;
-    let windows = model.aim(lead_ms, NAMED_PACKETS);
+    let windows = model.aim_with_window_limit(lead_ms, NAMED_PACKETS, window_limit);
     Ok(match model.meet(lead_ms, MEET_SOCKETS) {
         Some(meet) if all >= JUDGED && judged.held * 3 >= all * 2 && !windows.is_empty() => Told::Named { windows, meet },
         _ => Told::Unnamed,
