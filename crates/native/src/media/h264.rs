@@ -214,6 +214,40 @@ pub(crate) fn nals(bytes: &[u8]) -> Result<impl Iterator<Item = &[u8]>> {
     }))
 }
 
+pub(crate) fn strip_filler(bytes: &mut Vec<u8>) -> Result<()> {
+    use rtc_rtp::codec::h264::{ANNEXB_NALUSTART_CODE, FILLER_NALU_TYPE, NALU_TYPE_BITMASK};
+
+    // The RTP depacketizer uses four-byte prefixes. Use nals() to find
+    // headers, then take boundaries from the original AU to keep zero octets.
+    let mut filler = Vec::new();
+    {
+        let start = |nal: &[u8]| {
+            nal.as_ptr() as usize - bytes.as_ptr() as usize - ANNEXB_NALUSTART_CODE.len()
+        };
+        let mut units = nals(bytes)?.peekable();
+        while let Some(nal) = units.next() {
+            if nal[0] & NALU_TYPE_BITMASK == FILLER_NALU_TYPE {
+                filler.push(start(nal)..units.peek().map_or(bytes.len(), |next| start(next)));
+            }
+        }
+    }
+    if filler.is_empty() {
+        return Ok(());
+    }
+    let mut from = 0;
+    let mut to = 0;
+    for range in filler {
+        if from != to {
+            bytes.copy_within(from..range.start, to);
+        }
+        to += range.start - from;
+        from = range.end;
+    }
+    bytes.copy_within(from.., to);
+    bytes.truncate(to + bytes.len() - from);
+    Ok(())
+}
+
 fn delimiter(bytes: &[u8]) -> Option<(usize, usize)> {
     let at = bytes.windows(3).position(|prefix| prefix == [0, 0, 1])?;
     let mut start = at;

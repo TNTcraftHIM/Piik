@@ -250,6 +250,7 @@ async fn receive_track(
     let ssrc = track.first_ssrc;
     let codec = track.first_codec.rtp_codec.clone();
     anyhow::ensure!(supported(&codec, kind), "external_codec_unsupported");
+    let h264 = codec.mime_type.eq_ignore_ascii_case("video/H264");
     let mut video_admission = (kind == MediaKind::Video)
         .then(|| VideoInputAdmission { source: id, count: 0 });
     let report = track.report(ssrc);
@@ -321,7 +322,12 @@ async fn receive_track(
                     }
                     let input = incoming.as_mut().unwrap();
                     input.push(sequence, time, packet);
-                    while let Some(frame) = input.pop()? {
+                    while let Some(mut frame) = input.pop()? {
+                        if h264 {
+                            // The RTP payloader omits filler. Charge only the picture
+                            // that can be forwarded, while SDK ingress counts the wire.
+                            crate::media::h264::strip_filler(&mut frame.bytes)?;
+                        }
                         let admission = video_admission.as_mut().unwrap();
                         admission.count += 1;
                         if first {
@@ -930,7 +936,8 @@ mod tests {
             let audio_source = driver.sources.values().find(|source| source.kind == MediaKind::Audio).unwrap().id.to_string();
             #[cfg(any(target_os="windows",target_os="linux",target_os="macos"))]
             assert!(driver.derived.contains_key(&prepared.lease.id));
-            let output = driver.sources[&prepared.lease.id].video().unwrap().subscribe();
+            let feed = driver.sources[&prepared.lease.id].video().unwrap().clone();
+            let output = feed.subscribe();
             for keyframe in [true, false] {
                 frame += 1;
                 let timestamp = frame * 1800;
@@ -973,6 +980,50 @@ mod tests {
                     }
                 }
             }
+            // Bypass the H264 RTP payloader, which already discards filler. The
+            // external sender may put it on the wire as its own NAL packets.
+            const FILLER_BYTES: usize = 1_000;
+            const FILLER_PACKETS: usize = 12;
+            let mut filler = vec![0xff; FILLER_BYTES];
+            filler[0] = rtc_rtp::codec::h264::FILLER_NALU_TYPE;
+            filler[FILLER_BYTES - 1] = 0x80;
+            let picture_id = frame + 1;
+            let mut picture = video_payloads(&h264(), picture_id, false)?;
+            let tail = picture.last_mut().context("empty H264 fixture picture")?;
+            let mut with_zero_word = tail.to_vec();
+            with_zero_word.extend_from_slice(&[0, 0]);
+            *tail = with_zero_word.into();
+            let mut received_pictures = Vec::new();
+            for padded in [false, true] {
+                frame += 1;
+                let mut payloads = picture.clone();
+                if padded {
+                    payloads.extend(std::iter::repeat_n(bytes::Bytes::from(filler.clone()), FILLER_PACKETS));
+                }
+                let count = payloads.len();
+                let packets = payloads.into_iter().enumerate().map(|(index, payload)| rtp::Packet {
+                    header: rtp::header::Header { marker: index + 1 == count, timestamp: frame * 1800, ..Default::default() },
+                    payload,
+                }).collect();
+                send(&sender, video, packets, Instant::now(), &video_writable).await?;
+                loop {
+                    let received = output.recv().await.context("external video ended")?;
+                    let mut nals = crate::media::h264::nals(&received.bytes)?;
+                    if nals.any(|nal| nal.ends_with(&picture_id.to_be_bytes())) {
+                        drop(nals);
+                        received_pictures.push(received);
+                        break;
+                    }
+                }
+            }
+            assert_eq!(received_pictures[0].bytes, received_pictures[1].bytes);
+            assert!(received_pictures[0].bytes.ends_with(&[0, 0]));
+            assert!(received_pictures[0].presentation_time < received_pictures[1].presentation_time);
+            // Both pictures cost the same to forward. Even including the
+            // setup frames, the cost window stays well below filler alone.
+            let supply = feed.bitrate(Instant::now() + Duration::from_secs(1))
+                .context("external forwarding cost")?;
+            assert!((1..50_000).contains(&supply), "external forwarding cost: {supply}");
             // Keep the real sender alive but stop offering frames. Its next
             // RTCP report must still produce an in-flight admission sample.
             let video_source = prepared.lease.id.to_string();
@@ -993,6 +1044,7 @@ mod tests {
             let audio_input = inputs.iter().find(|input| input["sourceId"] == audio_source)
                 .context("audio source SDK sample")?;
             assert_eq!(video_input["media"], "video");
+            assert!(video_input["bytes"].as_u64().unwrap_or(0) >= (FILLER_BYTES * FILLER_PACKETS) as u64);
             assert_eq!(audio_input["media"], "audio");
             assert!(video_input["connectionId"].is_string());
             assert_eq!(video_input["connectionId"], audio_input["connectionId"]);
