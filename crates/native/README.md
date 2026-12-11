@@ -217,6 +217,22 @@ the returned payload pointer, as required by the [Android NDK output buffer cont
 Remove all three overrides and the local crate when a published binding
 provides this behavior across supported Android API levels.
 
+## SOCKS5 Connector
+
+Native, Server and Android share the local `hyper-util` 0.1.21 patch in
+`native/third_party/hyper-util`. The source comes from the [published crate](https://crates.io/crates/hyper-util/0.1.21)
+(SHA-256 `ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff`)
+at [upstream commit `23a8689`](https://github.com/hyperium/hyper-util/tree/23a868965964c1d6bb1b94f30ba4c420a4bebe7c),
+with its MIT license. The connector reuses its SOCKS5 send buffer after each
+request and supports the full protocol lengths for username, password and
+destination. Reqwest and Native resolve to this same crate.
+
+Remove the local crate and all three workspace overrides once a published
+release passes the public connector regressions for maximum-length credentials,
+a long destination with and without authentication, and optimistic sending.
+Refresh all three workspace lockfiles and verify Native proxy and TURN
+operation and Server outbound HTTP with that release.
+
 ## RTC Dependency
 
 Native, Server and Android use the published `rtc-rtp` and `rtc-shared` 0.21.2.
