@@ -287,7 +287,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `3449ec4b`](https://github.com/TNTcraftHIM/str0m/commit/3449ec4b5c8e559482159513450c47b5830be8b8),
+from [revision `18a3671e`](https://github.com/TNTcraftHIM/str0m/commit/18a3671eec07886f1fc415b09da80d77419fa969),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -305,6 +305,13 @@ Probe-result deadlines are consumed once, so capped discovery cannot keep
 returning an expired wakeup; later demand and valid feedback can still probe.
 Remove this repair when a published SDK preserves those behaviors and passes
 the Native demand checks. The public BWE API is unchanged.
+Before a transmit stream has a media-clock mapping, periodic RTCP uses an
+empty receiver report with SDES; sending real media enables ordinary sender
+reports. This avoids publishing a fabricated zero RTP clock. The compound
+packer preserves the leading report, as required by
+[RFC 3550](https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.2).
+Remove this correction when a release passes the public media-startup report
+regression and the Native audio/video clock checks.
 Nominating an already checked pair clears its cached keepalive deadline,
 so the nomination can be sent on the next RTC processing tick
 ([upstream #1192](https://github.com/algesten/str0m/pull/1192)).

@@ -148,11 +148,18 @@ that picture or convert it for a viewer's connection and supported format when
 the App has a compatible decoder and encoder. Changing Piik's delivery does not
 change your OBS output settings.
 
-If OBS reports **encoding overloaded**, follow its [performance
-guide](https://obsproject.com/kb/encoding-performance-troubleshooting). If OBS
-remains smooth but Piik freezes, export a Piik diagnostic report while the
-problem is happening and include the OBS statistics or log from that time.
-Say whether Piik's local preview, your viewers, or both are affected.
+**If the picture stalls**, open **View → Stats** in OBS and compare Piik's
+local preview with what a friend sees.
+
+- **OBS misses frames due to rendering or encoding lag.** In OBS **Settings → Video**,
+  lower the output resolution or frame rate. Change one setting at a time and
+  restart the stream to compare. See the [OBS performance guide](https://obsproject.com/kb/encoding-performance-troubleshooting).
+- **OBS runs smoothly but Piik's preview or a viewer's picture freezes.**
+  Export Piik diagnostics during the stall and save the OBS stats or log from
+  the same time. Note which screens froze. If you stream with constant QP (CQP),
+  stop streaming and try constant bitrate (CBR) under **Settings → Output → Streaming**.
+  Compare the same scene and leave your recording settings alone. CBR can
+  reduce bitrate swings, though individual keyframes can still be large.
 
 ## Add your microphone to a share
 

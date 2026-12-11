@@ -379,7 +379,7 @@ export const zhHant = {
   "screen.obsFailed": "OBS 輸入失敗",
   "screen.shareSettingsHelp": "調整你在{room}中的分享。",
   "screen.shareSettingsNext": "用於你接下來開始的分享。",
-  "screen.obsQualityHelp": "畫質和聲音在 OBS 中設定，觀眾的接收畫質仍會自動調整。",
+  "screen.obsQualityHelp": "請在 OBS 中調整解析度、幀率、位元率和聲音。",
   "screen.obsSettings": "OBS 連線設定",
   "screen.copyManually": "請選取內容後手動複製。",
   "screen.obsLive": "正在分享 OBS 畫面",

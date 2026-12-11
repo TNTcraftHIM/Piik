@@ -85,6 +85,14 @@ Delivery readiness and published 2.x verification have separate records.
   of the separate OBS presentation gaps.
   [SDK provenance](../crates/native/README.md#rtc-dependency)
 
+- **Media clock at startup.** With [str0m `18a3671e`](https://github.com/TNTcraftHIM/str0m/commit/18a3671eec07886f1fc415b09da80d77419fa969),
+  two negotiated SDK endpoints exchanged RR/SDES before the first Opus packet
+  and clocked sender reports afterward. The same public-API test failed on
+  `3449ec4b`. Windows Native checks passed for burst video with synchronized
+  audio, keyframe feedback and clock continuity through a warm route switch.
+  The earlier Chrome timestamp warnings omitted the SSRC, so their source and
+  any connection to the OBS decoder rejection remain unconfirmed.
+
 - **Real OBS cadence.** The reported prolonged freezes remain unresolved.
   Trusted-click controls on unchanged beta.149 used actual OBS/NVENC High
   4K30 CQP29 and visible generated motion. Ordinary forwarding had one decoder

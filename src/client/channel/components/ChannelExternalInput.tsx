@@ -46,11 +46,10 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
   return <FloatingPanel id={panelId} trigger={trigger} title="OBS / WHIP" compact
     onOpenChange={open => { if (!open) onClose(); }}>
     <div className="c3-external-input c3-obs-panel-body">
-      {error ? <>
-        <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed" unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />
-        <GuideLink topic="obs" />
-      </> : <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{state}</strong>}
-      <p>{t("screen.obsInstructions")}</p>
+      {error ? <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed" unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />
+        : <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{state}</strong>}
+      <p>{t(input.state === "live" ? "screen.obsQualityHelp" : "screen.obsInstructions")}</p>
+      <GuideLink topic="obs" />
       <ConnectionField label="Server" value={input.endpoint} />
       <ConnectionField label="Bearer Token" value={input.token} />
       <details className="c3-settings-details">

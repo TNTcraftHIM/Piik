@@ -32,6 +32,9 @@ hardware encoding is unavailable. [Engineering and delivery](#engineering-and-de
 tracks the implementation and device acceptance. ADR-0018 records controlled
 playback and recovery acceptance for the current policy. Comparisons on
 independent networks continue under [Next](#next).
+The remaining macOS AV1/HEVC and Android handset HEVC checks can follow in
+3.0.x. Keep unverified device coverage explicit. Confirmed core-path defects
+still require correction before release.
 
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
@@ -90,9 +93,9 @@ independent networks continue under [Next](#next).
   Distinguish its startup failure from the reported prolonged freezes.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
-- [ ] **Additional codecs from actual demand.** Complete the remaining
-  first-release manual AV1/HEVC acceptance on macOS and HEVC on a capable
-  Android sender and receiver. Extend the verified Android software
+- [ ] **Additional codecs from actual demand.** Follow up manual AV1/HEVC
+  acceptance on macOS and HEVC on a capable Android sender and receiver.
+  Extend the verified Android software
   AV1 selection and live return to Auto to physical providers,
   using mature encoders and actual platform capabilities, with a compatible
   software path where hardware is unavailable. Field-test the selected AV1 or HEVC family on additional Windows
@@ -509,8 +512,8 @@ independent networks continue under [Next](#next).
   proxy, TURN and outbound HTTP controls.
   [Native dependency provenance](../crates/native/README.md#socks5-connector)
   owns the patch and removal procedure.
-- [ ] **Return str0m to a published release.** Verify consent, ICE restart and
-  Native/Browser interoperability against the candidate version using the
+- [ ] **Return str0m to a published release.** Verify consent, ICE restart,
+  media-clock reports and Native/Browser interoperability using the
   [Native dependency checks](../crates/native/README.md#rtc-dependency).
 - [ ] **Return portmapper to an upstream release.** Follow
   [upstream PR #268](https://github.com/n0-computer/net-tools/pull/268), then
