@@ -1374,6 +1374,7 @@ export const en: Record<CopyKey, string> = {
   "host.previewAutoPauseHint": "Pause the local preview when switching tabs or windows; sharing continues. Turn off to watch on another monitor.",
   "host.pauseNotice": "Audio and video sharing paused",
   "host.notice.qualityApplied": "Share settings applied",
+  "host.notice.overloaded": "GPU or encoder overloaded — frame rate reduced. Try capping in-game FPS or lowering share FPS/resolution.",
 
   "host.name": "Display name",
 

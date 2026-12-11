@@ -65,6 +65,10 @@ pub enum ControlEvent {
     CaptureAudioFailed {
         publication_id: Uuid,
     },
+    CaptureOverload {
+        publication_id: Uuid,
+        overloaded: bool,
+    },
     CaptureRebound {
         previous_publication_id: Uuid,
         publication_id: Uuid,
@@ -289,6 +293,13 @@ mod tests {
             (
                 ControlEvent::CaptureAudioFailed { publication_id },
                 r#"{"publicationId":"00000000-0000-0000-0000-000000000001","type":"capture_audio_failed"}"#,
+            ),
+            (
+                ControlEvent::CaptureOverload {
+                    publication_id,
+                    overloaded: true,
+                },
+                r#"{"overloaded":true,"publicationId":"00000000-0000-0000-0000-000000000001","type":"capture_overload"}"#,
             ),
             (
                 ControlEvent::CaptureRebound {

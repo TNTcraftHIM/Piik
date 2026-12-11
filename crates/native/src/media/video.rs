@@ -246,6 +246,7 @@ struct Encoding {
     time: SourceTime,
     codec: OnceLock<RtpCodec>,
     large_h264: std::sync::atomic::AtomicBool,
+    frames: std::sync::atomic::AtomicU64,
     requests: watch::Sender<u64>,
     outputs: Mutex<Vec<Weak<Input>>>,
     changed: Arc<Notify>,
@@ -262,6 +263,7 @@ impl Video {
             time,
             codec: OnceLock::new(),
             large_h264: Default::default(),
+            frames: Default::default(),
             requests: watch::channel(0).0,
             outputs: Mutex::new(Vec::new()),
             changed,
@@ -278,8 +280,13 @@ impl Video {
     }
 
     #[cfg(feature = "capture")]
-    fn limitation(&self) -> Option<crate::capture::LimitationReading> {
+    pub(crate) fn limitation(&self) -> Option<crate::capture::LimitationReading> {
         self.0.limitation.lock().ok()?.as_ref()?()
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn written_frames(&self) -> u64 {
+        self.0.frames.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     #[cfg(feature = "capture")]
@@ -408,6 +415,9 @@ impl Video {
         self.inputs().iter().any(|input| input.needs(self))
     }
     pub fn write(&self, frame: EncodedFrame) {
+        self.0
+            .frames
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.0.rate.lock().unwrap().observe_bin(
             Instant::now(),
             frame

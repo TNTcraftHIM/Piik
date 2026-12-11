@@ -4246,6 +4246,7 @@ export class ChannelSession {
   };
 
   screenQuality = (publicationId: string) => this.screenStage(publicationId)?.screenQuality(publicationId);
+  hostOverloaded = (publicationId: string): boolean => this.app?.isCaptureOverloaded(publicationId) ?? false;
   setScreenCodec = (id: string, mode: BrowserVideoCodecMode): Promise<void> => this.action(`codec:${id}`, () =>
     this.screenStage(id)?.setScreenCodec(id, mode, this.captureLifetime.signal) ?? Promise.reject(new Error("capture_unavailable")), false);
 

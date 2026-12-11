@@ -138,6 +138,138 @@ async fn prepare(
     }
 }
 
+const OVERLOAD_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const OVERLOAD_SUSTAIN_MS: u64 = 5_000;
+const OVERLOAD_CLEAR_MS: u64 = 2_000;
+
+/// Detects sustained host GPU/encoder starvation without false positives from
+/// static screens, lower-cadence video content, or network bandwidth limits.
+#[derive(Default)]
+struct HostOverloadTracker {
+    last_limitation: Option<crate::capture::LimitationReading>,
+    last_encoded: Option<u64>,
+    last_capture: Option<(u64, u64)>,
+    overloaded_ms: u64,
+    healthy_ms: u64,
+    active: bool,
+}
+
+impl HostOverloadTracker {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn observe(
+        &mut self,
+        elapsed_ms: u64,
+        target_fps: u32,
+        needed: bool,
+        limitation: Option<crate::capture::LimitationReading>,
+        encoded_frames: u64,
+        capture_counts: Option<(u64, u64)>,
+    ) -> bool {
+        if !needed || elapsed_ms == 0 || target_fps == 0 {
+            self.reset();
+            return false;
+        }
+        let (bandwidth_delta, cpu_delta, processing_active) = match (self.last_limitation, limitation)
+        {
+            (Some(prev), Some(curr)) if prev.encoder == curr.encoder => (
+                curr.observation
+                    .durations
+                    .bandwidth
+                    .saturating_sub(prev.observation.durations.bandwidth),
+                curr.observation
+                    .durations
+                    .cpu
+                    .saturating_sub(prev.observation.durations.cpu),
+                curr.observation.processing_since.is_some(),
+            ),
+            (_, Some(curr)) => (0, 0, curr.observation.processing_since.is_some()),
+            _ => (0, 0, false),
+        };
+        self.last_limitation = limitation;
+
+        let encoded_delta = self
+            .last_encoded
+            .and_then(|prev| encoded_frames.checked_sub(prev));
+        self.last_encoded = Some(encoded_frames);
+
+        let capture_delta = match (self.last_capture, capture_counts) {
+            (Some((prev_pub, prev_wait)), Some((curr_pub, curr_wait))) => Some((
+                curr_pub.saturating_sub(prev_pub),
+                curr_wait.saturating_sub(prev_wait),
+            )),
+            _ => None,
+        };
+        self.last_capture = capture_counts;
+
+        let sample_overloaded = if bandwidth_delta > 0 {
+            false
+        } else {
+            let encoder_limited = processing_active && cpu_delta > 0;
+            let min_active_source = (u64::from((target_fps / 2).max(5)) * elapsed_ms / 1_000).max(1);
+            let target_frames = u64::from(target_fps) * elapsed_ms / 1_000;
+            let capture_starved = match (capture_delta, encoded_delta) {
+                (Some((published, handoff_waits)), Some(encoded)) => {
+                    handoff_waits > 0
+                        || (published >= min_active_source
+                            && target_frames > 0
+                            && encoded * 100 < published.min(target_frames) * 75)
+                }
+                _ => false,
+            };
+            encoder_limited || capture_starved
+        };
+
+        if sample_overloaded {
+            self.healthy_ms = 0;
+            self.overloaded_ms = self.overloaded_ms.saturating_add(elapsed_ms);
+            if self.overloaded_ms >= OVERLOAD_SUSTAIN_MS {
+                self.active = true;
+            }
+        } else {
+            self.overloaded_ms = 0;
+            if self.active {
+                self.healthy_ms = self.healthy_ms.saturating_add(elapsed_ms);
+                if self.healthy_ms >= OVERLOAD_CLEAR_MS {
+                    self.active = false;
+                    self.healthy_ms = 0;
+                }
+            }
+        }
+        self.active
+    }
+}
+
+fn capture_frame_counts(capture: &Capture) -> Option<(u64, u64)> {
+    #[cfg(target_os = "windows")]
+    {
+        capture.frame_counts()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = capture;
+        None
+    }
+}
+
+fn wants_lower_layer(demands: &[VideoDemand], high: &Video, lower_bitrate: u32) -> bool {
+    demands.iter().any(|demand| {
+        demand.rid == "q"
+            && match demand.allocation.forwarding {
+                crate::media::video::EncodingDemand::Original => true,
+                crate::media::video::EncodingDemand::Limited(bps) => bps >= lower_bitrate,
+                crate::media::video::EncodingDemand::Paused => false,
+            }
+            && demand.input.upgrade().is_some_and(|input| {
+                !input.is_closed() && !input.is_carrier_supply() && !input.is_optional_trial()
+            })
+            && (demand.codecs.is_empty()
+                || high.codec().is_some_and(|codec| demand.accepts(codec)))
+    })
+}
+
 fn install_lower(
     encodings: &mut Encodings,
     codec: VideoCodec,
@@ -218,10 +350,10 @@ pub(super) async fn run(
         encoding = Some(prepared.encoding);
         let frame = prepared.first;
         let mut low = Video::new(time.clone(), changed.clone());
-        // Keep the declared RIDs when the lower encoder is unavailable.
+        // Declare the lower RID without eagerly spawning its encoder; it starts only on demand.
         let layers = Layers::new(vec!["q".into(), "h".into()]);
         layers.insert("h".into(), frames.clone());
-        install_lower(encodings, codec, &layers, &low, capture.encode_with_execution(settings.lower_layer(), codec, execution));
+        let mut lower_failed = false;
         let source = Source {
             id: source_id, publication_id, origin: SourceOrigin::Capture(source_candidates(&capture, mode, codec, execution)), kind: MediaKind::Video,
             layers: Some(layers.clone()),
@@ -238,9 +370,36 @@ pub(super) async fn run(
         let _ = ready.take().unwrap().send(Ok(()));
         encodings.baseline(codec, encoding.take().unwrap(), frames.clone(), requests);
         let mut ended = Ok(());
+        let mut overload = HostOverloadTracker::default();
+        let mut overload_tick = tokio::time::interval(OVERLOAD_POLL_INTERVAL);
+        overload_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_overload_tick = Instant::now();
         while !encodings.pumps.is_empty() || preparing.is_some() {
             tokio::select! {
                 _ = control.video.stopped() => return Ok(()),
+                now = overload_tick.tick() => {
+                    let elapsed_ms = now
+                        .into_std()
+                        .saturating_duration_since(last_overload_tick)
+                        .as_millis() as u64;
+                    last_overload_tick = now.into_std();
+                    let next_overload = overload.observe(
+                        elapsed_ms,
+                        settings.fps,
+                        frames.needed(),
+                        frames.limitation(),
+                        frames.written_frames(),
+                        capture_frame_counts(&capture),
+                    );
+                    control.overload.send_if_modified(|current| {
+                        if *current == next_overload {
+                            false
+                        } else {
+                            *current = next_overload;
+                            true
+                        }
+                    });
+                },
                 request = changes.recv(), if preparing.is_none() => {
                     let Some(request) = request else { return Ok(()); };
                     if request.result.is_closed() { continue; }
@@ -320,12 +479,16 @@ pub(super) async fn run(
                         }
                     }
                     let (lower, lower_first) = match prepared_low {
-                        Some(prepared) => (Ok(prepared.encoding), Some(prepared.first)),
-                        None => (capture.encode_with_execution(next_settings.lower_layer(), next_codec, next_execution), None),
+                        Some(prepared) => (Some(Ok(prepared.encoding)), Some(prepared.first)),
+                        None if wants_lower_layer(&next, &target, next_settings.lower_layer().bitrate) => (
+                            Some(capture.encode_with_execution(next_settings.lower_layer(), next_codec, next_execution)),
+                            None,
+                        ),
+                        None => (None, None),
                     };
-                    if encoding_changed && low.needed() && lower.is_err() {
+                    if encoding_changed && low.needed() && matches!(lower, Some(Err(_))) {
                         let _ = stop(prepared.encoding).await;
-                        let _ = request.result.send(Err(lower.err().unwrap()));
+                        let _ = request.result.send(Err(lower.unwrap().err().unwrap()));
                         continue;
                     }
                     if family_changed {
@@ -346,7 +509,13 @@ pub(super) async fn run(
                     settings = next_settings;
                     encodings.baseline(codec, prepared.encoding, frames.clone(), frames.requests());
                     layers.insert("h".into(), frames.clone());
-                    install_lower(encodings, codec, &layers, &low, lower);
+                    lower_failed = false;
+                    if let Some(lower) = lower {
+                        lower_failed = lower.is_err();
+                        install_lower(encodings, codec, &layers, &low, lower);
+                    } else {
+                        layers.remove("q");
+                    }
                     control.video_settings.send_replace(settings);
                     publish_formats(&published_source, &route, &frames, candidates).await;
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow(), std::time::Instant::now());
@@ -355,6 +524,10 @@ pub(super) async fn run(
                     }).await;
                     if let Some(first) = lower_first { low.write(first); }
                     frames.write(prepared.first);
+                    overload.reset();
+                    control.overload.send_if_modified(|current| {
+                        if !*current { false } else { *current = false; true }
+                    });
                     control.encoding.send_replace(Some((codec, mode, execution)));
                     if let Some(output) = route.borrow().as_ref() { output.bandwidth.notify_one(); }
                     for (video, result) in failed {
@@ -365,7 +538,22 @@ pub(super) async fn run(
                 },
                 update = demands.changed() => {
                     if update.is_err() { return Ok(()); }
-                    let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow_and_update(), std::time::Instant::now());
+                    let raw = demands.borrow_and_update().clone();
+                    let now = std::time::Instant::now();
+                    if !wants_lower_layer(&raw, &frames, settings.lower_layer().bitrate) {
+                        lower_failed = false;
+                    } else if !encodings.has_supplied() && !lower_failed {
+                        low = Video::new(time.clone(), changed.clone());
+                        let candidate = capture.encode_with_execution(settings.lower_layer(), codec, execution);
+                        lower_failed = candidate.is_err();
+                        install_lower(encodings, codec, &layers, &low, candidate);
+                        if encodings.has_supplied() {
+                            if let Some(output) = route.borrow().as_ref() {
+                                output.bandwidth.notify_one();
+                            }
+                        }
+                    }
+                    let next = current_demands(published_source.borrow().as_ref().unwrap(), &raw, now);
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {
                         encode_granted(&capture, settings, bitrate, target, execution)
                     }).await;
@@ -377,6 +565,9 @@ pub(super) async fn run(
                 _ = changed.notified() => {},
                 Some((video, result)) = encodings.pumps.next(), if !encodings.pumps.is_empty() => {
                     if let Some(result) = encodings.retired_or_failed(&video, result) {
+                        if video.same(&low) {
+                            lower_failed = true;
+                        }
                         report_failure(&route, &control.video, source_id, video, &layers, startup_codec(&result)).await?;
                         ended = result;
                     }
@@ -385,6 +576,11 @@ pub(super) async fn run(
             // Adoption/closure can retire an encoder, but never retries a failed
             // allocation. Only a real change to demands starts another attempt.
             encodings.retire_unused();
+            if encodings.retire_unused_supplied(&layers) {
+                if let Some(output) = route.borrow().as_ref() {
+                    output.bandwidth.notify_one();
+                }
+            }
         }
         ended
     }.await;
@@ -393,6 +589,9 @@ pub(super) async fn run(
             log::warn!(target: "piik.capture", "Capture ended: {error:#}");
         }
     }
+    control.overload.send_if_modified(|current| {
+        if !*current { false } else { *current = false; true }
+    });
     control.stop();
     if let Some(preparing) = preparing.take() {
         let (request, prepared, ..) = preparing.await;
@@ -578,8 +777,219 @@ mod tests {
             }
         })
         .await?;
+        assert!(encodings.has_supplied());
+        // While a reader needs the lower layer, retirement keeps it alive.
+        assert!(!encodings.retire_unused_supplied(&layers));
+        assert!(encodings.has_supplied());
+        drop(newcomer);
+        incumbent.set_active(false);
+        // Once zero readers remain, the demand-driven lower layer retires and preserves the RID.
+        assert!(encodings.retire_unused_supplied(&layers));
+        assert!(!encodings.has_supplied());
+        let retired_inventory = layers.snapshot();
+        assert_eq!(retired_inventory[0].0, "q");
+        assert!(retired_inventory[0].1.is_none());
+        assert!(retired_inventory[1].1.as_ref().unwrap().same(&high));
         encodings.stop().await;
         Ok(())
+    }
+
+    #[test]
+    fn wants_lower_layer_requires_active_compatible_layered_demand() -> Result<()> {
+        use crate::media::{
+            encodings::EncodingRequest,
+            video::{EncodingDemand, Input, VideoAllocation},
+            RtpCodecParameters,
+        };
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let changed = Arc::new(Notify::new());
+        let high = Video::new(time.clone(), changed.clone());
+        let h264 = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        let vp8 = RtpCodec {
+            mime_type: "video/VP8".into(),
+            clock_rate: 90_000,
+            ..Default::default()
+        };
+        high.set_codec(h264.clone())?;
+        let input = Input::new(time, changed);
+        let demand = |rid: &str, forwarding: EncodingDemand, codec: RtpCodec| VideoDemand {
+            codecs: vec![RtpCodecParameters {
+                rtp_codec: codec,
+                payload_type: 108,
+            }]
+            .into(),
+            can_receive_large_h264: false,
+            allocation: VideoAllocation {
+                forwarding,
+                encoder_bps: 2_000_000,
+            },
+            output: Uuid::new_v4(),
+            rid: rid.into(),
+            input: Arc::downgrade(&input),
+            encoding: EncodingRequest::Forward,
+            source: None,
+        };
+        let lower_bitrate = 1_250_000;
+        // 1-to-1 single-RID viewers (unconstrained or constrained) never spawn the "q" layer.
+        assert!(!wants_lower_layer(&[], &high, lower_bitrate));
+        assert!(!wants_lower_layer(
+            &[demand("", EncodingDemand::Original, h264.clone())],
+            &high,
+            lower_bitrate
+        ));
+        assert!(!wants_lower_layer(
+            &[demand("", EncodingDemand::Limited(2_000_000), h264.clone())],
+            &high,
+            lower_bitrate
+        ));
+        // Paused, codec-incompatible, or under-budget "q" demands do not spawn "q".
+        assert!(!wants_lower_layer(
+            &[demand("q", EncodingDemand::Paused, h264.clone())],
+            &high,
+            lower_bitrate
+        ));
+        assert!(!wants_lower_layer(
+            &[demand("q", EncodingDemand::Original, vp8)],
+            &high,
+            lower_bitrate
+        ));
+        assert!(!wants_lower_layer(
+            &[demand("q", EncodingDemand::Limited(800_000), h264.clone())],
+            &high,
+            lower_bitrate
+        ));
+        // Active compatible "q" demands (Original or Limited >= lower_bitrate) spawn "q".
+        assert!(wants_lower_layer(
+            &[demand("q", EncodingDemand::Original, h264.clone())],
+            &high,
+            lower_bitrate
+        ));
+        assert!(wants_lower_layer(
+            &[demand("q", EncodingDemand::Limited(lower_bitrate), h264.clone())],
+            &high,
+            lower_bitrate
+        ));
+        // Closed inputs do not spawn "q".
+        input.close();
+        assert!(!wants_lower_layer(
+            &[demand("q", EncodingDemand::Original, h264)],
+            &high,
+            lower_bitrate
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn host_overload_tracker_flags_sustained_gpu_or_cpu_starvation_and_recovers() {
+        use crate::capture::{LimitationDurations, LimitationObservation, LimitationReading};
+
+        let reading = |encoder, none, bandwidth, cpu, processing_since| {
+            Some(LimitationReading {
+                encoder,
+                observation: LimitationObservation {
+                    durations: LimitationDurations { none, bandwidth, cpu },
+                    processing_since,
+                },
+            })
+        };
+
+        // Static screen or lower-FPS video never triggers overload.
+        let mut tracker = HostOverloadTracker::default();
+        let mut published = 0u64;
+        let mut encoded = 0u64;
+        for sec in 1..=10 {
+            published += if sec <= 5 { 1 } else { 24 };
+            encoded += if sec <= 5 { 1 } else { 24 };
+            assert!(!tracker.observe(1_000, 60, true, reading(1, sec * 1_000, 0, 0, None), encoded, Some((published, 0))));
+        }
+
+        // Network bandwidth limitation suppresses host-overload warning even if cadence drops.
+        for sec in 11..=18 {
+            published += 60;
+            encoded += 20;
+            assert!(!tracker.observe(
+                1_000,
+                60,
+                true,
+                reading(1, 10_000, (sec - 10) * 1_000, 0, None),
+                encoded,
+                Some((published, 0)),
+            ));
+        }
+
+        // Sustained capture-to-encode starvation (60 fps captured, 20 fps encoded, 0 bandwidth limit)
+        // triggers at 5 s (not earlier) and clears after 2 s of healthy cadence.
+        for sec in 1..=4 {
+            published += 60;
+            encoded += 20;
+            assert!(
+                !tracker.observe(
+                    1_000,
+                    60,
+                    true,
+                    reading(1, 10_000 + sec * 1_000, 8_000, 0, None),
+                    encoded,
+                    Some((published, 0)),
+                ),
+                "transient starvation at {sec}s must not trigger before 5s"
+            );
+        }
+        published += 60;
+        encoded += 20;
+        assert!(tracker.observe(
+            1_000,
+            60,
+            true,
+            reading(1, 15_000, 8_000, 0, None),
+            encoded,
+            Some((published, 0)),
+        ));
+        // 1 healthy second holds steady (no flicker), 2nd healthy second clears cleanly.
+        published += 60;
+        encoded += 58;
+        assert!(tracker.observe(
+            1_000,
+            60,
+            true,
+            reading(1, 16_000, 8_000, 0, None),
+            encoded,
+            Some((published, 0)),
+        ));
+        published += 60;
+        encoded += 59;
+        assert!(!tracker.observe(
+            1_000,
+            60,
+            true,
+            reading(1, 17_000, 8_000, 0, None),
+            encoded,
+            Some((published, 0)),
+        ));
+
+        // Encoder-reported CPU limitation (cross-platform, without Windows capture counts)
+        // also triggers after 5 s and clears immediately when paused/unneeded.
+        let mut cpu_tracker = HostOverloadTracker::default();
+        assert!(!cpu_tracker.observe(1_000, 30, true, reading(2, 0, 0, 0, Some(0)), 0, None));
+        for sec in 1..=4 {
+            assert!(!cpu_tracker.observe(
+                1_000,
+                30,
+                true,
+                reading(2, 0, 0, sec * 1_000, Some(0)),
+                sec * 15,
+                None,
+            ));
+        }
+        assert!(cpu_tracker.observe(
+            1_000,
+            30,
+            true,
+            reading(2, 0, 0, 5_000, Some(0)),
+            75,
+            None,
+        ));
+        assert!(!cpu_tracker.observe(1_000, 30, false, reading(2, 0, 0, 6_000, Some(0)), 75, None));
     }
 
     #[tokio::test]

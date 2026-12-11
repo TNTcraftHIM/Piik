@@ -173,6 +173,7 @@ async fn browser_handoff_ready_waits_for_native_audio_installation_and_rejects_c
             audio: None,
             audio_error: None,
             ended: None,
+            overload: None,
             remote: None,
             input_state: None,
             control: None,
@@ -215,6 +216,7 @@ async fn retained_capture_transfers_its_single_completion_to_the_new_lease() {
             audio: None,
             audio_error: None,
             ended: None,
+            overload: None,
             remote: None,
             input_state: None,
             #[cfg(feature = "capture")]

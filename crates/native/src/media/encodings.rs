@@ -333,6 +333,18 @@ impl Encodings {
         let requests = video.requests();
         self.supplied = Some(self.entry(encoding, video, EncodingRequest::Forward, codec, requests, None));
     }
+    pub fn has_supplied(&self) -> bool {
+        self.supplied.is_some()
+    }
+    pub fn retire_unused_supplied(&mut self, layers: &super::video::Layers) -> bool {
+        if self.supplied.as_ref().is_some_and(|e| !e.video.needed()) {
+            let entry = self.supplied.take().unwrap();
+            layers.retire(&entry.video);
+            entry.retire();
+            return true;
+        }
+        false
+    }
     /// `external` is the decoder's selected upstream Input. Forward demands
     /// reuse their supplied feed; Encode requests allocate a compatible output.
     /// Only real demand changes call this method. Adoption merely retires unused

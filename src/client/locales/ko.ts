@@ -1360,6 +1360,7 @@ export const ko = {
   "host.previewAutoPauseHint": "탭이나 창을 바꾸면 로컬 미리보기를 일시 중지해요. 공유는 계속돼요. 다른 모니터에서 보려면 이 옵션을 끄세요.",
   "host.pauseNotice": "영상 및 소리 공유 일시 중지됨",
   "host.notice.qualityApplied": "공유 설정 적용됨",
+  "host.notice.overloaded": "GPU 또는 인코더 부하가 높아 프레임률이 제한됐어요. 게임 FPS를 제한하거나 공유 FPS·해상도를 낮춰 보세요.",
 
   "host.name": "표시 이름",
 

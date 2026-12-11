@@ -228,6 +228,7 @@ export interface ChannelActions {
   screenEncodingExecutionEditable(publicationId: string): boolean;
   setScreenEncodingExecution(publicationId: string, execution: EncodingExecution): Promise<void>;
   screenQuality(publicationId: string): { applied: QualityProfile; requested: QualityProfile } | undefined;
+  hostOverloaded?(publicationId: string): boolean;
   /** `formats`: the formats this share's encoder can send. */
   screenCodec(publicationId: string): { mode: BrowserVideoCodecMode; primary?: BrowserVideoCodec; formats?: readonly SenderVideoCodec[]; editable?: boolean } | undefined;
   setScreenCodec(id: string, mode: BrowserVideoCodecMode): Promise<void>;

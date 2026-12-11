@@ -1066,6 +1066,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             avatar: userProfile(state, channel.profiles, publication.userId)?.avatar ?? undefined,
             audience: state ? screenAudience(state, publication, channel.profiles, channel.nativePreparation) : [],
             roomName: nameOfRoom(publication.roomId), owned: channel.ownedScreens.has(publication.id), localSource: channel.localScreens.has(publication.id),
+            hostOverloaded: channel.ownedScreens.has(publication.id) && !!channel.hostOverloaded?.(publication.id),
             shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: PublicationActions, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
               roomId={publication.roomId} target={{ kind: "screen", id: publication.id }} title={screenTitleFor(publication.id)}
               onWatch={(target, onOtherSources) => openWatchSource(publication.roomId, target, onOtherSources)}

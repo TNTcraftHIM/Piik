@@ -1355,6 +1355,7 @@ export const ja = {
   "host.previewAutoPauseHint": "タブやウィンドウを切り替えると、共有を続けたままローカルプレビューを一時停止します。別のモニターで確認する場合はオフにしてください。",
   "host.pauseNotice": "音声と映像の共有を一時停止しました",
   "host.notice.qualityApplied": "共有設定を適用しました",
+  "host.notice.overloaded": "GPU またはエンコーダーの負荷が高く、フレームレートが低下しています。ゲームの FPS 上限や共有の FPS・解像度を下げてみてください。",
   "host.name": "表示名",
   "host.invite": "招待リンク",
   "host.invite.copy": "招待リンクをコピー",

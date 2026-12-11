@@ -21,7 +21,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { stageFocusSidebar, fittedStage, type StageTile } from "../stage-layout";
 import type { useTheaterMode } from "../../components/living/use-theater-mode";
 import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
-import { Btn, Cap } from "../../components/living/primitives";
+import { Btn, Cap, Pill } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { ChannelUser, ViewingGlyph } from "./ChannelUser";
@@ -150,6 +150,7 @@ export interface ScreenStageSource extends StagePictureSource {
   pausePending?: boolean;
   pauseAvailable?: boolean;
   available?: boolean;
+  hostOverloaded?: boolean;
 }
 
 export interface WatchStageSource extends StagePictureSource {
@@ -604,6 +605,11 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                 </div>
               </div>
               {microphone && <ChannelSettingsError error={microphone.error ?? null} />}
+              {!waiting && source.owned && !source.paused && !thumbnail && !(theater && isFocused) && source.hostOverloaded && (
+                <div className="c3-monitor-host-notice">
+                  <Pill icon="alert" tone="warn" comic="warning" label={t("host.notice.overloaded")} />
+                </div>
+              )}
             </footer>
           </article>;
         })}

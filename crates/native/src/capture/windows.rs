@@ -84,6 +84,13 @@ impl Capture {
     pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
         self.frames.has_encoder(codec).unwrap_or(false)
     }
+    pub(crate) fn frame_counts(&self) -> Option<(u64, u64)> {
+        self.frames
+            .shared
+            .capture_metrics
+            .as_ref()
+            .map(|metrics| metrics.snapshot())
+    }
     pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
         self.frames
             .encode_with_execution(settings, codec, execution)

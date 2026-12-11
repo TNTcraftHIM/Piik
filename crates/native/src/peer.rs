@@ -244,6 +244,7 @@ pub struct CaptureLease {
     pub audio: Option<CaptureAudio>,
     pub audio_error: Option<oneshot::Receiver<String>>,
     pub ended: Option<oneshot::Receiver<Result<(), String>>>,
+    pub overload: Option<watch::Receiver<bool>>,
     pub remote: Option<crate::input::Source>,
     pub input_state: Option<watch::Receiver<crate::input::SourceView>>,
     #[cfg(feature = "capture")]
@@ -2369,6 +2370,7 @@ impl Driver {
                 audio: audio_owner,
                 audio_error,
                 ended: None,
+                overload: None,
                 remote: None,
                 input_state: None,
                 producer: video,
@@ -2416,6 +2418,7 @@ impl Driver {
             audio: audio_owner,
             audio_error,
             ended: Some(completion),
+            overload: Some(producer.control.overload.subscribe()),
             remote: None,
             input_state: None,
             control: Some(producer.control.clone()),

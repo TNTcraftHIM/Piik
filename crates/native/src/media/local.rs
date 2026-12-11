@@ -62,6 +62,7 @@ impl CaptureOutput {
 pub(crate) struct Control {
     video: VideoControl,
     pub(crate) encoding: watch::Sender<Option<(VideoCodec, VideoCodecMode, EncodingExecution)>>,
+    pub(crate) overload: watch::Sender<bool>,
     video_settings: watch::Sender<Settings>,
     video_requests: mpsc::Sender<VideoSettingsRequest>,
     video_edits: watch::Sender<usize>,
@@ -320,6 +321,7 @@ impl Producer {
         let control = Control {
             video: video_control,
             encoding: watch::channel(None).0,
+            overload: watch::channel(false).0,
             video_settings,
             video_requests,
             video_edits: watch::channel(0).0,
@@ -501,6 +503,7 @@ pub(crate) mod tests {
         let source = Source { id: video, publication_id: publication, origin: SourceOrigin::Capture(mode.candidates(family, execution).into()),
             kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(feed) };
         let control = Control { video: frames.control(), encoding: watch::channel(Some((family, mode, execution))).0,
+            overload: watch::channel(false).0,
             video_settings: watch::channel(Settings { width: 640, height: 360, fps: 30, bitrate: 1_000_000,
                 degradation_preference: crate::capture::DegradationPreference::Balanced }).0, video_requests: mpsc::channel(1).0, video_edits: watch::channel(0).0 };
         let stopping = control.clone();
@@ -563,6 +566,7 @@ pub(crate) mod tests {
             let (video_settings, _) = watch::channel(previous);
             let (video_requests, mut requests) = mpsc::channel(1);
             let control = Control { video: frames.control(), encoding: watch::channel(None).0,
+                overload: watch::channel(false).0,
                 video_settings, video_requests, video_edits: watch::channel(0).0 };
 
             control.encoding.send_replace(Some((VideoCodec::H264, VideoCodecMode::Av1, EncodingExecution::Software)));

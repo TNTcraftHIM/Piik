@@ -1355,6 +1355,7 @@ export const zhHant = {
   "host.previewAutoPauseHint": "切換分頁或視窗時暫停本機預覽，分享仍繼續；第二螢幕觀看時可關閉。",
   "host.pauseNotice": "影音分享已暫停",
   "host.notice.qualityApplied": "分享設定已套用",
+  "host.notice.overloaded": "目前裝置顯示卡/編碼負載過高，畫面幀率受限。可嘗試限制遊戲幀率或降低分享幀率/解析度",
   "host.name": "暱稱",
   "host.invite": "邀請連結",
   "host.invite.copy": "複製邀請連結",

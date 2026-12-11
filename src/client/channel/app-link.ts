@@ -143,6 +143,7 @@ const microphoneSchema = z.object({ enabled: z.boolean(), deviceId: z.string(), 
 export type NativeSourceMicrophone = z.infer<typeof microphoneSchema>;
 const audioStateSchema = z.object({ sourceAudio: z.boolean(), microphone: microphoneSchema });
 const captureAudioStateSchema = z.object({ type: z.literal("capture_audio_state"), publicationId: z.uuid(), state: audioStateSchema });
+const captureOverloadSchema = z.object({ type: z.literal("capture_overload"), publicationId: z.uuid(), overloaded: z.boolean() });
 const inputControlStateSchema = remoteControlStateSchema.extend({
   canSetStopShortcut: z.boolean(), stopShortcut: remoteShortcutKeySchema.nullable().optional(),
   // Omitted: fixed chord. Null: system-managed, unbound. Text: actual OS chord.
@@ -489,6 +490,7 @@ export class ChannelApp {
   private captures = new Map<string, { id: string; kind: "capture" | "external" }>();
   private externalInputs = new Map<string, NativeExternalInput>();
   private audioStates = new Map<string, z.infer<typeof audioStateSchema>>();
+  private overloadedCaptures = new Set<string>();
   private prepared = new Map<string, { kind: "capture"; requestId: string } | { kind: "external"; requestId?: string }>();
   private cancelling = new Map<string, Promise<void>>();
   private activationURL?: string;
@@ -684,6 +686,7 @@ export class ChannelApp {
           const audio = this.audioStates.get(event.previousPublicationId);
           this.audioStates.delete(event.previousPublicationId);
           if (audio) this.audioStates.set(event.publicationId, audio);
+          if (this.overloadedCaptures.delete(event.previousPublicationId)) this.overloadedCaptures.add(event.publicationId);
           handlers.onCaptureRebound?.(event);
           handlers.onCaptureControlsChanged?.(event.publicationId);
           return;
@@ -694,6 +697,7 @@ export class ChannelApp {
           if (this.captures.get(publicationId)?.id === captureId) {
             this.captures.delete(publicationId);
             this.audioStates.delete(publicationId);
+            this.overloadedCaptures.delete(publicationId);
             handlers.onCaptureState(publicationId, failed ? "capture_failed" : undefined);
           }
           return;
@@ -703,6 +707,16 @@ export class ChannelApp {
           failure = "consumer";
           if (this.captures.has(publicationId) || this.prepared.has(publicationId)) {
             this.audioStates.set(publicationId, state);
+            this.handlers.onCaptureControlsChanged?.(publicationId);
+          }
+          return;
+        }
+        if (reply.type === "capture_overload") {
+          const { publicationId, overloaded } = captureOverloadSchema.parse(reply);
+          failure = "consumer";
+          if (this.captures.has(publicationId) || this.prepared.has(publicationId)) {
+            if (overloaded) this.overloadedCaptures.add(publicationId);
+            else this.overloadedCaptures.delete(publicationId);
             this.handlers.onCaptureControlsChanged?.(publicationId);
           }
           return;
@@ -1009,6 +1023,10 @@ export class ChannelApp {
     return this.captures.has(publicationId) && !!this.audioStates.get(publicationId)?.sourceAudio;
   }
 
+  isCaptureOverloaded(publicationId: string): boolean {
+    return this.captures.has(publicationId) && this.overloadedCaptures.has(publicationId);
+  }
+
   async sourceMicrophones(signal?: AbortSignal): Promise<CaptureDevice[]> {
     await this.ready;
     return z.array(z.object({ id: z.string(), label: z.string() })).parse(await this.request({ type: "microphones" }, undefined, signal));
@@ -1076,6 +1094,7 @@ export class ChannelApp {
     this.prepared.delete(publicationId);
     const kind = prepared.kind;
     this.captures.set(publicationId, { id: captureId, kind });
+    this.overloadedCaptures.delete(publicationId);
     if (kind === "external") this.audioStates.delete(publicationId);
   }
 
@@ -1131,6 +1150,7 @@ export class ChannelApp {
       this.captures.delete(publicationId);
       if (!this.prepared.has(publicationId)) this.externalInputs.delete(publicationId);
       this.audioStates.delete(publicationId);
+      this.overloadedCaptures.delete(publicationId);
       return;
     }
     const capture = this.captures.get(publicationId);
@@ -1155,6 +1175,7 @@ export class ChannelApp {
 
     this.captures.delete(stopped);
     this.audioStates.delete(stopped);
+    this.overloadedCaptures.delete(stopped);
     if (this.externalInputs.get(publicationId) === external) this.externalInputs.delete(publicationId);
     if (this.prepared.get(publicationId) === prepared) this.prepared.delete(publicationId);
     return stopped;
@@ -1199,6 +1220,7 @@ export class ChannelApp {
     this.captures.clear();
     this.externalInputs.clear();
     this.audioStates.clear();
+    this.overloadedCaptures.clear();
     this.prepared.clear();
     this.socket.onclose = null;
     this.socket.close();

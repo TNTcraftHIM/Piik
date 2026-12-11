@@ -1372,6 +1372,7 @@ export const zh = {
   "host.previewAutoPauseHint": "切换标签页或窗口时暂停本地预览，分享仍继续；副屏观看时可关闭。",
   "host.pauseNotice": "音视频分享已暂停",
   "host.notice.qualityApplied": "分享设置已应用",
+  "host.notice.overloaded": "当前设备显卡/编码负载过高，画面帧率受限。可尝试限制游戏帧率或降低分享帧率/分辨率",
 
   "host.name": "昵称",
 

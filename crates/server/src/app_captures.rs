@@ -73,6 +73,7 @@ enum Completion {
 enum Observation {
     Mixer(Option<SourceAudioState>),
     Input(SourceView),
+    Overload(bool),
     Rebound(piik_native::peer::CaptureBinding),
     AudioError,
     Ignored,
@@ -107,6 +108,10 @@ async fn observe_native(
         binding = changed(&mut lease.binding) => match binding {
             Some(Some(binding)) if !lease.is_stopped() => Observation::Rebound(binding),
             _ => { lease.binding = None; Observation::Ignored }
+        },
+        overloaded = changed(&mut lease.overload) => match overloaded {
+            Some(overloaded) if !lease.is_stopped() => Observation::Overload(overloaded),
+            _ => { lease.overload = None; Observation::Ignored }
         },
         error = receive(&mut lease.audio_error) => {
             lease.audio_error = None;
@@ -240,6 +245,10 @@ impl<'a> PageCaptures<'a> {
             Observation::Input(state) => Some(ControlEvent::InputState {
                 publication_id: publication,
                 state,
+            }),
+            Observation::Overload(overloaded) => Some(ControlEvent::CaptureOverload {
+                publication_id: publication,
+                overloaded,
             }),
             Observation::AudioError => Some(ControlEvent::CaptureAudioFailed {
                 publication_id: publication,
