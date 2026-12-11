@@ -1507,7 +1507,14 @@ impl Session {
         if let Some(live) = self.live.as_mut() {
             live.room.rooms.connected();
         }
-        let mut network_changes = self.live.as_ref().map(|live| live.peers.network_changes());
+        let watch_os_network =
+            url::Url::parse(&self.config.url).is_ok_and(|url| !crate::proxy::is_loopback(&url));
+        let mut network_changes = self.live.as_ref().map(|live| {
+            if watch_os_network {
+                live.peers.watch_network_changes();
+            }
+            live.peers.network_changes()
+        });
         let mut pending = None;
         let mut admitted = false;
         let mut images = piik_core::wire_images::StateImageDecoder::default();
@@ -1524,7 +1531,12 @@ impl Session {
                         self.route_event(event, socket).await?;
                         self.admit(None);
                         if network_changes.is_none() {
-                            network_changes = self.live.as_ref().map(|live| live.peers.network_changes());
+                            network_changes = self.live.as_ref().map(|live| {
+                                if watch_os_network {
+                                    live.peers.watch_network_changes();
+                                }
+                                live.peers.network_changes()
+                            });
                         }
                         return Ok(true);
                     }

@@ -651,6 +651,8 @@ enum Input {
     #[cfg(feature = "capture")]
     AttachRetained(RetainedCaptures, Uuid, CaptureScope, oneshot::Sender<Result<()>>),
     ObservePreparation(PreparationUpdates),
+    #[cfg(not(target_os = "android"))]
+    WatchNetwork,
     #[cfg(test)]
     BlockOutput(Command, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture"))]
@@ -1134,8 +1136,6 @@ impl NativePeers {
         let transport = transport::Runtime::new(server_udp.clone());
         let network_changes = transport.network_changes();
         let task = tokio::spawn(async move {
-            #[cfg(not(target_os = "android"))]
-            transport.start_mobility_watcher().await;
             let mut d = Driver {
                 screen_copy: None,
                 limited_copies: LimitedCopies::default(),
@@ -1263,6 +1263,10 @@ impl NativePeers {
                         #[cfg(feature = "capture")]
                         Turn::Input(Input::AttachRetained(retained, id, scope, done)) => {
                             let _ = done.send(d.attach_retained(retained, id, scope).await);
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        Turn::Input(Input::WatchNetwork) => {
+                            d.transport.start_mobility_watcher();
                         }
                         Turn::Input(Input::Resumed(done)) => {
                             d.screen_copy = None;
@@ -1452,6 +1456,10 @@ impl NativePeers {
         let mut rx = self.network_changes.clone();
         rx.borrow_and_update();
         rx
+    }
+    pub(crate) fn watch_network_changes(&self) {
+        #[cfg(not(target_os = "android"))]
+        let _ = self.input.try_send(Input::WatchNetwork);
     }
     pub(crate) async fn observe_preparation(&self, updates: PreparationUpdates) -> Result<()> {
         self.input.send(Input::ObservePreparation(updates)).await.map_err(|_| anyhow!("peers closed"))

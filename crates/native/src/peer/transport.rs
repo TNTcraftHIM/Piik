@@ -342,9 +342,9 @@ pub(crate) struct Runtime {
     fixed: Option<Arc<ServerUdp>>,
     network_changes: watch::Sender<u64>,
     #[cfg(not(target_os = "android"))]
-    interfaces: tokio::sync::OnceCell<netwatch::netmon::Monitor>,
+    interfaces: Arc<tokio::sync::OnceCell<netwatch::netmon::Monitor>>,
     #[cfg(not(target_os = "android"))]
-    mobility_watcher: tokio::sync::OnceCell<JoinHandle<()>>,
+    mobility_watcher: std::sync::OnceLock<JoinHandle<()>>,
     #[cfg(all(test, not(target_os = "android")))]
     pub(super) test_interfaces: Option<n0_watcher::Watchable<netwatch::interfaces::State>>,
     #[cfg(test)]
@@ -907,33 +907,38 @@ impl Runtime {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub(crate) async fn start_mobility_watcher(&self) {
+    pub(crate) fn start_mobility_watcher(&self) {
         if self.fixed.is_some() {
             return;
         }
-        let _ = self
-            .mobility_watcher
-            .get_or_try_init(|| async {
-                let monitor = self.watch_interfaces().await?;
-                #[cfg(test)]
-                let debounce = if self.test_interfaces.is_some() {
-                    Duration::ZERO
-                } else {
-                    INTERFACE_CHANGE_DEBOUNCE
-                };
-                #[cfg(not(test))]
-                let debounce = INTERFACE_CHANGE_DEBOUNCE;
-                Ok::<_, anyhow::Error>(tokio::spawn(run_mobility_watcher(
+        let _ = self.mobility_watcher.get_or_init(|| {
+            let tx = self.tx.clone();
+            let network_changes = self.network_changes.clone();
+            #[cfg(test)]
+            if let Some(states) = &self.test_interfaces {
+                let monitor = states.watch();
+                return tokio::spawn(run_mobility_watcher(
                     monitor,
-                    self.tx.clone(),
-                    self.network_changes.clone(),
-                    debounce,
-                )))
+                    tx,
+                    network_changes,
+                    Duration::ZERO,
+                ));
+            }
+            let interfaces = Arc::clone(&self.interfaces);
+            tokio::spawn(async move {
+                let monitor = match interfaces
+                    .get_or_try_init(netwatch::netmon::Monitor::new)
+                    .await
+                {
+                    Ok(monitor) => monitor.interface_state(),
+                    Err(error) => {
+                        log::warn!("Native interface mobility watcher unavailable: {error}");
+                        return;
+                    }
+                };
+                run_mobility_watcher(monitor, tx, network_changes, INTERFACE_CHANGE_DEBOUNCE).await;
             })
-            .await
-            .map_err(|error| {
-                log::warn!("Native interface mobility watcher unavailable: {error}");
-            });
+        });
     }
 
     pub(super) fn with_mapping(
@@ -1404,9 +1409,9 @@ impl Runtime {
             fixed,
             network_changes,
             #[cfg(not(target_os = "android"))]
-            interfaces: tokio::sync::OnceCell::new(),
+            interfaces: Arc::new(tokio::sync::OnceCell::new()),
             #[cfg(not(target_os = "android"))]
-            mobility_watcher: tokio::sync::OnceCell::new(),
+            mobility_watcher: std::sync::OnceLock::new(),
             #[cfg(all(test, not(target_os = "android")))]
             test_interfaces: None,
             #[cfg(test)]
@@ -1675,7 +1680,7 @@ impl Runtime {
         let has_test_interfaces = false;
         #[cfg(not(target_os = "android"))]
         if !local_input && self.fixed.is_none() && (has_wildcard || has_test_interfaces) {
-            self.start_mobility_watcher().await;
+            self.start_mobility_watcher();
         }
         #[cfg(not(target_os = "android"))]
         let refresh = if !local_input && self.fixed.is_none() {
