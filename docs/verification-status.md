@@ -7,6 +7,14 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
+  keep fallback playback selected through repeated direct-pair failures and
+  promote a later success only after receiver proof. They also cover overlapping
+  screen subscriptions and retirement when the recovery demand ends.
+  The affected Core library and service-transit tests were rebuilt; these
+  deterministic controls do not establish live RTC or independent-network
+  presentation.
+
 - **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
   Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP
   entry. The App-to-App flow retained the original H264; the App's own WebView

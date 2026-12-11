@@ -4,6 +4,13 @@ Received `origin/refactor/claude-review@bf45cb783`.
 
 ## Current coordination
 
+`d0cab93b2` restores useful direct-pair retries while an Auto screen plays
+through the service, reusing the existing cooldown and required-work priority.
+It removes the proposed three-attempt cap and retains a shared in-flight pair
+when another screen subscribes. Rebuilt Core controls passed; real RTC and
+independent-network presentation remain outside this result. Homepage and
+guide sources are aligned with 3.0 at `e0618da83`; no public cutover occurred.
+
 The encoder configuration and Opus receiving-SDP corrections are integrated through
 `06ffb1f85` and passed rebuilt Windows capture/no-capture checks. Matched local
 beta.145 (`ecf3a5b6b`) is delivered and predates those new corrections.
