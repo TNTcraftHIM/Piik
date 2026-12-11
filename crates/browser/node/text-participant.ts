@@ -404,8 +404,8 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
   async reconnect() {
     if (this.stopped) throw new Error('closed');
     const socket = this.socket;
-    if (socket)
-      await new Promise<void>(resolve => { socket.once('close', () => resolve()); socket.close(); });
+    if (socket && socket.readyState !== WebSocket.CLOSED)
+      await new Promise<void>(resolve => { socket.once('close', () => resolve()); socket.terminate(); });
     await this.connect();
   }
 
