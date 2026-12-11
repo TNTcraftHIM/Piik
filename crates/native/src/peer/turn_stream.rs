@@ -43,10 +43,16 @@ impl Stream {
 
     pub async fn connect(
         url: &IceServerUrl,
-        server: SocketAddr,
+        server: Option<SocketAddr>,
         handle: Transport,
-    ) -> Result<(Self, SocketAddr)> {
-        let (tcp, local) = crate::proxy::turn_stream(&url.host, server, url.transport == IceTransport::Tls).await?;
+    ) -> Result<(Self, SocketAddr, SocketAddr)> {
+        let (tcp, local, peer) = crate::proxy::turn_stream(
+            &url.host,
+            url.port,
+            server,
+            url.transport == IceTransport::Tls,
+        )
+        .await?;
         let socket = if url.transport == IceTransport::Tls {
             let name = rustls::pki_types::ServerName::try_from(url.host.clone())?;
             let tls = tokio_rustls::TlsConnector::from(tls_config().await?);
@@ -64,7 +70,7 @@ impl Stream {
             // queue even when no new media or timer is due on this pair.
             let _ = handle.call(|_| Ok(())).await;
         });
-        Ok((Self { id, outgoing, task }, local))
+        Ok((Self { id, outgoing, task }, local, peer))
     }
 }
 
