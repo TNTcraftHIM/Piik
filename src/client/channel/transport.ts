@@ -296,24 +296,10 @@ export class ChannelTransport {
     const identity = { role: "channel-peer", ...options.identity,
       get outgoing() { return [...transport.sending].map(([flowId, output]) => ({ flowId,
         trackIds: output.senders.flatMap(({ sender }) => sender.track ? [sender.track.id] : []) })); },
-      get incoming() { return [...transport.receiving].flatMap(([streamId, stream]) => {
-        const flowId = transport.remoteIds.get(streamId);
-        return flowId ? [{ flowId, trackIds: stream.getTracks().map(track => track.id) }] : [];
-      }); },
+      get incoming() { return transport.receiverBindings(); },
     };
     this.releaseDebug = observeDebugConnection(this.pc, identity, sample => {
-      const incoming = identity.incoming, pairId = options.identity?.pairId, history = options.receiverHistory?.();
-      if (!pairId || !incoming.length || !history) return;
-      history.retainReceiverStats(boundedDiagnosticSample(sample).then(async report => {
-        const recorded: (Promise<void> | void)[] = [];
-        report.forEach(row => {
-          if (row.type !== "inbound-rtp" || (row.kind !== "audio" && row.kind !== "video")) return;
-          const input = incoming.find(input => input.trackIds.includes(row.trackIdentifier));
-          if (input) recorded.push(history.recordReceiver(pairId, input.flowId, { stage: "inbound_stats", kind: row.kind,
-            bytesReceived: row.bytesReceived, packetsReceived: row.packetsReceived, framesDecoded: row.framesDecoded }));
-        });
-        await Promise.all(recorded);
-      }));
+      this.retainReceiverStats(identity.incoming, () => sample);
     });
     this.pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return;
@@ -367,6 +353,28 @@ export class ChannelTransport {
         if (flowId && !this.applyingRemote) options.receive(flowId, stream);
       }
     };
+  }
+
+  private receiverBindings(next?: ReadonlyMap<string, string>): Array<{ flowId: string; trackIds: string[] }> {
+    return [...this.receiving].flatMap(([streamId, stream]) => {
+      const flowId = this.remoteIds.get(streamId);
+      return flowId && next?.get(streamId) !== flowId ? [{ flowId, trackIds: stream.getTracks().map(track => track.id) }] : [];
+    });
+  }
+
+  private retainReceiverStats(bindings: ReturnType<ChannelTransport["receiverBindings"]>, sample: () => Promise<RTCStatsReport>): void {
+    const pairId = this.options.identity?.pairId, history = this.options.receiverHistory?.();
+    if (!pairId || !bindings.length || !history) return;
+    history.retainReceiverStats(boundedDiagnosticSample(sample()).then(async report => {
+      const recorded: (Promise<void> | void)[] = [];
+      report.forEach(row => {
+        if (row.type !== "inbound-rtp" || (row.kind !== "audio" && row.kind !== "video")) return;
+        const input = bindings.find(input => input.trackIds.includes(row.trackIdentifier));
+        if (input) recorded.push(history.recordReceiver(pairId, input.flowId, { stage: "inbound_stats", kind: row.kind,
+          bytesReceived: row.bytesReceived, packetsReceived: row.packetsReceived, framesDecoded: row.framesDecoded }));
+      });
+      await Promise.all(recorded);
+    }));
   }
 
   /** Input follows selected screens, independently of room data leases. */
@@ -1555,6 +1563,8 @@ export class ChannelTransport {
         const remoteIds = new Map((payload.tracks ?? [])
           .filter(track => track.family === undefined)
           .map(track => [track.streamId, track.flowId]));
+        // Freeze withdrawn receiver identities before SDP can remove or reassign their tracks.
+        this.retainReceiverStats(this.receiverBindings(remoteIds), async () => this.pc.getStats());
         const flows = new Set(remoteIds.values());
         const added = [...flows].filter(id => !this.frameBaselines.has(id));
         if (added.length) {

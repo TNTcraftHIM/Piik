@@ -143,6 +143,52 @@ test("ICE diagnostics retain signaling and browser outcomes when terminal stats 
   } finally { transport.close(); }
 });
 
+
+test("withdrawing one receiver samples its old tracks while the shared pair stays live", async () => {
+  const recordReceiver = vi.fn();
+  const retire = vi.fn();
+  const history = { recordReceiver, retainReceiverStats: vi.fn() };
+  const { transport, send } = setup(false, {
+    identity: { sessionId: "session", pairId: "shared", peerId: "peer" },
+    receiverHistory: () => history,
+    retire,
+  });
+  const oldTrack = Object.assign(track("video"), { id: "old-track" });
+  const siblingTrack = Object.assign(track("video"), { id: "sibling-track" });
+  const oldStream = new MediaStream([oldTrack]), siblingStream = new MediaStream([siblingTrack]);
+  const pc = transport.pc;
+  let finishSample!: (report: RTCStatsReport) => void;
+  const sample = new Promise<RTCStatsReport>(resolve => { finishSample = resolve; });
+  const report = (rows: object[]) => new Map(rows.map((row, index) => [String(index), row])) as RTCStatsReport;
+  pc.getStats = vi.fn(async () => report([]));
+  const tracks = [{ flowId: "old", streamId: oldStream.id }, { flowId: "sibling", streamId: siblingStream.id }];
+  pc.setRemoteDescription = vi.fn(async () => {
+    pc.ontrack?.({ streams: [oldStream, siblingStream] } as unknown as RTCTrackEvent);
+  });
+  const assign = async (exchangeId: string, bindings: ChannelSignal["tracks"]) => {
+    transport.signal({ exchangeId, description: { type: "offer", sdp: "offer" }, tracks: bindings });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId })));
+  };
+  try {
+    await assign("initial", tracks);
+    vi.mocked(pc.getStats).mockReturnValueOnce(sample);
+    // Reassign the same stream ID before the terminal sample resolves.
+    await assign("replace", [{ ...tracks[0], flowId: "replacement" }, tracks[1]]);
+    expect(retire.mock.calls).toEqual([["old"]]);
+    expect(transport.hasRemoteStream("sibling", siblingStream)).toBe(true);
+    expect(transport.hasRemoteStream("replacement", oldStream)).toBe(true);
+    finishSample(report([
+      { type: "inbound-rtp", kind: "video", trackIdentifier: oldTrack.id, packetsReceived: 8, bytesReceived: 637, framesDecoded: 0 },
+      { type: "inbound-rtp", kind: "video", trackIdentifier: siblingTrack.id, packetsReceived: 17, framesDecoded: 12 },
+    ]));
+    expect(history.retainReceiverStats).toHaveBeenCalledOnce();
+    await history.retainReceiverStats.mock.calls[0][0];
+    expect(recordReceiver.mock.calls).toEqual([["shared", "old", {
+      stage: "inbound_stats", kind: "video", packetsReceived: 8, bytesReceived: 637, framesDecoded: 0,
+    }]]);
+  } finally { transport.close(); }
+});
+
 // A refused offer names the senders it carried and no others. The screen goes on with what it had while its
 // picture is live, and fails as a whole, releasing every sender once, when no picture is left.
 test.each([["no picture", false], ["a live picture and its sound", true]] as const)("a refused offer leaves a screen that had %s", async (_, establishedPicture) => {
