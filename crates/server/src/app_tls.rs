@@ -59,11 +59,7 @@ impl Trust {
         host: &str,
         attempt: Option<Attempt>,
     ) -> anyhow::Result<ClientConfig> {
-        let provider = Arc::new(ring::default_provider());
-        #[cfg(target_os = "android")]
-        let platform = piik_native::proxy::android_platform_verifier(provider.clone())?;
-        #[cfg(not(target_os = "android"))]
-        let platform = rustls_platform_verifier::Verifier::new(provider.clone())?;
+        let (provider, platform) = platform_verifier()?;
         Ok(ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()?
             .dangerous()
@@ -79,6 +75,24 @@ impl Trust {
     }
 }
 
+fn platform_verifier() -> anyhow::Result<(Arc<CryptoProvider>, Arc<dyn ServerCertVerifier>)> {
+    static CACHED: Mutex<Option<(Arc<CryptoProvider>, Arc<dyn ServerCertVerifier>)>> =
+        Mutex::new(None);
+    if let Some(cached) = CACHED.lock().unwrap().as_ref() {
+        return Ok(cached.clone());
+    }
+    let provider = Arc::new(ring::default_provider());
+    #[cfg(target_os = "android")]
+    let platform: Arc<dyn ServerCertVerifier> =
+        piik_native::proxy::android_platform_verifier(provider.clone())?;
+    #[cfg(not(target_os = "android"))]
+    let platform: Arc<dyn ServerCertVerifier> =
+        Arc::new(rustls_platform_verifier::Verifier::new(provider.clone())?);
+    let pair = (provider, platform);
+    *CACHED.lock().unwrap() = Some(pair.clone());
+    Ok(pair)
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Attempt {
     pub(crate) confirmation: Option<String>,
@@ -91,10 +105,7 @@ struct Verifier {
     host: String,
     name: ServerName<'static>,
     attempt: Option<Attempt>,
-    #[cfg(target_os = "android")]
     platform: Arc<dyn ServerCertVerifier>,
-    #[cfg(not(target_os = "android"))]
-    platform: rustls_platform_verifier::Verifier,
     provider: Arc<CryptoProvider>,
 }
 
@@ -162,5 +173,20 @@ impl ServerCertVerifier for Verifier {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.platform.supported_verify_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_platform_verifier_builds_repeatable_tls_configs() {
+        let trust = Trust::default();
+        assert!(trust.config("example.com", None).is_ok());
+        assert!(trust.config("127.0.0.1", Some(Attempt::default())).is_ok());
+        let (_, first) = platform_verifier().unwrap();
+        let (_, second) = platform_verifier().unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
     }
 }

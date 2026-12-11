@@ -10574,7 +10574,7 @@ test.each([["screen", "detail"], ["camera", "motion"]] as const)("a relay probes
     signal = owner;
     return new Promise(done => { resolve = done; });
   });
-  const apply = vi.spyOn(videoCodec, "switchableCodecPreferences").mockReturnValue([{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }]);
+  const apply = vi.spyOn(videoCodec, "applyVideoCodecPreference").mockReturnValue(true);
   const publication = state.publications[0];
   if (publication.kind !== "screen") throw new Error("Expected screen publication");
   publication.source.kind = sourceKind;
@@ -10601,14 +10601,14 @@ test.each([["screen", "detail"], ["camera", "motion"]] as const)("a relay probes
     const sender = downstream.senders[0];
     expect(sender.track.contentHint).toBe(hint);
     expect(sender.track).toBe(lastClone(video));
-    expect(apply).toHaveBeenLastCalledWith("h264");
+    expect(apply).toHaveBeenLastCalledWith(expect.anything(), videoCodec.automaticVideoCodecPreference("h264"));
     state.publications[0].paused = true; media.update("a", state);
     expect(downstream.senders).toEqual([sender]);
     expect(sender.track).toBe(lastClone(video));
     expect(apply).toHaveBeenCalledTimes(1);
     state.pairs.push({ id: "new-downstream", peerId: "z", canReceiveVideoLayers: false, rooms: ["first"], incoming: [], outgoing: [{ id: "new-relay", publicationId: "screen", selected: true, inputFlowId: "screen-flow" }] });
     media.update("a", state);
-    expect(apply).toHaveBeenLastCalledWith("h264");
+    expect(apply).toHaveBeenLastCalledWith(expect.anything(), videoCodec.automaticVideoCodecPreference("h264"));
     expect(probe).toHaveBeenCalledOnce();
   } finally {
     media.reset(); session.close();
@@ -10623,7 +10623,7 @@ test.each(["pause", "retire"])("a %s fences a relay's late codec proof without s
   const pending: Array<{ signal: AbortSignal; resolve(codec: "h264"): void }> = [];
   vi.spyOn(codecPreflight, "preferredVideoCodecForTrack").mockImplementation((_track, signal) =>
     new Promise(resolve => { pending.push({ signal, resolve }); }));
-  vi.spyOn(videoCodec, "switchableCodecPreferences").mockReturnValue([{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }]);
+  vi.spyOn(videoCodec, "applyVideoCodecPreference").mockReturnValue(true);
   const video = remoteTrack("video"), stream = remoteStream("late-codec", [video]);
   let frames = 1;
   pc.receivers = [{ track: video, getStats: async () => decodedReport(frames++) } as RTCRtpReceiver];

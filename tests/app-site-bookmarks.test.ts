@@ -163,3 +163,145 @@ test("bookmark writes wait for the invitation request to release its certificate
     expect(container.textContent).toContain(bookmark.name);
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
+
+test("idle launcher opens bookmarks and invitations in one click without a switch confirmation modal", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const events = new EventTarget();
+  Object.assign(window, {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    close: vi.fn(),
+  });
+  vi.stubGlobal("location", new URL("http://127.0.0.1:39721/app"));
+  const bookmark = { id: "1", name: "Friday", origin: "https://friday.example" };
+  let finishOpen!: (response: Response) => void;
+  const fetchLauncher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bookmarks: [bookmark] }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finishOpen = resolve; }))
+    .mockResolvedValueOnce(Response.json({ opened: true }));
+  vi.stubGlobal("fetch", fetchLauncher);
+  const change = async () => {};
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: true, entryURL: target => target, sites: [bookmark.origin], startupSite: "", ownedSites: [], busy: false,
+      onApprove: change, onRevoke: change, onStartup: change,
+      render: view => createElement("div", null,
+        createElement("button", { type: "button", onClick: () => view.open(bookmark) }, "Open bookmark"),
+        view.invitationForm,
+      ),
+    })));
+    const openBookmark = Array.from(container.getElementsByTagName("button")).find(b => b.textContent === "Open bookmark")!;
+    await act(() => dispatch("click", openBookmark));
+    // One click starts opening immediately with inline progress and no confirmation dialog.
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(container.textContent).toContain("Checking the channel address");
+    expect(fetchLauncher.mock.calls[1][0]).toBe("/api/app-launcher/open");
+    expect(JSON.parse(String(fetchLauncher.mock.calls[1][1].body))).toEqual({ url: "https://friday.example/" });
+    await act(() => finishOpen(Response.json({ opened: true })));
+
+    const form = container.getElementsByTagName("form")[0]!;
+    await act(() => dispatch("change", Object.assign(form.getElementsByTagName("input")[0]!, { type: "text", value: "https://invite.example/room" })));
+    await act(async () => dispatch("submit", form));
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/open");
+    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: "https://invite.example/room" });
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("My channels popup confirms before leaving an active channel window", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const events = new EventTarget();
+  const closeWindow = vi.fn();
+  const view = {
+    HTMLIFrameElement: class {},
+    innerWidth: 520, innerHeight: 400,
+    visualViewport: { offsetLeft: 0, offsetTop: 0, width: 520, height: 400, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    getComputedStyle: () => ({ getPropertyValue: () => "0px" }),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    close: closeWindow,
+  };
+  Object.assign(document, { body: container, defaultView: view, fullscreenElement: null });
+  Object.assign(document.documentElement!, { dataset: {} });
+  Object.assign(window, view, { document });
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  vi.mocked(document.createElement).mockImplementation(tag => {
+    const node = create(tag);
+    if (tag === "dialog") {
+      const dialog = node as unknown as HTMLDialogElement;
+      Object.assign(node, { open: false, showModal() { dialog.open = true; }, close() { dialog.open = false; } });
+    }
+    return node;
+  });
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  vi.stubGlobal("location", new URL("http://127.0.0.1:39721/app?bookmarks=1#piik-app=1&site=https%3A%2F%2Factive.example"));
+  const bookmark = { id: "1", name: "Other", origin: "https://other.example" };
+  const fetchLauncher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bookmarks: [bookmark] }))
+    .mockResolvedValueOnce(Response.json({ opened: true }));
+  vi.stubGlobal("fetch", fetchLauncher);
+  const change = async () => {};
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: true, closeOnOpen: true, entryURL: target => target, sites: [bookmark.origin], startupSite: "", ownedSites: [], busy: false,
+      onApprove: change, onRevoke: change, onStartup: change,
+    })));
+    const rowButton = Array.from(container.getElementsByTagName("button"))
+      .find(button => button.getAttribute("aria-label")?.includes("Other"))!;
+    await act(() => dispatch("click", rowButton));
+    expect(container.getElementsByTagName("dialog")).toHaveLength(1);
+    expect(container.textContent).toContain("Open in Piik App?");
+    expect(container.textContent).toContain("Leaving the current channel");
+    expect(fetchLauncher).toHaveBeenCalledTimes(1);
+
+    const dialog = container.getElementsByTagName("dialog")[0]!;
+    const confirm = Array.from(dialog.getElementsByTagName("button"))
+      .find(button => button.getAttribute("aria-label") === "Open")!;
+    await act(async () => dispatch("click", confirm));
+    expect(fetchLauncher).toHaveBeenCalledTimes(2);
+    expect(fetchLauncher.mock.calls[1][0]).toBe("/api/app-launcher/open");
+    expect(closeWindow).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("external Browser /app#open handoff renders inline consent and never auto-approves untrusted origins", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const events = new EventTarget();
+  const closeWindow = vi.fn();
+  Object.assign(window, {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    close: closeWindow,
+  });
+  const target = "https://untrusted.example/room#invite=secret";
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  vi.stubGlobal("location", new URL(`http://127.0.0.1:39721/app#open=${encodeURIComponent(target)}`));
+  const fetchLauncher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bookmarks: [] }))
+    .mockResolvedValueOnce(Response.json({ opened: true }));
+  vi.stubGlobal("fetch", fetchLauncher);
+  const change = async () => {};
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: true, closeOnOpen: true, entryURL: value => value, sites: [], startupSite: "", ownedSites: [], busy: false,
+      onApprove: change, onRevoke: change, onStartup: change,
+    })));
+    // Inline consent card without blurred modal, and ZERO automatic POST /api/app-launcher/open!
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(container.textContent).toContain("Open in Piik App?");
+    expect(container.textContent).toContain("https://untrusted.example");
+    expect(container.textContent).toContain("Allow only an address you trust");
+    expect(fetchLauncher.mock.calls.filter(([url]) => url === "/api/app-launcher/open")).toHaveLength(0);
+
+    const confirm = Array.from(container.getElementsByTagName("button"))
+      .find(button => button.getAttribute("aria-label") === "Open")!;
+    await act(async () => dispatch("click", confirm));
+    const opens = fetchLauncher.mock.calls.filter(([url]) => url === "/api/app-launcher/open");
+    expect(opens).toHaveLength(1);
+    expect(JSON.parse(String(opens[0]![1].body))).toEqual({ url: target });
+    expect(closeWindow).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});

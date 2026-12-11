@@ -116,9 +116,10 @@ test("choosing Delete closes message actions and Cancel returns focus to the row
   const toggles = new Map<Element, EventListener>();
   vi.mocked(document.createElement).mockImplementation(tag => {
     const node = create(tag);
-    return Object.assign(node, { addEventListener(type: string, listener: EventListener) {
-      if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener);
-    } });
+    vi.mocked(node.addEventListener).mockImplementation((type, listener) => {
+      if (type === "toggle" && typeof listener === "function" && !toggles.has(node)) toggles.set(node, listener);
+    });
+    return node;
   });
   try {
     await act(() => root.render(createElement(ConversationView, props)));

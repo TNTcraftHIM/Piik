@@ -20,11 +20,12 @@ import "./launcher-workspace.css";
 function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }; }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
+export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening = false, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
   profile, ready, starting = false, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "personalControls" | "diagnosticControl" | "appControl">;
   bookmarks?: readonly SiteBookmark[];
   bookmarksError?: boolean;
+  opening?: boolean;
   onRetryBookmarks(): void;
   onOpenBookmark(site: SiteBookmark): void;
   onAddBookmark(): void;
@@ -90,7 +91,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, onRetryBo
           : bookmarks?.length === 0 ? <div className="lr-launcher-empty"><p>{t("client.sites.empty")}</p><Btn icon="plus" quiet size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" onClick={onAddBookmark} /></div>
           : !bookmarks ? <p className="lr-launcher-empty" role="status">{t("common.loading")}</p> : null)}
         {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
-          compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
+          disabled={opening} compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
       </nav>
       {profile && <div className="lr-launcher-profile" data-unnamed={!profile.name || undefined}>
         {sidebarOpen && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
