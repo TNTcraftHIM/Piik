@@ -33,6 +33,26 @@ attribute this controlled high-detail scenario to the old field long-freeze
 report without further evidence. The source and artifacts are unchanged, and
 all owned test instances are stopped.
 
+The read-only correlation is now in
+`F:/Piik-build/evidence/round1219/obs-presentation/RESULT.md`.
+The archive binds that flow to output `b73d0c64-4b1b-4b41-822e-336de89b8152`.
+During the 1.771-second gap, its submitted-AU count holds at 575 while an
+already-ready AU waits on `unsent_rtp`, and its reader queue grows 7 to 52;
+source and local output continue. During the beginning of the 1.931-second
+gap, Native submits 1949 to 1979 AUs and Chrome's complete received frames
+advance 1950 to 1980 while decoded frames hold at 1748. Do not conflate these
+two observations or infer a pacer defect from backpressure alone.
+
+The real RTC direct-recovery result is also available at
+`F:/Piik-build/evidence/round1218/direct-recovery/RESULT.md`.
+An actual failed direct pair retried while Server playback continued. Removing
+the UDP filter led to a new connected pair in 5.56 seconds and decoding in 6.32.
+The direct candidate had 239 decoded frames but no `switch_ready` before
+withdrawal. It reached the incumbent's 640x360 size only near the end of the
+comparison window; existing samples do not establish three passing quality
+comparisons. The Server remained selected. This proves retry, not completed
+promotion, and does not justify changing the comparison policy by itself.
+
 Separately, the existing TODO **Original files held by the App** needs a small
 complete lifetime design before implementation. The accepted contract lets an
 uploader's approved App serve an explicitly granted original after its upload
