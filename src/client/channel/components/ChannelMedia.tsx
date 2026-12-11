@@ -508,10 +508,14 @@ export function screenStageHoldsGame(stage?: ScreenStageStatus): boolean {
   return stage?.step === "routing" || stage?.step === "connecting";
 }
 
+export function useScreenStageLongWait(stage?: ScreenStageStatus): boolean {
+  const since = useMemo(() => stage?.since ?? performance.now(), [stage?.step, stage?.since]);
+  return useLongWait(!stage || stage.step === "ready" || stage.waitingForCapacity ? undefined : since);
+}
+
 export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   const { t } = useCopy();
-  const since = useMemo(() => stage.since ?? performance.now(), [stage.step, stage.since]);
-  const slow = useLongWait(stage.waitingForCapacity ? undefined : since);
+  const slow = useScreenStageLongWait(stage);
   if (stage.waitingForCapacity) return <span className="c3-screen-stage-caption">{t("screen.waitingForCapacity")}</span>;
   let label: string;
   switch (stage.step) {

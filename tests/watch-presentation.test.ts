@@ -6,6 +6,7 @@ import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
 import type { AudiencePerson } from "../src/client/channel/presentation";
 import { Glyph } from "../src/client/ui/icons";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia, type WatchMediaEvent, type WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
@@ -828,10 +829,10 @@ it.each([true, false])("a picture retry is offered only while its room can be re
 
 it("offers picture help and stopping, but no retry, while a watched screen waits for an input", () => {
   setCopy({ lang: "en" });
-  const render = (step: "routing" | "connecting") => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+  const render = (step: "routing" | "connecting", since?: number) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: null }, title: null, owned: false, localSource: false,
-      subscribed: true, paused: false, audience: [], stage: { step }, deliveryFailed: false }],
+      subscribed: true, paused: false, audience: [], stage: { step, since }, deliveryFailed: false }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
     onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
@@ -844,4 +845,12 @@ it("offers picture help and stopping, but no retry, while a watched screen waits
   const connecting = render("connecting");
   expect(connecting).toContain(t("en", "screen.connectingPicture"));
   expect(connecting).not.toContain(t("en", "screen.waitingPicture"));
+  // The question is asked only once a wait has run long: a short wait keeps its quiet help or none.
+  const asked = 'aria-label="' + t("en", "screen.troubleConnecting") + '"';
+  expect(waiting).not.toContain(asked);
+  expect(connecting).not.toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
+  expect(connecting).not.toContain(asked);
+  const long = performance.now() - LONG_WAIT_MS;
+  expect(render("routing", long)).toContain(asked);
+  expect(render("connecting", long)).toContain(asked);
 });

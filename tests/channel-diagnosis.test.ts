@@ -347,7 +347,7 @@ describe("diagnosis using the current operation", () => {
           onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
         }))));
       const helpTrigger = Array.from(container.getElementsByTagName("button"))
-        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.pictureHelp"))!;
+        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.troubleConnecting"))!;
       expect(helpTrigger).toBeDefined();
       expect(helpTrigger.textContent).toContain(t("en", "screen.troubleConnecting"));
 
@@ -360,7 +360,7 @@ describe("diagnosis using the current operation", () => {
       expect(text).toContain(t("en", "diagnosis.enableForwarding"));
       expect(text).toContain(t("en", "host.details"));
       expect(text).toContain(t("en", "diagnosis.roomAdmitted"));
-      expect(text).toContain(t("en", "diagnosis.pictureRouteFailed"));
+      expect(text.split(t("en", "connection.udpUnsuccessful"))).toHaveLength(2);
       const links = Array.from(dialog.getElementsByTagName("a")).map(node => node.getAttribute("href"));
       expect(links).toContain("/docs/network.html#campus-networks-and-strict-nat");
     } finally {
@@ -410,13 +410,13 @@ describe("diagnosis using the current operation", () => {
     const fresh = renderToStaticMarkup(createElement(ChannelStage, {
       ...stageProps, sources: [{ ...baseSource, stage: { step: "connecting", since: performance.now() } }],
     }));
-    expect(fresh).not.toContain('aria-label="Picture help"');
+    expect(fresh).not.toMatch(/aria-label="(Picture help|Trouble connecting\?)"/);
 
     for (const step of ["connecting", "connected"] as const) {
       const slow = renderToStaticMarkup(createElement(ChannelStage, {
         ...stageProps, sources: [{ ...baseSource, stage: { step, since: performance.now() - LONG_WAIT_MS } }],
       }));
-      expect(slow).toContain('aria-label="Picture help"');
+      expect(slow).toContain('aria-label="Trouble connecting?"');
       expect(slow).toContain(t("en", "screen.troubleConnecting"));
     }
 
