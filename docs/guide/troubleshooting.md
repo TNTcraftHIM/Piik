@@ -390,9 +390,11 @@ does not open the approval page, allow popups for this web address and try again
 
 ### If the App and page versions are incompatible
 
-If Piik asks you to update the App, install the latest App from the [Piik homepage](https://piik.tv/#download) and restart it. If it asks you to refresh, reload the page. If
-the page still needs an update, contact the channel administrator. Then select
-**App** again.
+If Piik asks you to refresh, reload the page. If it asks you to update App, check
+the channel's major version and get the matching App from [Version history](https://piik.tv/#releases).
+Read the [upgrade steps](./getting-started.md#upgrading) before changing major versions.
+Restart App after installing. If the page still needs an update, contact the
+channel administrator. Then select **App** again.
 
 ## Chat and files
 
@@ -455,14 +457,13 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Before refreshing or closing the affected page, choose **More options → Export diagnostic report**
-(or **More options → Diagnostic report** on the local App launcher or channel entry page)
-to open the report dialog and save a report from the current attempt. When a connected App responds, Piik includes its records in the ZIP.
+Before refreshing or closing the affected page, open **More options → Diagnostic report**
+and select **Export diagnostic report**. When a connected App responds, Piik includes its records in the ZIP.
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
 
-For connection problems, turn on **Include network addresses** inside the **Export diagnostic report** dialog,
-then select **Export diagnostic report**. Leave it off for other reports. The
+For connection problems, turn on **Include network addresses** before exporting.
+Leave it off for other reports. The
 standard report already includes system and device details, codecs, errors, and
 what Piik was doing. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.

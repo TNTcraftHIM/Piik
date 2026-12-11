@@ -1194,7 +1194,7 @@ export const zh = {
   "client.launch.loadFailed": "无法读取启动设置，请刷新页面重试",
   "client.update.available": "发现新的 Piik 版本",
   "client.update.major": "发现新的 Piik 大版本",
-  "client.update.majorHint": "此更新含不兼容改动。升级前请查看版本说明。",
+  "client.update.majorHint": "新版 App 需要 {major}.x 频道。升级前请先确认频道版本。",
   "client.update.downloads": "AtomGit 备用下载",
   "client.update.download": "下载 {version}",
   "client.update.notes": "更新内容",

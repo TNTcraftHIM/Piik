@@ -1196,7 +1196,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.loadFailed": "Could not read launcher settings; reload to retry",
   "client.update.available": "A newer Piik release is available",
   "client.update.major": "New major Piik release",
-  "client.update.majorHint": "This update includes breaking changes. Read the release notes before upgrading.",
+  "client.update.majorHint": "The new App requires a {major}.x channel. Check your channel’s version before upgrading.",
   "client.update.downloads": "AtomGit mirror",
   "client.update.download": "Download {version}",
   "client.update.notes": "What's new",

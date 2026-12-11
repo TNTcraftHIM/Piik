@@ -1180,7 +1180,7 @@ export const ja = {
   "client.launch.loadFailed": "ランチャーの設定を読み込めませんでした。再読み込みしてください",
   "client.update.available": "新しい Piik のリリースがあります",
   "client.update.major": "Piik の新しいメジャーリリース",
-  "client.update.majorHint": "この更新には互換性のない変更が含まれます。更新前にリリースノートを確認してください。",
+  "client.update.majorHint": "新しい App には {major}.x のチャンネルが必要です。更新前にチャンネルのバージョンを確認してください。",
   "client.update.downloads": "AtomGit ミラー",
   "client.update.download": "{version}をダウンロード",
   "navigation.linkUnavailable": "リンクを利用できません",

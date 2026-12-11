@@ -1182,7 +1182,7 @@ export const ko = {
   "client.launch.loadFailed": "시작 설정을 읽지 못했어요. 새로고침하여 다시 시도하세요",
   "client.update.available": "새 Piik 버전이 있어요",
   "client.update.major": "Piik 새 주요 버전",
-  "client.update.majorHint": "이 업데이트에는 호환되지 않는 변경 사항이 있어요. 업그레이드 전에 릴리스 노트를 읽어 보세요.",
+  "client.update.majorHint": "새 App은 {major}.x 채널에서만 사용할 수 있어요. 업데이트 전에 채널 버전을 확인하세요.",
   "client.update.downloads": "AtomGit 미러",
   "client.update.download": "{version} 다운로드",
   "client.update.notes": "새로운 기능",

@@ -1180,7 +1180,7 @@ export const zhHant = {
   "client.launch.loadFailed": "無法讀取啟動設定，請重新整理頁面重試",
   "client.update.available": "發現新的 Piik 版本",
   "client.update.major": "發現新的 Piik 大版本",
-  "client.update.majorHint": "此更新含不相容改動。升級前請查看版本說明。",
+  "client.update.majorHint": "新版 App 需要 {major}.x 頻道。升級前請先確認頻道版本。",
   "client.update.downloads": "AtomGit 備用下載",
   "client.update.download": "下載 {version}",
   "navigation.linkUnavailable": "連結無法使用",

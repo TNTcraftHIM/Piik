@@ -1054,7 +1054,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-client-release-mirror { display: inline-block; min-height: 28px; color: var(--muted); font-size: 12px; line-height: 28px; text-underline-offset: 3px; }
 .lr-client-release-mirror > .lr-glyph { vertical-align: middle; }
 .lr-client-release-mirror:is(:hover, :focus-visible) { color: var(--ink); }
-.lr-client-release-warning { max-width: 42ch; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center; text-decoration: underline; text-underline-offset: 3px; }
+.lr-client-release-warning { max-width: 42ch; margin: 0; color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); text-align: center; text-wrap: balance; }
 .lr-release-notes { color: var(--ink); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
 .lr-release-notes > :not(:first-child) { margin-top: 1em; }
 .lr-release-notes :is(h1, h2, h3, h4, h5, h6) { line-height: 1.4; }
