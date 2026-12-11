@@ -75,9 +75,14 @@ return through `da421b26d`, without changing adaptation policy. The scoped files
 the change records the actual decision and reader-keyframe commitment under
 the existing output identity. The prior Android control established continued
 presentation but could not establish the trigger. The source hold on this
-small diagnostic slice ends at that commit; its focused Native compilation
-and exported-report regression are running. The room-writer investigation
-found no new causal evidence in the two viewer-side reports. The existing
+small diagnostic slice ends at that commit. Native compilation and the existing
+selected-reader regression with an actual diagnostic ZIP export passed: four
+cancelled or invalidated attempts retained request events only, and the accepted
+H264 keyframe retained one commit event. This does not establish remote
+presentation or the old report's cause. The exact receipt is in
+`F:/Piik-build/evidence/round1208/native-integration/RESULT.md`.
+The room-writer investigation found no new causal evidence in the two
+viewer-side reports. The existing
 rebind recovery is already integrated; the initiating host's failure remains
 unidentified rather than attributed to a key press or stopping a publication.
 
