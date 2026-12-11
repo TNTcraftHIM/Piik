@@ -11,14 +11,19 @@ Delivery readiness and published 2.x verification have separate records.
   incoming and outgoing audio/video statistics and their original flow,
   publication, pair and connection identities after ordinary Stop watching
   while the pair remained live. A same-profile App restart/export preserved
-  those records and sequence numbers. Native receive records matched the
-  downstream assignment's input flow;
+  those records and sequence numbers. A second control used two independent
+  App profiles and Native sessions: an owned animated window reached the
+  receiving App and its page. Both ends retained the same publication, flow
+  and pair, with distinct local connection identities. The receiver's two H264
+  layers recorded 1,077 and 907 packets; its downstream assignment matched the
+  Native input flow, and frame callbacks plus the screenshot confirmed a picture.
   Browser receive statistics remained separate from Native transport
   measurements. Independent frame callbacks and the rendered picture established
   presentation; unavailable audio decode counts remained distinct from measured
   zero video drops. The earlier beta.147 control also retained a failed invitation
-  attempt. These local controls do not establish separate Native App endpoint
-  coverage, preparation-grant recovery, audible output or network handoff.
+  attempt. These same-machine controls used ordinary ICE and produced no
+  preparation grants. Preparation-grant recovery, audible output and independent
+  network handoff remain unverified.
 
 - **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
   keep fallback playback selected through repeated direct-pair failures and
@@ -598,6 +603,18 @@ lifetime and cumulative limitation readings through a MediaCodec resize from
 720×634 to 556×490. The same Browser track continued decoding and presenting.
 This establishes observed resize continuity, not the CPU-return condition or
 frame timing during resize.
+
+With the matched beta.148 APK, the API 35 x86_64 App selected AV1 and Software
+through the normal share controls. Its generated single-app projection first
+reached independent Chrome 124 as H264, then as AV1 from
+`c2.android.av1.encoder`, with decoded and presented frames advancing. Changing
+the active share to Auto retained Software and returned the same Native output
+and Browser track to H264 through `c2.android.avc.encoder`; the AV1 demand
+retired. Decoded frames advanced from 2,140 to 3,041 after the change, and normal
+Stop released projection. This verifies manual selection and live return on
+the emulator. The App briefly took foreground during the interaction, so this
+run does not measure frame-by-frame handoff interruption. The receiver did not
+negotiate HEVC; physical providers and HEVC remain outside this control.
 
 The separate `c9920cf69` test APK included the processing-observation correction;
 it did not replace delivered beta.144. On API 35 x86_64 with Chrome/WebView 124,

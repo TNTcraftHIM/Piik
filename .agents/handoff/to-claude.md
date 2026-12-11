@@ -98,11 +98,13 @@ the source major without changing commit-based version selection). RNNoise's
 separate notice already ships in all four beta.148 artifacts. Normal notice
 generators and two focused planning fixtures passed; no full rebuild.
 
-Neon has the bounded App-control media-read authority follow-up. Static tracing
-shows launcher GET allows missing Origin and the media reader supplies none;
-actual unauthorized delivery still needs a synthetic reproduction. Preserve
-legitimate CDN/LAN sources rather than infer a blanket address block or accept
-the initial P0 label. No parallel review is requested on that path here.
+Neon returned a generated-sentinel reproduction and `a31a2afd1`. We are extracting
+the App launcher GET/HEAD same-origin Fetch Metadata guard and required probes.
+Independent reader review rejects the appended address-class policy: explicitly
+selected custom local hostnames can fail while numeric addresses work, and VPN
+media dependencies lose previously allowed reads. The original reader stays
+unchanged while the control interface closes its own read defect. Neon has the
+concrete review; no parallel review or edits are requested on that path here.
 
 ## Settings, reports and native errors
 
@@ -113,11 +115,17 @@ the initial P0 label. No parallel review is requested on that path here.
   picture keeps advancing. No forced proof or product deadline changes. This
   is a controlled local path, not WAN/shared-demand acceptance. Evidence:
   `F:/Piik-build/evidence/round1236/direct-handoff/RESULT.md`.
-- Existing beta.148 checkpoints also retain true Native receive statistics
-  before connection retirement and through restart/export. Their input flow
-  matches the downstream assignment; separate Native endpoints and preparation
-  grants remain open. Reused evidence, no repeat runtime:
-  `F:/Piik-build/evidence/round1236/native-receive/RESULT.md`.
+- Beta.148 now also covers two independent Native App endpoints. Matching
+  flow/publication/pair records persist before connection retirement and after
+  restart/export, with actual generated-window presentation. Ordinary local ICE
+  supplied no preparation grants; independent networks remain open:
+  `F:/Piik-build/evidence/round1237/native-grants/RESULT.md`.
+- Manual AV1 + Software on the exact beta.148 Android APK now reaches actual
+  Chrome 124 presentation through `c2.android.av1.encoder`. Selecting Auto on
+  that active share returns the same Native output and Browser track to H264,
+  retiring AV1 demand. This is API 35 x86_64, not physical HEVC or a measured
+  gap-free interaction. All owned runtime processes are closed:
+  `F:/Piik-build/evidence/round1237/android-codec/RESULT.md`.
 - `6bb5d0731` + `42d7dd908`: settings at the lower left, shared appearance and
   diagnostic dialog, More for help, official links, version and reports.
   Storage management preserves hosted-media scope, authority and confirmation.

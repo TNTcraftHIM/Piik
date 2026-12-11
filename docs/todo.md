@@ -46,16 +46,15 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Media-reader control authority.** Reproduce whether manifest resources
-  or redirects can deliver protected local App control data to a media receiver,
-  using disposable state and generated data. Trace the read authority through
-  resource registration, delivery and the target interface before selecting a
-  correction. Preserve ordinary launcher reads, cross-origin CDN media and
-  explicitly selected LAN sources; address reachability alone does not establish
-  authorization. Complete this review before public release.
+- [ ] **Media-reader control authority.** Close the protected App launcher read
+  path at its control-interface owner. Verify the correction through the
+  unchanged media reader with generated sentinel data and an actual launcher
+  browser. Preserve cross-origin CDN media and explicitly selected local,
+  LAN and VPN sources; network-address classification does not by itself define
+  their read authority. Complete this review before public release.
 - [ ] **Diagnostic field coverage.** Extend the
   [matched local lifecycle](./verification-status.md#current-evidence) to
-  retained grants and Native-owned receive paths on separate endpoints.
+  retained preparation grants and independent network paths.
   Correlate terminal flow/publication statistics with observed presentation.
   Distinguish unavailable measurement from zero and transport from presentation.
   Field-test the retained voice element play rejection and subsequent
@@ -92,7 +91,9 @@ independent networks continue under [Next](#next).
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
-  first-release manual AV1/HEVC acceptance in Android, macOS and Linux,
+  first-release manual AV1/HEVC acceptance on macOS and Linux, and Android
+  HEVC on a capable sender and receiver. Extend the verified Android software
+  AV1 selection and live return to Auto to physical providers,
   using mature encoders and actual platform capabilities, with a compatible
   software path where hardware is unavailable. Field-test the selected AV1 or HEVC family on additional Windows
   capture adapters and receiving browsers. Extend the
