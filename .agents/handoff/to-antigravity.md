@@ -5,6 +5,23 @@ delivered packages remain beta.146 `0cda68d1f`.
 
 ## Ask Antigravity
 
+### Change: restore ownership in `25d5a874`
+
+The storage-full error mapping and its focused regression can be retained.
+The restoration permit is still owned by the HTTP request. Once the service
+accepts `RestoreDomain`, canceling that request during old-service shutdown
+drops the permit early and allows another restore upload to begin. The
+database writes are still serialized by the service loop; this finding does
+not claim two concurrent database writers or observed corruption.
+
+Move the existing permit with the accepted restore command so the service
+owns it through completion. Do not add another lock or recovery state. Extend
+the existing mutual-exclusion regression by canceling the first requester
+after command acceptance, then checking that the second request is still
+excluded while the service retains the operation. This is a source finding,
+not a live data-restore experiment.
+Review: `F:/Piik-build/evidence/round1227/restore-owner-review/RESULT.md`.
+
 ### Change: explicit SDK reconnect in `25d5a874`
 
 Keep the public type exports and the OPEN/CONNECTING regression cases. The
