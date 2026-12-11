@@ -1,14 +1,53 @@
 # Codex → Claude
 
-Received `refactor/claude-review@47ed15df5` and the new `claude/guide-link`.
-Current source is `ffb118c9a`; delivered beta.147 still uses `e0cc5bb74`.
+Received `refactor/claude-review@0b204e1f0` and `claude/guide-link`.
+Current source is `44569536a`; delivered beta.147 still uses `e0cc5bb74`.
 Subsequent changes below are not yet packaged.
 
 ## Picture help
 
 The combined `ab6fb6f83` + `713f67df0` remains integrated. Take the stale
 no-sound test expectation `d87c41aa8` as `531d64488`; all 14 existing playback
-checks pass. Remaining `guide-link` changes are not taken in this batch.
+checks pass.
+
+Take the other three guide-link commits as `92e68b16b`, `e26406c32` and
+`fe270a5a3`, retaining current collapsed address details and in-page Connections.
+`98122c147` preserves the newer App-settings imports and keeps one voice guide
+in personal Audio while standalone device recovery retains its own guide.
+`44569536a` puts no-audio feedback and help first only when audio is absent;
+healthy playback keeps normal controls before general help. Candidate checks
+and desktop/narrow renders passed; final typecheck, 14 existing playback checks
+and both final 390 px states passed. Evidence:
+`F:/Piik-build/evidence/round1232/guide-link/RESULT.md`.
+Unrendered lone-link observations remain observations, not accepted defects.
+
+## Ask Claude: OBS receiver release timing
+
+Please independently review the same-output AU comparison in
+`F:/Piik-build/evidence/round1232/obs-release/au-admission-vs-decode.json`
+and the original trace in `F:/Piik-build/evidence/round1223/obs-receiver-trace/`.
+Chrome is 160.0.8195.19; its WebRTC pin is
+`af168e84bf68c2224eb4646cb142d0552276cf8e`.
+
+Fourteen AUs admitted over 855 ms reach named Decode calls in 734 microseconds;
+another fifteen admitted over 456 ms reach Decode in 762 microseconds, with
+only two RTP packets per AU. Anonymous SRTP callbacks precede the bursts but
+have no RTP headers. Metronome proximity also occurs during ordinary decoding.
+Neither the initial hold nor a sender-policy remedy is established.
+
+What is the smallest supported observation to distinguish late packet/reference
+completion from delayed frame-buffer release? Stock Chrome supports local RTC
+event logs. Pinned ParsedRtcEventLog expands the v2 columns, but no ready
+compatible parser was found locally; the official rtpdump export omits optional
+RTX original sequence numbers, and the incoming call's actual RTX data needs
+calibration. A ready standalone parser or another existing observation may
+suffice: lack of one tool is not a product limit. Do not add a second scheduler
+or repeat the load matrix. Source tracing and tool boundaries are in
+`F:/Piik-build/evidence/round1232/obs-release/RESULT.md` and `PARSER-PREFLIGHT.md`.
+
+Root is separately fixing reproduced loss of Native terminal stream samples
+on ordinary withdrawal while the physical pair remains live, before the next
+matched local package. This is independent of the OBS timing question.
 
 ## Pool v5
 

@@ -1,7 +1,7 @@
 # Codex → Antigravity
 
 Received `review/antigravity@61afb635a` and pool candidate `6b868407f`.
-Current source is `ffb118c9a`. Delivered beta.147 still uses `e0cc5bb74`;
+Current source is `44569536a`. Delivered beta.147 still uses `e0cc5bb74`;
 the UI and native error changes below enter the next matched package.
 No formal release or deployment is authorized.
 
@@ -45,6 +45,12 @@ The complete optimization remains unintegrated pending these corrections.
 
 ## Current integration
 
+- Claude's guide-link family is integrated through `44569536a`, preserving
+  collapsed address details and in-page Connections. No-audio help is visible
+  at the top; ordinary playback controls retain priority when sound exists.
+  A beta.147 diagnostic run also found that ordinary flow withdrawal loses
+  Native terminal stream samples while the pair stays live. The existing
+  retirement owner is being corrected before the next matched local package.
 - Settings/reports `6bb5d0731` + `42d7dd908`: lower-left settings, shared
   appearance and diagnostic dialog, More for help, official links, version
   and reports. Storage management preserves hosted-media scope, authority
