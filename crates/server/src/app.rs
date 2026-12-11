@@ -814,6 +814,7 @@ pub(crate) async fn serve_owned(
         let mut desktop_timer = None;
         let mut confirming_quit = false;
         let mut refresh = tokio::time::interval(Duration::from_secs(1));
+        refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut refreshing = None;
         let mut force_refresh = false;
         loop {
@@ -825,62 +826,167 @@ pub(crate) async fn serve_owned(
                 _ = closing.changed() => break,
                 _ = app.desktop.tick_when_needed(&mut desktop_timer) => {}
                 _ = refresh.tick(), if terminal.is_some() && refreshing.is_none() => {
-                    refreshing = Some(Box::pin(launcher_view(&app)));
+                    refreshing = Some(Box::pin(terminal_snapshot(&app)));
                 }
-                state = async { refreshing.as_mut().unwrap().await }, if refreshing.is_some() => {
+                (state, activity) = async { refreshing.as_mut().unwrap().await }, if refreshing.is_some() => {
                     refreshing = None;
-                    terminal.as_mut().unwrap().show(state, std::mem::take(&mut force_refresh));
+                    terminal.as_mut().unwrap().show(
+                        state,
+                        activity,
+                        confirming_quit,
+                        std::mem::take(&mut force_refresh),
+                    );
                 }
                 Some(action) = async { match terminal.as_mut() {
                     Some(view) => view.next().await,
                     None => std::future::pending().await,
                 }} => match action {
                     terminal::Command::Quit => {
-                        if confirming_quit { continue; }
-                        if app.quit_preference().await == QuitPreference::Quit { break; }
+                        let view = terminal.as_ref().unwrap();
+                        if confirming_quit {
+                            view.reprompt(true);
+                            continue;
+                        }
+                        if app.quit_preference().await == QuitPreference::Quit {
+                            view.closing();
+                            break;
+                        }
                         let impact = tokio::select! {
                             _ = &mut stop => break,
                             _ = closing.changed() => break,
                             impact = app.quit_impact() => impact,
                         };
-                        if !impact.rooms && !impact.sharing { break; }
+                        if !impact.rooms && !impact.sharing {
+                            view.closing();
+                            break;
+                        }
                         confirming_quit = true;
-                        terminal.as_ref().unwrap().ask_quit(impact);
+                        view.ask_quit(impact);
                     }
                     terminal::Command::ConfirmQuit { remember } if confirming_quit => {
+                        let view = terminal.as_ref().unwrap();
                         if remember {
                             if let Err(error) = app.registry.lock().await.sites.set_quit_preference(QuitPreference::Quit) {
-                                terminal.as_ref().unwrap().message(&format!("Save quit preference: {error:#}"));
+                                view.feedback(
+                                    terminal::Feedback::Error,
+                                    &format!("Save quit preference / 保存退出设置失败: {error:#}"),
+                                    false,
+                                );
                             }
                         }
+                        view.closing();
                         break;
                     }
-                    terminal::Command::ConfirmQuit { .. } | terminal::Command::Continue => { confirming_quit = false; }
+                    terminal::Command::Continue
+                    | terminal::Command::Empty
+                    | terminal::Command::Cancel
+                        if confirming_quit =>
+                    {
+                        confirming_quit = false;
+                        terminal.as_ref().unwrap().feedback(
+                            terminal::Feedback::Info,
+                            "Kept running / 继续运行",
+                            false,
+                        );
+                    }
+                    terminal::Command::Cancel => {
+                        // Canonical Unix input delivers a canceled line after Enter echoed a newline.
+                        #[cfg(unix)]
+                        terminal.as_ref().unwrap().reprompt(false);
+                    }
+                    terminal::Command::Empty => {
+                        terminal.as_ref().unwrap().reprompt(false);
+                    }
+                    terminal::Command::ConfirmQuit { .. }
+                    | terminal::Command::Continue
+                    | terminal::Command::Unknown => {
+                        let view = terminal.as_ref().unwrap();
+                        if confirming_quit {
+                            view.feedback(
+                                terminal::Feedback::Warning,
+                                "Enter Y to quit, Y! to quit without asking again, or Enter/N to keep running / 输入 Y 退出，Y! 退出且不再询问，或按 Enter/N 继续运行",
+                                true,
+                            );
+                        } else {
+                            view.feedback(
+                                terminal::Feedback::Warning,
+                                "Unknown command. Enter ? for keys / 未知命令，输入 ? 查看按键说明",
+                                false,
+                            );
+                        }
+                    }
+                    terminal::Command::Help => {
+                        terminal.as_ref().unwrap().help(confirming_quit);
+                    }
                     terminal::Command::Diagnostics => {
-                        if report.is_some() { continue; }
+                        confirming_quit = false;
+                        let view = terminal.as_ref().unwrap();
+                        if report.is_some() {
+                            view.feedback(
+                                terminal::Feedback::Info,
+                                "Exporting App report… / 正在导出 App 报告，请稍候…",
+                                false,
+                            );
+                            continue;
+                        }
+                        view.feedback(
+                            terminal::Feedback::Info,
+                            "Exporting App report… / 正在导出 App 报告…",
+                            false,
+                        );
                         report = Some(diagnostics::export_runtime(app.clone()).boxed());
                     }
                     terminal::Command::Refresh => {
-                        force_refresh = true;
-                        refreshing.get_or_insert_with(|| Box::pin(launcher_view(&app)));
-                    }
-                    action => {
                         confirming_quit = false;
-                        if opening.is_some() { continue; }
-                        let url = if action == terminal::Command::Launcher {
-                            format!("http://127.0.0.1:{}/app", app.port)
+                        force_refresh = true;
+                        refreshing.get_or_insert_with(|| Box::pin(terminal_snapshot(&app)));
+                    }
+                    action @ (terminal::Command::Launcher | terminal::Command::Site) => {
+                        confirming_quit = false;
+                        let view = terminal.as_ref().unwrap();
+                        if opening.is_some() {
+                            view.feedback(
+                                terminal::Feedback::Info,
+                                "Browser is already opening… / 正在打开浏览器，请稍候…",
+                                false,
+                            );
+                            continue;
+                        }
+                        let (url, pending_message) = if action == terminal::Command::Launcher {
+                            (
+                                format!("http://127.0.0.1:{}/app", app.port),
+                                "Opening launcher in browser… / 正在浏览器中打开启动页…",
+                            )
                         } else {
                             match hosted::owner_target(&app).await {
-                                Ok(target) => target,
+                                Ok(target) => (
+                                    target,
+                                    "Opening channel in browser… / 正在浏览器中打开频道…",
+                                ),
                                 Err((_, error)) => {
-                                    terminal.as_ref().unwrap().message(error["detail"].as_str().unwrap_or("Channel is not ready"));
+                                    let detail = match error["detail"].as_str() {
+                                        None | Some("Channel is not ready") => {
+                                            "Channel is not ready / 频道尚未就绪"
+                                        }
+                                        Some(other) => other,
+                                    };
+                                    view.feedback(terminal::Feedback::Warning, detail, false);
                                     continue;
                                 }
                             }
                         };
                         match terminal::open_browser(url) {
-                            Ok(request) => opening = Some(request),
-                            Err(error) => eprintln!("Could not open Browser: {error}"),
+                            Ok(request) => {
+                                view.feedback(terminal::Feedback::Info, pending_message, false);
+                                opening = Some(request);
+                            }
+                            Err(error) => {
+                                view.feedback(
+                                    terminal::Feedback::Error,
+                                    &format!("Could not open Browser / 无法打开浏览器: {error}"),
+                                    false,
+                                );
+                            }
                         }
                     }
                 },
@@ -889,11 +995,15 @@ pub(crate) async fn serve_owned(
                     None => std::future::pending().await,
                 }} => {
                     report = None;
-                    let message = match result {
-                        Ok(path) => format!("App report saved / App 报告已保存: {}", path.display()),
-                        Err(error) => format!("Could not export App report / 无法导出 App 报告: {error}"),
-                    };
-                    terminal.as_ref().unwrap().message(&message);
+                    let view = terminal.as_ref().unwrap();
+                    match result {
+                        Ok(path) => view.report_saved(&path, confirming_quit),
+                        Err(error) => view.feedback(
+                            terminal::Feedback::Error,
+                            &format!("Could not export App report / 无法导出 App 报告: {error}"),
+                            confirming_quit,
+                        ),
+                    }
                 },
                 result = async { match opening.as_mut() {
                     Some(task) => task.await,
@@ -907,7 +1017,7 @@ pub(crate) async fn serve_owned(
                     };
                     let message = format!("Could not open Browser / 无法打开浏览器: {error}");
                     if let Some(view) = &terminal {
-                        view.message(&message);
+                        view.feedback(terminal::Feedback::Error, &message, confirming_quit);
                     } else {
                         eprintln!("{message}");
                     }
@@ -1203,6 +1313,14 @@ async fn launcher_view(app: &App) -> anyhow::Result<Value> {
     state["websitePermissionReset"] = json!(app.config.website_permission_reset.is_some());
     hosted::describe(app, &mut state).await?;
     Ok(state)
+}
+
+async fn terminal_snapshot(app: &App) -> (anyhow::Result<Value>, Option<QuitImpact>) {
+    let state = launcher_view(app).await;
+    let activity = timeout(Duration::from_millis(250), app.quit_impact())
+        .await
+        .ok();
+    (state, activity)
 }
 async fn set_quit_preference(State(app): State<Arc<App>>, Json(choice): Json<QuitPreference>) -> ApiResult {
     if !app.quit_settings { return Err(invalid_request("Quit preference unavailable")); }
