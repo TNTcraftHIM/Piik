@@ -63,13 +63,23 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - name: Cache wasm-bindgen
+        id: wasm-bindgen-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-ubuntu-24.04-1.91.0-0.2.129
       - name: Install laboratory tools
+        env:
+          WASM_BINDGEN_CACHE_HIT: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
         run: |
           sudo apt-get update
           sudo apt-get install -y iproute2 nftables conntrack tcpdump
           npm install --prefix "$RUNNER_TEMP/channel-network-tools" --no-save --package-lock=false agent-browser@0.36.0
           rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          if [ "$WASM_BINDGEN_CACHE_HIT" != "true" ]; then
+            cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          fi
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/channel-network-target" >> "$GITHUB_ENV"
           echo "AGENT_BROWSER_BIN=$RUNNER_TEMP/channel-network-tools/node_modules/agent-browser/bin/agent-browser-linux-x64" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/channel-network"
@@ -204,12 +214,17 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Cache Windows capture dependencies
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: build/native-deps
+          key: windows-2025-native-deps-${{ runner.arch }}-${{ hashFiles('scripts/windows-capture-deps.mjs') }}
       - name: Prepare Windows capture dependencies
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dependencyPath = Join-Path $env:RUNNER_TEMP 'channel-native-deps'
-          $dependencyJson = node scripts/windows-capture-deps.mjs $dependencyPath
+          $dependencyJson = node scripts/windows-capture-deps.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dependencies = $dependencyJson | ConvertFrom-Json
           $dependencies.PSObject.Properties |
@@ -340,6 +355,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/docs/package-lock.json
       - name: Validate tracked project state
         run: sh scripts/check-project-state.sh
         env:
@@ -362,12 +380,25 @@ jobs:
         run: node scripts/release-notes.mjs "$PIIK_RELEASE_VERSION" "$GITHUB_SHA" --github-summary
         env:
           PIIK_RELEASE_VERSION: ${{ steps.release.outputs.version }}
+      - name: Cache Rust validation tools
+        id: rust-tools-cache
+        if: steps.release.outputs.full_validation != 'false'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about
+            ~/.cargo/bin/wasm-bindgen
+          key: rust-tools-ubuntu-latest-1.91.0-about0.9.3-wasm0.2.129
       - name: Install Rust validation tools
         if: steps.release.outputs.full_validation != 'false'
+        env:
+          RUST_TOOLS_CACHE_HIT: ${{ steps.rust-tools-cache.outputs.cache-hit }}
         run: |
           rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
-          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+          if [ "$RUST_TOOLS_CACHE_HIT" != "true" ]; then
+            cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+            cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+          fi
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/rust-check" >> "$GITHUB_ENV"
       - name: Install documentation dependencies
         if: steps.release.outputs.full_validation != 'false'
@@ -392,6 +423,30 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Package the Node text participant SDK
+        id: text-participant
+        if: >-
+          steps.release.outputs.publish == 'true' ||
+          (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
+        env:
+          PIIK_BUILD_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          include_sdk="$(node --input-type=module -e '
+            import { releaseTargetIds } from "./scripts/release-artifacts.mjs";
+            console.log(releaseTargetIds(process.env.PIIK_BUILD_VERSION).includes("text-participant"));
+          ')"
+          echo "included=$include_sdk" >> "$GITHUB_OUTPUT"
+          if [[ "$include_sdk" == true ]]; then
+            npm run package:text-participant -- "$RUNNER_TEMP/text-participant"
+          fi
+      - name: Upload Node text participant SDK
+        if: steps.text-participant.outputs.included == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: piik-server-text-participant-${{ github.sha }}
+          path: ${{ runner.temp }}/text-participant/*
+          if-no-files-found: error
+          retention-days: 14
 
   release-server:
     needs: validate
@@ -412,7 +467,7 @@ jobs:
             artifact: piik-server-linux-arm64
           - os: windows
             arch: amd64
-            runner: windows-latest
+            runner: windows-2025
             artifact: piik-server-windows-amd64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -436,10 +491,22 @@ jobs:
         with:
           name: piik-web-${{ github.sha }}
           path: ${{ runner.temp }}/shared-web
+      - name: Cache cargo-about
+        id: cargo-about-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about
+            ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-${{ matrix.runner }}-1.91.0-0.9.3
       - name: Install Rust packaging tools
+        env:
+          CARGO_ABOUT_CACHE_HIT: ${{ steps.cargo-about-cache.outputs.cache-hit }}
         run: |
           rustup toolchain install 1.91.0 --profile minimal
-          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+          if [ "$CARGO_ABOUT_CACHE_HIT" != "true" ]; then
+            cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+          fi
       - name: Install static Server toolchain
         if: matrix.os == 'linux'
         run: |
@@ -475,18 +542,6 @@ jobs:
           path: ${{ runner.temp }}/piik-container-${{ matrix.arch }}.tar
           if-no-files-found: error
           retention-days: 14
-      - name: Package the Node text participant SDK once
-        if: matrix.os == 'linux' && matrix.arch == 'amd64'
-        run: |
-          include_sdk="$(node --input-type=module -e '
-            import { releaseTargetIds } from "./scripts/release-artifacts.mjs";
-            console.log(releaseTargetIds(process.env.PIIK_BUILD_VERSION).includes("text-participant"));
-          ')"
-          if [[ "$include_sdk" == true ]]; then
-            rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
-            cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
-            npm run package:text-participant -- "$RUNNER_TEMP/server-release"
-          fi
       - name: Upload Server release
         uses: actions/upload-artifact@v7
         with:
@@ -506,7 +561,7 @@ jobs:
       matrix:
         include:
           - target: windows-amd64
-            runner: windows-latest
+            runner: windows-2025
           # Native Linux capture links system libraries; keep both architectures
           # on the same explicit build baseline instead of following latest.
           - target: linux-amd64
@@ -546,10 +601,25 @@ jobs:
         with:
           name: piik-web-${{ github.sha }}
           path: ${{ runner.temp }}/shared-web
+      - name: Cache cargo-about
+        id: cargo-about-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-about
+            ~/.cargo/bin/cargo-about.exe
+          key: cargo-about-${{ matrix.runner }}-1.91.0-0.9.3
       - name: Install Rust packaging tools
-        run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+        run: rustup toolchain install 1.91.0 --profile minimal
+      - name: Install cargo-about
+        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+        run: cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+      - name: Cache Windows capture dependencies
+        if: matrix.target == 'windows-amd64'
+        uses: actions/cache@v4
+        with:
+          path: build/native-deps
+          key: windows-2025-native-deps-${{ runner.arch }}-${{ hashFiles('scripts/windows-capture-deps.mjs') }}
       - name: Install Linux packaging and native capture dependencies
         if: startsWith(matrix.target, 'linux-')
         run: >-
