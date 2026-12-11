@@ -245,8 +245,11 @@ independent networks continue under [Next](#next).
   desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** Retest the reported long freezes in the matched
   package. Resolve the decoder errors and picture gaps in ordinary trusted-click
-  playback of the generated 4K source. Identify the first failing decoder or
-  output boundary before selecting a correction. The earlier paused-Viewer
+  playback of the generated 4K source. The pinned receiver and actual input
+  narrow the active gaps to pending-buffer overflow and keyframe recovery.
+  Resolve the output burst at the existing forwarding/compatible-output owner;
+  receiver bookkeeping capacities alone do not define a sender limit.
+  The earlier paused-Viewer
   pacing comparison is not evidence of ordinary-playback fix efficacy.
   A bounded source-rate comparison may isolate the large-IDR trigger; it would
   not by itself establish correct product handling or explain the field report.
