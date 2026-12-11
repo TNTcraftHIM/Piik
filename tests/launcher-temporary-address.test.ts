@@ -305,7 +305,6 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel and a
   vi.stubGlobal("location", page);
   const { ChannelRoomInvitation } = await import("../src/client/channel/components/ChannelRoomInvitation");
   const cancelTemporaryAddress = vi.fn(async () => {});
-  const checkTemporaryAddress = vi.fn(async () => {});
   const room = {
     id: "friday", name: "Friday", access: "public", hidden: false, hasPassword: false,
     available: true, reading: true, can: ["manage"], participantSessionIds: [], fileActivity: [],
@@ -314,7 +313,7 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel and a
     connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
     canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying" },
     getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
-    cancelTemporaryAddress, checkTemporaryAddress,
+    cancelTemporaryAddress,
   } as unknown as import("../src/client/channel/types").ChannelController;
 
   const findDialog = () => Array.from(dom.container.getElementsByTagName("div"))
@@ -360,7 +359,6 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel and a
     expect(publishedDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
     expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
     expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyLink"));
-    expect(checkTemporaryAddress).not.toHaveBeenCalled();
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();

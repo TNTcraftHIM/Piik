@@ -67,7 +67,6 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   onCheck?(): Promise<void>;
   onReplace?(): Promise<void>;
   onCancel?(): Promise<void>;
-
 }) {
   const { t } = useCopy();
   const [busy, setBusy] = useState<"check" | "replace" | "cancel">();

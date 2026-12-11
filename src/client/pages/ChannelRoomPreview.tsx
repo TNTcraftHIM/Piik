@@ -507,7 +507,6 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         } : {}),
         cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
         replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
-        checkTemporaryAddress: async () => setPreviewAddress(current => current?.state === "published" ? { ...current, reachable: true } : current),
       } : {}),
     } : {}),
     pending,
