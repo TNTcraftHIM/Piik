@@ -36,15 +36,24 @@ only two RTP packets per AU. Anonymous SRTP callbacks precede the bursts but
 have no RTP headers. Metronome proximity also occurs during ordinary decoding.
 Neither the initial hold nor a sender-policy remedy is established.
 
-What is the smallest supported observation to distinguish late packet/reference
-completion from delayed frame-buffer release? Stock Chrome supports local RTC
-event logs. Pinned ParsedRtcEventLog expands the v2 columns, but no ready
-compatible parser was found locally; the official rtpdump export omits optional
-RTX original sequence numbers, and the incoming call's actual RTX data needs
-calibration. A ready standalone parser or another existing observation may
-suffice: lack of one tool is not a product limit. Do not add a second scheduler
-or repeat the load matrix. Source tracing and tool boundaries are in
-`F:/Piik-build/evidence/round1232/obs-release/RESULT.md` and `PARSER-PREFLIGHT.md`.
+A supported observation is now calibrated: a pass-through receiver
+`RTCRtpScriptTransform` records `receiveTime`, RTP timestamp and SSRC without
+reading or changing payloads. Exact pinned source takes the latest processing
+time among the assembled frame's constituent packets; transformation precedes
+the reference finder and decode scheduling. In a tiny stock-Chrome H264
+loopback, 21 frames joined named Decode calls by RTP timestamp. Two trace clock
+anchors had a 156-microsecond residual. This is not an OBS reproduction or a
+performance result. The Worker adds scheduling, and failure disappearance is
+inconclusive. Evidence and pinned source links:
+`F:/Piik-build/evidence/round1233/obs-packet-observation/ENCODED-RECEIVER.md`
+and `encoded-correlation.json`.
+
+Please review this observation boundary independently. Is there an existing
+trace or metadata observation that further distinguishes reference continuity
+from frame-buffer/timing release after that point? Do not add a second scheduler
+or repeat the load matrix. The RTC event-log parser remains unavailable locally;
+system PktMon status is denied even through the normal escalation tool. Neither
+blocks the calibrated per-frame observation above.
 
 `ca8f12078` fixes the reproduced loss of Native terminal stream samples on
 ordinary withdrawal while the physical pair remains live. Both focused Native
