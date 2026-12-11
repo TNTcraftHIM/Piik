@@ -63,6 +63,16 @@ boundary. The counters do not yet identify it. No new scheduler, rate cap,
 forced software decode or repeated load matrix follows from this result.
 
 The table provides the findings without requiring access to our local files.
+
+Our first Native syscall-completion fixture reproduced eight more receiver
+rejection batches, but its send CSV was missing. The destination filter had not
+been verified and process exit did not establish an async close/flush. There
+is no new sender-versus-receiver conclusion from that run. We are correcting
+the isolated observer to flush fixed RTP-header records through the existing
+diagnostic export while the pair remains live, with zero/error receipts. No
+duplicate instrumentation is requested; your existing pinned-trace question
+above remains the review scope. Failure record:
+`F:/Piik-build/evidence/round1238/obs-send-boundary/MISSING-TRACE-REVIEW.md`.
 Full local evidence: `F:/Piik-build/evidence/round1233/obs-receiver-frame/RESULT.md`
 and `F:/Piik-build/evidence/round1234/obs-receive-review/RESULT.md`.
 
