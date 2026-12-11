@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { loadCameraPreviews, type CameraPreview } from "../../media/camera-previews";
 import { useCopy } from "../../ui/copy";
-import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
+import { GuideLink } from "../GuideLink";
 import { Glyph } from "../../ui/icons";
 import { CaptureSourceCard } from "./CaptureSourceCard";
 import { HintComic } from "./hints";
@@ -32,7 +32,7 @@ export function CameraSources({ sources, busy, error, selected, disabled, onSele
   Pick<ReturnType<typeof useCameraSources>, "sources" | "busy" | "error"> & {
     selected: string; disabled: boolean; onSelect: (deviceId: string) => void; onRefresh?: () => void;
   }) {
-  const { lang, t } = useCopy();
+  const { t } = useCopy();
   return <>
     <p className="lr-source-picker-note">{t("host.sourcePicker.cameraHint")}</p>
     <div className="lr-source-picker-list" aria-busy={busy}>
@@ -49,9 +49,7 @@ export function CameraSources({ sources, busy, error, selected, disabled, onSele
       <Pill icon="camera" label={t(error)} comic="source-failed" tone="bad" />
       <div className="lr-source-picker-recovery-actions">
         {onRefresh && <Btn icon="refresh" size="compact" quiet title="common.retry" cap="common.retry" disabled={busy} onClick={onRefresh} />}
-        <a className="c3-inline-guide-link" href={diagnosisGuide("permissions", lang)} target="_blank" rel="noopener noreferrer">
-          <Glyph name="book" size={14} />{t(diagnosisGuideLabel("permissions"))}
-        </a>
+        <GuideLink topic="permissions" />
       </div>
     </div>
       : !busy && !sources.length ? <span className="lr-source-picker-status" role="status" aria-label={t("host.sourcePicker.empty")}>
