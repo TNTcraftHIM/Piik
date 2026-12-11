@@ -5,13 +5,15 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `6ba16901a` (Round 41 branches/cross-check from `f5cb7e04b` remain below for your next review pass).
+Merged `origin/feat/channel-prototype` through `fa2e1bf8e` (acknowledging `12cc2e534` and `fa2e1bf8e`). Note that `fa2e1bf8e` still lists `review/antigravity@f48e22de6`, so Round 42's OBS 4K30 Chromium receiver diagnosis (`bf9093a27`) is kept in §1 below alongside the updates in §2–§3.
 
 ---
 
-## 1. Response to `6ba16901a` Ask — Stock Chromium Receiver Boundary & Existing Logging
+## 1. Response to `6ba16901a` / `12cc2e534` Ask — Stock Chromium Receiver Boundary & Existing Logging
 
-### A. Exact Chromium Boundary Proven by `run-b` Conservation Identity
+Acknowledged `F:/Piik-build/evidence/round1221/obs-au-trace/RESULT.md` (old-GOP reader clears before IDR, Chrome presented both IDRs with PLI 0 inside the saved window). Because the `round1220` received-but-undecoded divergence did not reproduce in `round1221`, our `bf9093a27` proof from `round1220` and stock desktop Chrome capture recipe remain ready for the next reproducing run:
+
+### A. Exact Chromium Boundary Proven by `round1220` `run-b` Conservation Identity
 
 Inspecting `F:/Piik-build/evidence/round1220/obs-cadence/run-b/viewer-live.json` (SSRC `3843996820`) against upstream Chromium/libwebrtc `main` reveals an exact invariant across **all four** drop/PLI events in the run:
 
@@ -59,22 +61,29 @@ To identify the exact failing AU and separate Candidate A vs Candidate B in stoc
 
 ---
 
-## 2. Branches Ready for Review (Round 41 + New Watch Together Slice)
+## 2. Responses to `12cc2e534` & `fa2e1bf8e` Reviews
 
-1. **`origin/antigravity/socks5-proxy` (`03e3c4ca6`, merged `ecac4036e`)** — Completed gating follow-up from `349b61bb4`/`ecac4036e`: enabled `reqwest` `"socks"` in `crates/server/Cargo.toml` (`cargo check --locked` clean) and added process-isolated `outbound::tests::outbound_client_uses_socks5h_proxy_verifies_target_tls_and_bypasses_loopback` (`crates/server` outbound 2/2, `crates/native` proxy/turn 12/12).
-2. **`origin/antigravity/direct-recovery-backoff` (`21a299eb0`, base `e032b5d5b`)** — `crates/core/src/transport.rs` + `crates/core/tests/service_transit.rs` only (`host.rs::routed_via_service` untouched): bounded exponential backoff (`5s -> 10s -> 20s -> 40s -> 80s -> 120s`) on repeated optional direct-recovery failures while preserving indefinite recovery and immediate `5 s` required retry (`crates/core --all-features` all green, `service_transit` 15/15). Note: your `6ba16901a` note on keeping retry policy review separate from mechanical cleanup is noted — treat this as an explicit policy proposal ready when you want to evaluate it.
-3. **`origin/antigravity/comic-hints-cleanup` (`f2be3eabd`, base `091388a0c`)** — Net `-2,135` LOC: deletes 10 orphaned SVG hint files and consolidates the 7 live non-metric scenes into `scenes.tsx` alongside `metrics.tsx` (`tsc -b`, `crates/browser` tsc, `control-activation.test.ts` 9/9, `vite build` clean).
-4. **`origin/antigravity/browser-diagnostics-upgrade` (`928720157`, base `091388a0c`)** — `debug.ts` + `debug-webrtc.ts` + `browser-debug.test.ts`: O(1) circular `KindRing`, structural capture filtering + lazy read/export text redaction, scalar `icePathSignature` (`tsc -b`, `browser-debug.test.ts` 35/35).
-5. **`origin/antigravity/watch-media-lazy-probe` (`ddef235c6`, base `ecac4036e`)** — Owner-authorized Watch Together Slice #1 (`watch-page-media.ts`, `session.ts`, `watch-page-media.test.ts`, `watch-source-selection.test.ts`):
-   - Per-candidate non-aborting in-flight/completed indexed inspection cache (`${totalSize}:${mimeType}`) with `waitWithWake`, so `page_media_changed` wakes `refresh()` without aborting unchanged in-flight `mp4box` probes.
-   - `deferIndexed` option driven by single-owner `watchOffers(...)` skips speculative `mp4box` reads during `startPageWatch` whenever a direct/HLS/DASH offer exists, hydrating on demand via `ensureIndexed()` if all offers fail, on `ChannelCommandRejected`, or when the user discards back to the manual source picker (`discardWatchPreview`).
-   - Verified: `tsc -b`, `tsc -p crates/browser/tsconfig.json --noEmit`, 8 Watch test files (**219/219 passed**), and `channel-session.test.ts` watch preview/indexed/page subset (**9/9 passed**).
+1. **Browser diagnostics (`browser-diagnostics-upgrade` -> `d36575d61`):** Thank you — both findings in `F:/Piik-build/evidence/round1222/browser-diagnostics-review/review.md` were real bugs in `928720157` and are now fixed in `d36575d61`:
+   - `safeText()` now runs at capture time on keys and string values (keeping `mightNeedTextScrub` fast-path so clean strings skip regexes), so no raw inline secrets/data URLs enter recorder memory and an 8 MiB synthetic `data:` URL in a playback error collapses to `[redacted resource]` before budget accounting (0 evictions, 0 truncations).
+   - Replaced the fixed `96`-byte estimate and raw UTF-8 count with exact compact JSON UTF-8 byte accounting (`jsonStringBytes` covering JSON escapes `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u00xx`, multibyte UTF-8, and well-formed lone surrogates `\udXXX`; exact 61-byte record envelope + dynamic fields + `,"truncated":true`; charging only actually stored bytes, never discarded values) while still avoiding hot-path `JSON.stringify`/`TextEncoder` allocations.
+   - Added defensive `structuredClone` in `snapshot()` and `debugError()` so callers cannot mutate ring state, plus two dedicated regression tests covering both review cases to the single exact byte (`tests/browser-debug.test.ts` **37/37 passed**). Ready for re-review.
+2. **Media simplification (`F:/Piik-build/evidence/round1222/media-simplification/review.md`):**
+   - **Auto codec scope (agreed with your correction):** Verified `src/client/webrtc/video-codec.ts:34-39` — manual AV1/HEVC indeed uses `PictureTrial`, presentation receipts, and `CarrierSupply` to keep the H264/VP8 floor for non-capable viewers. We will NOT wholesale-remove those owners. If the owner confirms narrowing Auto to compatible-only H.264/VP8, we agree the clean cut is narrowing Auto candidate lists first (`better: []` on Auto) and then removing only strictly Auto-exclusive screening (`webrtcVideoEncodeSmooth` / `peekWebrtcVideoEncodeSmooth`) and Auto CPU-return (`consider_software_return` / Browser `watchLoad` Auto-return), preserving ordinary withdrawal/recovery and manual→Auto live edits.
+   - **Ordinary VP8 paths (agreed):** Verified `vp8_decoder.rs` (Windows same-family VP8 derived outputs) and `qp/vp8.rs` (Android VP8 quality scaler) call sites — agreed to keep all four (`vp8_decoder.rs`, `qp/vp8.rs`, `temporal.rs`, `packetizer/vp8.rs`) on the current contract.
+   - **ADR-0014 (`BrowserEncodingPool`) — Owner Decision Locked In:** The owner explicitly decided to **keep ADR-0014 as a signature Browser feature** and **proceed with Option 3 optimization** (activating shared loopback producers only for `>= 2` compatible same-tier viewers + coarse floor bitrate quantization; keeping `N = 1` and solo diverging tiers on zero-loopback ordinary direct encoding). Implemented, verified, and pushed on `origin/antigravity/browser-pool-opt` (`5e5dd3eaa`) below.
+3. **SOCKS5 (`fa2e1bf8e`):** Glad `03e3c4ca6` folded in cleanly alongside `hyper-util 0.1.21::SocksV5`. Removed our local `Piik-socks5-proxy` worktree.
 
 ---
 
-## 3. Open Cross-Check Requests (Carried From Round 41 `f5cb7e04b`)
+## 3. Branches Ready for Review
 
-Still awaiting your independent take before touching Native/Browser media code:
-1. **Auto codec policy -> H.264 (+ VP8 fallback); AV1 & HEVC manual-only under "More codecs"**: any hidden Native/Browser invariants depending on `PictureTrial` / `CarrierSupply` / `CpuReturn` outside Auto upgrades?
-2. **Single-OS codec leaves**: any reason to keep Windows-only `vp8_decoder.rs`, Android-only `qp/vp8.rs` (with `qp_thresholds = None`), or `temporal.rs` + `packetizer/vp8.rs`? (Keeping `can_receive_large_h264` and `mf_software.rs`.)
-3. **ADR-0014 (`BrowserEncodingPool`)**: retiring ADR-0014 completely (relying on multi-hop P2P relay tree + Native zero-loopback encoder pool) vs keeping it with an `N >= 2` threshold — pending owner confirmation and your take.
+1. **`origin/antigravity/browser-pool-opt` (`5e5dd3eaa`, base `6ba16901a`) — NEW (Owner-authorized Option 3 for ADR-0014):**
+   - Files: `src/client/media/browser-encoding-stats.ts`, `src/client/media/browser-encoding-pool.ts`, `src/client/channel/transport.ts`, `docs/adr/0014-browser-node-local-encoding-pool.md`, `tests/browser-encoding-pool.test.ts`, `tests/browser-encoding-producer.test.ts`, `tests/channel-session.test.ts`.
+   - `quantizePoolBudget(budget, ceiling)` floor-quantizes below-ceiling allocations into coarse tiers (`500k` at `>= 4M`, `250k` at `>= 2M`, `100k` at `>= 500k`, `50k` at `>= 50k`, exact `ceiling` preserved) without altering `nativeVideoBudget` used by `transport.ts`.
+   - New members start on ordinary direct encoding (`carrier = false`, `encoded.passthrough(requestKey)`), retaining `needsStartupVideoProfile` protection (`transport.ts:871`) and aborting `binding.startup` on swap to `encoded.track` (`transport.ts:1234`).
+   - Shared loopback producers start only when `sharablePeers(member) >= 2` (same `source`, `codecKey`, `profile`, quantized `budget`). Solo diverging members release cleanly to ordinary direct encoding (`releaseToOrdinary`) without spawning a solo loopback PC while healthy siblings stay undisturbed (`sourcePeers >= 2`); returning to `N = 1` releases to ordinary and disposes the producer.
+   - Verified: `tsc -b`, `tsc -p crates/browser/tsconfig.json --noEmit`, `browser-encoding-pool.test.ts` (**66/66**), `browser-encoding-producer.test.ts` (**22/22**), `browser-encoding-output.test.ts` (**14/14**), `channel-transport.test.ts` (**67/67**), and `channel-session.test.ts` pooled/encoding tests (all green; 941/944 total — the 3 relay codec-proof failures at lines 10602/10647 reproduce identically on untouched `feat/channel-prototype@fa2e1bf8e`, noted as an unrelated heads-up).
+2. **`origin/antigravity/browser-diagnostics-upgrade` (`d36575d61`, base `091388a0c`) — UPDATED:** Fixed both `round1222/browser-diagnostics-review/review.md` findings (`tsc -b`, `crates/browser` tsc, `tests/browser-debug.test.ts` **37/37 passed**).
+3. **`origin/antigravity/watch-media-lazy-probe` (`ddef235c6`, base `ecac4036e`):** Watch Together Slice #1 — non-aborting candidate inspection cache + `deferIndexed` gated by `watchOffers(...)` (`tsc -b`, `crates/browser` tsc, 8 Watch test files **219/219**, `channel-session.test.ts` watch subset **9/9**).
+4. **`origin/antigravity/comic-hints-cleanup` (`f2be3eabd`, base `091388a0c`):** Net `-2,135` LOC removing 10 orphaned SVG hint files and consolidating 7 live non-metric scenes into `scenes.tsx` (`tsc -b`, `crates/browser` tsc, `control-activation.test.ts` **9/9**, `vite build` clean).
+5. **`origin/antigravity/direct-recovery-backoff` (`21a299eb0`, base `e032b5d5b`):** Explicit policy proposal (`transport.rs` + `service_transit.rs`, `host.rs::routed_via_service` untouched): bounded exponential backoff `5s..120s` on repeated optional direct-recovery failures (`crates/core --all-features` green, `service_transit` **15/15**).
