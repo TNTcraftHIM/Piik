@@ -19,9 +19,19 @@ const storedVoiceShortcut = voiceShortcutBindingSchema.nullable().catch(null).op
 
 const roomPreferencesSchema = z.object({
   feedbackSound: z.object({ enabled: z.boolean(), volume: z.number().min(0).max(1),
-    muted: z.object({ message: z.boolean().optional(), throw: z.boolean().optional() }).optional(),
-    clips: z.object({ message: feedbackClipSchema.optional(), throw: feedbackClipSchema.optional() }).optional(),
-  }).default({ enabled: false, volume: 1 }),
+    muted: z.object({
+      message: z.boolean().optional(),
+      reaction: z.boolean().optional(),
+      throw: z.boolean().optional(),
+      voice: z.boolean().optional(),
+    }).optional(),
+    clips: z.object({
+      message: feedbackClipSchema.optional(),
+      reaction: feedbackClipSchema.optional(),
+      throw: feedbackClipSchema.optional(),
+      voice: feedbackClipSchema.optional(),
+    }).optional(),
+  }).default({ enabled: true, volume: 0.7 }),
   roomListFolded: z.boolean().default(false),
   roomLayout: roomLayoutSchema.optional(),
   screenBufferTargetMs: z.number().min(0).max(SCREEN_BUFFER_TARGET_MAX_MS).nullable().default(null),

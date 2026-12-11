@@ -57,7 +57,7 @@ import { browserCaptureDevices } from "../media/capture-devices";
 import type { RoomInteractionSession, RoomInteraction } from "../lib/room-interactions";
 import { RoomReader } from "./room-reader";
 import { isThrow } from "../../shared/room-interactions";
-import { FeedbackAudio, type FeedbackCue } from "./feedback-audio";
+import { FeedbackAudio, type FeedbackCue, type FeedbackSound } from "./feedback-audio";
 import { validateCustomFeedbackClip } from "./feedback-clip";
 import type { BrowserCaptureSource } from "../media/quality";
 import { loadCameraPreviews, type CameraPreview } from "../media/camera-previews";
@@ -317,6 +317,7 @@ export class ChannelSession {
       this.patch({});
       saveRoomPreferences(preferences);
     },
+    feedback: sound => this.playVoiceFeedback(sound),
     report: error => this.patch({ error }),
   });
   private conversation = new ChannelConversation({
@@ -551,23 +552,58 @@ export class ChannelSession {
     this.conversationPopout = document ? { roomId, document } : null;
   };
 
+  private playVoiceFeedback(sound: Extract<FeedbackSound, `voice-${string}`>): void {
+    if (this.closed || !this.view.feedbackSound.enabled) return;
+    this.feedbackAudio.play(sound);
+  }
+
+  private playRemoteVoiceDelta(previous: ChannelSnapshot, state: ChannelSnapshot, sessionId: string): void {
+    if (this.closed || !this.view.feedbackSound.enabled) return;
+    let joined = false, left = false;
+    for (const room of state.channel.rooms) {
+      if (!room.available || !can(room, "read") || !this.voice.joined(room.id)) continue;
+      if (!previous.channel.rooms.some(prior => prior.id === room.id && prior.available)) continue;
+      const selfBefore = previous.voice.some(member => member.roomId === room.id && member.sessionId === sessionId);
+      const selfNow = state.voice.some(member => member.roomId === room.id && member.sessionId === sessionId);
+      if (!selfBefore || !selfNow) continue;
+      const before = new Set(previous.voice.filter(member => member.roomId === room.id && member.sessionId !== sessionId).map(member => member.sessionId));
+      const now = new Set(state.voice.filter(member => member.roomId === room.id && member.sessionId !== sessionId).map(member => member.sessionId));
+      for (const id of now) if (!before.has(id)) joined = true;
+      for (const id of before) if (!now.has(id)) left = true;
+    }
+    if (joined) this.feedbackAudio.play("voice-join");
+    else if (left) this.feedbackAudio.play("voice-leave");
+  }
+
   private playFeedback(roomId: string, event: RoomInteraction): void {
     const self = this.view.self?.id;
-    if (this.closed || !self || !this.view.feedbackSound.enabled) return;
+    if (this.closed || !self || !this.view.feedbackSound.enabled || typeof document === "undefined" || typeof document.hasFocus !== "function") return;
     const popout = this.conversationPopout;
     const popoutFocused = popout?.roomId === roomId && isDocumentActive(popout.document);
+    const mainActive = isDocumentActive(document);
+    const viewingSameRoom = popoutFocused || (mainActive && this.roomId === roomId);
     if (event.payload.kind === "chat") {
+      if (event.sender.peerId === self) return;
       if (event.messageSeq !== undefined && event.messageSeq <= (this.view.readByRoom[roomId] ?? 0)) return;
-      if (!popoutFocused && !isDocumentActive(document) && event.sender.peerId !== self) this.feedbackAudio.play("message");
+      if (viewingSameRoom) return;
+      if (event.mentionedUserIds?.includes(self)) this.feedbackAudio.play("message-mention");
+      else if (!mainActive) this.feedbackAudio.play("message");
+      else this.feedbackAudio.play("message-soft");
       return;
     }
-    if ((document.hidden && !popoutFocused) || !isThrow(event.payload.reaction)) return;
+    const roomVisible = popoutFocused || (!document.hidden && this.roomId === roomId);
+    if (!roomVisible) return;
+    const reaction = event.payload.reaction;
+    if (!isThrow(reaction)) {
+      this.feedbackAudio.play(`reaction-${reaction}`);
+      return;
+    }
     const target = event.contentTarget;
     const recipient = target ? "messageSeq" in target
       ? this.readers.get(roomId)?.history.messages?.find(message => message.seq === target.messageSeq && message.id === target.messageId)?.userId
       : this.reactionSource(target.source, roomId)?.userId
       : event.payload.targetPeerId ?? event.sender.peerId;
-    if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play("throw");
+    if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play(`throw-${reaction}`);
   }
 
   private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
@@ -910,6 +946,9 @@ export class ChannelSession {
       if (capture.admitted && !state.publications.some(publication => publication.id === id)) this.retireVoiceCapture(id);
     }
     this.voice.update(state);
+    if (!restoring && previous && previous.channel.id === state.channel.id) {
+      this.playRemoteVoiceDelta(previous, state, sessionId);
+    }
     const canFollow = (roomId: string) => canFollowInRoom(state, roomId);
     const { nextScreens, nextWatches, declined } = this.following.observeSnapshot(state, previous);
     if (restoring) {

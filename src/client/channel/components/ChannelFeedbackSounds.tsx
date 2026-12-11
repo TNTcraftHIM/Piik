@@ -1,11 +1,18 @@
 import { useId, useRef, useState } from "react";
 import { DisclosureSummary, Btn, RangeSlider, SwitchItem } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
-import { useCopy } from "../../ui/copy";
+import { useCopy, type CopyKey } from "../../ui/copy";
 import type { ChannelController } from "../types";
-import type { FeedbackCue } from "../feedback-audio";
+import { FEEDBACK_CUES, type FeedbackCue } from "../feedback-audio";
 import "./channel-feedback-sounds.css";
 import "./channel-settings-dialog.css";
+
+const FEEDBACK_CUE_LABELS = {
+  message: "interaction.feedbackMessageCue",
+  reaction: "interaction.feedbackReactionCue",
+  throw: "interaction.feedbackThrowCue",
+  voice: "interaction.feedbackVoiceCue",
+} as const satisfies Record<FeedbackCue, CopyKey>;
 
 /** Personal playback preferences; event selection and audio lifetime belong to Session. */
 export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelController, "feedbackSound" | "setFeedbackSound" | "setFeedbackClip" | "previewFeedbackSound"> }) {
@@ -36,8 +43,8 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
       </div>
       <details className="c3-settings-details c3-feedback-customize">
       <DisclosureSummary>{t("interaction.feedbackCustomize")}</DisclosureSummary>
-      {(["message", "throw"] as const).map(cue => {
-        const title = t(cue === "message" ? "interaction.feedbackMessageCue" : "interaction.feedbackThrowCue");
+      {FEEDBACK_CUES.map(cue => {
+        const title = t(FEEDBACK_CUE_LABELS[cue]);
         const muted = channel.feedbackSound.muted?.[cue] ?? false;
         const clip = channel.feedbackSound.clips?.[cue];
         const name = clip?.name ?? t("interaction.feedbackBuiltIn");

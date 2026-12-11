@@ -161,6 +161,31 @@ it("stores a decoded custom sound and keeps it when a persistent write fails", a
   expect(readRoomPreferences().feedbackSound.clips?.message).toEqual(clip);
 });
 
+it("defaults feedback sounds on at 70% volume and supports all four cue groups compatibly", () => {
+  const values = storage();
+  expect(readRoomPreferences("feedbackSound")).toEqual({ enabled: true, volume: 0.7 });
+  const key = "piik:room-preferences:v1";
+  // Existing saved preferences with only message/throw keys remain valid.
+  values.set(key, JSON.stringify({ feedbackSound: { enabled: false, volume: 0.5, muted: { throw: true } } }));
+  expect(readRoomPreferences("feedbackSound")).toEqual({ enabled: false, volume: 0.5, muted: { throw: true } });
+
+  const clip = { name: "cue.wav", data: "AAAA" };
+  expect(saveRoomPreferences({
+    feedbackSound: {
+      enabled: true,
+      volume: 0.8,
+      muted: { message: false, reaction: true, throw: false, voice: true },
+      clips: { message: clip, reaction: clip, throw: clip, voice: clip },
+    },
+  })).toBe(true);
+  expect(readRoomPreferences("feedbackSound")).toEqual({
+    enabled: true,
+    volume: 0.8,
+    muted: { message: false, reaction: true, throw: false, voice: true },
+    clips: { message: clip, reaction: clip, throw: clip, voice: clip },
+  });
+});
+
 
 it("adds the microphone mode to stored preferences that predate it, as open microphone", () => {
   const values = storage();

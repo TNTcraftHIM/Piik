@@ -1,32 +1,68 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { playbackOutput } from "../src/client/media/playback-output";
 import { afterEach, expect, test, vi } from "vitest";
-import { FeedbackAudio } from "../src/client/channel/feedback-audio";
+import { ChannelFeedbackSounds } from "../src/client/channel/components/ChannelFeedbackSounds";
+import { FEEDBACK_CUES, FeedbackAudio, feedbackCueGroup, scheduleFeedbackCue, type FeedbackSound } from "../src/client/channel/feedback-audio";
 import { validateCustomFeedbackClip } from "../src/client/channel/feedback-clip";
+import { setCopy } from "../src/client/ui/copy";
+import { REACTION_IDS, isThrow } from "../src/shared/room-interactions";
 
 class OscillatorBoundary {
   type = "sine";
-  frequency = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
-  connect() {}
-  disconnect() {}
+  frequency = { value: 440, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+  connect = vi.fn();
+  disconnect = vi.fn();
   start = vi.fn();
   stop = vi.fn();
   onended: (() => void) | null = null;
 }
 
+class GainBoundary {
+  gain = { value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+  connect = vi.fn();
+  disconnect = vi.fn();
+}
+
+class FilterBoundary {
+  type = "lowpass";
+  frequency = { value: 1000, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+  Q = { value: 1, setValueAtTime: vi.fn() };
+  connect = vi.fn();
+  disconnect = vi.fn();
+}
+
+class DelayBoundary {
+  delayTime = { value: 0, setValueAtTime: vi.fn() };
+  connect = vi.fn();
+  disconnect = vi.fn();
+}
+
 class AudioBoundary {
   static instances: AudioBoundary[] = [];
+  sampleRate = 48000;
   state = "suspended";
   currentTime = 0;
   onstatechange: (() => void) | null = null;
   destination = {};
   oscillators: OscillatorBoundary[] = [];
-  buffers: { buffer?: AudioBuffer; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; connect(): void; disconnect(): void; onended?: () => void }[] = [];
+  gains: GainBoundary[] = [];
+  createdBuffers: { length: number; sampleRate: number; duration: number; data: Float32Array; getChannelData: () => Float32Array }[] = [];
+  buffers: { buffer?: AudioBuffer; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; onended?: () => void }[] = [];
   decodeAudioData = vi.fn(async (_bytes: ArrayBuffer) => ({ duration: .2 }) as AudioBuffer);
   resume = vi.fn(async () => { this.state = "running"; });
   close = vi.fn(async () => { this.state = "closed"; });
   constructor() { AudioBoundary.instances.push(this); }
+  createBuffer(_channels: number, length: number, sampleRate: number) {
+    const data = new Float32Array(length);
+    const buffer = { length, sampleRate, duration: length / sampleRate, data, getChannelData: () => data };
+    this.createdBuffers.push(buffer);
+    return buffer;
+  }
   createGain() {
-    return { gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} };
+    const gain = new GainBoundary();
+    this.gains.push(gain);
+    return gain;
   }
   createOscillator() {
     const oscillator = new OscillatorBoundary();
@@ -34,12 +70,27 @@ class AudioBoundary {
     return oscillator;
   }
   createBufferSource() {
-    const source = { buffer: undefined as AudioBuffer | undefined, start: vi.fn(), stop: vi.fn(), connect() {}, disconnect() {} };
+    const source = { buffer: undefined as AudioBuffer | undefined, start: vi.fn(), stop: vi.fn(), connect: vi.fn(), disconnect: vi.fn() };
     this.buffers.push(source); return source;
   }
 }
 
-afterEach(() => { AudioBoundary.instances = []; vi.unstubAllGlobals(); });
+class FullAudioBoundary extends AudioBoundary {
+  filters: FilterBoundary[] = [];
+  delays: DelayBoundary[] = [];
+  createBiquadFilter() {
+    const filter = new FilterBoundary();
+    this.filters.push(filter);
+    return filter;
+  }
+  createDelay(_maxDelayTime?: number) {
+    const delay = new DelayBoundary();
+    this.delays.push(delay);
+    return delay;
+  }
+}
+
+afterEach(() => { AudioBoundary.instances = []; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 test("an unreadable feedback sound reports that the selected file could not be opened", async () => {
   const file = new File(["audio"], "clip.wav");
@@ -59,17 +110,18 @@ test("feedback requires activation, bounds active sound and releases mute/close 
   await Promise.resolve();
   const context = AudioBoundary.instances[0];
   audio.play("message"); audio.play("throw");
-  expect(context.oscillators).toHaveLength(2);
+  expect(context.oscillators).toHaveLength(9);
+  expect(context.buffers).toHaveLength(0);
   for (const node of context.oscillators) node.onended?.();
   audio.play("throw");
-  expect(context.oscillators).toHaveLength(3);
+  expect(context.buffers).toHaveLength(1);
   context.state = "suspended"; context.onstatechange?.();
   audio.play("message");
-  expect(context.oscillators).toHaveLength(3);
-  expect(context.oscillators[2].stop).toHaveBeenCalledTimes(2);
+  expect(context.oscillators).toHaveLength(9);
+  expect(context.buffers[0].stop).toHaveBeenCalledOnce();
   document.dispatchEvent(new Event("pointerdown")); await Promise.resolve();
   expect(context.state).toBe("running");
-  expect(context.oscillators).toHaveLength(3);
+  expect(context.oscillators).toHaveLength(9);
   audio.configure({ enabled: true, volume: 0 });
   expect(context.close).toHaveBeenCalledOnce();
   document.dispatchEvent(new Event("pointerdown")); audio.play("message");
@@ -119,7 +171,7 @@ test("a pending preview cannot play after mute and a later activation", async ()
   expect(first.oscillators).toHaveLength(0);
   expect(AudioBoundary.instances[1].oscillators).toHaveLength(0);
   audio.play("message");
-  expect(AudioBoundary.instances[1].oscillators).toHaveLength(2);
+  expect(AudioBoundary.instances[1].oscillators).toHaveLength(9);
   audio.close();
 });
 
@@ -152,20 +204,21 @@ test("muting a cue stops only that cue and cancels its pending preview", async (
   audio.configure(prefs); audio.activate(); await Promise.resolve();
   const context = AudioBoundary.instances[0];
   audio.play("throw");
-  const throwNode = context.oscillators[0];
+  const throwNode = context.buffers[0];
   audio.configure({ ...prefs, muted: { message: true } });
-  expect(throwNode.stop).toHaveBeenCalledTimes(1);
+  expect(throwNode.stop).not.toHaveBeenCalled();
   audio.configure({ ...prefs, muted: { throw: true } });
-  expect(throwNode.stop).toHaveBeenCalledTimes(2);
+  expect(throwNode.stop).toHaveBeenCalledOnce();
   audio.play("throw"); audio.preview("throw");
   audio.preview("message");
   audio.configure({ ...prefs, muted: { message: true } });
   audio.configure(prefs);
   await vi.waitFor(() => expect(context.resume).toHaveBeenCalledTimes(2));
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(context.oscillators).toHaveLength(1);
+  expect(context.oscillators).toHaveLength(0);
+  expect(context.buffers).toHaveLength(1);
   audio.play("message");
-  expect(context.oscillators).toHaveLength(3);
+  expect(context.oscillators).toHaveLength(9);
   audio.close();
 });
 
@@ -240,10 +293,213 @@ test("stops active feedback on a sink whose rollback failed until a new choice s
     expect(context.buffers).toHaveLength(1);
     expect(cueOutput).toBe("working");
     audio.play("message");
-    expect(context.oscillators).toHaveLength(2);
+    expect(context.oscillators).toHaveLength(9);
   } finally {
     stopOtherOutput();
     audio.close();
     await playbackOutput.choose("");
   }
+});
+
+test("synthesizes all 4 cue groups and every built-in sound with cached noise, LFO cleanup and leak-free teardown", async () => {
+  expect(FEEDBACK_CUES).toEqual(["message", "reaction", "throw", "voice"]);
+  const reactionSounds = REACTION_IDS.filter(id => !isThrow(id)).map(id => `reaction-${id}` as const);
+  expect(reactionSounds).toHaveLength(14);
+  const allSounds: FeedbackSound[] = [
+    "message", "message-soft", "message-mention",
+    "throw", "throw-tomato", "throw-poop",
+    "reaction", ...reactionSounds,
+    "voice", "voice-join", "voice-leave", "voice-mute", "voice-unmute",
+  ];
+  for (const sound of allSounds) {
+    const group = feedbackCueGroup(sound);
+    expect(FEEDBACK_CUES).toContain(group);
+    if (sound.startsWith("message")) expect(group).toBe("message");
+    else if (sound.startsWith("throw")) expect(group).toBe("throw");
+    else if (sound.startsWith("voice")) expect(group).toBe("voice");
+    else expect(group).toBe("reaction");
+  }
+
+  const context = new FullAudioBoundary();
+  const destination = {} as AudioNode;
+  for (const sound of allSounds) {
+    const oscBefore = context.oscillators.length;
+    const bufBefore = context.buffers.length;
+    const gainBefore = context.gains.length;
+    const filterBefore = context.filters.length;
+    const ended = vi.fn();
+    scheduleFeedbackCue(context as unknown as BaseAudioContext, sound, destination, ended);
+    const addedOsc = context.oscillators.slice(oscBefore);
+    const addedBuf = context.buffers.slice(bufBefore);
+    const addedGain = context.gains.slice(gainBefore);
+    const addedFilter = context.filters.slice(filterBefore);
+    expect(addedOsc.length + addedBuf.length, sound).toBeGreaterThan(0);
+    for (const source of [...addedOsc, ...addedBuf]) source.onended?.();
+    expect(ended, sound).toHaveBeenCalledOnce();
+    for (const node of [...addedOsc, ...addedBuf, ...addedGain, ...addedFilter]) {
+      expect(node.disconnect, sound).toHaveBeenCalledOnce();
+    }
+  }
+  // One lazily-cached deterministic noise buffer + two cached wet-foley PCM buffers (tomato, poop) per BaseAudioContext.
+  expect(context.createdBuffers).toHaveLength(3);
+  for (const created of context.createdBuffers) {
+    expect(created.data.some(sample => sample !== 0)).toBe(true);
+  }
+
+  // Stopping early stops and disconnects every scheduled voice, vibrato LFO, filter, and gain node.
+  const oscBefore = context.oscillators.length;
+  const bufBefore = context.buffers.length;
+  const gainBefore = context.gains.length;
+  const filterBefore = context.filters.length;
+  const ended = vi.fn();
+  const stop = scheduleFeedbackCue(context as unknown as BaseAudioContext, "reaction-thumbsdown", destination, ended);
+  stop();
+  expect(ended).not.toHaveBeenCalled();
+  for (const source of [...context.oscillators.slice(oscBefore), ...context.buffers.slice(bufBefore)]) {
+    expect(source.stop).toHaveBeenCalled();
+    expect(source.disconnect).toHaveBeenCalledOnce();
+  }
+  for (const node of [...context.gains.slice(gainBefore), ...context.filters.slice(filterBefore)]) {
+    expect(node.disconnect).toHaveBeenCalledOnce();
+  }
+
+  // Cached distinct wet-foley buffers for tomato vs poop (zero extra buffer allocations on replay)
+  // and Plan A voice cues (voice -> voice-join warm fifth, distinct from studio-switch unmute/mute).
+  const createdBeforeReplay = context.createdBuffers.length;
+  const tomatoBufIndex = context.buffers.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "throw-tomato", destination);
+  const poopBufIndex = context.buffers.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "throw-poop", destination);
+  expect(context.createdBuffers).toHaveLength(createdBeforeReplay);
+  const tomatoBuffer = context.buffers[tomatoBufIndex]?.buffer as unknown as { length: number; data: Float32Array };
+  const poopBuffer = context.buffers[poopBufIndex]?.buffer as unknown as { length: number; data: Float32Array };
+  expect(tomatoBuffer).toBeDefined();
+  expect(poopBuffer).toBeDefined();
+  expect(tomatoBuffer).not.toBe(poopBuffer);
+  expect(tomatoBuffer.length).toBe(Math.ceil(0.30 * 48000));
+  expect(poopBuffer.length).toBe(Math.ceil(0.32 * 48000));
+
+  const voicePreviewStart = context.oscillators.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "voice", destination);
+  const voiceJoinStart = context.oscillators.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "voice-join", destination);
+  const voiceLeaveStart = context.oscillators.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "voice-leave", destination);
+  const voiceUnmuteStart = context.oscillators.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "voice-unmute", destination);
+  const voiceMuteStart = context.oscillators.length;
+  scheduleFeedbackCue(context as unknown as BaseAudioContext, "voice-mute", destination);
+  expect(context.oscillators.slice(voicePreviewStart, voiceJoinStart).map(node => node.type)).toEqual(
+    context.oscillators.slice(voiceJoinStart, voiceLeaveStart).map(node => node.type),
+  );
+  expect(context.oscillators.slice(voiceJoinStart, voiceLeaveStart)).toHaveLength(9);
+  expect(context.oscillators.slice(voiceLeaveStart, voiceUnmuteStart)).toHaveLength(6);
+  expect(context.oscillators.slice(voiceUnmuteStart, voiceMuteStart)).toHaveLength(4);
+  expect(context.oscillators.slice(voiceMuteStart)).toHaveLength(4);
+  expect(context.oscillators.slice(voiceUnmuteStart, voiceMuteStart)[0].type).toBe("sine");
+  expect(context.oscillators.slice(voiceMuteStart)[0].type).toBe("triangle");
+
+  // Minimal mock lacking createBuffer/createBiquadFilter still invokes ended() cleanly even for noise-only and foley cues.
+  const minimal = {
+    currentTime: 0,
+    createGain: () => new GainBoundary(),
+    createOscillator: () => new OscillatorBoundary(),
+  };
+  const noiseOnlyEnded = vi.fn();
+  scheduleFeedbackCue(minimal as unknown as BaseAudioContext, "reaction-clap", destination, noiseOnlyEnded);
+  const foleyFallbackEnded = vi.fn();
+  scheduleFeedbackCue(minimal as unknown as BaseAudioContext, "throw-tomato", destination, foleyFallbackEnded);
+  await Promise.resolve();
+  expect(noiseOnlyEnded).toHaveBeenCalledOnce();
+  expect(foleyFallbackEnded).toHaveBeenCalledOnce();
+});
+
+test("builds a 2-tap living-room warmth bus once per context, disconnects on close, bounds reactions and honors per-group overrides", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("document", new EventTarget());
+  vi.stubGlobal("AudioContext", FullAudioBoundary);
+  const audio = new FeedbackAudio();
+  audio.configure({ enabled: true, volume: 0.7 });
+  audio.activate();
+  await Promise.resolve();
+  const context = AudioBoundary.instances[0] as FullAudioBoundary;
+  // 2-tap warmth bus created once on resume (2 lowpass filters + 2 delay taps).
+  expect(context.delays).toHaveLength(2);
+  expect(context.filters).toHaveLength(2);
+  const busDelays = [...context.delays];
+  const busFilters = [...context.filters];
+
+  audio.play("reaction-heart");
+  const afterHeart = context.oscillators.length;
+  expect(afterHeart).toBeGreaterThan(0);
+  for (const source of [...context.oscillators, ...context.buffers]) source.onended?.();
+
+  // Rapid second reaction within 160 ms is dropped.
+  vi.advanceTimersByTime(50);
+  audio.play("reaction-star");
+  expect(context.oscillators).toHaveLength(afterHeart);
+
+  // After 160 ms cooldown, the next reaction plays.
+  vi.advanceTimersByTime(120);
+  audio.play("reaction-star");
+  expect(context.oscillators.length).toBeGreaterThan(afterHeart);
+  for (const source of [...context.oscillators, ...context.buffers]) source.onended?.();
+
+  // Settings preview is never blocked by reaction cooldown.
+  audio.preview("reaction");
+  await Promise.resolve();
+  await Promise.resolve();
+  const afterPreview = context.oscillators.length;
+  expect(afterPreview).toBeGreaterThan(afterHeart);
+  for (const source of [...context.oscillators, ...context.buffers]) source.onended?.();
+
+  // Muting voice stops an active voice sound and leaves other groups untouched.
+  audio.play("voice-join");
+  const voiceOsc = context.oscillators.at(-1)!;
+  audio.configure({ enabled: true, volume: 0.7, muted: { voice: true } });
+  expect(voiceOsc.stop).toHaveBeenCalledTimes(2);
+  audio.play("voice-leave");
+  expect(context.oscillators.at(-1)).toBe(voiceOsc);
+
+  // Custom clip configured per group overrides every sound in that group.
+  const voiceClip = { name: "voice.wav", data: "YQ==" };
+  const reactionClip = { name: "react.wav", data: "Yg==" };
+  const voiceBuffer = { duration: 0.15 } as AudioBuffer;
+  const reactionBuffer = { duration: 0.2 } as AudioBuffer;
+  context.decodeAudioData
+    .mockResolvedValueOnce(reactionBuffer)
+    .mockResolvedValueOnce(voiceBuffer);
+  audio.configure({ enabled: true, volume: 0.7, clips: { reaction: reactionClip, voice: voiceClip } });
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const buffersBeforeCustom = context.buffers.length;
+  audio.play("voice-mute");
+  expect(context.buffers[buffersBeforeCustom]?.buffer).toBe(voiceBuffer);
+  context.buffers[buffersBeforeCustom].onended?.();
+
+  vi.advanceTimersByTime(200);
+  audio.play("reaction-laugh");
+  expect(context.buffers[buffersBeforeCustom + 1]?.buffer).toBe(reactionBuffer);
+  audio.close();
+  for (const node of [...busDelays, ...busFilters]) {
+    expect(node.disconnect).toHaveBeenCalledOnce();
+  }
+});
+
+test("ChannelFeedbackSounds renders all 4 cue groups at default 70% volume", () => {
+  setCopy({ lang: "en" });
+  const html = renderToStaticMarkup(createElement(ChannelFeedbackSounds, {
+    channel: {
+      feedbackSound: { enabled: true, volume: 0.7 },
+      setFeedbackSound: vi.fn(),
+      setFeedbackClip: vi.fn(),
+      previewFeedbackSound: vi.fn(),
+    },
+  }));
+  expect(html).toContain("70%");
+  expect(html).toContain("Message alerts");
+  expect(html).toContain("Reaction sounds");
+  expect(html).toContain("Throw sounds");
+  expect(html).toContain("Voice sounds");
 });
