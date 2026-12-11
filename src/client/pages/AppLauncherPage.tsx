@@ -106,7 +106,8 @@ export function AppLauncherPage() {
   const [profileBusy, setProfileBusy] = useState(false);
   const siteRequest = useRef<AbortController | null>(null);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
-  const [panel, setPanel] = useState<"launch" | "settings">();
+  const [panel, setPanel] = useState<"launch" | "settings" | undefined>(() =>
+    bookmarksOnly && new URLSearchParams(location.search).has("settings") ? "settings" : undefined);
   const startTrigger = useRef<HTMLButtonElement | null>(null);
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
@@ -433,16 +434,13 @@ export function AppLauncherPage() {
     </details>}
   </> : undefined;
   const appSettings = serverState?.quitPreference && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
-    onClick={event => { event?.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover(); setPanel("settings"); }} />;
+    onClick={() => setPanel("settings")} />;
   const header = {
-    appVersion: version, personalControls: appSettings,
+    appVersion: version,
     // The report is offered whether or not the launcher could read its state.
     diagnosticControl: <DiagnosticsButton launcher size="compact" quiet />,
   };
-  const footer = <>
-    {homeReady && update && <AppReleaseNotice update={update} />}
-    <a className="lr-btn is-dense is-quiet" href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer">GitHub<span aria-hidden="true"> ↗</span></a>
-  </>;
+  const footer = homeReady && update && <AppReleaseNotice update={update} />;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
       {!homeReady && !nativeBookmarkWindow && !systemApprovalWindow && <AppHeader {...header} homeHref="/app"
@@ -456,7 +454,7 @@ export function AppLauncherPage() {
             <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
           </PageStatus>
         ) : bookmarksOnly ? (
-          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen appSettings={nativeBookmarkWindow && appSettings}
+          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen appSettings={appSettings}
             {...siteManagement} />
         ) : requestedSite ? (
           <section className="lr-client-approval" aria-labelledby="site-approval-title">
@@ -508,6 +506,7 @@ export function AppLauncherPage() {
             onSave: saveDefaultProfile,
           }}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
+          quitSettings={serverState?.quitPreference !== undefined}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/app?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
           </a> : <span className="lr-launcher-host-actions">
@@ -533,8 +532,8 @@ export function AppLauncherPage() {
             </p>}
         </LauncherWorkspace>} />}
       </main>
-      {!homeReady && (systemApprovalWindow || !nativeBookmarkWindow) && <footer className="lr-client-footer">{footer}{systemApprovalWindow && header.diagnosticControl}</footer>}
-      {panel === "settings" && <AppQuitSettings onClose={() => setPanel(undefined)} />}
+      {systemApprovalWindow && <footer className="lr-client-footer">{header.diagnosticControl}</footer>}
+      {panel === "settings" && serverState?.quitPreference !== undefined && <AppQuitSettings available onClose={() => setPanel(undefined)} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => {
           setPanel(undefined);

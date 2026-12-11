@@ -1,9 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { LanguageControl } from "../../components/living/LanguageControl";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { AppearanceSettings } from "../../components/living/AppearanceSettings";
+import { clientLaunchURL } from "../../lib/app-launch";
+import { ChannelHostMediaCleanup } from "./ChannelHostMediaCleanup";
 import { SegmentedChoice } from "../../components/living/primitives";
 import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
-import { applyTheme, currentThemePreference, subscribeTheme } from "../../ui/theme";
+import { currentThemePreference } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
 import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
 import { Glyph } from "../../ui/icons";
@@ -19,7 +21,7 @@ import { ChannelForwardingSettingsForm } from "./ChannelForwardingSettings";
 import "./channel-personal-settings.css";
 import "../../components/channel-diagnosis-help.css";
 
-export type PersonalSettingsSection = "interface" | "audio" | "playback";
+export type PersonalSettingsSection = "interface" | "audio" | "playback" | "storage";
 export type PersonalSettingsEntry = { section: PersonalSettingsSection; microphone?: boolean; trigger: HTMLButtonElement };
 
 /** One presentation of the existing setting owners; opening it starts no activity. */
@@ -31,7 +33,6 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   const id = useId();
   const [section, setSection] = useState<PersonalSettingsSection>(entry.section);
   const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>([entry.section]));
-  const theme = useSyncExternalStore(subscribeTheme, currentThemePreference) ?? "system";
   const microphone = useRef<HTMLDivElement>(null);
   const owner = useSurfaceDocument();
   useLayoutEffect(() => {
@@ -62,22 +63,26 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     setVisited(previous => previous.has(next) ? previous : new Set(previous).add(next));
     setSection(next);
   };
+  const appSettingsURL = channel.appConnected && channel.appPort !== undefined && owner?.defaultView?.piikNativeWindow !== "system"
+    ? clientLaunchURL(`http://127.0.0.1:${channel.appPort}/app?bookmarks=1&settings=1`, { lang, theme: currentThemePreference() }) : undefined;
   const tasks = [
     { value: "interface", label: t("personal.interface"), icon: "layout" },
     { value: "audio", label: t("personal.audio"), icon: "headphones" },
     { value: "playback", label: t("personal.playback"), icon: "branch" },
+    { value: "storage", label: t("personal.storage"), icon: "folder" },
   ] as const;
   return <ChannelSettingsDialog title={t("personal.settings")} className="c3-personal-settings" dismissOnBackdrop onClose={close}>
       <ChannelSettingsTabs<PersonalSettingsSection> id={id} label={t("personal.settings")} tasks={tasks} selected={section} onSelect={select} />
       <div className="c3-settings-panels c3-personal-settings-panels">
         <div role="tabpanel" id={`${id}-interface`} aria-labelledby={`${id}-interface-tab`} hidden={section !== "interface"}>
           {visited.has("interface") && <div className="c3-personal-setting-list">
-            <section className="c3-setting-row"><h3>{t("mode.language")}</h3><LanguageControl /></section>
-            <section className="c3-setting-row"><h3>{t("personal.theme")}</h3>
-              <SegmentedChoice label={t("personal.theme")} value={theme} onChange={choice => applyTheme(choice === "system" ? null : choice)}
-                options={[{ value: "light", label: t("theme.light.short"), icon: "sun" }, { value: "dark", label: t("theme.dark.short"), icon: "moon" },
-                  { value: "system", label: t("theme.system.short"), icon: "display" }]} />
-            </section>
+            <AppearanceSettings />
+            {appSettingsURL && <section className="c3-setting-row">
+              <h3>{t("client.quit.action")}</h3>
+              <a className="lr-btn is-compact is-quiet" href={appSettingsURL} target="_blank" rel="noopener noreferrer">
+                <Glyph name="sliders" size={16} /><span className="lr-cap">{t("client.appSettings")}</span>
+              </a>
+            </section>}
             <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
               <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
                 options={[{ value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }, { value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }]} />
@@ -111,6 +116,9 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
               <ChannelForwardingSettingsForm channel={channel} />
             </section>}
           </>}
+        </div>
+        <div role="tabpanel" id={`${id}-storage`} aria-labelledby={`${id}-storage-tab`} hidden={section !== "storage"}>
+          {section === "storage" && <ChannelHostMediaCleanup channel={channel} />}
         </div>
       </div>
     </ChannelSettingsDialog>;

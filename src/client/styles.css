@@ -136,7 +136,6 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* The menu is one column on one edge. Its groups are parted by a rule, their rows by an even step, and a row
    that is a button reaches past the edge so that its icon stands on it. */
 .lr-header-options:popover-open { display: grid; gap: 12px; }
-.lr-header-settings { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lr-capture-device-controls > .lr-device-value { flex: 1; min-width: 0; }
 .lr-header-options .lr-help-content { padding-top: 12px; border-top: 1px solid var(--control-edge); }
 .lr-header-options .lr-help-content header { margin: 0 0 8px; }

@@ -14,6 +14,11 @@ import { mountReactDOM } from "./fixtures/react-dom";
 const longWait = vi.hoisted(() => ({ reached: false }));
 vi.mock("../src/client/ui/long-wait", () => ({ useLongWait: (since: number | undefined) => since !== undefined && longWait.reached }));
 vi.mock("../src/client/channel/bootstrap", () => ({}));
+vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>(),
+  ChannelSettingsDialog: ({ children }: { children: React.ReactNode }) => createElement("dialog", { open: true }, children),
+  ChannelSettingsActions: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => undefined }));
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); longWait.reached = false; });
@@ -75,7 +80,7 @@ it.each([
   }));
   expect(html).toContain(`role="alert">${t("zh", message)}</p>`);
   expect(html).toContain(`aria-label="${t("zh", "channel.siteEntry.reconnect")}"`);
-  expect(html).toContain('aria-label="' + t("zh", "debug.exportHint") + '"');
+  expect(html).toContain('aria-label="' + t("zh", "debug.export") + '"');
 });
 
 it.each([
@@ -92,7 +97,7 @@ it.each([
   expect(html).toContain('role="alert">' + t("en", message) + "</p>");
   expect(html).toContain('aria-label="' + t("en", action) + '"');
   if (error === "page_update_required") expect(html).not.toContain(t("en", "channel.siteEntry.connectionAdvice"));
-  expect(html).toContain('aria-label="' + t("en", "debug.exportHint") + '"');
+  expect(html).toContain('aria-label="' + t("en", "debug.export") + '"');
 });
 
 it("checks only the current origin and recognizes the Domain response", async () => {
@@ -154,9 +159,9 @@ it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsBut
     browse: vi.fn(), reconnect: vi.fn(), clearError: vi.fn(),
   }) as unknown as ChannelController;
   const exportButtons = () => Array.from(container.getElementsByTagName("button"))
-    .filter(button => button.getAttribute("aria-label") === t("en", "debug.exportHint"));
-  const diagnosticContainers = () => Array.from(container.getElementsByTagName("div"))
-    .filter(node => node.getAttribute("class") === "lr-diagnostic-export");
+    .filter(button => button.getAttribute("aria-label") === t("en", "debug.export"));
+  const exportReport = () => Array.from(container.getElementsByTagName("dialog")[0]!.getElementsByTagName("button"))
+    .find(button => button.textContent === t("en", "debug.exportAction"))!;
   const render = (connection: ChannelController["connection"], error: string | null) => act(() => {
     root.render(createElement(ChannelRoomPage, {
       channel: makeChannel(connection, error),
@@ -166,10 +171,11 @@ it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsBut
   try {
     // Waiting state: single port-aware DiagnosticsButton in AppHeader.
     await render("connecting", null);
-    expect(diagnosticContainers()).toHaveLength(1);
     expect(exportButtons()).toHaveLength(1);
     const waitingButton = exportButtons()[0];
     await act(() => dispatch("click", waitingButton));
+    expect(exportSpy).not.toHaveBeenCalled();
+    await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);
 
@@ -177,20 +183,18 @@ it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsBut
     exportSpy.mockClear();
     await render("closed", "disconnected");
     expect(container.getElementsByTagName("details")).toHaveLength(1);
-    expect(diagnosticContainers()).toHaveLength(1);
     expect(exportButtons()).toHaveLength(1);
     expect(exportButtons()[0]).toBe(waitingButton);
-    await act(() => dispatch("click", exportButtons()[0]));
+    await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);
 
     // Non-network failure (without SiteConnectionHelp): still strictly one port-aware DiagnosticsButton.
     exportSpy.mockClear();
     await render("closed", "page_update_required");
-    expect(diagnosticContainers()).toHaveLength(1);
     expect(exportButtons()).toHaveLength(1);
     expect(exportButtons()[0]).toBe(waitingButton);
-    await act(() => dispatch("click", exportButtons()[0]));
+    await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);
   } finally {

@@ -1,53 +1,42 @@
 import { useEffect, useId, useState } from "react";
-import { RoomMenuAction } from "./RoomMenuAction";
 import { useCopy } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import type { ChannelController, HostMediaTarget } from "../types";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
-import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./channel-room-controls.css";
 
 type CleanupResult = Awaited<ReturnType<ChannelController["clearHostMedia"]>>;
 
-export function ChannelHostMediaCleanup({ channel, moreOpen, dismissMenu, restoreFocus }: {
-  channel: ChannelController;
-  moreOpen: boolean;
-  dismissMenu(): void;
-  restoreFocus(): void;
-}) {
+export function ChannelHostMediaCleanup({ channel }: { channel: ChannelController }) {
   const { t } = useCopy();
   const { hostMediaTargets, connection, sessionId, appConnected, appPort } = channel;
-  const [targets, setTargets] = useState<HostMediaTarget[]>([]);
-  const [dialogTargets, setDialogTargets] = useState<HostMediaTarget[] | null>(null);
+  const [targets, setTargets] = useState<HostMediaTarget[]>();
   const site = channel.state?.channel;
   const owner = !!channel.self && site?.ownerId === channel.self.id;
   const scopeId = useId();
-  const title = t("channel.hostMedia.title");
   const busy = [...channel.pending].some(key => key.startsWith("host-media:"));
+
   useEffect(() => {
-    setTargets([]);
-    if (!moreOpen) return;
+    setTargets(undefined);
     const lookup = new AbortController();
     void hostMediaTargets(lookup.signal).then(available => {
       if (!lookup.signal.aborted) setTargets(available);
-    }).catch(() => {});
+    }).catch(() => { if (!lookup.signal.aborted) setTargets([]); });
     return () => lookup.abort();
-  }, [moreOpen, hostMediaTargets, connection, sessionId, site?.id, site?.hostingMode, owner, appConnected, appPort]);
+  }, [hostMediaTargets, connection, sessionId, site?.id, site?.hostingMode, owner, appConnected, appPort]);
 
-  return <>
-    {targets.length > 0 && <RoomMenuAction label={t("channel.hostMedia.entry")} name={title} icon="folder"
-      onClick={() => { dismissMenu(); setDialogTargets(targets); }} />}
-    {dialogTargets && <ChannelSettingsDialog title={title} compact
-      onClose={() => { setDialogTargets(null); restoreFocus(); }}>
-      <div className="c3-settings-panels c3-host-media">
+  return <section className="c3-host-media">
+    <h3>{t("channel.hostMedia.title")}</h3>
+    {targets === undefined ? <p role="status">{t("common.loading")}</p> : targets.length === 0
+      ? <p>{t("personal.storageUnavailable")}</p> : <>
         <p id={scopeId}>{t("channel.hostMedia.scope")}</p>
         <ul>
-          {dialogTargets.map(target => <CleanupTarget key={target} target={target} channel={channel} describedBy={scopeId}
+          {targets.map(target => <CleanupTarget key={target} target={target} channel={channel} describedBy={scopeId}
             disabled={busy || connection !== "connected" || target === "app" && !appConnected} />)}
         </ul>
-      </div>
-    </ChannelSettingsDialog>}
-  </>;
+      </>}
+  </section>;
 }
 
 function CleanupTarget({ channel, target, disabled, describedBy }: {
