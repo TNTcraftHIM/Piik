@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -119,11 +120,13 @@ public final class WebViewActivity extends Activity {
     if (!visible || isFinishing() || notificationRequest || AppRuntimeService.instance != service) return;
     if (service.failure != null) {
       closeBrowser();
-      showStatus(R.string.runtime_failed, R.string.restart_piik, () -> {
+      View failure = RuntimeFailureView.create(this, service.failure, () -> {
         if (AppRuntimeService.instance == service) stopService(new Intent(this, AppRuntimeService.class));
         showStatus(R.string.preparing, 0, null);
         startRuntime();
       });
+      content.removeAllViews();
+      content.addView(failure, new FrameLayout.LayoutParams(-1, -1));
       return;
     }
     NativeRuntime runtime = service.runtime;

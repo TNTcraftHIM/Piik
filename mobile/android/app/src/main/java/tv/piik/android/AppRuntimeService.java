@@ -14,7 +14,8 @@ public final class AppRuntimeService extends Service {
   static final ExecutorService work = Executors.newSingleThreadExecutor();
   NativeRuntime runtime;
   CompletableFuture<NativeRuntime> startup;
-  Throwable failure;
+  record Failure(int title, Throwable cause) {}
+  Failure failure;
   final ConcurrentLinkedQueue<CaptureRequest> captureRequests = new ConcurrentLinkedQueue<>();
   int projections, microphones;
 
@@ -33,7 +34,7 @@ public final class AppRuntimeService extends Service {
     try {
       foreground();
     } catch (RuntimeException error) {
-      failure = error;
+      failure = new Failure(runtime == null ? R.string.runtime_start_failed : R.string.runtime_failed, error);
       notifyActivity();
       stopSelf();
       return START_NOT_STICKY;
@@ -76,9 +77,9 @@ public final class AppRuntimeService extends Service {
             new Intent(this, AppRuntimeService.class).setAction("stop"),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     int title =
-        failure != null ? R.string.runtime_failed : runtime != null ? R.string.runtime_title : R.string.preparing;
+        failure != null ? failure.title() : runtime != null ? R.string.runtime_title : R.string.preparing;
     int body =
-        failure != null ? R.string.runtime_restart : runtime != null ? R.string.runtime_body : R.string.runtime_channel;
+        failure != null ? R.string.runtime_open_details : runtime != null ? R.string.runtime_body : R.string.runtime_channel;
     return new Notification.Builder(this, "piik-runtime")
             .setSmallIcon(R.drawable.ic_stat_piik)
             .setContentTitle(getString(title))
@@ -104,16 +105,16 @@ public final class AppRuntimeService extends Service {
       if (startup != starting) return;
       startup = null;
       runtime = started;
-      failure = error;
+      failure = error == null ? null : new Failure(R.string.runtime_start_failed, error);
       if (error != null) {
         android.util.Log.e("PiikRuntime", "runtime startup failed", error);
       } else {
         String reason = started.stopped.getNow(null);
         if (reason != null) {
-          runtimeStopped(started, reason);
+          runtimeStopped(started, reason, R.string.runtime_start_failed);
           return;
         }
-        started.stopped.thenAccept(exit -> main.post(() -> runtimeStopped(started, exit)));
+        started.stopped.thenAccept(exit -> main.post(() -> runtimeStopped(started, exit, R.string.runtime_failed)));
         android.util.Log.i("PiikRuntime", "runtime ready: " + started.entryURL());
       }
       foreground();
@@ -121,11 +122,12 @@ public final class AppRuntimeService extends Service {
     }));
   }
 
-  void runtimeStopped(NativeRuntime started, String reason) {
+  void runtimeStopped(NativeRuntime started, String reason, int title) {
     if (runtime != started) return;
     runtime = null;
-    failure = new IllegalStateException(reason.isEmpty() ? "App runtime stopped" : reason);
-    android.util.Log.e("PiikRuntime", "runtime stopped", failure);
+    Throwable cause = new IllegalStateException(reason.isEmpty() ? "App runtime stopped" : reason);
+    failure = new Failure(title, cause);
+    android.util.Log.e("PiikRuntime", "runtime stopped", cause);
     work.execute(() -> closeRuntime(started));
     refreshNotification();
     notifyActivity();
