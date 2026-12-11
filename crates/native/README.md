@@ -419,6 +419,13 @@ $env:PIIK_AV1_INPUT = "<generated AV1 fixture directory>"
 cargo +1.91.0 test --manifest-path crates/native/Cargo.toml --features capture --lib received_av1_reuses_sequence_and_forwards_real_payload -- --ignored
 ```
 
+Additional `#[ignore]` hardware, Portal and external-fixture tests follow the same `--features capture -- --ignored` entry point:
+
+- **HEVC fixture forwarding (`PIIK_HEVC_INPUT`)**: `generated_hevc_frames_cross_native_relay`, `hevc_successors_keep_actual_format_and_reader_ceiling` and `relay_hevc_resize_keeps_video_mid_audio_and_feedback` read generated Annex B HEVC access units from `PIIK_HEVC_INPUT`.
+- **Linux GStreamer & Portal**: `codec_frame_preserves_admission_stamp_and_pairs_software_timing` (`x264enc`), `x265_frame_pairs_software_timing` (`x265enc`), `portal_capture_and_pending_authorization_have_separate_lifetimes`, `linux_global_shortcut_cancels_revokes_and_closes` (`PIIK_LINUX_SHORTCUT_STAGE`, `PIIK_LINUX_SHORTCUT_CANCEL`) and `linux_portal_grant_delivers_encrypted_input_to_owned_window` (`PIIK_LINUX_INPUT_EVENTS`).
+- **Windows audio & hotkeys**: `default_render_interface_provides_event_driven_loopback`, `actual_process_loopback_supports_include_and_exclude_modes`, `windows_hotkeys_dispatch_registered_ids_and_release_on_drop`, `windows_hotkey_revokes_and_unregisters_on_process_close` and CI-isolated `windows_stop_shortcut_on_isolated_desktop` (`CI=true`, `PIIK_ISOLATED_WINDOWS_DESKTOP=1`).
+- **macOS VideoToolbox**: `hevc_capture_emits_independent_main_picture` (run on macOS CI with `--include-ignored`).
+
 The Browser check also needs a built domain executable and the existing
 `agent-browser` environment. `CHANNEL_NATIVE_EXECUTABLE` and `CHANNEL_EXECUTABLE`
 can select separate Native and domain builds. The runner owns its processes,

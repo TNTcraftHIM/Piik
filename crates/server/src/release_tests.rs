@@ -279,21 +279,20 @@ async fn unavailable_checks_bound_response_size_and_time_without_following_redir
             ),
     )
     .await;
-    for path in ["/redirect", "/large", "/slow", "/slow-body"] {
-        let started = Instant::now();
-        let result = check(
-            "v2.0.0",
-            LOCAL,
-            &format!("{}{path}", service.url),
-            None,
-            "operator-token",
-        )
-        .await;
-        assert_eq!(result.status, Status::Unavailable);
-        assert_eq!(result.exit_code(), 20);
-        assert!(result.notice().is_none());
-        assert!(started.elapsed() < PROVIDER_TIMEOUT + Duration::from_secs(2));
-    }
+    let assert_unavailable = |path: &str| {
+        let url = format!("{}{path}", service.url);
+        async move {
+            let started = Instant::now();
+            let result = check("v2.0.0", LOCAL, &url, None, "operator-token").await;
+            assert_eq!(result.status, Status::Unavailable);
+            assert_eq!(result.exit_code(), 20);
+            assert!(result.notice().is_none());
+            assert!(started.elapsed() < PROVIDER_TIMEOUT + Duration::from_secs(2));
+        }
+    };
+    assert_unavailable("/redirect").await;
+    assert_unavailable("/large").await;
+    tokio::join!(assert_unavailable("/slow"), assert_unavailable("/slow-body"));
     assert_eq!(redirected.load(Ordering::SeqCst), 0);
     let branch = published(
         &json!({"tag_name":"v3.0.0", "target_commitish":"main",

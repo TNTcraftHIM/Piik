@@ -321,19 +321,21 @@ describe("Offline-list directory cleanup", () => {
       expect(container.textContent).toContain("RecoveringFriend");
       expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
 
-      // 2. Surviving linked Native session for the same user also withholds Hide even when Browser is gone.
+      // 2. Surviving linked Native session (online: true) keeps the member Online and withholds Hide even when Browser is gone.
       const nativeSessionId = crypto.randomUUID();
       await act(async () => {
         root.render(createElement(ChannelPeople, {
           channel: makeChannel({
             connection: "connected",
-            extraSessions: [{ id: nativeSessionId, userId: targetId, online: false, ...PRODUCT_VERSION }],
+            extraSessions: [{ id: nativeSessionId, userId: targetId, online: true, ...PRODUCT_VERSION }],
             directoryVersion: 1,
           }),
           roomId: "room-1", active: true, onBack: () => {},
         }));
         await Promise.resolve();
       });
+      expect(container.textContent).toContain("Online2");
+      expect(container.textContent).not.toContain("Offline");
       expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
 
       // 3. Once every session for targetId retires, Hide is offered.

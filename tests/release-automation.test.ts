@@ -14,16 +14,24 @@ import { readReleaseArtifacts } from "../scripts/release-artifacts.mjs";
 const planner = fileURLToPath(new URL("../scripts/release-version.mjs", import.meta.url));
 const publisher = fileURLToPath(new URL("../scripts/publish-release.mjs", import.meta.url));
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const gitEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "Piik fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+  GIT_COMMITTER_NAME: "Piik fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "commit.gpgSign", GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "maintenance.auto", GIT_CONFIG_VALUE_1: "false",
+};
+const gitIn = (cwd: string) => (...args: string[]) => execFileSync("git", args, {
+  cwd, env: gitEnv, encoding: "utf8", windowsHide: true,
+}).trim();
 
 describe("release automation", () => {
   it("accepts explicit prerelease builds without treating them as stable releases", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-candidate-version-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const git = gitIn(root);
     try {
       git("init", "--quiet", "--initial-branch=main");
-      git("config", "user.name", "Piik fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      git("config", "commit.gpgSign", "false");
       git("commit", "--allow-empty", "-m", "candidate source");
       const revision = git("rev-parse", "HEAD");
       for (const version of ["development", "v3.0.0", "v3.0.0-beta.4", "v3.0.0-rc.1"])
@@ -66,13 +74,10 @@ describe("release automation", () => {
 
   it("validates the PR body against its net product diff before the squash", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-pr-notes-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const git = gitIn(root);
     const commit = () => { git("add", "."); git("commit", "-m", "checkpoint without release notes"); return git("rev-parse", "HEAD"); };
     try {
       git("init", "--quiet", "--initial-branch=main");
-      git("config", "user.name", "Piik fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      git("config", "commit.gpgSign", "false");
       mkdirSync(join(root, "public"));
       mkdirSync(join(root, "site"));
       writeFileSync(join(root, "public/asset.svg"), "art");
@@ -110,7 +115,7 @@ describe("release automation", () => {
 
   it("publishes reviewed notes, excludes private history and retains every unreleased phase on retries", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-notes-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const git = gitIn(root);
     const commit = (message: string, path = "index.html") => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), message);
@@ -120,9 +125,6 @@ describe("release automation", () => {
     };
     try {
       git("init", "--quiet", "--initial-branch=main");
-      git("config", "user.name", "Piik fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      git("config", "commit.gpgSign", "false");
       commit("chore: private history without release copy");
       const launch = commit("feat: launch\n\n## Problem\nInternal discussion\n\n## Release notes\n" +
         "<!-- Editor guidance -->\n### 开始分享\n\n- 一起玩，一起看。\n\n## Verification\nInternal log");
@@ -161,7 +163,7 @@ describe("release automation", () => {
       const invalid = commit("chore: maintenance");
       expect(() => releaseNotes(root, "v1.1.1", invalid, "fixture/Piik")).toThrow(`Commit ${invalid} needs one nonempty`);
     } finally { rmSync(root, { recursive: true, force: true }); }
-  }, 15_000); // Real Git subprocesses share the runner with the rest of the suite.
+  }, 30_000); // Real Git subprocesses share the runner with the rest of the suite.
 
   it("rejects empty, duplicate, heading-only and damaged notes", () => {
     const headline = "**Play together!**\n\n**一起玩！**";
@@ -177,7 +179,7 @@ describe("release automation", () => {
 
   it("plans from immutable tags and all unreleased main changes without editing version files", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-plan-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const git = gitIn(root);
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
     const fullValidation = (before: string, mode = "build") => {
       const output = join(root, ".git", "ci-outputs");
@@ -195,9 +197,6 @@ describe("release automation", () => {
     };
     try {
       git("init", "--quiet", "--initial-branch=main");
-      git("config", "user.name", "Piik fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      git("config", "commit.gpgSign", "false");
       commit("chore: initial");
       expect(plan().version).toBe("v1.0.0");
       const candidate = JSON.parse(execFileSync(process.execPath, [planner, "build"], {
@@ -255,17 +254,14 @@ describe("release automation", () => {
       expect(reused.status).not.toBe(0);
       expect(reused.stderr).toContain("two source revisions");
     } finally { rmSync(root, { recursive: true, force: true }); }
-  }, 15_000); // Real Git subprocesses share the runner with the rest of the suite.
+  }, 30_000); // Real Git subprocesses share the runner with the rest of the suite.
 
   it("keeps shipped assets, build inputs and moves across the website boundary release-worthy", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-paths-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const git = gitIn(root);
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
     try {
       git("init", "--quiet", "--initial-branch=main");
-      git("config", "user.name", "Piik fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      git("config", "commit.gpgSign", "false");
       mkdirSync(join(root, "public"));
       writeFileSync(join(root, "public", "asset.svg"), "Shared artwork");
       git("add", ".");
