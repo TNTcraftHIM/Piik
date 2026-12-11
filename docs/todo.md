@@ -46,12 +46,10 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Diagnostic field coverage.** Verify Native terminal stream retention
-  after ordinary withdrawal in the next matched package. The matched Browser
-  receive, failed-open and restart/export control is recorded in
-  [verification status](./verification-status.md#current-evidence).
-  Correlate retained grants and Native-owned receive paths with terminal
-  flow/publication statistics and observed presentation on separate endpoints.
+- [ ] **Diagnostic field coverage.** Extend the
+  [matched local lifecycle](./verification-status.md#current-evidence) to
+  retained grants and Native-owned receive paths on separate endpoints.
+  Correlate terminal flow/publication statistics with observed presentation.
   Distinguish unavailable measurement from zero and transport from presentation.
   Field-test the retained voice element play rejection and subsequent
   retry/playing outcomes; received audio does not establish audible output.
@@ -249,9 +247,13 @@ independent networks continue under [Next](#next).
   without decoding. A matched-frame trace now locates concentrated decoder
   submissions and pre-conversion rejection inside Chrome, after earlier send
   backpressure. Source and trace correlate this rejection with the adapter's
-  pending-queue overflow. Locate the initial release delay and a supported
-  recovery before changing pacing, encoding selection or receiver policy;
-  neither a bitstream fault nor a sender-rate remedy follows from that trace.
+  pending-queue overflow. In matched beta.148, three rejected batches already
+  have concentrated constituent-packet processing timestamps before reference
+  resolution and decode scheduling. Distinguish actual sender dequeue, network
+  delivery, late required packets and receiver ingress scheduling before
+  changing pacing, encoding selection or receiver policy. These processing
+  stamps are not wire arrival, and cross-context absolute clock conversion did
+  not validate. Neither a bitstream fault nor a sender-rate remedy follows.
   Keep the earlier synchronized startup-return pause separate:
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
   when its first IDR callback is discarded. No payload-type or matched-profile
@@ -612,9 +614,10 @@ independent networks continue under [Next](#next).
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
-  Before integrating the pending pool optimization, retire wholly unconsumed
-  preparation during a required downgrade and preserve a warm producer's
-  pending selection without repeated key requests under unchanged admission.
+  Before integrating the pending pool optimization, prevent renewed warm-group
+  key requests when only the statistics object changes but admission evidence
+  remains unchanged. The corrected unused-preparation expiry and retained
+  warm selection already pass their focused lifecycle controls.
   Keep the writer's in-flight commit and healthy incumbent intact.
   Verify received-encoding reuse through the existing output owner, including
   compatible payload mapping, keyframe recovery and source retirement, before
