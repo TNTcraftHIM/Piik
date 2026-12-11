@@ -2,8 +2,7 @@ import { mountBrands } from './assets/brand.js';
 import { initialLanguage, rememberLanguage } from './assets/language.js';
 import { createTextCycle } from '../src/client/ui/text-rotation.ts';
 import { applyTheme, currentTheme, currentThemePreference, initTheme, subscribeTheme } from '../src/client/ui/theme.ts';
-import { DEFAULT_RELEASE_API_URL, parseReleaseMetadata, readReleaseMetadata } from '../src/client/lib/release-update.ts';
-import { splitReleaseHeadline } from '../src/shared/release-headline.mjs';
+import { mountReleaseHistory } from './assets/release-history.js';
 mountBrands();
 const architecturePickers = document.querySelectorAll('.download-architecture');
 function syncDownloadLinks(picker) {
@@ -19,34 +18,7 @@ for (const picker of architecturePickers) {
   syncDownloadLinks(picker);
   picker.addEventListener('change', () => syncDownloadLinks(picker));
 }
-// Content and download links remain usable without scripts or release metadata.
-const releaseLabel = document.getElementById('download-release');
-const controller = new AbortController();
-const timeout = setTimeout(() => controller.abort(), 5000);
-void fetch(DEFAULT_RELEASE_API_URL, {
-  credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-  signal: controller.signal, headers: { Accept: 'application/vnd.github+json' },
-}).then(readReleaseMetadata)
-  .then(metadata => {
-    const release = parseReleaseMetadata(metadata);
-    if (!release?.publishedAt) return;
-    releaseLabel.querySelector('b').textContent = release.version;
-    const date = releaseLabel.querySelector('time');
-    date.dateTime = release.publishedAt;
-    date.textContent = release.publishedAt.slice(0, 10);
-    releaseLabel.hidden = false;
-    const { headline } = splitReleaseHeadline(metadata.body);
-    if (headline) {
-      const label = document.getElementById('download-headline');
-      for (const text of label.querySelectorAll('[lang]')) {
-        text.querySelector('strong').textContent = headline[text.lang].title;
-        const description = text.querySelector('span');
-        description.textContent = headline[text.lang].description;
-        description.hidden = !headline[text.lang].description;
-      }
-      label.hidden = false;
-    }
-  }).catch(() => {}).finally(() => clearTimeout(timeout));
+mountReleaseHistory();
 const root = document.documentElement;
 const language = document.getElementById('language');
 const theme = document.getElementById('theme');

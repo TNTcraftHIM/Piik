@@ -98,16 +98,38 @@ h2 { font-size: clamp(30px, 3.25vw, 42px); line-height: 1.2; margin-top: 12px; }
 h3 { font-size: 21px; font-weight: 700; letter-spacing: -.03em; line-height: 1.35; }
 .steps li > p:last-child { margin-top: 12px; font-size: 14px; line-height: 1.75; color: var(--muted); }
 .download-section { padding-block: 76px 60px; }
-.download-release { display: inline-flex; max-width: 100%; flex-direction: column; align-items: center; gap: 5px; margin-top: 20px; color: var(--muted); font-size: 12px; text-decoration: none; }
-.download-headline { max-width: 40em; text-wrap: balance; overflow-wrap: anywhere; }
+.download-headline { display: block; max-width: 40em; margin: 20px auto 0; text-wrap: balance; overflow-wrap: anywhere; text-decoration: none; }
 .download-headline [lang] { display: flex; flex-direction: column; gap: 5px; }
 .download-headline strong { color: var(--ink); font-size: 17px; font-weight: 650; }
 .download-headline [lang] > span { color: var(--muted); font-size: 13px; line-height: 1.6; }
-.download-release-meta, #download-release:not([hidden]) { display: inline-flex; justify-content: center; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.release-history { max-width: 720px; margin: 8px auto 0; color: var(--muted); font-size: var(--type-label-size); }
+.release-history > summary { width: fit-content; max-width: 100%; min-height: 44px; margin-inline: auto; padding: 6px 0; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: inherit; font-weight: 400; }
+#releases > summary::after { content: none; }
+#download-release:not([hidden]) { display: inline-flex; align-items: baseline; gap: 10px; }
 #download-release > span, #download-release time { white-space: nowrap; }
 #download-release b { color: var(--ink); font-weight: 650; }
-.download-release-action { text-decoration: underline; text-underline-offset: 4px; }
-.download-release:is(:hover, :focus-visible) .download-release-action { color: var(--action-text); }
+.release-toggle { display: inline-flex; gap: 9px; align-items: center; color: var(--action-text); font-weight: var(--type-weight-strong); }
+.release-toggle::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.release-history[open] .release-toggle::after { transform: translateY(2px) rotate(225deg); }
+.release-history > summary:hover .release-toggle { text-decoration: underline; text-underline-offset: 4px; }
+.release-panel { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; text-align: start; }
+.release-guidance, .release-links { padding: 12px 20px; }
+.release-guidance a, .release-links a { color: var(--action-text); }
+.release-links { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: var(--type-caption-size); }
+#release-list:not(:empty) { max-height: min(48dvh, 26rem); overflow: auto; scrollbar-width: thin; border-block: 1px solid var(--line); }
+#release-list h3 { position: sticky; top: 0; display: flex; gap: 12px; align-items: baseline; padding: 9px 20px; font-size: var(--type-label-size); letter-spacing: 0; background: var(--wall); color: var(--ink); }
+#release-list h3 span { color: var(--muted); font-size: var(--type-caption-size); font-weight: 400; }
+#release-list a { display: grid; grid-template-columns: 6rem 1fr auto; grid-template-areas: 'version text arrow' 'date text arrow'; gap: 0 16px; padding: 14px 20px; text-decoration: none; scroll-margin-block-start: 3rem; }
+#release-list a + a { border-top: 1px solid var(--line); }
+#release-list a:is(:hover, :focus-visible) { background: var(--control-hover); outline-offset: -3px; }
+#release-list b { grid-area: version; color: var(--ink); font-variant-numeric: tabular-nums; }
+#release-list time { grid-area: date; font-size: var(--type-caption-size); }
+#release-list a > span { grid-area: text; align-self: center; overflow-wrap: anywhere; }
+#release-list a > [aria-hidden] { grid-area: arrow; color: var(--action-text); }
+@media (max-width: 560px) {
+  #release-list a { grid-template-columns: auto 1fr auto; grid-template-areas: 'version date arrow' 'text text text'; row-gap: 4px; align-items: baseline; }
+  #release-list a, #release-list h3, .release-guidance, .release-links { padding-inline: 14px; }
+}
 .download-platforms { margin-top: 32px; }
 .download-group-title { color: var(--muted); font-size: 16px; font-weight: 650; text-align: center; }
 .download-cards { --download-gap: 18px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--download-gap); margin-top: 18px; }

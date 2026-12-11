@@ -33,15 +33,15 @@ pub(super) fn check(target: &mut EventLoop<ServiceEvent>, pages: &mut Pages, sit
     let mut language = Language::En;
     let mounted = "document.querySelector('[data-native-mounted]')";
     let click = |surface, name| format!(r#"document.querySelector("{surface} button[aria-label='{name}']").click()"#);
+    let theme_choice = |value| format!(r#"document.querySelector("input[type=radio][value='{value}']").click()"#);
     let more = || click(".c3-site-bar", "More options");
     for (name, action, condition, in_caption, expect_mount) in [
         ("mounted", String::new(), mounted, false, true),
-        ("more-open", more(), "document.querySelector('.lr-header-options:popover-open')", false, false),
-        ("caption-dark", click(".lr-header-options:popover-open", "Switch to dark mode"),
-            "document.documentElement.dataset.theme === 'dark'", true, false),
-        ("caption-light", click(".lr-header-options:popover-open", "Switch to light mode"),
-            "document.documentElement.dataset.theme === 'light'", true, false),
-        ("more-close", more(), mounted, false, true),
+        ("more-open", more(), "document.querySelector('.lr-more-menu:popover-open')", false, false),
+        // Move to Appearance so a keyboard tooltip on the restored trigger does not cover the stage.
+        ("more-close", format!("{}; document.querySelector('input[type=radio]:checked').focus()", more()), mounted, false, true),
+        ("caption-dark", theme_choice("dark"), "document.documentElement.dataset.theme === 'dark'", true, true),
+        ("caption-light", theme_choice("light"), "document.documentElement.dataset.theme === 'light'", true, true),
         ("playback-open", click(".c3-watch-player", "Playback settings"), "document.querySelector('.c3-watch-receiving:popover-open')", false, false),
         ("playback-close", click(".c3-watch-receiving:popover-open", "Close"),
             mounted, false, true),

@@ -76,7 +76,19 @@ Use your own HTTPS address when you already have a domain and reverse proxy. Kee
 
 ### Upgrading
 
-Back up the rooms and channel data you want to keep before replacing the App. Start the updated App with the same data directory, then refresh any open Piik pages. [App data and backups](../../cmd/piik-app/README.md#data-and-backups)
+If you only use a browser, open your friend's latest invitation.
+
+For public releases of Piik App, compare these two versions. **The first number must match.** The other numbers can differ. For test builds, follow the instructions supplied with the package.
+
+- **Channel version.** On the channel page, open **More options** or **Help** and look for **Piik Web**. If the page doesn't show a version, ask the person who invited you.
+- **App version.** Open **More options** on the launcher. Older versions show it at the bottom of the launcher.
+
+**When updating within a major version**, [back up your rooms and channel](../../cmd/piik-app/README.md#data-and-backups), finish shares and calls, then quit Piik App normally. Keep the same data directory when updating and refresh open pages afterward.
+
+**Piik 2.x and 3.x cannot connect to each other.** How you switch depends on who hosts the channel.
+
+- **Joining a friend's channel.** Keep using the 2.x App while the channel runs 2.x. Once the channel switches, quit the old App, open the new invitation with the 3.x App and restart shares and calls. Android installs the two versions as separate apps. [Find a previous release](https://github.com/TNTcraftHIM/Piik/releases)
+- **Hosting your own channel.** Keep the old program, configuration and data. Start 3.x separately with fresh settings and data. Existing rooms, invitations and permissions stay with the old installation. Test the new channel before asking friends to switch. For a self-hosted Server, see [separate installations](../deployment.md#keep-2x-and-30-installations-separate).
 
 ## Want to learn more?
 

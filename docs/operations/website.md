@@ -205,8 +205,12 @@ Both links follow provider publication without a website rebuild. Supported App
 architecture choices stay visible; one selection updates both providers' links.
 Both providers distribute the same universal Android APK for ARM64 and x64. The iOS entry opens the online
 version without promising an App release date. An optional GitHub metadata request supplies the latest version/date and its
-authored editorial title and one-line explanation;
-failure does not disable architecture selection. Without JavaScript, the default
+authored editorial title and one-line explanation. Opening **Version history**
+loads published stable [GitHub releases](https://docs.github.com/en/rest/releases/releases#list-releases)
+on demand. Versions are grouped in descending semantic order so an older
+maintenance line stays together. Each row links to the original release.
+The upgrade guide and full release archive remain available if that request
+fails. Without JavaScript, the default
 links remain Windows x64, Apple silicon, Linux x64 and Android universal. ARM64
 Server packages alone do not enable an ARM64 App choice.
 Platform buttons say “Download from GitHub” /

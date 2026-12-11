@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelRoomMore } from "../src/client/channel/components/ChannelRoomMore";
+import { HeaderControls } from "../src/client/components/living/Header";
 import { say } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -10,11 +10,11 @@ afterEach(() => vi.unstubAllGlobals());
 test("More moves focus through its commands and troubleshooting link in both directions", async () => {
   const { root, container, dispatch } = mountReactDOM();
   try {
-    await act(() => root.render(createElement(ChannelRoomMore, {})));
+    await act(() => root.render(createElement(HeaderControls, {})));
     const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
     const items = Array.from(menu.getElementsByTagName("*")).filter(node => node.getAttribute("role") === "menuitem");
     const last = items.at(-1)!;
-    expect(last.textContent).toContain(say("debug.exportAction"));
+    expect(last.textContent).toBe(say("debug.export"));
     // Supply focus and role queries for the XML DOM used by the React fixture.
     const page = menu.ownerDocument;
     for (const item of items) Object.assign(item, { focus: () => Object.assign(page, { activeElement: item }) });

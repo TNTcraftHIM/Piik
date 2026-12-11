@@ -23,36 +23,36 @@ export const CAST = {
 
 // ---------------------------------------------------------------- mascot (TV)
 /**
- * The Piik TV mascot, from brand/mascot.svg (32×32 units, stroke 2.4).
+ * The Piik TV mascot, from brand/mascot.svg (32×32 units, stroke 2.45).
  * Returns {el, set({wink, antenna, squash, look, blink})}. wink: 1 = winking (brand default), 0 = both eyes open.
  */
-export function mascot({ stroke = C.ink, fill = 'none', sw = 2.4, size = 200, sparkles = true } = {}) {
+export function mascot({ stroke = C.ink, fill = 'none', sw = 2.45, size = 200, sparkles = true } = {}) {
   const el = s('svg', { viewBox: '-2 -2 36 36', width: size, height: size, overflow: 'visible' });
   const root = s('g', { fill: 'none', stroke, 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, el);
   const bodyG = s('g', {}, root);
-  const antenna = s('path', { d: 'm11 4 5 4 5-4' }, bodyG);
-  const body = s('rect', { x: 4, y: 8, width: 24, height: 18, rx: 4, fill }, bodyG);
+  const antenna = s('path', { d: 'M10.4 3.6 16 7.8 21.6 3.6' }, bodyG);
+  const body = s('rect', { x: 3.6, y: 7.8, width: 24.8, height: 18.2, rx: 5.4, fill }, bodyG);
   const face = s('g', {}, bodyG);
-  const eyeL = s('circle', { cx: 11.5, cy: 16.5, r: 1.25, fill: stroke, stroke: 'none' }, face);
-  const eyeR = s('circle', { cx: 21.35, cy: 16.5, r: 1.25, fill: stroke, stroke: 'none' }, face);
-  const wink = s('path', { d: 'M19 17c1.5-1.8 3.2-1.8 4.7 0' }, face);
-  const feet = s('path', { d: 'M10 29l2-3m10 3-2-3' }, root);
+  const eyeL = s('circle', { cx: 11.4, cy: 17.5, r: 1.85, fill: stroke, stroke: 'none' }, face);
+  const eyeR = s('circle', { cx: 20.6, cy: 17.5, r: 1.85, fill: stroke, stroke: 'none' }, face);
+  const wink = s('path', { d: 'M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0' }, face);
+  const feet = s('path', { d: 'M9.8 29.2 12 26m10.2 3.2L20 26' }, root);
   let spark = null;
   if (sparkles) {
-    spark = s('g', { stroke: '#d7982b', 'stroke-width': 1.0, fill: '#f4c14d', opacity: 0 }, el);
-    s('path', { d: 'm27.5 5.5 .9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z' }, spark);
-    s('path', { d: 'm30.2 11.6 .5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2-1.2-.5 1.2-.5.5-1.2Z' }, spark);
+    spark = s('g', { stroke: '#d7982b', 'stroke-width': 1.2, fill: '#f4c14d', opacity: 0 }, el);
+    s('path', { d: 'm26.5 6.5 .75 1.75 1.75.75-1.75.75-.75 1.75-.75-1.75-1.75-.75 1.75-.75.75-1.75Z' }, spark);
+    s('path', { d: 'm27.2 12.2 .45 1.05 1.05.45-1.05.45-.45 1.05-.45-1.05-1.05-.45 1.05-.45.45-1.05Z' }, spark);
   }
   const set = ({ wink: wk = 1, antenna: an = 0, squash = 1, look = [0, 0], blink = 0, spark: sp = 0, hop = 0 } = {}) => {
     eyeR.setAttribute('opacity', 1 - wk);
     wink.setAttribute('opacity', wk);
     const by = 1 - blink * 0.9;
-    eyeL.setAttribute('transform', `translate(${look[0]} ${look[1]}) translate(11.5 16.5) scale(1 ${by}) translate(-11.5 -16.5)`);
-    eyeR.setAttribute('transform', `translate(${look[0]} ${look[1]}) translate(21.35 16.5) scale(1 ${by}) translate(-21.35 -16.5)`);
+    eyeL.setAttribute('transform', `translate(${look[0]} ${look[1]}) translate(11.4 17.5) scale(1 ${by}) translate(-11.4 -17.5)`);
+    eyeR.setAttribute('transform', `translate(${look[0]} ${look[1]}) translate(20.6 17.5) scale(1 ${by}) translate(-20.6 -17.5)`);
     wink.setAttribute('transform', `translate(${look[0]} ${look[1]})`);
-    antenna.setAttribute('transform', `rotate(${an} 16 8)`);
+    antenna.setAttribute('transform', `rotate(${an} 16 7.8)`);
     bodyG.setAttribute('transform', `translate(0 ${-hop}) translate(16 26) scale(${1 / Math.sqrt(squash)} ${squash}) translate(-16 -26)`);
-    if (spark) { spark.setAttribute('opacity', sp); spark.setAttribute('transform', `translate(29 9) scale(${0.6 + 0.4 * sp}) translate(-29 -9)`); }
+    if (spark) { spark.setAttribute('opacity', sp); spark.setAttribute('transform', `translate(27.2 9.5) scale(${0.6 + 0.4 * sp}) translate(-27.2 -9.5)`); }
   };
   set({});
   return { el, set, parts: { body, antenna, eyeL, eyeR, wink, feet, face, sparkles: spark } };

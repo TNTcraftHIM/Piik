@@ -2,7 +2,7 @@ import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { AppHeader, DiagnosticsButton, LedStrip } from "../components/living/Header";
+import { AppHeader, HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
@@ -41,7 +41,6 @@ import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, roomAccessNoteKey, 
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
-import { ChannelRoomMore } from "../channel/components/ChannelRoomMore";
 import { ChannelRoomListItem } from "../channel/components/ChannelRoomListItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
 import { useLongWait } from "../ui/long-wait";
@@ -823,7 +822,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   if (!state) {
     return <div className="lr-app c3-app">
       <AppHeader appControl={appControl} previewControls={previewOptions}
-        diagnosticControl={<DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />} />
+        diagnosticControl={{ appPort: diagnosticAppPort }} />
       <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")}
         failure={failure} diagnosticControl={null} />
     </div>;
@@ -886,12 +885,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         </div>
         {roomHeading}
         <div className="lr-top c3-global-tools" inert={roomListScrim || undefined}>
-          <div className="lr-top-right lr-header-controls">
-            {appControl}{previewOptions}
-            <ChannelRoomMore people={phone && state && !overview && !roomListOpen ? {
-                open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-              } : undefined} appPort={diagnosticAppPort} />
-          </div>
+          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }}
+            people={phone && !overview && !roomListOpen ? {
+              open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
+            } : undefined} />
         </div>
       </header>
       <div className="c3-workspace-notices">

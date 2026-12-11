@@ -218,7 +218,7 @@ export interface ChannelActions {
   loadProfiles(ids: readonly string[]): Promise<ChannelUser[]>;
   setConversationPopout(roomId: string, document: Document | null): void;
   setFeedbackSound(patch: Partial<RoomPreferences["feedbackSound"]>): void;
-  previewFeedbackSound(cue?: FeedbackCue): void;
+  previewFeedbackSound(cue?: FeedbackCue): () => void;
   setFeedbackClip(cue: FeedbackCue, file: File | null): Promise<void>;
   setQuality(profile: QualityProfile): void;
   setVideoCodecMode(mode: BrowserVideoCodecMode): void;
