@@ -9,7 +9,7 @@ import type { AppMode } from "../../lib/app-launch";
 import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
-import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
+import { GuideLink } from "../GuideLink";
 import "./launcher-form.css";
 
 export interface LocalCertificate { origin: string; sha256Fingerprint: string }
@@ -110,7 +110,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
       </div>}
-      {!stopped && <ChannelDiagnosisHelp diagnosis={{ topic: "publicAddress" }} />}
+      {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
   }
@@ -133,7 +133,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
         </p>}
         {onCheck && <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
           busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />}
-        {address.reachable === false && <ChannelDiagnosisHelp diagnosis={{ topic: "publicAddress" }} />}
+        {address.reachable === false && <GuideLink topic="publicAddress" />}
       </div>
     </details>}
     {requestNotice}

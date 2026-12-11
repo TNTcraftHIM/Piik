@@ -46,10 +46,12 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Diagnostic field coverage.** Exercise the matched App/page package with
-  a failed attempt, a presented receiver, ordinary leave and restart/export.
-  Correlate retained grant, flow and publication identities with terminal
-  statistics and observed presentation, including Browser-owned receive paths.
+- [ ] **Diagnostic field coverage.** Verify Native terminal stream retention
+  after ordinary withdrawal in the next matched package. The matched Browser
+  receive, failed-open and restart/export control is recorded in
+  [verification status](./verification-status.md#current-evidence).
+  Correlate retained grants and Native-owned receive paths with terminal
+  flow/publication statistics and observed presentation on separate endpoints.
   Distinguish unavailable measurement from zero and transport from presentation.
   Field-test the retained voice element play rejection and subsequent
   retry/playing outcomes; received audio does not establish audible output.

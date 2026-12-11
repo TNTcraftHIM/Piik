@@ -7,8 +7,8 @@ import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { currentThemePreference } from "../../ui/theme";
 import { useCopy } from "../../ui/copy";
-import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
 import { Glyph } from "../../ui/icons";
+import { GuideLink } from "../../components/GuideLink";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
@@ -19,7 +19,6 @@ import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
 import { ChannelForwardingSettingsForm } from "./ChannelForwardingSettings";
 import "./channel-personal-settings.css";
-import "../../components/channel-diagnosis-help.css";
 
 export type PersonalSettingsSection = "interface" | "audio" | "playback" | "storage";
 export type PersonalSettingsEntry = { section: PersonalSettingsSection; microphone?: boolean; trigger: HTMLButtonElement };
@@ -93,13 +92,11 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           {visited.has("audio") && <div className="c3-audio-settings">
             <section className="lr-audio-settings">
               <h3>{t("stats.group.playback")}</h3>
-              <PlaybackDeviceSelect />
+              <PlaybackDeviceSelect showRecoveryGuide={false} />
               <div className="c3-setting-row c3-setting-wide lr-audio-settings">
                 <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
               </div>
-              <a className="c3-inline-guide-link" href={diagnosisGuide("voiceAudio", lang)} target="_blank" rel="noopener noreferrer">
-                <Glyph name="book" size={14} />{t(diagnosisGuideLabel("voiceAudio"))}
-              </a>
+              <GuideLink topic="voiceAudio" />
             </section>
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
