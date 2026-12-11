@@ -4,14 +4,11 @@ use piik_core::{
     wire::{HostingMode, RoomCreationPolicy},
 };
 use piik_native::peer::server_udp::ServerUdp;
-use piik_server::{
-    domain::Domain, listener_client_address, serve_server_with_tls, tls_mux, turn::TurnService, web,
-};
+use piik_server::{domain::Domain, listener_client_address, serve_server, web};
 use serde::de::{value::StrDeserializer, DeserializeOwned};
 use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::Arc,
 };
 
 mod owner_link;
@@ -79,9 +76,7 @@ Environment variables:
   PIIK_UDP_BIND_ADDRESS        Direct media UDP bind IP or hostname
   PIIK_UDP_PUBLIC_ADDRESS      Advertised media UDP IP:port
   PIIK_STUN_OBSERVER_PORTS     Optional self-hosted dual-port RFC 5780 STUN observer (port1,port2)
-  PIIK_ICE_SERVERS             WebRTC ICE servers JSON array
-  PIIK_TLS_CERT                TLS certificate chain PEM file (enables HTTPS/WSS/TURNS)
-  PIIK_TLS_KEY                 TLS private key PEM file (requires PIIK_TLS_CERT)";
+  PIIK_ICE_SERVERS             WebRTC ICE servers JSON array";
 
 #[derive(Debug, PartialEq, Eq)]
 enum ServerCommand {
@@ -265,13 +260,6 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         .as_deref()
         .map(piik_server::stun_observer::parse_ports)
         .transpose()?;
-    let tls_cert = std::env::var_os("PIIK_TLS_CERT").map(PathBuf::from);
-    let tls_key = std::env::var_os("PIIK_TLS_KEY").map(PathBuf::from);
-    let tls_config = match (tls_cert, tls_key) {
-        (Some(cert), Some(key)) => Some(tls_mux::load_pem_server_config(&cert, &key)?),
-        (None, None) => None,
-        _ => anyhow::bail!("PIIK_TLS_CERT and PIIK_TLS_KEY must both be set"),
-    };
     let mut ice_servers = piik_server::ice_servers_from_environment()?;
     let frontend = std::env::var_os("PIIK_WEB_DIR")
         .map(PathBuf::from)
@@ -280,8 +268,7 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         .with_context(|| format!("Load Server frontend from {}", frontend.display()))?;
     let listener = tokio::net::TcpListener::bind((address, port)).await?;
     let bound = listener.local_addr()?;
-    let scheme = if tls_config.is_some() { "https" } else { "http" };
-    let origin = origin.unwrap_or_else(|| default_origin(scheme, listener_client_address(bound)));
+    let origin = origin.unwrap_or_else(|| format!("http://{}", listener_client_address(bound)));
     let udp_port = udp_port.unwrap_or(bound.port());
     ensure!(
         udp_port != 0,
@@ -353,40 +340,23 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         &directory,
         Some(&owner),
         origin.clone(),
-        invitation_origin.clone(),
+        invitation_origin,
         ice_servers,
         room_creation_policy,
         Some(hosting_mode),
     )?;
-    if tls_config.is_some() {
-        if let Some(public_url) =
-            turn_public_url(&origin, invitation_origin.as_deref(), bound.port())
-        {
-            let turn = TurnService::new(public_url, advertised.map(|addr| addr.ip()), false)?;
-            state.set_turn(Some(Arc::new(turn)));
-        }
-    }
     let operator = owner_link::Listener::bind(&directory)?;
-    println!("Piik Server: {scheme}://{bound}");
+    println!("Piik Server: http://{bound}");
     println!("Web interface: {origin}/");
     release::startup_notice();
     let operator_domain = state.clone();
     let (stop_server, operator_stopped) = tokio::sync::oneshot::channel();
-    let server = serve_server_with_tls(
-        listener,
-        tls_config,
-        state,
-        directory,
-        routes,
-        udp,
-        transit,
-        async {
-            tokio::select! {
-                _ = stop => {},
-                _ = operator_stopped => {},
-            }
-        },
-    );
+    let server = serve_server(listener, state, directory, routes, udp, transit, async {
+        tokio::select! {
+            _ = stop => {},
+            _ = operator_stopped => {},
+        }
+    });
     tokio::pin!(server);
     tokio::select! {
         result = owner_link::serve(operator, &operator_domain) => {
@@ -398,32 +368,6 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         result = &mut server => result?,
     }
     Ok(std::process::ExitCode::SUCCESS)
-}
-
-fn default_origin(scheme: &str, address: SocketAddr) -> String {
-    let default_port = if scheme == "https" { 443 } else { 80 };
-    if address.port() == default_port {
-        match address.ip() {
-            IpAddr::V4(ip) => format!("{scheme}://{ip}"),
-            IpAddr::V6(ip) => format!("{scheme}://[{ip}]"),
-        }
-    } else {
-        format!("{scheme}://{address}")
-    }
-}
-
-fn turn_public_url(origin: &str, invitation_origin: Option<&str>, bound_port: u16) -> Option<String> {
-    let source = invitation_origin
-        .and_then(|value| url::Url::parse(value).ok())
-        .filter(|url| url.scheme() == "https")
-        .or_else(|| {
-            url::Url::parse(origin)
-                .ok()
-                .filter(|url| url.scheme() == "https")
-        })?;
-    let host = source.host_str()?;
-    let port = source.port_or_known_default().unwrap_or(bound_port);
-    Some(format!("turns:{host}:{port}?transport=tcp"))
 }
 
 #[cfg(test)]

@@ -43,7 +43,6 @@ struct Client {
     budget: Arc<Semaphore>,
     events: mpsc::UnboundedSender<EventBatch>,
     close: watch::Sender<bool>,
-    turn: Arc<Mutex<Option<Arc<crate::turn::TurnService>>>>,
 }
 
 struct EventBatch {
@@ -72,23 +71,8 @@ impl EventBatch {
 }
 
 impl Client {
-    #[cfg(test)]
     fn new(events: mpsc::UnboundedSender<EventBatch>, close: watch::Sender<bool>) -> Self {
-        Self::with_turn(events, close, Arc::new(Mutex::new(None)))
-    }
-
-    fn with_turn(
-        events: mpsc::UnboundedSender<EventBatch>,
-        close: watch::Sender<bool>,
-        turn: Arc<Mutex<Option<Arc<crate::turn::TurnService>>>>,
-    ) -> Self {
-        Self {
-            events,
-            close,
-            turn,
-            images: Default::default(),
-            budget: Arc::new(Semaphore::new(PENDING_BYTES)),
-        }
+        Self { events, close, images: Default::default(), budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
     }
 
     fn enqueue(&mut self, events: Vec<Event>, own: bool, create_request: Option<Uuid>) -> Delivery {
@@ -252,28 +236,9 @@ impl Hub {
         });
         for (target, mut event) in effects.events.into_iter().chain(writer_event) {
             if matches!(event, Event::Deferred { .. }) { continue; }
-            let session_id = match &event {
-                Event::Welcome { session_id, .. } => Some(*session_id),
-                Event::State { .. } => self.authority.session_for_connection(target),
-                _ => None,
-            };
             if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
                 state.invitation_origin = self.invitation.origin().map(str::to_owned);
                 state.invitation_status = self.invitation.status().map(str::to_owned);
-                let turn = self
-                    .clients
-                    .get(&target)
-                    .and_then(|client| client.turn.lock().unwrap().clone());
-                if let (Some(turn), Some(session_id)) = (turn, session_id) {
-                    if !has_explicit_turn_server(&state.ice_servers) {
-                        let (username, credential) = turn.credentials_for(session_id);
-                        state.ice_servers.push(serde_json::json!({
-                            "urls": [turn.public_url()],
-                            "username": username,
-                            "credential": credential,
-                        }));
-                    }
-                }
             }
             batches.entry(target).or_default().push(event);
         }
@@ -309,7 +274,6 @@ pub struct Domain {
     restores: Option<mpsc::Sender<RestoreDomain>>,
     ice_servers: Vec<serde_json::Value>,
     created: bool,
-    turn: Arc<Mutex<Option<Arc<crate::turn::TurnService>>>>,
 }
 
 async fn wait_closing(closing: &mut watch::Receiver<bool>) {
@@ -612,7 +576,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let (events, mut queue) = mpsc::unbounded_channel();
     let (close, mut closing) = watch::channel(false);
     let close_writer = close.clone();
-    let client = Client::with_turn(events, close, state.turn.clone());
+    let client = Client::new(events, close);
     let budget = client.budget.clone();
     let (welcome, generation) = {
         let mut hub = state.hub.lock().unwrap();
@@ -702,23 +666,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-fn has_explicit_turn_server(ice_servers: &[serde_json::Value]) -> bool {
-    ice_servers.iter().any(|entry| {
-        let is_turn_url = |value: &serde_json::Value| {
-            value.as_str().is_some_and(|raw| {
-                let trimmed = raw.trim();
-                (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("turn:"))
-                    || (trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("turns:"))
-            })
-        };
-        match entry.get("urls") {
-            Some(serde_json::Value::Array(urls)) => urls.iter().any(is_turn_url),
-            Some(single) => is_turn_url(single),
-            None => false,
-        }
-    })
 }
 
 impl Domain {
@@ -819,25 +766,11 @@ impl Domain {
             restores: None,
             ice_servers,
             created,
-            turn: Arc::new(Mutex::new(None)),
         })
     }
 
     pub(crate) fn set_transit_policy(&self, policy: piik_core::host::TransitPolicy) {
         self.hub.lock().unwrap().authority.set_transit_policy(policy);
-    }
-
-    pub fn set_turn(&self, turn: Option<Arc<crate::turn::TurnService>>) {
-        *self.turn.lock().unwrap() = turn;
-    }
-
-    pub fn with_turn(self, turn: Option<Arc<crate::turn::TurnService>>) -> Self {
-        self.set_turn(turn);
-        self
-    }
-
-    pub fn turn(&self) -> Option<Arc<crate::turn::TurnService>> {
-        self.turn.lock().unwrap().clone()
     }
 
     pub(crate) fn has_online_rooms(&self) -> bool {
@@ -1004,21 +937,6 @@ impl Domain {
         routes: Router,
         stop: impl Future<Output = ()>,
     ) -> anyhow::Result<()> {
-        let tls = https.map(|https| crate::tls_mux::TlsEndpoint {
-            listener: https.listener,
-            config: https.config,
-        });
-        self.serve_with_tls(listener, tls, routes, stop).await
-    }
-
-    /// One domain, clock and shutdown owner serve HTTP and optional TLS-multiplexed HTTPS/WSS/TURNS.
-    pub async fn serve_with_tls(
-        self,
-        listener: tokio::net::TcpListener,
-        tls: Option<crate::tls_mux::TlsEndpoint>,
-        routes: Router,
-        stop: impl Future<Output = ()>,
-    ) -> anyhow::Result<()> {
         let app = Router::new()
             .route("/healthz", get(|| async { ([(header::CACHE_CONTROL, "no-store")], HEALTH_MARKER) }))
             .route("/channel", get(upgrade))
@@ -1043,13 +961,12 @@ impl Domain {
         });
         let mut servers = FuturesUnordered::new();
         servers.push(http.boxed());
-        let (stop_tls, mut tls_stopped) = watch::channel(false);
-        if let Some(tls) = tls {
-            let turn = self.turn();
-            let server =
-                crate::tls_mux::serve_reloadable(tls.listener, tls.config, app, turn, async move {
-                    let _ = tls_stopped.changed().await;
-                });
+        let stop_https = axum_server::Handle::new();
+        if let Some(https) = https {
+            let server = axum_server::from_tcp_rustls(https.listener.into_std()?, https.config)?
+                .map(|acceptor| acceptor.acceptor(axum_server::accept::NoDelayAcceptor::new()))
+                .handle(stop_https.clone())
+                .serve(app.into_make_service());
             servers.push(server.boxed());
         }
         let expiry = async {
@@ -1069,7 +986,7 @@ impl Domain {
         // A failed listener must retire its WebSocket owners as well.
         self.close_clients();
         let _ = stop_http.send(true);
-        let _ = stop_tls.send(true);
+        stop_https.graceful_shutdown(Some(crate::web::HTTP_DRAIN_TIMEOUT));
         while let Some(closed) = servers.next().await {
             if result.is_ok() {
                 result = closed;
@@ -1291,96 +1208,5 @@ mod tests {
             .as_object()
             .unwrap()
             .is_empty());
-    }
-
-    #[test]
-    fn turn_ice_injection_adds_per_session_credentials_only_when_no_operator_turn_exists() {
-        let directory = tempfile::tempdir().unwrap();
-        let turn = Arc::new(
-            crate::turn::TurnService::new(
-                "turns:share.example.test:443?transport=tcp".into(),
-                None,
-                false,
-            )
-            .unwrap(),
-        );
-        let stun_only = vec![json!({"urls": ["stun:stun.example.test:3478"]})];
-        let domain = Domain::open(
-            directory.path(),
-            Some("owner"),
-            "https://share.example.test".into(),
-            None,
-            stun_only,
-        )
-        .unwrap()
-        .with_turn(Some(turn.clone()));
-
-        let join_for = |domain: &Domain, name: &str| {
-            let connection = Uuid::new_v4();
-            let (events, mut receiver) = mpsc::unbounded_channel();
-            let mut hub = domain.hub.lock().unwrap();
-            hub.clients.insert(
-                connection,
-                Client::with_turn(events, watch::channel(false).0, domain.turn.clone()),
-            );
-            let join = Request::parse(
-                &json!({
-                    "type": "join",
-                    "name": name,
-                    "ownerKey": "owner",
-                    "major": PRODUCT_VERSION.major,
-                    "minor": PRODUCT_VERSION.minor,
-                })
-                .to_string(),
-            )
-            .unwrap();
-            hub.request(connection, join);
-            let mut images = piik_core::wire_images::StateImageDecoder::default();
-            receiver
-                .try_recv()
-                .unwrap()
-                .decode(&mut images)
-                .into_iter()
-                .find_map(|event| match event {
-                    Event::Welcome {
-                        session_id, state, ..
-                    } => Some((session_id, state.ice_servers)),
-                    _ => None,
-                })
-                .unwrap()
-        };
-
-        let (session_id, ice) = join_for(&domain, "Alice");
-        assert_eq!(ice.len(), 2);
-        assert_eq!(
-            ice[1]["urls"],
-            json!(["turns:share.example.test:443?transport=tcp"])
-        );
-        let username = ice[1]["username"].as_str().unwrap();
-        assert!(username.ends_with(&format!(":{session_id}")));
-        assert!(!ice[1]["credential"].as_str().unwrap().is_empty());
-
-        // When an explicit operator TURN server is configured, do not append embedded TURN.
-        let explicit_dir = tempfile::tempdir().unwrap();
-        let explicit_turn = vec![json!({
-            "urls": ["turns:custom.example.test:5349?transport=tcp"],
-            "username": "op",
-            "credential": "pw",
-        })];
-        let explicit_domain = Domain::open(
-            explicit_dir.path(),
-            Some("owner"),
-            "https://share.example.test".into(),
-            None,
-            explicit_turn,
-        )
-        .unwrap()
-        .with_turn(Some(turn));
-        let (_, explicit_ice) = join_for(&explicit_domain, "Bob");
-        assert_eq!(explicit_ice.len(), 1);
-        assert_eq!(
-            explicit_ice[0]["urls"],
-            json!(["turns:custom.example.test:5349?transport=tcp"])
-        );
     }
 }
