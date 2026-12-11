@@ -41,6 +41,7 @@ struct Counts {
     published: AtomicU64,
     cadence_skipped: AtomicU64,
     received: AtomicU64,
+    handoff_waits: AtomicU64,
 }
 
 impl Counts {
@@ -52,6 +53,7 @@ impl Counts {
             raw_published: self.published.load(Ordering::Relaxed),
             cadence_skipped: self.cadence_skipped.load(Ordering::Relaxed),
             wgc_callbacks: self.callbacks.load(Ordering::Relaxed),
+            handoff_waits: self.handoff_waits.load(Ordering::Relaxed),
         }
     }
 }
@@ -64,6 +66,7 @@ pub(super) struct Sample {
     pub(super) raw_published: u64,
     pub(super) cadence_skipped: u64,
     pub(super) encoded_aus_read_all_outputs: u64,
+    pub(super) handoff_waits: u64,
 }
 
 pub(crate) struct CaptureFrames {
@@ -83,6 +86,7 @@ impl CaptureFrames {
             published: 0.into(),
             cadence_skipped: 0.into(),
             received: 0.into(),
+            handoff_waits: 0.into(),
         });
         captures.active.insert(source, counts.clone());
         Arc::new(Self { source, counts })
@@ -103,6 +107,15 @@ impl CaptureFrames {
     }
     pub(crate) fn received(&self) {
         Self::increment(&self.counts.received);
+    }
+    pub(crate) fn handoff_wait(&self) {
+        Self::increment(&self.counts.handoff_waits);
+    }
+    pub(crate) fn snapshot(&self) -> (u64, u64) {
+        (
+            self.counts.published.load(Ordering::Relaxed),
+            self.counts.handoff_waits.load(Ordering::Relaxed),
+        )
     }
 }
 

@@ -3,7 +3,7 @@ use super::{
     gpu, output, CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings,
     VideoCodec,
 };
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -22,6 +22,9 @@ pub(super) enum Command {
         codec: VideoCodec,
         execution: EncodingExecution,
     },
+    RegisterRing {
+        ring: gpu::Ring,
+    },
     Frame {
         frame: gpu::Frame,
         keyframe: bool,
@@ -39,6 +42,8 @@ pub(super) enum Reply {
     NeedFrame {
         after: Option<i64>,
         limitation: super::adaptation::LimitationObservation,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handoff_timeout: bool,
     },
     Au {
         qpc: i64,
@@ -167,8 +172,9 @@ async fn serve(
     clock: CaptureClock,
 ) -> Result<()> {
     let control = encoding.control();
-    let mut gpu = None;
+    let mut gpu: Option<gpu::Receiver> = None;
     let mut read = false;
+    let mut pending_handoff_timeout = false;
     let result = async {
         loop {
             let mut paired_grant = None;
@@ -177,12 +183,29 @@ async fn serve(
                 _ = &mut ended => break,
                 command = receiver.recv() => {
                     match command {
-                        Some(Command::Frame { frame, keyframe }) => {
-                            if gpu.is_none() {
-                                gpu = Some(gpu::Receiver::new(&frame)?);
+                        Some(Command::RegisterRing { ring }) => {
+                            match gpu.as_mut() {
+                                Some(receiver) => receiver.register_ring(ring)?,
+                                None => gpu = Some(gpu::Receiver::from_ring(ring)?),
                             }
-                            let frame = gpu.as_ref().unwrap().receive(frame)?;
-                            encoding.shared.input(Some(frame), keyframe)?;
+                        }
+                        Some(Command::Frame { frame, keyframe }) => {
+                            let receiver = gpu
+                                .as_mut()
+                                .context("received frame before shared texture ring")?;
+                            match receiver.receive(frame)? {
+                                gpu::ReceiveResult::Frame(frame) => {
+                                    encoding.shared.input(Some(frame), keyframe)?;
+                                }
+                                gpu::ReceiveResult::TimedOut => {
+                                    log::warn!(
+                                        target: "piik.encoder",
+                                        "Dropped frame after child AcquireSync timeout"
+                                    );
+                                    pending_handoff_timeout = true;
+                                    encoding.shared.input(None, keyframe)?;
+                                }
+                            }
                         }
                         Some(Command::Read) => read = true,
                         Some(Command::Bitrate { bitrate }) => control.set_bitrate(bitrate)?,
@@ -194,7 +217,11 @@ async fn serve(
                 },
                 Some(after) = frames.recv() => {
                     let limitation = encoding.shared.state.lock().unwrap().limitation;
-                    let grant = Reply::NeedFrame { after, limitation };
+                    let grant = Reply::NeedFrame {
+                        after,
+                        limitation,
+                        handoff_timeout: std::mem::take(&mut pending_handoff_timeout),
+                    };
                     let ready = if read { encoding.recv().now_or_never() } else { None };
                     match ready {
                         Some(Some(Ok(output))) => {
@@ -471,7 +498,7 @@ mod tests {
             let mut writer = tokio::io::BufWriter::new(writer);
             let run = serve(&mut receiver, &mut writer, frames, encoding, ended, clock);
             let read = async {
-                let Reply::NeedFrame { after, limitation } = read_json(&mut wire).await? else {
+                let Reply::NeedFrame { after, limitation, .. } = read_json(&mut wire).await? else {
                     bail!("expected frame request without AU");
                 };
                 assert_eq!((after, limitation), (Some(at), record));

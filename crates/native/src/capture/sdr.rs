@@ -1,6 +1,7 @@
 //! Display-referred capture becomes owned SDR once, before preview or fanout.
 use super::{Target, TargetKind};
 use anyhow::Result;
+use std::{collections::VecDeque, sync::Arc};
 use windows::{
     core::Interface,
     Win32::{
@@ -166,10 +167,40 @@ unsafe fn white_level(device: &[u16; 32]) -> f32 {
     80.0
 }
 
+const RING_SLOTS: usize = 3;
+const MAX_POOLED_SLOTS: usize = 6;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Geometry {
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+}
+
+struct SdrSlot {
+    texture: Arc<ID3D11Texture2D>,
+}
+
+struct HdrInput {
+    geometry: Geometry,
+    texture: ID3D11Texture2D,
+    bitmap: ID2D1Bitmap1,
+}
+
+struct HdrOutputSlot {
+    texture: Arc<ID3D11Texture2D>,
+    target: ID2D1Bitmap1,
+}
+
 pub(super) struct Sdr {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     effects: Option<Effects>,
+    sdr_geometry: Option<Geometry>,
+    sdr_pool: VecDeque<SdrSlot>,
+    hdr_input: Option<HdrInput>,
+    hdr_output_size: Option<(u32, u32)>,
+    hdr_outputs: VecDeque<HdrOutputSlot>,
 }
 struct Effects {
     drawing: ID2D1DeviceContext,
@@ -183,9 +214,14 @@ impl Sdr {
             device: device.clone(),
             context: unsafe { device.GetImmediateContext()? },
             effects: None,
+            sdr_geometry: None,
+            sdr_pool: VecDeque::new(),
+            hdr_input: None,
+            hdr_output_size: None,
+            hdr_outputs: VecDeque::new(),
         })
     }
-    pub fn convert(&mut self, source: &ID3D11Texture2D, color: Color) -> Result<ID3D11Texture2D> {
+    pub fn convert(&mut self, source: &ID3D11Texture2D, color: Color) -> Result<Arc<ID3D11Texture2D>> {
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             source.GetDesc(&mut desc);
@@ -193,12 +229,40 @@ impl Sdr {
             desc.CPUAccessFlags = 0;
             desc.MiscFlags = 0;
             desc.BindFlags = (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32;
-            let mut owned = None;
-            self.device.CreateTexture2D(&desc, None, Some(&mut owned))?;
-            let owned = owned.unwrap();
-            self.context.CopyResource(&owned, source);
+            let geometry = Geometry {
+                width: desc.Width,
+                height: desc.Height,
+                format: desc.Format,
+            };
             if !color.hdr {
-                return Ok(owned);
+                if self.sdr_geometry != Some(geometry) {
+                    self.sdr_pool.clear();
+                    self.sdr_geometry = Some(geometry);
+                }
+                let recycled = if self.sdr_pool.len() >= RING_SLOTS {
+                    self.sdr_pool
+                        .iter()
+                        .position(|slot| Arc::strong_count(&slot.texture) == 1)
+                        .and_then(|index| self.sdr_pool.remove(index))
+                } else {
+                    None
+                };
+                let slot = match recycled {
+                    Some(slot) => slot,
+                    None => {
+                        let mut owned = None;
+                        self.device.CreateTexture2D(&desc, None, Some(&mut owned))?;
+                        SdrSlot {
+                            texture: Arc::new(owned.unwrap()),
+                        }
+                    }
+                };
+                self.context.CopyResource(&*slot.texture, source);
+                let out = slot.texture.clone();
+                if self.sdr_pool.len() < MAX_POOLED_SLOTS {
+                    self.sdr_pool.push_back(slot);
+                }
+                return Ok(out);
             }
             if self.effects.is_none() {
                 self.effects = Some(Effects::new(&self.device)?);
@@ -214,10 +278,22 @@ impl Sdr {
                 bitmapOptions: bitmap_options,
                 ..Default::default()
             };
-            let input = e.drawing.CreateBitmapFromDxgiSurface(
-                &owned.cast::<IDXGISurface>()?,
-                Some(&properties(desc.Format, D2D1_BITMAP_OPTIONS_NONE)),
-            )?;
+            if self.hdr_input.as_ref().is_none_or(|input| input.geometry != geometry) {
+                let mut owned = None;
+                self.device.CreateTexture2D(&desc, None, Some(&mut owned))?;
+                let texture = owned.unwrap();
+                let bitmap = e.drawing.CreateBitmapFromDxgiSurface(
+                    &texture.cast::<IDXGISurface>()?,
+                    Some(&properties(desc.Format, D2D1_BITMAP_OPTIONS_NONE)),
+                )?;
+                self.hdr_input = Some(HdrInput {
+                    geometry,
+                    texture,
+                    bitmap,
+                });
+            }
+            let hdr_input = self.hdr_input.as_ref().unwrap();
+            self.context.CopyResource(&hdr_input.texture, source);
             e.tone.SetValue(
                 D2D1_HDRTONEMAP_PROP_INPUT_MAX_LUMINANCE.0 as u32,
                 D2D1_PROPERTY_TYPE_FLOAT,
@@ -233,21 +309,43 @@ impl Sdr {
                 D2D1_PROPERTY_TYPE_FLOAT,
                 &color.white_nits.to_ne_bytes(),
             )?;
-            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            let mut output = None;
-            self.device
-                .CreateTexture2D(&desc, None, Some(&mut output))?;
-            let output = output.unwrap();
-            let target = e.drawing.CreateBitmapFromDxgiSurface(
-                &output.cast::<IDXGISurface>()?,
-                Some(&properties(
-                    desc.Format,
-                    D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                )),
-            )?;
+            let out_size = (desc.Width, desc.Height);
+            if self.hdr_output_size != Some(out_size) {
+                self.hdr_outputs.clear();
+                self.hdr_output_size = Some(out_size);
+            }
+            let recycled = if self.hdr_outputs.len() >= RING_SLOTS {
+                self.hdr_outputs
+                    .iter()
+                    .position(|slot| Arc::strong_count(&slot.texture) == 1)
+                    .and_then(|index| self.hdr_outputs.remove(index))
+            } else {
+                None
+            };
+            let slot = match recycled {
+                Some(slot) => slot,
+                None => {
+                    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                    let mut output = None;
+                    self.device
+                        .CreateTexture2D(&desc, None, Some(&mut output))?;
+                    let texture = output.unwrap();
+                    let target = e.drawing.CreateBitmapFromDxgiSurface(
+                        &texture.cast::<IDXGISurface>()?,
+                        Some(&properties(
+                            desc.Format,
+                            D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                        )),
+                    )?;
+                    HdrOutputSlot {
+                        texture: Arc::new(texture),
+                        target,
+                    }
+                }
+            };
             let image = e.srgb.GetOutput()?;
-            e.tone.SetInput(0, &input, true);
-            e.drawing.SetTarget(&target);
+            e.tone.SetInput(0, &hdr_input.bitmap, true);
+            e.drawing.SetTarget(&slot.target);
             e.drawing.BeginDraw();
             e.drawing.DrawImage(
                 &image,
@@ -260,7 +358,11 @@ impl Sdr {
             e.drawing.SetTarget(None::<&ID2D1Image>);
             e.tone.SetInput(0, None::<&ID2D1Image>, true);
             result?;
-            Ok(output)
+            let out = slot.texture.clone();
+            if self.hdr_outputs.len() < MAX_POOLED_SLOTS {
+                self.hdr_outputs.push_back(slot);
+            }
+            Ok(out)
         }
     }
 }
@@ -305,7 +407,7 @@ impl Effects {
         srgb.SetValue(
             D2D1_COLORMANAGEMENT_PROP_QUALITY.0 as u32,
             D2D1_PROPERTY_TYPE_ENUM,
-            &(D2D1_COLORMANAGEMENT_QUALITY_BEST.0 as u32).to_ne_bytes(),
+            &(D2D1_COLORMANAGEMENT_QUALITY_NORMAL.0 as u32).to_ne_bytes(),
         )?;
         srgb.SetInput(0, &white.GetOutput()?, true);
         Ok(Self {
@@ -435,6 +537,77 @@ mod tests {
                 assert_eq!(pixels(&device, &mapped)?, before);
             }
         }
+        drop(converter);
+        unsafe {
+            device.GetDeviceRemovedReason()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sdr_and_hdr_pools_reuse_three_slots_and_rebuild_on_resize() -> Result<()> {
+        use std::collections::HashSet;
+
+        let _runtime = super::super::Runtime::new()?;
+        let device = super::super::decoder::device()?;
+        let mut converter = Sdr::new(&device)?;
+        let sdr_small = upload(&device, 64, false)?;
+        let sdr_large = upload(&device, 128, false)?;
+        let hdr_small = upload(&device, 64, true)?;
+        let hdr_large = upload(&device, 128, true)?;
+        let hdr_color = Color {
+            hdr: true,
+            white_nits: 80.0,
+            peak_nits: 1000.0,
+        };
+
+        // In-flight SDR textures are never overwritten while callers retain COM references.
+        let held_sdr: Vec<_> = (0..RING_SLOTS + 1)
+            .map(|_| converter.convert(&sdr_small, Color::default()))
+            .collect::<Result<_>>()?;
+        let sdr_ptrs: HashSet<_> = held_sdr.iter().map(|t| t.as_raw()).collect();
+        assert_eq!(sdr_ptrs.len(), held_sdr.len());
+        drop(held_sdr);
+        for _ in 0..RING_SLOTS * 2 {
+            let next = converter.convert(&sdr_small, Color::default())?;
+            assert!(sdr_ptrs.contains(&next.as_raw()), "expected pooled SDR texture reuse");
+        }
+        assert!(converter.sdr_pool.len() <= MAX_POOLED_SLOTS);
+
+        // Resize clears the old SDR pool and builds a fresh reusable ring with the new dimensions.
+        let resized = converter.convert(&sdr_large, Color::default())?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { resized.GetDesc(&mut desc) };
+        assert_eq!((desc.Width, desc.Height), (128, 32));
+        drop(resized);
+        let resized_ring: HashSet<_> = (0..RING_SLOTS)
+            .map(|_| converter.convert(&sdr_large, Color::default()).map(|t| t.as_raw()))
+            .collect::<Result<_>>()?;
+        assert_eq!(resized_ring.len(), RING_SLOTS);
+        for _ in 0..RING_SLOTS {
+            let next = converter.convert(&sdr_large, Color::default())?;
+            assert!(resized_ring.contains(&next.as_raw()));
+        }
+
+        // HDR path caches input + 3-slot output targets and never clobbers in-flight outputs.
+        let held_hdr: Vec<_> = (0..RING_SLOTS + 1)
+            .map(|_| converter.convert(&hdr_small, hdr_color))
+            .collect::<Result<_>>()?;
+        let hdr_ptrs: HashSet<_> = held_hdr.iter().map(|t| t.as_raw()).collect();
+        assert_eq!(hdr_ptrs.len(), held_hdr.len());
+        let cached_input = converter.hdr_input.as_ref().unwrap().texture.as_raw();
+        drop(held_hdr);
+        for _ in 0..RING_SLOTS * 2 {
+            let next = converter.convert(&hdr_small, hdr_color)?;
+            assert!(hdr_ptrs.contains(&next.as_raw()), "expected pooled HDR target reuse");
+            assert_eq!(converter.hdr_input.as_ref().unwrap().texture.as_raw(), cached_input);
+        }
+        let hdr_resized = converter.convert(&hdr_large, hdr_color)?;
+        let mut hdr_desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { hdr_resized.GetDesc(&mut hdr_desc) };
+        assert_eq!((hdr_desc.Width, hdr_desc.Height), (128, 32));
+        assert_eq!(converter.hdr_input.as_ref().unwrap().geometry.width, 128);
+        drop(hdr_resized);
         drop(converter);
         unsafe {
             device.GetDeviceRemovedReason()?;

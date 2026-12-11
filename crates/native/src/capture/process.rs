@@ -308,7 +308,7 @@ enum Work {
     Stop,
     Restart(HRESULT),
     Command(Command),
-    Frame(RawFrame, bool),
+    Frame(RawFrame, Option<i64>, bool),
     Wait,
 }
 async fn supervise(
@@ -429,6 +429,7 @@ async fn child(
     let writer_shared = shared.clone();
     let mut writer = tokio::spawn(async move {
         let result = async {
+            let mut sender = gpu::Sender::new(process);
             settings.bitrate = writer_shared
                 .state
                 .lock()
@@ -467,7 +468,7 @@ async fn child(
                             .cloned()
                         {
                             s.credit = None;
-                            Work::Frame(raw, std::mem::take(&mut s.keyframe))
+                            Work::Frame(raw, after, std::mem::take(&mut s.keyframe))
                         } else if s.keyframe && after.is_some() {
                             // The child asks after the frame it has. Only the parent
                             // can tell whether capture has a newer frame to refresh.
@@ -491,11 +492,45 @@ async fn child(
                         return Err(windows::core::Error::from_hresult(reason).into())
                     }
                     Work::Command(command) => worker::write_json(&mut input, &command).await?,
-                    Work::Frame(raw, keyframe) => {
+                    Work::Frame(raw, after, keyframe) => {
+                        let qpc = raw.qpc;
                         let device = unsafe { raw.texture.GetDevice()? };
-                        let frame = gpu::send(raw, process as _)
-                            .map_err(|error| gpu::failure(error, &device))?;
-                        worker::write_json(&mut input, &Command::Frame { frame, keyframe }).await?;
+                        match sender
+                            .send(raw)
+                            .map_err(|error| gpu::failure(error, &device))?
+                        {
+                            gpu::SendResult::Sent { ring, frame } => {
+                                if let Some(ring) = ring {
+                                    worker::write_json(&mut input, &Command::RegisterRing { ring })
+                                        .await?;
+                                }
+                                worker::write_json(
+                                    &mut input,
+                                    &Command::Frame { frame, keyframe },
+                                )
+                                .await?;
+                            }
+                            gpu::SendResult::TimedOut { ring } => {
+                                if let Some(ring) = ring {
+                                    worker::write_json(&mut input, &Command::RegisterRing { ring })
+                                        .await?;
+                                    input.flush().await?;
+                                }
+                                log::warn!(
+                                    target: "piik.encoder",
+                                    "Dropped frame after parent AcquireSync timeout"
+                                );
+                                if let Some(metrics) = &writer_shared.capture_metrics {
+                                    metrics.handoff_wait();
+                                }
+                                let mut s = writer_shared.state.lock().unwrap();
+                                if s.credit.is_none() {
+                                    s.credit = Some(after.map(|_| qpc));
+                                }
+                                s.keyframe |= keyframe;
+                                continue;
+                            }
+                        }
                     }
                     Work::Wait => {
                         changed.await;
@@ -515,7 +550,16 @@ async fn child(
             let mut pending_implementation = None;
             loop {
                 match worker::read_json(&mut output).await? {
-                    Reply::NeedFrame { after, limitation } => {
+                    Reply::NeedFrame {
+                        after,
+                        limitation,
+                        handoff_timeout,
+                    } => {
+                        if handoff_timeout {
+                            if let Some(metrics) = &reader_shared.capture_metrics {
+                                metrics.handoff_wait();
+                            }
+                        }
                         let mut s = reader_shared.state.lock().unwrap();
                         s.credit = Some(after);
                         s.limitation = Some(limitation);
