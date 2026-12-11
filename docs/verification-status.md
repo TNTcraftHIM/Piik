@@ -35,6 +35,12 @@ Delivery readiness and published 2.x verification have separate records.
   attempt. These same-machine controls used ordinary ICE and produced no
   preparation grants. Preparation-grant recovery, audible output and independent
   network handoff remain unverified.
+  A separate Firefox 151 report exposed a missing ordinary ICE RTT: its codec
+  and explicitly selected candidate pair share a transport ID, but the report
+  omits the transport object. `ffc7cad3e` retains that selected-path measurement;
+  the real report shape reproduced the omission before the correction. No
+  available bitrate was supplied by that report, and sender admission was not
+  changed.
 
 - **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
   keep fallback playback selected through repeated direct-pair failures and
@@ -183,6 +189,17 @@ Delivery readiness and published 2.x verification have separate records.
   without logged decoder errors, but one callback interval reached 604.2 ms.
   Sampled submitted-AU sizes could not be joined to keyframe receipts. This
   short control neither establishes an IDR threshold nor closes the field report.
+
+  With the dedicated Linux test VM closed, trusted-click CQP29 on unchanged
+  beta.149 still produced one decoder error and a 1,363.6 ms callback gap.
+  A serial control restricted the receiver to Constrained Baseline through
+  standard codec preferences. The same output then used the actual NVIDIA
+  H264 Encoder MFT at 3840×2160, but still logged one decoder error and a
+  580.3 ms maximum gap. Callback counts were 413 and 367; intervals over
+  250 ms were five and six. Both selected videos visibly played the generated
+  terrain. The protected background VM remained, and transient host work was
+  recorded. These short controls establish neither stable conversion nor a
+  general cadence improvement; no automatic conversion trigger follows.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
@@ -783,6 +800,16 @@ permissions, physical capture, sound and input require device acceptance.
 Linux VM evidence covers software encoding, decoded picture and Opus, picker
 cancellation/retry, and sound-service loss with chat and picture continuing.
 GNOME Portal/PipeWire checks exercised real consent, input and global stop.
+Firefox 151 exposed a picture-proof defect: its valid inbound codecId reference
+was rejected because no transport statistics object was supplied. Web revision
+`574209921` resolves that codec reference directly. With the existing beta.149
+Linux App, manual software AV1 then became the selected picture: decoded frames
+advanced from 499 to 950 and presented frames from 500 to 955. Returning the
+active share to Auto switched the same selected stream and SSRC to H264, with
+decoded frames advancing from 1,045 to 1,462 and presented frames from 1,046 to
+1,466. Unobscured screenshots showed the generated source counter progressing.
+This local mixed-revision acceptance does not change the delivered beta.149
+packages or establish HEVC, hardware-provider, handoff-gap or WAN performance.
 GNOME can retain cancelled shortcut prompts and Mutter can leak an unstarted
 session after Piik releases its resources. Stock Alpine OBS Studio 32.1.2 and
 Flathub OBS Studio 33.0.1 with libnice passed picture, sound and stop/restart
