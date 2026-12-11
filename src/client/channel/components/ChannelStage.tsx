@@ -62,7 +62,7 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
   if (!playbackFailed && stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
   if (!asked && !early) return null;
   return <>
-    <ChannelAction icon="help" label={t(asked ? "screen.troubleConnecting" : "screen.pictureHelp")} iconOnly={!asked} quiet onClick={() => setOpen(true)} />
+    <ChannelAction icon="help" label={t(asked ? "screen.troubleConnecting" : "screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
     {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
         {routeFailed && <Comic kind="route-failed" theme="paper" />}
