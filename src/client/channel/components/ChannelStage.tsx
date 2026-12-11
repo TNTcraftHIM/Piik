@@ -45,22 +45,22 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
   const udpPreparation = stage?.udpPreparation;
-  const udpUnsuccessful = !playbackFailed && udpPreparation === "unsuccessful";
+  const udpUnsuccessful = routeFailed && udpPreparation === "unsuccessful";
   const effectiveDiagnosis: ChannelDiagnosis = udpUnsuccessful
     ? { ...diagnosis, message: "diagnosis.udpBlocked", topic: "strictNat" }
     : diagnosis;
   const details: CopyKey[] = [];
   if (admitted && !playbackFailed) details.push("diagnosis.roomAdmitted");
-  if (udpPreparation) details.push(udpPreparationCopy[udpPreparation]);
+  if (!playbackFailed && udpPreparation) details.push(udpPreparationCopy[udpPreparation]);
   if (routeFailed) details.push("diagnosis.pictureRouteFailed");
   if (playbackFailed) details.push("diagnosis.picturePlaybackFailed");
   if (stage?.peer === "site") details.push("diagnosis.viaSiteForwarding");
-  if (stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
+  if (!playbackFailed && stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
   return <>
     <ChannelAction icon="help" label={t("screen.troubleConnecting")} accessibleLabel={t("screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
     {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
-        {(routeFailed || udpUnsuccessful) && <Comic kind="route-failed" theme="paper" />}
+        {routeFailed && <Comic kind="route-failed" theme="paper" />}
         <p className="c3-diagnosis-verdict">{t(effectiveDiagnosis.message)}</p>
         {(onRetry && effectiveDiagnosis.next || onOpenRoomRelay) && <div className="c3-diagnosis-actions">
           {onRetry && effectiveDiagnosis.next && <Btn icon="refresh" size="compact" tone="primary"
@@ -334,6 +334,7 @@ export interface ChannelStageProps {
   focusedId: string | null;
   canSubscribe: boolean;
   diagnosticAppPort?: number;
+  selectedRoomId?: string;
   onOpenConnections?(): void;
   onFocus: (id: string | null) => void;
   onWatch: (id: string) => void;
@@ -360,7 +361,7 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 }
 
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
-export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, diagnosticAppPort, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
+export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, diagnosticAppPort, selectedRoomId, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
   const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
@@ -564,8 +565,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               routeFailed={!playbackFailed && !!source.deliveryFailed} stage={source.stage}
               diagnosticAppPort={diagnosticAppPort}
               onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined}
-              onOpenRoomRelay={source.onOpenRoomRelaySettings}
-              onOpenConnections={onOpenConnections} />}
+              onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
+              onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} />}
           </div>;
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
