@@ -98,7 +98,8 @@ export function AppLauncherPage() {
   const build = serverState;
   const version = build?.version === "development" && /^[a-f0-9]{40}$/i.test(build.revision)
     ? `${build.version} (${build.revision.slice(0, 7)})` : build?.version;
-  const [bookmarksOnly] = useState(() => new URLSearchParams(location.search).has("bookmarks") || new URLSearchParams(location.hash.slice(1)).has("open"));
+  const [externalInvitation] = useState(() => new URLSearchParams(location.hash.slice(1)).has("open"));
+  const [bookmarksOnly] = useState(() => new URLSearchParams(location.search).has("bookmarks") || externalInvitation);
   usePageTitle(composeDocumentTitle(bookmarksOnly ? t("client.sites.title") : null));
   const { update } = useReleaseUpdate(bookmarksOnly ? undefined : build);
   const [siteBusy, setSiteBusy] = useState(false);
@@ -419,6 +420,7 @@ export function AppLauncherPage() {
 
   const errorKey = `client.launch.failure.${error?.reason}`;
   const home = !requestedSite && !bookmarksOnly;
+  const systemApprovalWindow = window.piikNativeWindow === "system" && (requestedSite || externalInvitation);
   const homeReady = home && !loading && error?.kind !== "load";
   const roomError = error?.kind === "launch" ? <>
     <Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
@@ -443,7 +445,7 @@ export function AppLauncherPage() {
   </>;
   return (
     <div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
-      {!homeReady && !nativeBookmarkWindow && <AppHeader {...header} homeHref="/app"
+      {!homeReady && !nativeBookmarkWindow && !systemApprovalWindow && <AppHeader {...header} homeHref="/app"
         appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
         {loading ? (
@@ -462,26 +464,26 @@ export function AppLauncherPage() {
               {approvalCurrent ? <BrandMark size={48} motion="once" /> : <HintComic kind="hint-client-site" size={230} />}
               <h1 id="site-approval-title">{t(approvalCurrent ? "client.connect.approved" : "client.connect.approveTitle")}</h1>
             </header>
-            <div className="lr-client-approval-site">
-              <div className="lr-client-approval-origin">
-                <Glyph name="globe" size={20} />
-                <strong>{requestedSite}</strong>
-                {approvalCurrent && <Glyph name="check" size={20} className="lr-client-approval-check" />}
-              </div>
+            <div className="lr-client-approval-origin">
+              <Glyph name="globe" size={20} />
+              <strong>{requestedSite}</strong>
+              {approvalCurrent && <Glyph name="check" size={20} className="lr-client-approval-check" />}
+            </div>
+            <div className="lr-client-approval-body" tabIndex={0}>
               <p>{t(approvalCurrent ? "client.connect.return"
                 : "client.sites.appHint")}</p>
+              {!validSite && <Pill icon="alert" tone="bad" label={t("client.connect.invalid")} comic="signal-failed" />}
+              {approvalError && <p role="alert">{t(approvalCurrent ? "client.connect.startupSaveFailed" : approvalError.key)}</p>}
+              {validSite && <label className="lr-client-approval-startup">
+                <input type="checkbox" disabled={siteBusy}
+                  checked={approvalCurrent ? openSiteOnStart : openOnApproval}
+                  onChange={event => approvalCurrent
+                    ? void changeSite(requestedSite, "startup-site", false, event.target.checked)
+                    : setOpenOnApproval(event.target.checked)} />
+                <Glyph name="play" size={18} />
+                <span>{t("client.connect.openOnStart")}</span>
+              </label>}
             </div>
-            {!validSite && <Pill icon="alert" tone="bad" label={t("client.connect.invalid")} comic="signal-failed" />}
-            {approvalError && <p role="alert">{t(approvalCurrent ? "client.connect.startupSaveFailed" : approvalError.key)}</p>}
-            {validSite && <label className="lr-client-approval-startup">
-              <input type="checkbox" disabled={siteBusy}
-                checked={approvalCurrent ? openSiteOnStart : openOnApproval}
-                onChange={event => approvalCurrent
-                  ? void changeSite(requestedSite, "startup-site", false, event.target.checked)
-                  : setOpenOnApproval(event.target.checked)} />
-              <Glyph name="play" size={18} />
-              <span>{t("client.connect.openOnStart")}</span>
-            </label>}
             <div className="lr-client-approval-actions">
               {approvalCurrent && approvalError?.startupEnabled !== undefined && <>
                 <Btn icon="refresh" title="common.retry" cap="common.retry" busy={siteBusy} disabled={siteBusy}
@@ -531,7 +533,7 @@ export function AppLauncherPage() {
             </p>}
         </LauncherWorkspace>} />}
       </main>
-      {!homeReady && !nativeBookmarkWindow && <footer className="lr-client-footer">{footer}</footer>}
+      {!homeReady && (systemApprovalWindow || !nativeBookmarkWindow) && <footer className="lr-client-footer">{footer}{systemApprovalWindow && header.diagnosticControl}</footer>}
       {panel === "settings" && <AppQuitSettings onClose={() => setPanel(undefined)} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => {
