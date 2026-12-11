@@ -1315,11 +1315,57 @@ test("a supply its receiver gives up is left out of the flow's rate and unread, 
   } finally { transport.close(); }
 });
 
-test("sender Auto nomination skips non-power-efficient better codecs via MediaCapabilities", async () => {
+test("sender Auto nomination filters all negotiated profiles and admits surviving smooth profiles", async () => {
+  const h265Rejected = { mimeType: "video/H265", clockRate: 90_000, sdpFmtpLine: "profile-id=2" };
+  const h265Smooth = { mimeType: "video/H265", clockRate: 90_000, sdpFmtpLine: "profile-id=1" };
   const encodingInfo = vi.fn(async ({ video }: MediaEncodingConfiguration) => ({
     supported: true,
-    smooth: true,
-    powerEfficient: video?.contentType === "video/AV1",
+    smooth: video?.contentType !== `${h265Rejected.mimeType}; ${h265Rejected.sdpFmtpLine}`,
+    powerEfficient: false,
+  }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+  const { add, transport, publish, offer, answer } = sharedScreen([vp8, h264, h265Rejected, h265Smooth, av1]);
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    // Rejected codecs[0] does not discard surviving codecs[1], and powerEfficient: false with smooth: true is accepted.
+    expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265Smooth })]);
+    expect(encodingInfo.mock.calls.map(([cfg]) => cfg.video?.contentType)).toEqual([
+      `${h265Rejected.mimeType}; ${h265Rejected.sdpFmtpLine}`,
+      `${h265Smooth.mimeType}; ${h265Smooth.sdpFmtpLine}`,
+    ]);
+  } finally { transport.close(); }
+});
+
+test("sender Auto supply declaration filters all negotiated profiles and skips only when none are smooth", async () => {
+  const h265Rejected = { mimeType: "video/H265", clockRate: 90_000, sdpFmtpLine: "profile-id=2" };
+  const h265Smooth = { mimeType: "video/H265", clockRate: 90_000, sdpFmtpLine: "profile-id=1" };
+  const encodingInfo = vi.fn(async ({ video }: MediaEncodingConfiguration) => ({
+    supported: true,
+    smooth: video?.contentType === `${h265Smooth.mimeType}; ${h265Smooth.sdpFmtpLine}`,
+    powerEfficient: false,
+  }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+  const { add, transport, publish, offer, answer } = sharedScreen([vp8, h264, h265Rejected, h265Smooth, av1], undefined, true);
+  try {
+    publish();
+    answer(await offer());
+    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
+    expect(add.mock.calls[2][1].sendEncodings).toEqual([expect.objectContaining({ codec: h265Smooth })]);
+    expect(encodingInfo.mock.calls.map(([cfg]) => cfg.video?.contentType)).toEqual([
+      `${h265Rejected.mimeType}; ${h265Rejected.sdpFmtpLine}`,
+      `${h265Smooth.mimeType}; ${h265Smooth.sdpFmtpLine}`,
+      av1.mimeType,
+    ]);
+  } finally { transport.close(); }
+});
+
+test("sender Auto nomination skips better codecs when MediaCapabilities reports smooth: false", async () => {
+  const encodingInfo = vi.fn(async ({ video }: MediaEncodingConfiguration) => ({
+    supported: true,
+    smooth: video?.contentType === av1.mimeType,
+    powerEfficient: false,
   }));
   vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
   const { add, transport, publish, offer, answer } = sharedScreen([vp8, h264, h265, av1]);
@@ -1335,8 +1381,8 @@ test("sender Auto nomination skips non-power-efficient better codecs via MediaCa
   } finally { transport.close(); }
 });
 
-test("sender Auto nomination stays on H264 when MediaCapabilities reports no power-efficient better encoder", async () => {
-  const encodingInfo = vi.fn(async () => ({ supported: true, smooth: true, powerEfficient: false }));
+test("sender Auto nomination stays on H264 when MediaCapabilities reports no smooth better encoder", async () => {
+  const encodingInfo = vi.fn(async () => ({ supported: true, smooth: false, powerEfficient: true }));
   vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
   const { add, transport, publish, offer, answer } = sharedScreen([vp8, h264, h265, av1]);
   try {
@@ -1348,17 +1394,51 @@ test("sender Auto nomination stays on H264 when MediaCapabilities reports no pow
   } finally { transport.close(); }
 });
 
+test("receiver admits incoming picture offer without veto when candidate configuration is unavailable", async () => {
+  const decodingInfo = vi.fn(async () => ({ supported: false, smooth: false, powerEfficient: false }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
+  const picture = vi.fn(() => true);
+  const { add, send, transport } = setup(true, { picture });
+  const floorTrack = { ...track("video"), getSettings: () => ({ width: 3840, height: 2160, frameRate: 60 }) } as unknown as MediaStreamTrack;
+  const floorStream = new MediaStream([floorTrack]);
+  const candidateStream = new MediaStream([track("video")]);
+  const incoming = { mid: "9", currentDirection: "recvonly", sender: { track: null },
+    receiver: { track: candidateStream.getVideoTracks()[0], getParameters: () => ({ codecs: [{ ...av1, payloadType: 45 }] }) } };
+  const pc = transport.pc as unknown as { getTransceivers(): unknown[]; setRemoteDescription(): Promise<void> };
+  pc.getTransceivers = () => [...add.mock.results.map(result => result.value), incoming];
+  pc.setRemoteDescription = async () => {
+    transport.pc.ontrack?.({ streams: [floorStream] } as unknown as RTCTrackEvent);
+    transport.pc.ontrack?.({ streams: [candidateStream] } as unknown as RTCTrackEvent);
+  };
+  const offered: PictureSignal = { flowId: "screen", streamId: candidateStream.id, exchangeId: "mc-unknown", state: "offered" };
+  try {
+    transport.signal({
+      exchangeId: "mc-unknown",
+      description: { type: "offer", sdp: "offer" },
+      tracks: [{ flowId: "screen", streamId: floorStream.id }],
+      picture: offered,
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ exchangeId: "mc-unknown" })));
+    const answered: ChannelSignal = send.mock.calls.find(([signal]) => signal.exchangeId === "mc-unknown")![0];
+    // Never borrows floor track settings or invents defaults to veto an unknown incoming candidate.
+    expect(decodingInfo).not.toHaveBeenCalled();
+    expect(picture).toHaveBeenCalledOnce();
+    expect(answered.picture).toEqual({ ...offered, state: "accepted" });
+  } finally { transport.close(); }
+});
+
 test.each([
   ["smooth software decode (dav1d: powerEfficient false)", { supported: true, smooth: true, powerEfficient: false }, true],
   ["smooth false", { supported: true, smooth: false, powerEfficient: true }, false],
   ["supported false", { supported: false, smooth: true, powerEfficient: true }, false],
   ["powerEfficient and smooth true", { supported: true, smooth: true, powerEfficient: true }, true],
-] as const)("receiver declines or accepts incoming AV1 trial when MediaCapabilities decodingInfo reports %s", async (_, verdict, accepted) => {
+] as const)("receiver declines or accepts incoming AV1 trial with explicit candidate config when MediaCapabilities decodingInfo reports %s", async (_, verdict, accepted) => {
   const decodingInfo = vi.fn(async () => verdict);
   vi.stubGlobal("navigator", { mediaCapabilities: { decodingInfo } });
   const picture = vi.fn(() => true);
   const { add, send, transport } = setup(true, { picture });
-  const stream = new MediaStream([track("video")]);
+  const candidateTrack = { ...track("video"), getSettings: () => ({ width: 1920, height: 1080, frameRate: 60 }) } as unknown as MediaStreamTrack;
+  const stream = new MediaStream([candidateTrack]);
   const incoming = { mid: "9", currentDirection: "recvonly", sender: { track: null },
     receiver: { track: stream.getVideoTracks()[0], getParameters: () => ({ codecs: [{ ...av1, payloadType: 45 }] }) } };
   const pc = transport.pc as unknown as { getTransceivers(): unknown[]; setRemoteDescription(): Promise<void> };

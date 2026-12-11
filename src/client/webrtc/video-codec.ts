@@ -163,14 +163,10 @@ function probeWebrtcVideoCapability(
       const info = direction === "encode"
         ? await capabilities.encodingInfo({ type: "webrtc", video })
         : await capabilities.decodingInfo({ type: "webrtc", video });
-      if (direction === "decode") {
-        if (info && typeof info.supported === "boolean" && typeof info.smooth === "boolean") {
-          // Smooth software decoders such as dav1d report powerEfficient: false while
-          // still decoding smoothly; require supported && smooth for playback admission.
-          return info.supported && info.smooth;
-        }
-      } else if (info && typeof info.supported === "boolean" && typeof info.powerEfficient === "boolean") {
-        return info.supported && info.powerEfficient && (typeof info.smooth !== "boolean" || info.smooth);
+      if (info && typeof info.supported === "boolean" && typeof info.smooth === "boolean") {
+        // Both encode and decode check supported && smooth; powerEfficient is advisory,
+        // and Browser Auto already owns live presentation + sustained SDK CPU-limitation return.
+        return info.supported && info.smooth;
       }
     } catch {
       return null;
@@ -186,11 +182,11 @@ function probeWebrtcVideoCapability(
 }
 
 /**
- * Pre-flight WebRTC hardware-efficiency probe via MediaCapabilities (`type: "webrtc"`).
- * Returns `true` when supported and power-efficient, `false` when explicitly unsupported
- * or not power-efficient, and `null` when MediaCapabilities WebRTC is unavailable.
+ * Pre-flight WebRTC encode smoothness probe via MediaCapabilities (`type: "webrtc"`).
+ * Returns `true` when supported and smooth, `false` when explicitly unsupported
+ * or unsmooth, and `null` when MediaCapabilities WebRTC is unavailable.
  */
-export function webrtcVideoEncodeEfficient(
+export function webrtcVideoEncodeSmooth(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
   cache?: WebrtcVideoCapabilityCache,
@@ -199,10 +195,10 @@ export function webrtcVideoEncodeEfficient(
 }
 
 /**
- * Synchronous peek for a cached WebRTC encode efficiency verdict: returns `undefined`
+ * Synchronous peek for a cached WebRTC encode smoothness verdict: returns `undefined`
  * when no settled entry exists in `cache` yet, or `null` when MediaCapabilities is unavailable.
  */
-export function peekWebrtcVideoEncodeEfficient(
+export function peekWebrtcVideoEncodeSmooth(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
   cache?: WebrtcVideoCapabilityCache,

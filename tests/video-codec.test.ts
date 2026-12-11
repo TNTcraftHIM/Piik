@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   normalizeVideoOfferSdp,
-  peekWebrtcVideoEncodeEfficient,
+  peekWebrtcVideoEncodeSmooth,
   webrtcVideoDecodeSmooth,
-  webrtcVideoEncodeEfficient,
+  webrtcVideoEncodeSmooth,
   withoutVideoOrientation,
   type WebrtcVideoCapabilityCache,
 } from "../src/client/webrtc/video-codec";
@@ -86,29 +86,29 @@ it("declines CVO while retaining the other negotiated header extensions", () => 
 it("returns null from WebRTC MediaCapabilities probes when the API is unavailable or rejects type webrtc", async () => {
   const av1 = { mimeType: "video/AV1" };
   vi.stubGlobal("navigator", {});
-  expect(await webrtcVideoEncodeEfficient(av1)).toBeNull();
+  expect(await webrtcVideoEncodeSmooth(av1)).toBeNull();
   expect(await webrtcVideoDecodeSmooth(av1)).toBeNull();
 
   const encodingInfo = vi.fn(async () => { throw new TypeError("unsupported type webrtc"); });
   const decodingInfo = vi.fn(async () => { throw new TypeError("unsupported type webrtc"); });
   vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo, decodingInfo } });
   const cache: WebrtcVideoCapabilityCache = new Map();
-  expect(await webrtcVideoEncodeEfficient(av1, undefined, cache)).toBeNull();
-  expect(await webrtcVideoEncodeEfficient(av1, undefined, cache)).toBeNull();
+  expect(await webrtcVideoEncodeSmooth(av1, undefined, cache)).toBeNull();
+  expect(await webrtcVideoEncodeSmooth(av1, undefined, cache)).toBeNull();
   expect(encodingInfo).toHaveBeenCalledTimes(1);
   expect(await webrtcVideoDecodeSmooth(av1, undefined, cache)).toBeNull();
   expect(decodingInfo).toHaveBeenCalledTimes(1);
 
   // Without an owner cache, probes query directly with zero module-global retention.
-  expect(await webrtcVideoEncodeEfficient(av1)).toBeNull();
+  expect(await webrtcVideoEncodeSmooth(av1)).toBeNull();
   expect(encodingInfo).toHaveBeenCalledTimes(2);
 });
 
-it("caches WebRTC MediaCapabilities encode efficiency and decode smoothness answers in the owner map", async () => {
+it("caches WebRTC MediaCapabilities encode and decode smoothness answers in the owner map", async () => {
   const encodingInfo = vi.fn(async ({ video }: MediaEncodingConfiguration) => {
-    if (video?.contentType === "video/AV1; profile=0") return { supported: true, smooth: true, powerEfficient: true };
+    if (video?.contentType === "video/AV1; profile=0") return { supported: true, smooth: true, powerEfficient: false };
     if (video?.contentType === "video/AV1; profile=1") return { supported: true, smooth: false, powerEfficient: true };
-    return { supported: true, smooth: true, powerEfficient: false };
+    return { supported: false, smooth: false, powerEfficient: false };
   });
   const decodingInfo = vi.fn(async ({ video }: MediaDecodingConfiguration) => {
     if (video?.contentType === "video/AV1") return { supported: true, smooth: true, powerEfficient: false };
@@ -121,20 +121,21 @@ it("caches WebRTC MediaCapabilities encode efficiency and decode smoothness answ
   const av1 = { mimeType: "video/AV1", sdpFmtpLine: "profile=0" };
   const h265 = { mimeType: "video/H265" };
   const probe = { width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 };
-  expect(peekWebrtcVideoEncodeEfficient(av1, probe, cache)).toBeUndefined();
-  expect(await webrtcVideoEncodeEfficient(av1, probe, cache)).toBe(true);
-  expect(peekWebrtcVideoEncodeEfficient(av1, probe, cache)).toBe(true);
-  expect(await webrtcVideoEncodeEfficient(av1, probe, cache)).toBe(true);
+  // Both encode and decode accept supported && smooth even when powerEfficient is false.
+  expect(peekWebrtcVideoEncodeSmooth(av1, probe, cache)).toBeUndefined();
+  expect(await webrtcVideoEncodeSmooth(av1, probe, cache)).toBe(true);
+  expect(peekWebrtcVideoEncodeSmooth(av1, probe, cache)).toBe(true);
+  expect(await webrtcVideoEncodeSmooth(av1, probe, cache)).toBe(true);
   expect(encodingInfo).toHaveBeenCalledTimes(1);
   expect(encodingInfo).toHaveBeenCalledWith({
     type: "webrtc",
     video: { contentType: "video/AV1; profile=0", width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 },
   });
-  // Unsmooth or non-power-efficient encodes are rejected for automatic sender upgrade.
-  expect(await webrtcVideoEncodeEfficient({ mimeType: "video/AV1", sdpFmtpLine: "profile=1" }, undefined, cache)).toBe(false);
-  expect(await webrtcVideoEncodeEfficient(h265, undefined, cache)).toBe(false);
+  // Unsmooth or unsupported encodes are rejected.
+  expect(await webrtcVideoEncodeSmooth({ mimeType: "video/AV1", sdpFmtpLine: "profile=1" }, undefined, cache)).toBe(false);
+  expect(await webrtcVideoEncodeSmooth(h265, undefined, cache)).toBe(false);
 
-  // Smooth software decode (dav1d: powerEfficient false, smooth true) is accepted.
+  // Smooth software decode (dav1d: powerEfficient false, smooth true) is accepted; unsmooth/unsupported rejected.
   expect(await webrtcVideoDecodeSmooth({ mimeType: "video/AV1" }, undefined, cache)).toBe(true);
   expect(await webrtcVideoDecodeSmooth({ mimeType: "video/H265", sdpFmtpLine: "profile-id=1" }, undefined, cache)).toBe(false);
   expect(await webrtcVideoDecodeSmooth(h265, undefined, cache)).toBe(false);

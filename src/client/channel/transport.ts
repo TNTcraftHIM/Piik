@@ -18,11 +18,11 @@ import {
   floorVideoCodecs,
   matchesVideoCodec,
   normalizeVideoOfferSdp,
-  peekWebrtcVideoEncodeEfficient,
+  peekWebrtcVideoEncodeSmooth,
   supplyCodecPreferences,
   switchableCodecPreferences,
   webrtcVideoDecodeSmooth,
-  webrtcVideoEncodeEfficient,
+  webrtcVideoEncodeSmooth,
   type BetterVideoCodec,
   type BrowserVideoCodec,
   type BrowserVideoCodecPreference,
@@ -891,28 +891,31 @@ export class ChannelTransport {
       if (!initial) return;
       const [flowId, owner, floor, family, codecs] = initial;
       const source = floor.source, profile = owner.profile!;
+      let candidateCodecs = codecs;
       if (owner.codec!.automatic) {
-        const efficient = await webrtcVideoEncodeEfficient(
-          codecs[0],
-          encodeProbeConfig(profile),
-          this.mediaCapabilityCache,
+        const probe = encodeProbeConfig(profile);
+        const familyCodecs = codecs.filter(codec => matchesVideoCodec(codec, family));
+        const verdicts = await Promise.all(
+          familyCodecs.map(codec => webrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache)),
         );
         if (this.closed) return;
-        if (efficient === false) {
+        const surviving = new Set(familyCodecs.filter((_, index) => verdicts[index] !== false));
+        if (!surviving.size) {
           const current = this.dueFloor();
           if (current && current[2] === floor && current[3] === family && floor.source === source && videoQualitySettingsEqual(owner.profile!, profile)) {
             this.judge(floor, source, profile, family);
-            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId, family, reason: "not-power-efficient" });
+            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId, family, reason: "not-smooth" });
             this.reviewPicture();
           }
           return;
         }
+        candidateCodecs = codecs.filter(codec => !matchesVideoCodec(codec, family) || surviving.has(codec));
       }
       const granted = await this.granted(floor, profile);
       const due = !this.pendingOffer && this.pc.signalingState === "stable" && this.dueFloor();
       // The reading is that floor's. Another floor due by now is offered from its own.
       if (due && (due[2] !== floor || due[3] !== family)) this.reviewPicture();
-      else if (due) this.offerPicture(...due, granted);
+      else if (due) this.offerPicture(due[0], due[1], due[2], due[3], candidateCodecs, granted);
     });
   }
 
@@ -1129,21 +1132,28 @@ export class ChannelTransport {
       for (const family of families) {
         const codecs = owner.senders.some(binding => binding.supply === family) ? undefined : supplyCodecPreferences(family);
         if (!codecs) continue;
+        let supplyCodecs = codecs;
         if (owner.codec!.automatic) {
           const probe = encodeProbeConfig(profile);
-          const efficient = peekWebrtcVideoEncodeEfficient(codecs[0], probe, this.mediaCapabilityCache);
-          if (efficient === undefined) {
-            void webrtcVideoEncodeEfficient(codecs[0], probe, this.mediaCapabilityCache).then(() => { if (!this.closed) this.reviewPicture(); });
+          const familyCodecs = codecs.filter(codec => matchesVideoCodec(codec, family));
+          const verdicts = familyCodecs.map(codec => peekWebrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache));
+          const pending = familyCodecs.filter((_, index) => verdicts[index] === undefined);
+          if (pending.length) {
+            void Promise.all(
+              pending.map(codec => webrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache)),
+            ).then(() => { if (!this.closed) this.reviewPicture(); });
             continue;
           }
-          if (efficient === false) {
+          const surviving = new Set(familyCodecs.filter((_, index) => verdicts[index] !== false));
+          if (!surviving.size) {
             this.judge(floor, floor.source, profile, family);
-            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId: id, family, reason: "not-power-efficient" });
+            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId: id, family, reason: "not-smooth" });
             continue;
           }
+          supplyCodecs = codecs.filter(codec => !matchesVideoCodec(codec, family) || surviving.has(codec));
         }
         try {
-          const supply = this.betterSender(profile, floor, family, codecs);
+          const supply = this.betterSender(profile, floor, family, supplyCodecs);
           supply.supply = family;
           owner.senders.push(supply);
           changed = true;
@@ -1603,25 +1613,27 @@ export class ChannelTransport {
               else if (!formats.length) reason = "picture-not-negotiated";
               else if (tr.currentDirection !== "recvonly") reason = "unexpected-direction";
               else {
-                let floorSettings: MediaTrackSettings | undefined;
-                for (const [streamId, flowId] of remoteIds) {
-                  if (flowId === picture.flowId && streamId !== picture.streamId) {
-                    floorSettings = this.receiving.get(streamId)?.getVideoTracks()[0]?.getSettings?.();
-                    if (floorSettings) break;
+                const candidateSettings = track?.getSettings?.();
+                const decodeProbe: WebrtcVideoProbeConfig | undefined = candidateSettings
+                  && typeof candidateSettings.width === "number" && Number.isFinite(candidateSettings.width) && candidateSettings.width > 0
+                  && typeof candidateSettings.height === "number" && Number.isFinite(candidateSettings.height) && candidateSettings.height > 0
+                  && typeof candidateSettings.frameRate === "number" && Number.isFinite(candidateSettings.frameRate) && candidateSettings.frameRate > 0
+                  ? {
+                    width: candidateSettings.width,
+                    height: candidateSettings.height,
+                    framerate: candidateSettings.frameRate,
                   }
+                  : undefined;
+                let admitted = formats;
+                if (decodeProbe) {
+                  const verdicts = await Promise.all(
+                    formats.map(format => webrtcVideoDecodeSmooth(format, decodeProbe, this.mediaCapabilityCache)),
+                  );
+                  if (this.closed) return;
+                  admitted = formats.filter((_, index) => verdicts[index] !== false);
                 }
-                const decodeProbe: WebrtcVideoProbeConfig | undefined = floorSettings ? {
-                  width: floorSettings.width,
-                  height: floorSettings.height,
-                  framerate: floorSettings.frameRate,
-                } : undefined;
-                const verdicts = await Promise.all(
-                  formats.map(format => webrtcVideoDecodeSmooth(format, decodeProbe, this.mediaCapabilityCache)),
-                );
-                if (this.closed) return;
-                const smooth = formats.filter((_, index) => verdicts[index] !== false);
-                if (!smooth.length) reason = "picture-decode-unsmooth";
-                else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, smooth)) reason = "picture-admission-declined";
+                if (!admitted.length) reason = "picture-decode-unsmooth";
+                else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, admitted)) reason = "picture-admission-declined";
                 else {
                   this.remotePicture = picture;
                   accepted = { ...picture, state: "accepted" };
