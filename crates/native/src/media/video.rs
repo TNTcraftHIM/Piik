@@ -1614,6 +1614,7 @@ mod tests {
     #[tokio::test]
     async fn sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe() -> Result<()> {
         use crate::capture::{ActualEncoderExecution, EncoderImplementation, LimitationObservation, LimitationReading, VideoCodec};
+        crate::diagnostics::install()?;
         let epoch = Instant::now();
         let time = SourceTime::local(epoch, SystemInstant::now(epoch));
         let floor = Video::new(time.clone(), Arc::new(Notify::new()));
@@ -1640,8 +1641,8 @@ mod tests {
         input.sent_trial_packet(&av1, format);
         assert!(input.promote_trial());
         let output = uuid::Uuid::new_v4();
-        let observe = |at_ceiling| {
-            input.observe_cpu_return(&floor, output, at_ceiling, None, || true);
+        let observe = |at_ceiling: bool| {
+            input.observe_cpu_return(&floor, output, at_ceiling, at_ceiling.then_some(4_000_000), || true);
         };
         observe(false);
         record.lock().unwrap().observation.durations.cpu = 40_000;
@@ -1718,6 +1719,39 @@ mod tests {
         assert!(!input.wants_picture());
         assert!(input.recv_with_source().await.unwrap().0.same(&floor));
         assert!(sibling.recv_with_source().await.unwrap().0.same(&av1));
+
+        let mut bytes = Vec::new();
+        crate::diagnostics::snapshot().write_archive(
+            &mut bytes, "test", "test", "fixture", crate::diagnostics::ExportOptions::default(),
+        )?;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        let events = serde_json::Deserializer::from_reader(archive.by_name("events.ndjson")?)
+            .into_iter::<serde_json::Value>();
+        let output = output.to_string();
+        let mut facts = Vec::new();
+        for event in events {
+            let event = event?;
+            let Some(message) = event["message"].as_str() else { continue; };
+            let Ok(fact) = serde_json::from_str::<serde_json::Value>(message) else { continue; };
+            if fact["output"] == output {
+                facts.push(fact);
+            }
+        }
+
+        let stages: Vec<_> = facts.iter().map(|fact| fact["event"].as_str().unwrap()).collect();
+        assert_eq!(stages, [
+            "video_cpu_return_requested", // Grant withdrawn.
+            "video_cpu_return_requested", // Encoder replaced.
+            "video_cpu_return_requested", // Execution changed.
+            "video_cpu_return_requested", // Processing recovered.
+            "video_cpu_return_requested",
+            "video_cpu_return_committed",
+        ]);
+        let decision = &facts[4];
+        assert_eq!(decision["processingWindowMs"], 40_000);
+        assert_eq!(decision["bandwidthOverlapMs"], 40_000);
+        assert_eq!(decision["allocationEncoderBps"], 4_000_000);
+        assert_eq!(facts[5]["encoderId"], decision["encoderId"]);
         Ok(())
     }
 
