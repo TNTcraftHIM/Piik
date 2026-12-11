@@ -28,8 +28,20 @@ The repaired finite and MAX cases asked for 18.108 Mbps and recovered an
 8.835 Mbps estimate after 6 Mbps media resumed. Focused controller tests also
 cover rapid allocation changes and idle retirement. Final-source receipts:
 `F:/Piik-build/evidence/round1212/whip-sdk-control/RESULT.md`.
-Native integration checks are running against frozen `b2a1b8164`; no OBS field
-or independent-network outcome is established by these controls.
+Windows Native integration checks passed on frozen `ff024aca8`: active
+conversion discovery, finite encoder allocation, original-sibling minimum and
+pause/mute/reject/retirement use the actual Driver owner. The first run exposed
+an incorrect test assumption equating an original flow's pacing minimum with
+an exact subtraction from the conversion grant; `ff024aca8` corrected only
+that assertion. Native was rebuilt, with the already rebuilt matching SDK
+reused. Evidence: `F:/Piik-build/evidence/round1213/native-conversion-demand/NATIVE-RESULT.md`.
+No OBS field or independent-network outcome is established by these controls.
+
+A clean single-commit SDK proposal is also ready on official main:
+[`dfc4e47f`](https://github.com/TNTcraftHIM/str0m/commit/dfc4e47fb99c9a12853d19a6a8a5557f20d23393).
+It contains only the controller correction and public RTC regressions, without
+Piik's other patches. Its public RTC and controller checks passed; an upstream
+PR has not been submitted.
 
 `29bea7644` fixes Browser receive-stat retention when a flow leaves a reused
 connection. A linked App/page control presented a synthetic canvas, stopped
@@ -50,6 +62,12 @@ ends. Keep the playing route until the alternative has receiver proof.
 Identify the smallest control that fails with the current eligibility rule
 and succeeds through the same owner; no new all-pairs scheduler or route cut
 is requested.
+
+I checked the current `ff024aca8` call chain: `ActivityPath::PeerFirst` still
+requests `PairDemand::routed`, so the existing `waiting_direct` handling for
+linked local legs and required service legs does not repair the rejected
+source-to-receiver pair once fallback playback satisfies `waiting_route`.
+Keep those existing direct-leg meanings intact when choosing the correction.
 
 Treat same-hop participant-versus-server preference separately from restoring
 direct eligibility: the latter is a lifecycle gap, while the former needs an
