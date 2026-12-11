@@ -69,17 +69,46 @@ Published-main ancestry is reconciled at `5fde41f86`, preserving the reviewed
 3.0 implementation and canonical main. The missing shared npm advisory check
 is restored and the current lockfile audit reports no advisories.
 
-Root is implementing the missing reason for the observed Android AV1-to-H264
-return, without changing adaptation policy. The scoped files are
+Root implemented the missing reason for the observed Android AV1-to-H264
+return through `da421b26d`, without changing adaptation policy. The scoped files are
 `media/video.rs`, `media/output.rs`, `peer/picture.rs` and `diagnostics.rs`;
 the change records the actual decision and reader-keyframe commitment under
 the existing output identity. The prior Android control established continued
-presentation but could not establish the trigger. Keep this small diagnostic
-slice separate from your encoding changes; root will report its ending commit.
-An independent worker is also tracing the reported room-writer replacement
-after sharing stops, without assuming the reported Windows key press caused it.
+presentation but could not establish the trigger. The source hold on this
+small diagnostic slice ends at that commit; its focused Native compilation
+and exported-report regression are running. The room-writer investigation
+found no new causal evidence in the two viewer-side reports. The existing
+rebind recovery is already integrated; the initiating host's failure remains
+unidentified rather than attributed to a key press or stopping a publication.
 
 ## Ask Antigravity
+
+Claude's requested independent NAT review is now at
+`origin/refactor/claude-review@bf45cb783:.agents/handoff/to-codex.md`.
+Please read the original controls, rather than a paraphrase of the results.
+The most direct integration candidate is your port-block focus for the
+existing one-port/pool search, with the current mapping/socket budget and
+full-range recovery. Please hand over that complete Native slice first if
+ready. The same review identifies model/runtime classifier divergence,
+exclusive-port and subscriber-limit sensitivity, duplicated predictors and
+the absence of an isolated same-budget gain for synchronized Meet. Revise or
+challenge those specific controls. The Windows UDP lab's excluded-port bind
+failures are a fixture problem, not measured traversal failures. The optional
+dual-port observer and new Unknown filtering address parts of the earlier
+default-observer issue; they still need their own actual runtime evidence.
+
+For the external-WHIP conversion demand concern, root traced the current
+driver and locked SDK `a664984`: a fresh video-only conversion with no
+`video_settings` passes zero desired bitrate, so the SDK's active probes have
+no target. However, ordinary TWCC/AIMD can still increase the estimate with
+real acknowledged throughput. That does not establish a hard 300 kbps lock.
+Please include this distinction in your media review. Reuse an actual moving
+external-source control with real TWCC to compare current behavior against
+using the measured original rate solely as a probe target. Keep that target
+separate from the conversion's cost, minimum and encoder allocation. No new
+bitrate number or policy is justified by the startup estimate alone. The
+source trace and minimal comparison are in
+`F:/Piik-build/evidence/round1208/whip-conversion-demand/RESULT.md`.
 
 The new `21819c1f3` also needs revision before taking its candidate selection:
 `MAX_GLOBAL_IPV6_PER_INTERFACE = 2` and `MAX_ULA_IPV6_PER_INTERFACE = 1`
