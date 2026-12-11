@@ -478,7 +478,7 @@ export class FeedbackAudio {
   private warmthIn: GainNode | null = null;
   private warmthNodes: AudioNode[] = [];
   private activation: AbortController | null = null;
-  private active: { cue: FeedbackCue; stop: () => void } | null = null;
+  private active: { cue: FeedbackCue; stop: () => void; preview?: { cue: FeedbackCue } } | null = null;
   private previewRequest: { cue: FeedbackCue } | null = null;
   private enabled = false;
   private volume = 0.7;
@@ -597,10 +597,10 @@ export class FeedbackAudio {
   }
 
   play(sound: FeedbackSound): void {
-    this.playSound(sound, false);
+    this.playSound(sound);
   }
 
-  private playSound(sound: FeedbackSound, isPreview: boolean): void {
+  private playSound(sound: FeedbackSound, preview?: { cue: FeedbackCue }): void {
     const cue = feedbackCueGroup(sound);
     const context = this.context, gain = this.gain;
     if (this.output?.getWaiting() || !this.enabled || this.volume === 0 || context?.state !== "running" || !gain || this.active || this.muted[cue]) return;
@@ -608,7 +608,7 @@ export class FeedbackAudio {
     const custom = this.clips[cue];
     const buffer = this.decoded.get(cue)?.buffer;
     if (custom && !buffer) return;
-    if (cue === "reaction" && !isPreview) {
+    if (cue === "reaction" && !preview) {
       const now = Date.now();
       if (now - this.lastReactionAt < REACTION_COOLDOWN_MS) return;
       this.lastReactionAt = now;
@@ -623,22 +623,26 @@ export class FeedbackAudio {
         stop = () => { try { source.stop(); } catch { /* Already stopped. */ } source.disconnect(); };
         source.start();
       } else stop = scheduleFeedbackCue(context, sound, this.warmthIn ?? gain, ended);
-      this.active = { cue, stop };
+      this.active = { cue, stop, preview };
     } catch { this.close(); }
   }
 
-  preview = (cue: FeedbackCue = "message"): void => {
-    if (this.muted[cue]) return;
+  preview = (cue: FeedbackCue = "message"): (() => void) => {
+    if (this.muted[cue]) return () => {};
+    if (this.active?.preview) this.cancelCue();
     const request = this.previewRequest = { cue };
-    const clip = this.clips[cue];
     void this.resume().then(async ready => {
       if (!ready) return;
       const context = this.context, entry = this.decoded.get(cue);
       await entry?.ready;
       if (this.previewRequest !== request) return;
       this.previewRequest = null;
-      if (this.context === context && this.clips[cue] === clip) this.playSound(cue, true);
+      if (this.context === context) this.playSound(cue, request);
     });
+    return () => {
+      if (this.previewRequest === request) this.previewRequest = null;
+      if (this.active?.preview === request) this.cancelCue();
+    };
   };
 
   private cancelCue(): void {

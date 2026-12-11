@@ -321,7 +321,10 @@ export class PiikPromo extends HTMLElement {
   pause() {
     const was = this.playing;
     if (this._selection) this._selection.resume = false;
-    if (was) this.t = this.currentTime;
+    if (was) {
+      this.t = this.currentTime;
+      this.status('', '');
+    }
     this.playing = false;
     ++this._request;
     this.audio.pause();

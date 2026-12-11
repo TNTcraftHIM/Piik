@@ -222,6 +222,43 @@ test("muting a cue stops only that cue and cancels its pending preview", async (
   audio.close();
 });
 
+test("replacing or leaving a settings preview releases only its own sound", async () => {
+  vi.stubGlobal("AudioContext", AudioBoundary);
+  const audio = new FeedbackAudio();
+  const clips = { message: { name: "custom.wav", data: "YQ==" } };
+  audio.configure({ enabled: true, volume: 1, clips });
+  const first = audio.preview("message");
+  const context = AudioBoundary.instances[0];
+  await vi.waitFor(() => expect(context.buffers).toHaveLength(1));
+  const second = audio.preview("throw");
+  await vi.waitFor(() => expect(context.buffers).toHaveLength(2));
+  expect(context.buffers[0].stop).toHaveBeenCalledOnce();
+  first();
+  expect(context.buffers[1].stop).not.toHaveBeenCalled();
+  second();
+  expect(context.buffers[1].stop).toHaveBeenCalledOnce();
+  audio.play("message");
+  second();
+  expect(context.buffers[2].stop).not.toHaveBeenCalled();
+  audio.close();
+});
+
+test("a preview survives a volume change but cannot start after leaving settings", async () => {
+  vi.stubGlobal("AudioContext", AudioBoundary);
+  const audio = new FeedbackAudio();
+  const clips = { message: { name: "custom.wav", data: "YQ==" } };
+  audio.configure({ enabled: true, volume: 1, clips });
+  const stop = audio.preview("message");
+  const context = AudioBoundary.instances[0];
+  audio.configure({ enabled: true, volume: .5, clips: structuredClone(clips) });
+  await vi.waitFor(() => expect(context.buffers).toHaveLength(1));
+  stop();
+  audio.preview("message")();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(context.buffers).toHaveLength(1);
+  audio.close();
+});
+
 test("drops notifications until the selected output is ready", async () => {
   let complete: (() => void) | undefined;
   class DelayedContext extends AudioBoundary {

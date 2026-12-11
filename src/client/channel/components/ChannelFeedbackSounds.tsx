@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { DisclosureSummary, Btn, RangeSlider, SwitchItem } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -15,12 +15,14 @@ const FEEDBACK_CUE_LABELS = {
 } as const satisfies Record<FeedbackCue, CopyKey>;
 
 /** Personal playback preferences; event selection and audio lifetime belong to Session. */
-export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelController, "feedbackSound" | "setFeedbackSound" | "setFeedbackClip" | "previewFeedbackSound"> }) {
+export function ChannelFeedbackSounds({ channel, active = true }: { active?: boolean; channel: Pick<ChannelController, "feedbackSound" | "setFeedbackSound" | "setFeedbackClip" | "previewFeedbackSound"> }) {
   const { t } = useCopy();
   const id = useId(), { enabled, volume } = channel.feedbackSound;
   const label = t("interaction.feedbackSounds");
   const volumeLabel = t("interaction.feedbackVolume");
   const percent = Math.round(volume * 100);
+  const stopPreview = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => stopPreview.current?.(), [active]);
   const chooser = useRef<HTMLInputElement>(null), selection = useRef<FeedbackCue>("message");
   const [busy, setBusy] = useState<FeedbackCue | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +61,7 @@ export function ChannelFeedbackSounds({ channel }: { channel: Pick<ChannelContro
               title={{ text: t("interaction.feedbackChooseClipHint", { cue: title }) }} busy={busy === cue} disabled={busy !== null}
               onClick={() => { selection.current = cue; chooser.current?.click(); }} />
             <Btn icon="play" quiet size="compact" textTooltip title={{ text: t(volume === 0 ? "interaction.feedbackMutedHint" : "interaction.feedbackTryCue", { cue: title }) }}
-              disabled={muted || volume === 0 || busy === cue} onClick={() => channel.previewFeedbackSound(cue)} />
+              disabled={muted || volume === 0 || busy === cue} onClick={() => { stopPreview.current = channel.previewFeedbackSound(cue); }} />
             {clip && <Btn icon="refresh" quiet size="compact" textTooltip title={{ text: t("interaction.feedbackResetCue", { cue: title }) }}
               disabled={busy !== null} onClick={() => { void replace(cue, null); }} />}
           </div>
