@@ -21,6 +21,8 @@ const nonProductPaths = [
   "tests/**", ".agents/**", ".codex/**", ".githooks/**",
   "*.md", ".gitignore", ".env.example", "vitest.config.ts",
   "cmd/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
+  // Keep crates/browser/node/README.md product-eligible; it ships in the Node SDK package.
+  "crates/*/README.md", "crates/browser/examples/README.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
   ".github/workflows/website.yml", ".github/workflows/atomgit-mirror.yml",
   // Retired workflow deletions remain outside historical product diffs.
@@ -30,7 +32,7 @@ const nonProductPaths = [
   "scripts/check-docs.mjs", "scripts/check-container.mjs", "scripts/markdown-slug.mjs", "scripts/check-project-state.*", "scripts/install-hooks.*",
   "scripts/required-project-paths.txt", "scripts/tsconfig.json",
   "scripts/release-*.mjs", "scripts/publish-release.mjs", "scripts/publish-container.mjs", "scripts/mirror-release.mjs",
-  "scripts/*-gate.*", "scripts/*-probe.*", "scripts/browser-*", "scripts/encoded-*",
+  "scripts/*-gate.*", "scripts/*-probe.*", "scripts/browser-*",
   "scripts/network-lab.ts", "scripts/network-lab/**", "scripts/media-gate-geometry.ts",
   "deploy/release-server.sh",
 ].map(exclude).concat(documentationPaths);

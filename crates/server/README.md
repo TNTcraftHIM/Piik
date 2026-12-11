@@ -136,14 +136,14 @@ owner key; changing or removing the environment value does not rotate it.
 Server does not print key-bearing URLs.
 
 The [Compose recipe](../../deploy/container/compose.yaml) keeps the root filesystem
-read-only. `piik-data` holds durable channel and room data; the separate `piik-tmp` disk
+read-only. `piik3-data` holds durable channel and room data; the separate `piik3-tmp` disk
 volume at `/tmp` holds backup snapshots and room import staging. The Server stages one
 full room restore or room copy import at a time and accepts a history ZIP up to one eighth of
 the scratch space available at the start of that upload. SQLite staging and
 installation also require free space on the temporary and data volumes.
 Normal completion, rejection and
 cancellation remove their temporary directories. After an abnormal container stop,
-the scratch volume can be recreated while the service is stopped; keep `piik-data`.
+the scratch volume can be recreated while the service is stopped; keep `piik3-data`.
 
 In another terminal, start the development interface:
 

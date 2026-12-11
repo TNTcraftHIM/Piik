@@ -34,6 +34,7 @@ function run(command, args, cwd, timeout) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
     timeout,
   });
   if (result.error) throw result.error;

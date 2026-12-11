@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { pullRequestNotes, releaseNotes, releaseNotesSection } from "../scripts/release-notes.mjs";
 import { splitReleaseHeadline } from "../src/shared/release-headline.mjs";
-import { buildVersion, isReleaseVersion, releaseCommits, stableTags } from "../scripts/release-version.mjs";
+import { buildVersion, hasProductChanges, isReleaseVersion, planRelease, releaseCommits, stableTags } from "../scripts/release-version.mjs";
 import { readReleaseArtifacts } from "../scripts/release-artifacts.mjs";
 
 const planner = fileURLToPath(new URL("../scripts/release-version.mjs", import.meta.url));
@@ -295,6 +295,50 @@ describe("release automation", () => {
       git("mv", "site/asset.svg", "public/asset.svg");
       git("commit", "-m", "feat: add the product asset");
       expect(plan()).toMatchObject({ version: "v1.1.0", publish: true });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 15_000);
+
+  it("excludes Rust crate developer READMEs while keeping the shipped Node SDK README product-eligible", () => {
+    const root = mkdtempSync(join(tmpdir(), "piik-crate-readmes-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    try {
+      git("init", "--quiet", "--initial-branch=main");
+      git("config", "user.name", "Piik fixture");
+      git("config", "user.email", "fixture@example.invalid");
+      git("config", "commit.gpgSign", "false");
+      writeFileSync(join(root, "index.html"), "initial");
+      git("add", ".");
+      git("commit", "-m", "feat: launch");
+      git("tag", "v1.0.0");
+      const base = git("rev-parse", "HEAD");
+      for (const path of [
+        "crates/core/README.md",
+        "crates/mpd/README.md",
+        "crates/nat/README.md",
+        "crates/native/README.md",
+        "crates/server/README.md",
+        "crates/browser/README.md",
+        "crates/browser/examples/README.md",
+      ]) {
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        writeFileSync(join(root, path), "Crate developer guide");
+      }
+      git("add", ".");
+      git("commit", "-m", "docs: update crate developer READMEs");
+      const docsHead = git("rev-parse", "HEAD");
+      expect(hasProductChanges(root, base, docsHead)).toBe(false);
+      expect(releaseCommits(root, docsHead, "v1.0.0")).toEqual([]);
+      expect(planRelease(root)).toMatchObject({ version: "development", publish: false });
+      mkdirSync(join(root, "crates", "browser", "node"), { recursive: true });
+      writeFileSync(join(root, "crates", "browser", "node", "README.md"), "Shipped Node SDK guide");
+      git("add", ".");
+      git("commit", "-m", "docs(sdk): document Node text participant");
+      const sdkHead = git("rev-parse", "HEAD");
+      expect(hasProductChanges(root, base, sdkHead)).toBe(true);
+      expect(releaseCommits(root, sdkHead, "v1.0.0").map(c => c.message)).toEqual([
+        "docs(sdk): document Node text participant",
+      ]);
+      expect(planRelease(root)).toMatchObject({ version: "v1.0.1", publish: true });
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 15_000);
 
