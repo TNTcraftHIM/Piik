@@ -165,10 +165,14 @@ impl UdpNatBox {
                     let now_ms = started.elapsed().as_millis() as u32;
                     let wan_port = nat.send(sock_id, dst, now_ms);
                     if !wan_socks.contains_key(&wan_port) {
-                        if let Ok(sock) = UdpSocket::bind((wan_ip, wan_port)) {
-                            let _ = sock.set_nonblocking(true);
-                            wan_socks.insert(wan_port, sock);
-                        }
+                        // Windows Hyper-V/WSL2 can exclude arbitrary UDP port ranges (WSAEACCES).
+                        // Structured Counter/Block tests pre-probe bindable ranges; Drawn tests
+                        // fall back to an OS-assigned ephemeral socket so packets are never dropped.
+                        let sock = UdpSocket::bind((wan_ip, wan_port))
+                            .or_else(|_| UdpSocket::bind((wan_ip, 0)))
+                            .expect("bind NAT WAN UDP socket");
+                        let _ = sock.set_nonblocking(true);
+                        wan_socks.insert(wan_port, sock);
                     }
                     if let Some(ws) = wan_socks.get(&wan_port) {
                         let _ = ws.send_to(payload, dst);
@@ -526,39 +530,70 @@ fn run_live_regime(name: &'static str, nat_a: Nat, nat_b: Nat, seed: u64) {
     );
 }
 
+/// Finds a contiguous `width`-port range starting at or after `preferred` (within `10_000..=60_000`)
+/// where every `(wan_ip, port)` binds cleanly on the host OS (skipping Windows Hyper-V/WSL2 excluded
+/// UDP port ranges deterministically).
+fn find_bindable_port_base(wan_ip: Ipv4Addr, width: u16, preferred: u16) -> u16 {
+    const MIN_BASE: u16 = 10_000;
+    const MAX_END: u16 = 60_000;
+    let mut base = preferred.clamp(MIN_BASE, MAX_END - width);
+    let mut wrapped = false;
+    loop {
+        let mut failed_at = None;
+        for port in base..base.saturating_add(width) {
+            if UdpSocket::bind((wan_ip, port)).is_err() {
+                failed_at = Some(port);
+                break;
+            }
+        }
+        let Some(bad) = failed_at else {
+            return base;
+        };
+        let next = bad.saturating_add(1);
+        if next.saturating_add(width) <= MAX_END {
+            base = next;
+        } else if !wrapped {
+            wrapped = true;
+            base = MIN_BASE;
+        } else {
+            panic!("no contiguous {width}-port bindable range found on {wan_ip}");
+        }
+    }
+}
+
 #[test]
 fn udp_lab_live_hyperpunch_regimes() {
     // 1. PBA-256 x PBA-256 (APDM+APDF)
     let mut a = Nat::new(11, WAN_A, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Block { size: 256 }, 0.0);
     let mut b = Nat::new(22, WAN_B, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Block { size: 256 }, 0.0);
-    a.set_block_base(22_113);
-    b.set_block_base(24_317);
+    a.set_block_base(find_bindable_port_base(WAN_A, 256, 22_113));
+    b.set_block_base(find_bindable_port_base(WAN_B, 256, 24_317));
     run_live_regime("PBA-256 x PBA-256 (APDM+APDF)", a, b, 101);
 
     // 2. PBA-512 x PBA-512 (APDM+APDF)
     let mut a = Nat::new(33, WAN_A, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Block { size: 512 }, 0.0);
     let mut b = Nat::new(44, WAN_B, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Block { size: 512 }, 0.0);
-    a.set_block_base(26_019);
-    b.set_block_base(28_511);
+    a.set_block_base(find_bindable_port_base(WAN_A, 512, 26_019));
+    b.set_block_base(find_bindable_port_base(WAN_B, 512, 28_511));
     run_live_regime("PBA-512 x PBA-512 (APDM+APDF)", a, b, 202);
 
     // 3. EDM-Seq x PBA-256 (APDM+APDF)
     let mut a = Nat::new(55, WAN_A, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Counter { step: 1 }, 0.0);
     let mut b = Nat::new(66, WAN_B, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Block { size: 256 }, 0.0);
-    a.set_counter(0, 30_100);
-    b.set_block_base(32_405);
+    a.set_counter(0, find_bindable_port_base(WAN_A, 128, 30_100));
+    b.set_block_base(find_bindable_port_base(WAN_B, 256, 32_405));
     run_live_regime("EDM-Seq x PBA-256 (APDM+APDF)", a, b, 303);
 
     // 4. Point+ADF x APDM+APDF(Random) -- 1-RTT 1-socket
     let mut a = Nat::new(77, WAN_A, Scope::Any, Scope::Address, Ports::Counter { step: 1 }, 0.0);
     let b = Nat::new(88, WAN_B, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Drawn, 0.0);
-    a.set_counter(0, 34_100);
+    a.set_counter(0, find_bindable_port_base(WAN_A, 128, 34_100));
     run_live_regime("Point+ADF x APDM+APDF(Random)", a, b, 404);
 
     // 5a. ADM+ADF(Cursors) x APDM+APDF(Random)
     let mut a = Nat::new(99, WAN_A, Scope::Address, Scope::Address, Ports::Counter { step: 1 }, 0.0);
     let b = Nat::new(111, WAN_B, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Drawn, 0.0);
-    a.set_counter(0, 35_200);
+    a.set_counter(0, find_bindable_port_base(WAN_A, 128, 35_200));
     run_live_regime("ADM+ADF(Cursors) x APDM+APDF(Random)", a, b, 505);
 
     // 5b. ADM+ADF(Random) x APDM+APDF(Random)
@@ -569,8 +604,8 @@ fn udp_lab_live_hyperpunch_regimes() {
     // 6. ADM+APDF(PBA-256) x APDM+APDF(PBA-256)
     let mut a = Nat::new(141, WAN_A, Scope::Address, Scope::AddressAndPort, Ports::Block { size: 256 }, 0.0);
     let mut b = Nat::new(151, WAN_B, Scope::AddressAndPort, Scope::AddressAndPort, Ports::Block { size: 256 }, 0.0);
-    a.set_block_base(36_107);
-    b.set_block_base(37_213);
+    a.set_block_base(find_bindable_port_base(WAN_A, 256, 36_107));
+    b.set_block_base(find_bindable_port_base(WAN_B, 256, 37_213));
     run_live_regime("ADM+APDF(PBA-256) x APDM+APDF(PBA-256)", a, b, 707);
 }
 
