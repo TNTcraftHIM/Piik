@@ -19,12 +19,14 @@ export interface SymmetricSrflxPredictorOptions {
 
 interface ParsedSrflx {
   ip: string;
+  raddr: string;
   port: number;
   ufrag: string;
 }
 
-interface IpObservation {
-  ports: Set<number>;
+interface SourceObservation {
+  ports: number[];
+  portSet: Set<number>;
   template: RTCIceCandidateInit;
 }
 
@@ -83,10 +85,14 @@ function parseObservedSrflx(candidate: RTCIceCandidateInit, expectedUfrag?: stri
   if (port < MIN_PORT || port > MAX_PORT) return null;
 
   let extUfrag: string | undefined;
+  let raddr = "";
   for (let i = 8; i + 1 < fields.length; i += 2) {
-    if (fields[i] === "ufrag" && fields[i + 1]) {
-      extUfrag = fields[i + 1];
-      break;
+    const key = fields[i]!.toLowerCase();
+    const value = fields[i + 1]!;
+    if (key === "ufrag" && value) {
+      extUfrag = value;
+    } else if (key === "raddr" && value) {
+      raddr = value.toLowerCase();
     }
   }
   const candidateUfrag = candidate.usernameFragment?.trim() || extUfrag;
@@ -95,7 +101,7 @@ function parseObservedSrflx(candidate: RTCIceCandidateInit, expectedUfrag?: stri
   const ufrag = candidateUfrag || normalizedExpected;
   if (!ufrag) return null;
 
-  return { ip, port, ufrag };
+  return { ip, raddr, port, ufrag };
 }
 
 function rewriteSrflxCandidate(template: RTCIceCandidateInit, ufrag: string, port: number): RTCIceCandidateInit {
@@ -205,13 +211,25 @@ export class SymmetricSrflxPredictor {
   private generationFired = false;
   private readonly closedGenerations = new Set<string>();
   private readonly suppressedGenerations = new Set<string>();
-  private readonly byIp = new Map<string, IpObservation>();
+  private readonly bySource = new Map<string, SourceObservation>();
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private pendingIp: string | null = null;
+  private pendingKey: string | null = null;
 
   constructor(options: SymmetricSrflxPredictorOptions) {
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.onPredict = options.onPredict;
+  }
+
+  /** Cancels pending state from an older ICE generation when remote SDP changes ufrag. */
+  syncGeneration(ufrag?: string | null): void {
+    if (this.retired) return;
+    const target = ufrag?.trim();
+    if (!target || this.generation === target) return;
+    if (this.generation !== null) this.closedGenerations.add(this.generation);
+    this.clearTimer();
+    this.generation = target;
+    this.generationFired = this.closedGenerations.has(target) || this.suppressedGenerations.has(target);
+    this.bySource.clear();
   }
 
   observe(candidate: ObservedIceCandidate, expectedUfrag?: string): void {
@@ -224,7 +242,7 @@ export class SymmetricSrflxPredictor {
 
     const parsed = parseObservedSrflx(candidate, expectedUfrag);
     if (!parsed) return;
-    const { ip, port, ufrag } = parsed;
+    const { ip, raddr, port, ufrag } = parsed;
     if (this.closedGenerations.has(ufrag)) return;
 
     if (this.generation !== ufrag) {
@@ -232,35 +250,37 @@ export class SymmetricSrflxPredictor {
       this.clearTimer();
       this.generation = ufrag;
       this.generationFired = false;
-      this.byIp.clear();
+      this.bySource.clear();
     }
     if (this.generationFired) return;
 
-    let entry = this.byIp.get(ip);
+    const key = `${ip}\0${raddr}`;
+    const entry = this.bySource.get(key);
     if (!entry) {
-      this.byIp.set(ip, { ports: new Set([port]), template: candidate });
+      this.bySource.set(key, { ports: [port], portSet: new Set([port]), template: candidate });
       return;
     }
-    if (entry.ports.has(port)) return;
+    if (entry.portSet.has(port)) return;
     if (entry.template.sdpMid == null && entry.template.sdpMLineIndex == null
       && (candidate.sdpMid != null || candidate.sdpMLineIndex != null)) {
       entry.template = candidate;
     }
-    entry.ports.add(port);
+    entry.portSet.add(port);
+    entry.ports.push(port);
 
-    if (entry.ports.size >= 3) {
+    if (entry.ports.length >= 3) {
       this.fire(entry);
-    } else if (entry.ports.size === 2 && this.timer === undefined) {
+    } else if (entry.ports.length === 2 && this.timer === undefined) {
       const [p0, p1] = [...entry.ports].sort((a, b) => a - b);
       if (p1 - p0 <= MAX_LINEAR_DELTA) {
-        this.pendingIp = ip;
+        this.pendingKey = key;
         const generation = ufrag;
         this.timer = setTimeout(() => {
           this.timer = undefined;
-          const targetIp = this.pendingIp;
-          this.pendingIp = null;
-          if (this.retired || this.generationFired || this.generation !== generation || !targetIp) return;
-          const target = this.byIp.get(targetIp);
+          const targetKey = this.pendingKey;
+          this.pendingKey = null;
+          if (this.retired || this.generationFired || this.generation !== generation || !targetKey) return;
+          const target = this.bySource.get(targetKey);
           if (target) this.fire(target);
         }, this.debounceMs);
       }
@@ -276,7 +296,7 @@ export class SymmetricSrflxPredictor {
     if (this.generation === target) {
       this.clearTimer();
       this.generationFired = true;
-      this.byIp.clear();
+      this.bySource.clear();
     }
   }
 
@@ -287,15 +307,15 @@ export class SymmetricSrflxPredictor {
   retire(): void {
     this.retired = true;
     this.clearTimer();
-    this.byIp.clear();
+    this.bySource.clear();
   }
 
-  private fire(entry: IpObservation): void {
+  private fire(entry: SourceObservation): void {
     this.clearTimer();
     this.generationFired = true;
     const ufrag = this.generation;
     if (!ufrag || this.retired || this.suppressedGenerations.has(ufrag)) return;
-    const ports = predictSymmetricPorts([...entry.ports]);
+    const ports = predictSymmetricPorts(entry.ports);
     if (!ports.length) return;
     this.onPredict(ports.map(port => rewriteSrflxCandidate(entry.template, ufrag, port)));
   }
@@ -305,6 +325,6 @@ export class SymmetricSrflxPredictor {
       clearTimeout(this.timer);
       this.timer = undefined;
     }
-    this.pendingIp = null;
+    this.pendingKey = null;
   }
 }

@@ -1314,3 +1314,44 @@ test("a supply its receiver gives up is left out of the flow's rate and unread, 
     expect(film.stop).toHaveBeenCalledOnce();
   } finally { transport.close(); }
 });
+
+test("browser symmetric srflx predictions share LinearCandidateAdmission and yield to peer linear candidates", async () => {
+  const { transport } = setup(false, { polite: true });
+  const pc = transport.pc;
+  Object.defineProperty(pc, "connectionState", { value: "new", configurable: true });
+  Object.defineProperty(pc, "iceConnectionState", { value: "checking", configurable: true });
+  pc.setRemoteDescription = vi.fn(async (description: RTCSessionDescriptionInit) => {
+    Object.defineProperty(pc, "remoteDescription", { value: description, configurable: true });
+  });
+  const addIceCandidate = vi.fn(async (_candidate: RTCIceCandidateInit | null) => {});
+  pc.addIceCandidate = addIceCandidate;
+  const offerSdp = (ufrag: string) =>
+    `v=0\r\na=group:BUNDLE data\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:data\r\na=ice-ufrag:${ufrag}\r\n`;
+  const srflx = (port: number, ufrag: string, origin?: "linear") => ({
+    candidate: `candidate:1 1 udp 1677729535 203.0.113.7 ${port} typ srflx raddr 192.168.1.9 rport 50000 generation 0`,
+    sdpMid: "data",
+    sdpMLineIndex: 0,
+    usernameFragment: ufrag,
+    ...(origin ? { origin } : {}),
+  });
+  try {
+    // Peer sends 14 real linear candidates in gen1; local prediction must stay suppressed in gen1.
+    transport.signal({ exchangeId: "g1", description: { type: "offer", sdp: offerSdp("gen1") } });
+    for (let i = 0; i < 14; i++) transport.signal({ candidate: srflx(41000 + i, "gen1", "linear") });
+    transport.signal({ candidate: srflx(40000, "gen1") });
+    transport.signal({ candidate: srflx(40001, "gen1") });
+    transport.signal({ candidate: srflx(40002, "gen1") });
+    await vi.waitFor(() => expect(addIceCandidate).toHaveBeenCalledTimes(17));
+
+    // After ICE restart to gen2 without peer linear candidates, local prediction shares the same
+    // LinearCandidateAdmission 16-candidate lifetime allowance and admits only the remaining 2 slots.
+    transport.signal({ exchangeId: "g2", description: { type: "offer", sdp: offerSdp("gen2") } });
+    transport.signal({ candidate: srflx(50000, "gen2") });
+    transport.signal({ candidate: srflx(50001, "gen2") });
+    transport.signal({ candidate: srflx(50002, "gen2") });
+    await vi.waitFor(() => expect(addIceCandidate).toHaveBeenCalledTimes(17 + 3 + 2));
+    const gen2Predicted = addIceCandidate.mock.calls.slice(20).map(([c]) => c!);
+    expect(gen2Predicted).toHaveLength(2);
+    expect(gen2Predicted.every(c => c.usernameFragment === "gen2")).toBe(true);
+  } finally { transport.close(); }
+});

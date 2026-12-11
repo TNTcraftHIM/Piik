@@ -340,6 +340,30 @@ describe("SymmetricSrflxPredictor", () => {
     expect(candidatePorts(second)[0]).toBe(50003);
   });
 
+  test("groups observations by (publicIp, raddr) so distinct NICs behind one public IP never merge", () => {
+    vi.useFakeTimers();
+    const onPredict = vi.fn();
+    const predictor = new SymmetricSrflxPredictor({ onPredict });
+
+    // Three EIM NICs behind one NAT public IP must NOT falsely look like symmetric NAT.
+    predictor.observe(srflx(40000, { extra: "raddr 192.168.1.9 rport 50000 generation 0" }));
+    predictor.observe(srflx(40002, { extra: "raddr 10.0.0.5 rport 50001 generation 0" }));
+    predictor.observe(srflx(40004, { extra: "raddr 172.16.0.5 rport 50002 generation 0" }));
+    vi.advanceTimersByTime(1000);
+    expect(onPredict).not.toHaveBeenCalled();
+
+    // An EIM NIC at a distant port must NOT corrupt an EDM-Seq NIC on the same public IP.
+    const predictor2 = new SymmetricSrflxPredictor({ onPredict });
+    predictor2.observe(srflx(50000, { extra: "raddr 192.168.1.9 rport 50000 generation 0" }));
+    predictor2.observe(srflx(40000, { extra: "raddr 10.0.0.5 rport 50001 generation 0" }));
+    predictor2.observe(srflx(40001, { extra: "raddr 10.0.0.5 rport 50001 generation 0" }));
+    predictor2.observe(srflx(40002, { extra: "raddr 10.0.0.5 rport 50001 generation 0" }));
+
+    expect(onPredict).toHaveBeenCalledOnce();
+    const emitted = onPredict.mock.calls[0]![0] as RTCIceCandidateInit[];
+    expect(candidatePorts(emitted).slice(0, 4)).toEqual([40003, 39999, 40004, 39998]);
+  });
+
   test("ignores private IPs, non-srflx, non-UDP, component != 1, and low ports", () => {
     const onPredict = vi.fn();
     const predictor = new SymmetricSrflxPredictor({ onPredict });
@@ -453,7 +477,7 @@ describe("ChannelTransport Web-to-Web symmetric srflx integration", () => {
     expect(p3.addIceCandidate).toHaveBeenCalledTimes(2);
   });
 
-  test("injects 12 predicted candidates after 250ms 2-port debounce and resets cleanly on ICE restart", async () => {
+  test("cancels pending 2-port debounce on ICE restart and enforces LinearCandidateAdmission 16-candidate lifetime cap", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("RTCPeerConnection", MockPeer);
     const transport = new ChannelTransport({
@@ -462,23 +486,36 @@ describe("ChannelTransport Web-to-Web symmetric srflx integration", () => {
     });
     const peer = transport.pc as unknown as MockPeer;
     try {
+      // Case 1: ICE restart before 250ms debounce cancels gen1 prediction cleanly.
       transport.signal({ exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: sdp("gen1") } });
       transport.signal({ candidate: srflx(40000, { ufrag: "gen1" }) });
       transport.signal({ candidate: srflx(40001, { ufrag: "gen1" }) });
       await vi.waitFor(() => expect(peer.addIceCandidate).toHaveBeenCalledTimes(2));
 
-      await vi.advanceTimersByTimeAsync(250);
-      await vi.waitFor(() => expect(peer.addIceCandidate).toHaveBeenCalledTimes(14));
-
-      // ICE restart to gen2 opens a fresh prediction budget.
+      await vi.advanceTimersByTimeAsync(100);
       transport.signal({ exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: sdp("gen2") } });
+      await vi.waitFor(() => expect(peer.remoteDescription?.sdp).toContain("a=ice-ufrag:gen2"));
+      await vi.advanceTimersByTimeAsync(300);
+      // Stale gen1 timer was cancelled by syncGeneration("gen2").
+      expect(peer.addIceCandidate).toHaveBeenCalledTimes(2);
+
+      // Case 2: gen2 emits 12 predicted candidates after 250ms debounce, spending 12/16 lifetime slots.
       transport.signal({ candidate: srflx(50000, { ufrag: "gen2" }) });
       transport.signal({ candidate: srflx(50001, { ufrag: "gen2" }) });
-      transport.signal({ candidate: srflx(50002, { ufrag: "gen2" }) });
-      await vi.waitFor(() => expect(peer.addIceCandidate).toHaveBeenCalledTimes(14 + 3 + 16));
-      const latest = peer.addIceCandidate.mock.calls.slice(14 + 3).map(([c]) => c!);
-      expect(latest.every(c => c.usernameFragment === "gen2")).toBe(true);
-      expect(candidatePorts(latest)[0]).toBe(50003);
+      await vi.waitFor(() => expect(peer.addIceCandidate).toHaveBeenCalledTimes(4));
+      await vi.advanceTimersByTimeAsync(250);
+      await vi.waitFor(() => expect(peer.addIceCandidate).toHaveBeenCalledTimes(16));
+
+      // Case 3: ICE restart to gen3 can admit only the remaining 4 slots of LinearCandidateAdmission (12 + 4 = 16).
+      transport.signal({ exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: sdp("gen3") } });
+      transport.signal({ candidate: srflx(55000, { ufrag: "gen3" }) });
+      transport.signal({ candidate: srflx(55001, { ufrag: "gen3" }) });
+      transport.signal({ candidate: srflx(55002, { ufrag: "gen3" }) });
+      await vi.waitFor(() => expect(peer.addIceCandidate).toHaveBeenCalledTimes(16 + 3 + 4));
+      const latest = peer.addIceCandidate.mock.calls.slice(16 + 3).map(([c]) => c!);
+      expect(latest).toHaveLength(4);
+      expect(latest.every(c => c.usernameFragment === "gen3")).toBe(true);
+      expect(candidatePorts(latest)).toEqual([55003, 54999, 55004, 54998]);
     } finally {
       transport.close();
     }

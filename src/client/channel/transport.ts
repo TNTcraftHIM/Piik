@@ -4,7 +4,7 @@ import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-cod
 import type { LaneData } from "./byte-delivery";
 import { control_queue_frames, data_frame_bytes } from "../../../crates/browser/pkg/piik_browser";
 import { inputFrameFits } from "../remote-control/protocol";
-import { candidateGeneration, currentCandidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
+import { candidateGeneration, currentCandidateGeneration, LinearCandidateAdmission, sdpGeneration } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { SymmetricSrflxPredictor } from "../webrtc/symmetric-srflx-predictor";
 import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, encoderLoaded, RTC_STATS_SAMPLE_MS, type LimitedWindow, type OutboundDurations, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
@@ -1472,7 +1472,9 @@ export class ChannelTransport {
     if (candidate) {
       debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
       if (candidate.origin === "linear") {
-        this.symmetricSrflxPredictor.retireGeneration(candidate.usernameFragment ?? undefined);
+        this.symmetricSrflxPredictor.retireGeneration(
+          candidate.usernameFragment ?? candidateGeneration(this.pc.remoteDescription, candidate),
+        );
       }
     }
     let operation = "signal";
@@ -1511,6 +1513,8 @@ export class ChannelTransport {
         finally { this.applyingRemote = false; }
         operation = "apply-remote-tracks";
         if (this.closed) return;
+        const remoteGeneration = sdpGeneration(this.pc.remoteDescription);
+        if (remoteGeneration) this.symmetricSrflxPredictor.syncGeneration(remoteGeneration);
         if (description.type === "answer") {
           this.confirmSenders(offered!.senders);
           const sdp = offered!.payload.description?.sdp;
@@ -1611,20 +1615,24 @@ export class ChannelTransport {
     const { origin, ...ice } = candidate;
     const normalized = { ...ice, candidate: ice.candidate ?? "" };
     await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, normalized, origin));
-    if (!origin && !this.closed && !this.iceTerminal()) {
+    if (!origin && !this.closed && !this.iceTerminal() && this.linearCandidates) {
       const generation = candidateGeneration(this.pc.remoteDescription, normalized);
       if (generation) this.symmetricSrflxPredictor.observe(normalized, generation);
     }
   }
 
   private injectPredictedCandidates(candidates: RTCIceCandidateInit[]): void {
-    if (!candidates.length || this.closed || this.iceTerminal()) return;
+    if (!candidates.length || this.closed || this.iceTerminal() || !this.linearCandidates) return;
     const generation = candidates[0]?.usernameFragment ?? undefined;
     void this.senderOperation(async () => {
       for (const candidate of candidates) {
-        if (this.closed || this.iceTerminal()) return;
+        if (this.closed || this.iceTerminal() || !this.linearCandidates) return;
         if (generation && !this.symmetricSrflxPredictor.isGenerationActive(generation)) return;
         if (!currentCandidateGeneration(this.pc, candidate)) return;
+        if (!this.linearCandidates.admit(this.pc, candidate)) {
+          debugRemoteTrickle(this.pc, candidate, "linear", "declinedLinear");
+          continue;
+        }
         try {
           await waitForConnectionOperation(this.lifetime.signal, () => addRemoteIceCandidate(this.pc, candidate, "linear"));
         } catch (error) {

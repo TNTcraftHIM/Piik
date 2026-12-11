@@ -30,6 +30,14 @@ export function currentCandidateGeneration(connection: RTCPeerConnection, candid
   return !!candidate.usernameFragment && candidateGeneration(description, candidate) === candidate.usernameFragment;
 }
 
+export function sdpGeneration(description: { sdp: string } | null): string | undefined {
+  if (!description?.sdp) return undefined;
+  try {
+    const session = parse(description.sdp);
+    return session.media[0]?.iceUfrag ?? session.iceUfrag;
+  } catch { return undefined; }
+}
+
 export function candidateGeneration(description: { sdp: string } | null, candidate: RTCIceCandidateInit): string | undefined {
   if (!description?.sdp) return undefined;
   try {
