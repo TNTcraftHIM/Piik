@@ -19,6 +19,18 @@ One short test phrase sung by four voices of the free singing synthesiser VOICEV
 Credit as its terms require: VOICEVOX:波音リツ (`hook-ritsu.wav`), VOICEVOX:ずんだもん (`hook-zunda.wav`),
 VOICEVOX:春日部つむぎ (`hook-tsumugi.wav`), VOICEVOX:四国めたん (`hook-metan.wav`).
 
+## Chorus trial (`songs/r4/`)
+
+Four chorus lines of this project's own song, sung from this project's score by voices of VOICEVOX on the
+project's own machine. Credit as its terms require: VOICEVOX:波音リツ (`chorus4-lead-ritsu.wav` and the mixes
+that carry it), VOICEVOX:ずんだもん (`chorus4-lead-zunda.wav`, `chorus4-reply-zunda.wav`), VOICEVOX:春日部つむぎ
+(`chorus4-lead-tsumugi.wav`, `chorus4-reply-tsumugi.wav`), VOICEVOX:四国めたん (`chorus4-reply-metan.wav`). Every
+mix holds the three reply voices. The accompaniment under the mixes is the separated accompaniment of the
+candidate `mitemite-A`.
+
+`songs/v2/ato5fun-v2-1-tail-*.mp3` are `ato5fun-v2-1.mp3` with a synthetic reverberation added to its ending
+(decaying noise as the room; no recording).
+
 ## Style frames (`mv/*.jpg`)
 
 Original drawings of this project's own cast (the mascot and the four friends of the film), drawn with an image

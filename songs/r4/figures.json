@@ -1,0 +1,81 @@
+{
+ "window_s": [
+  35.2,
+  46.4
+ ],
+ "original_vocal_rms_db": -20.7,
+ "stems": [
+  {
+   "file": "chorus4-lead-ritsu.wav",
+   "voice": "ritsu",
+   "part": "lead",
+   "shift": 6,
+   "largest_note_offset_cents": 146,
+   "peak": 0.303,
+   "rms_db": -22.5,
+   "hz_holding_99_9_percent": 9511,
+   "db_above_8k": -25.1,
+   "db_above_10k": -32.1
+  },
+  {
+   "file": "chorus4-lead-zunda.wav",
+   "voice": "zunda",
+   "part": "lead",
+   "shift": 6,
+   "largest_note_offset_cents": 144,
+   "peak": 0.421,
+   "rms_db": -23.2,
+   "hz_holding_99_9_percent": 9337,
+   "db_above_8k": -27.1,
+   "db_above_10k": -32.3
+  },
+  {
+   "file": "chorus4-lead-tsumugi.wav",
+   "voice": "tsumugi",
+   "part": "lead",
+   "shift": 6,
+   "largest_note_offset_cents": 138,
+   "peak": 0.367,
+   "rms_db": -23.0,
+   "hz_holding_99_9_percent": 9057,
+   "db_above_8k": -27.9,
+   "db_above_10k": -35.3
+  },
+  {
+   "file": "chorus4-reply-zunda.wav",
+   "voice": "zunda",
+   "part": "reply",
+   "shift": 5,
+   "largest_note_offset_cents": 52,
+   "peak": 0.574,
+   "rms_db": -18.3,
+   "hz_holding_99_9_percent": 6112,
+   "db_above_8k": -35.3,
+   "db_above_10k": -40.2
+  },
+  {
+   "file": "chorus4-reply-tsumugi.wav",
+   "voice": "tsumugi",
+   "part": "reply",
+   "shift": 5,
+   "largest_note_offset_cents": 46,
+   "peak": 0.544,
+   "rms_db": -18.0,
+   "hz_holding_99_9_percent": 6058,
+   "db_above_8k": -33.5,
+   "db_above_10k": -41.4
+  },
+  {
+   "file": "chorus4-reply-metan.wav",
+   "voice": "metan",
+   "part": "reply",
+   "shift": 5,
+   "largest_note_offset_cents": 62,
+   "peak": 0.639,
+   "rms_db": -17.4,
+   "hz_holding_99_9_percent": 9145,
+   "db_above_8k": -27.5,
+   "db_above_10k": -34.6
+  }
+ ]
+}
