@@ -237,18 +237,18 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
           <BrandMark size={48} motion="once" />
           <h1 id={externalTitleId}>{t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")}</h1>
         </header>
-        <div className="lr-client-approval-site">
-          <div className="lr-client-approval-origin">
-            <Glyph name="globe" size={20} />
-            <strong id={originId} dir="ltr">{externalURL.origin}</strong>
-            {externalApproved && <Glyph name="check" size={20} className="lr-client-approval-check" />}
-          </div>
+        <div className="lr-client-approval-origin">
+          <Glyph name="globe" size={20} />
+          <strong id={originId} dir="ltr">{externalURL.origin}</strong>
+          {externalApproved && <Glyph name="check" size={20} className="lr-client-approval-check" />}
+        </div>
+        <div className="lr-client-approval-body" tabIndex={0}>
           {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : <>
             {windowNavigation && <p id={promptId}>{t("client.bookmarks.switchHint")}</p>}
             {!externalApproved && <p>{t("client.sites.appHint")}</p>}
           </>}
+          {openError && <p role="alert">{t(openError)}</p>}
         </div>
-        {openError && <p role="alert">{t(openError)}</p>}
         <div className="lr-client-approval-actions">
           <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={cancelExternalOpen} />
           <Btn icon={openError ? "refresh" : "arrowRight"} tone="primary" title={openAction}

@@ -421,17 +421,25 @@ fn cursors(allocations: &[(u32, u16)]) -> Option<Vec<Cursor>> {
     if cursors.is_empty() {
         return None;
     }
-    // A port seen once may be a cursor of its own. Keep it only when the believed
-    // cursors agree on a signed step, with the traffic they showed together.
-    let believed = |cursor: &&Cursor| usize::from(cursor.landings) >= BELIEVED;
-    if let Some(first) = cursors.iter().find(believed) {
-        let step = first.step;
-        if cursors.iter().filter(believed).all(|cursor| cursor.step == step) {
-            let (foreign, watched_ms) = cursors.iter().filter(believed).fold((0u16, 0u32), |(foreign, watched), cursor| (foreign.saturating_add(cursor.foreign), watched + cursor.watched_ms));
-            cursors.extend(runs.iter().filter(|run| run.len() == 1).map(|run| Cursor {
-                last: run[0].1, at_ms: run[0].0, step, landings: 1, foreign, watched_ms,
-            }));
-        }
+    // A port seen once may be a cursor of its own. Borrow the common step and traffic from
+    // believed runs when they agree on direction, or the shared direction of multi-port runs
+    // before any reaches BELIEVED landings (leaving stride at 1 and traffic unwatched).
+    let believed: Vec<Cursor> = cursors.iter().copied().filter(|cursor| usize::from(cursor.landings) >= BELIEVED).collect();
+    let lone = if let Some(first) = believed.first() {
+        let sign = first.step.signum();
+        believed.iter().all(|cursor| cursor.step.signum() == sign).then(|| {
+            let step = believed.iter().fold(0u32, |step, cursor| gcd(step, u32::from(cursor.step.unsigned_abs()))) as i16 * sign;
+            let (foreign, watched_ms) = believed.iter().fold((0u16, 0u32), |(foreign, watched), cursor| (foreign.saturating_add(cursor.foreign), watched + cursor.watched_ms));
+            (step, foreign, watched_ms)
+        })
+    } else {
+        let sign = cursors[0].step.signum();
+        cursors.iter().all(|cursor| cursor.step.signum() == sign).then_some((sign, 0, 0))
+    };
+    if let Some((step, foreign, watched_ms)) = lone {
+        cursors.extend(runs.iter().filter(|run| run.len() == 1).map(|run| Cursor {
+            last: run[0].1, at_ms: run[0].0, step, landings: 1, foreign, watched_ms,
+        }));
     }
     cursors.sort_by(|a, b| b.landings.cmp(&a.landings).then(b.at_ms.cmp(&a.at_ms)));
     Some(cursors)
@@ -804,6 +812,39 @@ mod tests {
         assert!(matches!(model.allocator, Allocator::Drawn { .. }));
         assert!(model.aim(lead(3), 256).is_empty());
         assert!(matches!(Allocator::of(&[(0, 65_534), (0, 1_024), (0, 1_026)]), Allocator::Drawn { .. }));
+    }
+
+    #[test]
+    fn lone_ports_follow_shared_direction_before_and_after_believed_runs() {
+        // Before any cursor reaches BELIEVED landings, lone ports still keep the shared
+        // direction of multi-port runs with stride 1 and unwatched traffic (e.g. early replay).
+        assert_eq!(
+            Allocator::of(&[(0, 10_000), (1, 10_002), (60, 50_000)]),
+            Allocator::Cursors(vec![
+                Cursor { last: 10_002, at_ms: 1, step: 2, landings: 2, foreign: 0, watched_ms: 1 },
+                Cursor { last: 50_000, at_ms: 60, step: 1, landings: 1, foreign: 0, watched_ms: 0 },
+            ])
+        );
+        assert_eq!(
+            Allocator::of(&[(0, 10_002), (1, 10_000), (60, 50_000)]),
+            Allocator::Cursors(vec![
+                Cursor { last: 10_000, at_ms: 1, step: -2, landings: 2, foreign: 0, watched_ms: 1 },
+                Cursor { last: 50_000, at_ms: 60, step: -1, landings: 1, foreign: 0, watched_ms: 0 },
+            ])
+        );
+        // When believed runs share a direction with different observed multiples, borrow their gcd.
+        let mixed = Allocator::of(&[(0, 10_000), (60, 10_001), (120, 10_002), (180, 20_000), (240, 20_002), (300, 20_004), (360, 50_000)]);
+        assert_eq!(
+            mixed,
+            Allocator::Cursors(vec![
+                Cursor { last: 20_004, at_ms: 300, step: 2, landings: 3, foreign: 0, watched_ms: 120 },
+                Cursor { last: 10_002, at_ms: 120, step: 1, landings: 3, foreign: 0, watched_ms: 120 },
+                Cursor { last: 50_000, at_ms: 360, step: 1, landings: 1, foreign: 0, watched_ms: 240 },
+            ])
+        );
+        // Opposing directions never invent a direction for a lone port.
+        let opposing = Allocator::of(&[(0, 10_000), (60, 10_001), (120, 20_001), (180, 20_000), (240, 50_000)]);
+        assert!(matches!(opposing, Allocator::Cursors(ref cs) if cs.iter().all(|c| c.landings > 1)), "{opposing:?}");
     }
 
     #[test]

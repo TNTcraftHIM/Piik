@@ -26,8 +26,9 @@ passwords as secrets, and keep them out of command arguments and logs.
 
 The runtime export is `TextParticipant`. TypeScript also exports
 `TextParticipantOptions`, `TextParticipantEvents`, `TextHistoryPage`,
-`TextHistoryOptions`, `TextReactionResult`, `ChannelMessage`, `ChatOptions`,
-`RoomSettings` and `RoomSummary`. Use the package name for these imports.
+`TextHistoryOptions`, `TextMessageEdit`, `TextReactionResult`,
+`ChannelMessage`, `ChatOptions`, `ProfileUpdate`, `RoomSettings`,
+`RoomSummary` and `StoredMessage`. Use the package name for these imports.
 
 ## Construct and connect
 
