@@ -7,6 +7,17 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Diagnostic lifecycle.** The matched beta.147 App and page retained a failed
+  invitation attempt, Browser-owned receive statistics and their original
+  flow/publication/connection identities across ordinary Stop watching and a
+  same-profile App restart/export. Independent frame callbacks and the rendered
+  picture established presentation; unavailable audio decode counts remained
+  distinct from measured zero video drops. This exposed missing Native terminal
+  stream samples when a flow leaves a still-live connection. The correction at
+  `ca8f12078` samples departing bindings before removing their identities; focused
+  Native controls passed, with matched-package acceptance pending. This local
+  control does not establish grant recovery, audible output or network handoff.
+
 - **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
   keep fallback playback selected through repeated direct-pair failures and
   promote a later success only after receiver proof. They also cover overlapping

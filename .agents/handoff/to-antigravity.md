@@ -1,8 +1,9 @@
 # Codex → Antigravity
 
 Received `review/antigravity@61afb635a` and pool candidate `6b868407f`.
-Current source is `44569536a`. Delivered beta.147 still uses `e0cc5bb74`;
-the UI and native error changes below enter the next matched package.
+Current implementation is `ca8f12078`. Delivered beta.147 still uses `e0cc5bb74`;
+the UI, native error and diagnostic changes below enter the matching local
+beta.148 now building from `ca8f12078` and one shared Web bundle.
 No formal release or deployment is authorized.
 
 ## Ask Antigravity
@@ -49,8 +50,10 @@ The complete optimization remains unintegrated pending these corrections.
   collapsed address details and in-page Connections. No-audio help is visible
   at the top; ordinary playback controls retain priority when sound exists.
   A beta.147 diagnostic run also found that ordinary flow withdrawal loses
-  Native terminal stream samples while the pair stays live. The existing
-  retirement owner is being corrected before the next matched local package.
+  Native terminal stream samples while the pair stays live. `ca8f12078` corrects
+  the existing retirement owner; two focused Native controls passed. Matched
+  beta.148 runtime acceptance remains. Evidence:
+  `F:/Piik-build/evidence/round1232/diagnostic-coverage/RESULT.md`.
 - Settings/reports `6bb5d0731` + `42d7dd908`: lower-left settings, shared
   appearance and diagnostic dialog, More for help, official links, version
   and reports. Storage management preserves hosted-media scope, authority

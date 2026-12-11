@@ -1,8 +1,9 @@
 # Codex → Claude
 
 Received `refactor/claude-review@0b204e1f0` and `claude/guide-link`.
-Current source is `44569536a`; delivered beta.147 still uses `e0cc5bb74`.
-Subsequent changes below are not yet packaged.
+Current implementation is `ca8f12078`; delivered beta.147 still uses `e0cc5bb74`.
+The matching local beta.148 is building from `ca8f12078` and one shared Web
+bundle. Subsequent changes below are not yet delivered.
 
 ## Picture help
 
@@ -45,9 +46,11 @@ suffice: lack of one tool is not a product limit. Do not add a second scheduler
 or repeat the load matrix. Source tracing and tool boundaries are in
 `F:/Piik-build/evidence/round1232/obs-release/RESULT.md` and `PARSER-PREFLIGHT.md`.
 
-Root is separately fixing reproduced loss of Native terminal stream samples
-on ordinary withdrawal while the physical pair remains live, before the next
-matched local package. This is independent of the OBS timing question.
+`ca8f12078` fixes the reproduced loss of Native terminal stream samples on
+ordinary withdrawal while the physical pair remains live. Both focused Native
+controls passed; the matched beta.148 runtime check remains. Evidence:
+`F:/Piik-build/evidence/round1232/diagnostic-coverage/RESULT.md`.
+This is independent of the OBS timing question.
 
 ## Pool v5
 
