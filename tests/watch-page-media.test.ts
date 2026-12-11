@@ -149,3 +149,71 @@ test('failed source checks retry on request while automatic discovery keeps thei
     expect(publish).toHaveBeenCalledTimes(2);
   } finally { observer.unsubscribe(); page.close(); }
 });
+
+test('page_media_changed keeps unchanged in-flight indexed inspections running without restarting them', async () => {
+  const { default: initializeCore } = await import('../crates/browser/pkg/piik_browser');
+  await initializeCore({ module_or_path: readFileSync('crates/browser/pkg/piik_browser_bg.wasm') });
+  const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
+  const first = { id: crypto.randomUUID(), order: 1, name: 'Track A', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
+  const second = { id: crypto.randomUUID(), order: 2, name: 'Track B', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
+  let indexedCandidates = [first];
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const page = new AppPage(crypto.randomUUID(), 'https://source.test/player', async () => ({
+    choices: [], indexedCandidates, mpdCandidates: [], reader: null, byteSource: null,
+  }), vi.fn(), vi.fn());
+  const firstSignals: AbortSignal[] = [];
+  const read = vi.spyOn(page, 'readMediaMetadata').mockImplementation(async (id, offset, length, signal) => {
+    if (id === first.id) {
+      firstSignals.push(signal);
+      if (offset === 0) await firstGate;
+      signal.throwIfAborted();
+    }
+    return { totalSize: bytes.length, bytes: bytes.subarray(offset, offset + length), mimeType: 'video/mp4' };
+  });
+  const publish = vi.fn();
+  const observer = observeWatchSources(page, new AbortController().signal, publish);
+  try {
+    await vi.waitFor(() => expect(firstSignals).toHaveLength(1));
+    indexedCandidates = [first, second];
+    page.receive({ type: 'page_media_changed', pageId: page.id });
+    await vi.waitFor(() => expect(read.mock.calls.some(([id]) => id === second.id)).toBe(true));
+    expect(firstSignals[0]!.aborted).toBe(false);
+    expect(read.mock.calls.filter(([id, offset]) => id === first.id && offset === 0)).toHaveLength(1);
+    releaseFirst();
+    const settled = await observer.ready;
+    expect(settled.indexed.map(choice => choice.candidate.id)).toEqual([first.id, second.id]);
+    expect(settled.indexed.every(choice => choice.inspection !== undefined)).toBe(true);
+  } finally { observer.unsubscribe(); page.close(); }
+});
+
+test('deferIndexed skips speculative indexed reads when a direct/HLS/DASH offer exists, then inspects on demand', async () => {
+  const { default: initializeCore } = await import('../crates/browser/pkg/piik_browser');
+  await initializeCore({ module_or_path: readFileSync('crates/browser/pkg/piik_browser_bg.wasm') });
+  const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
+  const hlsId = crypto.randomUUID();
+  const indexed = { id: crypto.randomUUID(), order: 2, name: 'Binary segment', hostname: 'source.test', totalSize: bytes.length, mimeType: 'application/octet-stream' };
+  const page = new AppPage(crypto.randomUUID(), 'https://source.test/player', async () => ({
+    currentChoiceId: hlsId,
+    choices: [{ id: hlsId, order: 0, name: 'Main HLS', displayURL: 'https://source.test/main.m3u8', format: 'hls' }],
+    indexedCandidates: [indexed],
+    mpdCandidates: [],
+    reader: null,
+    byteSource: null,
+  }), vi.fn(), vi.fn());
+  const read = vi.spyOn(page, 'readMediaMetadata').mockImplementation(async (_id, offset, length) => ({
+    totalSize: bytes.length, bytes: bytes.subarray(offset, offset + length), mimeType: 'video/mp4',
+  }));
+  const publish = vi.fn();
+  const observer = observeWatchSources(page, new AbortController().signal, publish, undefined, { deferIndexed: true });
+  try {
+    const immediate = await observer.ready;
+    expect(immediate.choices).toHaveLength(1);
+    expect(immediate.indexed).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+    const expanded = await observer.ensureIndexed();
+    expect(read).toHaveBeenCalled();
+    expect(expanded.indexed).toHaveLength(1);
+    expect(expanded.indexed[0]!.inspection).toBeDefined();
+  } finally { observer.unsubscribe(); page.close(); }
+});

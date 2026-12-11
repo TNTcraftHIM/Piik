@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPage } from "../src/client/channel/app-link";
 import * as pagePlayback from "../src/client/channel/watch-page-media";
@@ -256,5 +257,44 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
       .toHaveLength(1);
+  } finally { playback.mockRestore(); session.close(); }
+});
+
+test("startPageWatch skips speculative indexed reads until the user discards back to the source picker", async () => {
+  const { default: initializeCore } = await import("../crates/browser/pkg/piik_browser");
+  await initializeCore({ module_or_path: readFileSync("crates/browser/pkg/piik_browser_bg.wasm") });
+  const hls = crypto.randomUUID(), indexedId = crypto.randomUUID();
+  const hlsBytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" };
+  const indexedCandidate = { id: indexedId, order: 1, name: "Track", hostname: "source.test", totalSize: 4096, mimeType: "video/mp4" };
+  const metadataReads: unknown[] = [];
+  const respond = vi.fn((command: { type: string; [key: string]: unknown }) => {
+    if (command.type === "page_media_sources") return {
+      currentChoiceId: hls,
+      choices: [{ id: hls, name: "HLS", order: 0, displayURL: "https://source.test/video.m3u8", format: "hls" }],
+      mpdCandidates: [],
+      indexedCandidates: [indexedCandidate],
+      reader: null,
+      byteSource: null,
+    };
+    if (command.type === "page_media_prepare" && command.choiceId === hls) return hlsBytes;
+    if (command.type === "page_media_resource" && command.action === "read_metadata") {
+      metadataReads.push(command);
+      throw new Error("watch_indexed_unsupported");
+    }
+    if (command.type === "page_patch_candidate" || command.type === "page_media_stop") return null;
+  });
+  const { session, target, page, candidateId, open } = pageSession("https://source.test/watch", respond);
+  const playback = vi.spyOn(pagePlayback, "preparePageSuppliedWatchMedia").mockImplementation(async (_page, byteSource) =>
+    Object.assign(new AppPageMedia(page, candidateId, page.hold()), { retainedByteSource: byteSource }) as unknown as pagePlayback.PageSuppliedMedia);
+  try {
+    await open();
+    await session.startPageWatch("room", target, candidateId);
+    const preview = session.watchPreview("room", target)!;
+    expect(preview.retainedByteSource).toEqual(hlsBytes);
+    expect(metadataReads).toHaveLength(0);
+    expect(session.watchPage("room", target)?.watchSources?.indexed).toEqual([]);
+    await session.discardWatchPreview("room", target, preview);
+    await vi.waitFor(() => expect(metadataReads.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(session.watchPage("room", target)?.watchSources?.indexed).toHaveLength(1));
   } finally { playback.mockRestore(); session.close(); }
 });

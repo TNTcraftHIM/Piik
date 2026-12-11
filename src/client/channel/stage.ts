@@ -930,7 +930,9 @@ export class Stage {
     delete current.watchCandidate;
     if (player.media.retainedByteSource) {
       await selection.page.stopMedia(selection.pendingCandidateId).catch(() => {});
-      await selection.discovery?.refresh().catch(() => {});
+      if (this.current(selection)) await selection.discovery?.refresh({ includeIndexed: true }).catch(() => {});
+    } else if (this.current(selection)) {
+      void selection.discovery?.ensureIndexed().catch(() => {});
     }
     if (this.current(selection)) {
       selection.committing = false;
