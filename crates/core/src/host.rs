@@ -478,6 +478,7 @@ impl RoomProjection {
                 let pair = pairs.entry(pair(source, receiver)).or_default();
                 pair.waiting_route |= demand.waiting_route;
                 pair.waiting_direct |= demand.waiting_direct;
+                pair.direct_recovery |= demand.direct_recovery;
             }
         };
         for (&receiver, view) in self.views.iter().filter(|(_, view)| view.reads()) {
@@ -494,8 +495,16 @@ impl RoomProjection {
                     let upstream_receiver = view.screen_helper(*id, publication.kind).unwrap_or(receiver);
                     let receivers = BTreeSet::from([receiver]);
                     let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
+                    let waiting = !selected.contains_key(&(*id, upstream_receiver));
                     policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver, scope,
-                        !selected.contains_key(&(*id, upstream_receiver)), &mut request);
+                        waiting, &mut request);
+                    if !waiting
+                        && publication.kind == Kind::Screen
+                        && policy.media(publication.kind) == TransitMode::Auto
+                        && Self::routed_via_service(*id, publication.session_id, upstream_receiver, &selected, service)
+                    {
+                        request(publication.session_id, upstream_receiver, PairDemand::direct_recovery());
+                    }
                     // A playing fallback does not satisfy the local display leg.
                     request(upstream_receiver, receiver,
                         PairDemand::direct(selected.get(&(*id, receiver)) != Some(&upstream_receiver)));
@@ -518,6 +527,31 @@ impl RoomProjection {
             }
         }
         pairs
+    }
+
+    fn routed_via_service(
+        publication: Uuid,
+        source: Uuid,
+        mut node: Uuid,
+        selected: &BTreeMap<(Uuid, Uuid), Uuid>,
+        service: Option<Uuid>,
+    ) -> bool {
+        let Some(server) = service.filter(|&server| server != source) else {
+            return false;
+        };
+        for _ in 0..selected.len() {
+            let Some(&parent) = selected.get(&(publication, node)) else {
+                return false;
+            };
+            if parent == server {
+                return true;
+            }
+            if parent == source {
+                return false;
+            }
+            node = parent;
+        }
+        false
     }
 
     pub(crate) fn local_helpers(&self) -> BTreeMap<Uuid, Uuid> {

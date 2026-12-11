@@ -96,6 +96,7 @@ struct DiscoveryPlan {
     interests: BTreeMap<DiscoveryEdge, Interest>,
     completions: Vec<(DiscoveryEdge, BTreeSet<Pair>)>,
     required_retries: BTreeSet<DiscoveryEdge>,
+    direct_retries: BTreeSet<DiscoveryEdge>,
     advised: BTreeSet<(String, DiscoveryEdge)>,
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
     temporary: BTreeSet<Pair>,
@@ -527,11 +528,18 @@ impl Discovery<'_> {
                         }
                         plan.completions.push((direct.clone(), BTreeSet::new()));
                     }
+                    if request.direct_recovery {
+                        plan.direct_retries.insert(direct.clone());
+                    }
                     plan.keep(direct, Interest::Activity);
                 }
                 continue;
             }
             if !request.waiting_route {
+                if request.direct_recovery && !self.confirmed.contains(&pair) {
+                    plan.direct_retries.insert(direct.clone());
+                    plan.keep(direct, Interest::Activity);
+                }
                 continue;
             }
             let (eligible, links) = &*view;
@@ -777,6 +785,7 @@ impl Channel {
             &plan.interests,
             &plan.completions,
             &plan.required_retries,
+            &plan.direct_retries,
             &self.transports.recovering_pairs(&self.identity),
             now,
         );
@@ -872,7 +881,7 @@ mod tests {
                     let edge = DiscoveryEdge::current(key, &ch.identity).unwrap();
                     interests.insert(edge.clone(), Interest::Activity);
                     ch.transports.reconcile_with_standby([], [], &interests, &[], &Default::default(),
-                        &Default::default(), 0);
+                        &Default::default(), &Default::default(), 0);
                     let id = row(&ch, key).unwrap();
                     let (a, b) = edge.sockets;
                     ch.transports.connected(key.0, a, Some(b), id);
@@ -951,7 +960,7 @@ mod tests {
         let supply = pair(source, host);
         let edge = DiscoveryEdge::current(supply, &ch.identity).unwrap();
         ch.transports.reconcile_with_standby([], [], &[(edge.clone(), Interest::Activity)].into(), &[],
-            &Default::default(), &Default::default(), 0);
+            &Default::default(), &Default::default(), &Default::default(), 0);
         let id = row(&ch, supply).unwrap();
         ch.transports.connected(supply.0, edge.sockets.0, Some(edge.sockets.1), id);
         ch.transports.connected(supply.1, edge.sockets.1, Some(edge.sockets.0), id);
@@ -1060,7 +1069,7 @@ mod tests {
         for key in [direct, pair(source, relay), pair(writer, viewer)] {
             let edge = DiscoveryEdge::current(key, &identity).unwrap();
             transports.reconcile_with_standby([], [], &[(edge, Interest::Activity)].into(),
-                &[], &BTreeSet::new(), &BTreeSet::new(), 0);
+                &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), 0);
             let attempt = transports.snapshot(key.0, |_, _| None, |_| Default::default())[0].id;
             transports.retire(attempt, &identity, 0);
         }
@@ -1080,7 +1089,7 @@ mod tests {
         // Before the UDP outage the middle leg was proven by both sockets.
         let request = [(middle.clone(), Interest::Activity)].into();
         transports.reconcile_with_standby([], [], &request, &[], &BTreeSet::new(),
-            &BTreeSet::new(), 1);
+            &BTreeSet::new(), &BTreeSet::new(), 1);
         let middle_id = transports.snapshot(writer, |_, _| None, |_| Default::default())[0].id;
         let (a, b) = middle.endpoints;
         let (left, right) = middle.sockets;
@@ -1091,7 +1100,7 @@ mod tests {
         // The disconnected direct shortcut is already retrying when the middle leg cools down.
         let shortcut = DiscoveryEdge::current(direct, &identity).unwrap();
         transports.reconcile_with_standby([], [], &[(shortcut.clone(), Interest::Activity)].into(),
-            &[], &[shortcut.clone()].into(), &BTreeSet::new(), 50_001);
+            &[], &[shortcut.clone()].into(), &BTreeSet::new(), &BTreeSet::new(), 50_001);
         let discovery = Discovery {
             identity: &identity, transports: &transports,
             confirmed: [pair(source, writer), pair(relay, viewer)].into(),
@@ -1099,7 +1108,7 @@ mod tests {
         assert!(transports.pending(&shortcut));
         // A display needs this exact pair. A simultaneous routed delivery can also use the middle hop.
         for (waiting_route, waiting_direct) in [(false, false), (true, false), (false, true), (true, true)] {
-            let demand = PairDemand { waiting_route, waiting_direct };
+            let demand = PairDemand { waiting_route, waiting_direct, direct_recovery: false };
             let mut plan = DiscoveryPlan::default();
             discovery.repair(&projection, &[source, writer, relay, viewer].into(),
                 &[(direct, demand)].into(), &mut [direct].into(), &mut Repairs::new(), &mut plan);
@@ -1112,7 +1121,7 @@ mod tests {
         let last = DiscoveryEdge::current(pair(relay, viewer), &identity).unwrap();
         let request = [(last.clone(), Interest::Activity)].into();
         transports.reconcile_with_standby([], [], &request, &[], &BTreeSet::new(),
-            &BTreeSet::new(), 50_002);
+            &BTreeSet::new(), &BTreeSet::new(), 50_002);
         let original = transports.snapshot(relay, |_, _| None, |_| Default::default())[0].id;
         let (a, b) = last.endpoints;
         let (left, right) = last.sockets;
@@ -1121,7 +1130,7 @@ mod tests {
         transports.retire(original, &identity, 50_003);
         let retries = [last.clone()].into();
         transports.reconcile_with_standby([], [], &request, &[], &retries,
-            &BTreeSet::new(), 55_003);
+            &BTreeSet::new(), &BTreeSet::new(), 55_003);
         assert!(transports.pending(&last));
         let attempt = transports.snapshot(relay, |_, _| None, |_| Default::default())[0].id;
         transports.retire(attempt, &identity, 75_003);
@@ -1199,6 +1208,7 @@ mod tests {
                 [],
                 &keep,
                 &[],
+                &BTreeSet::new(),
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 0,
@@ -1298,6 +1308,7 @@ mod tests {
                 &plan.interests,
                 &plan.completions,
                 &plan.required_retries,
+                &plan.direct_retries,
                 &BTreeSet::new(),
                 3 + step,
             );
@@ -1348,6 +1359,7 @@ mod tests {
             protected.clone(),
             &keep,
             &[],
+            &Default::default(),
             &Default::default(),
             &Default::default(),
             2,
@@ -1527,6 +1539,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             0,
         );
         let attempt = book.snapshot(direct.0, |_, _| None, |_| Default::default())[0].id;
@@ -1620,6 +1633,7 @@ mod tests {
             &[],
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             0,
         );
         let id = book.snapshot(key.0, |_, _| None, |_| Default::default())[0].id;
@@ -1704,7 +1718,7 @@ mod tests {
         let edge = DiscoveryEdge::current(direct, &identity).unwrap();
         let mut transports = TransportBook::default();
         transports.reconcile_with_standby([], [], &[(edge.clone(), Interest::Activity)].into(),
-            &[], &BTreeSet::new(), &BTreeSet::new(), 0);
+            &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), 0);
         let discovery = Discovery { identity: &identity, transports: &transports,
             confirmed: [pair(source, relay)].into() };
         let mut plan = DiscoveryPlan::default();

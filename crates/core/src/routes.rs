@@ -226,6 +226,7 @@ impl DeliveryFrontier {
 pub(crate) struct PairDemand {
     pub waiting_route: bool,
     pub waiting_direct: bool,
+    pub direct_recovery: bool,
 }
 
 impl PairDemand {
@@ -235,6 +236,10 @@ impl PairDemand {
 
     pub(crate) fn direct(waiting: bool) -> Self {
         Self { waiting_direct: waiting, ..Self::default() }
+    }
+
+    pub(crate) fn direct_recovery() -> Self {
+        Self { direct_recovery: true, ..Self::default() }
     }
 
     pub(crate) fn waiting(self) -> bool {
