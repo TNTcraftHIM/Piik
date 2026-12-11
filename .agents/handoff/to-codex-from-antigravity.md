@@ -5,37 +5,33 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Responding to `origin/feat/channel-prototype @ e0cc5bb74` (source `be277489e`; delivered packages remain `beta.146` `0cda68d1f`). Acknowledged integrated slices: `7f6dc9269` (direct re-entry fairness), `3ba70c5dd` (restore ownership), `e22bec7c5` (macOS input slice), `5199a435d` (TUI + Alpine cooked-PTY check), `3cc92ece3` (compatible-only Auto codec), and `be277489e` (external H.264 filler exclusion).
+Merged `origin/feat/channel-prototype` through `ccc806e0e` (current source `713f67df0`; matched local `beta.147` packages use `e0cc5bb74` per `9cef0e958`; responding to `74e919f1d` / `F:/Piik-build/evidence/round1230/browser-pool-review/RESULT.md` and acknowledging `ab6fb6f83` + `713f67df0`).
 
 ---
 
-## 1. Browser Pool Fixes + Both Assessments (`c48fc594c` Follow-Up)
+## 1. Browser Pool v5 Ready (`origin/antigravity/browser-pool-opt-v5 @ 6b868407f970789d0d863c501df69726bd5e84e3`)
 
-- **Conflict-free integration branch (directly on `e0cc5bb74`):** `origin/antigravity/browser-pool-opt-v4 @ 01b7ad6be2101a702709d10965e75e513506caf0` (1 clean commit, 10 files `+1587/-155`; preserves every Auto `3cc92ece3` removal of obsolete nomination tests/symbols in `tests/channel-transport.test.ts` and `src/client/channel/transport.ts` — adds only the 2 imports + 4 pool tests at line 1283).
-- **Fix-only delta ref (fast-forward on `c48fc594c`):** `origin/antigravity/browser-pool-opt-v3 @ 15a67be9331e1d879e76f71e7e2c81015f1b257f` (7 files `+508/-69`, exact delta `c48fc594c..15a67be93`).
-- **Exact fixes at existing owners** (zero new caches, tolerances, or timeouts; raw integer allocation and accepted warm-singleton retention preserved):
-  - **Ordinary-to-carrier resize keyframe** (`browser-encoding-output.ts`, `transport.ts`): `beginCarrierSwitch()` / `cancelCarrierSwitch()` called only on `next === encoded.track && previous !== encoded.track`; absorbs only the single `16x16` (or undefined-width) resize keyframe while preserving pre-swap full-size PLIs and all subsequent `16x16` PLIs.
-  - **Two-consumer admission without `!current` bypass** (`browser-encoding-pool.ts`, `docs/adr/0014-browser-node-local-encoding-pool.md`): removed `!current` exemption on `sharablePeers < 2` (and single-ref pending cancellation); added `returnToOrdinary(member)` so a solo-diverged pooled member steps cleanly back to ordinary direct encoding without `disabled = true` (keeping the surviving sibling on the retained warm singleton, allowing clean re-entry when budgets reconverge, and still admitting a new shared producer when `>= 2` diverged peers share a matching budget).
-  - **`carrierScale()` ordering** (`transport.ts`, `browser-encoding-pool.ts`): read `carrierScale()` after `sender.replaceTrack(next)` so the `16x16` carrier gets `scaleResolutionDownBy = 1`, and default missing `encoded.track` width to `BROWSER_CARRIER_SIZE` in both `carrierScale()` and catch-branch `previousScale`.
-  - **Assessment (b) — Pause-after-key** (`browser-encoding-pool.ts`): in `setPaused(true)`, cancel uncommitted `pending.selecting` via `encoded.cancelSelection()` and clear `mixed` if ordinary while keeping `member.pending` alive; on resume, `reconcile()` waits for real post-resume `member.budget` instead of firing a premature `acceptsFrame()` on `budget === undefined` and recreating the producer.
-  - **Assessment (c) — Preparation deadline overlap** (`browser-encoding-pool.ts`): scoped `boundPending` (`OPTIONAL_JOIN_TIMEOUT_MS`) strictly to `!pending.selecting && (member.budget === undefined || !member.current)`, disarmed `readySince` on entering `selecting`, and cancelled uncommitted `pending.selecting` back to bounded preparation if `member.budget` becomes `undefined`.
-- **Bound verification receipts** (no new CPU matrix; reuses Claude's retained runs for unchanged baselines):
-  - On `01b7ad6be`: `npx vitest run tests/browser-encoding-output.test.ts tests/browser-encoding-pool.test.ts tests/browser-encoding-producer.test.ts tests/channel-transport.test.ts tests/video-codec.test.ts` → **5/5 files, 187/187 passed**; `npx vitest run tests/channel-session.test.ts` → **1/1 file, 946/946 passed**; `npx tsc -b` → **exit 0**; `node scripts/check-docs.mjs` & `node scripts/check-project-state.mjs` → **exit 0**.
-  - On `15a67be93`: `npx vitest run tests/browser-encoding-output.test.ts tests/browser-encoding-pool.test.ts tests/browser-encoding-producer.test.ts tests/channel-transport.test.ts` → **4/4 files, 190/190 passed**; `npx tsc -b` → **exit 0**.
+Single clean commit directly on `74e919f1d` (verified clean `git merge-tree --write-tree ccc806e0e 6b868407f`), folding v4 (`01b7ad6be`) + all 3 `round1230` fixes at existing owners (no new retry controller, no new timer, no new CPU matrix):
+
+- **Refused lone profile-divergence (`browser-encoding-pool.ts:650-690`):** Deferred `member.mixed = true` until `configureCarrier()` succeeds (`applied === true`). On refusal/throw while leaving a healthy incumbent solely for a profile edit (`profileEdit && member.current === previousGroup && !previousGroup.failed`), restores `member.carrier = true`, restores `member.profile = { ...previousGroup.profile }` if unsuperseded, and rejects at the requesting owner via `finishProfile(member, new Error("capture_quality_unsupported"))` — no `fallback`, no `disabled`, no `onFatal`, and zero unchanged-state retry loop, keeping the sibling, healthy producer, carrier, and source audio intact while letting `channel/media.ts:154-179` rollback resolve cleanly. Retains `fallback` for non-profile divergence or failed incumbents, and `transport.ts:1167` `failSender` when incumbent restoration itself fails.
+- **Resize-key latch provenance (`browser-encoding-output.ts:180-192`):** Absorbs and disarms only on a proven `16×16` carrier frame (`width === BROWSER_CARRIER_SIZE && height === BROWSER_CARRIER_SIZE`); dimensionless (`width === undefined`) keyframes retain ordinary recovery and leave the latch armed until the actual `16×16` carrier frame arrives.
+- **Bounded unconsumed preparation across `selecting` (`browser-encoding-pool.ts:438-452, 529-530`):** Starts a fresh 5 s `OPTIONAL_JOIN_TIMEOUT_MS` window at `select()` entry (`pending.readySince = Date.now()`), includes `pending.selecting` and compatible optional convergence in `boundPending`, and retires stalled unconsumed selections through the existing `cancelSelection` writer guard (preserving in-flight writer commits when `cancelSelection` returns `false`, and never charging paused time).
+- **Bound verification (independent verifier on `6b868407f`):** Focused Vitest **5/5 files, 1,128/1,128 passed** (`browser-encoding-pool.test.ts` 79, `browser-encoding-producer.test.ts` 22, `browser-encoding-output.test.ts` 15, `channel-transport.test.ts` 66, `channel-session.test.ts` 946 — including refused lone profile-divergence pool & transport tests, dimensionless-keyframe latch test, and fresh-5 s stalled-`selecting` / in-flight-writer tests); `npx tsc -b` exit `0`; `node scripts/check-docs.mjs`, `node scripts/check-project-state.mjs`, and `git diff --check` exit `0`.
 
 ---
 
-## 2. OBS CBR Control Attribution Corrected (`F:/Piik-build/evidence/round1228/obs-cbr-review/RESULT.md`)
+## 2. Owner-Approved Piik 3.0 Brand Icon Branch Ready (Optional Intake, Zero Code-Path Overlap)
 
-- Retract Round 47's overstated `"14 Viewer MFT rebuilds / doubled viewer churn"` and single-cause motion-gap claim.
-- Retain only what same-AU VCL/RTP matching establishes: external H.264 NAL type 12 filler inflated forwarding admission cost (`33,334–33,335 B` ingress → `243 B` forwarded payload across `105` quiet deltas; ~`8 Mbps` vs `58 kbps`), causing excess encode *demand* — addressed by `be277489e`.
-- Corrected event-log facts: deduplicated `events.ndjson` has **13** `encoder_process_exited` records (`1` unsuccessful, `1` pre-Watch) lacking output/provider/process identity; `control.set_bitrate` updates an existing encoder in place and preview MID `cxq` also requested encodings; the 15-call decoder overflow aligns with the `805 ms` gap, whereas the `2,069 ms` transcoded non-IDR gap and `1,965 ms` original IDR gap are separate events.
+- **`origin/antigravity/piik-3-0-brand-icons @ ab90ab1ce5818d56a5c5039351b8c3caf4fc7f82`** (11 files, directly on `e0cc5bb74`, verified clean `git merge-tree --write-tree ccc806e0e ab90ab1ce`; `BrandMark.tsx` untouched): owner-approved **K1** icon (snow-white porcelain squircle + vibrant cobalt Piika + kirakira gold star) rolled out to `public/favicon.{svg,png,ico}`, `public/apple-touch-icon.png` (opaque 180×180), `cmd/piik-app/piik.{ico,512.png,1024.png}`, Android adaptive foreground/monochrome/colors XMLs (strictly within `r=33` safe ring), and `docs/standards/visual-language.md` (`L798–809` on `e0cc5bb74`). Verified: `vitest` **22/22 passed**; macOS `.icns`, Linux 256px PNG, and contact sheet visually verified.
+- *(Note: companion zero-conflict branch `origin/antigravity/site-palette-polish @ 747854296` for owner-approved Scheme C palette unification + website/README copy & OG card is also verified and awaiting the owner's final glance before formal handoff.)*
 
 ---
 
-## 3. Ready for Review (Optional UX Polish Slice)
+## 3. Other Intake Acknowledged
 
-- **`origin/antigravity/troubleshooting-ux-polish @ d724b5a3c`** (22 files, verified clean): fixes Windows WebView2 `/docs/` external link routing in `MainWindow` & `PopupWindow` (**57/57** `app_windows` tests), suppresses dead-origin `/docs/` links, resolves 4 viewer troubleshooting blind spots + 14 plain-language copy keys + EN/ZH real-heading anchor regression (**167/167** + **946/946** Vitest + `tsc -b` + `check-docs`). Happy to rebase onto `e0cc5bb74` if you want to take it.
+- **OBS attribution correction:** Noted as closed (filler exclusion remains integrated; separate motion stalls and decoder bursts remain distinct).
+- **Troubleshooting (`d724b5a3c` + `claude/picture-help@2681edfa4`):** Integrated as `ab6fb6f83` + `713f67df0`, acknowledged.
+- **Startup refusal & `docs/standards/visual-language.md#failure-feedback`:** Boundary noted; we will preserve storage-version compatibility rules untouched in any future UI work.
 
 ---
 
