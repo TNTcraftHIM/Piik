@@ -450,43 +450,30 @@ export function decodedVideoFrameSamples(
   }));
 }
 
-function transportRecord(
-  report: RTCStatsReport,
-  media: StatsRecord | null,
-): StatsRecord | null {
-  const referenced = getRecord(report, stringValue(media, "transportId"));
-  return referenced?.type === "transport" ? referenced : null;
-}
-
 function selectedCandidatePair(
   report: RTCStatsReport,
-  transport: StatsRecord | null,
+  media: StatsRecord | null,
+  codec: StatsRecord | null,
 ): StatsRecord | null {
-  if (!transport) {
-    return null;
-  }
-  const candidatePairs: StatsRecord[] = [];
-  report.forEach((raw) => {
-    const record = raw as StatsRecord;
-    if (record.type === "candidate-pair") {
-      candidatePairs.push(record);
-    }
-  });
-
-  const pairId = stringValue(transport, "selectedCandidatePairId");
+  const mediaTransportId = stringValue(media, "transportId");
+  const transport = getRecord(report, mediaTransportId);
+  const pairId = transport?.type === "transport" ? stringValue(transport, "selectedCandidatePairId") : null;
   if (pairId) {
     const referenced = getRecord(report, pairId);
     return referenced?.type === "candidate-pair" &&
-      stringValue(referenced, "transportId") === transport.id
+      stringValue(referenced, "transportId") === mediaTransportId
       ? referenced
       : null;
   }
-  const selected = candidatePairs.filter(
-    (pair) =>
-      stringValue(pair, "transportId") === transport.id &&
-      pair.state === "succeeded" &&
-      (pair.nominated === true || pair.selected === true),
-  );
+  const codecTransportId = stringValue(codec, "transportId");
+  if (mediaTransportId && codecTransportId && mediaTransportId !== codecTransportId) return null;
+  const transportId = mediaTransportId ?? codecTransportId;
+  if (!transportId) return null;
+  const selected: StatsRecord[] = [];
+  report.forEach((pair: StatsRecord) => {
+    if (pair.type === "candidate-pair" && pair.selected === true && pair.state === "succeeded" &&
+      stringValue(pair, "transportId") === transportId) selected.push(pair);
+  });
   return selected.length === 1 ? selected[0]! : null;
 }
 
@@ -592,8 +579,8 @@ function collectMediaMetrics(
   media: StatsRecord | null,
   audioMetrics?: ReturnType<typeof collectAudioMetrics>,
 ): ConnectionMetrics {
-  const transport = transportRecord(report, media);
-  let pair = selectedCandidatePair(report, transport);
+  const linkedCodec = linkedMediaCodec(report, media, kind);
+  let pair = selectedCandidatePair(report, media, linkedCodec);
   const localCandidate = getRecord(
     report,
     stringValue(pair, "localCandidateId"),
@@ -790,7 +777,6 @@ function collectMediaMetrics(
     videoJitterBufferEmittedCount;
   previous.previousQualityLimitationDurations = qualityLimitationDurations;
 
-  const linkedCodec = linkedMediaCodec(report, media, "video");
   const mediaSource =
     direction === "send" ? mediaSourceRecord(report, media) : null;
   const width = numberValue(media, "frameWidth");
@@ -840,7 +826,7 @@ function collectMediaMetrics(
     intervalPauseCount,
     intervalPauseDurationMs:
       pauseDurationDelta === null ? null : pauseDurationDelta * 1_000,
-    codec: stringValue(linkedCodec, "mimeType"),
+    codec: kind === "video" ? stringValue(linkedCodec, "mimeType") : null,
     videoJitterBufferDelayMs,
     ...audioMetrics,
     scalabilityMode:

@@ -89,7 +89,7 @@ independent networks continue under [Next](#next).
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
-  first-release manual AV1/HEVC acceptance on macOS and Linux, and Android
+  first-release manual AV1/HEVC acceptance on macOS, HEVC on Linux, and Android
   HEVC on a capable sender and receiver. Extend the verified Android software
   AV1 selection and live return to Auto to physical providers,
   using mature encoders and actual platform capabilities, with a compatible
@@ -251,8 +251,11 @@ independent networks continue under [Next](#next).
   receiver bookkeeping capacities alone do not define a sender limit.
   The earlier paused-Viewer
   pacing comparison is not evidence of ordinary-playback fix efficacy.
-  A bounded source-rate comparison may isolate the large-IDR trigger; it would
-  not by itself establish correct product handling or explain the field report.
+  The source-rate and existing-conversion controls do not establish a remedy
+  or explain the field report. Normal trusted-click CQP29 still reproduces
+  decoder failure without the dedicated Linux test workload, and the existing
+  derived H264 path also fails; do not infer a conversion trigger from the
+  shorter maximum gap in one window.
   Keep the earlier viewing-start and synchronized startup-return pauses separate:
   correlate output allocation, ready AUs and send backpressure for the former;
   correlate complete-AU arrival and frame-buffer release with decoder scheduling

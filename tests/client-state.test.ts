@@ -33,6 +33,42 @@ afterEach(() => {
   setCopy({ lang: "zh" });
 });
 
+it("reports selected ICE RTT from receiver stats without transport records", () => {
+  const transportId = "transport_0";
+  const pair = {
+    type: "candidate-pair", state: "succeeded", selected: true, nominated: true,
+    localCandidateId: "local", remoteCandidateId: "remote",
+  };
+  const inbound = {
+    id: "receiver-video", type: "inbound-rtp", kind: "video",
+    trackIdentifier: "picture-track", codecId: "av1",
+  };
+  const report = new Map<string, Record<string, unknown>>([
+    [inbound.id, inbound],
+    ["av1", { id: "av1", type: "codec", mimeType: "video/AV1", transportId }],
+    ["pair", { ...pair, id: "pair", transportId, currentRoundTripTime: 0.004 }],
+    ["other", { ...pair, id: "other", transportId: "transport_1", currentRoundTripTime: 0.042 }],
+    ["local", { id: "local", type: "local-candidate" }],
+    ["remote", { id: "remote", type: "remote-candidate" }],
+  ]);
+  const rtt = () => collectConnectionMetricsFromReport(
+    report as unknown as RTCStatsReport, "receive", createStatsAccumulator(),
+    { trackIdentifier: "picture-track" },
+  ).rttMs;
+
+  expect(rtt()).toBe(4);
+  report.set(inbound.id, { ...inbound, transportId: "transport_1" });
+  expect(rtt()).toBeNull();
+  report.set(inbound.id, { ...inbound, codecId: undefined, transportId: "transport_1" });
+  expect(rtt()).toBe(42);
+  report.set(inbound.id, inbound);
+  report.get("other")!.transportId = transportId;
+  expect(rtt()).toBeNull();
+  report.get("pair")!.selected = false;
+  report.get("other")!.selected = false;
+  expect(rtt()).toBeNull();
+});
+
 describe("App launch handoff", () => {
   it("consumes the App launch marker from a server-private fragment", () => {
     const replaceState = vi.fn();
