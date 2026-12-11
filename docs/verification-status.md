@@ -84,9 +84,16 @@ Delivery readiness and published 2.x verification have separate records.
   frames were admitted by Native over 855 and 456 ms, then submitted to the
   decoder over 734 and 762 microseconds, with no traced SRTP input during either
   burst. This locates the demonstrated compression inside the receiver, after
-  earlier send backpressure. Pending-queue saturation is consistent with the
-  trace; the exact rejection branch and queue depth remain unobserved. Decoder
-  error/fallback histograms had no samples. The page probe did not survive
+  earlier send backpressure. The pinned call path fixes `missing_frames` to
+  false, and the failing calls contain no decoder reinitialization. Together
+  with preceding successful conversions, this attributes the rejection to the
+  adapter's pending-queue overflow and subsequent keyframe wait. Queue depth,
+  the overflowing input and the initial release delay remain unmeasured.
+  The receive stream releases each next frame after the preceding synchronous
+  decode submission returns; these are not a backlog of already-posted decode
+  tasks. Hardware completion remains asynchronous. Native sends no playout-delay
+  extension, and the page uses default buffering. Decoder error/fallback
+  histograms had no samples. The page probe did not survive
   navigation, so this trace does not measure visible pause duration. It does not
   establish a sender-pacing or source-rate change as the remedy.
 

@@ -260,9 +260,10 @@ independent networks continue under [Next](#next).
   ready AUs waiting on unsent RTP and complete received frames progressing
   without decoding. A matched-frame trace now locates concentrated decoder
   submissions and pre-conversion rejection inside Chrome, after earlier send
-  backpressure. Resolve the receiver's queue/release behavior and recovery
-  before changing pacing, encoding selection or receiver policy; neither a
-  bitstream fault nor a sender-rate remedy follows from that trace.
+  backpressure. Source and trace correlate this rejection with the adapter's
+  pending-queue overflow. Locate the initial release delay and a supported
+  recovery before changing pacing, encoding selection or receiver policy;
+  neither a bitstream fault nor a sender-rate remedy follows from that trace.
   Keep the earlier synchronized startup-return pause separate:
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
   when its first IDR callback is discarded. No payload-type or matched-profile

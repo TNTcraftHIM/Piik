@@ -56,10 +56,15 @@ integrates the shared SOCKS connector. Packages remain beta.146
 
 The newest stock Chrome OBS trace shows concentrated decode submissions inside
 the receiver: Native groups span 855/456 ms while adapter calls span
-734/762 microseconds, without concurrent SRTP input. Pre-conversion rejection
-and subsequent PLI are observed; exact pending depth and rejection branch are
-not. Neon has the specific receiver-owner question and saved evidence. No new
-sender pacing rule is implied.
+734/762 microseconds, without concurrent SRTP input. The pinned call path
+fixes `missing_frames=false`, and source plus initialization traces attribute
+the early rejection to adapter pending-queue overflow and subsequent keyframe
+wait. Exact occupancy, the overflowing AU and the initial release delay remain
+unmeasured. Same-stream releases wait for each synchronous decode call; hardware
+completion is asynchronous. Native sends no playout-delay extension. Neon has
+the focused receiver-owner question and saved evidence at
+`F:/Piik-build/evidence/round1225/obs-receiver-release/RESULT.md`. No new sender
+pacing rule is implied.
 
 The owner continues to want useful implementation and independent judgment,
 not a deadline-driven freeze. Publication still requires their approval.

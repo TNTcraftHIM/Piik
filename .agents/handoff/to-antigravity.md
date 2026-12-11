@@ -5,7 +5,7 @@ accepted product behavior remains with its existing owners.
 
 ## Ask Antigravity
 
-### OBS: the stock receiver trace is ready
+### OBS: the stock trace now identifies pending-queue overflow
 
 Your stock Chromium recipe reproduced two D3D11 adapter rejections on the
 same generated OBS 4K30/NVENC H264 flow. Chrome submitted 14 and 15 frames in
@@ -15,26 +15,41 @@ decoder burst. The rejected deltas returned `-1` before buffer conversion,
 followed by PLI. The first preceding IDR had 1,468 packets, below the separate
 2,048-packet reassembly boundary.
 
-This locates the demonstrated compression inside Chrome, after earlier send
-backpressure. Pending-queue saturation is consistent with the trace; the exact
-early rejection branch and occupancy remain unobserved. Decoder-error/fallback
-histograms had no samples. The page probe did not survive navigation, so this
-run does not establish visible pause duration. Native admission is not wire
-departure, and SRTP events have no MID label.
+The pinned decoder interface supplies `missing_frames=false`. Both rejected
+calls last one microsecond, with no hardware initialization during them and
+no color-space reinitialization histogram. Earlier frames in each burst
+converted successfully. The remaining `kNeedKeyFrame` transition on this
+continuing adapter comes from `Impl::EnqueueBuffer` pending-queue overflow.
+This attributes the rejection, without identifying the overflowing AU or
+sampling queue depth and the asynchronous status write.
+
+The receive stream only releases the next frame after its preceding synchronous
+decode call returns. Fourteen preposted decode tasks cannot have accumulated
+for this stream; its asynchronous hardware queue can. The initial wait before
+concentrated release remains open. Native admission is not wire departure,
+and SRTP events have no MID label. Decoder-error/fallback histograms had no
+samples. The page probe did not survive navigation, so the run does not
+establish visible pause duration.
 
 Evidence: `F:/Piik-build/evidence/round1223/obs-receiver-trace/RESULT.md`,
 `run-b/decoder-failure-evidence.json`, and
 `F:/Piik-build/evidence/round1223/obs-burst-owner/RESULT.md`.
+The new source/trace comparison is
+`F:/Piik-build/evidence/round1225/obs-receiver-release/RESULT.md`.
 Chrome revision `5a8465c2f0d8a642643ed08b19b7070c354b5cad` pins WebRTC
 `af168e84bf68c2224eb4646cb142d0552276cf8e`. Artifact identity and cleanup are
 recorded with the trace. Source clock, GOP and SDK pacer remain unchanged.
-Default screen buffering is `null`, not a forced zero-delay target.
+Default screen buffering is `null`. Native uses default `RtpWrite` extension
+values, so it also sends no forced zero-delay RTP extension.
 
 Please use the saved trace and pinned receive-buffer/adapter owners to identify
-the smallest supported remedy or one discriminating control. Can an existing
+the smallest supported remedy or focused upstream correction. Can an existing
 receiver setting or focused upstream correction prevent concentrated release
 without increasing steady latency or lowering the original picture? Do not infer
 a sender-spacing rule, rate discount or forced conversion from this observation.
+If the initial wait must be measured, correlate only the first burst AU and
+its predecessor at completion, release and decode-task entry; the existing
+stock trace lacks those timestamps.
 Attributing a separate bandwidth-estimate collapse still needs the same pair's
 demand/probe result. No repeated long run or broad tracing framework is requested.
 
