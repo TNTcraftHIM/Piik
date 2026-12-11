@@ -1,0 +1,2408 @@
+{
+ "notes": 410,
+ "measured": 399,
+ "median_ms": 26.0,
+ "mean_ms": 25.3,
+ "spread_ms": 95.0,
+ "within_30ms": 109,
+ "earlier_by_30_to_60": 34,
+ "earlier_by_over_60": 65,
+ "later_by_30_to_60": 70,
+ "later_by_over_60": 121,
+ "rows": [
+  {
+   "at": 0.292,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -47
+  },
+  {
+   "at": 0.492,
+   "lyric": "え",
+   "beats": 0.75,
+   "sung_after_original_ms": -7
+  },
+  {
+   "at": 0.892,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 144
+  },
+  {
+   "at": 1.092,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 154
+  },
+  {
+   "at": 1.192,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 35
+  },
+  {
+   "at": 1.392,
+   "lyric": "て",
+   "beats": 0.75,
+   "sung_after_original_ms": 35
+  },
+  {
+   "at": 17.392,
+   "lyric": "ぽ",
+   "beats": 0.5,
+   "sung_after_original_ms": 71
+  },
+  {
+   "at": 17.592,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 17.792,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -8
+  },
+  {
+   "at": 17.992,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 62
+  },
+  {
+   "at": 18.192,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 33
+  },
+  {
+   "at": 18.392,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 43
+  },
+  {
+   "at": 18.592,
+   "lyric": "か",
+   "beats": 0.25,
+   "sung_after_original_ms": 44
+  },
+  {
+   "at": 18.692,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 94
+  },
+  {
+   "at": 18.992,
+   "lyric": "ち",
+   "beats": 0.5,
+   "sung_after_original_ms": 34
+  },
+  {
+   "at": 19.192,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 75
+  },
+  {
+   "at": 19.392,
+   "lyric": "さ",
+   "beats": 0.25,
+   "sung_after_original_ms": 105
+  },
+  {
+   "at": 19.492,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 105
+  },
+  {
+   "at": 19.792,
+   "lyric": "た",
+   "beats": 0.25,
+   "sung_after_original_ms": 46
+  },
+  {
+   "at": 19.892,
+   "lyric": "か",
+   "beats": 0.25,
+   "sung_after_original_ms": 46
+  },
+  {
+   "at": 19.992,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": -3
+  },
+  {
+   "at": 20.192,
+   "lyric": "も",
+   "beats": 0.5,
+   "sung_after_original_ms": 17
+  },
+  {
+   "at": 20.392,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 127
+  },
+  {
+   "at": 20.692,
+   "lyric": "だ",
+   "beats": 0.5,
+   "sung_after_original_ms": 148
+  },
+  {
+   "at": 20.892,
+   "lyric": "れ",
+   "beats": 0.5,
+   "sung_after_original_ms": 129
+  },
+  {
+   "at": 21.092,
+   "lyric": "よ",
+   "beats": 0.5,
+   "sung_after_original_ms": -51
+  },
+  {
+   "at": 21.292,
+   "lyric": "り",
+   "beats": 0.5,
+   "sung_after_original_ms": -70
+  },
+  {
+   "at": 21.492,
+   "lyric": "さ",
+   "beats": 0.5,
+   "sung_after_original_ms": -90
+  },
+  {
+   "at": 21.692,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": -69
+  },
+  {
+   "at": 21.892,
+   "lyric": "に",
+   "beats": 0.5,
+   "sung_after_original_ms": -59
+  },
+  {
+   "at": 22.192,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 2
+  },
+  {
+   "at": 22.392,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 12
+  },
+  {
+   "at": 22.592,
+   "lyric": "に",
+   "beats": 0.5,
+   "sung_after_original_ms": 13
+  },
+  {
+   "at": 22.792,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 63
+  },
+  {
+   "at": 22.992,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": 24
+  },
+  {
+   "at": 23.192,
+   "lyric": "た",
+   "beats": 0.5,
+   "sung_after_original_ms": 24
+  },
+  {
+   "at": 23.392,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -5
+  },
+  {
+   "at": 23.792,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": -24
+  },
+  {
+   "at": 23.992,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": -34
+  },
+  {
+   "at": 24.192,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -163
+  },
+  {
+   "at": 24.492,
+   "lyric": "ま",
+   "beats": 0.5,
+   "sung_after_original_ms": -73
+  },
+  {
+   "at": 24.692,
+   "lyric": "ち",
+   "beats": 0.5,
+   "sung_after_original_ms": -112
+  },
+  {
+   "at": 24.892,
+   "lyric": "の",
+   "beats": 0.75,
+   "sung_after_original_ms": -102
+  },
+  {
+   "at": 25.292,
+   "lyric": "よ",
+   "beats": 0.5,
+   "sung_after_original_ms": 89
+  },
+  {
+   "at": 25.492,
+   "lyric": "る",
+   "beats": 0.5,
+   "sung_after_original_ms": 119
+  },
+  {
+   "at": 25.692,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 149
+  },
+  {
+   "at": 25.892,
+   "lyric": "ま",
+   "beats": 0.5,
+   "sung_after_original_ms": 160
+  },
+  {
+   "at": 26.092,
+   "lyric": "ど",
+   "beats": 0.5,
+   "sung_after_original_ms": 90
+  },
+  {
+   "at": 26.292,
+   "lyric": "か",
+   "beats": 0.5,
+   "sung_after_original_ms": 91
+  },
+  {
+   "at": 26.492,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 121
+  },
+  {
+   "at": 26.792,
+   "lyric": "が",
+   "beats": 0.5,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 26.992,
+   "lyric": "め",
+   "beats": 0.5,
+   "sung_after_original_ms": 43
+  },
+  {
+   "at": 27.192,
+   "lyric": "ん",
+   "beats": 0.5,
+   "sung_after_original_ms": 13
+  },
+  {
+   "at": 27.392,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 4
+  },
+  {
+   "at": 27.592,
+   "lyric": "む",
+   "beats": 0.5,
+   "sung_after_original_ms": 34
+  },
+  {
+   "at": 27.792,
+   "lyric": "こ",
+   "beats": 0.5,
+   "sung_after_original_ms": 24
+  },
+  {
+   "at": 27.992,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": 125
+  },
+  {
+   "at": 28.292,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 135
+  },
+  {
+   "at": 28.492,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": 86
+  },
+  {
+   "at": 28.692,
+   "lyric": "ふ",
+   "beats": 0.5,
+   "sung_after_original_ms": 106
+  },
+  {
+   "at": 28.892,
+   "lyric": "る",
+   "beats": 0.75,
+   "sung_after_original_ms": 107
+  },
+  {
+   "at": 29.192,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 18
+  },
+  {
+   "at": 29.392,
+   "lyric": "み",
+   "beats": 1,
+   "sung_after_original_ms": -22
+  },
+  {
+   "at": 30.192,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": 31
+  },
+  {
+   "at": 30.392,
+   "lyric": "え",
+   "beats": 0.5,
+   "sung_after_original_ms": -9
+  },
+  {
+   "at": 30.592,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": -18
+  },
+  {
+   "at": 30.792,
+   "lyric": "で",
+   "beats": 0.5,
+   "sung_after_original_ms": 12
+  },
+  {
+   "at": 30.992,
+   "lyric": "わ",
+   "beats": 0.5,
+   "sung_after_original_ms": 33
+  },
+  {
+   "at": 31.192,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 23
+  },
+  {
+   "at": 31.392,
+   "lyric": "う",
+   "beats": 0.5,
+   "sung_after_original_ms": -36
+  },
+  {
+   "at": 31.692,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": -16
+  },
+  {
+   "at": 31.892,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": -55
+  },
+  {
+   "at": 32.092,
+   "lyric": "じ",
+   "beats": 0.5,
+   "sung_after_original_ms": -65
+  },
+  {
+   "at": 32.292,
+   "lyric": "た",
+   "beats": 0.5,
+   "sung_after_original_ms": -104
+  },
+  {
+   "at": 32.492,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": -104
+  },
+  {
+   "at": 32.692,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -103
+  },
+  {
+   "at": 32.892,
+   "lyric": "ん",
+   "beats": 0.5,
+   "sung_after_original_ms": -63
+  },
+  {
+   "at": 33.092,
+   "lyric": "ぐ",
+   "beats": 0.75,
+   "sung_after_original_ms": -42
+  },
+  {
+   "at": 33.592,
+   "lyric": "ほ",
+   "beats": 0.5,
+   "sung_after_original_ms": 9
+  },
+  {
+   "at": 33.792,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 69
+  },
+  {
+   "at": 34.092,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 149
+  },
+  {
+   "at": 34.292,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 130
+  },
+  {
+   "at": 34.492,
+   "lyric": "り",
+   "beats": 0.5,
+   "sung_after_original_ms": 120
+  },
+  {
+   "at": 34.692,
+   "lyric": "に",
+   "beats": 0.5,
+   "sung_after_original_ms": 121
+  },
+  {
+   "at": 34.892,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 101
+  },
+  {
+   "at": 35.092,
+   "lyric": "る",
+   "beats": 0.5,
+   "sung_after_original_ms": 102
+  },
+  {
+   "at": 35.292,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 102
+  },
+  {
+   "at": 35.492,
+   "lyric": "た",
+   "beats": 0.5,
+   "sung_after_original_ms": -57
+  },
+  {
+   "at": 35.692,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -56
+  },
+  {
+   "at": 36.292,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -65
+  },
+  {
+   "at": 36.492,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 15
+  },
+  {
+   "at": 36.592,
+   "lyric": "み",
+   "beats": 0.25,
+   "sung_after_original_ms": 25
+  },
+  {
+   "at": 36.692,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 36.792,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 36.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 56
+  },
+  {
+   "at": 37.792,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -119
+  },
+  {
+   "at": 37.992,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": -88
+  },
+  {
+   "at": 38.092,
+   "lyric": "き",
+   "beats": 0.25,
+   "sung_after_original_ms": -58
+  },
+  {
+   "at": 38.192,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 12
+  },
+  {
+   "at": 38.292,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 42
+  },
+  {
+   "at": 38.392,
+   "lyric": "き",
+   "beats": 0.25,
+   "sung_after_original_ms": 42
+  },
+  {
+   "at": 38.492,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 62
+  },
+  {
+   "at": 38.592,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 53
+  },
+  {
+   "at": 39.592,
+   "lyric": "は",
+   "beats": 0.5,
+   "sung_after_original_ms": 11
+  },
+  {
+   "at": 39.792,
+   "lyric": "な",
+   "beats": 1,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 40.192,
+   "lyric": "れ",
+   "beats": 0.5,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 40.392,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 33
+  },
+  {
+   "at": 40.592,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 23
+  },
+  {
+   "at": 40.792,
+   "lyric": "も",
+   "beats": 0.75,
+   "sung_after_original_ms": 4
+  },
+  {
+   "at": 41.192,
+   "lyric": "お",
+   "beats": 0.75,
+   "sung_after_original_ms": 74
+  },
+  {
+   "at": 41.492,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 115
+  },
+  {
+   "at": 41.992,
+   "lyric": "じ",
+   "beats": 0.5,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 42.192,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 27
+  },
+  {
+   "at": 42.392,
+   "lyric": "し",
+   "beats": 0.25,
+   "sung_after_original_ms": 47
+  },
+  {
+   "at": 42.492,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 77
+  },
+  {
+   "at": 42.792,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 28
+  },
+  {
+   "at": 42.992,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 39
+  },
+  {
+   "at": 43.292,
+   "lyric": "り",
+   "beats": 0.75,
+   "sung_after_original_ms": 49
+  },
+  {
+   "at": 43.592,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 50
+  },
+  {
+   "at": 43.792,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": 50
+  },
+  {
+   "at": 43.992,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 71
+  },
+  {
+   "at": 44.292,
+   "lyric": "あ",
+   "beats": 0.5,
+   "sung_after_original_ms": 81
+  },
+  {
+   "at": 44.492,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 92
+  },
+  {
+   "at": 44.692,
+   "lyric": "て",
+   "beats": 1,
+   "sung_after_original_ms": 162
+  },
+  {
+   "at": 45.092,
+   "lyric": "る",
+   "beats": 0.75,
+   "sung_after_original_ms": -17
+  },
+  {
+   "at": 45.392,
+   "lyric": "よ",
+   "beats": 0.75,
+   "sung_after_original_ms": -76
+  },
+  {
+   "at": 45.892,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -55
+  },
+  {
+   "at": 46.092,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 46.192,
+   "lyric": "み",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 46.292,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 16
+  },
+  {
+   "at": 46.392,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 46.592,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 7
+  },
+  {
+   "at": 47.492,
+   "lyric": "も",
+   "beats": 0.25,
+   "sung_after_original_ms": -59
+  },
+  {
+   "at": 47.592,
+   "lyric": "お",
+   "beats": 0.25,
+   "sung_after_original_ms": -49
+  },
+  {
+   "at": 47.692,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": -49
+  },
+  {
+   "at": 47.792,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -48
+  },
+  {
+   "at": 47.992,
+   "lyric": "か",
+   "beats": 0.25,
+   "sung_after_original_ms": 2
+  },
+  {
+   "at": 48.092,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": -8
+  },
+  {
+   "at": 49.192,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": 1
+  },
+  {
+   "at": 49.392,
+   "lyric": "わ",
+   "beats": 0.75,
+   "sung_after_original_ms": -138
+  },
+  {
+   "at": 49.692,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": -138
+  },
+  {
+   "at": 49.892,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": -137
+  },
+  {
+   "at": 50.092,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -177
+  },
+  {
+   "at": 50.492,
+   "lyric": "よ",
+   "beats": 0.5,
+   "sung_after_original_ms": 84
+  },
+  {
+   "at": 50.692,
+   "lyric": "る",
+   "beats": 0.5,
+   "sung_after_original_ms": 104
+  },
+  {
+   "at": 50.892,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 105
+  },
+  {
+   "at": 51.092,
+   "lyric": "つ",
+   "beats": 0.75,
+   "sung_after_original_ms": 105
+  },
+  {
+   "at": 51.392,
+   "lyric": "づ",
+   "beats": 0.75,
+   "sung_after_original_ms": 36
+  },
+  {
+   "at": 51.692,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 96
+  },
+  {
+   "at": 51.892,
+   "lyric": "お",
+   "beats": 1,
+   "sung_after_original_ms": -43
+  },
+  {
+   "at": 52.392,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": -52
+  },
+  {
+   "at": 52.492,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -71
+  },
+  {
+   "at": 52.692,
+   "lyric": "しょ",
+   "beats": 0.75,
+   "sung_after_original_ms": -91
+  },
+  {
+   "at": 52.992,
+   "lyric": "に",
+   "beats": 0.75,
+   "sung_after_original_ms": -220
+  },
+  {
+   "at": 53.292,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -219
+  },
+  {
+   "at": 53.492,
+   "lyric": "よ",
+   "beats": 0.75,
+   "sung_after_original_ms": -299
+  },
+  {
+   "at": 53.792,
+   "lyric": "お",
+   "beats": 2,
+   "sung_after_original_ms": -298
+  },
+  {
+   "at": 55.792,
+   "lyric": "つ",
+   "beats": 0.5,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 55.992,
+   "lyric": "ま",
+   "beats": 0.5,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 56.192,
+   "lyric": "ず",
+   "beats": 0.5,
+   "sung_after_original_ms": 32
+  },
+  {
+   "at": 56.392,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 92
+  },
+  {
+   "at": 56.592,
+   "lyric": "た",
+   "beats": 0.5,
+   "sung_after_original_ms": 23
+  },
+  {
+   "at": 56.792,
+   "lyric": "す",
+   "beats": 0.5,
+   "sung_after_original_ms": 18
+  },
+  {
+   "at": 56.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 4
+  },
+  {
+   "at": 57.192,
+   "lyric": "え",
+   "beats": 0.5,
+   "sung_after_original_ms": 4
+  },
+  {
+   "at": 57.392,
+   "lyric": "じ",
+   "beats": 0.5,
+   "sung_after_original_ms": 34
+  },
+  {
+   "at": 57.592,
+   "lyric": "か",
+   "beats": 0.5,
+   "sung_after_original_ms": 0
+  },
+  {
+   "at": 57.792,
+   "lyric": "わ",
+   "beats": 0.5,
+   "sung_after_original_ms": 5
+  },
+  {
+   "at": 57.992,
+   "lyric": "っ",
+   "beats": 0.25,
+   "sung_after_original_ms": -74
+  },
+  {
+   "at": 58.092,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": -64
+  },
+  {
+   "at": 58.292,
+   "lyric": "く",
+   "beats": 0.5,
+   "sung_after_original_ms": -83
+  },
+  {
+   "at": 58.492,
+   "lyric": "れ",
+   "beats": 0.5,
+   "sung_after_original_ms": -83
+  },
+  {
+   "at": 58.692,
+   "lyric": "る",
+   "beats": 0.75,
+   "sung_after_original_ms": -92
+  },
+  {
+   "at": 59.092,
+   "lyric": "ま",
+   "beats": 0.5,
+   "sung_after_original_ms": 138
+  },
+  {
+   "at": 59.292,
+   "lyric": "か",
+   "beats": 0.5,
+   "sung_after_original_ms": 149
+  },
+  {
+   "at": 59.492,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": 149
+  },
+  {
+   "at": 59.692,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 179
+  },
+  {
+   "at": 59.892,
+   "lyric": "よ",
+   "beats": 0.5,
+   "sung_after_original_ms": 90
+  },
+  {
+   "at": 60.092,
+   "lyric": "っ",
+   "beats": 0.25,
+   "sung_after_original_ms": 140
+  },
+  {
+   "at": 60.192,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 161
+  },
+  {
+   "at": 60.492,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 81
+  },
+  {
+   "at": 60.692,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -8
+  },
+  {
+   "at": 60.892,
+   "lyric": "わ",
+   "beats": 0.5,
+   "sung_after_original_ms": -47
+  },
+  {
+   "at": 61.092,
+   "lyric": "ひ",
+   "beats": 0.5,
+   "sung_after_original_ms": -77
+  },
+  {
+   "at": 61.292,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": -71
+  },
+  {
+   "at": 61.492,
+   "lyric": "ろ",
+   "beats": 0.5,
+   "sung_after_original_ms": -86
+  },
+  {
+   "at": 61.692,
+   "lyric": "お",
+   "beats": 0.75,
+   "sung_after_original_ms": -46
+  },
+  {
+   "at": 62.392,
+   "lyric": "く",
+   "beats": 0.5,
+   "sung_after_original_ms": 51
+  },
+  {
+   "at": 62.592,
+   "lyric": "だ",
+   "beats": 0.5,
+   "sung_after_original_ms": 101
+  },
+  {
+   "at": 62.792,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 132
+  },
+  {
+   "at": 62.992,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 222
+  },
+  {
+   "at": 63.192,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 222
+  },
+  {
+   "at": 63.392,
+   "lyric": "こ",
+   "beats": 0.5,
+   "sung_after_original_ms": 223
+  },
+  {
+   "at": 63.592,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 243
+  },
+  {
+   "at": 63.792,
+   "lyric": "で",
+   "beats": 0.5,
+   "sung_after_original_ms": 244
+  },
+  {
+   "at": 63.992,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 254
+  },
+  {
+   "at": 64.192,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 254
+  },
+  {
+   "at": 64.392,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 225
+  },
+  {
+   "at": 64.592,
+   "lyric": "わ",
+   "beats": 0.5,
+   "sung_after_original_ms": 225
+  },
+  {
+   "at": 64.792,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 166
+  },
+  {
+   "at": 64.992,
+   "lyric": "っ",
+   "beats": 0.25,
+   "sung_after_original_ms": 166
+  },
+  {
+   "at": 65.092,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 127
+  },
+  {
+   "at": 65.392,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 18
+  },
+  {
+   "at": 65.592,
+   "lyric": "づ",
+   "beats": 0.5,
+   "sung_after_original_ms": 28
+  },
+  {
+   "at": 65.792,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 9
+  },
+  {
+   "at": 65.992,
+   "lyric": "ば",
+   "beats": 0.5,
+   "sung_after_original_ms": 19
+  },
+  {
+   "at": 66.192,
+   "lyric": "も",
+   "beats": 0.5,
+   "sung_after_original_ms": 29
+  },
+  {
+   "at": 66.392,
+   "lyric": "お",
+   "beats": 0.75,
+   "sung_after_original_ms": 110
+  },
+  {
+   "at": 66.792,
+   "lyric": "あ",
+   "beats": 0.5,
+   "sung_after_original_ms": 250
+  },
+  {
+   "at": 66.992,
+   "lyric": "さ",
+   "beats": 0.5,
+   "sung_after_original_ms": 221
+  },
+  {
+   "at": 67.192,
+   "lyric": "が",
+   "beats": 0.5,
+   "sung_after_original_ms": 231
+  },
+  {
+   "at": 67.392,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 222
+  },
+  {
+   "at": 67.592,
+   "lyric": "て",
+   "beats": 0.75,
+   "sung_after_original_ms": 33
+  },
+  {
+   "at": 67.892,
+   "lyric": "る",
+   "beats": 1,
+   "sung_after_original_ms": 83
+  },
+  {
+   "at": 68.592,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": -5
+  },
+  {
+   "at": 68.792,
+   "lyric": "え",
+   "beats": 0.5,
+   "sung_after_original_ms": -5
+  },
+  {
+   "at": 68.992,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": -14
+  },
+  {
+   "at": 69.192,
+   "lyric": "で",
+   "beats": 0.5,
+   "sung_after_original_ms": 16
+  },
+  {
+   "at": 69.392,
+   "lyric": "わ",
+   "beats": 0.5,
+   "sung_after_original_ms": 27
+  },
+  {
+   "at": 69.592,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 27
+  },
+  {
+   "at": 69.792,
+   "lyric": "う",
+   "beats": 0.5,
+   "sung_after_original_ms": 78
+  },
+  {
+   "at": 70.092,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": 138
+  },
+  {
+   "at": 70.292,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 114
+  },
+  {
+   "at": 70.492,
+   "lyric": "じ",
+   "beats": 0.5,
+   "sung_after_original_ms": -41
+  },
+  {
+   "at": 70.692,
+   "lyric": "た",
+   "beats": 0.5,
+   "sung_after_original_ms": -80
+  },
+  {
+   "at": 70.892,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": -110
+  },
+  {
+   "at": 71.092,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -119
+  },
+  {
+   "at": 71.292,
+   "lyric": "ん",
+   "beats": 0.5,
+   "sung_after_original_ms": -89
+  },
+  {
+   "at": 71.492,
+   "lyric": "ぐ",
+   "beats": 0.75,
+   "sung_after_original_ms": -38
+  },
+  {
+   "at": 71.992,
+   "lyric": "ほ",
+   "beats": 0.5,
+   "sung_after_original_ms": 13
+  },
+  {
+   "at": 72.192,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 63
+  },
+  {
+   "at": 72.492,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 134
+  },
+  {
+   "at": 72.692,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 144
+  },
+  {
+   "at": 72.892,
+   "lyric": "り",
+   "beats": 0.5,
+   "sung_after_original_ms": 154
+  },
+  {
+   "at": 73.092,
+   "lyric": "に",
+   "beats": 0.5,
+   "sung_after_original_ms": 125
+  },
+  {
+   "at": 73.292,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 115
+  },
+  {
+   "at": 73.492,
+   "lyric": "る",
+   "beats": 0.5,
+   "sung_after_original_ms": 111
+  },
+  {
+   "at": 73.692,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 106
+  },
+  {
+   "at": 73.892,
+   "lyric": "た",
+   "beats": 0.5,
+   "sung_after_original_ms": -153
+  },
+  {
+   "at": 74.092,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -192
+  },
+  {
+   "at": 74.692,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -61
+  },
+  {
+   "at": 74.892,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 9
+  },
+  {
+   "at": 74.992,
+   "lyric": "み",
+   "beats": 0.25,
+   "sung_after_original_ms": 20
+  },
+  {
+   "at": 75.092,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 20
+  },
+  {
+   "at": 75.192,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 30
+  },
+  {
+   "at": 75.392,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": -20
+  },
+  {
+   "at": 76.192,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -129
+  },
+  {
+   "at": 76.392,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": -88
+  },
+  {
+   "at": 76.492,
+   "lyric": "き",
+   "beats": 0.25,
+   "sung_after_original_ms": -58
+  },
+  {
+   "at": 76.592,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 76.692,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 42
+  },
+  {
+   "at": 76.792,
+   "lyric": "き",
+   "beats": 0.25,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 76.892,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 42
+  },
+  {
+   "at": 76.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 43
+  },
+  {
+   "at": 77.992,
+   "lyric": "は",
+   "beats": 0.5,
+   "sung_after_original_ms": 1
+  },
+  {
+   "at": 78.192,
+   "lyric": "な",
+   "beats": 1,
+   "sung_after_original_ms": 31
+  },
+  {
+   "at": 78.592,
+   "lyric": "れ",
+   "beats": 0.5,
+   "sung_after_original_ms": 32
+  },
+  {
+   "at": 78.792,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 33
+  },
+  {
+   "at": 78.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 43
+  },
+  {
+   "at": 79.192,
+   "lyric": "も",
+   "beats": 0.75,
+   "sung_after_original_ms": 44
+  },
+  {
+   "at": 79.592,
+   "lyric": "お",
+   "beats": 0.75,
+   "sung_after_original_ms": 114
+  },
+  {
+   "at": 79.892,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 105
+  },
+  {
+   "at": 80.392,
+   "lyric": "じ",
+   "beats": 0.5,
+   "sung_after_original_ms": 36
+  },
+  {
+   "at": 80.592,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 52
+  },
+  {
+   "at": 80.792,
+   "lyric": "し",
+   "beats": 0.25,
+   "sung_after_original_ms": 47
+  },
+  {
+   "at": 80.892,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 77
+  },
+  {
+   "at": 81.192,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 68
+  },
+  {
+   "at": 81.392,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 9
+  },
+  {
+   "at": 81.692,
+   "lyric": "り",
+   "beats": 0.75,
+   "sung_after_original_ms": 9
+  },
+  {
+   "at": 81.992,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 10
+  },
+  {
+   "at": 82.192,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": 40
+  },
+  {
+   "at": 82.392,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 101
+  },
+  {
+   "at": 82.692,
+   "lyric": "あ",
+   "beats": 0.5,
+   "sung_after_original_ms": 151
+  },
+  {
+   "at": 82.892,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 132
+  },
+  {
+   "at": 83.092,
+   "lyric": "て",
+   "beats": 1,
+   "sung_after_original_ms": 152
+  },
+  {
+   "at": 83.492,
+   "lyric": "る",
+   "beats": 0.75,
+   "sung_after_original_ms": 133
+  },
+  {
+   "at": 83.792,
+   "lyric": "よ",
+   "beats": 0.75,
+   "sung_after_original_ms": -36
+  },
+  {
+   "at": 84.292,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -75
+  },
+  {
+   "at": 84.492,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 16
+  },
+  {
+   "at": 84.592,
+   "lyric": "み",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 84.692,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 84.792,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 84.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 57
+  },
+  {
+   "at": 85.892,
+   "lyric": "も",
+   "beats": 0.25,
+   "sung_after_original_ms": -49
+  },
+  {
+   "at": 85.992,
+   "lyric": "お",
+   "beats": 0.25,
+   "sung_after_original_ms": -49
+  },
+  {
+   "at": 86.092,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": -49
+  },
+  {
+   "at": 86.192,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -58
+  },
+  {
+   "at": 86.392,
+   "lyric": "か",
+   "beats": 0.25,
+   "sung_after_original_ms": 12
+  },
+  {
+   "at": 86.492,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": -8
+  },
+  {
+   "at": 87.592,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": 21
+  },
+  {
+   "at": 87.792,
+   "lyric": "わ",
+   "beats": 0.75,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 88.092,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 102
+  },
+  {
+   "at": 88.292,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": -67
+  },
+  {
+   "at": 88.492,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -197
+  },
+  {
+   "at": 88.892,
+   "lyric": "よ",
+   "beats": 0.5,
+   "sung_after_original_ms": 74
+  },
+  {
+   "at": 89.092,
+   "lyric": "る",
+   "beats": 0.5,
+   "sung_after_original_ms": 114
+  },
+  {
+   "at": 89.292,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 115
+  },
+  {
+   "at": 89.492,
+   "lyric": "つ",
+   "beats": 0.75,
+   "sung_after_original_ms": 125
+  },
+  {
+   "at": 89.792,
+   "lyric": "づ",
+   "beats": 0.75,
+   "sung_after_original_ms": 56
+  },
+  {
+   "at": 90.092,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 7
+  },
+  {
+   "at": 90.292,
+   "lyric": "お",
+   "beats": 1,
+   "sung_after_original_ms": -23
+  },
+  {
+   "at": 90.792,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": -7
+  },
+  {
+   "at": 90.892,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -81
+  },
+  {
+   "at": 91.092,
+   "lyric": "しょ",
+   "beats": 0.75,
+   "sung_after_original_ms": -91
+  },
+  {
+   "at": 91.392,
+   "lyric": "に",
+   "beats": 0.75,
+   "sung_after_original_ms": -200
+  },
+  {
+   "at": 91.692,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -80
+  },
+  {
+   "at": 91.892,
+   "lyric": "よ",
+   "beats": 0.75,
+   "sung_after_original_ms": -19
+  },
+  {
+   "at": 92.192,
+   "lyric": "お",
+   "beats": 2,
+   "sung_after_original_ms": 51
+  },
+  {
+   "at": 94.392,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": -9
+  },
+  {
+   "at": 94.592,
+   "lyric": "や",
+   "beats": 1.25,
+   "sung_after_original_ms": -39
+  },
+  {
+   "at": 95.092,
+   "lyric": "す",
+   "beats": 0.5,
+   "sung_after_original_ms": -287
+  },
+  {
+   "at": 95.292,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -256
+  },
+  {
+   "at": 95.492,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -256
+  },
+  {
+   "at": 95.692,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": -246
+  },
+  {
+   "at": 95.892,
+   "lyric": "え",
+   "beats": 0.75,
+   "sung_after_original_ms": -105
+  },
+  {
+   "at": 96.592,
+   "lyric": "い",
+   "beats": 1,
+   "sung_after_original_ms": 31
+  },
+  {
+   "at": 96.992,
+   "lyric": "え",
+   "beats": 0.5,
+   "sung_after_original_ms": 211
+  },
+  {
+   "at": 97.192,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": 212
+  },
+  {
+   "at": 97.392,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": 192
+  },
+  {
+   "at": 97.592,
+   "lyric": "ま",
+   "beats": 0.5,
+   "sung_after_original_ms": 23
+  },
+  {
+   "at": 97.792,
+   "lyric": "ま",
+   "beats": 4.5,
+   "sung_after_original_ms": -46
+  },
+  {
+   "at": 100.092,
+   "lyric": "あ",
+   "beats": 0.5,
+   "sung_after_original_ms": -49
+  },
+  {
+   "at": 100.292,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": -39
+  },
+  {
+   "at": 100.492,
+   "lyric": "ご",
+   "beats": 0.5,
+   "sung_after_original_ms": -78
+  },
+  {
+   "at": 100.692,
+   "lyric": "ふ",
+   "beats": 3.75,
+   "sung_after_original_ms": -68
+  },
+  {
+   "at": 102.192,
+   "lyric": "ん",
+   "beats": 1.5,
+   "sung_after_original_ms": 16
+  },
+  {
+   "at": 103.392,
+   "lyric": "あ",
+   "beats": 0.5,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 103.592,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 51
+  },
+  {
+   "at": 103.792,
+   "lyric": "ご",
+   "beats": 0.5,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 103.992,
+   "lyric": "ふ",
+   "beats": 3.5,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 105.392,
+   "lyric": "ん",
+   "beats": 1.5,
+   "sung_after_original_ms": 5
+  },
+  {
+   "at": 106.692,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -59
+  },
+  {
+   "at": 106.892,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 21
+  },
+  {
+   "at": 106.992,
+   "lyric": "み",
+   "beats": 0.25,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 107.092,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 22
+  },
+  {
+   "at": 107.192,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 32
+  },
+  {
+   "at": 107.392,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 62
+  },
+  {
+   "at": 108.192,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": 21
+  },
+  {
+   "at": 108.392,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 51
+  },
+  {
+   "at": 108.492,
+   "lyric": "き",
+   "beats": 0.25,
+   "sung_after_original_ms": 51
+  },
+  {
+   "at": 108.592,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 52
+  },
+  {
+   "at": 108.692,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 62
+  },
+  {
+   "at": 108.792,
+   "lyric": "き",
+   "beats": 0.25,
+   "sung_after_original_ms": 82
+  },
+  {
+   "at": 108.892,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 52
+  },
+  {
+   "at": 108.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 33
+  },
+  {
+   "at": 109.992,
+   "lyric": "は",
+   "beats": 0.5,
+   "sung_after_original_ms": 1
+  },
+  {
+   "at": 110.192,
+   "lyric": "な",
+   "beats": 1,
+   "sung_after_original_ms": 31
+  },
+  {
+   "at": 110.592,
+   "lyric": "れ",
+   "beats": 0.5,
+   "sung_after_original_ms": 42
+  },
+  {
+   "at": 110.792,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 43
+  },
+  {
+   "at": 110.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 43
+  },
+  {
+   "at": 111.192,
+   "lyric": "も",
+   "beats": 0.75,
+   "sung_after_original_ms": 34
+  },
+  {
+   "at": 111.592,
+   "lyric": "お",
+   "beats": 0.75,
+   "sung_after_original_ms": 114
+  },
+  {
+   "at": 111.892,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 105
+  },
+  {
+   "at": 112.392,
+   "lyric": "じ",
+   "beats": 0.5,
+   "sung_after_original_ms": 46
+  },
+  {
+   "at": 112.592,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 17
+  },
+  {
+   "at": 112.792,
+   "lyric": "し",
+   "beats": 0.25,
+   "sung_after_original_ms": 37
+  },
+  {
+   "at": 112.892,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 37
+  },
+  {
+   "at": 113.192,
+   "lyric": "と",
+   "beats": 0.5,
+   "sung_after_original_ms": 18
+  },
+  {
+   "at": 113.392,
+   "lyric": "な",
+   "beats": 0.75,
+   "sung_after_original_ms": 19
+  },
+  {
+   "at": 113.692,
+   "lyric": "り",
+   "beats": 0.75,
+   "sung_after_original_ms": 29
+  },
+  {
+   "at": 113.992,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 60
+  },
+  {
+   "at": 114.192,
+   "lyric": "せ",
+   "beats": 0.5,
+   "sung_after_original_ms": 50
+  },
+  {
+   "at": 114.392,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 51
+  },
+  {
+   "at": 114.692,
+   "lyric": "あ",
+   "beats": 0.5,
+   "sung_after_original_ms": 121
+  },
+  {
+   "at": 114.892,
+   "lyric": "け",
+   "beats": 0.5,
+   "sung_after_original_ms": 122
+  },
+  {
+   "at": 115.092,
+   "lyric": "て",
+   "beats": 1,
+   "sung_after_original_ms": 142
+  },
+  {
+   "at": 115.492,
+   "lyric": "る",
+   "beats": 0.75,
+   "sung_after_original_ms": -166
+  },
+  {
+   "at": 115.792,
+   "lyric": "よ",
+   "beats": 0.75,
+   "sung_after_original_ms": -190
+  },
+  {
+   "at": 116.292,
+   "lyric": "ね",
+   "beats": 0.5,
+   "sung_after_original_ms": -65
+  },
+  {
+   "at": 116.492,
+   "lyric": "え",
+   "beats": 0.25,
+   "sung_after_original_ms": 16
+  },
+  {
+   "at": 116.592,
+   "lyric": "み",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 116.692,
+   "lyric": "て",
+   "beats": 0.25,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 116.792,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 116.992,
+   "lyric": "て",
+   "beats": 0.5,
+   "sung_after_original_ms": 47
+  },
+  {
+   "at": 117.892,
+   "lyric": "も",
+   "beats": 0.25,
+   "sung_after_original_ms": 290
+  },
+  {
+   "at": 117.992,
+   "lyric": "お",
+   "beats": 0.25,
+   "sung_after_original_ms": 290
+  },
+  {
+   "at": 118.092,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 81
+  },
+  {
+   "at": 118.192,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": 81
+  },
+  {
+   "at": 118.392,
+   "lyric": "か",
+   "beats": 0.25,
+   "sung_after_original_ms": -8
+  },
+  {
+   "at": 118.492,
+   "lyric": "い",
+   "beats": 0.5,
+   "sung_after_original_ms": -38
+  },
+  {
+   "at": 119.592,
+   "lyric": "お",
+   "beats": 0.5,
+   "sung_after_original_ms": 1
+  },
+  {
+   "at": 119.792,
+   "lyric": "わ",
+   "beats": 0.75,
+   "sung_after_original_ms": 41
+  },
+  {
+   "at": 120.092,
+   "lyric": "ら",
+   "beats": 0.5,
+   "sung_after_original_ms": 102
+  },
+  {
+   "at": 120.292,
+   "lyric": "な",
+   "beats": 0.5,
+   "sung_after_original_ms": -57
+  },
+  {
+   "at": 120.492,
+   "lyric": "い",
+   "beats": 0.75,
+   "sung_after_original_ms": -147
+  },
+  {
+   "at": 120.892,
+   "lyric": "よ",
+   "beats": 0.5,
+   "sung_after_original_ms": 84
+  },
+  {
+   "at": 121.092,
+   "lyric": "る",
+   "beats": 0.5,
+   "sung_after_original_ms": 104
+  },
+  {
+   "at": 121.292,
+   "lyric": "の",
+   "beats": 0.5,
+   "sung_after_original_ms": 110
+  },
+  {
+   "at": 121.492,
+   "lyric": "つ",
+   "beats": 0.75,
+   "sung_after_original_ms": 115
+  },
+  {
+   "at": 121.792,
+   "lyric": "づ",
+   "beats": 0.75,
+   "sung_after_original_ms": 26
+  },
+  {
+   "at": 122.092,
+   "lyric": "き",
+   "beats": 0.5,
+   "sung_after_original_ms": 131
+  },
+  {
+   "at": 122.292,
+   "lyric": "お",
+   "beats": 1,
+   "sung_after_original_ms": -23
+  },
+  {
+   "at": 122.792,
+   "lyric": "い",
+   "beats": 0.25,
+   "sung_after_original_ms": 23
+  },
+  {
+   "at": 122.892,
+   "lyric": "っ",
+   "beats": 0.5,
+   "sung_after_original_ms": -81
+  },
+  {
+   "at": 123.092,
+   "lyric": "しょ",
+   "beats": 0.75,
+   "sung_after_original_ms": -91
+  },
+  {
+   "at": 123.392,
+   "lyric": "に",
+   "beats": 0.75,
+   "sung_after_original_ms": -200
+  },
+  {
+   "at": 123.692,
+   "lyric": "み",
+   "beats": 0.5,
+   "sung_after_original_ms": -100
+  },
+  {
+   "at": 123.892,
+   "lyric": "よ",
+   "beats": 0.75,
+   "sung_after_original_ms": 31
+  },
+  {
+   "at": 124.192,
+   "lyric": "お",
+   "beats": 2,
+   "sung_after_original_ms": 71
+  }
+ ]
+}
