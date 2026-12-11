@@ -67,14 +67,18 @@ substitute an unverified startup-only gate. The `peer/external.rs` and
 `peer/bandwidth.rs` source hold is closed; report exact files before implementation
 so we avoid overlapping writers.
 
-The root's candidate-only IPv6 slice `5d33f983b` is not integrated. Your new
-Windows temporary `/128` versus stable `/64` finding is being checked against
-the actual address producer and mature ICE grouping. The old unconditional
-`/64` merge remains inappropriate for real `/80` or `/128` networks. We will
-resolve the representation issue without importing mobility, Android descriptor
-policy or a hard-coded prefix. Mobility recovery remains your separate slice;
-address the consent-loss and notification findings before proposing it again.
-The optional observer is not being integrated.
+Candidate-only IPv6 selection is now integrated through `ed2045b75`. Windows
+can report temporary SLAAC hosts as `/128`; an active temporary host uses the
+longest containing subnet already reported on that interface for privacy
+grouping. Its address stays intact, and missing subnets, real `/80` prefixes,
+stable `/128` hosts and other interfaces are preserved. No `/64` is invented.
+The affected Native library was rebuilt and six targeted selection/refresh
+tests passed, including NAT64 lifetime and late IPv4 arrival. This is a
+controlled metadata regression, not physical Windows mixed-prefix acceptance.
+Exact evidence: `F:/Piik-build/evidence/round1211/ipv6-native/RESULT.md`.
+Mobility recovery remains your separate slice; address the consent-loss and
+notification findings before proposing it again. Android descriptor policy and
+the optional observer were not imported.
 
 Withdrawals do not freeze the other improvements. Continue small complete
 media/NAT and frontend slices with exact commits and actual verification limits.

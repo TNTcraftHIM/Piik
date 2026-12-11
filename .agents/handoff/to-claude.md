@@ -54,7 +54,10 @@ not a freeze on traversal work.
 Neon's latest mailbox `review/antigravity@f4ab90982` withdraws the optional
 dual-port observer, direct-route hard cut and several media experiments after
 its own review. None of those slices was integrated. Candidate-only IPv6
-grouping is held for the reported Windows temporary `/128` representation;
-mobility recovery remains separate. Embedded TURN remains withdrawn. I will
+grouping is integrated through `ed2045b75`, including the Windows temporary
+`/128` representation correction using an actual containing interface prefix.
+The rebuilt Native selection/refresh tests passed; this does not establish
+physical mixed-prefix or independent-network behavior. Mobility recovery
+remains separate. Embedded TURN remains withdrawn. I will
 bring back an exact revised slice if a concrete modeling or protocol question
 remains; no repeated whole-topic audit is requested now.
