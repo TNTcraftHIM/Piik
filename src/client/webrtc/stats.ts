@@ -440,7 +440,7 @@ export function decodedVideoFrameSamples(
   const samples = mediaRecords(report, "receive", selector);
   // The format a section receives is one of those it negotiated, and which one is the sender's choice.
   const accepted = expected ? samples.filter(record => {
-    const codec = linkedMediaCodec(report, record, transportRecord(report, record), "video");
+    const codec = linkedMediaCodec(report, record, "video");
     const mimeType = stringValue(codec, "mimeType")?.toLowerCase(), payloadType = numberValue(codec, "payloadType");
     return stringValue(record, "mid") === expected.mid
       && expected.formats.some(format => format.mimeType.toLowerCase() === mimeType && format.payloadType === payloadType);
@@ -504,14 +504,11 @@ function linkedRemoteInbound(
 function linkedMediaCodec(
   report: RTCStatsReport,
   media: StatsRecord | null,
-  transport: StatsRecord | null,
   kind: "audio" | "video",
 ): StatsRecord | null {
   const codec = getRecord(report, stringValue(media, "codecId"));
   const mimeType = stringValue(codec, "mimeType");
   return codec?.type === "codec" &&
-    transport !== null &&
-    stringValue(codec, "transportId") === transport.id &&
     mimeType !== null &&
     new RegExp(`^${kind}\\/[A-Za-z0-9.+-]+$`, "i").test(mimeType)
     ? codec
@@ -793,7 +790,7 @@ function collectMediaMetrics(
     videoJitterBufferEmittedCount;
   previous.previousQualityLimitationDurations = qualityLimitationDurations;
 
-  const linkedCodec = linkedMediaCodec(report, media, transport, "video");
+  const linkedCodec = linkedMediaCodec(report, media, "video");
   const mediaSource =
     direction === "send" ? mediaSourceRecord(report, media) : null;
   const width = numberValue(media, "frameWidth");
@@ -874,7 +871,6 @@ function collectAudioMetrics(
   audio: StatsRecord | null,
   video: StatsRecord | null,
 ) {
-  const audioTransport = transportRecord(report, audio);
   const audioRemoteInbound =
     direction === "send"
       ? linkedRemoteInbound(report, audio, "audio")
@@ -992,12 +988,7 @@ function collectAudioMetrics(
   previous.previousAudioTotalSamplesReceived = audioTotalSamplesReceived;
   previous.previousAudioConcealedSamples = audioConcealedSamples;
   previous.previousAudioConcealmentEvents = audioConcealmentEvents;
-  const linkedAudioCodec = linkedMediaCodec(
-    report,
-    audio,
-    audioTransport,
-    "audio",
-  );
+  const linkedAudioCodec = linkedMediaCodec(report, audio, "audio");
   return {
     audioBitrateKbps,
     audioPacketLossPercent: direction === "send" ? audioSenderPacketLossPercent
