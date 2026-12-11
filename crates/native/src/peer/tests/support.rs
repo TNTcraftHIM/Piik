@@ -214,7 +214,7 @@ impl Fixture {
         let runtime = transport::Runtime::new(Some(fixed));
         let (_, demand) = watch::channel(BandwidthDemand {
             minimum_bps: 0,
-            desired_bps: Some(1_000_000),
+            desired: Bitrate::bps(1_000_000),
         });
         let (handle, _) = runtime
             .add(
@@ -639,7 +639,7 @@ pub(in crate::peer) async fn endpoint(
     let (events, rx) = mpsc::channel(256);
     let (_, demand) = watch::channel(BandwidthDemand {
         minimum_bps: 0,
-        desired_bps: Some(4_000_000),
+        desired: Bitrate::bps(4_000_000),
     });
     let (handle, _) = runtime
         .add(

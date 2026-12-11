@@ -55,11 +55,10 @@ impl Estimate {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BandwidthDemand {
     pub minimum_bps: u64,
-    // Preferred capacity to discover; None means unresolved without positive known demand.
-    pub desired_bps: Option<u64>,
+    pub desired: Bitrate,
 }
 
 fn host_candidates(
@@ -1164,7 +1163,7 @@ impl Runtime {
         let (ended, end) = watch::channel(None);
         let (_, demand) = watch::channel(BandwidthDemand {
             minimum_bps: 0,
-            desired_bps: Some(0),
+            desired: Bitrate::ZERO,
         });
         let (transport, _) = self
             .add_engine(
@@ -1357,10 +1356,9 @@ impl Runtime {
         }
         let mut rtc = config.build(stats_origin);
         let requested = *demand.borrow_and_update();
-        // An unresolved source has no evidenced probe target.
         rtc.bwe().set_bitrate(
             Bitrate::bps(requested.minimum_bps),
-            Bitrate::bps(requested.desired_bps.unwrap_or(0)),
+            requested.desired,
         );
         #[cfg(not(target_os = "android"))]
         let refresh = if !local_input && self.fixed.is_none() {
@@ -2944,7 +2942,7 @@ impl Engine {
             let demand = *self.demand.borrow_and_update();
             self.rtc.bwe().set_bitrate(
                 Bitrate::bps(demand.minimum_bps),
-                Bitrate::bps(demand.desired_bps.unwrap_or(0)),
+                demand.desired,
             );
         }
         loop {
