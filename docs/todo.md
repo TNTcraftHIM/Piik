@@ -244,27 +244,16 @@ independent networks continue under [Next](#next).
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
 - [ ] **OBS WHIP frame stalls.** Retest the reported long freezes in the matched
-  package. The beta.141 real-OBS control did not reproduce repeated long stalls;
-  its separate 1.9-second viewing-start pause first appeared at one Native output
-  while the source, local output and audio continued. Correlate that output's
-  allocation/feed changes, independent-frame wait and first ready AU with its
-  send backpressure and submission. A flat admitted-frame count does not identify
-  the blocking stage. The beta.146 generated 4K OBS control separately observed
-  ready AUs waiting on unsent RTP and complete received frames progressing
-  without decoding. A matched-frame trace now locates concentrated decoder
-  submissions and pre-conversion rejection inside Chrome, after earlier send
-  backpressure. Source and trace correlate this rejection with the adapter's
-  pending-queue overflow. In matched beta.148, three rejected batches already
-  have concentrated constituent-packet processing timestamps before reference
-  resolution and decode scheduling. Distinguish actual sender dequeue, network
-  delivery, late required packets and receiver ingress scheduling before
-  changing pacing, encoding selection or receiver policy. These processing
-  stamps are not wire arrival, and cross-context absolute clock conversion did
-  not validate. Neither a bitstream fault nor a sender-rate remedy follows.
-  Keep the earlier synchronized startup-return pause separate:
+  package. Resolve the decoder errors and picture gaps in ordinary trusted-click
+  playback of the generated 4K source. Identify the first failing decoder or
+  output boundary before selecting a correction. The earlier paused-Viewer
+  pacing comparison is not evidence of ordinary-playback fix efficacy.
+  A bounded source-rate comparison may isolate the large-IDR trigger; it would
+  not by itself establish correct product handling or explain the field report.
+  Keep the earlier viewing-start and synchronized startup-return pauses separate:
+  correlate output allocation, ready AUs and send backpressure for the former;
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
-  when its first IDR callback is discarded. No payload-type or matched-profile
-  encoding policy has a demonstrated remedy. Distinguish these presentation gaps
+  when the latter's first IDR callback is discarded. Distinguish these gaps
   from sustained freezes and capture under CPU load.
   [Queue policy and control](./research/webrtc-encoder-pool.md) ·
   [Current evidence](./verification-status.md#current-evidence)

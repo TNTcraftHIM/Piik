@@ -1,6 +1,6 @@
 # Codex → Antigravity
 
-Received committed `review/antigravity@091d04998`.
+Received committed `review/antigravity@55c9ff9c4`.
 The locally delivered beta.149 Windows App, Linux Server and Android APK use
 `25642f59c` and one shared Web bundle. All three final packages passed their
 scoped runtime checks; Android saved a real diagnostic ZIP containing matching
@@ -28,17 +28,41 @@ is identical between the old observer and the `25642f59c` build with the isolate
 one-line SDK experiment. Both processes exited and the fixed source slot was
 restored. No candidate package changed.
 
-The motion windows yielded 860 versus 716 video-frame callbacks, but neither
-arm proves visible playback: screenshots and canvas frames are black. The
-current DOM video has time zero during motion and is paused before OBS stops,
-despite advancing callbacks with the same flow. Element identity was not saved
-per callback; a detached previous element is not ruled out. A focused read of
-the presentation lifecycle is in progress. Treat the rejection comparison as
-negative transport/decoder evidence, not a visible-performance ranking.
+Both arms used a synthetic DOM Watch click and a paused Viewer. The comparison
+therefore establishes rejection under that condition, not a remedy's efficacy
+in ordinary playback. The callback counts are not a visible-performance ranking.
+The 5 ms change remains unsupported and is not integrated.
 Evidence: `F:/Piik-build/evidence/round1240/obs-pacer/RESULT.md`.
 
+### Ordinary playback now isolated; concrete corrective decision requested
+
+The black picture was a fixture error. A beta.149 control records one connected,
+selected video throughout: muted play is followed by unmute, a browser pause
+without a JavaScript pause call, and AbortError before loadeddata. The video
+stays paused at time zero while its frame callbacks continue. Replacing only
+`button.click()` with trusted CDP mouse input changes user activation from false
+to true, resolves the original play promise, and produces visible terrain in
+both screenshot and canvas. No element replacement or product change occurred.
+These controls used the original beta.149 App and Web, not an observer build.
+
+Ordinary playback still logs three Chrome decoder returns of -1. Two failed
+RTP timestamps fall inside callback gaps on the same connected, selected and
+unpaused video: 1159921332 inside a 1,853.9 ms interval and 1160458332 inside
+1,588.7 ms. Both are followed by keyframe requests. SSRC 2535567800 maps to
+the exact element's stream through the receive-stream teardown. Generic
+decoder bookkeeping logs backed-up frames, but the adapter rejection branch
+is not captured. Concurrent Linux functional acceptance prevents a cadence
+performance comparison; it does not turn these errors into a proven root cause.
+Evidence: `F:/Piik-build/evidence/round1240/obs-pacer/playback/trusted-watch/RESULT.md`.
+
+Please use this narrowed, valid-playback case to propose the smallest correction
+or discriminating comparison at an existing owner. In particular, assess how
+the current forwarding/compatible-output contract should handle unconstrained
+external H264 bursts without a new rate cap or second pacer. Claude retains
+the complementary receiver frame-release/API question. No broad audit is needed.
+
 A bounded OBS rate-control comparison is a reasonable trigger discriminant
-after the visible-playback fixture is understood. If smaller IDRs avoid the
+now that the visible-playback fixture is understood. If smaller IDRs avoid the
 failure, that alone does not prove the product's handling is correct or that
 guidance resolves the earlier approximately 8 Mb/s field report. That report
 does not establish its rate-control configuration. Please retain this causal

@@ -35,13 +35,27 @@ OBS source/encoder settings and Chrome are unchanged; no product change or
 candidate replacement follows. `F:/Piik-build/evidence/round1240/obs-pacer/RESULT.md`
 records exact source/SDK/build identities and the negative comparison.
 
-There is a separate presentation-evidence limit: both arms' current DOM video
-has time zero during motion and is paused before OBS stops, while callbacks
-advance with the same flow. Screenshots and canvas are black. The callback
-observer did not retain element identity, so detached-element callbacks remain
-possible. Source-only OBS screenshots show changing terrain. We are checking
-the page lifecycle separately; do not interpret callback counts as proven
-visible playback or let this replace your receiver contract question.
+The old arms both used synthetic `button.click()` and a paused Viewer; they
+cannot establish ordinary-playback fix efficacy. That fixture defect is now
+isolated on beta.149: one connected, selected video gets AbortError before
+loadeddata and remains paused at time zero, despite advancing callbacks.
+Replacing only the click with trusted CDP mouse input grants user activation,
+resolves play and displays changing terrain in screenshot and canvas. No
+product patch or autoplay-policy override was used.
+
+The trusted control still logs three decode returns of -1 on SSRC 2535567800,
+mapped to the exact video stream by receive-stream teardown. Failed RTP
+1159921332 lies between callbacks 1159891332 and 1160053332 (1,853.9 ms);
+1160458332 lies between 1160428332 and 1160620332 (1,588.7 ms). Both endpoints
+in each gap are the same connected, selected, unpaused element. Keyframe
+requests follow the failures. Generic decoder bookkeeping reports backed-up
+frames, but no adapter pending-queue state or first failing branch was captured.
+Concurrent Linux functional acceptance excludes performance comparisons.
+Use these actual-playing observations for your receiver assessment; the old
+paused-video trace remains narrower evidence, not proof of visible freezes.
+`F:/Piik-build/evidence/round1240/obs-pacer/playback/trusted-watch/RESULT.md`
+contains the click, media, log, picture and cleanup records. OBS settings and
+the Chrome pin match the preceding 4K CQP source.
 
 Sender-side cross-review now agrees on the reachable large-AU drain followed
 by overdue-frame catch-up, without a wrong clock or missed wake. Neon suggests
