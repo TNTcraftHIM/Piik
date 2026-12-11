@@ -1406,3 +1406,424 @@ fn hosted_transit_pair_survives_room_manager_session_expiry_until_revoked() {
     set_preference(&mut net, manager, &room, false);
     assert_no_payload(&net, writer);
 }
+
+fn command_at(net: &mut RoomNetwork, connection: Uuid, value: Value, now: u64) {
+    accepted(net.command_at(connection, value, now));
+}
+
+fn expire(net: &mut RoomNetwork, now: u64) -> usize {
+    let effects = net.authority.expire(now);
+    let delivered = net.deliver(effects);
+    let count = delivered.events.len();
+    accepted(delivered);
+    count
+}
+
+fn confirm_hop_at(net: &mut RoomNetwork, endpoints: [Uuid; 2], pair_id: Uuid, now: u64) {
+    for socket in endpoints {
+        assert!(net
+            .state(socket)
+            .pairs
+            .iter()
+            .any(|pair| pair.id == pair_id));
+        command_at(
+            net,
+            socket,
+            json!({"type":"link_state","pairId":pair_id,"state":"connected"}),
+            now,
+        );
+    }
+}
+
+#[test]
+fn rejected_direct_screen_recovers_make_before_break_while_service_forwarding_is_active() {
+    let mut net = RoomNetwork::new();
+    let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+    let source = join(&mut net, host, false);
+    join(&mut net, viewer, false);
+    let relay = join(&mut net, service, true);
+    let room = private_room(&mut net, host, viewer);
+    let effects = register_service(&mut net, Some(relay)).unwrap();
+    accepted(net.deliver(effects));
+    let picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+    let service_flow = pair(&net, viewer, relay)
+        .incoming
+        .iter()
+        .find(|flow| flow.publication_id == picture && flow.selected)
+        .expect("service screen flow is selected")
+        .id;
+
+    expire(&mut net, 100 + 4_999);
+    assert!(
+        net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source),
+        "rejected direct pair must not retry before cooldown"
+    );
+    assert!(pair(&net, viewer, relay)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == service_flow && flow.selected));
+
+    let retry_at = 100 + 5_000;
+    expire(&mut net, retry_at);
+    let retried = net
+        .state(viewer)
+        .pairs
+        .iter()
+        .find(|pair| pair.peer_id == source)
+        .expect("rejected direct pair should retry after cooldown while routed via service")
+        .clone();
+    assert!(retried.incoming.is_empty());
+    assert!(pair(&net, viewer, relay)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == service_flow && flow.selected));
+
+    confirm_hop_at(&mut net, [host, viewer], retried.id, retry_at);
+    assert!(pair(&net, viewer, relay)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == service_flow && flow.selected));
+    let shadow = pair(&net, viewer, source)
+        .incoming
+        .iter()
+        .find(|flow| flow.publication_id == picture && !flow.selected)
+        .expect("confirmed direct pair prepares a shadow flow alongside the active service flow")
+        .id;
+
+    command_at(
+        &mut net,
+        viewer,
+        json!({"type":"flow_state","pairId":retried.id,"flowId":shadow,"state":"decoded"}),
+        retry_at,
+    );
+    assert!(pair(&net, viewer, relay)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == service_flow && flow.selected));
+    assert!(pair(&net, viewer, source)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == shadow && !flow.selected));
+
+    command_at(
+        &mut net,
+        viewer,
+        json!({"type":"flow_state","pairId":retried.id,"flowId":shadow,"state":"switch_ready"}),
+        retry_at,
+    );
+    assert!(pair(&net, viewer, source)
+        .incoming
+        .iter()
+        .any(|flow| flow.id == shadow && flow.selected));
+    assert_no_payload(&net, service);
+    assert_eq!(topology(&mut net, host, &room).transit_session, None);
+}
+
+#[test]
+fn rejected_direct_recovery_continues_past_failures_shares_in_flight_pair_and_retires() {
+    // Continued service playback across 4 failed retries, then direct recovery succeeds on attempt #5
+    // (beyond the removed 3-attempt cutoff) with make-before-break promotion.
+    {
+        let mut net = RoomNetwork::new();
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let effects = register_service(&mut net, Some(relay)).unwrap();
+        accepted(net.deliver(effects));
+        let picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+        let service_flow = pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && flow.selected)
+            .unwrap()
+            .id;
+
+        let mut now = 100;
+        for _ in 0..4 {
+            expire(&mut net, now + 4_999);
+            assert!(net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
+            assert!(pair(&net, viewer, relay)
+                .incoming
+                .iter()
+                .any(|flow| flow.id == service_flow && flow.selected));
+
+            now += 5_000;
+            expire(&mut net, now);
+            let retried = pair(&net, viewer, source);
+            assert!(pair(&net, viewer, relay)
+                .incoming
+                .iter()
+                .any(|flow| flow.id == service_flow && flow.selected));
+            command_at(
+                &mut net,
+                viewer,
+                json!({"type":"link_state","pairId":retried.id,"state":"failed"}),
+                now,
+            );
+            assert!(pair(&net, viewer, relay)
+                .incoming
+                .iter()
+                .any(|flow| flow.id == service_flow && flow.selected));
+        }
+
+        // Attempt #5 succeeds and promotes make-before-break.
+        now += 5_000;
+        expire(&mut net, now);
+        let retried = pair(&net, viewer, source);
+        confirm_hop_at(&mut net, [host, viewer], retried.id, now);
+        let shadow = pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture && !flow.selected)
+            .expect("attempt #5 should prepare direct shadow flow")
+            .id;
+        assert!(pair(&net, viewer, relay)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == service_flow && flow.selected));
+        command_at(
+            &mut net,
+            viewer,
+            json!({"type":"flow_state","pairId":retried.id,"flowId":shadow,"state":"switch_ready"}),
+            now,
+        );
+        assert!(pair(&net, viewer, source)
+            .incoming
+            .iter()
+            .any(|flow| flow.id == shadow && flow.selected));
+        assert_no_payload(&net, service);
+        assert_eq!(topology(&mut net, host, &room).transit_session, None);
+    }
+
+    // Second screen subscription arriving during an in-flight optional retry retains the exact
+    // pair ID and in-flight attempt — even if the first screen unsubscribes while the second waits.
+    {
+        let mut net = RoomNetwork::new();
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let effects = register_service(&mut net, Some(relay)).unwrap();
+        accepted(net.deliver(effects));
+        let screen1 = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+
+        let retry_at = 100 + 5_000;
+        expire(&mut net, retry_at);
+        let in_flight_id = pair(&net, viewer, source).id;
+
+        // Publish and subscribe to a second screen on the same (source, viewer) pair while
+        // in_flight_id is still pending (server leg is not yet carrying screen2).
+        let screen2 = screen(&mut net, host, viewer, &room);
+        assert_ne!(screen1, screen2);
+        assert_eq!(
+            pair(&net, viewer, source).id,
+            in_flight_id,
+            "second subscription must retain the exact in-flight pair ID"
+        );
+
+        // Unsubscribing screen1 while screen2 still waits keeps the same pair ID alive.
+        command_at(
+            &mut net,
+            viewer,
+            json!({"type":"subscribe","publicationId":screen1,"enabled":false}),
+            retry_at + 10,
+        );
+        assert_eq!(
+            pair(&net, viewer, source).id,
+            in_flight_id,
+            "promoted waiting subscription must keep the in-flight pair ID after screen1 ends"
+        );
+    }
+
+    // Unsubscribing, pausing, or leaving retires direct recovery cleanly.
+    for action in ["unsubscribe", "pause", "leave"] {
+        let mut net = RoomNetwork::new();
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        let viewer_session = join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let effects = register_service(&mut net, Some(relay)).unwrap();
+        accepted(net.deliver(effects));
+        let picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+        if action == "unsubscribe" {
+            command(
+                &mut net,
+                viewer,
+                json!({"type":"subscribe","publicationId":picture,"enabled":false}),
+            );
+        } else if action == "pause" {
+            command(
+                &mut net,
+                host,
+                json!({"type":"set_paused","publicationId":picture,"paused":true}),
+            );
+        } else {
+            command(&mut net, viewer, json!({"type":"leave"}));
+        }
+        assert_eq!(expire(&mut net, u64::MAX), 0);
+        if action != "leave" {
+            assert!(net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
+        }
+        assert!(net.state(host).pairs.iter().all(|pair| pair.peer_id != viewer_session));
+    }
+
+    // TransitMode::Required admits zero direct retry pairs (both natively and on transition).
+    {
+        let mut net = RoomNetwork::new();
+        let required = TransitPolicy::uniform(TransitMode::Required);
+        net.authority.set_transit_policy(required);
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let effects = register_service_kinds(&mut net, Some(relay), required).unwrap();
+        accepted(net.deliver(effects));
+        set_preference(&mut net, host, &room, true);
+        let picture = screen(&mut net, host, viewer, &room);
+        confirm_service_path(&mut net, service, host, viewer);
+        prove_service_screen(&mut net, viewer, service, source, relay, picture);
+        assert_eq!(expire(&mut net, u64::MAX), 0);
+        assert!(net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
+    }
+    {
+        let mut net = RoomNetwork::new();
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let effects = register_service(&mut net, Some(relay)).unwrap();
+        accepted(net.deliver(effects));
+        let _picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+        let effects = register_service_kinds(
+            &mut net,
+            Some(relay),
+            TransitPolicy::uniform(TransitMode::Required),
+        )
+        .unwrap();
+        accepted(net.deliver(effects));
+        assert_eq!(expire(&mut net, u64::MAX), 0);
+        assert!(net.state(viewer).pairs.iter().all(|pair| pair.peer_id != source));
+    }
+
+    // Per-endpoint concurrency: at most 1 optional direct-recovery attempt on source at a time,
+    // without timer spinning, serializing the 2nd viewer immediately once the 1st resolves.
+    {
+        let mut net = RoomNetwork::new();
+        let [host, viewer1, viewer2, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        let receiver1 = join(&mut net, viewer1, false);
+        let receiver2 = join(&mut net, viewer2, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer1);
+        let invite = net
+            .command(host, json!({"type":"room_invite","roomId":room,"requestId":"invite-2"}))
+            .events
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                Event::Reply { room_id: Some(_), result: ReplyResult::Invite { key }, .. } => Some(key),
+                _ => None,
+            })
+            .unwrap();
+        command(
+            &mut net,
+            viewer2,
+            json!({"type":"enter_room","roomId":room,"inviteKey":invite}),
+        );
+        let effects = register_service(&mut net, Some(relay)).unwrap();
+        accepted(net.deliver(effects));
+        set_preference(&mut net, host, &room, true);
+        let picture = screen(&mut net, host, viewer1, &room);
+        command(
+            &mut net,
+            viewer2,
+            json!({"type":"subscribe","publicationId":picture,"enabled":true}),
+        );
+        for viewer in [viewer1, viewer2] {
+            let direct = pair(&net, viewer, source);
+            command(
+                &mut net,
+                viewer,
+                json!({"type":"link_state","pairId":direct.id,"state":"failed"}),
+            );
+        }
+        confirm_service_path(&mut net, service, host, viewer1);
+        let relay_v2 = pair(&net, viewer2, relay).id;
+        confirm_hop(&mut net, [service, viewer2], relay_v2);
+        prove_service_screen(&mut net, viewer1, service, source, relay, picture);
+        let v2_out = pair(&net, viewer2, relay);
+        let v2_flow = v2_out
+            .incoming
+            .iter()
+            .find(|flow| flow.publication_id == picture)
+            .expect("second viewer receives service screen")
+            .id;
+        command(
+            &mut net,
+            viewer2,
+            json!({"type":"flow_state","pairId":v2_out.id,"flowId":v2_flow,"state":"decoded"}),
+        );
+        if let Some(peer_pair) = net
+            .state(viewer1)
+            .pairs
+            .iter()
+            .find(|pair| pair.peer_id == receiver2)
+            .map(|pair| pair.id)
+        {
+            command(
+                &mut net,
+                viewer1,
+                json!({"type":"link_state","pairId":peer_pair,"state":"failed"}),
+            );
+        }
+
+        expire(&mut net, 100 + 4_999);
+        assert!(net.state(viewer1).pairs.iter().all(|pair| pair.peer_id != source));
+        assert!(net.state(viewer2).pairs.iter().all(|pair| pair.peer_id != source));
+
+        let retry_at = 100 + 5_000;
+        expire(&mut net, retry_at);
+        let viewers = [(viewer1, receiver1), (viewer2, receiver2)];
+        let admitted: Vec<_> = viewers
+            .iter()
+            .copied()
+            .filter(|&(conn, _)| net.state(conn).pairs.iter().any(|pair| pair.peer_id == source))
+            .collect();
+        assert_eq!(admitted.len(), 1, "at most one optional direct retry on source at a time");
+        let (first_conn, _) = admitted[0];
+        let (second_conn, _) = viewers
+            .into_iter()
+            .find(|&(conn, _)| conn != first_conn)
+            .unwrap();
+        assert!(net.state(second_conn).pairs.iter().all(|pair| pair.peer_id != source));
+
+        // Second viewer is already due while source is busy: retry timer must not spin.
+        assert_eq!(expire(&mut net, retry_at + 1), 0);
+        assert!(net.state(second_conn).pairs.iter().all(|pair| pair.peer_id != source));
+
+        // Resolving the first viewer immediately admits the waiting second viewer without expire().
+        let first_pair = pair(&net, first_conn, source).id;
+        confirm_hop_at(&mut net, [host, first_conn], first_pair, retry_at + 100);
+        assert!(
+            net.state(second_conn).pairs.iter().any(|pair| pair.peer_id == source),
+            "second viewer's direct recovery should start immediately once source is no longer busy"
+        );
+
+        // Canceling an in-flight direct retry (unsubscribe mid-attempt) retires it cleanly and
+        // restores the prior failure so standby does not re-admit the rejected direct pair.
+        command(
+            &mut net,
+            second_conn,
+            json!({"type":"subscribe","publicationId":picture,"enabled":false}),
+        );
+        assert!(
+            net.state(second_conn).pairs.iter().all(|pair| pair.peer_id != source),
+            "canceling an in-flight direct retry must not let standby immediately re-open it"
+        );
+    }
+}

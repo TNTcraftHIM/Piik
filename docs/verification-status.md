@@ -7,6 +7,14 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
+  keep fallback playback selected through repeated direct-pair failures and
+  promote a later success only after receiver proof. They also cover overlapping
+  screen subscriptions and retirement when the recovery demand ends.
+  The affected Core library and service-transit tests were rebuilt; these
+  deterministic controls do not establish live RTC or independent-network
+  presentation.
+
 - **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
   Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP
   entry. The App-to-App flow retained the original H264; the App's own WebView
@@ -74,13 +82,15 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.145 packages share one frozen revision and Web bundle. Final-package
+  beta.146 packages share frozen revision `0cda68d1f` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
-  served resources and normal exit, and Android startup, App link, room creation
-  and normal stop on API 35 x86_64 with WebView 124. ARM64 passed package checks
-  only. The unchanged media paths reuse the earlier controls below; the separate
-  processing-attribution control records the scope of the new return correction
-  [below](#windows-and-android).
+  served resources and normal exit, and Android startup, App link, room creation,
+  message submission, the same message after WebView reload, and normal stop on
+  API 35 x86_64 with WebView 124. ARM64 passed package checks only. Core, Native,
+  Server, platform entry points and the pinned SDK rebuilt from this source.
+  The package checks do not extend the focused traversal and SDK controls above
+  into independent-network or real OBS field acceptance. Earlier media controls
+  retain their stated revisions and scope below.
   The beta.144 final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
   resources and normal exit, and Android startup, App link, committed conversation

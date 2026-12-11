@@ -1,110 +1,110 @@
 <p align="center"><img src="./docs/assets/brand-mark.svg" width="64" height="64" alt="Piik mascot"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>Share the good stuff.</strong><br>Private screen sharing for you and up to 20 friends.</p>
+<p align="center"><strong>Share the good stuff.</strong><br>A free, open-source, self-hosted living room for friends to talk, watch, and share screens.</p>
 <p align="center">
   <a href="https://piik.tv">Website</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">Download</a> ·
   <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">AtomGit mirror</a> ·
   <a href="https://demo.piik.tv">Use online</a> ·
-  <a href="https://piik.tv/docs/?lang=en">Documentation</a>
+  <a href="./docs/guide/README.md">Documentation</a>
 </p>
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-36564f?style=flat-square" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/viewers-up_to_20-36564f?style=flat-square" alt="Up to 20 viewers">
   <img src="https://img.shields.io/badge/media-P2P_first-36564f?style=flat-square" alt="P2P-first media">
+  <img src="https://img.shields.io/badge/join-in_a_browser-36564f?style=flat-square" alt="Join in a browser">
 </p>
 <p align="center">English · <a href="./README.zh-CN.md">简体中文</a></p>
 
-Piik is a free, open-source screen sharing tool for private live streams with
-friends: games, movie nights, drawings and photos. Choose what to share and send
-an invitation. Your friends watch in their browsers. You can also self-host Piik
-on your own server.
+Piik is a free, open-source, self-hosted place for friends to talk, watch, and
+share their screens—P2P first. Run a persistent channel with multiple rooms from
+**Piik App** or **Piik Server**, send a room link, and friends join right in
+their browsers.
 
 <details open>
 <summary>A little room · Show / hide animation</summary>
 
-<p align="center"><img src="./site/assets/living-room.svg" width="720" height="472" alt="A host with a gold crown switches between a gamepad, paintbrush, camera and remote as friends watch games, drawings, photos and a film."></p>
+<p align="center"><img src="./site/assets/living-room.svg" width="720" height="472" alt="A room owner with a gold crown switches between a gamepad, paintbrush, camera and remote as friends watch games, drawings, photos and a film."></p>
 
 </details>
 
 [Features](#features) · [Get started](#get-started) · [Self-hosting](#self-hosting) · [Contributing](#contributing)
 
+> This branch prepares Piik 3.0. The public demo and downloads still use 2.x until cutover.
+
 ## Features
 
-- **Watch without installing.** Friends join by invitation in a desktop or mobile browser.
-- **Share from Piik App or an existing Piik site.** Choose a screen, window, browser tab or camera; available sources and audio depend on the platform.
-- **Direct connections first.** Media travels between participants where possible (P2P). Piik Server can provide SFU fallback.
-- **Rooms you control.** Invitations, room codes and optional room passwords, for one host and up to 20 viewers.
-- **Talk and chat together.** Join room voice, send messages and reactions, or enable on-screen chat.
-- **Hand control to friends.** Share an App window or screen and approve remote control. Allow friends to play together with shared keyboard/mouse or supported gamepads; take control back at any time. [Remote control and playing together](https://piik.tv/docs/remote-control.html).
-- **Flexible viewing.** Light and dark themes, playback controls, picture-in-picture and a connection topology view.
-- **One program to host a site.** Web UI, room management and optional media forwarding are packaged together.
+- **Channels and persistent rooms.** Organize hangouts into multiple rooms inside a channel, with room links, QR codes, optional room passwords, private rooms, and saved chat history.
+- **Join with a link in any browser.** Friends open a room link on desktop or mobile with no installation or registration; **Piik App** adds local channel hosting, native capture, and remote control.
+- **Multi-screen P2P sharing.** Several friends can share in the same room at once—application windows, whole screens, browser tabs, cameras, webpage videos, or **OBS WHIP**—with participants sharing forwarding load automatically and optional **server forwarding** on self-hosted servers.
+- **Always-on room voice.** Join voice independently in any room (even before anyone shares), with per-user volume, noise suppression, push-to-talk, keyboard shortcuts, and an optional pop-out room window.
+- **Chat, reactions, and file attachments.** Persistent Markdown chat, replies, `@` mentions, on-screen chat, live couch reactions, and P2P image/file sharing.
+- **Watch together.** Synchronize webpage videos with shared play, pause, seek, and speed—playing directly from the website or forwarding from the sharer's App. [Watch a webpage video together](./docs/guide/sharing.md#watch-a-webpage-video-together)
+- **Remote control and local co-play.** Share an App window or screen, approve friends to control your keyboard/mouse or connect Xbox 360 virtual gamepads on Windows, and take control back at any time. [Control a friend's computer and play together](./docs/guide/remote-control.md)
+- **Self-hosted your way.** Host directly from **Piik App** (temporary **Public address**, your own reverse proxy, or **Local network**), or run an always-on **Piik Server** from a single packaged binary or Docker Compose.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/room-en-dark.png">
-    <img src="./docs/assets/room-en-light.png" width="860" alt="Piik room: a shared game, playback controls, chat and friends on a sofa. The host wears a small gold crown.">
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/guide/channel-room.en.dark.png">
+    <img src="./docs/assets/guide/channel-room.en.png" width="860" alt="Piik 3.0 channel room: room list, chat history, voice controls, Start sharing, couch presence, and user list.">
   </picture><br>
-  <sub>Interface preview · Sample room with a generated game scene</sub>
+  <sub>Interface preview · Sample Piik 3.0 channel room</sub>
 </p>
 
 ## Get started
 
-These steps use the published **2.x** release. If you received a 3.0 test package or invitation, see [Piik 3.0 test documentation](./docs/guide/README.md).
+**To join a friend's room:** open the room link in your browser (enter the room
+password if asked). Select **Watch** beside any shared picture—if the browser
+pauses playback, select **Play on this device**. You can chat or select **Join
+voice** even before anyone shares.
 
-**To watch:** open the invitation your friend sends you. Select **Play** if the
-picture does not start automatically.
+**To host a channel and share:** download **Piik App** (a package starting with
+`piik-app`), or try the public online channel in your browser.
 
-**To share:** download **Piik App** to get started. To share without installing,
-you can also create a room in the online version.
-
-| Start here | What you need to do |
+| Start here | What to do |
 | --- | --- |
-| [Use Piik online](https://demo.piik.tv) | Share from a desktop browser, or choose Camera on a phone with browser camera support. |
-| [Download Piik App](https://piik.tv/#download) | Extract the desktop package or install the mobile app, open Piik, choose **Public invite**, then **Open Piik**. |
+| [Download Piik App](https://piik.tv/#download) | Extract the desktop package (`piik-app.exe` / `Piik App.app` / `./piik-app`) or install the Android APK, select **Start**, then **Create your first room**. |
+| [Use Piik online](https://demo.piik.tv) | Open in a desktop or mobile browser to share with **Browser** or **Camera** right away (P2P-only). |
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="Choose a screen, send an invitation, watch together."></p>
 
-1. Select **Start sharing**, then choose the picture and audio to share.
-2. Under **Admission**, select **Copy** and send it to your friends. Keep the sharing tab open.
+1. When the invitation opens, select **Copy room link** and send it to your friends (or let them scan the QR code).
+2. In the room, select **Start sharing** and pick a window, screen, browser source, camera, webpage video, or OBS.
+3. Select **Join voice** anytime to talk together—each friend joins independently, with or without screen sharing.
 
-Open **Interact → Voice** to talk together, with or without picture sharing.
-The Host opens voice; everyone joins to listen and chooses when to turn on their microphone.
+Piik follows your browser language across Simplified Chinese, English,
+Traditional Chinese, Japanese, and Korean; switch languages anytime in
+**Personal settings** (or **More options** on the App launcher). On the launcher,
+**Change settings** lets you switch between **Public address** (**Automatic**
+temporary address or **Existing address** behind your reverse proxy) and **Local
+network** (LAN or virtual LAN). Keep Piik App running while friends use rooms
+hosted on your device, or connect it to an existing channel via **App** at the
+top right.
 
-Piik uses your browser's language when supported and falls back to English.
-Use **中** or **EN** in the header. Open the dropdown beside them for more
-languages or **Visual only**.
-The App can create a local room or temporary public invitation, and stays
-available to supply capture for an approved site. Keep it running while sharing.
+[Get started](./docs/guide/getting-started.md) · [Share and watch](./docs/guide/sharing.md) · [Chat and voice](./docs/guide/room-tools.md) · [Remote control](./docs/guide/remote-control.md) · [Troubleshooting](./docs/guide/troubleshooting.md) · [Network checks](./docs/guide/network.md)
 
-[Your first Piik room](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/getting-started.md) · [Troubleshooting](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/troubleshooting.md)
+Browser capture, microphone access, and remote control require HTTPS or
+`localhost`. Automatic public addresses and `demo.piik.tv` use P2P media and
+need a usable UDP path between participants; for campus networks, strict NAT, or
+virtual LANs, see [Advanced network checks](./docs/guide/network.md).
 
-Choose a download beginning with **`piik-app`**. The guide covers installation,
-source selection and invitations.
-
-Browser capture requires HTTPS or `localhost`.
-The App's temporary public link and the online version use P2P and need a usable
-UDP connection between participants. For campus
-networks, failed media connections or virtual LANs, see [Advanced network checks](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/guide/network.md).
+> Looking for the 2.x maintenance release? See [`v2.8.2`](https://github.com/TNTcraftHIM/Piik/tree/v2.8.2) (2.x and 3.0 run separately; see [keeping 2.x and 3.0 installations separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
 
 ## Self-hosting
 
-This branch develops the internal **3.0 Rust Server**. Use [its startup and
-deployment instructions](./crates/server/README.md#run) with a matching
-Server and Web package. Published 2.x users should follow the
-[2.x self-hosting guide](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md).
+Run your own always-on **Piik Server** (single packaged Rust binary + Web assets,
+or Docker Compose) for a permanent channel under your own domain.
 
-<p><a href="./crates/server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="Deploy the 3.0 Rust Server with Docker Compose"></a></p>
+<p><a href="./crates/server/README.md#public-origin-and-udp"><img src="https://img.shields.io/badge/Deploy_with-Docker_Compose-2764c4?style=for-the-badge&amp;logo=docker&amp;logoColor=white" alt="Deploy Piik Server with Docker Compose"></a></p>
 
-For a local 3.0 trial, follow the
-[packaged Server steps](./crates/server/README.md#packaged-server).
+For a quick local trial, follow the [packaged Server steps](./crates/server/README.md#packaged-server).
+For production, [Public origin and UDP](./crates/server/README.md#public-origin-and-udp)
+and [Server release and recovery](./docs/deployment.md) cover HTTPS, fixed media
+UDP, backups, and upgrades. `piik-server` reads process environment variables
+directly (it does not auto-load `.env`). Server forwarding is optional and off by
+default; once enabled on the server, room owners can turn on **Use server
+forwarding** under **Room settings → Network**. [Server forwarding settings](./crates/server/README.md#server-forwarding)
 
-The [3.0 deployment steps](./crates/server/README.md#public-origin-and-udp)
-cover HTTPS, fixed media UDP and public address mapping. Rust reads the process
-environment; it does not load `.env` automatically. Server forwarding is optional
-and off by default. [Server forwarding settings](./crates/server/README.md#server-forwarding)
-
-[**3.0 Server setup →**](./crates/server/README.md#run) · [Environment template](./deploy/container/.env.example) · [Run from source](./docs/README.md#run-from-source)
+[**Deployment guide →**](./docs/deployment.md) · [Server reference](./crates/server/README.md#run) · [Environment template](./deploy/container/.env.example) · [Run from source](./docs/README.md#run-from-source)
 
 ## Contributing
 
