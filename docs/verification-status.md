@@ -8,27 +8,33 @@ Delivery readiness and published 2.x verification have separate records.
 ## Current Evidence
 
 - **Diagnostic lifecycle.** The matched beta.148 App and page retained Native
-  outgoing audio/video statistics and their original flow, publication, pair and
-  connection identities after ordinary Stop watching while the pair remained
-  live. A same-profile App restart/export preserved those records and sequence
-  numbers. Browser receive statistics remained separate from Native send
+  incoming and outgoing audio/video statistics and their original flow,
+  publication, pair and connection identities after ordinary Stop watching
+  while the pair remained live. A same-profile App restart/export preserved
+  those records and sequence numbers. Native receive records matched the
+  downstream assignment's input flow;
+  Browser receive statistics remained separate from Native transport
   measurements. Independent frame callbacks and the rendered picture established
   presentation; unavailable audio decode counts remained distinct from measured
   zero video drops. The earlier beta.147 control also retained a failed invitation
-  attempt. These local controls do not establish grant recovery, audible output
-  or network handoff.
+  attempt. These local controls do not establish separate Native App endpoint
+  coverage, preparation-grant recovery, audible output or network handoff.
 
 - **Direct recovery during server forwarding.** Core controls at `d0cab93b2`
   keep fallback playback selected through repeated direct-pair failures and
   promote a later success only after receiver proof. They also cover overlapping
   screen subscriptions and retirement when the recovery demand ends.
   The affected Core library and service-transit tests were rebuilt.
-  The matched beta.146 Linux package then retained Server playback during an
+  The matched beta.148 Linux package retained Server playback during an
   actual Browser direct-pair failure under a controlled UDP filter. After its
-  removal, a new direct pair connected in 5.56 seconds and decoded in 6.32.
-  That candidate decoded 239 frames but did not report switch readiness before
-  withdrawal; the Server route kept playing. This establishes live RTC retry,
-  not completed promotion, Server retirement or independent-network recovery.
+  removal, the first direct media trial decoded but remained below the playing
+  picture's quality and expired. A later trial reused that connected pair with
+  a fresh flow and received `SwitchReady`; both endpoints then retired their old
+  Server flows. The selected 640×360 picture continued advancing, with visible
+  composed output and no reported freeze/pause in the final sample. This
+  establishes live RTC retry, repeated media trials and completed handoff in
+  the local control. Independent networks and shared-pair concurrent demand
+  remain unverified by this run.
 
 - **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
   Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP

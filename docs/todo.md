@@ -46,6 +46,13 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Media-reader control authority.** Reproduce whether manifest resources
+  or redirects can deliver protected local App control data to a media receiver,
+  using disposable state and generated data. Trace the read authority through
+  resource registration, delivery and the target interface before selecting a
+  correction. Preserve ordinary launcher reads, cross-origin CDN media and
+  explicitly selected LAN sources; address reachability alone does not establish
+  authorization. Complete this review before public release.
 - [ ] **Diagnostic field coverage.** Extend the
   [matched local lifecycle](./verification-status.md#current-evidence) to
   retained grants and Native-owned receive paths on separate endpoints.
@@ -126,8 +133,9 @@ independent networks continue under [Next](#next).
   preparation regrant on retained pairs across signaling
   recovery and the first attempt after a network change, preserving the working
   RTC and current demand.
-  Field-test continued direct-pair retries after a rejected first attempt while
-  fallback media is playing, including shared-pair demand and retirement.
+  Field-test the locally verified direct-pair retries, repeated media trials and
+  receiver-proved handoff from Server forwarding, including shared-pair demand
+  and retirement.
   Retain the playing route until receiver proof accepts an alternative.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
@@ -614,11 +622,9 @@ independent networks continue under [Next](#next).
   the actual startup, clone and pool paths. Compare pooled and ordinary
   Host/relay delivery at matching quality, separating sender encoding from
   receiver and measurement cost.
-  Before integrating the pending pool optimization, prevent renewed warm-group
-  key requests when only the statistics object changes but admission evidence
-  remains unchanged. The corrected unused-preparation expiry and retained
-  warm selection already pass their focused lifecycle controls.
-  Keep the writer's in-flight commit and healthy incumbent intact.
+  Field-test ordinary-first pooling and retained warm selections with real
+  browser keyframe metadata and changing allocations, preserving the writer's
+  in-flight commit and healthy incumbent.
   Verify received-encoding reuse through the existing output owner, including
   compatible payload mapping, keyframe recovery and source retirement, before
   turning the isolated legacy-API H264 proof into a product path.

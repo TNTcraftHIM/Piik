@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Free, open-source, self-hosted rooms for friends to talk, watch, and share screens. P2P-first multi-screen sharing, room voice, chat, and remote control in a browser."
+      content="Free, open-source group chat &amp; screen sharing for friends — self-hosted voice, chat, watch-together &amp; co-play in a browser."
     />
-    <meta name="theme-color" content="#f4f3ef" />
+    <meta name="theme-color" content="#f3f5f8" />
     <title>Piik — Free, open-source screen sharing</title>
     <link rel="canonical" href="https://piik.tv/" />
     <meta property="og:type" content="website" />
@@ -16,7 +16,7 @@
     <meta property="og:title" content="Piik — Free, open-source screen sharing" />
     <meta
       property="og:description"
-      content="Free, open-source, self-hosted rooms for friends to talk, watch, and share screens. P2P-first multi-screen sharing, room voice, chat, and remote control in a browser."
+      content="Free, open-source group chat &amp; screen sharing for friends — self-hosted voice, chat, watch-together &amp; co-play in a browser."
     />
     <meta property="og:url" content="https://piik.tv/" />
     <meta property="og:image" content="https://piik.tv/assets/og-card.png" />
@@ -30,7 +30,7 @@
     <meta name="twitter:title" content="Piik — Free, open-source screen sharing" />
     <meta
       name="twitter:description"
-      content="Free, open-source, self-hosted rooms for friends to talk, watch, and share screens. P2P-first multi-screen sharing, room voice, chat, and remote control in a browser."
+      content="Free, open-source group chat &amp; screen sharing for friends — self-hosted voice, chat, watch-together &amp; co-play in a browser."
     />
     <meta name="twitter:image" content="https://piik.tv/assets/og-card.png" />
     <link rel="icon" href="./favicon.ico" />
@@ -43,7 +43,10 @@
         if (theme !== 'system' && theme !== 'light' && theme !== 'dark') {
           try { theme = localStorage.getItem('piik:ui-theme'); } catch {}
         }
-        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        const meta = dark && document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = '#242a34';
       })();
     </script>
     <link rel="stylesheet" href="./styles.css" />
@@ -54,11 +57,11 @@
     <a class="skip-link" href="#main"><span lang="en">Skip to content</span><span lang="zh-CN">跳到正文</span></a>
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <symbol id="tv-mark" viewBox="0 0 32 32">
-        <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m11 4 5 4 5-4" />
-          <rect x="4" y="8" width="24" height="18" rx="4" />
-          <circle cx="11.5" cy="16.5" r="1.25" fill="currentColor" stroke="none" />
-          <path d="M19 17c1.5-1.8 3.2-1.8 4.7 0M10 29l2-3m10 3-2-3" />
+        <g fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.4 3.6 16 7.8 21.6 3.6" />
+          <rect x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4" />
+          <circle cx="11.4" cy="17.5" r="1.85" fill="currentColor" stroke="none" />
+          <path d="M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0M9.8 29.2 12 26m10.2 3.2L20 26" />
         </g>
       </symbol>
       <symbol id="download-mark" viewBox="0 0 24 24">
@@ -105,8 +108,8 @@
             ><span lang="zh-CN">来，看点<br /><span class="highlight">好康的。</span></span>
           </h1>
           <p class="hero-description">
-            <span lang="en">A great play. A movie night. Photos from your trip.<br />A self-hosted living room for friends to talk, watch, and share screens.</span
-            ><span lang="zh-CN">游戏高光、周末电影、旅行照片。<br />在自己的频道里开间房，和朋友一起看、一起聊。</span>
+            <span lang="en">A great play. A movie night. Photos from your trip.<br />Open-source, self-hosted group chat &amp; screen sharing for friends.</span
+            ><span lang="zh-CN">游戏高光、周末电影、旅行照片。<br />免费开源、可自托管的朋友语音频道。</span>
           </p>
           <div class="hero-actions">
             <a class="lr-btn is-primary button" href="#download"
@@ -118,8 +121,8 @@
             >
           </div>
           <p class="hero-note">
-            <span lang="en">Persistent rooms, P2P-first multi-screen sharing, voice, chat and files. Friends join with a link in any browser.</span
-            ><span lang="zh-CN">多房间常驻频道，P2P 优先的多人共享画面、房间语音、聊天与文件。朋友点开链接，浏览器就能加入。</span>
+            <span lang="en">Watch screens, talk, chat, and play together in persistent rooms. No accounts, no installs — send a link, join in any browser.</span
+            ><span lang="zh-CN">看画面、开麦聊、一起玩，常驻房间随时回来。免注册、免安装，发个链接，浏览器点开即进。</span>
           </p>
           <div class="film-actions">
             <a class="film-link" href="./film/" data-film-link>

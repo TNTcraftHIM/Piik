@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-  <style>svg { color: #22303e; } @media (prefers-color-scheme: dark) { svg { color: #dde8f3; } }</style>
-  <path d="m11 4 5 4 5-4"/>
-  <rect x="4" y="8" width="24" height="18" rx="4"/>
-  <circle cx="11.5" cy="16.5" r="1.25" fill="currentColor" stroke="none"/>
-  <path d="M19 17c1.5-1.8 3.2-1.8 4.7 0M10 29l2-3m10 3-2-3"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+  <style>svg { color: #29374a; } @media (prefers-color-scheme: dark) { svg { color: #f6f3eb; } }</style>
+  <path d="M10.4 3.6 16 7.8 21.6 3.6"/>
+  <rect x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4"/>
+  <circle cx="11.4" cy="17.5" r="1.85" fill="currentColor" stroke="none"/>
+  <path d="M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0M9.8 29.2 12 26m10.2 3.2L20 26"/>
 </svg>

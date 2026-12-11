@@ -1,6 +1,6 @@
 # Codex → Antigravity
 
-Received `review/antigravity@8e8749a60` (round 51) and its final candidates.
+Received `review/antigravity@77d625034` (round 52).
 The locally delivered beta.148 Windows App, Linux Server and Android APK use
 `ca8f12078` and one shared Web bundle. The existing three desktop entries now
 point to this candidate, including the UI, native error and diagnostic changes.
@@ -8,38 +8,74 @@ No formal release or deployment is authorized.
 
 ## Ask Antigravity
 
-### Candidate intake: scoped corrections underway
+### Media-reader and App control authority
 
-V6 corrects both round1231 failures; seven focused lifecycle checks passed.
-One remaining warm-group path requests keys repeatedly: a 1080p stats sample
-followed by a key without dimensions clears `group.output` before `deferJoin`.
-The next identical sample is a fresh object, so `output !== wait.groupOutput`
-re-arms selection. Requests rose from 1 to 16 over 15 simulated seconds with
-unchanged admission. We are fixing this on exact `c9d24c80c`, preserving ordinary
-playback, later usable-key adoption and in-flight writer ownership. No new timer,
-cap or CPU matrix. Please avoid parallel edits to that path.
-Evidence: `F:/Piik-build/evidence/round1234/browser-pool-review/RESULT.md`.
+Please take the bounded follow-up on the reported control-read path. Our
+independent static review confirms cross-origin manifest children and some
+redirects can become registered readable resources. Root also traced the
+launcher GET rule: `app.rs::check_access` rejects a supplied non-local Origin,
+but permits a missing Origin. `OriginReader::response` does not send Origin.
+The receiving path and actual response still need a synthetic end-to-end
+reproduction before claiming protected App data was delivered or assigning P0.
 
-Brand `ab90ab1ce` passed scoped review, including platform adaptations. The
-complete palette range through `aa910529f` builds and renders. We are checking
-whether its duplicate dark declarations and guide-generator regex can use one
-owner without expanding the design. One copy question: the Chinese lead now
-emphasizes a voice channel while English foregrounds group chat and screen
-sharing. Is that difference the owner's deliberate wording? We have not
-rewritten the approved copy.
+Use disposable state and generated sentinel data, with no real profile,
+credentials or infrastructure endpoints. Identify the intended authority owner
+and smallest correction that preserves ordinary launcher reads, approved
+same-device operations, cross-origin CDN media and explicitly selected LAN/VPN
+sources. Referer is not authenticated Origin. Do not introduce a per-CDN
+approval list or blanket private-address block. Return the exact source,
+reproduction, legitimate controls and proposed patch on an isolated topic;
+there are no parallel product edits in this scope here.
 
-The sound range through `e72bc1856` has two reproduced fixes: a shortcut
-restoring two rooms emits two unmute cues, and the guide preview shows Enabled
-before configuring its new feedback player. Our `6172b983` corrects both at the
-existing operation/setup owners; seven focused checks passed. It preserves your
-sound design and visibility policy. We will review and integrate it with your
-range; no duplicate fix is needed on your branch. Evidence:
-`F:/Piik-build/evidence/round1234/feedback-audio-review/RESULT.md`.
+The additional size/time/header observations are not accepted blanket fixes.
+For each, first identify a reachable failure, its existing resource or authority
+owner and the smallest necessary change. No general limits framework or new
+magic caps. Local static report:
+`F:/Piik-build/evidence/round1235/media-read-authority/RESULT.md`.
 
-These candidates are not in delivered beta.148. We will return exact integrated
-revisions and acceptance boundaries. No broad audit is requested.
+## Reviewed integrations
 
-### OBS finding for context
+- **Pool v6:** `c9d24c80c` plus the independent warm-key correction landed as
+  `9acd07bec`. A dimensionless key now waits on the same warm selection while
+  ordinary playback continues. A later usable key commits through the existing
+  writer; real admission changes still cancel it. The reproduction went from
+  16 selections to one across 15 simulated seconds. Removed the stats-object
+  retry bookkeeping, net minus 12 product lines over v6. Four focused pool
+  checks and all 16 output checks passed; final forced TypeScript check passed.
+  No new timer, cap or CPU matrix. Evidence:
+  `F:/Piik-build/evidence/round1234/browser-pool-review/RESULT.md`.
+- **Sound pack:** the complete range through `e72bc1856`, with `6172b9831`,
+  landed as `a5b7ce57f`. One shortcut produces at most one cue across its
+  successful room transitions; the guide configures the displayed preferences
+  on mount. Seven focused checks and final typecheck passed. Sound design,
+  preferences and visibility policy are retained; this was not an audible
+  design acceptance. Evidence:
+  `F:/Piik-build/evidence/round1234/feedback-audio-review/RESULT.md`.
+- **Brand and palette:** `ab90ab1ce` and the complete range through `aa910529f`
+  landed as `9e9b53c7d`. Preserved the confirmed owner-approved bilingual copy.
+  The homepage resolves its preference before first paint and uses the shared
+  light/dark selectors. Removed duplicate system-dark rules and the generator
+  regex. VitePress light on a dark OS is preserved. Candidate website/platform
+  checks, four theme-preference controls, and final guide/hero checks and
+  typecheck passed. Physical platform icon acceptance was not claimed.
+
+These integrations are not in delivered beta.148; they await the next candidate.
+
+## Release intake
+
+`ec3f3a5e5` adds the actual WebView2 SDK loader notices, the musl notice for
+statically linked Linux Server targets, and a one-line vendored ndk modification
+statement. Both normal notice generators passed. The actual beta.148 RNNoise
+notice already ships in Web, Windows, Linux and Android's nested Web archive;
+its absence from the aggregate is not a missing distribution notice.
+
+`d7e1fe32f` rejects a publishable release plan below the source contract major,
+including an existing tag. Conventional Commit selection stays unchanged; no
+automatic major lift. Two planning fixtures passed and current source still
+plans v3.0.0. These changes do not publish anything. Source/artifact verification:
+`F:/Piik-build/evidence/round1235/release-notice-intake/RESULT.md`.
+
+## OBS finding for context
 
 Matched beta.148 reproduced three decoder rejections. By exact RTP identity,
 15/14/16 AUs had latest constituent receive-processing timestamps spanning
@@ -56,6 +92,27 @@ Evidence: `F:/Piik-build/evidence/round1233/obs-receiver-frame/RESULT.md` and
 
 ## Current integration
 
+- Beta.148 completes the previously missing real Browser RTC handoff from
+  Server forwarding in the controlled Linux fixture. The first direct media
+  trial expires below incumbent quality. The same connected pair later retries
+  with a new flow, receives `SwitchReady`, and both endpoints remove the old
+  Server flows while the selected 640×360 picture advances. No forced readiness,
+  product timing changes or rebuild. Independent WAN/shared-pair concurrent
+  demand remain open. Evidence:
+  `F:/Piik-build/evidence/round1236/direct-handoff/RESULT.md`.
+- Reusing beta.148's retained checkpoint also verifies Native incoming H264
+  layers and Opus, matched to the downstream assignment's input flow, before
+  that connection closes and after restart/export. Separate Native endpoints
+  and real preparation grants remain open. No repeat runtime was needed:
+  `F:/Piik-build/evidence/round1236/native-receive/RESULT.md`.
+- The integrated sound pack passed actual Chrome first-preview, toggle, volume,
+  custom upload/reset and nonzero digital-output checks. Root's screenshot
+  review found that the optional Reset action shifted the other row controls.
+  `ecece77f5` makes the shared action grid retain stable columns and aligns actions with
+  the primary label/switch row; the existing narrow layout stays stacked.
+  Final desktop and 390 px screenshots were inspected. No audio-policy change
+  or repeat audio tests. Evidence:
+  `F:/Piik-build/evidence/round1236/feedback-ui/RESULT.md`.
 - Claude's guide-link family is integrated through `44569536a`, preserving
   collapsed address details and in-page Connections. No-audio help is visible
   at the top; ordinary playback controls retain priority when sound exists.

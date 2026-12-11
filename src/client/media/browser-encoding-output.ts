@@ -26,7 +26,7 @@ export interface BrowserEncodingOutputSnapshot {
 }
 
 type Queue = { producerId: string; frames: RTCEncodedVideoFrame[]; needKey: boolean; requestKey: () => Promise<void>; onIncompatible: () => void };
-type Selection = { queue: Queue; onSelected: () => void; accept: (metadata: RTCEncodedVideoFrameMetadata) => boolean };
+type Selection = { queue: Queue; onSelected: () => void; accept: (metadata: RTCEncodedVideoFrameMetadata) => boolean | "wait" };
 // Bound pending encoded data; a lost dependency chain resumes on a fresh key.
 const MAX_QUEUED_FRAMES = 4;
 
@@ -51,6 +51,7 @@ export class BrowserEncodingOutput {
   private ownKey: (() => Promise<void>) | undefined;
   private raw: false | "key" | true = false;
   private paused = false;
+  private awaitingCarrierResizeKey = false;
   private epoch = 0;
   private readonly sample = { frames: 0, width: null as number | null, height: null as number | null,
     lastProducerId: null as string | null };
@@ -122,9 +123,18 @@ export class BrowserEncodingOutput {
     this.track.requestFrame();
   }
 
+  beginCarrierSwitch(): void {
+    if (!this.abort.signal.aborted && !this.paused) this.awaitingCarrierResizeKey = true;
+  }
+
+  cancelCarrierSwitch(): void {
+    this.awaitingCarrierResizeKey = false;
+  }
+
   passthrough(requestKey: () => Promise<void>): void {
     if (this.abort.signal.aborted) return;
     this.epoch++;
+    this.awaitingCarrierResizeKey = false;
     this.current = undefined; this.pending = undefined; this.carrier = undefined;
     this.raw = "key";
     debugEvent("encoding-pool", "ordinary-requested", this.identity);
@@ -138,6 +148,7 @@ export class BrowserEncodingOutput {
     this.track.enabled = !paused;
     debugEvent("encoding-pool", "paused", { ...this.identity, paused });
     this.epoch++;
+    this.awaitingCarrierResizeKey = false;
     this.carrier = undefined;
     if (this.raw) this.raw = "key";
     for (const queue of new Set([this.current, this.pending?.queue])) if (queue) {
@@ -152,6 +163,7 @@ export class BrowserEncodingOutput {
   dispose(): void {
     if (this.abort.signal.aborted) return;
     this.epoch++;
+    this.awaitingCarrierResizeKey = false;
     this.current = undefined; this.pending = undefined; this.carrier = undefined; this.ownKey = undefined;
     this.abort.abort();
     this.track.stop();
@@ -165,9 +177,17 @@ export class BrowserEncodingOutput {
       await this.writing;
       if (this.abort.signal.aborted || this.paused || this.epoch !== epoch) return;
     }
+    let ownRecovery = frame.type === "key";
+    if (this.awaitingCarrierResizeKey) {
+      const { width, height } = frame.getMetadata();
+      if (width === BROWSER_CARRIER_SIZE && height === BROWSER_CARRIER_SIZE) {
+        this.awaitingCarrierResizeKey = false;
+        if (ownRecovery) ownRecovery = false;
+      }
+    }
     // Coalescing keeps the newest clock, but must not overwrite a recovery
     // request received while the previous output write is still pending.
-    this.carrier = { frame, recovery: frame.type === "key" || this.carrier?.recovery === true };
+    this.carrier = { frame, recovery: ownRecovery || this.carrier?.recovery === true };
     const writing = this.drain();
     if (this.raw) await writing;
   }
@@ -178,10 +198,18 @@ export class BrowserEncodingOutput {
       let selection = this.pending?.queue.frames[0]?.type === "key" ? this.pending : undefined;
       // Preparation is not commitment: validate the actual key while the old
       // stream is still intact, before consuming either queue or writing bytes.
-      if (selection && selection.queue !== this.current && !selection.accept(selection.queue.frames[0]!.getMetadata())) {
-        debugEvent("encoding-pool", "selection-rejected", { ...this.identity, producerId: selection.queue.producerId });
-        this.pending = undefined;
-        selection = undefined;
+      if (selection && selection.queue !== this.current) {
+        const decision = selection.accept(selection.queue.frames[0]!.getMetadata());
+        if (decision !== true) {
+          if (decision === "wait") {
+            selection.queue.frames.length = 0;
+            selection.queue.needKey = true;
+          } else {
+            debugEvent("encoding-pool", "selection-rejected", { ...this.identity, producerId: selection.queue.producerId });
+            this.pending = undefined;
+          }
+          selection = undefined;
+        }
       }
       const { frame: own, recovery } = this.carrier;
       // A carrier key can be a remote PLI. Only an accepted candidate key can

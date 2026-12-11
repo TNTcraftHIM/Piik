@@ -1,6 +1,6 @@
 <p align="center"><img src="./docs/assets/brand-mark.svg" width="64" height="64" alt="Piik 吉祥物"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>来，看点<br>好康的。</strong><br>免费开源、可自托管的朋友客厅——共享画面、房间语音、一起看电影。</p>
+<p align="center"><strong>来，看点<br>好康的。</strong><br>免费开源、可自托管的朋友语音频道——看画面、开麦聊、一起玩。</p>
 <p align="center">
   <a href="https://piik.tv/?lang=zh-CN">官网</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">下载</a> ·
@@ -9,15 +9,13 @@
   <a href="./docs/guide/README.zh-CN.md">文档中心</a>
 </p>
 <p align="center">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-36564f?style=flat-square" alt="MIT 许可"></a>
-  <img src="https://img.shields.io/badge/media-P2P_first-36564f?style=flat-square" alt="优先使用 P2P 连接">
-  <img src="https://img.shields.io/badge/join-in_a_browser-36564f?style=flat-square" alt="浏览器即可加入">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2765ce?style=flat-square" alt="MIT 许可"></a>
+  <img src="https://img.shields.io/badge/media-P2P_first-2765ce?style=flat-square" alt="优先使用 P2P 连接">
+  <img src="https://img.shields.io/badge/join-in_a_browser-2765ce?style=flat-square" alt="浏览器即可加入">
 </p>
 <p align="center"><a href="./README.md">English</a> · 简体中文</p>
 
-Piik 是一个免费开源、可自托管的朋友客厅：多房间频道、P2P 优先的多人屏幕共享、
-房间语音、聊天与文件分享。用 **Piik App** 或 **Piik Server** 启动自己的频道，
-把房间链接发给朋友，对方用浏览器就能加入。
+Piik 是一个免费开源、可自托管的朋友语音频道：用 **Piik App** 或 **Piik Server** 开一间常驻频道，和朋友共享画面、开麦聊天、同步观影与远程同乐。免注册、免安装，把房间链接发给朋友，对方用浏览器就能加入。
 
 <details open>
 <summary>客厅小剧场 · 展开 / 收起动画</summary>

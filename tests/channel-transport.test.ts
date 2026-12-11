@@ -3,7 +3,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelSignal, PictureSignal } from "../src/client/channel/protocol";
 import { ChannelTransport } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
-import type { BrowserEncodingPool, BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
+import { BrowserEncodingPool, type BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
+import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-producer";
 import { videoQualitySettingsEqual, type VideoSenderProfile } from "../src/client/media/quality";
 import { automaticVideoCodecPreference, manualVideoCodecPreference, type BetterVideoCodec, type BrowserVideoCodecPreference } from "../src/client/webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
@@ -1279,3 +1280,646 @@ test("receiver admits incoming picture offer without a decoder prediction when t
     expect(answered.picture).toEqual({ ...offered, state: "accepted" });
   } finally { transport.close(); }
 });
+
+/** Real ChannelTransport + BrowserEncodingPool + BrowserEncodingOutput harness with keyed video frames and source audio. */
+function livePoolTransportHarness(codecs: RTCRtpCodec[] = [vp8]) {
+  vi.useFakeTimers();
+  vi.spyOn(encodingOutput, "supportsBrowserEncoding").mockReturnValue(true);
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs }) });
+  const carrierTracks: Array<{ requestFrame: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
+  vi.stubGlobal("document", { createElement: () => ({
+    width: 0, height: 0,
+    getContext: () => ({ fillStyle: "", fillRect: () => undefined }),
+    captureStream: () => {
+      const carrierTrack = {
+        kind: "video", readyState: "live", enabled: true, contentHint: "",
+        stop: vi.fn(), requestFrame: vi.fn(), getSettings: () => ({ width: 16, height: 16 }),
+      };
+      carrierTracks.push(carrierTrack);
+      return { getVideoTracks: () => [carrierTrack] };
+    },
+  }) });
+  vi.stubGlobal("RTCEncodedVideoFrame", class {
+    readonly data: ArrayBuffer;
+    readonly type: RTCEncodedVideoFrame["type"];
+    readonly timestamp: number;
+    constructor(private readonly frame: RTCEncodedVideoFrame, options?: { metadata: { rtpTimestamp: number } }) {
+      this.data = frame.data.slice(0);
+      this.type = frame.type;
+      this.timestamp = options?.metadata.rtpTimestamp ?? frame.timestamp;
+    }
+    getMetadata() { return this.frame.getMetadata(); }
+  });
+  vi.stubGlobal("MediaStream", class {
+    readonly id = crypto.randomUUID();
+    constructor(private tracks: MediaStreamTrack[] = []) {}
+    getTracks() { return [...this.tracks]; }
+    getVideoTracks() { return this.tracks.filter(item => item.kind === "video"); }
+    addTrack(item: MediaStreamTrack) { this.tracks.push(item); }
+    removeTrack(item: MediaStreamTrack) { this.tracks = this.tracks.filter(current => current !== item); }
+  });
+
+  type MockFrame = RTCEncodedVideoFrame;
+  const makeFrame = (width: number, height: number, type: RTCEncodedVideoFrame["type"], timestamp: number, payloadType = 96): MockFrame => ({
+    type, timestamp, data: new ArrayBuffer(16), getMetadata: () => ({ width, height, payloadType }),
+  } as unknown as MockFrame);
+
+  const producers = new Map<BrowserEncodingProducer, {
+    onFrame: (frame: RTCEncodedVideoFrame) => void;
+    budget: number; bytes: number; frames: number; fps: number;
+  }>();
+  vi.spyOn(BrowserEncodingProducer.prototype, "start").mockImplementation(async function (this: BrowserEncodingProducer, budget) {
+    const onFrame = (this as unknown as { onFrame: (frame: RTCEncodedVideoFrame) => void }).onFrame;
+    producers.set(this, { onFrame, budget: budget!, bytes: 0, frames: 0, fps: 30 });
+  });
+  vi.spyOn(BrowserEncodingProducer.prototype, "report").mockImplementation(async function (this: BrowserEncodingProducer) {
+    const row = producers.get(this)!;
+    row.bytes += row.fps > 0 ? 62_500 : 0;
+    row.frames += row.fps / 2;
+    return new Map([
+      ["video", { id: "video", timestamp: Date.now(), type: "outbound-rtp", kind: "video", codecId: "codec",
+        bytesSent: row.bytes, framesEncoded: row.frames, frameWidth: 1920, frameHeight: 1080,
+        targetBitrate: row.budget, qualityLimitationReason: "none" }],
+      ["codec", { id: "codec", timestamp: Date.now(), type: "codec", ...codecs[0] }],
+    ]) as unknown as RTCStatsReport;
+  });
+  vi.spyOn(BrowserEncodingProducer.prototype, "requestKey").mockResolvedValue();
+  vi.spyOn(BrowserEncodingProducer.prototype, "update").mockImplementation(async function (this: BrowserEncodingProducer, _profile, budget) {
+    producers.get(this)!.budget = budget;
+  });
+  vi.spyOn(BrowserEncodingProducer.prototype, "setPaused").mockImplementation(() => undefined);
+  vi.spyOn(BrowserEncodingProducer.prototype, "dispose").mockImplementation(() => undefined);
+
+  type WireSender = {
+    track: MediaStreamTrack | null;
+    stream?: MediaStream;
+    setStreams(): void;
+    replaceTrack: ReturnType<typeof vi.fn<(next: MediaStreamTrack | null) => Promise<void>>>;
+    getParameters: ReturnType<typeof vi.fn<() => RTCRtpSendParameters>>;
+    setParameters: ReturnType<typeof vi.fn<(next: RTCRtpSendParameters) => Promise<void>>>;
+    getStats: ReturnType<typeof vi.fn<() => Promise<RTCStatsReport>>>;
+    createEncodedStreams: () => { readable: ReadableStream<MockFrame>; writable: WritableStream<MockFrame> };
+    written: MockFrame[];
+    emitOwnFrame: (frame: MockFrame) => Promise<void>;
+    framesEncoded: number;
+  };
+  vi.stubGlobal("RTCPeerConnection", class extends EventTarget {
+    signalingState = "stable";
+    connectionState = "connected";
+    localDescription?: RTCSessionDescriptionInit;
+    private transceivers: Array<{ sender: WireSender; receiver: { track: { kind: string } }; mid: string | null;
+      currentDirection?: RTCRtpTransceiverDirection; setCodecPreferences: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> = [];
+    addTransceiver = vi.fn((media: MediaStreamTrack | "video", init: RTCRtpTransceiverInit) => {
+      let parameters: Omit<RTCRtpSendParameters, "codecs" | "headerExtensions" | "rtcp" | "transactionId"> = { encodings: init.sendEncodings ?? [{}] };
+      const pipe = new TransformStream<MockFrame>();
+      const writer = pipe.writable.getWriter();
+      const written: MockFrame[] = [];
+      const sender: WireSender = {
+        track: typeof media === "string" ? null : media,
+        stream: init.streams?.[0],
+        setStreams() {},
+        replaceTrack: vi.fn(async (next: MediaStreamTrack | null) => { sender.track = next; }),
+        getParameters: vi.fn((): RTCRtpSendParameters => ({
+          ...parameters, transactionId: "tx", headerExtensions: [], rtcp: {},
+          encodings: parameters.encodings.map(entry => ({ ...entry })),
+          codecs: codecs.map((entry, index) => ({ payloadType: 96 + index, ...entry })),
+        })),
+        setParameters: vi.fn(async ({ codecs: _, ...next }: RTCRtpSendParameters) => { parameters = next; }),
+        getStats: vi.fn(async () => new Map([
+          ["video", { id: "video", timestamp: Date.now(), type: "outbound-rtp", kind: "video", codecId: "codec",
+            active: true, targetBitrate: 5_000_000, frameWidth: 1920, frameHeight: 1080, framesPerSecond: 30,
+            framesEncoded: sender.framesEncoded }],
+          ["codec", { id: "codec", timestamp: Date.now(), type: "codec", ...codecs[0] }],
+        ]) as unknown as RTCStatsReport),
+        createEncodedStreams: () => ({
+          readable: pipe.readable,
+          writable: new WritableStream<MockFrame>({ write: (value) => { written.push(value); } }),
+        }),
+        written,
+        emitOwnFrame: async (value: MockFrame) => {
+          await writer.write(value);
+          await vi.advanceTimersByTimeAsync(0);
+        },
+        framesEncoded: 0,
+      };
+      const transceiver = {
+        sender, receiver: { track: { kind: typeof media === "string" ? media : media.kind } },
+        mid: null as string | null, currentDirection: init.direction as RTCRtpTransceiverDirection | undefined,
+        setCodecPreferences: vi.fn(),
+        stop: vi.fn(() => { transceiver.currentDirection = "stopped"; sender.track = null; }),
+      };
+      this.transceivers.push(transceiver);
+      return transceiver;
+    });
+    getTransceivers() { return [...this.transceivers]; }
+    getSenders() { return this.transceivers.map(item => item.sender); }
+    getReceivers() { return this.transceivers.map(item => item.receiver); }
+    removeTrack(sender: { track: MediaStreamTrack | null }) { sender.track = null; }
+    async setRemoteDescription(value: RTCSessionDescriptionInit) {
+      if (value.type === "answer") this.signalingState = "stable";
+    }
+    async createAnswer() { return { type: "answer", sdp: "answer" }; }
+    async setLocalDescription(value: RTCSessionDescriptionInit) {
+      this.localDescription = value;
+      if (value.type === "offer") {
+        this.signalingState = "have-local-offer";
+        this.getTransceivers().forEach((transceiver, index) => { transceiver.mid ??= String(index); });
+      }
+    }
+    async createOffer() { return { type: "offer", sdp: "offer" }; }
+    close() {}
+  });
+
+  const makeVideoTrack = (id = "video"): MediaStreamTrack => {
+    const clone = () => Object.assign(new EventTarget(), {
+      id: `${id}-clone`, kind: "video", readyState: "live", enabled: true, contentHint: "motion",
+      clone, stop: vi.fn(), getSettings: () => ({ width: 1920, height: 1080 }),
+      applyConstraints: vi.fn(async () => undefined),
+    });
+    return clone() as unknown as MediaStreamTrack;
+  };
+  const makeAudioTrack = (id = "audio"): MediaStreamTrack => Object.assign(new EventTarget(), {
+    id, kind: "audio", readyState: "live", enabled: true, contentHint: "music",
+    stop: vi.fn(), getSettings: () => ({}),
+  }) as unknown as MediaStreamTrack;
+
+  const pool = new BrowserEncodingPool();
+  const profile: VideoSenderProfile = {
+    resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000,
+    degradationPreference: "balanced",
+  };
+  const createPeer = (video: MediaStreamTrack, audio: MediaStreamTrack) => {
+    const outgoingFailed = vi.fn(), failed = vi.fn();
+    let transport!: ChannelTransport;
+    transport = new ChannelTransport({
+      polite: true, iceServers: [], videoPool: pool,
+      send(signal) {
+        if (signal.description?.type === "offer") {
+          queueMicrotask(() => transport.signal({
+            exchangeId: signal.exchangeId,
+            description: { type: "answer", sdp: "answer" },
+          }));
+        }
+      },
+      receive() {}, connected() {}, roomData() {},
+      failed, outgoingFailed,
+    });
+    transport.setOutgoing(new Map([
+      ["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile }],
+    ]));
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    const videoSender = transport.pc.getSenders()[0] as unknown as WireSender;
+    const audioSender = transport.pc.getSenders()[1] as unknown as WireSender;
+    const carrierTrack = carrierTracks.at(-1)!;
+    return { transport, videoSender, audioSender, carrierTrack, outgoingFailed, failed };
+  };
+
+  return { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer };
+}
+
+test.each(["replace-refused", "mismatch", "restore-failed"] as const)(
+  "failed optional carrier adoption preserves ordinary track, sender parameters and audio when restorable (%s)",
+  async (mode) => {
+    const { pool, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+    const video = makeVideoTrack(), audio = makeAudioTrack();
+    const peerA = createPeer(video, audio);
+    const peerB = createPeer(video, audio);
+    try {
+      peerA.videoSender.framesEncoded = 5;
+      peerB.videoSender.framesEncoded = 5;
+      await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+      await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const ordinaryTrack = peerA.videoSender.track;
+      expect(ordinaryTrack?.getSettings().width).toBe(1920);
+      expect(peerA.audioSender.track).toBe(audio);
+      expect(producers.size).toBe(1);
+      const [producer, row] = [...producers][0];
+
+      if (mode === "replace-refused") {
+        peerA.videoSender.replaceTrack.mockRejectedValueOnce(new Error("carrier track swap refused"));
+      } else if (mode === "mismatch") {
+        const realSet = peerA.videoSender.setParameters.getMockImplementation()!;
+        peerA.videoSender.setParameters.mockImplementationOnce(async (next: RTCRtpSendParameters) => {
+          const partial = structuredClone(next);
+          partial.encodings[0].scaleResolutionDownBy = 2;
+          await realSet(partial);
+        });
+      } else {
+        peerA.videoSender.setParameters.mockRejectedValueOnce(new Error("carrier params refused"));
+        const realReplace = peerA.videoSender.replaceTrack.getMockImplementation()!;
+        peerA.videoSender.replaceTrack
+          .mockImplementationOnce(realReplace)
+          .mockRejectedValueOnce(new Error("restore ordinary track failed"));
+      }
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      row.onFrame(makeFrame(1920, 1080, "key", 200));
+      await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+      await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+      await vi.advanceTimersByTimeAsync(500);
+
+      // Healthy sibling keeps the shared producer regardless of peerA's carrier refusal.
+      expect(peerB.videoSender.track?.getSettings().width).toBe(16);
+      expect(producer.dispose).not.toHaveBeenCalled();
+
+      if (mode === "restore-failed") {
+        expect(peerA.outgoingFailed).toHaveBeenCalledWith("screen");
+      } else {
+        expect(peerA.outgoingFailed).not.toHaveBeenCalled();
+        expect(peerA.failed).not.toHaveBeenCalled();
+        expect(peerA.audioSender.track).toBe(audio);
+        expect(audio.stop).not.toHaveBeenCalled();
+        expect(peerA.videoSender.track).toBe(ordinaryTrack);
+        expect(peerA.videoSender.getParameters().encodings[0].maxFramerate).toBe(30);
+        expect(peerA.videoSender.getParameters().degradationPreference).toBe("balanced");
+        await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 300));
+        expect(peerA.videoSender.written.at(-1)?.timestamp).toBe(300);
+      }
+    } finally {
+      peerA.transport.close();
+      peerB.transport.close();
+      pool.dispose();
+    }
+  },
+);
+
+test("1->2->1 flow keeps warm-singleton producer clocking queued pictures across quiet-screen quality edits and retires cleanly on source replacement", async () => {
+  const { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+  const video = makeVideoTrack("first"), audio = makeAudioTrack();
+  const peerA = createPeer(video, audio);
+  let peerB: ReturnType<typeof createPeer> | undefined;
+  try {
+    // N=1: stays ordinary with zero producers; real frames write cleanly and audio stays attached.
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 100));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 133));
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(producers.size).toBe(0);
+    expect(peerA.videoSender.written.map(frame => [frame.type, frame.timestamp])).toEqual([["key", 100], ["delta", 133]]);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(1920);
+    expect(peerA.audioSender.track).toBe(audio);
+
+    // N=2: second established ordinary viewer joins -> one shared producer starts and both adopt the 16x16 carrier on a real keyframe.
+    peerB = createPeer(video, audio);
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 200));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(producers.size).toBe(1);
+    const [producer, row] = [...producers][0];
+    row.onFrame(makeFrame(1920, 1080, "key", 300));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 300));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 300));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+    expect(peerB.videoSender.track?.getSettings().width).toBe(16);
+    expect(peerA.audioSender.track).toBe(audio);
+    expect(peerB.audioSender.track).toBe(audio);
+
+    // N=2->1: peerB leaves -> peerA retains the working producer and Canvas carrier with continuous clocking (no dead pending-ordinary state).
+    peerB.transport.close();
+    peerB = undefined;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+    expect(producer.dispose).not.toHaveBeenCalled();
+
+    peerA.carrierTrack.requestFrame.mockClear();
+    const writtenBefore = peerA.videoSender.written.length;
+    row.onFrame(makeFrame(1920, 1080, "delta", 400));
+    expect(peerA.carrierTrack.requestFrame).toHaveBeenCalledOnce();
+    await peerA.videoSender.emitOwnFrame(makeFrame(16, 16, "delta", 400));
+    expect(peerA.videoSender.written.length).toBe(writtenBefore + 1);
+
+    // Quiet-screen live quality edit updates the retained warm singleton in place without timing out.
+    row.fps = 0;
+    const editedProfile = { ...profile, maxFramerate: 60 };
+    const editing = peerA.transport.configureVideo("screen", editedProfile);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(editing).resolves.toBeUndefined();
+    expect(producer.update).toHaveBeenLastCalledWith(editedProfile, 5_000_000);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+    expect(producer.dispose).not.toHaveBeenCalled();
+
+    // Normal lifecycle retirement (source replacement) disposes the producer and returns safely on an ordinary keyframe.
+    const nextVideo = makeVideoTrack("second");
+    peerA.transport.setOutgoing(new Map([
+      ["screen", { kind: "screen", stream: new MediaStream([nextVideo, audio]), profile: editedProfile }],
+    ]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(producer.dispose).toHaveBeenCalledOnce();
+    expect(peerA.videoSender.track?.getSettings().width).toBe(1920);
+    const writtenAtReturn = peerA.videoSender.written.length;
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 500));
+    expect(peerA.videoSender.written.length).toBe(writtenAtReturn);
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 533));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 566));
+    expect(peerA.videoSender.written.slice(-2).map(frame => [frame.type, frame.timestamp])).toEqual([["key", 533], ["delta", 566]]);
+    expect(peerA.audioSender.track).toBe(audio);
+    expect(audio.stop).not.toHaveBeenCalled();
+    expect(peerA.outgoingFailed).not.toHaveBeenCalled();
+    expect(peerA.failed).not.toHaveBeenCalled();
+  } finally {
+    peerA.transport.close();
+    peerB?.transport.close();
+    pool.dispose();
+  }
+});
+
+test("raw-starting pooled senders preserve five-frame startup protection on initial send, ordinary-to-ordinary and carrier-to-ordinary replacement, and keep startup across audio-only updates", async () => {
+  const { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+  const firstVideo = makeVideoTrack("first"), audio = makeAudioTrack("audio-1");
+  const peerA = createPeer(firstVideo, audio);
+  let peerB: ReturnType<typeof createPeer> | undefined;
+  try {
+    // 1. Initial solo raw send holds maintain-resolution until 5 encoded frames.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 4;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 5;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("balanced");
+
+    // 2. Ordinary-to-ordinary source replacement while solo arms a fresh five-new-frames startup baseline.
+    peerA.videoSender.framesEncoded = 100;
+    const secondVideo = makeVideoTrack("second");
+    peerA.transport.setOutgoing(new Map([
+      ["screen", { kind: "screen", stream: new MediaStream([secondVideo, audio]), profile }],
+    ]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(1920);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 104;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 105;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("balanced");
+
+    // 3. Audio-only replacement with the same video source preserves existing startup evidence.
+    peerA.videoSender.framesEncoded = 200;
+    const thirdVideo = makeVideoTrack("third");
+    peerA.transport.setOutgoing(new Map([
+      ["screen", { kind: "screen", stream: new MediaStream([thirdVideo, audio]), profile }],
+    ]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    const videoTrackBeforeAudioEdit = peerA.videoSender.track;
+    peerA.videoSender.framesEncoded = 203;
+    const nextAudio = makeAudioTrack("audio-2");
+    peerA.transport.setOutgoing(new Map([
+      ["screen", { kind: "screen", stream: new MediaStream([thirdVideo, nextAudio]), profile }],
+    ]));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.track).toBe(videoTrackBeforeAudioEdit);
+    expect(peerA.audioSender.track).toBe(nextAudio);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 205;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("balanced");
+
+    // 4. Carrier-to-ordinary source replacement also arms a fresh five-new-frames startup baseline.
+    peerB = createPeer(thirdVideo, nextAudio);
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 100));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 100));
+    await vi.advanceTimersByTimeAsync(2_000);
+    const [, row] = [...producers][0];
+    row.onFrame(makeFrame(1920, 1080, "key", 200));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-framerate");
+
+    peerB.transport.close();
+    peerB = undefined;
+    peerA.videoSender.framesEncoded = 300;
+    const fourthVideo = makeVideoTrack("fourth");
+    peerA.transport.setOutgoing(new Map([
+      ["screen", { kind: "screen", stream: new MediaStream([fourthVideo, nextAudio]), profile }],
+    ]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(1920);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 304;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-resolution");
+    peerA.videoSender.framesEncoded = 305;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peerA.videoSender.getParameters().degradationPreference).toBe("balanced");
+    expect(peerA.outgoingFailed).not.toHaveBeenCalled();
+  } finally {
+    peerA.transport.close();
+    peerB?.transport.close();
+    pool.dispose();
+  }
+});
+
+test("ordinary-to-carrier adoption applies carrier scale 1 after replaceTrack, suppresses the 16x16 resize keyframe, and preserves ordinary scale on restore", async () => {
+  const { pool, producers, makeFrame, makeAudioTrack, createPeer } = livePoolTransportHarness();
+  const audio = makeAudioTrack("audio");
+  const make4kTrack = (): MediaStreamTrack => {
+    const clone = () => Object.assign(new EventTarget(), {
+      id: "uhd-clone", kind: "video", readyState: "live", enabled: true, contentHint: "motion",
+      clone, stop: vi.fn(), getSettings: () => ({ width: 3840, height: 2160 }),
+      applyConstraints: vi.fn(async () => undefined),
+    });
+    return clone() as unknown as MediaStreamTrack;
+  };
+  const source4k = make4kTrack();
+  const peerA = createPeer(source4k, audio);
+  const peerB = createPeer(source4k, audio);
+  try {
+    peerA.videoSender.framesEncoded = 5;
+    peerB.videoSender.framesEncoded = 5;
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(producers.size).toBe(1);
+    const [producer, row] = [...producers][0];
+
+    // Fail peerB's carrier parameter write after replaceTrack so it restores its 3840x2160 ordinary track (scale 2 against 1080p ceiling).
+    const realSetB = peerB.videoSender.setParameters.getMockImplementation()!;
+    peerB.videoSender.setParameters.mockImplementationOnce(async (next: RTCRtpSendParameters) => {
+      const partial = structuredClone(next);
+      partial.encodings[0].scaleResolutionDownBy = 4;
+      await realSetB(partial);
+    });
+
+    // Simulate WebRTC emitting the 16x16 resize keyframe on peerA as part of replaceTrack(carrierTrack).
+    const realReplaceA = peerA.videoSender.replaceTrack.getMockImplementation()!;
+    peerA.videoSender.replaceTrack.mockImplementationOnce(async (next) => {
+      await realReplaceA(next);
+      row.onFrame(makeFrame(1920, 1080, "delta", 250));
+      await peerA.videoSender.emitOwnFrame(makeFrame(16, 16, "key", 250));
+    });
+
+    vi.mocked(producer.requestKey).mockClear();
+    row.onFrame(makeFrame(1920, 1080, "key", 200));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+    await vi.advanceTimersByTimeAsync(500);
+
+    // Fix 3: peerA read carrierScale() AFTER replaceTrack(encoded.track), so scaleResolutionDownBy is 1 (not 3840/16 = 240!).
+    expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+    expect(peerA.videoSender.getParameters().encodings[0].scaleResolutionDownBy).toBe(1);
+    // Fix 3 restore: peerB restored its 4K ordinary track with ordinary scale 2.
+    expect(peerB.videoSender.track?.getSettings().width).toBe(3840);
+    expect(peerB.videoSender.getParameters().encodings[0].scaleResolutionDownBy).toBe(2);
+    // Fix 1: the 16x16 resize keyframe did NOT invoke producer.requestKey() a second time.
+    expect(producer.requestKey).not.toHaveBeenCalled();
+
+    // Fix 1 real PLI: a subsequent 16x16 keyframe on the carrier DOES invoke producer.requestKey().
+    row.onFrame(makeFrame(1920, 1080, "delta", 300));
+    await peerA.videoSender.emitOwnFrame(makeFrame(16, 16, "key", 300));
+    expect(producer.requestKey).toHaveBeenCalledOnce();
+  } finally {
+    peerA.transport.close();
+    peerB.transport.close();
+    pool.dispose();
+  }
+});
+
+test("pause landing after selection starts before wire commit keeps the prepared producer across pause and resume", async () => {
+  const { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+  const video = makeVideoTrack("pause-race"), audio = makeAudioTrack("audio");
+  const peerA = createPeer(video, audio);
+  const peerB = createPeer(video, audio);
+  let active = true;
+  for (const peer of [peerA, peerB]) {
+    const baseStats = peer.videoSender.getStats.getMockImplementation()!;
+    peer.videoSender.getStats.mockImplementation(async () => {
+      const report = await baseStats();
+      (report.get("video") as Record<string, unknown>).active = active;
+      return report;
+    });
+  }
+  try {
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(producers.size).toBe(1);
+    const [producer, row] = [...producers][0];
+    // Both peers have entered pending.selecting (requestKey called), before any producer keyframe commits.
+    expect(producer.requestKey).toHaveBeenCalledTimes(2);
+    expect(peerA.videoSender.track?.getSettings().width).toBe(1920);
+    expect(peerB.videoSender.track?.getSettings().width).toBe(1920);
+
+    // Pause before wire commit and poll inactive stats so member.budget clears to undefined.
+    active = false;
+    peerA.transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused: true }]]));
+    peerB.transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused: true }]]));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(producer.dispose).not.toHaveBeenCalled();
+
+    // Resume: before the next 500ms poll refreshes member.budget, an immediate producer keyframe must NOT trigger a premature rejection/teardown.
+    vi.mocked(producer.requestKey).mockClear();
+    active = true;
+    peerA.transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused: false }]]));
+    peerB.transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused: false }]]));
+    expect(producer.requestKey).not.toHaveBeenCalled();
+    row.onFrame(makeFrame(1920, 1080, "key", 300));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 300));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 300));
+    expect(producer.dispose).not.toHaveBeenCalled();
+
+    // After the next poll refreshes real post-resume grants, both peers adopt the SAME prepared producer cleanly.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(producers.size).toBe(1);
+    expect(producer.requestKey).toHaveBeenCalledTimes(2);
+    row.onFrame(makeFrame(1920, 1080, "key", 400));
+    await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 400));
+    await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 400));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(producers.size).toBe(1);
+    expect(producer.dispose).not.toHaveBeenCalled();
+    expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+    expect(peerB.videoSender.track?.getSettings().width).toBe(16);
+  } finally {
+    peerA.transport.close();
+    peerB.transport.close();
+    pool.dispose();
+  }
+});
+
+test.each(["replace-refused", "mismatch", "restore-failed"] as const)(
+  "refused lone profile-divergence ordinary switch restores carrier and audio without failSender, while restore failure fails the sender (%s)",
+  async (mode) => {
+    const { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+    const video = makeVideoTrack("profile-refuse"), audio = makeAudioTrack("audio");
+    const peerA = createPeer(video, audio);
+    const peerB = createPeer(video, audio);
+    try {
+      peerA.videoSender.framesEncoded = 5;
+      peerB.videoSender.framesEncoded = 5;
+      await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+      await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "key", 50));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(producers.size).toBe(1);
+      const [producer, row] = [...producers][0];
+      row.onFrame(makeFrame(1920, 1080, "key", 200));
+      await peerA.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+      await peerB.videoSender.emitOwnFrame(makeFrame(1920, 1080, "delta", 200));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+      expect(peerB.videoSender.track?.getSettings().width).toBe(16);
+      expect(peerA.audioSender.track).toBe(audio);
+
+      const realReplace = peerA.videoSender.replaceTrack.getMockImplementation()!;
+      const realSet = peerA.videoSender.setParameters.getMockImplementation()!;
+      if (mode === "replace-refused") {
+        peerA.videoSender.replaceTrack.mockRejectedValue(new Error("ordinary track swap refused"));
+      } else if (mode === "mismatch") {
+        peerA.videoSender.setParameters.mockImplementation(async (next: RTCRtpSendParameters) => {
+          const applied = structuredClone(next);
+          if (applied.encodings[0].maxFramerate !== undefined) applied.encodings[0].maxFramerate = 15;
+          await realSet(applied);
+        });
+      } else {
+        peerA.videoSender.setParameters.mockRejectedValueOnce(new Error("ordinary params refused"));
+        peerA.videoSender.replaceTrack
+          .mockImplementationOnce(realReplace)
+          .mockRejectedValueOnce(new Error("restore carrier track failed"));
+      }
+
+      const editedProfile = { ...profile, maxFramerate: 60 };
+      const editing = peerA.transport.configureVideo("screen", editedProfile);
+      const rejection = mode === "restore-failed"
+        ? expect(editing).rejects.toMatchObject({ name: "AbortError" })
+        : expect(editing).rejects.toThrow("capture_quality_unsupported");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejection;
+
+      // Healthy sibling retains the shared producer in every outcome.
+      expect(peerB.videoSender.track?.getSettings().width).toBe(16);
+      expect(producer.dispose).not.toHaveBeenCalled();
+
+      if (mode === "restore-failed") {
+        expect(peerA.outgoingFailed).toHaveBeenCalledWith("screen");
+      } else {
+        expect(peerA.outgoingFailed).not.toHaveBeenCalled();
+        expect(peerA.failed).not.toHaveBeenCalled();
+        expect(peerA.videoSender.track?.getSettings().width).toBe(16);
+        expect(peerA.videoSender.getParameters().degradationPreference).toBe("maintain-framerate");
+        expect(peerA.videoSender.getParameters().encodings[0].scaleResolutionDownBy).toBe(1);
+        expect(peerA.audioSender.track).toBe(audio);
+        expect(audio.stop).not.toHaveBeenCalled();
+
+        // Rollback succeeds cleanly and subsequent polls do not retry the refused ordinary switch.
+        const replaceCalls = peerA.videoSender.replaceTrack.mock.calls.length;
+        await expect(peerA.transport.configureVideo("screen", profile)).resolves.toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(peerA.videoSender.replaceTrack).toHaveBeenCalledTimes(replaceCalls);
+        expect(peerA.outgoingFailed).not.toHaveBeenCalled();
+
+        const writtenBefore = peerA.videoSender.written.length;
+        row.onFrame(makeFrame(1920, 1080, "delta", 400));
+        await peerA.videoSender.emitOwnFrame(makeFrame(16, 16, "delta", 400));
+        expect(peerA.videoSender.written.length).toBe(writtenBefore + 1);
+      }
+    } finally {
+      peerA.transport.close();
+      peerB.transport.close();
+      pool.dispose();
+    }
+  },
+);

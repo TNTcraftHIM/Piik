@@ -58,5 +58,15 @@
     "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
     "file": "mpd-parser-Apache-2.0.txt",
     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "Microsoft.Web.WebView2@1.0.3800.47": {
+    "file": "webview2-sdk-1.0.3800.47.txt",
+    "source": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3800.47/microsoft.web.webview2.1.0.3800.47.nupkg",
+    "sha256": "a42d02ca44a18f66d0021b4170f53befb20d0c638cebdc0bca485c9c68693b59"
+  },
+  "musl@1.2.3": {
+    "file": "musl-1.2.3.txt",
+    "source": "https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.3",
+    "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
   }
 }
