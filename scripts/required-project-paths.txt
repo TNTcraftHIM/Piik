@@ -14,9 +14,14 @@ package-lock.json
 tsconfig.json
 .codex/config.toml
 .codex/README.md
+.agents/skills/context-consistency/SKILL.md
+.agents/skills/modern-web-guidance/SKILL.md
+.agents/skills/modern-web-guidance/LICENSE
+.agents/skills/modern-web-guidance/UPSTREAM.md
 .agents/skills/ponytail/SKILL.md
 .agents/skills/ponytail/LICENSE
 .agents/skills/ponytail/UPSTREAM.md
+.agents/skills/rfc2119/SKILL.md
 .agents/skills/stop-that-shit/SKILL.md
 .agents/skills/stop-that-shit/LICENSE
 .agents/skills/stop-that-shit/UPSTREAM.md
