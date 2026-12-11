@@ -116,8 +116,18 @@ export function Btn({
 }) {
   const { t } = useCopy();
   const label = typeof title === "string" ? t(title) : title.text;
-  const caption = capOverflowTooltip && (typeof cap === "string" ? t(cap) : cap?.text);
-  const wrapped = Boolean(hint || textTooltip);
+  const capText = typeof cap === "string" ? t(cap) : cap?.text;
+  const caption = capOverflowTooltip && capText;
+  const resolvedHintText = hintText ? t(hintText, hintVars) : undefined;
+  const distinctHintText = resolvedHintText && resolvedHintText !== capText ? resolvedHintText : undefined;
+  const distinctLabel = capText && label !== capText ? label : undefined;
+  const redundant = Boolean(capText && !distinctHintText && !shortcutLabel && !distinctLabel);
+  const showHint = Boolean(hint && !redundant);
+  const showTextTooltip = Boolean(!showHint && ((textTooltip && !redundant) || (!hint && distinctHintText)));
+  const plainTooltipBase = capText ? (distinctHintText ?? (shortcutLabel && !disabled ? undefined : distinctLabel)) : (distinctHintText ?? label);
+  const plainTooltipText = plainTooltipBase && shortcutLabel ? `${plainTooltipBase} · ${shortcutLabel}`
+    : (plainTooltipBase ?? shortcutLabel ?? label);
+  const wrapped = Boolean(showHint || showTextTooltip);
   const softDisabled = Boolean(wrapped && disabled);
   // A control whose popover, menu or dialog is open reads as on until that surface closes.
   const activeTone = tone ?? (pressed || expanded && (popoverTarget !== undefined || hasPopup !== undefined) ? "on" : undefined);
@@ -160,9 +170,9 @@ export function Btn({
       {cap ? <Cap k={cap} /> : null}
     </button>
   );
-  return hint ? (
-    <Tooltip kind={hint} disabled={expanded} tone={hintTone} motion={hintMotion} place={hintPlace} align={hintAlign} text={hintText ? t(hintText, hintVars) : label}>{button}</Tooltip>
-  ) : textTooltip ? <Tooltip text={shortcutLabel ? label + " · " + shortcutLabel : label} disabled={expanded}>{button}</Tooltip> : caption ? (
+  return showHint && hint ? (
+    <Tooltip kind={hint} disabled={expanded} tone={hintTone} motion={hintMotion} place={hintPlace} align={hintAlign} text={resolvedHintText ?? label}>{button}</Tooltip>
+  ) : showTextTooltip ? <Tooltip text={plainTooltipText} tone={hintTone} place={hintPlace} align={hintAlign} disabled={expanded}>{button}</Tooltip> : caption ? (
     <Tooltip overflow={{ text: caption, selector: ".lr-cap" }} disabled={expanded}>{button}</Tooltip>
   ) : (
     button
@@ -175,6 +185,7 @@ export function Chip({
   onClick,
   title,
   hint,
+  textTooltip,
   hintText,
   name,
   value,
@@ -186,12 +197,14 @@ export function Chip({
   title: string;
   /** Shared hint comic with its localized caption. */
   hint?: HintKind;
+  /** Show a compact plain-text tooltip using hintText or title. */
+  textTooltip?: boolean;
   hintText?: string;
   name?: string;
   value?: string;
   children: ReactNode;
 }) {
-  const wrapped = Boolean(hint);
+  const wrapped = Boolean(hint || textTooltip);
   const softDisabled = Boolean(wrapped && disabled);
   const chip = (
     <button
@@ -220,6 +233,8 @@ export function Chip({
   );
   return hint ? (
     <Tooltip kind={hint} text={hintText ?? title}>{chip}</Tooltip>
+  ) : textTooltip ? (
+    <Tooltip text={hintText ?? title}>{chip}</Tooltip>
   ) : (
     chip
   );
@@ -269,7 +284,7 @@ export function Notice({ tone, bar, icon, role = "status", onDismiss, children }
     {icon && <Glyph name={icon} size={16} />}
     {children}
     {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
-      title="notice.dismiss" hint="hint-close" onClick={onDismiss} /></span>}
+      title="notice.dismiss" textTooltip onClick={onDismiss} /></span>}
   </Container>;
 }
 
@@ -277,6 +292,7 @@ export function Pill({
   icon,
   tone,
   label,
+  detail,
   alert,
   comic,
   motion = "still",
@@ -285,24 +301,36 @@ export function Pill({
   icon: GlyphName;
   tone?: ComicTone;
   label: string;
+  /** Supplementary explanation distinct from label; only then expose an interactive help tooltip. */
+  detail?: string;
   alert?: boolean;
-  comic: ComicKind | HintKind;
+  comic?: ComicKind | HintKind;
   motion?: ComicMotion;
   onDismiss?: () => void;
 }) {
   const resolvedTone = tone ?? "warn";
-  const body = (
-    <button
-      type="button"
-      className="lr-pill"
-    >
+  const hasDetail = Boolean(detail && detail !== label);
+  const content = (
+    <>
       <Glyph name={icon} size={16} />
       <span>{label}</span>
-    </button>
+    </>
   );
   return (
     <Notice tone={resolvedTone} role={alert ? "alert" : "status"} onDismiss={onDismiss}>
-      <Tooltip toggleOnClick kind={comic} tone={resolvedTone} motion={motion} text={label}>{body}</Tooltip>
+      {hasDetail ? (
+        comic ? (
+          <Tooltip toggleOnClick kind={comic} motion={motion} tone={resolvedTone} text={detail!}>
+            <button type="button" className="lr-pill">{content}</button>
+          </Tooltip>
+        ) : (
+          <Tooltip toggleOnClick tone={resolvedTone} text={detail!}>
+            <button type="button" className="lr-pill">{content}</button>
+          </Tooltip>
+        )
+      ) : (
+        <span className="lr-pill">{content}</span>
+      )}
     </Notice>
   );
 }
@@ -337,19 +365,17 @@ export function SwitchItem({
   locked?: boolean;
   onChange: (checked: boolean) => void;
   label: string;
-  /** Extra sentence in the tooltip. */
+  /** Reason why this switch is disabled or locked, or extra accessible detail. */
   note?: string;
-  /** Shared hint comic; native title stays off. */
+  /** Optional shared comic shown only when disabled or locked with a distinct reason. */
   hint?: ComicKind | HintKind;
   hintPlace?: ComponentProps<typeof Tooltip>["place"];
 }) {
-  const { t } = useCopy();
   const id = useId();
-  const wrapped = Boolean(hint);
+  const disabledReason = (disabled || locked) && note && note !== label ? note : undefined;
+  const wrapped = Boolean(disabledReason);
   const softDisabled = Boolean(wrapped && disabled);
   const description = note ? `${label}\n${note}` : label;
-  const tooltipText = disabled || locked ? description
-    : `${t(checked ? "common.disable" : "common.enable", { name: label })}${note ? `\n${note}` : ""}`;
   const control = (
       <button id={id}
         type="button"
@@ -371,7 +397,10 @@ export function SwitchItem({
       />
   );
   return <span className="lr-switch-item">
-    {hint ? <Tooltip kind={hint} place={hintPlace} text={tooltipText}>{control}</Tooltip> : control}
+    {disabledReason ? (
+      hint ? <Tooltip kind={hint} place={hintPlace} text={disabledReason}>{control}</Tooltip>
+        : <Tooltip place={hintPlace} text={disabledReason}>{control}</Tooltip>
+    ) : control}
     {locked ? <Glyph name="lock" size={12} /> : null}
     <label className="lr-cap" htmlFor={id}>{label}</label>
   </span>;

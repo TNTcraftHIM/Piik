@@ -10,6 +10,7 @@ import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
 import { Btn, DisclosureSummary, Pill } from "../components/living/primitives";
 import { hasCopyPreference, isCopyKey, useCopy, type CopyKey } from "../ui/copy";
 import { chineseOrEnglish } from "../locales";
@@ -423,6 +424,7 @@ export function AppLauncherPage() {
     <Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
     {isCopyKey(errorKey) && <p className="lr-client-launch-status">{t(errorKey)}</p>}
     <p className="lr-client-launch-status">{t("client.launch.retryHint")}</p>
+    <ChannelDiagnosisHelp diagnosis={{ topic: "appStartup" }} />
     {error.detail && <details className="lr-client-launch-technical">
       <DisclosureSummary>{t("client.launch.errorDetails")}</DisclosureSummary>
       <p className="lr-client-launch-detail">{error.detail}</p>

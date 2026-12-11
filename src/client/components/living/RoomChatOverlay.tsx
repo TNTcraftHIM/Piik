@@ -17,7 +17,7 @@ function ConnectedToggle({ session, ...appearance }: ToggleProps & { session: Ro
   const overlayEnabled = useSyncExternalStore(session.subscribe, () => session.getSnapshot().overlayEnabled);
   return <span className="lr-chat-overlay-toggle"><Btn icon="danmaku" {...appearance}
     title={overlayEnabled ? "interaction.overlay.hide" : "interaction.overlay.show"}
-    hint={overlayEnabled ? "hint-chat-overlay-hide" : "hint-chat-overlay-show"}
+    textTooltip
     hintText={overlayEnabled ? "interaction.overlay.hideHint" : "interaction.overlay.showHint"}
     pressed={overlayEnabled} tone={overlayEnabled ? "on" : undefined}
     onClick={() => session.setOverlayEnabled(!overlayEnabled)} /></span>;
@@ -47,7 +47,7 @@ export function RoomChatOverlaySettings({ session }: { session: RoomInteractionS
     <div className="lr-chat-color-setting">
 
       <SwitchItem checked={overlayAppearance.colorBySender} onChange={colorBySender => session.setOverlayAppearance({ colorBySender })}
-        label={t("interaction.overlay.colorBySender")} hint="hint-chat-settings" />
+        label={t("interaction.overlay.colorBySender")} />
     </div>
     <p>{t("interaction.settingsHint")}</p>
   </div>;

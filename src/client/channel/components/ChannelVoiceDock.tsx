@@ -2,6 +2,7 @@ import { memberName, duplicateMemberNames } from "../member-name";
 import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Btn } from "../../components/living/primitives";
+import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
@@ -67,7 +68,7 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const overlayView = overlay?.target && activity && createPortal(<SurfaceDocument.Provider value={overlay.target.ownerDocument}>
       <div className="c3-speaking-overlay">
         <div className="c3-speaking-overlay-header">
-          <strong title={roomName}>{roomName}</strong>
+          <Tooltip className="c3-speaking-overlay-room" overflow={{ text: roomName, selector: "strong" }}><strong>{roomName}</strong></Tooltip>
           <span role="img" aria-label={t(activity.muted ? "voice.microphoneInactive" : "voice.microphoneActive")}>
             <Glyph name={activity.muted ? "microphoneOff" : "microphone"} size={16} />
           </span>
@@ -76,7 +77,7 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
           </span>
           {speaking.length > 4 && <small>+{speaking.length - 4}</small>}
           {overlay.mode === "editing" && interaction && <VoiceOverlayChatSettings key={interaction.key} session={interaction} />}
-          {overlay.mode === "editing" && <Btn icon="check" size="compact" quiet title="channel.voiceDock.pinOverlay" onClick={overlay.edit} />}
+          {overlay.mode === "editing" && <Btn icon="check" size="compact" quiet textTooltip title="channel.voiceDock.pinOverlay" onClick={overlay.edit} />}
         </div>
         <div className="c3-speaking-overlay-people">
           {speaking.slice(0, 4).map(user => <div key={user.id}>

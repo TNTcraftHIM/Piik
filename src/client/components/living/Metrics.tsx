@@ -202,23 +202,19 @@ export function MetricDetailsToggle({ expanded, onToggle, controls }: {
 }) {
   const { t } = useCopy();
   const moreTitle = t(expanded ? "stats.less" : "stats.more");
-  return <Tooltip kind={expanded ? "hint-collapse" : "hint-more-metrics"} text={moreTitle} align="start">
+  return (
     <button
       type="button"
       className={`lr-btn lr-metrics-more${expanded ? " is-open" : ""}`}
       aria-label={moreTitle}
       aria-expanded={expanded}
       aria-controls={controls}
-      onClick={(event) => {
-        // Pointer activation must not pin the hint open; keyboard keeps focus.
-        if (event.detail !== 0) event.currentTarget.blur();
-        onToggle(!expanded);
-      }}
+      onClick={() => onToggle(!expanded)}
     >
       <Glyph name="chevron" size={15} />
       <span className="lr-cap">{t("stats.more")}</span>
     </button>
-  </Tooltip>;
+  );
 }
 
 function connectionFpsLabel(direction: "send" | "receive", range = false): MetricLabel {

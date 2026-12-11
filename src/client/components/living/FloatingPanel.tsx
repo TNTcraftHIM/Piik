@@ -295,9 +295,9 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         <span id={`${id}-move-hint`} className="visually-hidden">{t("floating.moveHint")}</span>
         {detachable && !directWindow && !detached && panelWindowAPI(typeof window === "undefined" ? null : window) &&
           <Btn icon="pip" size="dense" quiet className="lr-popover-close" title="floating.detach"
-            disabled={panelWindow.opening} busy={panelWindow.opening} hint="hint-window-detach" hintPlace="below"
+            disabled={panelWindow.opening} busy={panelWindow.opening} textTooltip hintPlace="below"
             onClick={() => { void panelWindow.open(); }} />}
-        {!detached && <Btn icon="x" size="dense" quiet className="lr-popover-close" title="common.close" onClick={() => {
+        {!detached && <Btn icon="x" size="dense" quiet className="lr-popover-close" title="common.close" textTooltip hintPlace="below" onClick={() => {
           panelRef.current?.hidePopover();
           focusTrigger();
         }} />}

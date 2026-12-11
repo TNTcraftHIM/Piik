@@ -870,6 +870,15 @@ pub struct UdpWindow {
     pub count: u16,
 }
 
+/// A search-only estimate from cross-address mapping observations.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct UdpPortBlock {
+    pub low: u16,
+    pub observed_low: u16,
+    pub observed_high: u16,
+    pub high: u16,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UdpObservation {
@@ -892,6 +901,8 @@ pub enum UdpObservation {
         meet: u16,
     },
     Irregular {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<UdpPortBlock>,
         address: std::net::Ipv4Addr,
         observed_ports: Vec<u16>,
     },
@@ -952,7 +963,8 @@ impl UdpObservation {
                             && (1024..=65535).contains(&last)
                     })
             }
-            Self::Irregular { .. } => true,
+            Self::Irregular { block, .. } => block.is_none_or(|b| b.low >= 1024 && b.low <= b.observed_low
+                && b.observed_low <= b.observed_high && b.observed_high <= b.high),
             Self::MultipleAddresses { .. } | Self::Unknown => false,
         }
     }
@@ -964,7 +976,7 @@ impl UdpObservation {
     pub fn observed_endpoints(&self) -> Vec<std::net::SocketAddrV4> {
         match self {
             Self::MultipleAddresses { endpoints } => endpoints.clone(),
-            Self::Named { address, observed_ports, .. } | Self::Irregular { address, observed_ports } => {
+            Self::Named { address, observed_ports, .. } | Self::Irregular { address, observed_ports, .. } => {
                 observed_ports.iter().map(|port| std::net::SocketAddrV4::new(*address, *port)).collect()
             }
             Self::Observed { address, port } | Self::Stable { address, port } => vec![std::net::SocketAddrV4::new(*address, *port)],

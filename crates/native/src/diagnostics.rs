@@ -278,6 +278,35 @@ pub(crate) fn encoded_output_failure(pair: Uuid, output: Uuid, error: &anyhow::E
     serde_json::json!({"event": "encoded_output_failed", "pairId": pair, "output": output, "error": format!("{error:#}")})
 }
 
+#[cfg(feature = "capture")]
+pub(crate) fn video_cpu_return_requested(
+    output: Uuid,
+    reading: crate::capture::LimitationReading,
+    processing_ms: u64,
+    bandwidth_overlap_ms: u64,
+    allocation_bps: Option<u32>,
+    at_ceiling: bool,
+) {
+    RECORDER.retained_media_fact("piik.rtc", log::Level::Info, serde_json::json!({
+        "event": "video_cpu_return_requested",
+        "output": output,
+        "encoderId": reading.encoder,
+        "processingSinceMs": reading.observation.processing_since,
+        "processingWindowMs": processing_ms,
+        "bandwidthOverlapMs": bandwidth_overlap_ms,
+        "allocationEncoderBps": allocation_bps,
+        "atCeiling": at_ceiling,
+    }));
+}
+
+/// The selected reader admitted the compatible keyframe to its queue.
+#[cfg(feature = "capture")]
+pub(crate) fn video_cpu_return_committed(output: Uuid, encoder: u64) {
+    RECORDER.retained_media_fact("piik.rtc", log::Level::Info, serde_json::json!({
+        "event": "video_cpu_return_committed", "output": output, "encoderId": encoder,
+    }));
+}
+
 pub(crate) fn output_elapsed_ms(since: std::time::Instant, at: std::time::Instant) -> u64 {
     at.saturating_duration_since(since).as_millis() as u64
 }

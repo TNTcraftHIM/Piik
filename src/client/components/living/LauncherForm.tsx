@@ -1,16 +1,15 @@
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { CertificateFingerprint, fingerprintBytes } from "./CertificateFingerprint";
-import { Tooltip } from "./Tooltip";
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill } from "./primitives";
-import type { HintKind } from "./hints";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
 import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
+import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
 import "./launcher-form.css";
 
 export interface LocalCertificate { origin: string; sha256Fingerprint: string }
@@ -113,6 +112,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
         <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
       </div>}
+      {!stopped && <ChannelDiagnosisHelp diagnosis={{ topic: "publicAddress" }} />}
       {requestNotice}
     </div>;
   }
@@ -136,6 +136,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       {!embedded && onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
     </div>}
+    {address.reachable === false && <ChannelDiagnosisHelp diagnosis={{ topic: "publicAddress" }} />}
     {requestNotice}
   </div>;
 }
@@ -145,21 +146,18 @@ const MODES: Array<{
   icon: GlyphName;
   label: CopyKey;
   hint: CopyKey;
-  comic: HintKind;
 }> = [
   {
     mode: "link",
     icon: "globe",
     label: "client.launch.link",
     hint: "client.launch.linkHint",
-    comic: "hint-client-link",
   },
   {
     mode: "local",
     icon: "users",
     label: "client.launch.local",
     hint: "client.launch.localHint",
-    comic: "hint-client-local",
   },
 ];
 
@@ -216,37 +214,27 @@ export function SiteStartControls({
           event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]?.focus();
         }}
       >
-        {MODES.map((choice) => {
-          const button = (
-            <button
-              key={choice.mode}
-              type="button"
-              role="radio"
-              className={`lr-tile lr-client-mode${mode === choice.mode ? " is-selected" : ""}`}
-              aria-checked={mode === choice.mode}
-              tabIndex={mode === choice.mode ? 0 : -1}
-              aria-label={t(choice.label)}
-              aria-describedby={`${accessHintId}-${choice.mode}`}
-              onClick={() => {
-                onModeChange(choice.mode);
-              }}
-            >
-              <Glyph name={choice.icon} size={27} />
-              <span>
-                <strong>{t(choice.label)}</strong>
-                <small id={`${accessHintId}-${choice.mode}`}>{t(choice.hint)}</small>
-              </span>
-            </button>
-          );
-          return (
-            <Tooltip
-              key={choice.mode}
-              kind={choice.comic}
-            >
-              {button}
-            </Tooltip>
-          );
-        })}
+        {MODES.map((choice) => (
+          <button
+            key={choice.mode}
+            type="button"
+            role="radio"
+            className={`lr-tile lr-client-mode${mode === choice.mode ? " is-selected" : ""}`}
+            aria-checked={mode === choice.mode}
+            tabIndex={mode === choice.mode ? 0 : -1}
+            aria-label={t(choice.label)}
+            aria-describedby={`${accessHintId}-${choice.mode}`}
+            onClick={() => {
+              onModeChange(choice.mode);
+            }}
+          >
+            <Glyph name={choice.icon} size={27} />
+            <span>
+              <strong>{t(choice.label)}</strong>
+              <small id={`${accessHintId}-${choice.mode}`}>{t(choice.hint)}</small>
+            </span>
+          </button>
+        ))}
       </div>
 
       {mode === "link" && publicEntry && <div className="lr-client-public-entry">

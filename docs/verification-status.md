@@ -309,6 +309,11 @@ Delivery readiness and published 2.x verification have separate records.
   audio continued on the same tracks and SSRC. Linux capture tests covered
   GStreamer encoding and negotiated-format admission; physical capture and the
   remaining platform controls stay in [TODO](./todo.md#now).
+  At `440650483`, the Windows H264 low-latency configuration encoded generated
+  1080p30 content on an RTX 4070 SUPER through the actual NVIDIA hardware MFT.
+  Its first access unit decoded independently; all 140 emitted pictures decoded,
+  with 30 fps steady output and no B pictures. This single-machine control does
+  not measure an improvement against previous settings or gaming contention.
   Windows HEVC controls retained output through a live bitrate increase. Linux
   relay and Chrome checks covered changing SPS levels, a larger VPS envelope,
   receiver-level exclusion and resumption, and H264 fallback from invalid HEVC
@@ -677,13 +682,17 @@ A same-egress run received STUN replies without peer datagrams. Its cause,
 population NAT success rates, sustained load and typical recovery times remain
 open. Random-port preparation was measured with two capable Native endpoints.
 Single-App linear mapping, changing IPv6 during ICE setup and PCP-to-NAT-PMP
-fallback have separate controlled workloads. [Network laboratory](./research/network-lab.md#rust-process-controls) ·
+fallback have separate controlled workloads. At `440650483`, the rebuilt Native
+survey fixture also covered ascending and descending port wrap, preserving both
+linear segments through the existing wire-window limit. This is a local UDP
+control, not an independent-network connection result.
+[Network laboratory](./research/network-lab.md#rust-process-controls) ·
 [NAT controls](./research/nat-traversal.md#random-mapping-collision-control)
 
 Constrained encoder controls covered independent outputs, recovery and source
 clocks. Injected Windows software encode delay triggered a resolution reduction.
-Physical GPU contention, game performance and automatic hardware/software
-switching remain unverified. Synthetic tests cover stereo, SDR conversion and
+Physical GPU contention and game performance remain unverified.
+Synthetic tests cover stereo, SDR conversion and
 GPU tone mapping. Physical acoustics, HDR appearance and mixed-display changes
 under load remain open. Full HDR and surround sound are outside this phase.
 Native system-output capture can include Browser room voice, and its automatic

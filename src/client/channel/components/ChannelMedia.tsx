@@ -76,7 +76,7 @@ function WatchPlaybackSettings({ receiving, originalPage, playback, children, au
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const panelRef = useAnchoredPopover(timelineControls ?? trigger, panel, { side: "above", align: "end" });
-  return <span ref={trigger} className="c3-watch-settings"><Btn icon="sliders" quiet title="playback.more" popoverTarget={id} controls={id} expanded={open} />
+  return <span ref={trigger} className="c3-watch-settings"><Btn icon="sliders" quiet title="playback.more" textTooltip popoverTarget={id} controls={id} expanded={open} />
     <div ref={panelRef} id={id} popover="auto" role="dialog" className="lr-floating-surface lr-playback-menu c3-watch-receiving" aria-label={t("playback.more")}
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       <PlaybackSettingsHeading onClose={() => panel.current?.hidePopover()} />
@@ -348,14 +348,14 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
       <div className="c3-watch-actions">
         {!embedded && <div className="c3-watch-shared" role="group" aria-label={t(owned ? "watch.sharedControls" : "watch.following")}>
           {owned && <Btn icon={ownerPaused ? "play" : "pause"} quiet size="dense"
-            title={ownerPaused ? "watch.play" : "watch.pause"} disabled={disabled} onClick={() => onPlayback({ paused: !ownerPaused })} />}
+            title={ownerPaused ? "watch.play" : "watch.pause"} textTooltip disabled={disabled} onClick={() => onPlayback({ paused: !ownerPaused })} />}
           {!thumbnail && <div className="c3-watch-position" data-seeking={seekPreview !== null || undefined}>
             {nativeWaiting && <span className="c3-watch-status" role="status">
               <BrandMark size={16} motion="loop" />{waitCaption}
             </span>}
             {ended && <span className="c3-watch-status" role="status">{t("watch.ended")}</span>}
             {live?.active && !seekAvailable && <span className="c3-watch-status">{t("watch.live")}</span>}
-            {(!live || seekAvailable) && <span className="c3-watch-time" data-live={!!live || undefined} title={timeLabel}>{live ? timeReadout : <><strong>{formatMediaTime(position)}</strong>{` / ${formatMediaTime(media.duration || Number.NaN)}`}</>}</span>}
+            {(!live || seekAvailable) && <span className="c3-watch-time" data-live={!!live || undefined}>{live ? timeReadout : <><strong>{formatMediaTime(position)}</strong>{` / ${formatMediaTime(media.duration || Number.NaN)}`}</>}</span>}
           </div>}
           {owned && livePosition !== null && <Btn icon="arrowRight" quiet size="dense" title="watch.goLive" textTooltip
             disabled={disabled} onClick={() => onPlayback({ position: livePosition, paused: false })} />}
@@ -363,7 +363,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
         {soundFailure === player && <small role="alert">{t("playback.volumeFailed")}</small>}
         {localControls && <div className="c3-watch-local">
           {listening && audioAvailable &&
-            <Btn icon={silent ? "speakerOff" : "speaker"} quiet size="dense" title={silent ? "playback.unmute" : "playback.mute"}
+            <Btn icon={silent ? "speakerOff" : "speaker"} quiet size="dense" title={silent ? "playback.unmute" : "playback.mute"} textTooltip
               onClick={() => setSound({ ...(listening?.volume === 0 && { volume: 1 }), muted: !silent })} />}
           {localVolume && !thumbnail && <span className="c3-watch-inline-volume">
             <AudioVolumeControl {...localVolume} compact />
@@ -392,7 +392,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
             </div>}
           </WatchPlaybackSettings>
           {windowControls && <PlaybackPictureButton {...windowControls} />}
-          {showWindowAction && <Btn icon="window" quiet title="watch.focusWindow" onClick={onFocusWindow} />}
+          {showWindowAction && <Btn icon="window" quiet title="watch.focusWindow" textTooltip onClick={onFocusWindow} />}
           {!thumbnail && windowControls && <span className="c3-watch-wide-windows">
             <PlaybackWindowControls {...windowControls} group="display" />
           </span>}
@@ -481,7 +481,7 @@ function readStickPositions() {
 export function PictureFailure({ error, onDismiss }: { error: string; onDismiss?(): void }) {
   return <div className="c3-picture-failure">
     <ChannelSettingsError error={error} />
-    {onDismiss && <Btn icon="x" title="notice.dismiss" hint="hint-close" size="dense" quiet onClick={onDismiss} />}
+    {onDismiss && <Btn icon="x" title="notice.dismiss" textTooltip size="dense" quiet onClick={onDismiss} />}
   </div>;
 }
 
@@ -768,15 +768,15 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       {failure && <PictureFailure error={failure} onDismiss={clearFailure} />}
     </div>}
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"
-      onClick={play} hint="hint-local-play" /></div>}
+      onClick={play} /></div>}
     <div id={controlsId} ref={controls} className="c3-mini-controls lr-media-toolbar lr-media-overlay lr-media-controls" data-tooltip-controls="playback" role="group" aria-label={t("playback.controls")}>
       <Btn icon={previewSuspended ? "eyeOff" : paused ? "play" : "pause"}
         title={previewSuspended ? "host.previewPausedInBackground" : paused ? "playback.play" : "playback.pause"} quiet disabled={previewSuspended}
-        hint={previewSuspended ? undefined : paused ? "hint-local-play" : "hint-local-pause"} onClick={() => { if (ref.current?.paused) play(); else ref.current?.pause(); }} />
+        textTooltip onClick={() => { if (ref.current?.paused) play(); else ref.current?.pause(); }} />
       {!localSource && <>
         <Btn icon={!hasAudio || silent ? "speakerOff" : "speaker"} quiet
           title={!hasAudio ? "playback.noAudio" : silent ? "playback.unmute" : "playback.mute"}
-          hint={!hasAudio ? "hint-no-audio" : silent ? "hint-unmute" : "hint-mute"}
+          textTooltip hintTone={!hasAudio ? "warn" : undefined}
           disabled={!hasAudio}
           onClick={() => {
             if (audio.level === 0) output.current?.setLevel(1);
@@ -798,7 +798,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           saveRoomPreferences({ stickPositions: { ...readStickPositions(), [side]: position } });
         }} />
       </PlaybackControlsAttention.Provider>}
-      <span ref={pictureTrigger} className="lr-playback-more"><Btn icon="sliders" quiet title="playback.more" hint="hint-advanced"
+      <span ref={pictureTrigger} className="lr-playback-more"><Btn icon="sliders" quiet title="playback.more" textTooltip
         popoverTarget={pictureId} controls={pictureId} expanded={pictureOpen} /></span>
       <div ref={attachPicturePanel} id={pictureId} popover="auto" role="dialog" tabIndex={-1} aria-label={t("playback.more")}
         className="lr-floating-surface lr-playback-menu lr-playback-settings" onToggle={event => {

@@ -6,7 +6,6 @@ import { ChannelSettingsDialog } from "../../channel/components/ChannelSettingsD
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { Glyph } from "../../ui/icons";
-import { Tooltip } from "./Tooltip";
 import { Btn } from "./primitives";
 
 const labels: Record<ReleaseUpdateNotice["kind"], CopyKey> = {
@@ -36,13 +35,11 @@ export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
     <div className="lr-client-release-actions">
       <Btn icon="book" title="client.update.notes" cap="client.update.notes" size="compact" quiet
         onClick={() => setViewedRelease(update)} />
-      <Tooltip kind="update-available" text={major ? t("client.update.majorHint") : label}>
-        <a className="lr-btn lr-client-update" href={update.url} target="_blank" rel="noopener noreferrer"
-          aria-label={label} aria-describedby={major ? warningId : undefined}>
-          <Glyph name={major ? "alert" : "arrowUp"} size={17} />
-          <span>{caption}</span>
-        </a>
-      </Tooltip>
+      <a className="lr-btn lr-client-update" href={update.url} target="_blank" rel="noopener noreferrer"
+        aria-label={label} aria-describedby={major ? warningId : undefined}>
+        <Glyph name={major ? "alert" : "arrowUp"} size={17} />
+        <span>{caption}</span>
+      </a>
     </div>
     <a className="lr-client-release-mirror" href="https://atomgit.com/TNTcraftHIM/Piik/releases"
       target="_blank" rel="noopener noreferrer" aria-label={t("client.update.downloads")}>

@@ -21,17 +21,16 @@ and the [codec and adaptation contract](./standards/media-quality.md),
 plus any confirmed blocking defect a maintainer can reproduce. Other planned
 features and reports awaiting field reproduction remain in Now or Next.
 
-The remaining media work covers automatic codec and execution changes under load,
-AV1/HEVC sending from Browser and supported App adapters, and compatible software
-encoding where hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
+The remaining media work covers acceptance of automatic encoder selection,
+failure fallback, the existing quality and codec adaptation, AV1/HEVC sending
+from Browser and supported App adapters, and compatible software encoding where
+hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
 tracks the implementation and device acceptance. ADR-0018 records controlled
 playback and recovery acceptance for the current policy. Comparisons on
 independent networks continue under [Next](#next).
 
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
-  Reconcile the development line with current `main`, retaining applicable
-  maintenance fixes before the release pull request.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
   for the owner's review of the first share. Ending 2.x maintenance is not decided.
@@ -62,11 +61,9 @@ independent networks continue under [Next](#next).
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Implement load-driven hardware
-  and software changes within the same format; provider-failure fallback and
-  software-AV1-to-H264 return do not complete that behavior. Use the existing
-  provider and output owners, comparing delivered quality under matched load.
+- [ ] **Automatic encoding under load.** Complete acceptance of automatic encoder
+  selection, provider-failure fallback and the existing quality and codec
+  adaptation for the first public release.
   Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
@@ -106,8 +103,6 @@ independent networks continue under [Next](#next).
   leaves compatible playback and audio progressing.
   Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
-  Compare hardware and software under matched contention before choosing an
-  automatic execution policy.
   Complete end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
@@ -131,9 +126,10 @@ independent networks continue under [Next](#next).
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
-- [ ] **Current candidate priority: NAT connectivity.** Field-test scoped preparation
-  regrant on retained pairs across signaling recovery and the first attempt
-  after a network change, preserving the working RTC and current demand.
+- [ ] **Current candidate priority: NAT connectivity.** Field-test scoped
+  preparation regrant on retained pairs across signaling
+  recovery and the first attempt after a network change, preserving the working
+  RTC and current demand.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
   Field-test the corrected usable STUN reply admission and later-starting survey

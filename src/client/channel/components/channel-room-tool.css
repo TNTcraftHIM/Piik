@@ -4,9 +4,9 @@
 .c3-speaking-overlay-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .c3-speaking-overlay-header, .c3-speaking-overlay-people > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .c3-speaking-overlay-header { min-height: 28px; }
-.c3-speaking-overlay-header > strong { flex: 1; }
-.c3-speaking-overlay-header > :not(strong), .c3-speaking-overlay .lr-person { flex: none; }
-.c3-speaking-overlay-header > strong, .c3-speaking-overlay-people span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-speaking-overlay-header > .c3-speaking-overlay-room { flex: 1; min-width: 0; }
+.c3-speaking-overlay-header > :not(.c3-speaking-overlay-room), .c3-speaking-overlay .lr-person { flex: none; }
+.c3-speaking-overlay-room > strong, .c3-speaking-overlay-people span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-speaking-overlay-people { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; font-weight: 650; }
 .c3-speaking-overlay .lr-person { width: 24px; height: 30px; }
 .c3-room-tool.is-voice-overlay .lr-floating-body { padding: 0; }

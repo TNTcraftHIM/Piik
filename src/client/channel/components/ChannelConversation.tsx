@@ -626,7 +626,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
         <span className="c3-draft-file-name">{entry.file.name}</span>
       </Tooltip>
       <small>{fileSize(entry.file.size)}</small>
-      <ChannelAction icon="x" iconOnly quiet label={t("conversation.removeFile")} hint="hint-close"
+      <ChannelAction icon="x" iconOnly quiet label={t("conversation.removeFile")} textTooltip
         accessibleLabel={joinItems(lang, [t("conversation.removeFile"), entry.file.name])}
         onClick={() => removeFile(entry)} />
     </div>)}</div>}
@@ -687,7 +687,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
         }} />}
       <div className="c3-compose-input">
       {!edit && attachmentsAvailable && <><input key={conversationScope} ref={chooser} type="file" multiple hidden onChange={event => { addFiles([...event.currentTarget.files ?? []]); event.currentTarget.value = ""; }} />
-        <ChannelAction icon="plus" label={t("conversation.addFiles")} iconOnly quiet hint="hint-file-add"
+        <ChannelAction icon="plus" label={t("conversation.addFiles")} iconOnly quiet textTooltip
           disabled={!canSend || !limits} onClick={() => chooser.current?.click()} /></>}
       <textarea ref={input} rows={1} enterKeyHint="enter" aria-label={t(edit ? "conversation.editingMessage" : "conversation.message")} value={composerDraft.text} readOnly={edit?.saving}
         aria-autocomplete="list" aria-controls={query ? mentionId : undefined}
@@ -734,7 +734,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
       {edit ? <ChannelAction icon="check" label={t("conversation.saveEdit")} type="submit" primary iconOnly textTooltip
         disabled={!available || textTooLong || (!hasText && !edit.message.attachments.length)} busy={edit.saving} />
       : <ChannelAction icon="send" label={t("conversation.send")} type="submit" primary iconOnly
-        disabled={sendBlocked || !canSend || textTooLong || (!hasText && !files.length)} busy={working} hint="hint-chat-send" />}
+        disabled={sendBlocked || !canSend || textTooLong || (!hasText && !files.length)} busy={working} textTooltip />}
       </div>
     </form>}
     </div>
@@ -854,7 +854,7 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
       }}
       className={`c3-message c3-reaction-message${grouped ? " is-continuation" : ""}${mentioned ? " is-mentioned" : ""}`} data-message-id={message.id} data-message-seq={message.seq}>
     {!grouped && <PawnSvg portrait color={participantColor(message.userId)} identity={message.userId} avatar={avatar} />}
-    <div className="c3-message-body" title={grouped ? tooltip : undefined}><div className={grouped ? "visually-hidden" : "c3-message-meta"}><strong>{name}</strong>
+    <div className="c3-message-body"><div className={grouped ? "visually-hidden" : "c3-message-meta"}><strong>{name}</strong>
       <time dateTime={iso} title={grouped ? undefined : tooltip} aria-label={tooltip}>{formats.clock(date, today)}</time>
     </div><div className="c3-message-content-body">
     {message.reply && ("userId" in message.reply

@@ -40,7 +40,7 @@ export function VideoCodecControl({ value, formats = floorVideoCodecs("h264"), d
         const unavailable = mode !== "auto" && !formats.includes(mode);
         const label = mode === "auto" ? t("host.advanced.codec.auto") : mode === "h265" ? "HEVC" : mode.toUpperCase();
         return <Chip key={mode} name={`${id}-codec`} value={mode} selected={mode === value} disabled={disabled || !!lockedReason || unavailable}
-          title={label} hint="hint-codec" hintText={lockedReason ?? (unavailable ? unavailableReason ?? t("channel.error.videoCodecUnsupported") : t(`host.advanced.codec.${mode}Hint`))} onClick={() => onChange(mode)}>
+          title={label} textTooltip hintText={lockedReason ?? (unavailable ? unavailableReason ?? t("channel.error.videoCodecUnsupported") : t(`host.advanced.codec.${mode}Hint`))} onClick={() => onChange(mode)}>
           {label}
         </Chip>;
       })}
@@ -62,7 +62,7 @@ export function EncodingExecutionControl({ value, disabled, lockedReason, manual
         const hint = lockedReason ?? unavailable ?? t(`host.advanced.execution.${mode}Hint`);
         return <Chip key={mode} name={`${id}-execution`} value={mode} selected={mode === value}
           disabled={disabled || !!lockedReason || !!unavailable} title={t(`host.advanced.execution.${mode}`)}
-          hint="hint-codec" hintText={hint} onClick={() => onChange(mode)}>
+          textTooltip hintText={hint} onClick={() => onChange(mode)}>
           {t(`host.advanced.execution.${mode}`)}
         </Chip>;
       })}
@@ -82,7 +82,7 @@ export function QualityPresets({ selected, limits = VIDEO_CAPTURE_LIMITS, disabl
     {(Object.keys(QUALITY_PROFILES) as QualityProfileId[]).map((id, index) => {
       const profile = QUALITY_PROFILES[id];
       const caption = t(QUALITY_PROFILE_KEYS[id]);
-      return <Tooltip key={id} kind="hint-quality" align={index === 0 ? "start" : "center"}
+      return <Tooltip key={id} align={index === 0 ? "start" : "center"}
         text={t("host.quality.title", { label: caption, mbps: (profile.maxBitrate / 1_000_000).toFixed(0) })}>
         <button type="button" className={`lr-tile${selected === id ? " is-selected" : ""}`}
           aria-pressed={selected === id} aria-label={`${t(PRESET_LABELS[id])} · ${caption}`}
@@ -151,7 +151,7 @@ export function ResolutionControl({ value, limits, disabled, onChange }: {
     }}>
     <div className="lr-quality-heading">
       <span className="lr-door-glyph"><Glyph name="expand" size={19} /><Cap k="host.advanced.resolution" /></span>
-      <Tooltip kind="hint-quality" text={t("host.video.resolutionHint")}>
+      <Tooltip text={t("host.video.resolutionHint")}>
         <span className="lr-input lr-video-size"
           role="group" aria-label={t("host.advanced.resolution")}>
           {axes.map((axis, index) => <Fragment key={axis}>
@@ -171,7 +171,7 @@ export function ResolutionControl({ value, limits, disabled, onChange }: {
       {Object.entries(QUALITY_RESOLUTIONS).map(([label, resolution]) => <Chip key={label}
         selected={qualityResolutionEqual(value, resolution)}
         disabled={disabled || captureFramerateCeiling(resolution, limits) < MIN_VIDEO_FRAMERATE}
-        title={label} hint="hint-quality"
+        title={label} textTooltip
         hintText={t(RESOLUTION_HINTS[label as keyof typeof QUALITY_RESOLUTIONS] ?? "host.video.resolutionPreset", {
           width: String(resolution.width), height: String(resolution.height),
         })} onClick={() => {
@@ -201,14 +201,14 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
   const { t } = useCopy();
   const fpsMax = captureFramerateCeiling(value.resolution, limits);
   const controls = [
-    { name: "maxFramerate", label: "host.advanced.framerate", icon: "frames", hint: "hint-metric-fps",
+    { name: "maxFramerate", label: "host.advanced.framerate", icon: "frames",
       inputHint: "host.video.inputHint",
       value: value.maxFramerate, min: MIN_VIDEO_FRAMERATE, max: fpsMax, step: 1, unit: "fps",
       sliderMin: 15, sliderMax: 60, sliderStep: 5,
       change: (maxFramerate: number) => onChange({ maxFramerate }) },
     // The rate is a whole number of bits a second. Its least value and its step are that unit seen in Mbps,
     // so the field's sentences give the upper limit alone.
-    { name: "maxBitrate", label: "host.advanced.bitrate", icon: "gauge", hint: "hint-metric-bitrate",
+    { name: "maxBitrate", label: "host.advanced.bitrate", icon: "gauge",
       inputHint: "host.video.rateInputHint", invalid: "host.quality.invalidRate",
       value: value.maxBitrate / 1_000_000, min: MIN_VIDEO_BITRATE / 1_000_000,
       max: limits.maxVideoBitrate / 1_000_000, step: 0.000001, stepCount: 100_000, unit: "Mbps",
@@ -231,7 +231,7 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
         {(input, select) => <>
           <div className="lr-quality-heading">
             <span className="lr-door-glyph"><Glyph name={control.icon} size={19} /><Cap k={control.label} /></span>
-            <Tooltip kind={control.hint} text={t(control.inputHint, range)}>
+            <Tooltip text={t(control.inputHint, range)}>
               {input}
             </Tooltip>
           </div>
@@ -240,7 +240,7 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
               <Glyph name="pencil" size={16} />
               <span className="lr-cap">{t("host.video.custom")}</span>
             </span>
-            {hasCommonRange ? <Tooltip kind={control.hint} text={t("host.video.returnCommonHint", {
+            {hasCommonRange ? <Tooltip text={t("host.video.returnCommonHint", {
               value: String(commonValue), unit: control.unit,
             })}>
               <button type="button" className="lr-btn is-dense" disabled={disabled}
@@ -287,7 +287,7 @@ export function AudioBitrateControl({ value, disabled, onChange, purpose = "scre
     {(input, select) => <>
       <div className="lr-quality-heading">
         <span className="lr-door-glyph"><Glyph name={purpose === "voice" ? "microphone" : "speaker"} size={19} /><Cap k={title} /></span>
-        <Tooltip kind="hint-audio-quality" text={t(purpose === "voice" ? "voice.bitrateHint" : "host.audio.bitrateHint", {
+        <Tooltip text={t(purpose === "voice" ? "voice.bitrateHint" : "host.audio.bitrateHint", {
           min: String(MIN_AUDIO_BITRATE / 1_000), max: String(MAX_AUDIO_SEND_BITRATE / 1_000),
         })}>{input}</Tooltip>
       </div>
@@ -296,7 +296,7 @@ export function AudioBitrateControl({ value, disabled, onChange, purpose = "scre
           const bitrate = presets[preset];
           return <Chip key={preset} selected={value === bitrate} disabled={disabled}
             title={t("host.audio.title", { label: t(captions[preset]), kbps: String(bitrate / 1_000) })}
-            hint="hint-audio-quality" onClick={() => select(bitrate / 1_000)}>
+            onClick={() => select(bitrate / 1_000)}>
             <Cap k={captions[preset]} /><small className="lr-audio-rate">{bitrate / 1_000}</small>
           </Chip>;
         })}
@@ -310,16 +310,16 @@ export function PicturePreferenceControl({ value, disabled, onChange }: {
 }) {
   const { t } = useCopy();
   const choices = [
-    { value: "maintain-resolution", icon: "mountain", hint: "host.advanced.preference.resolutionHint", comic: "hint-prefer-resolution" },
-    { value: "balanced", icon: "balance", hint: "host.advanced.preference.balancedHint", comic: "hint-degrade-pref" },
-    { value: "maintain-framerate", icon: "frames", hint: "host.advanced.preference.framerateHint", comic: "hint-prefer-framerate" },
+    { value: "maintain-resolution", icon: "mountain", hint: "host.advanced.preference.resolutionHint" },
+    { value: "balanced", icon: "balance", hint: "host.advanced.preference.balancedHint" },
+    { value: "maintain-framerate", icon: "frames", hint: "host.advanced.preference.framerateHint" },
   ] as const;
   return <div className="lr-door-group lr-picture-preference">
     <span className="lr-door-glyph"><Glyph name="mountain" size={19} /><Cap k="host.advanced.preference" /></span>
     <div className="lr-row-group" role="group" aria-label={t("host.advanced.preference")}>
       {choices.map(choice => <Chip key={choice.value} name="degradationPreference" value={choice.value}
         selected={value === choice.value} disabled={disabled} onClick={() => onChange(choice.value)}
-        title={`${t(DEGRADATION_PREFERENCE_KEYS[choice.value])}\n${t(choice.hint)}`} hint={choice.comic}>
+        title={`${t(DEGRADATION_PREFERENCE_KEYS[choice.value])}\n${t(choice.hint)}`} textTooltip hintText={t(choice.hint)}>
         <Glyph name={choice.icon} size={18} /><Cap k={DEGRADATION_PREFERENCE_KEYS[choice.value]} />
       </Chip>)}
     </div>

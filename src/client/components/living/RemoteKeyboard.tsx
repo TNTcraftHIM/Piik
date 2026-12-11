@@ -154,7 +154,7 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
       <strong><Glyph name="keyboard" size={18} />{t("remote.keyboard")}</strong>
       {!panelWindow.detached && <>
         {panelWindowAPI(window) && <Btn icon="pip" size="compact" quiet className="lr-popover-close"
-          title="floating.detach" hint="hint-window-detach" hintPlace="below" disabled={panelWindow.opening}
+          title="floating.detach" textTooltip hintPlace="below" disabled={panelWindow.opening}
           onClick={() => { reset(); void panelWindow.open(); }} />}
         <Btn icon="x" size="compact" quiet textTooltip className="lr-popover-close" title="common.close" onClick={close} />
       </>}
@@ -185,7 +185,7 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
       </div>
       {navigation}
       <SwitchItem label={t("remote.combinationMode")} checked={combineKeys}
-        note={t("remote.combinationHelp")} hint="hint-key-combination" onChange={checked => {
+        note={t("remote.combinationHelp")} onChange={checked => {
           reset(); setCombineKeys(checked);
           saveRoomPreferences({ combineKeys: checked });
         }} />
@@ -206,7 +206,7 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
             onCompositionEnd={() => { composing.current = false; }}
           />
           <div className="lr-remote-text-actions">
-            <Btn icon="send" cap="remote.typeText" title="remote.sendText" size="compact" hint="hint-remote-keyboard" hintText={allowText ? undefined : "remote.textShared"} tone="primary" type="submit" disabled={!allowText || !text || textTooLong} />
+            <Btn icon="send" cap="remote.typeText" title="remote.sendText" size="compact" tone="primary" type="submit" disabled={!allowText || !text || textTooLong} />
           </div>
         </div>
         {textTooLong ? <p id={`${id}-text-help`} role="alert">{t("remote.textTooLong")}</p> : <p id={`${id}-text-help`}>{t(allowText ? "remote.textHelp" : "remote.textShared")}</p>}

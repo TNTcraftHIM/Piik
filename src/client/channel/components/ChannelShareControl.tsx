@@ -27,7 +27,6 @@ import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-med
 import { screenTitle, shareTitleKey, shareTitles, type ShareDisplayTitle } from "../presentation";
 import { formatMediaTime } from "../../media/media-time";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
-import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
@@ -330,7 +329,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const sourceButtonTitle = disabledReason ? t(disabledReason, { action: sourceTitle }) : sourceTitle;
   const sourcePickerButton = <Btn id={!target && split ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
       className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
-      hint={switchSource ? "hint-switch-source" : "hint-share-start"}
+      textTooltip={Boolean(compact || liveRow || disabledReason)}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
       hasPopup="dialog" controls={directWatch ? undefined : id} popoverTarget={directWatch ? undefined : id}
       onClick={directWatch ? openWatchSource : !target ? () => { openedFrom.current = null; chooser.current = { kind: "add", id: crypto.randomUUID() }; } : undefined} />;
@@ -339,7 +338,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const cancelButton = <Btn icon="x" title={cancelLabel}
       cap={compact || (split && captureRequest) ? undefined : cancelLabel} size="compact" quiet={!split}
       className={split ? (captureRequest ? "is-split-more" : "is-split-main") : undefined}
-      hint="hint-close"
+      textTooltip={Boolean(compact || (split && captureRequest))}
       onClick={event => {
         // The primary button can become the source picker during this click.
         event?.preventDefault();
@@ -351,7 +350,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         void channel.cancelScreenSelection(roomId, actionTarget).catch(() => {}).finally(restoreFocus);
       }} />;
   const stopButton = stopAction && <Btn icon="stop" size="compact" tone="danger"
-    title={title ? { text: t("screen.stopSharing", { title }) } : "host.stop"} textTooltip
+    title={title ? { text: t("screen.stopSharing", { title }) } : "host.stop"} textTooltip={Boolean(compact || liveRow)}
     cap={compact || liveRow ? undefined : "host.stop"} className={split && hasSettings ? "is-split-main" : undefined}
     disabled={stopAction.busy} busy={stopAction.busy} onClick={event => {
       event?.preventDefault();
@@ -361,7 +360,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   let primaryButton: ReactNode = sourcePickerButton;
   if (captureRequest) {
     primaryButton = <Btn icon="window" title="native.confirmInApp" cap={compact ? undefined : "native.confirmInApp"}
-      className={split ? "is-split-main" : undefined} size="compact" tone="primary" textTooltip
+      className={split ? "is-split-main" : undefined} size="compact" tone="primary" textTooltip={compact}
       onClick={() => activateNativePicker(captureRequest.activationURL)} />;
   } else if (row && cancellable && (!preparation || switchingPreparation)) {
     primaryButton = cancelButton;
@@ -378,7 +377,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
   const settingsControl = hasSettings && (!row || switchSource) && <span ref={settingsTrigger} className="c3-share-control">
     <Btn icon={split ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={compact || split || liveRow ? undefined : { text: settingsLabel }}
-      className={split ? "is-split-more" + tonal : undefined} hint="hint-quality" size="compact" quiet={!split} tone={split ? actionTone : undefined}
+      className={split ? "is-split-more" + tonal : undefined} textTooltip={Boolean(compact || split || liveRow || (!panelHasActions && disabledReason))} size="compact" quiet={!split} tone={split ? actionTone : undefined}
       disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog" popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
   </span>;
   const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
@@ -448,7 +447,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             <div className="lr-door-group lr-source-audio-settings">
               {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
               <SwitchItem checked={systemAudioActive} label={t("host.sourcePicker.shareComputerSound")}
-                hint={systemAudioActive ? "hint-stop-audio" : "hint-share-audio"}
                 disabled={disabled || busy || qualityPending || microphonePending || sharing.paused}
                 onChange={audio => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio })); }} />
               {!selectedNative.excludeAudio && sources.renderEndpoints !== undefined && <RenderEndpointSelect onRefresh={refresh} devices={sources.renderEndpoints} value={selectedNative.renderEndpointId}
@@ -547,7 +545,7 @@ export function ShareTitleText({ title, displayTitle, className }: {
 function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void }) {
   return error && <span className="c3-share-wait c3-share-failure">
     <ChannelSettingsError error={error} />
-    <Btn icon="x" title="notice.dismiss" hint="hint-close" size="dense" quiet onClick={onDismiss} />
+    <Btn icon="x" title="notice.dismiss" textTooltip size="dense" quiet onClick={onDismiss} />
   </span>;
 }
 
@@ -669,7 +667,7 @@ function WatchForwardSettings({ channel, activityId, disabled }: { channel: Chan
           {sources.choices.map(choice => {
             const source = new URL(choice.displayURL), name = choice.name || source.host;
             return <CaptureSourceCard key={choice.id} title={name} description={source.host + source.pathname}
-              action={t("watch.forward.enableNamed", { name })} icon="play" hint="hint-source-picker"
+              action={t("watch.forward.enableNamed", { name })} icon="play"
               disabled={disabled || busy} onSelect={() => forward(choice.id)} />;
           })}
         </div></>}
@@ -980,6 +978,5 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
         <Btn type="submit" form={addressForm} icon="play" tone="primary" title={addressAction} cap={addressAction} busy={busy} disabled={busy || !validURL} />
       </ChannelSettingsActions>
     </form>}
-    {failure?.diagnosis && <ChannelDiagnosisHelp diagnosis={failure.diagnosis} />}
   </ChannelSettingsDialog>;
 }

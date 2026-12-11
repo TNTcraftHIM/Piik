@@ -10,7 +10,6 @@ import { Glyph } from "../../ui/icons";
 import { Btn, SwitchItem } from "./primitives";
 import { RemoteControlRequestCard } from "./RemoteControlRequestCard";
 import { FloatingPanel } from "./FloatingPanel";
-import { Tooltip } from "./Tooltip";
 import { RemoteShortcutSelect } from "./RemoteShortcutSelect";
 import "./remote-control.css";
 
@@ -106,7 +105,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   return <>
     <span className="lr-remote-trigger">
       <Btn id={`${id}-trigger`} icon="mouse" cap={iconOnly ? undefined : "remote.title"} size={size}
-        title={detached ? "floating.focus" : pending ? "remote.requests" : controller?.state === "suspended" ? "remote.hostFocus" : controller ? "remote.controlling" : "remote.title"} hint={detached ? "hint-window-detach" : "hint-remote-control"}
+        title={detached ? "floating.focus" : pending ? "remote.requests" : controller?.state === "suspended" ? "remote.hostFocus" : controller ? "remote.controlling" : "remote.title"} textTooltip
         tone={mode !== "off" || open ? "on" : undefined}
         popoverTarget={detached ? undefined : id} expanded={open} controls={detached ? undefined : id} />
       {pending > 0 && <span className="lr-remote-count" role="status" aria-label={`${t("remote.requests")}: ${pending}`}>{pending}</span>}
@@ -122,7 +121,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
         }
       }}>
       <div className="lr-floating-scroll lr-remote-panel-body">
-        <SwitchItem checked={mode !== "off"} label={t("remote.title")} hint="hint-remote-control"
+        <SwitchItem checked={mode !== "off"} label={t("remote.title")}
           disabled={mode === "off" && (busy || disabled || shortcutUnavailable)}
           onChange={enabled => {
             // A remembered automatic grant is not consent for this audience.
@@ -130,24 +129,23 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
             else void applyPolicy(enabled ? draft : "off", enabled && draft === "password" ? password : undefined);
           }} />
         {mode !== "off" && onSimultaneous && simultaneous !== undefined && <>
-          <SwitchItem checked={simultaneous} label={t("remote.simultaneous")} hint="hint-remote-control"
+          <SwitchItem checked={simultaneous} label={t("remote.simultaneous")}
             note={t("remote.simultaneousHelp")} disabled={busy || disabled}
             onChange={enabled => void perform("simultaneous", () => onSimultaneous(enabled))} />
+          <p className="lr-remote-note">{t("remote.simultaneousHelp")}</p>
           {failedId === "simultaneous" && <p role="alert"><Glyph name="alert" size={14} />
             <span>{t("remote.decisionFailed")}</span></p>}
         </>}
         {mode !== "off" && gamepad !== undefined && <p className="lr-remote-note">
             <Glyph name="gamepad" size={14} />{" "}
             {gamepad && <span>{t("remote.gamepadHostHelp")} </span>}
-            <Tooltip kind="hint-remote-control" text={t("remote.gamepadSetup")}>
-              <a href={gamepadGuide} target="_blank" rel="noopener noreferrer" aria-label={t("remote.gamepadSetup")}>
-                {t("remote.gamepadSetup")}
-              </a>
-            </Tooltip>
+            <a href={gamepadGuide} target="_blank" rel="noopener noreferrer" aria-label={t("remote.gamepadSetup")}>
+              {t("remote.gamepadSetup")}
+            </a>
         </p>}
         {pendingActions.has("enable") && mode === "off" && <div className="lr-remote-enable-pending" role="status">
           <Glyph name="loader" size={18} className="lr-spin" />
-          <Btn icon="x" cap="remote.cancel" title="remote.cancel" hint="hint-remote-stop"
+          <Btn icon="x" cap="remote.cancel" title="remote.cancel"
             onClick={() => void applyPolicy("off")} />
         </div>}
         {requests.length > 0 && <div className="lr-remote-requests">
@@ -167,14 +165,13 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
           <span className="lr-remote-field-label">{t("remote.authorization")}</span>
           <div className="lr-toggle lr-remote-modes" role="group" aria-label={t("remote.authorization")}
             style={{ "--lr-segments": 3, "--lr-selected-index": ["ask", "room", "password"].indexOf(draft) } as CSSProperties}>
-            {(["ask", "room", "password"] as const).map(value => <Tooltip key={value}
-              kind="hint-remote-control" text={t(`remote.help.${value}`)}>
-              <button type="button" className={draft === value ? "is-selected" : undefined} aria-pressed={draft === value}
+            {(["ask", "room", "password"] as const).map(value => (
+              <button key={value} type="button" className={draft === value ? "is-selected" : undefined} aria-pressed={draft === value}
                 aria-label={t(`remote.mode.${value}`)} disabled={busy || disabled}
                 onClick={() => { setDraft(value); setPassword(""); }}>
                 {t(`remote.mode.${value}`)}
               </button>
-            </Tooltip>)}
+            ))}
           </div>
           <p className="lr-remote-note">{t(`remote.help.${draft}`)}</p>
           {draft === "password" && <label className="lr-input">
@@ -185,12 +182,12 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
               disabled={busy || disabled} onChange={event => setPassword(event.target.value)} />
           </label>}
           {(draft !== mode || draft === "password") && <div className="lr-remote-policy-actions">
-            {preparing && !busy && <Btn icon="x" quiet title="common.cancel" cap="common.cancel" size="compact" hint="hint-close" onClick={() => {
+            {preparing && !busy && <Btn icon="x" quiet title="common.cancel" cap="common.cancel" size="compact" onClick={() => {
               setPreparing(false); setPassword(""); setDraft(readRoomPreferences("remoteControlMode"));
               (surfaceDocument ?? document).getElementById(id)?.querySelector<HTMLButtonElement>('[role="switch"]')?.focus();
             }} />}
             <Btn icon="check" title={policyAction} cap={policyAction}
-              type="submit" tone="primary" size="compact" hint="hint-remote-control" hintText={`remote.help.${draft}`}
+              type="submit" tone="primary" size="compact"
               disabled={busy || disabled || shortcutUnavailable || (draft === "password" && !password)} />
           </div>}
         </form>}

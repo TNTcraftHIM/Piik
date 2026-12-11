@@ -1,8 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Cap } from "../../components/living/primitives";
-import { Tooltip } from "../../components/living/Tooltip";
-import type { HintKind } from "../../components/living/hints";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { UnsupportedVideoFormat } from "../../native/wire";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -11,9 +9,11 @@ import { surfaceViewport } from "../../ui/window-appearance";
 import { navigateTabs } from "../../ui/tab-navigation";
 import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
-import { channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
+import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
+import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
 import { reloadFromRoomLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
+import "../../components/channel-diagnosis-help.css";
 import "./channel-settings-dialog.css";
 
 /** The footer of the dialog a step renders in: `undefined` outside a dialog, `null` until that footer exists. */
@@ -121,27 +121,24 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
 }
 
 export function ChannelSettingsTabs<T extends string>({ id, label, tasks, selected, onSelect }: {
-  id: string; label: string; tasks: readonly { value: T; label: string; icon: GlyphName; hint?: HintKind }[];
+  id: string; label: string; tasks: readonly { value: T; label: string; icon: GlyphName }[];
   selected: T; onSelect(value: T): void;
 }) {
   return <div className="c3-settings-navigation"><nav className="lr-toggle c3-settings-nav" role="tablist"
     style={{ "--lr-segments": tasks.length } as CSSProperties} aria-label={label} onKeyDown={navigateTabs}>
-    {tasks.map(task => {
-      const button = <button key={task.value} type="button" role="tab" className={selected === task.value ? "is-selected" : undefined}
-        id={`${id}-${task.value}-tab`} aria-label={task.label} aria-selected={selected === task.value}
-        aria-controls={`${id}-${task.value}`} tabIndex={selected === task.value ? 0 : -1} onClick={() => onSelect(task.value)}>
-        <Glyph name={task.icon} size={18} /><Cap k={{ text: task.label }} />
-      </button>;
-      return task.hint ? <Tooltip key={task.value} kind={task.hint} text={task.label}>{button}</Tooltip> : button;
-    })}
+    {tasks.map(task => <button key={task.value} type="button" role="tab" className={selected === task.value ? "is-selected" : undefined}
+      id={`${id}-${task.value}-tab`} aria-label={task.label} aria-selected={selected === task.value}
+      aria-controls={`${id}-${task.value}`} tabIndex={selected === task.value ? 0 : -1} onClick={() => onSelect(task.value)}>
+      <Glyph name={task.icon} size={18} /><Cap k={{ text: task.label }} />
+    </button>)}
   </nav></div>;
 }
 
 /** The action owner supplies its failure; error copy stays shared with the page. */
-export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat }: {
-  error: ChannelErrorInput; fallback?: CopyKey; unsupportedVideoFormat?: UnsupportedVideoFormat;
+export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat, showHelp = true }: {
+  error: ChannelErrorInput; fallback?: CopyKey; unsupportedVideoFormat?: UnsupportedVideoFormat; showHelp?: boolean;
 }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const code = typeof error === "string" ? error : error?.code;
   if (code === "deferred_module_load_failed") {
     return <div className="c3-settings-error">
@@ -149,6 +146,15 @@ export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat }
       <ChannelAction icon="refresh" quiet label={t("common.refresh")} onClick={() => reloadFromRoomLayer(window.location.href)} />
     </div>;
   }
-  const { message } = channelErrorPresentation(error, t, fallback, unsupportedVideoFormat);
-  return message && <p className="c3-settings-error" role="alert">{message}</p>;
+  const copy = typeof error === "string" ? channelErrorCopy(error, fallback) : error;
+  const { message } = channelErrorPresentation(copy, t, fallback, unsupportedVideoFormat);
+  if (!message) return null;
+  const topic = showHelp ? copy?.diagnosis?.topic : undefined;
+  if (!topic) return <p className="c3-settings-error" role="alert">{message}</p>;
+  return <div className="c3-settings-error">
+    <p role="alert">{message}</p>
+    <a className="c3-inline-guide-link" href={diagnosisGuide(topic, lang)} target="_blank" rel="noopener noreferrer">
+      <Glyph name="book" size={14} />{t(diagnosisGuideLabel(topic))}
+    </a>
+  </div>;
 }
