@@ -226,7 +226,7 @@ export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: 
     textTooltip expanded={open} controls={id} popoverTarget={id} />;
   return <>
     {triggerHome === undefined ? gauge : triggerHome && createPortal(gauge, triggerHome)}
-    <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen className="c3-connections"
+    <FloatingPanel id={id} trigger={trigger} title={title} anchorOnOpen className="c3-connections"
       onOpenChange={setOpen}>
       <ConnectionBody channel={channel} roomId={roomId} active={open} />
     </FloatingPanel>

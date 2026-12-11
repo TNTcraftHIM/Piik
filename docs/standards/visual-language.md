@@ -504,7 +504,11 @@ that every popup should acquire.
 | Choose a source inside the television | TV-local nonmodal dialog; keep its own Tab loop, inner guidance before Escape cancellation, and return focus to the current share action on close. Surrounding room controls remain available to the pointer |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
 | Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
-| Use a tool outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
+| Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
+
+Independent windows serve an ongoing task alongside other applications.
+Connection details, invitations and temporary settings stay inside the current
+window. Their shared panel's ability to detach is not a reason to expose it.
 
 A card groups an object's details and actions. Keep immediate adjustments beside
 the object. Titled contextual cards share a body-role title and a 44 px close
