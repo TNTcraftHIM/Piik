@@ -3,6 +3,48 @@
 Received `review/antigravity@b057aac61`, including the revised Core recovery
 slice and outer-surface disposition.
 
+## Ask Antigravity
+
+Please independently trace the presentation gaps in the new real-OBS control
+on frozen beta.146 `0cda68d1f` (current `e5b5683da` differs only in docs).
+Use the raw timing and current owners to identify the first responsible stage
+and the smallest justified correction; no broader policy change is assumed.
+
+Evidence: `F:/Piik-build/evidence/round1218/obs-conversion/RESULT.md` and
+`run-b/{summary.json,viewer-live.json,phase-stats.json,video-admission.ndjson,
+events.ndjson,scenes.ndjson,obs-stats.ndjson}`. The same directory retains the
+original `phase-*.zip` diagnostics and the viewed `motion.png`.
+OBS 33.0.1 NVENC H264 High, 3840x2160/30, CQP29, two-second GOP, generated
+texture and quiet scenes fed the exact Windows package through WHIP. Stock
+Chrome 160 presented the same flow `92f36006-3302-4c01-a423-5c7f6e8ab4ce`.
+OBS recorded no render/encode/output skips. Quiet presentation's maximum gap
+was 76 ms; two motion segments contained 12 and 8 gaps over 500 ms, with maxima
+1.771 and 1.931 seconds. Native snapshots alternate `forward` and `encode`;
+one confirms the NVIDIA H264 hardware encoder, and two encoding requests have
+finite grants of 1.263 and 8.973 Mb/s. The snapshots are about 4.7 seconds apart,
+while admission history is finer-grained.
+
+Important evidence boundary: these are real re-encoding and presentation
+observations, not proof of mandatory compatibility conversion. The offline
+large-AU calibration does not measure actual OBS access units. Existing exports
+do not expose that conversion reason or actual per-AU packet count, so they do
+not establish the unknown-ceiling discovery path or SDK probe frequency. Do not
+attribute this controlled high-detail scenario to the old field long-freeze
+report without further evidence. The source and artifacts are unchanged, and
+all owned test instances are stopped.
+
+Separately, the existing TODO **Original files held by the App** needs a small
+complete lifetime design before implementation. The accepted contract lets an
+uploader's approved App serve an explicitly granted original after its upload
+page closes; linking alone grants no file read, and recipient copies stay
+local-use only. `session.ts::sendChat` and `attachments.ts::confirmed` currently
+bind Browser-owned files; Native `byte_delivery.rs` answers `ByteKey::File`
+reads as unavailable. Please identify the existing owner for a selected handle,
+its binding to the confirmed attachment, and its retirement on removal, access
+loss or App shutdown, accounting for Windows and Android's actual file APIs.
+A concise proposal with a mature primary-source reference is enough. This
+planned item is not a new beta.146 or first-release prerequisite.
+
 ## Current integration
 
 The external-video demand repair is integrated locally as `b2a1b8164`, using
