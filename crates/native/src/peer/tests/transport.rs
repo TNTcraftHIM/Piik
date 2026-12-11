@@ -2040,9 +2040,13 @@ fn wildcard_candidates_ignore_unusable_interfaces_without_losing_valid_paths() -
         "0.0.0.0",
         "127.0.0.1",
         "192.168.1.10",
+        "192.0.2.10",
         "::1",
         "fe80::1",
         "ff02::1",
+        "fec0::1",
+        "::192.0.2.10",
+        "::ffff:192.0.2.10",
         "fd00::1",
     ]
     .map(|ip| match ip.parse::<std::net::IpAddr>().unwrap() {
@@ -2055,11 +2059,14 @@ fn wildcard_candidates_ignore_unusable_interfaces_without_losing_valid_paths() -
             flags: Default::default(),
         },
     });
-    let v4 = host_candidates("0.0.0.0:42000".parse()?, interfaces.clone().into_iter())?;
-    let v6 = host_candidates("[::]:42000".parse()?, interfaces.clone().into_iter())?;
+    let v4 = host_candidates("0.0.0.0:42000".parse()?, [interfaces.clone()])?;
+    let v6 = host_candidates("[::]:42000".parse()?, [interfaces.clone()])?;
     assert_eq!(
         v4.iter().map(Candidate::addr).collect::<Vec<_>>(),
-        vec!["192.168.1.10:42000".parse::<SocketAddr>()?]
+        vec![
+            "192.168.1.10:42000".parse::<SocketAddr>()?,
+            "192.0.2.10:42000".parse()?,
+        ]
     );
     assert_eq!(
         v6.iter().map(Candidate::addr).collect::<Vec<_>>(),
@@ -2067,10 +2074,10 @@ fn wildcard_candidates_ignore_unusable_interfaces_without_losing_valid_paths() -
     );
     let explicit = "127.0.0.1:42000".parse()?;
     assert_eq!(
-        host_candidates(explicit, interfaces.clone().into_iter())?[0].addr(),
+        host_candidates(explicit, [interfaces.clone()])?[0].addr(),
         explicit
     );
-    assert!(host_candidates("169.254.83.107:42000".parse()?, interfaces.into_iter()).is_err());
+    assert!(host_candidates("169.254.83.107:42000".parse()?, [interfaces]).is_err());
     Ok(())
 }
 
@@ -2100,8 +2107,7 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
                     },
                 };
                 for tentative in [true, false] {
-                    let hosts =
-                        host_candidates("[::]:42000".parse()?, [address(tentative)].into_iter())?;
+                    let hosts = host_candidates("[::]:42000".parse()?, [[address(tentative)]])?;
                     e.add_refreshed_host_candidates(hosts);
                     if tentative {
                         assert_eq!(lookup(e), initial);
@@ -2113,7 +2119,7 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
                 }
                 e.add_refreshed_host_candidates(host_candidates(
                     "[::]:42000".parse()?,
-                    [address(false)].into_iter(),
+                    [[address(false)]],
                 )?);
                 e.nat64_candidate(remote);
                 assert_eq!(lookup(e), Some(started));
@@ -2268,20 +2274,60 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
         ),
     ] {
         let addresses = snapshot(flags);
-        let candidates = host_candidates(socket, addresses.clone().into_iter())?;
+        let candidates = host_candidates(socket, [addresses.clone()])?;
         assert_eq!(
             candidates.iter().map(Candidate::addr).collect::<Vec<_>>(),
             expected,
             "per-address flags were lost before SDK candidate admission"
         );
         assert_eq!(
-            host_candidates("0.0.0.0:42000".parse()?, addresses.into_iter())?
+            host_candidates("0.0.0.0:42000".parse()?, [addresses])?
                 .iter()
                 .map(Candidate::addr)
                 .collect::<Vec<_>>(),
             vec!["192.0.2.30:42000".parse::<SocketAddr>()?]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn wildcard_ipv6_privacy_selection_uses_interface_and_os_prefix() -> Result<()> {
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+
+    let address = |net: &str, temporary, deprecated| IpNet::V6 {
+        net: net.parse().unwrap(),
+        scope_id: 0,
+        flags: Ipv6AddrFlags {
+            temporary,
+            deprecated,
+            ..Default::default()
+        },
+    };
+    let first = vec![
+        address("2001:db8:0:1::1/56", false, false),
+        address("2001:db8:0:2::2/56", true, false),
+        address("2001:db8:0:2::3/56", true, false),
+        address("2001:db8::4/64", false, false),
+        address("2001:db8:0:100::5/56", false, false),
+        address("2001:db8:0:100::6/56", false, false),
+        address("2001:db8:0:100::7/56", true, true),
+        address("fd00::8/64", true, true),
+    ];
+    let second = vec![address("2001:db8:0:3::9/56", false, false)];
+    let candidates = host_candidates("[::]:42000".parse()?, [first, second])?;
+    let actual: Vec<_> = candidates.iter().map(Candidate::addr).collect();
+    let expected = [
+        "[2001:db8:0:2::2]:42000",
+        "[2001:db8:0:2::3]:42000",
+        "[2001:db8::4]:42000",
+        "[2001:db8:0:100::5]:42000",
+        "[2001:db8:0:100::6]:42000",
+        "[fd00::8]:42000",
+        "[2001:db8:0:3::9]:42000",
+    ]
+    .map(|addr| addr.parse::<SocketAddr>().unwrap());
+    assert_eq!(actual, expected);
     Ok(())
 }
 

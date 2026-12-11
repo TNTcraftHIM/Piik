@@ -10,7 +10,7 @@ use piik_core::{forwarding::PathRate, wire::{CarrierFamily, Description}};
 use rtc_rtp as rtp;
 use std::{
     collections::{HashMap, HashSet},
-    net::SocketAddr,
+    net::{Ipv6Addr, SocketAddr},
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
         Arc, Mutex, Weak,
@@ -64,27 +64,70 @@ pub(crate) struct BandwidthDemand {
 
 fn host_candidates(
     local: SocketAddr,
-    interfaces: impl Iterator<Item = netwatch::interfaces::IpNet>,
+    interfaces: impl IntoIterator<Item = impl IntoIterator<Item = netwatch::interfaces::IpNet>>,
 ) -> Result<Vec<Candidate>> {
     if !local.ip().is_unspecified() {
         return Ok(vec![Candidate::host(local, "udp")?]);
     }
-    // Interface discovery includes addresses the ICE SDK cannot advertise.
-    // One such address must not discard the socket's other usable candidates.
+    if local.is_ipv4() {
+        return Ok(interfaces
+            .into_iter()
+            .flatten()
+            .filter_map(|address| match address {
+                netwatch::interfaces::IpNet::V4(net) if !net.addr().is_loopback() => {
+                    Candidate::host(SocketAddr::new(net.addr().into(), local.port()), "udp").ok()
+                }
+                _ => None,
+            })
+            .collect());
+    }
+    let mut seen = HashSet::new();
     Ok(interfaces
-        .filter(|address| {
-            !matches!(address, netwatch::interfaces::IpNet::V6 { flags, .. }
-                if flags.tentative || flags.duplicated)
-        })
-        .map(|address| address.addr())
-        .filter(|ip| {
-            ip.is_ipv4() == local.is_ipv4()
-                && !ip.is_unspecified()
-                && !ip.is_loopback()
-                && !matches!(ip, std::net::IpAddr::V6(ip) if ip.is_unicast_link_local())
-        })
-        .filter_map(|ip| Candidate::host(SocketAddr::new(ip, local.port()), "udp").ok())
+        .into_iter()
+        .flat_map(|addresses| ipv6_host_candidates(local.port(), addresses))
+        .filter(|candidate| seen.insert(candidate.addr()))
         .collect())
+}
+
+fn ipv6_host_candidates(
+    port: u16,
+    addresses: impl IntoIterator<Item = netwatch::interfaces::IpNet>,
+) -> Vec<Candidate> {
+    let mut preferred = HashMap::<(Ipv6Addr, u8), _>::new();
+    let mut candidates = Vec::new();
+    for address in addresses {
+        let netwatch::interfaces::IpNet::V6 { net, flags, .. } = address else {
+            continue;
+        };
+        let ip = net.addr();
+        if flags.tentative
+            || flags.duplicated
+            || ip.is_loopback()
+            || ip.is_unicast_link_local()
+            || ip.segments()[0] & 0xffc0 == 0xfec0
+            || ip.to_ipv4().is_some()
+        {
+            continue;
+        }
+        let Ok(candidate) = Candidate::host(SocketAddr::new(ip.into(), port), "udp") else {
+            continue;
+        };
+        // RFC 8445 §5.1.1.1 limits privacy suppression to the same interface and prefix.
+        // Prefer active temporary addresses, then other active addresses, then deprecated ones.
+        let prefix = (net.network(), net.prefix_len());
+        let preference = (flags.deprecated, !flags.deprecated && !flags.temporary);
+        preferred
+            .entry(prefix)
+            .and_modify(|current| *current = preference.min(*current))
+            .or_insert(preference);
+        candidates.push((candidate, prefix, preference));
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(candidate, prefix, preference)| {
+            (preferred[&prefix] == preference).then_some(candidate)
+        })
+        .collect()
 }
 
 #[path = "discovery.rs"]
@@ -862,9 +905,10 @@ impl Runtime {
                         Some(Command::ObserveAfterResume(pairs, interfaces, urls)) => {
                             let mut bases = HashMap::new();
                             let mut surviving = HashSet::new();
-                            let addresses = || interfaces.interfaces.values()
+                            let interface_addresses = || interfaces.interfaces.values()
                                 .filter(|iface| iface.is_up())
-                                .flat_map(|iface| iface.addrs());
+                                .map(|iface| iface.addrs());
+                            let addresses = || interface_addresses().flatten();
                             let shared_survives = pairs.iter().any(|(id, instance)| {
                                 engines.get(id).is_some_and(|engine| engine.handle.instance == *instance
                                     && engine.handle.shares_ipv4() && engine.rtc.is_alive())
@@ -891,7 +935,7 @@ impl Runtime {
                                     {
                                         continue;
                                     }
-                                    let candidates = host_candidates(bound, addresses()).unwrap_or_default();
+                                    let candidates = host_candidates(bound, interface_addresses()).unwrap_or_default();
                                     for candidate in candidates.into_iter().take(super::MAX_ICE_CANDIDATES) {
                                         let local = candidate.addr();
                                         bases.entry((Arc::as_ptr(socket) as usize, local))
@@ -1320,7 +1364,7 @@ impl Runtime {
                     .iter()
                     .flat_map(|state| state.interfaces.values())
                     .filter(|i| i.is_up())
-                    .flat_map(|i| i.addrs()),
+                    .map(|i| i.addrs()),
             )?;
             for candidate in candidates {
                 let address = candidate.addr();
@@ -1591,13 +1635,13 @@ impl Transport {
             let Ok(state) = monitor.updated().await else {
                 return;
             };
-            let addresses = || state
+            let interface_addresses = || state
                 .interfaces
                 .values()
                 .filter(|iface| iface.is_up())
-                .flat_map(|iface| iface.addrs());
+                .map(|iface| iface.addrs());
             let candidates = sockets.iter().flat_map(|socket| {
-                host_candidates(*socket, addresses()).unwrap_or_default()
+                host_candidates(*socket, interface_addresses()).unwrap_or_default()
             });
             let remaining = super::MAX_ICE_CANDIDATES - seen.len();
             let fresh: Vec<_> = candidates
