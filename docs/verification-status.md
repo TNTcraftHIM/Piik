@@ -79,6 +79,16 @@ Delivery readiness and published 2.x verification have separate records.
   pauses to old-GOP queue clearing for a new independent IDR and subsequent
   SDK send-queue delay. Chrome presented both IDRs. Its saved sample window
   contained no PLI, so this trace does not locate the earlier receiver failure.
+  A subsequent stock Chrome 160 trace located two D3D11 adapter rejections
+  before buffer conversion, followed by keyframe requests. The same groups of
+  frames were admitted by Native over 855 and 456 ms, then submitted to the
+  decoder over 734 and 762 microseconds, with no traced SRTP input during either
+  burst. This locates the demonstrated compression inside the receiver, after
+  earlier send backpressure. Pending-queue saturation is consistent with the
+  trace; the exact rejection branch and queue depth remain unobserved. Decoder
+  error/fallback histograms had no samples. The page probe did not survive
+  navigation, so this trace does not measure visible pause duration. It does not
+  establish a sender-pacing or source-rate change as the remedy.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,

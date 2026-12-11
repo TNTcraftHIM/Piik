@@ -258,10 +258,11 @@ independent networks continue under [Next](#next).
   send backpressure and submission. A flat admitted-frame count does not identify
   the blocking stage. The beta.146 generated 4K OBS control separately observed
   ready AUs waiting on unsent RTP and complete received frames progressing
-  without decoding. Trace those stages separately before changing pacing,
-  encoding selection or receiver policy. At the first receiver PLI, correlate
-  ingress AUs, actual reader delivery and output admission with the receiver's
-  initial drop; a large preceding AU was shown to have presented successfully.
+  without decoding. A matched-frame trace now locates concentrated decoder
+  submissions and pre-conversion rejection inside Chrome, after earlier send
+  backpressure. Resolve the receiver's queue/release behavior and recovery
+  before changing pacing, encoding selection or receiver policy; neither a
+  bitstream fault nor a sender-rate remedy follows from that trace.
   Keep the earlier synchronized startup-return pause separate:
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
   when its first IDR callback is discarded. No payload-type or matched-profile

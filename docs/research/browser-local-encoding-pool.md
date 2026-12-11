@@ -263,6 +263,33 @@ generalize, and dropped frames are not an optimization. The owner accepts a
 uniform path from the first eligible consumer, without an audience-count
 threshold; singleton and hardware costs remain explicit.
 
+### Four-receiver software AV1 control
+
+On 11 December 2026, a generated 1080p30 source at `2bb3a6193` fed four local
+Chrome 160 receivers using software AV1 (`libaom`). Both arms requested a
+5 Mb/s ceiling and `maintain-resolution`, with a five-second warmup.
+
+| Six-second healthy window | Ordinary | Pooled |
+| --- | ---: | ---: |
+| Whole-Chrome CPU seconds | 13.675 | 7.246 |
+| Full-size encodes | 696 | 175 |
+| Decoded frames per receiver | 174 | 175 |
+| Received size throughout | 1920×1080 | 1920×1080 |
+| Mean picture QP | 40 | 40 |
+| Picture age p95 across receivers | 49.4–55.3 ms | 48.8–59.2 ms |
+
+The pool retained one producer. Three child targets ended at 4.913 Mb/s while
+the producer and other child held 5 Mb/s; delivered payload was approximately
+0.53–0.55 Mb/s per child. This establishes a whole-fixture CPU saving of about
+47% for this workload, including receivers and measurement. It does not isolate
+sender CPU, establish pixel fidelity, or generalize to other codecs, startup,
+content or networks. Four is a fixture input, not an admission threshold.
+The initial balanced-profile pair is excluded from the matched comparison:
+pooled receivers spent most of the window at 720p and encoder identity was
+unavailable. Both pairs remain in the [measurement data](./data/browser-local-pool.json).
+This software case complements the two-child costs above; neither alone
+settles the universal policy or a new membership transition.
+
 Receiver details stay real inbound observations. Sender transport bytes and
 loss belong to each connection; dimensions and cadence describe the frames
 actually written; native limitation evidence comes from the assigned real
