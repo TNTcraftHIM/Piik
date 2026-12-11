@@ -8,7 +8,10 @@ use hyper_util::{
     rt::TokioIo,
 };
 use std::sync::Arc;
-use tokio::net::TcpStream;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 use tokio_tungstenite::{
     client_async_tls_with_config,
     tungstenite::{handshake::client::Request, http::Uri, protocol::WebSocketConfig},
@@ -91,7 +94,10 @@ impl Signaling {
         let proxy = matcher.and_then(|matcher| matcher.intercept(&destination));
         if let Some(proxy) = &proxy {
             ensure!(
-                matches!(proxy.uri().scheme_str(), Some("http" | "https")),
+                matches!(
+                    proxy.uri().scheme_str(),
+                    Some("http" | "https" | "socks5" | "socks5h")
+                ),
                 "unsupported signaling proxy scheme"
             );
         }
@@ -161,8 +167,14 @@ async fn turn_stream_with_matcher(target: &url::Url, server: std::net::SocketAdd
 }
 
 async fn connect_proxy(proxy: &Intercept, destination: &Uri, proxy_tls: &mut Option<rustls::ClientConfig>) -> Result<Transport> {
-    ensure!(matches!(proxy.uri().scheme_str(), Some("http" | "https")), "unsupported proxy scheme");
     let scheme = proxy.uri().scheme_str();
+    match scheme {
+        Some("socks5" | "socks5h") => {
+            return connect_socks5(proxy, destination, scheme == Some("socks5h")).await;
+        }
+        Some("http" | "https") => {}
+        _ => anyhow::bail!("unsupported proxy scheme"),
+    }
     let mut tcp = HttpConnector::new();
     tcp.set_nodelay(true);
     tcp.enforce_http(scheme == Some("http"));
@@ -180,6 +192,152 @@ async fn connect_proxy(proxy: &Intercept, destination: &Uri, proxy_tls: &mut Opt
         MaybeHttpsStream::Http(tunnel(proxy, tcp, destination).await?)
     };
     Ok(TokioIo::new(transport))
+}
+
+async fn connect_socks5(
+    proxy: &Intercept,
+    destination: &Uri,
+    resolve_remote: bool,
+) -> Result<Transport> {
+    const VER: u8 = 0x05;
+    const METHOD_NO_AUTH: u8 = 0x00;
+    const METHOD_USER_PASS: u8 = 0x02;
+    const METHOD_NO_ACCEPTABLE: u8 = 0xff;
+    const CMD_CONNECT: u8 = 0x01;
+    const ATYP_IPV4: u8 = 0x01;
+    const ATYP_DOMAIN: u8 = 0x03;
+    const ATYP_IPV6: u8 = 0x04;
+
+    let proxy_host = proxy
+        .uri()
+        .host()
+        .ok_or_else(|| anyhow!("missing SOCKS5 proxy host"))?;
+    let proxy_port = proxy.uri().port_u16().unwrap_or(1080);
+    let auth = proxy.raw_auth();
+    if let Some((user, pass)) = auth {
+        ensure!(
+            user.len() <= 255 && pass.len() <= 255,
+            "SOCKS5 credentials exceed RFC 1929 255-byte limit"
+        );
+    }
+
+    let mut stream = TcpStream::connect(format!("{proxy_host}:{proxy_port}")).await?;
+    stream.set_nodelay(true)?;
+
+    // RFC 1928 §3: method greeting.
+    if auth.is_some() {
+        stream
+            .write_all(&[VER, 2, METHOD_NO_AUTH, METHOD_USER_PASS])
+            .await?;
+    } else {
+        stream.write_all(&[VER, 1, METHOD_NO_AUTH]).await?;
+    }
+    let mut selection = [0u8; 2];
+    stream.read_exact(&mut selection).await?;
+    ensure!(selection[0] == VER, "invalid SOCKS5 greeting version");
+    match selection[1] {
+        METHOD_NO_AUTH => {}
+        METHOD_USER_PASS => {
+            let (user, pass) =
+                auth.ok_or_else(|| anyhow!("SOCKS5 proxy requested authentication without credentials"))?;
+            // RFC 1929 username/password subnegotiation.
+            let mut req = Vec::with_capacity(3 + user.len() + pass.len());
+            req.push(0x01);
+            req.push(user.len() as u8);
+            req.extend_from_slice(user.as_bytes());
+            req.push(pass.len() as u8);
+            req.extend_from_slice(pass.as_bytes());
+            stream.write_all(&req).await?;
+            let mut reply = [0u8; 2];
+            stream.read_exact(&mut reply).await?;
+            ensure!(reply[0] == 0x01, "invalid SOCKS5 auth response version");
+            ensure!(reply[1] == 0x00, "SOCKS5 authentication rejected");
+        }
+        METHOD_NO_ACCEPTABLE => anyhow::bail!("SOCKS5 proxy rejected authentication methods"),
+        other => anyhow::bail!("unsupported SOCKS5 authentication method: 0x{other:02x}"),
+    }
+
+    // RFC 1928 §4: CONNECT request.
+    let raw_host = destination
+        .host()
+        .ok_or_else(|| anyhow!("missing SOCKS5 destination host"))?;
+    let host = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host);
+    let port = destination
+        .port_u16()
+        .unwrap_or(if destination.scheme_str() == Some("https") {
+            443
+        } else {
+            80
+        });
+    let mut connect = Vec::with_capacity(6 + host.len().min(255));
+    connect.extend_from_slice(&[VER, CMD_CONNECT, 0x00]);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                connect.push(ATYP_IPV4);
+                connect.extend_from_slice(&v4.octets());
+            }
+            std::net::IpAddr::V6(v6) => {
+                connect.push(ATYP_IPV6);
+                connect.extend_from_slice(&v6.octets());
+            }
+        }
+    } else if resolve_remote {
+        ensure!(
+            !host.is_empty() && host.len() <= 255,
+            "invalid SOCKS5 destination domain length"
+        );
+        connect.push(ATYP_DOMAIN);
+        connect.push(host.len() as u8);
+        connect.extend_from_slice(host.as_bytes());
+    } else {
+        let resolved = tokio::net::lookup_host((host, port))
+            .await?
+            .next()
+            .ok_or_else(|| anyhow!("SOCKS5 destination resolved to no addresses"))?;
+        match resolved.ip() {
+            std::net::IpAddr::V4(v4) => {
+                connect.push(ATYP_IPV4);
+                connect.extend_from_slice(&v4.octets());
+            }
+            std::net::IpAddr::V6(v6) => {
+                connect.push(ATYP_IPV6);
+                connect.extend_from_slice(&v6.octets());
+            }
+        }
+    }
+    connect.extend_from_slice(&port.to_be_bytes());
+    stream.write_all(&connect).await?;
+
+    // RFC 1928 §6: CONNECT reply.
+    let mut head = [0u8; 4];
+    stream.read_exact(&mut head).await?;
+    ensure!(head[0] == VER, "invalid SOCKS5 reply version");
+    ensure!(head[2] == 0x00, "invalid SOCKS5 reply reserved byte");
+    ensure!(
+        head[1] == 0x00,
+        "SOCKS5 CONNECT failed with reply code 0x{:02x}",
+        head[1]
+    );
+    let mut discard = [0u8; 257];
+    match head[3] {
+        ATYP_IPV4 => {
+            stream.read_exact(&mut discard[..6]).await?;
+        }
+        ATYP_IPV6 => {
+            stream.read_exact(&mut discard[..18]).await?;
+        }
+        ATYP_DOMAIN => {
+            let len = usize::from(stream.read_u8().await?);
+            stream.read_exact(&mut discard[..len + 2]).await?;
+        }
+        other => anyhow::bail!("invalid SOCKS5 reply address type: 0x{other:02x}"),
+    }
+
+    Ok(TokioIo::new(MaybeHttpsStream::Http(TokioIo::new(stream))))
 }
 
 async fn tunnel<C>(proxy: &Intercept, connector: C, destination: &Uri) -> Result<C::Response>
@@ -561,10 +719,215 @@ mod tests {
 
     #[test]
     fn unsupported_proxy_scheme_reaches_the_signaling_owner() -> Result<()> {
-        let matcher = Matcher::builder().https("socks5://localhost:1080").build();
+        let matcher = Matcher::builder().https("socks4://localhost:1080").build();
         let url = url::Url::parse("wss://signal.invalid/channel")?;
         let result = Signaling::with_matcher(&url, Some(&matcher), None);
         assert_eq!(result.err().unwrap().to_string(), "unsupported signaling proxy scheme");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wss_over_socks5h_proxy_supports_unauthenticated_and_username_password_tunneling() -> Result<()> {
+        for credentials in [None, Some(("alice", "s3cr3t"))] {
+            let (target_tls, target_trust) = fixture_tls(vec!["signal.invalid".into()])?;
+            let target = TcpListener::bind("127.0.0.1:0").await?;
+            let target_addr = target.local_addr()?;
+            let proxy = TcpListener::bind("127.0.0.1:0").await?;
+            let proxy_url = match credentials {
+                Some((user, pass)) => format!("socks5h://{user}:{pass}@{}", proxy.local_addr()?),
+                None => format!("socks5h://{}", proxy.local_addr()?),
+            };
+            let matcher = Matcher::builder().https(proxy_url).build();
+            let url = url::Url::parse("wss://signal.invalid/channel")?;
+            let mut dial = Signaling::with_matcher(
+                &url,
+                Some(&matcher),
+                Some(Connector::Rustls(Arc::new(target_trust))),
+            )?;
+            let request = url.as_str().into_client_request()?;
+            let target_task = async {
+                let (tcp, _) = target.accept().await?;
+                let stream = target_tls.accept(tcp).await?;
+                let _socket = tokio_tungstenite::accept_async(stream).await?;
+                Result::<()>::Ok(())
+            };
+            let proxy_task = async {
+                let (mut downstream, _) = proxy.accept().await?;
+                let ver = downstream.read_u8().await?;
+                let nmethods = usize::from(downstream.read_u8().await?);
+                let mut methods = vec![0u8; nmethods];
+                downstream.read_exact(&mut methods).await?;
+                assert_eq!(ver, 0x05);
+                if let Some((expected_user, expected_pass)) = credentials {
+                    assert!(methods.contains(&0x02));
+                    downstream.write_all(&[0x05, 0x02]).await?;
+                    let auth_ver = downstream.read_u8().await?;
+                    assert_eq!(auth_ver, 0x01);
+                    let ulen = usize::from(downstream.read_u8().await?);
+                    let mut user = vec![0u8; ulen];
+                    downstream.read_exact(&mut user).await?;
+                    let plen = usize::from(downstream.read_u8().await?);
+                    let mut pass = vec![0u8; plen];
+                    downstream.read_exact(&mut pass).await?;
+                    assert_eq!(user, expected_user.as_bytes());
+                    assert_eq!(pass, expected_pass.as_bytes());
+                    downstream.write_all(&[0x01, 0x00]).await?;
+                } else {
+                    assert_eq!(methods, vec![0x00]);
+                    downstream.write_all(&[0x05, 0x00]).await?;
+                }
+                let mut req = [0u8; 4];
+                downstream.read_exact(&mut req).await?;
+                assert_eq!(req, [0x05, 0x01, 0x00, 0x03]);
+                let dlen = usize::from(downstream.read_u8().await?);
+                let mut domain = vec![0u8; dlen];
+                downstream.read_exact(&mut domain).await?;
+                let port = downstream.read_u16().await?;
+                assert_eq!(domain, b"signal.invalid");
+                assert_eq!(port, 443);
+                let mut upstream = TcpStream::connect(target_addr).await?;
+                // Return a domain-typed BND.ADDR on auth pass and IPv4 BND.ADDR on no-auth pass.
+                if credentials.is_some() {
+                    downstream
+                        .write_all(&[0x05, 0x00, 0x00, 0x03, 5, b'p', b'r', b'o', b'x', b'y', 0x04, 0x38])
+                        .await?;
+                } else {
+                    downstream
+                        .write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x04, 0x38])
+                        .await?;
+                }
+                let _ = tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await;
+                Result::<()>::Ok(())
+            };
+            timeout(Duration::from_secs(5), async {
+                let client = async {
+                    let _socket = dial.connect(request, WebSocketConfig::default()).await?;
+                    Result::<()>::Ok(())
+                };
+                tokio::try_join!(client, target_task, proxy_task)
+            })
+            .await??;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn turns_over_socks5_proxy_tunnels_ip_and_rejects_malformed_replies() -> Result<()> {
+        let (target_tls, target_trust) = fixture_tls(vec!["turn.invalid".into()])?;
+        let relay = TcpListener::bind("127.0.0.1:0").await?;
+        let destination = relay.local_addr()?;
+        let proxy = TcpListener::bind("127.0.0.1:0").await?;
+        let target = url::Url::parse(&format!("https://turn.invalid:{}/", destination.port()))?;
+        let matcher = Matcher::builder()
+            .https(format!("socks5://{}", proxy.local_addr()?))
+            .build();
+
+        // 1. Valid IPv4 CONNECT tunnel carries TLS to TURN relay.
+        let mut none_tls = None;
+        let client_ok = async {
+            let (stream, local) = turn_stream_with_matcher(&target, destination, Some(&matcher), &mut none_tls).await?;
+            assert!(local.ip().is_loopback() && local.port() != 0);
+            let mut tls = tokio_rustls::TlsConnector::from(Arc::new(target_trust))
+                .connect(rustls::pki_types::ServerName::try_from("turn.invalid")?, stream)
+                .await?;
+            tls.write_all(b"ping").await?;
+            assert_eq!(tls.read_u8().await?, 7);
+            Result::<()>::Ok(())
+        };
+        let proxy_ok = async {
+            let (mut sock, _) = proxy.accept().await?;
+            let mut greet = [0u8; 3];
+            sock.read_exact(&mut greet).await?;
+            assert_eq!(greet, [0x05, 0x01, 0x00]);
+            sock.write_all(&[0x05, 0x00]).await?;
+            let mut req = [0u8; 10];
+            sock.read_exact(&mut req).await?;
+            assert_eq!(&req[..4], &[0x05, 0x01, 0x00, 0x01]);
+            assert_eq!(&req[4..8], &[127, 0, 0, 1]);
+            assert_eq!(u16::from_be_bytes([req[8], req[9]]), destination.port());
+            let mut upstream = TcpStream::connect(destination).await?;
+            sock.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0]).await?;
+            let _ = tokio::io::copy_bidirectional(&mut sock, &mut upstream).await;
+            Result::<()>::Ok(())
+        };
+        let server_ok = async {
+            let (tcp, _) = relay.accept().await?;
+            let mut tls = target_tls.accept(tcp).await?;
+            let mut data = [0u8; 4];
+            tls.read_exact(&mut data).await?;
+            assert_eq!(&data, b"ping");
+            tls.write_u8(7).await?;
+            Result::<()>::Ok(())
+        };
+        timeout(Duration::from_secs(5), async {
+            tokio::try_join!(client_ok, proxy_ok, server_ok)
+        })
+        .await??;
+
+        // 2. Malformed / failing SOCKS5 replies all error cleanly and never fall back directly.
+        let malformed_cases: &[(&[u8], Option<&[u8]>)] = &[
+            (&[0x04, 0x00], None),                                // wrong greeting version
+            (&[0x05, 0xff], None),                                // no acceptable auth method
+            (&[0x05, 0x02], None),                                // requested auth without creds
+            (&[0x05, 0x00], Some(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])), // connection refused
+            (&[0x05, 0x00], Some(&[0x05, 0x00, 0x01, 0x01, 0, 0, 0, 0, 0, 0])), // non-zero RSV
+            (&[0x05, 0x00], Some(&[0x05, 0x00, 0x00, 0x99])),     // invalid ATYP
+        ];
+        for &(greet_reply, connect_reply) in malformed_cases {
+            let bad_proxy = async {
+                let (mut sock, _) = proxy.accept().await?;
+                let mut greet = [0u8; 3];
+                sock.read_exact(&mut greet).await?;
+                sock.write_all(greet_reply).await?;
+                if let Some(reply) = connect_reply {
+                    let mut req = [0u8; 10];
+                    sock.read_exact(&mut req).await?;
+                    sock.write_all(reply).await?;
+                }
+                Result::<()>::Ok(())
+            };
+            let mut tls = None;
+            let (res, proxy_res) = timeout(Duration::from_secs(5), async {
+                tokio::join!(
+                    turn_stream_with_matcher(&target, destination, Some(&matcher), &mut tls),
+                    bad_proxy
+                )
+            })
+            .await?;
+            proxy_res?;
+            assert!(res.is_err(), "malformed SOCKS5 reply must fail");
+        }
+        // 3. Rejected RFC 1929 credentials fail cleanly without direct fallback.
+        let auth_matcher = Matcher::builder()
+            .https(format!("socks5://alice:wrong@{}", proxy.local_addr()?))
+            .build();
+        let bad_auth_proxy = async {
+            let (mut sock, _) = proxy.accept().await?;
+            let mut greet = [0u8; 4];
+            sock.read_exact(&mut greet).await?;
+            assert_eq!(greet, [0x05, 0x02, 0x00, 0x02]);
+            sock.write_all(&[0x05, 0x02]).await?;
+            let mut auth_head = [0u8; 2];
+            sock.read_exact(&mut auth_head).await?;
+            let mut user = vec![0u8; usize::from(auth_head[1])];
+            sock.read_exact(&mut user).await?;
+            let plen = usize::from(sock.read_u8().await?);
+            let mut pass = vec![0u8; plen];
+            sock.read_exact(&mut pass).await?;
+            sock.write_all(&[0x01, 0x01]).await?;
+            Result::<()>::Ok(())
+        };
+        let mut tls = None;
+        let (auth_res, auth_proxy_res) = timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                turn_stream_with_matcher(&target, destination, Some(&auth_matcher), &mut tls),
+                bad_auth_proxy
+            )
+        })
+        .await?;
+        auth_proxy_res?;
+        assert!(auth_res.is_err(), "rejected SOCKS5 auth must fail");
+        assert!(timeout(Duration::from_millis(25), relay.accept()).await.is_err());
         Ok(())
     }
 
