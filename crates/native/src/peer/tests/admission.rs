@@ -169,6 +169,13 @@ pub async fn run() -> Result<serde_json::Value> {
         );
         let mut direct = e.rtc.direct_api();
         let stream = direct.stream_tx_by_mid(mid, None).unwrap();
+        let blocked = serde_json::to_value(video.last_blocked)?;
+        ensure!(blocked["au_packet_count"] == 1 && blocked["au_payload_bytes"] == 4);
+        let queue = &blocked["sdk_queue"];
+        if !queue.is_null() {
+            ensure!(queue["packet_count"] == 0 && queue["byte_size"] == 0);
+            ensure!(queue["oldest_unsent_age_ms"].is_null());
+        }
         ensure!(
             stream.queue_info().is_none_or(|q| q.packet_count() == 0),
             "unready queue accumulated media"
@@ -466,13 +473,26 @@ pub async fn run() -> Result<serde_json::Value> {
                             && ready["rtp_timestamp"] == blocked["rtp_timestamp"]
                             && submitted["rtp_timestamp"].is_number()
                             && submitted["rtp_timestamp"] != blocked["rtp_timestamp"]);
+                        let queue = &blocked["sdk_queue"];
+                        ensure!(blocked["au_packet_count"] == 1);
+                        ensure!(blocked["au_payload_bytes"].as_u64().is_some_and(|bytes| bytes > 512));
+                        ensure!(submitted["au_packet_count"].as_u64().is_some_and(|count| count > 1));
+                        ensure!(submitted["au_payload_bytes"]
+                            .as_u64()
+                            .is_some_and(|bytes| bytes > media::MAX_AU as u64));
+                        ensure!(queue["packet_count"].as_u64().is_some_and(|count| count > 0));
+                        ensure!(queue["byte_size"].as_u64().is_some_and(|bytes| bytes > 0));
+                        ensure!(queue["oldest_unsent_age_ms"].as_u64().is_some());
                         retired_blocked = true;
                     }
                     if sample["output"] == sibling && sample["rid"] == ""
                         && sample["admitted_video_aus"] == 2
                     {
+                        let submitted = &sample["last_submitted"];
                         ensure!(sample["reader"].is_null()
-                            && sample["last_submitted"]["rtp_timestamp"] == 93_000);
+                            && submitted["rtp_timestamp"] == 93_000
+                            && submitted["au_packet_count"] == 1
+                            && submitted["au_payload_bytes"] == 4);
                         sibling_advanced = true;
                     }
                 }

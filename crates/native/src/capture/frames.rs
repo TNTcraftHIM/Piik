@@ -18,7 +18,7 @@ use windows::Win32::{
 
 #[derive(Clone)]
 pub(super) struct RawFrame {
-    pub texture: ID3D11Texture2D,
+    pub texture: Arc<ID3D11Texture2D>,
     pub color_space: DXGI_COLOR_SPACE_TYPE,
     pub qpc: i64,
 }
@@ -156,7 +156,7 @@ impl Frames {
         time: Instant,
     ) {
         self.shared.publish(RawFrame {
-            texture,
+            texture: Arc::new(texture),
             color_space,
             qpc: self.clock.presentation_qpc(time),
         });

@@ -22,6 +22,9 @@ pub(super) enum Command {
         codec: VideoCodec,
         execution: EncodingExecution,
     },
+    RegisterSurface {
+        surface: gpu::SurfaceRegistration,
+    },
     Frame {
         frame: gpu::Frame,
         keyframe: bool,
@@ -177,11 +180,17 @@ async fn serve(
                 _ = &mut ended => break,
                 command = receiver.recv() => {
                     match command {
-                        Some(Command::Frame { frame, keyframe }) => {
+                        Some(Command::RegisterSurface { surface }) => {
                             if gpu.is_none() {
-                                gpu = Some(gpu::Receiver::new(&frame)?);
+                                gpu = Some(gpu::Receiver::new(&surface)?);
                             }
-                            let frame = gpu.as_ref().unwrap().receive(frame)?;
+                            gpu.as_mut().unwrap().register(surface)?;
+                        }
+                        Some(Command::Frame { frame, keyframe }) => {
+                            let receiver = gpu.as_mut().ok_or_else(|| {
+                                anyhow!("GPU frame arrived before surface registration")
+                            })?;
+                            let frame = receiver.receive(frame)?;
                             encoding.shared.input(Some(frame), keyframe)?;
                         }
                         Some(Command::Read) => read = true,

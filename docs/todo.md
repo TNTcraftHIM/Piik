@@ -253,7 +253,10 @@ independent networks continue under [Next](#next).
   while the source, local output and audio continued. Correlate that output's
   allocation/feed changes, independent-frame wait and first ready AU with its
   send backpressure and submission. A flat admitted-frame count does not identify
-  the blocking stage. Keep the earlier synchronized startup-return pause separate:
+  the blocking stage. The beta.146 generated 4K OBS control separately observed
+  ready AUs waiting on unsent RTP and complete received frames progressing
+  without decoding. Trace those stages separately before changing pacing,
+  encoding selection or receiver policy. Keep the earlier synchronized startup-return pause separate:
   correlate complete-AU arrival and frame-buffer release with decoder scheduling
   when its first IDR callback is discarded. No payload-type or matched-profile
   encoding policy has a demonstrated remedy. Distinguish these presentation gaps

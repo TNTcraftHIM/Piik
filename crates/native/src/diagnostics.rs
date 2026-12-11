@@ -333,6 +333,8 @@ pub(crate) struct VideoReaderSample {
 pub(crate) struct VideoWriteSample {
     pub elapsed_ms: u64,
     pub rtp_timestamp: u32,
+    pub au_packet_count: usize,
+    pub au_payload_bytes: usize,
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -348,6 +350,15 @@ pub(crate) struct VideoBlockSample {
     #[serde(flatten)]
     pub write: VideoWriteSample,
     pub reason: VideoBlockReason,
+    pub sdk_queue: Option<VideoSendQueueSample>,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoSendQueueSample {
+    // SDK totals include any padding and pending retransmissions.
+    pub packet_count: usize,
+    pub byte_size: usize,
+    pub oldest_unsent_age_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
