@@ -687,6 +687,7 @@ impl Output {
         floor: &video::Video,
         control: &crate::media::local::Control,
         at_ceiling: bool,
+        allocation_bps: Option<u32>,
         connected: impl Fn() -> bool + Send + Sync + 'static,
     ) {
         let Some(input) = self.video_input().and_then(|i| i.upgrade()) else { return };
@@ -696,7 +697,9 @@ impl Output {
             && input.presented_feed().is_some_and(|feed| feed.codec()
                 .is_some_and(|codec| codec.mime_type.eq_ignore_ascii_case("video/AV1"))) {
             if let Some(current) = control.auto_h264_settings() {
-                input.observe_cpu_return(floor, at_ceiling, move || current() && connected());
+                input.observe_cpu_return(floor, self.id, at_ceiling, allocation_bps, move || {
+                    current() && connected()
+                });
                 return;
             }
         }

@@ -531,6 +531,7 @@ enum InputStatus {
 
 #[cfg(feature = "capture")]
 struct CpuReturn {
+    output: uuid::Uuid,
     floor: Video,
     av1: Video,
     last: crate::capture::LimitationReading,
@@ -723,7 +724,9 @@ impl Input {
     pub(crate) fn observe_cpu_return(
         self: &Arc<Self>,
         floor: &Video,
+        output: uuid::Uuid,
         at_ceiling: bool,
+        allocation_bps: Option<u32>,
         settings_current: impl Fn() -> bool + Send + Sync + 'static,
     ) {
         // Same interval as Browser watchLoad. Only the selected encoder's recorded CPU reduction counts.
@@ -746,6 +749,7 @@ impl Input {
         if !same {
             state.cancel_cpu_return();
             state.cpu_return = Some(CpuReturn {
+                output,
                 floor: floor.clone(),
                 av1,
                 last: reading,
@@ -762,8 +766,14 @@ impl Input {
         run.last = reading;
         // A repeated encoder tick cannot close the interval around a grant change.
         run.at_ceiling = at_ceiling && (elapsed > 0 || run.at_ceiling);
-        if run.cpu_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
+        let processing_ms = run.cpu_ms;
+        let bandwidth_at_start = run.bandwidth_at_start;
+        if processing_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
+        let bandwidth_overlap_ms = reading.observation.durations.bandwidth - bandwidth_at_start;
         state.pending = Some(Pending { ordinary_return: false, video: floor.clone(), required: false, temporal: None, formats: None });
+        crate::diagnostics::video_cpu_return_requested(
+            output, reading, processing_ms, bandwidth_overlap_ms, allocation_bps, at_ceiling,
+        );
         drop(state);
         floor.attach(self);
         floor.request_keyframe();
@@ -1320,14 +1330,16 @@ impl Input {
             }
         }
         state.temporal = temporal;
+        #[cfg(feature = "capture")]
+        let mut committed_cpu_return = None;
         if pending {
             if state.pending.as_ref().unwrap().ordinary_return {
                 state.trial = None;
             }
             #[cfg(feature = "capture")]
             if state.returning() {
+                committed_cpu_return = state.cpu_return.take();
                 state.trial = None;
-                state.cpu_return = None;
             }
             if let Some(PictureTrial::Pending(Some((proved, _))) | PictureTrial::Presented(proved, _)) =
                 &mut state.trial
@@ -1356,6 +1368,10 @@ impl Input {
         state.waiting_keyframe = false;
         state.queued_bytes += charge;
         state.queue.push_back(frame);
+        #[cfg(feature = "capture")]
+        if let Some(run) = committed_cpu_return {
+            crate::diagnostics::video_cpu_return_committed(run.output, run.last.encoder);
+        }
         drop(state);
         if pending {
             self.changed.notify_one();
@@ -1623,60 +1639,64 @@ mod tests {
         input.recv().await.unwrap();
         input.sent_trial_packet(&av1, format);
         assert!(input.promote_trial());
-        input.observe_cpu_return(&floor, false, || true);
+        let output = uuid::Uuid::new_v4();
+        let observe = |at_ceiling| {
+            input.observe_cpu_return(&floor, output, at_ceiling, None, || true);
+        };
+        observe(false);
         record.lock().unwrap().observation.durations.cpu = 40_000;
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         assert!(!floor.needed());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         record.lock().unwrap().observation.durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         assert!(!floor.needed());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         // A below-ceiling bandwidth interval breaks the run even when processing held.
         record.lock().unwrap().observation.durations.bandwidth += 40_000;
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         assert!(!floor.needed());
         // The restored grant cannot reattribute time before the previous reading.
         record.lock().unwrap().observation.durations.bandwidth += 40_000;
-        input.observe_cpu_return(&floor, true, || true);
+        observe(true);
         assert!(!floor.needed());
         // At the ceiling, FrameDropper's displayed reason can overlap an unbroken CPU run.
         record.lock().unwrap().observation.durations.cpu += 19_999;
         record.lock().unwrap().observation.durations.bandwidth += 20_000;
-        input.observe_cpu_return(&floor, true, || true);
-        input.observe_cpu_return(&floor, true, || true);
+        observe(true);
+        observe(true);
         assert!(!floor.needed());
         record.lock().unwrap().observation.durations.bandwidth += 1;
-        input.observe_cpu_return(&floor, true, || true);
+        observe(true);
         assert!(floor.needed());
         // A return that relied on full grant is withdrawn before the next encoder tick.
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
         assert!(input.wants_picture());
         // Pure CPU limitation can still return without evidence of full grant.
         record.lock().unwrap().observation.durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         assert!(floor.needed());
         // A child restart after the request invalidates the pending return before its IDR.
         record.lock().unwrap().encoder = 2;
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
         assert!(input.wants_picture());
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         record.lock().unwrap().observation.durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         assert!(floor.needed());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
         assert!(input.wants_picture());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         record.lock().unwrap().observation.durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, false, || true);
+        observe(false);
         assert!(floor.needed());
         // Processing recovered after the request without advancing the diagnostic durations.
         record.lock().unwrap().observation.processing_since = None;
@@ -1687,9 +1707,9 @@ mod tests {
             let mut record = record.lock().unwrap();
             record.observation.processing_since = Some(record.observation.durations.counted());
         }
-        input.observe_cpu_return(&floor, true, || true);
+        observe(true);
         record.lock().unwrap().observation.durations.bandwidth += 40_000;
-        input.observe_cpu_return(&floor, true, || true);
+        observe(true);
         assert!(floor.needed());
         floor.write(temporal_frame(epoch, 2, None, false, false, 8));
         assert!(input.wants_picture());
