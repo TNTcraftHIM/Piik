@@ -7,6 +7,15 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Launcher read authority.** At `c5a34298c`, the rebuilt Windows App rejects
+  launcher state and bookmark reads without same-origin browser request metadata.
+  Two focused HTTP lifecycle controls passed. Stock Chrome 160's normal launcher
+  supplied that metadata automatically and read, saved and reloaded a generated
+  bookmark. The runtime check used the updated App with the verified beta.148 Web,
+  not a newly packaged candidate. The media reader, CDN, proxy and local-media
+  source policies were unchanged. This checks browser request context, not local
+  process authentication.
+
 - **Diagnostic lifecycle.** The matched beta.148 App and page retained Native
   incoming and outgoing audio/video statistics and their original flow,
   publication, pair and connection identities after ordinary Stop watching

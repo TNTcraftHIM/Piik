@@ -452,6 +452,11 @@ Browser account through its authenticated channel identity before opening its ro
 Each approved origin owns a separate local namespace; replacing a tunnel origin
 does not silently grant access to data associated with an earlier origin.
 
+Launcher management reads require the page's same-origin
+[Fetch Metadata](https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header).
+A missing Origin alone does not authorize a launcher read. This browser request
+context is separate from the approved-origin App APIs and their process token.
+
 Closing the page ends its personal calls and shares, while App hosting continues.
 Revoking approval for a web address stops App hosting and control connections for that address,
 preserves its saved rooms and leaves other channels running. Reapproving the same

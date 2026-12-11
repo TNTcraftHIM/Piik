@@ -98,13 +98,19 @@ the source major without changing commit-based version selection). RNNoise's
 separate notice already ships in all four beta.148 artifacts. Normal notice
 generators and two focused planning fixtures passed; no full rebuild.
 
-Neon returned a generated-sentinel reproduction and `a31a2afd1`. We are extracting
+Neon returned a generated-sentinel reproduction and `a31a2afd1`. `c5a34298c` takes
 the App launcher GET/HEAD same-origin Fetch Metadata guard and required probes.
 Independent reader review rejects the appended address-class policy: explicitly
 selected custom local hostnames can fail while numeric addresses work, and VPN
 media dependencies lose previously allowed reads. The original reader stays
-unchanged while the control interface closes its own read defect. Neon has the
-concrete review; no parallel review or edits are requested on that path here.
+unchanged while the control interface closes its own read defect. The rebuilt
+Windows App passes two focused HTTP lifecycle controls and actual Chrome 160
+launcher reads, bookmark saving and reload; direct reads without the browser
+context return 403. The runtime fixture used the verified beta.148 Web with
+the new App, not a new candidate. Evidence:
+`F:/Piik-build/evidence/round1238/launcher-authority/RESULT.md`.
+Neon has the concrete review; no parallel review or edits are requested on that
+path here.
 
 ## Settings, reports and native errors
 

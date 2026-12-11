@@ -46,12 +46,6 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Media-reader control authority.** Close the protected App launcher read
-  path at its control-interface owner. Verify the correction through the
-  unchanged media reader with generated sentinel data and an actual launcher
-  browser. Preserve cross-origin CDN media and explicitly selected local,
-  LAN and VPN sources; network-address classification does not by itself define
-  their read authority. Complete this review before public release.
 - [ ] **Diagnostic field coverage.** Extend the
   [matched local lifecycle](./verification-status.md#current-evidence) to
   retained preparation grants and independent network paths.

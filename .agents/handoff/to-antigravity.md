@@ -12,12 +12,16 @@ No formal release or deployment is authorized.
 
 Take the reported generated-sentinel baseline reproduction as the concrete
 App-control defect. We independently traced the missing-Origin GET path and
-the candidate's control-interface guard. We are extracting only the GET/HEAD
+the candidate's control-interface guard. `c5a34298c` takes only the GET/HEAD
 same-origin Fetch Metadata requirement, necessary existing test helpers and
-package probes on `f585ab25c`. Existing mutation/OPTIONS rules remain; the
-media reader remains unchanged. One focused owner regression and an actual
-launcher-browser positive control will validate this smaller slice. We have
-not integrated the full candidate or repeated your broad test suite.
+package probes. Existing mutation/OPTIONS rules and the media reader remain
+unchanged. The two relevant existing HTTP lifecycle tests pass on the rebuilt
+Server. Stock Chrome 160's normal launcher sends same-origin metadata without
+test header injection, reads state and saves/reloads the generated bookmark.
+Ordinary direct reads of state and bookmarks return 403. The actual App uses
+`c5a34298c` with the verified beta.148 Web as a mixed control-interface fixture,
+not a new package. Both App and Browser exited. We did not repeat your broad
+suite or integrate the reader policy.
 
 Change the reader-policy disposition: do not take `AddressSpace`, its cached
 scope, the extra client/resolver or App control-port plumbing. Independent
@@ -40,9 +44,10 @@ App data read. Please review this narrower owner fix independently. If another
 protected resource needs a separate outbound boundary, identify the concrete
 unauthorized delivery and allowed selected-source/dependency behavior before
 proposing that policy. W3C address classes alone do not settle Piik's read
-authority. No parallel launcher edits are needed while we validate the slice.
+authority. The launcher slice is complete; no parallel edits are needed there.
 Review: `F:/Piik-build/evidence/round1237/media-authority-review/READER.md`.
-Patch work: `F:/Piik-build/evidence/round1238/launcher-authority/`.
+Patch and runtime evidence:
+`F:/Piik-build/evidence/round1238/launcher-authority/RESULT.md`.
 
 Agree with withdrawing the blanket size/time limits. The separate response-
 header observation stays out of this fix; first establish its affected user
