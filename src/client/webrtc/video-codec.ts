@@ -102,6 +102,60 @@ export function betterVideoFormats<Format extends RTCRtpCodec>(codecs: readonly 
   return codecs.filter(codec => BETTER_VIDEO_CODECS.some(family => matchesVideoCodec(codec, family)));
 }
 
+export type WebrtcVideoProbeConfig = Pick<VideoConfiguration, "width" | "height" | "bitrate" | "framerate">;
+
+type WebrtcVideoCapability = boolean | null;
+export type WebrtcVideoCapabilityCache = Map<string, Promise<WebrtcVideoCapability> | WebrtcVideoCapability>;
+
+function encodeConfiguration(codec: RTCRtpCodec, config: WebrtcVideoProbeConfig): VideoConfiguration {
+  return {
+    ...config,
+    contentType: codec.sdpFmtpLine ? `${codec.mimeType}; ${codec.sdpFmtpLine}` : codec.mimeType,
+  };
+}
+
+function encodeConfigurationKey(video: VideoConfiguration): string {
+  return `${video.contentType}|${video.width}x${video.height}@${video.framerate}|${video.bitrate}`;
+}
+
+export function webrtcVideoEncodeSmooth(
+  codec: RTCRtpCodec,
+  config: WebrtcVideoProbeConfig,
+  cache: WebrtcVideoCapabilityCache,
+): Promise<WebrtcVideoCapability> {
+  const capabilities = globalThis.navigator?.mediaCapabilities;
+  if (typeof capabilities?.encodingInfo !== "function") return Promise.resolve(null);
+  const video = encodeConfiguration(codec, config);
+  const key = encodeConfigurationKey(video);
+  const cached = cache.get(key);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const pending = (async () => {
+    try {
+      const info = await capabilities.encodingInfo({ type: "webrtc", video });
+      // A smooth software encoder is eligible for live proof too.
+      if (typeof info?.supported === "boolean" && typeof info.smooth === "boolean") return info.supported && info.smooth;
+    } catch {
+      // Older engines may implement MediaCapabilities without WebRTC queries.
+    }
+    return null;
+  })().then(result => {
+    if (cache.get(key) === pending) cache.set(key, result);
+    return result;
+  });
+  cache.set(key, pending);
+  return pending;
+}
+
+export function peekWebrtcVideoEncodeSmooth(
+  codec: RTCRtpCodec,
+  config: WebrtcVideoProbeConfig,
+  cache: WebrtcVideoCapabilityCache,
+): WebrtcVideoCapability | undefined {
+  if (typeof globalThis.navigator?.mediaCapabilities?.encodingInfo !== "function") return null;
+  const cached = cache.get(encodeConfigurationKey(encodeConfiguration(codec, config)));
+  return cached instanceof Promise ? undefined : cached;
+}
+
 // The settings render where WebRTC is unavailable too, and list nothing to send there.
 function videoCapabilities(): RTCRtpCodec[] {
   return typeof RTCRtpSender === "undefined" ? [] : RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
