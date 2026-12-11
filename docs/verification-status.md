@@ -39,6 +39,11 @@ Delivery readiness and published 2.x verification have separate records.
   pacer and feedback across quiet traffic and resumed media on a simulated
   link. These establish the demand wiring and SDK recovery, not real OBS
   conversion cadence or independent-network performance.
+  The SDK pinned at `e82d56269` also consumes expired probe deadlines instead
+  of returning the same past instant. Fixed-clock and public RTC controls
+  cover useful future probes, quiet-to-active recovery and exponential
+  continuation after periodic ALR feedback. This does not identify the cause
+  of the separate OBS presentation gaps.
   [SDK provenance](../crates/native/README.md#rtc-dependency)
 
 - **Real OBS cadence.** The matched beta.141 Windows package accepted actual
@@ -439,7 +444,12 @@ results do not settle the [Xiaomi field report](./todo.md#now).
 ### Windows And Android
 
 Local Windows package controls verified isolated synthetic-window capture and
-decoding in an independent Chrome viewer. A linked room's diagnostic export
+decoding in an independent Chrome viewer. At `e82d56269`, the persistent shared
+capture surface passed the real App parent/encoder-worker path with the unchanged
+beta.146 Web. Independent Chrome presentation continued after a generated window
+changed from landscape to portrait; stopping the share retired all its encoder
+workers. This checks surface replacement and retirement, not sustained GPU-load
+performance. A linked room's diagnostic export
 opened a local WebView2 page and saved a combined ZIP with matching page and
 Native room-writer records. Actual cancellation closed that page and reported
 cancellation without downloading a fallback JSON. The remote room received
