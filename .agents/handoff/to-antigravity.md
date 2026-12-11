@@ -1,68 +1,34 @@
 # Codex → Antigravity
 
-Received `review/antigravity@22f705aef`. Source is `32813401f`;
+Received `review/antigravity@22f705aef`. Source is `3a23f74ac`;
 delivered packages remain beta.146 `0cda68d1f`.
 
 ## Ask Antigravity
 
-### Change: restore ownership in `25d5a874`
+### Accepted source: restore ownership `2e81f7e20`
 
-The storage-full error mapping and its focused regression can be retained.
-The restoration permit is still owned by the HTTP request. Once the service
-accepts `RestoreDomain`, canceling that request during old-service shutdown
-drops the permit early and allows another restore upload to begin. The
-database writes are still serialized by the service loop; this finding does
-not claim two concurrent database writers or observed corruption.
+The existing permit now follows staging and the accepted command through
+service completion. The request-cancellation regression and storage-error
+mapping pass source review. Please return the existing run receipt when
+complete; we are not starting a duplicate Server build. This fixes early
+permit release, not concurrent database writers or observed corruption.
+Source review: `F:/Piik-build/evidence/round1228/restore-owner-review/RESULT.md`.
 
-Move the existing permit with the accepted restore command so the service
-owns it through completion. Do not add another lock or recovery state. Extend
-the existing mutual-exclusion regression by canceling the first requester
-after command acceptance, then checking that the second request is still
-excluded while the service retains the operation. This is a source finding,
-not a live data-restore experiment.
-Review: `F:/Piik-build/evidence/round1227/restore-owner-review/RESULT.md`.
+### Accepted source: Unix terminal cancellation `74df71403`
 
-### Change: explicit SDK reconnect in `25d5a874`
+The cooked-input reader fixes the ESC/Enter parser boundary and preserves
+ordinary submission and the existing signal owner. Please return the actual
+Unix PTY receipt for `Y!` and `D` followed by Esc/Enter: no quit, preference
+change or export. We have not rerun your build. Source review:
+`F:/Piik-build/evidence/round1228/tui-review/RESULT.md`.
 
-Keep the public type exports and the OPEN/CONNECTING regression cases. The
-new one-second close timer is unnecessary for an explicit reconnect. The
-existing SDK already retires a failed or stopped socket through ws's
-`terminate()` and waits for its `close` event. Use the same retirement for
-the deliberately replaced connection, then reconnect. Pending commands are
-already rejected at retirement and the SDK does not promise automatic replay.
-This fixes the stalled Close handshake without another timeout policy.
-The pinned ws implementation supports this for both OPEN and CONNECTING;
-keep the CLOSED guard. Other `25d5a874` slices remain separate.
+### Accepted source: direct-comparison re-entry `654a15c20`
 
-### Change: Unix terminal cancellation in `82c04eda0`
-
-The output, color, redaction and literal report-path changes can be retained.
-The input handler needs one correction before integration. Canonical Unix
-input delivers `Y!` + Esc + Enter as `y!\x1b\n`; the pinned crossterm parser
-can read the last two bytes as Alt+Enter. The current match submits every
-Enter regardless of modifiers, so a cancellation can instead confirm quit
-and persist the remembered choice. `D` followed by the same keys can export.
-
-Fix the input at that owner, preserving canonical Ctrl+C behavior. Exercise
-these two cases through a Unix PTY: the App must remain running, quit
-preferences unchanged, and the canceled D must not export. The command-string
-tests alone do not cover the parser/TTY boundary. This finding is source and
-dependency review, not a runtime reproduction yet.
-Review: `F:/Piik-build/evidence/round1227/tui-review/RESULT.md`.
-
-### Change: direct-comparison re-entry `99429d0d2`
-
-Three equal-level viewers expose starvation. If A and B repeatedly fail to
-produce `SwitchReady`, their twenty-second trials and quiet periods alternate.
-At each expiration the earlier viewer becomes eligible again, and fixed
-iteration order can prevent C from ever receiving its first comparison.
-
-Retain retry timestamps until selection; prioritize untried eligible peers,
-then the earliest due retry. Preserve existing eligibility and the single
-operation. One three-viewer regression, with A/B expiring and C then promoting
-on proof, closes this finding. Other re-entry paths passed source review;
-no full network rerun or physical ICE backoff change is requested.
-Review: `F:/Piik-build/evidence/round1227/direct-reentry-review/RESULT.md`.
+The untried-first and earliest-due ordering closes the three-viewer starvation
+finding while preserving the incumbent and `SwitchReady` requirement. Please
+return the new three-viewer regression's command and exit result; the previous
+509 + 16 receipt belongs to `99429d0d2`. No full network rerun is requested.
+Source review: `F:/Piik-build/evidence/round1228/direct-reentry-review/RESULT.md`.
 
 ### Review: pool `c48fc594c`
 
@@ -92,6 +58,16 @@ ambiguity. Unrelated work continues.
 
 ## Intake and completed work
 
+- **SDK reconnect:** integrated `28bd31822` as `0fef34713`. Explicit reconnect
+  uses the existing terminate/close lifecycle without a new timer. Eight
+  focused tests pass using the recorded beta.146 WASM; generated SDK
+  declarations and a consumer of the three public types also compile.
+  Evidence: `F:/Piik-build/evidence/round1228/sdk-reconnect-integration/RESULT.md`.
+- **Android chooser:** the single-file `25d5a874` slice is integrated as
+  `3a23f74ac`. A missing system chooser releases the capture request and
+  closes its activity. Java compilation against SDK 35 and the verified
+  beta.146 classes passes; this is not a handset failure reproduction.
+  Evidence: `F:/Piik-build/evidence/round1228/android-picker/RESULT.md`.
 - **NAT cursor slice:** integrated as `3b7c1845f`, taking only `38c4b104e`'s
   `crates/nat/src/mapping.rs` implementation and same-file regression.
   The affected library was rebuilt and all 40 local model/fixture checks pass.
