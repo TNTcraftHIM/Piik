@@ -21,9 +21,10 @@ and the [codec and adaptation contract](./standards/media-quality.md),
 plus any confirmed blocking defect a maintainer can reproduce. Other planned
 features and reports awaiting field reproduction remain in Now or Next.
 
-The remaining media work covers automatic codec and execution changes under load,
-AV1/HEVC sending from Browser and supported App adapters, and compatible software
-encoding where hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
+The remaining media work covers acceptance of automatic encoder selection,
+failure fallback, the existing quality and codec adaptation, AV1/HEVC sending
+from Browser and supported App adapters, and compatible software encoding where
+hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
 tracks the implementation and device acceptance. ADR-0018 records controlled
 playback and recovery acceptance for the current policy. Comparisons on
 independent networks continue under [Next](#next).
@@ -32,8 +33,7 @@ independent networks continue under [Next](#next).
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
   Demo with the published packages. Build a matching App/Server/Web candidate
-  for the owner's review of the first share. Ending 2.x maintenance or adding
-  upgrade guidance is not decided.
+  for the owner's review of the first share. Ending 2.x maintenance is not decided.
 
 ## Now
 
@@ -49,15 +49,6 @@ independent networks continue under [Next](#next).
   Network-path history does not identify an OS network switch: the existing
   interface watcher ends with initial ICE gathering, and Wi-Fi-to-hotspot can
   remain Wi-Fi. Keep that evidence boundary explicit rather than infer access type.
-- [ ] **Android AV1 shared-encoder continuation.** Verify the required handoff
-  onto an already-running shared AV1 encoder after the first-output sync-request
-  and pending-trial proof corrections. Verify presentation acknowledgment
-  arriving while the replacement worker still awaits its first keyframe,
-  including rejected optional trials and promoted-reader recovery. Preserve
-  selected picture progress through the shared-encoder handoff. The
-  [mid-stream keyframe control](./verification-status.md#windows-and-android)
-  covers the encoder request, but not the original shared-worker transition.
-  Sustained software-overload return is tracked below.
 - [ ] **Android AVC profile compatibility.** Retest the two beta.135 handsets
   that produced incompatible High-profile keyframes. Provider configuration
   and local first-frame admission now use the requested profile. The correction
@@ -70,8 +61,10 @@ independent networks continue under [Next](#next).
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **Automatic encoding under load.** Complete Native automatic codec and
-  execution changes for the first public release. Evaluate output-specific CPU return
+- [ ] **Automatic encoding under load.** Complete acceptance of automatic encoder
+  selection, provider-failure fallback and the existing quality and codec
+  adaptation for the first public release.
+  Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
   Field-test Windows, Android, Linux and macOS processing feedback under
@@ -81,11 +74,11 @@ independent networks continue under [Next](#next).
   Verify macOS libaom return through the actual worker and a directly
   connected Browser, including the compatible output and independent subscriber.
   Verify sustained Android software overload and visible return, including
-  receiver presentation after return. Correlate the actual output's encoding
-  lifetime and CPU, bandwidth and unrestricted durations through MediaCodec
-  resizing, including continuity after the same-provider implementation-identity
-  correction on Android and macOS. Whole-device utilization does not identify
-  the return condition.
+  receiver presentation after return. Extend the observed Android software
+  resize continuity to physical MediaCodec providers, and correlate the selected
+  output's encoding lifetime and limitation durations through macOS resizing
+  after the same-provider implementation-identity correction. Whole-device
+  utilization does not identify the return condition.
   Extend Browser CPU-return acceptance to real workloads and constrained links.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
@@ -110,8 +103,6 @@ independent networks continue under [Next](#next).
   leaves compatible playback and audio progressing.
   Prove decoder failure separately from queued or priming
   frames before choosing a fallback; keep experiments outside the candidate.
-  Compare hardware and software under matched contention before choosing an
-  automatic execution policy.
   Complete end-to-end acceptance of
   advanced-codec delivery from Browser and App publishers through a
   participant's App to their own page on the remaining platforms and independent
@@ -135,9 +126,10 @@ independent networks continue under [Next](#next).
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
-- [ ] **Current candidate priority: NAT connectivity.** Field-test scoped preparation
-  regrant on retained pairs across signaling recovery and the first attempt
-  after a network change, preserving the working RTC and current demand.
+- [ ] **Current candidate priority: NAT connectivity.** Field-test scoped
+  preparation regrant on retained pairs across signaling
+  recovery and the first attempt after a network change, preserving the working
+  RTC and current demand.
   Correlate the fresh retained-socket mapping observation with selected-path
   recovery and actual media on independent networks.
   Field-test the corrected usable STUN reply admission and later-starting survey

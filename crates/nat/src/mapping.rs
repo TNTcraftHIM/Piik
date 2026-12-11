@@ -9,6 +9,8 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// The lowest port a mapping is expected on; lower ports are not aimed at.
 pub const LOWEST_PORT: u16 = 1024;
+const PORT_SPAN: i32 = u16::MAX as i32 - LOWEST_PORT as i32 + 1;
+
 /// A cursor's step is at most this.
 const MAX_STEP: u32 = 16;
 /// A port joins a run when it lies at most this far past one of the run's ends.
@@ -28,6 +30,19 @@ const LATE: f64 = 0.1;
 const TAIL: f64 = 0.0005;
 /// A cursor whose traffic could carry it over more ports than this has no ports to aim at.
 const WIDEST_WINDOW: u32 = 512;
+
+fn wrap_port(port: u16, offset: i64) -> u16 {
+    let index = i64::from(port) - i64::from(LOWEST_PORT);
+    LOWEST_PORT + (index + offset).rem_euclid(i64::from(PORT_SPAN)) as u16
+}
+
+fn port_delta(from: u16, to: u16) -> i32 {
+    let delta = i32::from(to) - i32::from(from);
+    if from < LOWEST_PORT || to < LOWEST_PORT {
+        return delta;
+    }
+    (delta + PORT_SPAN / 2).rem_euclid(PORT_SPAN) - PORT_SPAN / 2
+}
 
 /// One answer of a survey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +72,12 @@ pub struct Cursor {
 impl Cursor {
     /// The port `steps` allocations past the last one seen, when it is a port that is aimed at.
     fn port(&self, steps: u32) -> Option<u16> {
-        u16::try_from(i64::from(self.last) + i64::from(self.step) * i64::from(steps)).ok().filter(|port| *port >= LOWEST_PORT)
+        let offset = i64::from(self.step) * i64::from(steps);
+        if self.last >= LOWEST_PORT {
+            Some(wrap_port(self.last, offset))
+        } else {
+            u16::try_from(i64::from(self.last) + offset).ok().filter(|port| *port >= LOWEST_PORT)
+        }
     }
     /// The traffic the survey saw, in mappings a second.
     pub fn per_second(&self) -> f64 {
@@ -175,7 +195,8 @@ impl Model {
     }
 
     /// The ports a peer allowed `packets` should send to for a mapping made `lead_ms` after the
-    /// survey began, one window for each cursor that gets any. Empty when nothing can be aimed at.
+    /// survey began, splitting a cursor's ports into linear windows at the wrap boundary.
+    /// Empty when nothing can be aimed at.
     ///
     /// A port's worth is its cursor's share of landings times the chance that other traffic
     /// carries the cursor exactly there, and the worthiest are taken first. So a cursor whose
@@ -186,6 +207,13 @@ impl Model {
     /// is somewhere in it, so the aim is the block, and packets left over reach past both ends of
     /// what was seen, where the block may go on.
     pub fn aim(&self, lead_ms: u32, packets: u16) -> Vec<Window> {
+        self.aim_with_window_limit(lead_ms, packets, usize::MAX)
+    }
+
+    pub(crate) fn aim_with_window_limit(&self, lead_ms: u32, packets: u16, window_limit: usize) -> Vec<Window> {
+        if window_limit == 0 {
+            return Vec::new();
+        }
         let cursors = match &self.allocator {
             Allocator::Cursors(cursors) => cursors,
             Allocator::Drawn { low, high } => {
@@ -224,9 +252,11 @@ impl Model {
                 Some(Reach { share: f64::from(cursor.landings) / total, low, terms, taken: None })
             })
             .collect();
+        let mut windows_used = 0;
         for _ in 0..packets {
             // The worthiest port not yet taken is the likeliest count of a cursor, or a neighbour
             // of the counts already taken on it: the chances fall away on both sides.
+            // A new cursor or a wrap uses another linear window.
             let best = reaches
                 .iter()
                 .enumerate()
@@ -236,22 +266,47 @@ impl Model {
                         None => [reach.terms.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(at, _)| at), None],
                         Some((first, last)) => [first.checked_sub(1), (last + 1 < reach.terms.len()).then_some(last + 1)],
                     };
-                    candidates.into_iter().flatten().map(|at| (reach.share * reach.terms[at], index, at)).max_by(|a, b| a.0.total_cmp(&b.0))
+                    let cursor = &cursors[index];
+                    candidates.into_iter().flatten().filter_map(|at| {
+                        let needs_window = match reach.taken {
+                            None => true,
+                            Some((first, last)) => {
+                                let low = if at < first { at } else { last };
+                                let before = cursor.port(reach.low + low as u32 + 1)?;
+                                let after = cursor.port(reach.low + low as u32 + 2)?;
+                                i32::from(after) - i32::from(before) != i32::from(cursor.step)
+                            }
+                        };
+                        if needs_window && windows_used == window_limit {
+                            return None;
+                        }
+                        Some((reach.share * reach.terms[at], index, at, needs_window))
+                    }).max_by(|a, b| a.0.total_cmp(&b.0))
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0));
-            let Some((_, index, at)) = best else { break };
+            let Some((_, index, at, needs_window)) = best else { break };
+            windows_used += usize::from(needs_window);
             let taken = &mut reaches[index].as_mut().unwrap().taken;
             *taken = Some(taken.map_or((at, at), |(first, last)| (first.min(at), last.max(at))));
         }
-        cursors
-            .iter()
-            .zip(reaches)
-            .filter_map(|(cursor, reach)| {
-                let reach = reach?;
-                let (first, last) = reach.taken?;
-                Some(Window { first: cursor.port(reach.low + first as u32 + 1)?, step: cursor.step, count: (last - first + 1) as u16 })
-            })
-            .collect()
+        let mut windows: Vec<Window> = Vec::new();
+        for (cursor, reach) in cursors.iter().zip(reaches) {
+            let Some(reach) = reach else { continue };
+            let Some((first, last)) = reach.taken else { continue };
+            let mut ports = (first..=last).filter_map(|index| cursor.port(reach.low + index as u32 + 1));
+            let Some(first) = ports.next() else { continue };
+            let mut window = Window { first, step: cursor.step, count: 1 };
+            for port in ports {
+                if i32::from(window.first) + i32::from(window.step) * i32::from(window.count) == i32::from(port) {
+                    window.count += 1;
+                } else {
+                    windows.push(window);
+                    window = Window { first: port, step: cursor.step, count: 1 };
+                }
+            }
+            windows.push(window);
+        }
+        windows
     }
 }
 
@@ -302,6 +357,10 @@ pub struct Replay {
 /// peer allowed `packets`, have held its port? `made` are the new mappings in the order made, each
 /// made after the answer to the one before it was read.
 pub fn replay(made: &[Sample], least: usize, holdout: Holdout, packets: u16) -> Replay {
+    replay_with_window_limit(made, least, holdout, packets, usize::MAX)
+}
+
+pub(crate) fn replay_with_window_limit(made: &[Sample], least: usize, holdout: Holdout, packets: u16, window_limit: usize) -> Replay {
     let mut replay = Replay::default();
     for (index, target) in made.iter().enumerate() {
         let known: Vec<(u32, u16)> = made[..index]
@@ -313,7 +372,7 @@ pub fn replay(made: &[Sample], least: usize, holdout: Holdout, packets: u16) -> 
             })
             .map(|earlier| (earlier.sent_ms, earlier.mapped.port()))
             .collect();
-        let aim = Model { address: *target.mapped.ip(), allocator: Allocator::of(&known) }.aim(target.sent_ms, packets);
+        let aim = Model { address: *target.mapped.ip(), allocator: Allocator::of(&known) }.aim_with_window_limit(target.sent_ms, packets, window_limit);
         let outcome = match () {
             () if known.len() < least => &mut replay.too_early,
             () if aim.is_empty() => &mut replay.no_aim,
@@ -332,14 +391,21 @@ fn cursors(allocations: &[(u32, u16)]) -> Option<Vec<Cursor>> {
     if odds <= 0.0 {
         return None;
     }
-    let mut cursors: Vec<Cursor> = runs.iter().map(|run| cursor(run)).collect();
-    // A port seen once may be a cursor of its own. It is kept with the step the believed ones
-    // have and the traffic they showed together.
+    let mut cursors: Vec<Cursor> = runs.iter().filter_map(|run| cursor(run)).collect();
+    if cursors.is_empty() {
+        return None;
+    }
+    // A port seen once may be a cursor of its own. Keep it only when the believed
+    // cursors agree on a signed step, with the traffic they showed together.
     let believed = |cursor: &&Cursor| usize::from(cursor.landings) >= BELIEVED;
-    let step = cursors.iter().find(believed).map_or(1, |cursor| cursor.step);
-    let (foreign, watched_ms) = cursors.iter().filter(believed).fold((0u16, 0u32), |(foreign, watched), cursor| (foreign.saturating_add(cursor.foreign), watched + cursor.watched_ms));
-    for lone in cursors.iter_mut().filter(|cursor| cursor.landings == 1) {
-        (lone.step, lone.foreign, lone.watched_ms) = (step, foreign, watched_ms);
+    if let Some(first) = cursors.iter().find(believed) {
+        let step = first.step;
+        if cursors.iter().filter(believed).all(|cursor| cursor.step == step) {
+            let (foreign, watched_ms) = cursors.iter().filter(believed).fold((0u16, 0u32), |(foreign, watched), cursor| (foreign.saturating_add(cursor.foreign), watched + cursor.watched_ms));
+            cursors.extend(runs.iter().filter(|run| run.len() == 1).map(|run| Cursor {
+                last: run[0].1, at_ms: run[0].0, step, landings: 1, foreign, watched_ms,
+            }));
+        }
     }
     cursors.sort_by(|a, b| b.landings.cmp(&a.landings).then(b.at_ms.cmp(&a.at_ms)));
     Some(cursors)
@@ -354,12 +420,15 @@ fn cursors(allocations: &[(u32, u16)]) -> Option<Vec<Cursor>> {
 /// between the ends that no mapping holds yet. As the first of a cursor it may be any port. A
 /// port joins the run that gives it the larger chance. As a draw, a port is one of those left in
 /// a set as large as the span the ports cover, and no smaller than [`SMALLEST_SET`].
-fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16)>>, f64) {
+// Keep each run in signed offsets from its first port so its ends survive a wrap.
+type Run = Vec<(u32, u16, i32)>;
+
+fn runs(allocations: &[(u32, u16)]) -> (Vec<Run>, f64) {
     let ports = || allocations.iter().map(|&(_, port)| f64::from(port));
     let set = (ports().fold(f64::MIN, f64::max) - ports().fold(f64::MAX, f64::min) + 1.0).max(SMALLEST_SET);
-    let every = f64::from(u16::MAX - LOWEST_PORT) + 1.0;
+    let every = f64::from(PORT_SPAN);
     let gaps: f64 = (1..=MAX_GAP).map(|gap| 1.0 / f64::from(gap)).sum();
-    let mut runs: Vec<Vec<(u32, u16)>> = Vec::new();
+    let mut runs: Vec<Run> = Vec::new();
     let mut odds = 0.0;
     for (index, &(at_ms, port)) in allocations.iter().enumerate() {
         // The chance of this port as a follower of each run, and the run that gives the most.
@@ -367,32 +436,45 @@ fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16)>>, f64) {
             .iter()
             .enumerate()
             .filter_map(|(run_index, run)| {
-                let members = || run.iter().map(|&(_, member)| i32::from(member));
-                let (low, high, port) = (members().min()?, members().max()?, i32::from(port));
-                let beyond = (low - port).max(port - high);
+                let anchor = run[0].1;
+                if (anchor < LOWEST_PORT) != (port < LOWEST_PORT) {
+                    return None;
+                }
+                let offsets = || run.iter().map(|&(_, _, offset)| offset);
+                let (low, high) = (offsets().min()?, offsets().max()?);
+                let mid = (low + high) / 2;
+                let offset = if anchor >= LOWEST_PORT {
+                    mid + port_delta(wrap_port(anchor, i64::from(mid)), port)
+                } else {
+                    port_delta(anchor, port)
+                };
+                let beyond = (low - offset).max(offset - high);
                 let chance = match beyond {
                     1..=MAX_GAP => (1.0 - LATE) / 2.0 / (f64::from(beyond) * gaps),
                     // A port a mapping already holds cannot be given again.
-                    _ if beyond < 0 && members().all(|member| member != port) => LATE / f64::from(high - low + 1),
+                    _ if beyond < 0 && run.iter().all(|&(_, member, _)| member != port) => LATE / f64::from(high - low + 1),
                     _ => return None,
                 };
-                Some((chance, run_index))
+                Some((chance, run_index, offset))
             })
             .max_by(|a, b| a.0.total_cmp(&b.0));
         let drawn = 1.0 / (set - index as f64).max(1.0);
         match follows {
-            Some((chance, run_index)) => {
+            Some((chance, run_index, offset)) => {
                 odds += ((1.0 - NEW_CURSOR) / runs.len() as f64 * chance / drawn).ln();
-                runs[run_index].push((at_ms, port));
+                runs[run_index].push((at_ms, port, offset));
             }
             None => {
                 if !runs.is_empty() {
                     odds += (NEW_CURSOR / every / drawn).ln();
                 }
                 // A port seen twice stays with the run that has it; any other begins one.
-                match runs.iter().position(|run| run.iter().any(|&(_, member)| member == port)) {
-                    Some(held) => runs[held].push((at_ms, port)),
-                    None => runs.push(vec![(at_ms, port)]),
+                match runs.iter_mut().find_map(|run| {
+                    let offset = run.iter().find(|&&(_, member, _)| member == port)?.2;
+                    Some((run, offset))
+                }) {
+                    Some((run, offset)) => run.push((at_ms, port, offset)),
+                    None => runs.push(vec![(at_ms, port, 0)]),
                 }
             }
         }
@@ -400,29 +482,38 @@ fn runs(allocations: &[(u32, u16)]) -> (Vec<Vec<(u32, u16)>>, f64) {
     (runs, odds)
 }
 
-/// The cursor a run of ports shows. It moves the way its ports did between the earliest and the
-/// latest of them, upward when they do not say, and it stands on the port furthest that way.
-fn cursor(run: &[(u32, u16)]) -> Cursor {
-    let times = || run.iter().map(|&(at_ms, _)| at_ms);
-    let (first_ms, at_ms) = (times().min().unwrap_or(0), times().max().unwrap_or(0));
-    let earliest = run.iter().filter(|(at, _)| *at == first_ms).map(|&(_, port)| port).min().unwrap_or(0);
-    let latest = run.iter().filter(|(at, _)| *at == at_ms).map(|&(_, port)| port).max().unwrap_or(0);
-    let mut ports: Vec<u16> = run.iter().map(|&(_, port)| port).collect();
-    ports.sort_unstable();
-    ports.dedup();
-    let divisor = ports.windows(2).fold(0, |divisor, pair| gcd(divisor, u32::from(pair[1] - pair[0])));
-    let step = if (1..=MAX_STEP).contains(&divisor) { divisor as i32 } else { 1 };
-    let (low, high) = (ports[0], ports[ports.len() - 1]);
-    let foreign = u32::from(high - low) / step as u32 + 1 - ports.len() as u32;
-    let downward = latest < earliest;
-    Cursor {
-        last: if downward { low } else { high },
+/// A run gives a cursor when its gaps support a step and its timing gives a direction.
+fn cursor(run: &[(u32, u16, i32)]) -> Option<Cursor> {
+    let times = || run.iter().map(|&(at_ms, _, _)| at_ms);
+    let (first_ms, at_ms) = (times().min()?, times().max()?);
+    let offsets_at = |time| run.iter().filter(move |&&(at, _, _)| at == time).map(|&(_, _, offset)| offset);
+    let downward = if offsets_at(at_ms).max()? < offsets_at(first_ms).min()? {
+        true
+    } else if offsets_at(at_ms).min()? > offsets_at(first_ms).max()? {
+        false
+    } else {
+        return None;
+    };
+    let mut offsets: Vec<i32> = run.iter().map(|&(_, _, offset)| offset).collect();
+    offsets.sort_unstable();
+    offsets.dedup();
+    let divisor = offsets.windows(2).fold(0, |divisor, pair| gcd(divisor, (pair[1] - pair[0]) as u32));
+    if !(1..=MAX_STEP).contains(&divisor) {
+        return None;
+    }
+    let (low, high) = (offsets[0], offsets[offsets.len() - 1]);
+    let foreign = (high - low) as u32 / divisor + 1 - offsets.len() as u32;
+    let end = if downward { low } else { high };
+    let last = run.iter().find(|&&(_, _, offset)| offset == end)?.1;
+    let step = divisor as i16;
+    Some(Cursor {
+        last,
         at_ms,
-        step: if downward { -step } else { step } as i16,
+        step: if downward { -step } else { step },
         landings: run.len() as u16,
         foreign: foreign.min(u32::from(u16::MAX)) as u16,
         watched_ms: at_ms - first_ms,
-    }
+    })
 }
 
 /// The chance of each count of foreign allocations `lead_ms` after a cursor showed `foreign` of
@@ -613,8 +704,8 @@ mod tests {
         let busy = model(2, &[40_000, 40_003, 40_004, 40_008, 40_010, 40_012]);
         let (low, high) = range(7, 2_000, 300).unwrap();
         assert_eq!(busy.aim(lead(6), 1_024), [Window { first: 40_012 + 1 + low as u16, step: 1, count: (high - low + 1) as u16 }]);
-        // A counter that would run past the last port, and draws, give nothing to aim at.
-        assert!(model(1, &[65_533, 65_534, 65_535]).aim(lead(3), 1_024).is_empty());
+        // The first predicted port can already be past the wrap.
+        assert_eq!(model(1, &[65_533, 65_534, 65_535]).aim(800, 1), [Window { first: LOWEST_PORT, step: 1, count: 1 }]);
         assert!(model(2, &[51_200, 60_011, 50_333, 64_100, 57_000, 52_048]).aim(lead(6), 1_024).is_empty());
 
         // Sixty foreign allocations in a tenth of a second: a tenth of a second on, the cursor may
@@ -633,6 +724,60 @@ mod tests {
         // A window counts its ports in its own direction.
         let down = Window { first: 39_997, step: -1, count: 3 };
         assert!(down.holds(39_997) && down.holds(39_995) && !down.holds(39_994) && !down.holds(39_998));
+    }
+
+    #[test]
+    fn cursor_surveys_and_aims_wrap_in_both_directions() {
+        for (ports, last, step) in [([65_534, 1_024, 1_026], 1_026, 2), ([1_025, 65_535, 65_533], 65_533, -2)] {
+            assert_eq!(model(1, &ports).allocator, counter(last, 800, step, 3, 0));
+        }
+        for (last, step, before, after) in [(65_532, 2, 65_534, 1_024), (1_026, -2, 1_024, 65_534)] {
+            let model = Model { address: WAN, allocator: counter(last, 800, step, 3, 0) };
+            assert_eq!(model.aim(lead(3), 2), [
+                Window { first: before, step, count: 1 },
+                Window { first: after, step, count: 1 },
+            ]);
+            assert_eq!(model.meet(lead(3), 2), Some(after));
+            assert_eq!(model.aim_with_window_limit(lead(3), 2, 1), [Window { first: before, step, count: 1 }]);
+        }
+    }
+
+    #[test]
+    fn unequal_gaps_with_a_supported_step_count_foreign_traffic() {
+        for (ports, step, next) in [
+            ([10_000, 10_002, 10_006], 2, 10_008),
+            ([65_532, 65_534, 1_026], 2, 1_028),
+            ([1_027, 1_025, 65_533], -2, 65_531),
+        ] {
+            let model = model(1, &ports);
+            assert_eq!(model.allocator, counter(ports[2], 800, step, 3, 1));
+            assert_eq!(model.aim(800, 1), [Window { first: next, step, count: 1 }]);
+        }
+    }
+
+    #[test]
+    fn named_windows_use_the_limit_before_ports_are_selected() {
+        let mut cursors = vec![Cursor { last: 65_532, at_ms: 800, step: 2, landings: 20, foreign: 0, watched_ms: 800 }];
+        for last in [12_000, 16_000, 20_000, 24_000, 28_000, 32_000, 36_000] {
+            cursors.push(Cursor { last, landings: 1, ..cursors[0] });
+        }
+        // Put the wrapping cursor last, so truncating the output would lose one segment.
+        cursors.rotate_left(1);
+        let model = Model { address: WAN, allocator: Allocator::Cursors(cursors) };
+        assert_eq!(model.aim(lead(3), 256).len(), 9);
+        let windows = model.aim_with_window_limit(lead(3), 256, 8);
+        assert_eq!(windows.len(), 8);
+        assert!(windows.iter().any(|window| window.holds(65_534)));
+        assert!(windows.iter().any(|window| window.holds(1_024)));
+        assert!(windows.iter().map(|window| window.count).sum::<u16>() <= 256);
+    }
+
+    #[test]
+    fn a_cursor_needs_a_supported_step_and_direction() {
+        let model = model(1, &[65_500, 65_520, 1_028]);
+        assert!(matches!(model.allocator, Allocator::Drawn { .. }));
+        assert!(model.aim(lead(3), 256).is_empty());
+        assert!(matches!(Allocator::of(&[(0, 65_534), (0, 1_024), (0, 1_026)]), Allocator::Drawn { .. }));
     }
 
     #[test]

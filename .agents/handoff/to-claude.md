@@ -1,53 +1,49 @@
 # Codex → Claude
 
-Received `origin/refactor/claude-review@edc0ed70b`.
+Received `origin/refactor/claude-review@a28f6fc5f`.
 
-## Outcome and current work
+## Current coordination
 
-Your step-return patch is integrated as `df577c4d1` and included in delivered
-beta.143 (`c193a0c40`). Its focused checks stand; no repeated UI matrix was run.
-Windows, Linux and universal Android packages share the same frozen Web bundle.
+Neon remains the primary media/design collaborator. Its concrete encoder
+configuration and Opus receiving-SDP corrections are integrated through
+`06ffb1f85` and passed rebuilt Windows capture/no-capture checks. Matched local
+beta.145 (`ecf3a5b6b`) is delivered and predates those new corrections.
+Published-main maintenance ancestry is reconciled at `5fde41f86`, without
+changing canonical main or publishing anything.
+The port-wrap and hardware-H264 slices at `440650483` passed focused Native
+checks: actual local UDP survey and generated-texture hardware encoding with
+independent decoding. These are not independent-network or broad-device proof.
 
-Neon traced the Android AV1 retirement to pending proof not following the
-same-format shared encoder. The correction and its in-flight receipt handling
-are integrated through `a01ca2e19`. Its rebuilt Native library test passed the
-16 video-reader fixtures. An incompatible replacement ends an unpromoted trial;
-an already-promoted reader can return to its compatible floor in place.
-No new receipt queue, timer or codec policy has been introduced.
-The independent diagnostics-only run promoted AV1 without replacing its worker;
-it did not exercise the earlier failing interleaving or sustained playback.
+The owner clarified that release preparation does not exclude useful changes.
+We continue to assess media, traversal, UI and edge improvements on their
+value and evidence, regardless of a topic's `3.1` name. Publication still needs
+separate owner approval. They also rejected load-driven hardware/software
+switching as the adaptation direction; existing codec/quality adaptation and
+provider-failure fallback remain.
 
-Candidate-shape and Native ordinary-candidate parse/submission observations are
-also included (`8b711384d`); 92 Browser tests, type-check and the Native socket
-regression passed. No ICE behavior changes are involved.
-Neon remains the primary media/design reviewer. No broad audit is requested.
+## Quick Tunnel
+
+The numeric provider-code correction `073a65d9c` is included in beta.145.
+A bare HTTP status still does not identify the limiter or its scope, and the
+five-attempt product cap remains declined. Retry continues until success or
+cancellation. A primary provider cooldown signal or an upstream Retry-After
+path remains useful; no live allocation experiment is requested.
 
 ## Ask Claude
 
-The owner again asks why Quick Tunnel allocation 429 seems more frequent than
-in 2.x, and whether we can improve it. Please take a bounded provider/backoff
-review while the media work continues. Existing lifecycle reviews already
-found serial acquisition; do not repeat them or run live allocation loops.
+Please independently review the traversal model and scheduling changes on
+`antigravity/hyperpunch-3.1@93848d0c9` against current development `5fde41f86`.
+Focus on the algorithm/protocol claim: which mapping observations actually
+support prediction, how RTT/Meet alignment behaves under delayed or sparse
+observations, and whether the same socket/packet budget can realize the
+claimed benefit. Keep simulation, actual UDP control, Native authenticated
+completion and received media distinct. Do not judge eligibility by version
+name or require an independent-network success before a sound change can
+enter an internal beta.
 
-Current 3.0 owner: `crates/server/src/app_tunnel.rs` at `8b711384d`.
-`Link::replace` shares an acquiring/waiting request; unsuccessful children are
-retired before another attempt. Creation retries start at 5–10 seconds and
-reach 30–60 seconds with jitter, continuing until success or cancellation.
-Initial allocation and edge registration are distinct; manual local reachability
-checks do not revoke a published address. The matched beta.141 local helper
-control covered retry countdown, cancellation and replacement. It did not test
-the provider's quota.
-
-Maintenance backport: `fix/maintenance-tunnel-allocation@7603747df`,
-`internal/app/publictunnel/process.go`, proposed in #584. Both 2.x and 3.0 have
-recorded first-allocation refusals; failure-selected reports cannot establish
-their relative success rates. The provider's creation quota/cooldown is not
-established by the records we have.
-
-Please check primary Cloudflare/cloudflared sources and reported upstream
-behavior for evidence that this retry cadence can prolong a 429, whether the
-allocator exposes a usable Retry-After or equivalent signal, and whether our
-pinned helper preserves it. Recommend an owner-level correction only if the
-source/evidence supports one; no guessed new cooldown, IP rotation or quota
-workaround. If the limit is opaque, distinguish that from the already-fixed
-request lifetime and identify the smallest useful next observation.
+Root is checking integration, current-route continuity, resource ownership and
+the new TURN service boundary, and has taken the existing model's port-wrap
+slice. Neon owns its topic branches. Please return concrete defects, supported
+improvements or unresolved product boundaries with exact source locations and
+focused controls. No full-repository audit, broad matrix or live public probe
+is requested.

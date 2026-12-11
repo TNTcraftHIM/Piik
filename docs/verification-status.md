@@ -64,18 +64,25 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.143 packages share one frozen revision and Web bundle. Final-package checks
+  beta.145 packages share one frozen revision and Web bundle. Final-package
+  checks covered Windows startup and resource identity, Linux startup, health,
+  served resources and normal exit, and Android startup, App link, room creation
+  and normal stop on API 35 x86_64 with WebView 124. ARM64 passed package checks
+  only. The unchanged media paths reuse the earlier controls below; the separate
+  processing-attribution control records the scope of the new return correction
+  [below](#windows-and-android).
+  The beta.144 final-package checks
   covered Windows startup and resource identity, Linux startup, health, served
   resources and normal exit, and Android startup, App link, committed conversation
   and the same message and history after page reload. Android used API 35 x86_64
-  and WebView 124; ARM64 passed package checks only. A direct guest Browser
-  received H264 and briefly decoded a presented AV1 trial before Native retired
-  it after a shared-worker handoff. Pending proof still identified the prior
-  encoder. The source correction preserves proof and acknowledgment across
-  the authorized handoff; reader regressions cover receipts before, during and
-  after it, plus distinct optional-trial failure and promoted-reader recovery.
-  Continued Android playback through that transition and CPU return remain
-  unverified in the corrected package.
+  and WebView 124; ARM64 passed package checks only. With generated moving
+  content and Chrome 124 visible together, the same selected AV1 output joined
+  the software encoder already used by the App's own page. Its track stayed
+  unchanged and decoding and presentation continued. Normal Stop sharing
+  released MediaProjection. Reader regressions cover acknowledgment before,
+  during and after the authorized handoff, plus distinct optional-trial failure
+  and promoted-reader recovery. Independent two-viewer continuation and
+  sustained CPU-overload return were not exercised in this package control.
   The earlier beta.142 package also passed launcher diagnostic export and
   independent Browser history reading. Its mid-stream keyframe control used
   that package's source with a diagnostic version label, as recorded
@@ -140,6 +147,13 @@ Delivery readiness and published 2.x verification have separate records.
   invitee reading chat history. Independent Windows App and Web builds also
   passed both directions through window capture, Viewer playback and explicit
   Stop against the baseline Domain. These used headless Apps and local origins.
+  Published Windows v2.0.0 and v2.9.0 Apps and their bundled pages were also
+  paired with beta.144 in both directions. All four cases received the opposing
+  App's actual discovery response and refused pairing before approval or control.
+  The 3.0 page identified the older App and offered upgrade guidance. The old
+  pages rejected the new discovery shape with their generic retry/download
+  message; they did not display a connected App. These checks cover local App
+  discovery, not cross-major room or media interoperability.
   Public entry, in-place storage upgrade and the first public baseline remain
   open. [Open work](./todo.md#now)
 - **Separate major-version startup.** The beta.141 Linux archive refused a 2.x
@@ -295,6 +309,11 @@ Delivery readiness and published 2.x verification have separate records.
   audio continued on the same tracks and SSRC. Linux capture tests covered
   GStreamer encoding and negotiated-format admission; physical capture and the
   remaining platform controls stay in [TODO](./todo.md#now).
+  At `440650483`, the Windows H264 low-latency configuration encoded generated
+  1080p30 content on an RTX 4070 SUPER through the actual NVIDIA hardware MFT.
+  Its first access unit decoded independently; all 140 emitted pictures decoded,
+  with 30 fps steady output and no B pictures. This single-machine control does
+  not measure an improvement against previous settings or gaming contention.
   Windows HEVC controls retained output through a live bitrate increase. Linux
   relay and Chrome checks covered changing SPS levels, a larger VPS envelope,
   receiver-level exclusion and resumption, and H264 fallback from invalid HEVC
@@ -313,6 +332,11 @@ Delivery readiness and published 2.x verification have separate records.
   larger frames after return but worse cadence and more freezes; differing
   output histories and allocations limit attribution. Net playback benefit
   remains unproven.
+  At `c9920cf69`, rebuilt Windows Native regressions also covered overlapping
+  processing and bandwidth limitation, withdrawal of the qualifying grant before
+  the return keyframe, processing recovery, worker IPC and exported observations.
+  Those decision checks use controlled readings; the matching Linux build
+  exercised the real x264 admission and processing-timing producer.
   [Loaded receiver evidence](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
 - **Microphone modes.** Real Chrome AudioWorklet/WebRTC loopback with synthetic
   PCM verified push-to-talk release, changed bindings, detached room-tool focus
@@ -466,17 +490,23 @@ visible frame callback on the same track. Auto format, Auto execution and the
 and guest remained visible in split screen, and the captured output was
 320×314. This establishes the software presentation path on that emulator.
 
-A stock beta.136 control promoted software AV1 with Auto format, Auto execution
-and a 0.75 Mbps ceiling. The same-flow acceptance and presentation receipts,
-active Native output and Chrome callbacks established the switch. It then
-applied 150 seconds of pressure to both vCPUs while App and Chrome shared the
-emulator. AV1 kept presenting through mixed CPU and bandwidth limitation and
-encoder replacement. The highest sampled CPU total in one encoder lifetime was
-9.831 seconds; the continuous 40-second CPU-return condition was not established.
-Shared-device load and low presentation cadence cannot establish that condition.
-The selected output remained AV1 and its allocation recovered after pressure.
-Sustained software-overload return remains open. Opus samples continued with zero
-measured energy, so this control does not verify audible source sound.
+The delivered beta.144 control kept the selected software encoder's logical
+lifetime and cumulative limitation readings through a MediaCodec resize from
+720×634 to 556×490. The same Browser track continued decoding and presenting.
+This establishes observed resize continuity, not the CPU-return condition or
+frame timing during resize.
+
+The separate `c9920cf69` test APK included the processing-observation correction;
+it did not replace delivered beta.144. On API 35 x86_64 with Chrome/WebView 124,
+after the App's own Watch was withdrawn, the sole visible Chrome receiver
+presented H264, promoted to software AV1, and returned to H264 on the same output
+and video track. Decoding and presentation continued for the 15-second post-return
+window. Opus retained its track and advanced decoded samples, but zero energy
+does not verify audible sound. The last AV1 sample showed 13.8 seconds of
+continuous processing restriction at a below-ceiling allocation; a gap before
+retirement prevents attributing the switch to the 40-second CPU rule.
+No external load was applied, and normal Stop released MediaProjection.
+Sustained-load attribution and physical-device behavior remain unverified.
 
 An unloaded beta.141 control stopped at 67 AV1 access units on both the Native
 output and Chrome decoder while capture continued. A reader-instrumented
@@ -489,8 +519,18 @@ An API 35 x86_64 control then produced a mid-stream AV1 independent frame after
 a Browser PLI within the same MediaCodec lifetime, without a restart or resize.
 The exact Native access unit was visibly presented by Chrome. H264 startup and
 automatic AV1 presentation also progressed. The two viewers did not converge on
-one AV1 encoder in that control; the original shared-worker handoff and sustained
-CPU return remain unverified. This does not establish physical-provider behavior.
+one AV1 encoder in that control.
+
+After the pending-proof and in-flight acknowledgment corrections, the matched
+beta.144 control retained one selected guest AV1 track while its output joined
+the encoder already used by the App's own page. Both outputs remained on that
+encoder; over a ten-second window, Native admitted 221 to 236 access units,
+Chrome decoded 221 to 235 frames with no new keyframe or PLI, and visible frame
+callbacks advanced from 200 to 214. The source and Browser were visible in
+split screen. The preceding fullscreen interval had paused the source and
+produced only keyframes; it does not measure moving-source performance.
+These controls do not establish physical-provider behavior, independent
+two-viewer continuity, or sustained CPU-overload return.
 
 The revised trial allocator preserves the compatible picture's current
 allocation and restores it on withdrawal, independently of Opus and unrelated
@@ -544,7 +584,7 @@ outside those checks. An isolated shutdown stall remains unexplained.
 
 ### macOS And Linux
 
-macOS 15 ARM64 CI built Server/App and compiled Native capture tests.
+macOS 15 ARM64 CI at `fbd227a5d` built Server/App and compiled Native capture tests.
 Synthetic VideoToolbox H264 round-trip controls covered quality feedback,
 source timestamps, static refresh, forced keyframes, resizing and an independent
 subscriber. The HEVC control produced an independent Main picture accepted by
@@ -560,7 +600,7 @@ The separate output-policy test returned to an independent H264 frame under
 injected CPU limitation while another reader retained AV1. These checks cover
 the platform worker and return decision separately; a loaded macOS share
 through a real Browser, physical capture and Intel Mac execution remain open.
-[Native platform and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/48277397523)
+[Native platform and codec run](https://github.com/TNTcraftHIM/Piik/actions/runs/48659868989)
 Earlier checks exercised LaunchServices
 startup and startup-error cleanup. System Quit, Dock/Finder return,
 permissions, physical capture, sound and input require device acceptance.
@@ -642,13 +682,17 @@ A same-egress run received STUN replies without peer datagrams. Its cause,
 population NAT success rates, sustained load and typical recovery times remain
 open. Random-port preparation was measured with two capable Native endpoints.
 Single-App linear mapping, changing IPv6 during ICE setup and PCP-to-NAT-PMP
-fallback have separate controlled workloads. [Network laboratory](./research/network-lab.md#rust-process-controls) ·
+fallback have separate controlled workloads. At `440650483`, the rebuilt Native
+survey fixture also covered ascending and descending port wrap, preserving both
+linear segments through the existing wire-window limit. This is a local UDP
+control, not an independent-network connection result.
+[Network laboratory](./research/network-lab.md#rust-process-controls) ·
 [NAT controls](./research/nat-traversal.md#random-mapping-collision-control)
 
 Constrained encoder controls covered independent outputs, recovery and source
 clocks. Injected Windows software encode delay triggered a resolution reduction.
-Physical GPU contention, game performance and automatic hardware/software
-switching remain unverified. Synthetic tests cover stereo, SDR conversion and
+Physical GPU contention and game performance remain unverified.
+Synthetic tests cover stereo, SDR conversion and
 GPU tone mapping. Physical acoustics, HDR appearance and mixed-display changes
 under load remain open. Full HDR and surround sound are outside this phase.
 Native system-output capture can include Browser room voice, and its automatic

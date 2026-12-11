@@ -2,7 +2,9 @@ import { z } from "zod";
 
 const failureSchema = z.object({
   reason: z.string(), status: z.number().int().nullish(),
-  provider: z.object({ stage: z.string(), httpStatus: z.number().int().min(100).max(599).optional() }).optional(),
+  provider: z.object({
+    stage: z.string(), httpStatus: z.number().int().min(100).max(599).optional(), errorCode: z.number().int().optional(),
+  }).optional(),
 });
 const knownAddressSchema = z.discriminatedUnion("state", [
   z.object({

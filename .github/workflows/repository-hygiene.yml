@@ -346,6 +346,8 @@ jobs:
           PIIK_BASE_SHA: ${{ github.event.before }}
       - name: Install dependencies
         run: npm ci
+      - name: Check npm dependency advisories
+        run: npm audit --audit-level=high
       - name: Determine release identity
         id: release
         env:

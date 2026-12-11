@@ -534,17 +534,26 @@ struct CpuReturn {
     floor: Video,
     av1: Video,
     last: crate::capture::LimitationReading,
+    at_ceiling: bool,
+    bandwidth_at_start: u64,
     cpu_ms: u64,
     settings_current: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 #[cfg(feature = "capture")]
 impl CpuReturn {
-    fn continues(&self, reading: crate::capture::LimitationReading) -> bool {
-        (self.settings_current)() && self.last.encoder == reading.encoder
-            && self.last.durations.none == reading.durations.none
-            && self.last.durations.bandwidth == reading.durations.bandwidth
-            && self.last.durations.cpu <= reading.durations.cpu
+    fn continues(&self, reading: crate::capture::LimitationReading, at_ceiling: bool) -> bool {
+        let before = self.last.observation;
+        let now = reading.observation;
+        let bandwidth = now.durations.bandwidth;
+        (self.settings_current)()
+            && self.last.encoder == reading.encoder
+            && now.processing_since.is_some()
+            && before.processing_since == now.processing_since
+            && before.durations.none == now.durations.none
+            && before.durations.cpu <= now.durations.cpu
+            && before.durations.bandwidth <= bandwidth
+            && (bandwidth == self.bandwidth_at_start || self.at_ceiling && at_ceiling)
     }
 }
 
@@ -711,7 +720,12 @@ impl Input {
     }
 
     #[cfg(feature = "capture")]
-    pub(crate) fn observe_cpu_return(self: &Arc<Self>, floor: &Video, settings_current: impl Fn() -> bool + Send + Sync + 'static) {
+    pub(crate) fn observe_cpu_return(
+        self: &Arc<Self>,
+        floor: &Video,
+        at_ceiling: bool,
+        settings_current: impl Fn() -> bool + Send + Sync + 'static,
+    ) {
         // Same interval as Browser watchLoad. Only the selected encoder's recorded CPU reduction counts.
         const CPU_RETURN_MS: u64 = 40_000;
         let mut state = self.state.lock().unwrap();
@@ -723,17 +737,31 @@ impl Input {
             _ => None,
         };
         let Some((av1, reading)) = reading else { state.cancel_cpu_return(); return };
-        if !settings_current() { state.cancel_cpu_return(); return; }
+        if reading.observation.processing_since.is_none() || !settings_current() {
+            state.cancel_cpu_return();
+            return;
+        }
         let same = state.cpu_return.as_ref().is_some_and(|run|
-            run.av1.same(&av1) && run.floor.same(floor) && run.continues(reading));
+            run.av1.same(&av1) && run.floor.same(floor) && run.continues(reading, at_ceiling));
         if !same {
             state.cancel_cpu_return();
-            state.cpu_return = Some(CpuReturn { floor: floor.clone(), av1, last: reading, cpu_ms: 0, settings_current: Box::new(settings_current) });
+            state.cpu_return = Some(CpuReturn {
+                floor: floor.clone(),
+                av1,
+                last: reading,
+                at_ceiling,
+                bandwidth_at_start: reading.observation.durations.bandwidth,
+                cpu_ms: 0,
+                settings_current: Box::new(settings_current),
+            });
             return;
         }
         let run = state.cpu_return.as_mut().unwrap();
-        run.cpu_ms += reading.durations.cpu - run.last.durations.cpu;
+        let elapsed = reading.observation.durations.counted() - run.last.observation.durations.counted();
+        run.cpu_ms += elapsed;
         run.last = reading;
+        // A repeated encoder tick cannot close the interval around a grant change.
+        run.at_ceiling = at_ceiling && (elapsed > 0 || run.at_ceiling);
         if run.cpu_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
         state.pending = Some(Pending { ordinary_return: false, video: floor.clone(), required: false, temporal: None, formats: None });
         drop(state);
@@ -1191,7 +1219,7 @@ impl Input {
                 let run = state.cpu_return.as_ref().unwrap();
                 if !matches!(&state.trial, Some(PictureTrial::Presented(feed, _)) if feed.same(&run.av1))
                     || !state.current.as_ref().is_some_and(|current| current.same(&run.av1))
-                    || !run.av1.software_limitation().is_some_and(|now| run.continues(now)) {
+                    || !run.av1.software_limitation().is_some_and(|now| run.continues(now, run.at_ceiling)) {
                     state.cancel_cpu_return();
                     return;
                 }
@@ -1569,7 +1597,7 @@ mod tests {
     #[cfg(feature = "capture")]
     #[tokio::test]
     async fn sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe() -> Result<()> {
-        use crate::capture::{ActualEncoderExecution, EncoderImplementation, LimitationDurations, LimitationReading, VideoCodec};
+        use crate::capture::{ActualEncoderExecution, EncoderImplementation, LimitationObservation, LimitationReading, VideoCodec};
         let epoch = Instant::now();
         let time = SourceTime::local(epoch, SystemInstant::now(epoch));
         let floor = Video::new(time.clone(), Arc::new(Notify::new()));
@@ -1577,7 +1605,10 @@ mod tests {
         let av1 = Video::new(time, floor.changed());
         let format = VideoCodec::Av1.matching_format();
         av1.set_codec(format.clone())?;
-        let record = Arc::new(Mutex::new(LimitationReading { encoder: 1, durations: LimitationDurations::default() }));
+        let record = Arc::new(Mutex::new(LimitationReading {
+            encoder: 1,
+            observation: LimitationObservation { processing_since: Some(0), ..Default::default() },
+        }));
         let observed = record.clone();
         av1.attach_limitation_reader(move || Some(*observed.lock().unwrap()));
         let execution = Arc::new(Mutex::new(None));
@@ -1592,41 +1623,74 @@ mod tests {
         input.recv().await.unwrap();
         input.sent_trial_packet(&av1, format);
         assert!(input.promote_trial());
-        input.observe_cpu_return(&floor, || true);
-        record.lock().unwrap().durations.cpu = 40_000;
-        input.observe_cpu_return(&floor, || true);
+        input.observe_cpu_return(&floor, false, || true);
+        record.lock().unwrap().observation.durations.cpu = 40_000;
+        input.observe_cpu_return(&floor, false, || true);
         assert!(!floor.needed());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
-        input.observe_cpu_return(&floor, || true);
-        record.lock().unwrap().durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, || true);
+        input.observe_cpu_return(&floor, false, || true);
+        record.lock().unwrap().observation.durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, false, || true);
         assert!(!floor.needed());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
-        input.observe_cpu_return(&floor, || true);
-        record.lock().unwrap().durations.cpu += 39_999;
-        input.observe_cpu_return(&floor, || true);
-        input.observe_cpu_return(&floor, || true);
+        input.observe_cpu_return(&floor, false, || true);
+        // A below-ceiling bandwidth interval breaks the run even when processing held.
+        record.lock().unwrap().observation.durations.bandwidth += 40_000;
+        input.observe_cpu_return(&floor, false, || true);
         assert!(!floor.needed());
-        record.lock().unwrap().durations.cpu += 1;
-        input.observe_cpu_return(&floor, || true);
+        // The restored grant cannot reattribute time before the previous reading.
+        record.lock().unwrap().observation.durations.bandwidth += 40_000;
+        input.observe_cpu_return(&floor, true, || true);
+        assert!(!floor.needed());
+        // At the ceiling, FrameDropper's displayed reason can overlap an unbroken CPU run.
+        record.lock().unwrap().observation.durations.cpu += 19_999;
+        record.lock().unwrap().observation.durations.bandwidth += 20_000;
+        input.observe_cpu_return(&floor, true, || true);
+        input.observe_cpu_return(&floor, true, || true);
+        assert!(!floor.needed());
+        record.lock().unwrap().observation.durations.bandwidth += 1;
+        input.observe_cpu_return(&floor, true, || true);
+        assert!(floor.needed());
+        // A return that relied on full grant is withdrawn before the next encoder tick.
+        input.observe_cpu_return(&floor, false, || true);
+        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
+        assert!(!floor.needed());
+        assert!(input.wants_picture());
+        // Pure CPU limitation can still return without evidence of full grant.
+        record.lock().unwrap().observation.durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, false, || true);
         assert!(floor.needed());
         // A child restart after the request invalidates the pending return before its IDR.
         record.lock().unwrap().encoder = 2;
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
         assert!(input.wants_picture());
-        input.observe_cpu_return(&floor, || true);
-        record.lock().unwrap().durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, || true);
+        input.observe_cpu_return(&floor, false, || true);
+        record.lock().unwrap().observation.durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, false, || true);
         assert!(floor.needed());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
         floor.write(temporal_frame(epoch, 2, None, true, true, 8));
         assert!(!floor.needed());
         assert!(input.wants_picture());
         *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
-        input.observe_cpu_return(&floor, || true);
-        record.lock().unwrap().durations.cpu += 40_000;
-        input.observe_cpu_return(&floor, || true);
+        input.observe_cpu_return(&floor, false, || true);
+        record.lock().unwrap().observation.durations.cpu += 40_000;
+        input.observe_cpu_return(&floor, false, || true);
+        assert!(floor.needed());
+        // Processing recovered after the request without advancing the diagnostic durations.
+        record.lock().unwrap().observation.processing_since = None;
+        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
+        assert!(!floor.needed());
+        assert!(input.wants_picture());
+        {
+            let mut record = record.lock().unwrap();
+            record.observation.processing_since = Some(record.observation.durations.counted());
+        }
+        input.observe_cpu_return(&floor, true, || true);
+        record.lock().unwrap().observation.durations.bandwidth += 40_000;
+        input.observe_cpu_return(&floor, true, || true);
+        assert!(floor.needed());
         floor.write(temporal_frame(epoch, 2, None, false, false, 8));
         assert!(input.wants_picture());
         // The live encodings can produce independent frames at the same source time.
