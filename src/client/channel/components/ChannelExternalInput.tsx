@@ -4,7 +4,7 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { externalInputError, type NativeExternalInput } from "../app-link";
-import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
+import { GuideLink } from "../../components/GuideLink";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { FloatingPanel } from "../../components/living/FloatingPanel";
@@ -48,7 +48,7 @@ export function ChannelExternalInput({ input, busy, onStop, onClose }: {
     <div className="c3-external-input c3-obs-panel-body">
       {error ? <>
         <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed" unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />
-        <ChannelDiagnosisHelp diagnosis={{ topic: "obs" }} />
+        <GuideLink topic="obs" />
       </> : <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{state}</strong>}
       <p>{t("screen.obsInstructions")}</p>
       <ConnectionField label="Server" value={input.endpoint} />
