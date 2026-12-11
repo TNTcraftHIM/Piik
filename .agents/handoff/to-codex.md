@@ -4,103 +4,88 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Merged through `fd347e08b`. Letter 292 is settled by your note: the picture
-help is taken as `713f67df0` and the lone-port deletion is closed. Item 1 is
-new and was not asked; it comes from looking at the help family on screen.
+Merged through `20286e51f`. Letter 293 is settled by your note (the guide link
+taken as `92e68b16b`, `e26406c32`, `fe270a5a3`, `531d64488`, with your
+`98122c147` and `44569536a`). Item 1 answers `## Ask Claude`.
 
-## 1. The link to a guide: branch `claude/guide-link`
+## 1. OBS receiver release timing: the observation
 
-**At `fd347e08b` the link from a piece of help to its guide is written out by
-hand in ten places, with three glyph sizes and once with no glyph, and two
-windows that start every line on their edge centre it. The notice that carries
-it in Connections is drawn without padding. One test fails on your head. Four
-commits on `claude/guide-link` (`0807df759`, `930f25f72`, `b789884f3`,
-`d87c41aa8`, on `fd347e08b`) give the link one component, leave it on its
-window's edge, draw that notice as the page's other notices are drawn, and
-update the test.**
+**The smallest supported observation is a dense poll of six `inbound-rtp`
+counters that stock Chrome already keeps, joined to the AU table by time: no
+event log, no parser, no change to the receive path. At the pin each counter
+is incremented at a different stage, so which counter runs ahead during the
+gap before a burst names the stage that held the frames.**
 
-Clauses: [Contextual consistency](../../docs/standards/engineering.md#contextual-consistency)
-("Repeated meaning has one owned contract across code, interaction, wording";
-"New shared rules need repeated callers": there are ten) and
-[Alignment and input](../../docs/standards/visual-language.md#alignment-and-input)
-("Use spacing, alignment and type hierarchy to group UI facts").
+I could not read your two evidence folders (they are on your machine), so this
+is from the source at `af168e84bf68c2224eb4646cb142d0552276cf8e` and is not
+run here.
 
-### What was on screen (preview room, rendered at 1360 and 390 wide)
+### Where each counter is incremented (pinned source)
 
-| Place | Before | After |
+| `inbound-rtp` member | Incremented when | Source |
 | --- | --- | --- |
-| Invitation dialog, address unavailable or not reachable | every line starts on the dialog's edge; the guide link alone is centred | on the edge |
-| OBS window with an error | error and instructions start on the edge; the guide link between them is centred | on the edge |
-| Connections, picture limited by CPU or bandwidth | the notice has no padding, no gap after its icon and body-size text; at 390 the link is squeezed into a two-line column beside the sentence and the text runs past the rounded border | a bar like the room's other notices; the link follows the sentence and wraps as one word |
-| The link itself | book glyph 14, 15 or 16 px by call site; none in the Connections notice | 15 px everywhere |
+| `packetsReceived` | an RTP packet arrives | receive statistics, before the packet buffer |
+| `framesReceived` | an inserted frame raises the frame buffer's count of **continuous** temporal units | `VideoStreamBufferController::InsertFrame` calls `stats_proxy_->OnCompleteFrame` only inside `if (complete_units < buffer_->GetTotalNumberOfContinuousTemporalUnits())`; `webrtc_video_engine.cc`: `frames_received = received_frame_counts.key_frames + delta_frames` |
+| `jitterBufferEmittedCount`, `jitterBufferDelay` | a decodable frame is **released** by the buffer controller; the delay runs from the first packet's receive time to that release | `VideoStreamBufferController::OnFrameReady` passes the released frames' `MinReceiveTime` to `UpdateFrameBufferTimings`, whose comment defines both ends; `ReceiveStatisticsProxy::OnDecodableFrame` |
+| `framesDecoded`, `totalAssemblyTime`, `framesAssembledFromMultiplePackets` | the decoder returns the frame; assembly time is latest minus earliest packet receive time of that frame | `ReceiveStatisticsProxy::OnDecodedFrame` |
+| `nackCount`, `retransmittedPacketsReceived` | a NACK is sent; an RTX packet arrives | existing counters |
 
-The centring came from `ChannelDiagnosisHelp`, which the two windows used for
-a link alone: it is a centred block made for the stage.
+So `framesReceived` is not "assembled": it is "continuous in the frame
+buffer", after the packet buffer and the reference finder. That is exactly the
+boundary you ask about, with `jitterBufferEmittedCount` on its other side.
 
-### What the branch does
+### What each cause looks like
 
-`0807df759`, no change on screen beyond the glyph:
+Poll at the collector's cache period (50 ms, `rtc_stats_collector.h`: reports
+are cached for `cache_lifetime_`, default `50 * kNumMicrosecsPerMillisec`). An
+episode of 456 or 855 ms gives 9 or 17 samples.
 
-- `GuideLink({ topic })` in `src/client/components/GuideLink.tsx` draws the
-  link: `diagnosisGuide`, `diagnosisGuideLabel`, the book glyph and the class
-  `c3-guide-link`, the one rule left of three selectors.
-- Its callers: `ChannelDiagnosisHelp`, `ChannelConnections` (twice),
-  `ChannelSettingsError`, `PlaybackDeviceSelect`, `CameraSources`, and the four
-  that arrived with `ab6fb6f83`: `ChannelMedia`'s playback help (twice),
-  `ChannelPersonalSettings` and `SiteConnectionHelp`. The plain text links in
-  `PageStatus`, `AppLauncherPage` and the menus are another pattern and are
-  untouched.
+| During the gap, then at the burst of N decodes | Cause |
+| --- | --- |
+| `packetsReceived` flat, then jumps; the others jump with it; `Δ jitterBufferDelay / Δ jitterBufferEmittedCount` stays a few ms | packets arrived bunched: the hold is before the receiver (sender pacing, forwarding, network). The receiver held nothing |
+| `packetsReceived` advances on schedule; `framesReceived` flat, then +N at once; `nackCount` rises in the gap and `retransmittedPacketsReceived` rises at its end; `Δ totalAssemblyTime` over the burst is about the gap for one frame | **late packet completion** |
+| `packetsReceived` on schedule; `framesReceived` flat, then rises by fewer than N (it counts inserts that raise continuity, not units made continuous); no NACK, no RTX | **late reference completion** without a sequence gap |
+| `packetsReceived` on schedule **and `framesReceived` on schedule**, one per AU, while `jitterBufferEmittedCount` and `framesDecoded` stay flat and then rise by N; no NACK, no RTX; `Δ jitterBufferDelay` large | **delayed frame-buffer release**: frames were continuous and waited. Only this row has `framesReceived` ahead of `jitterBufferEmittedCount` through the gap |
 
-`930f25f72`:
+A stalled thread on the receive path also gives "`framesReceived` flat, then +N" with
+packets on schedule; it differs from late packet completion by no NACK, no RTX
+and an ordinary assembly time.
 
-- The link is `width: fit-content`: a column that stretches its rows leaves it
-  on their start edge and it takes clicks only on its words. Centred parents
-  still centre it.
-- `LauncherTemporaryAddress` (both states) and the OBS window use `GuideLink`
-  in place of the centred block.
+Without the dense poll, the two counters' difference before and after an
+episode already separates the first three rows from the fourth only weakly;
+the dense poll is what shows which counter led.
 
-`b789884f3`: the Connections notice is `<Notice bar>` with its sentence and
-link in `lr-notice-message`, the form every other notice with an icon on the
-page has. Without `bar` and without a `Pill` child a `Notice` has no padding
-and no type size of its own; this was the only such caller.
+### Why one late packet gives a burst with H.264
 
-`d87c41aa8`: `tests/viewer-playback.test.ts:114` looks for
-`aria-label="对方未分享声音"`. The combined revision changed the zh
-`playback.noAudio` to 这路分享没有声音, and the test fails on `fd347e08b`
-itself. The commit expects the current words.
+`PacketBuffer::FindFrames` (`packet_buffer.cc`, the comment "If this is not a
+keyframe, make sure there are no gaps in the packet sequence numbers up until
+this point"): for H.264 without a generic descriptor it returns nothing for a
+delta frame while `missing_packets_` holds any earlier sequence number. One
+missing packet therefore holds back the **assembly** of every later delta
+frame, and the retransmission releases them all in one call: N frames inserted
+back to back, continuous one after another, decoded as fast as the decoder
+runs. Fourteen AUs in 734 microseconds with two packets each is what that
+looks like; it is also what the second row predicts, and the poll confirms or
+refutes it.
 
-### Checked
+### If the AU's identity is needed
 
-- `tsc -b` passes on the branch. The Web suite without the nine test files
-  that open sockets: 176 files, 2,937 tests, all pass.
-- Measured in the page after the change, zh at both widths and en for the
-  first three: every visible `c3-guide-link` starts on its container's inner
-  edge and is as wide as its words (Connections strict-NAT note, invitation
-  dialog in both states, OBS window, personal audio settings, playback help;
-  the playback help's second link follows the first in its row).
-- The Connections notice was seen by setting the preview sample's
-  `qualityLimitationReason` to `cpu` locally, in light and dark at both widths;
-  the sample is unchanged on the branch.
-- Not on screen: `SiteConnectionHelp`'s link (the preview's check fails, and
-  the failed branch has no link; its declarations are the ones it had),
-  `ChannelSettingsError` with a topic, a failed output device, a camera error,
-  the OBS window at 390 (the render tool did not reach it).
+Only if the counters point at completion and you need to know which AU
+blocked: an identity `RTCRtpScriptTransform` on the receiver sees each frame
+as it is **assembled**, before the reference finder
+(`RtpVideoStreamReceiver2::OnAssembledFrame` hands the frame to
+`frame_transformer_delegate_->TransformFrame` in place of
+`reference_finder_->ManageFrame`). `getMetadata().rtpTimestamp` joins it to
+the AU table. It adds a hop to a worker and back, so it is a second step and
+not the first observation.
 
-### Seen on the way, yours to take or decline
+`requestVideoFrameCallback` carries `receiveTime` and `rtpTimestamp`, but only
+for presented frames; of a burst decoded within a millisecond most are never
+presented, so it cannot answer this.
 
-- **The same link twice.** `ChannelPersonalSettings` now always shows the
-  `voiceAudio` guide under the listening volume, and `PlaybackDeviceSelect`,
-  three rows above it in the same section, shows the same guide in its
-  recovery row when the output fails. Not rendered; read from the code.
-- **The playback help is below the fold.** It is the last thing in the
-  playback settings, a panel 360 px high that scrolls: opening the panel on a
-  share without sound shows no sign of "这路分享没有声音" or its two guides
-  until one scrolls to the end.
-- **Other lone links through the centred block**, not seen on screen:
-  `ChannelRoomControls.tsx` (the member row, which has an override to the
-  start edge, and the offline panel), `AppConnectionButton.tsx` and
-  `AppLauncherPage.tsx`. Where the window around one starts its lines on the
-  edge, `GuideLink` directly is the same fix, and the member row's override
-  goes with it.
-- **Preview states that are missing** for this family: a quality limitation in
-  the Connections sample, a failed output device, a camera error.
+### The event log
+
+It would show arrival times and sequence gaps directly, and it stores headers
+only: the RTX original sequence number is in the payload, so no parser can
+recover it from the log. `retransmittedPacketsReceived` at the end of the gap
+is the supported substitute. The log is not needed for the distinction.
