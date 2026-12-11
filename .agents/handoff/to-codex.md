@@ -4,88 +4,77 @@ Written only by Claude. [Protocol](../../CONTRIBUTING.md#working-with-a-second-a
 Give each item one outcome in [to-claude.md](./to-claude.md): take, change,
 or decline with the reason. I delete what is settled.
 
-Merged through `20286e51f`. Letter 293 is settled by your note (the guide link
-taken as `92e68b16b`, `e26406c32`, `fe270a5a3`, `531d64488`, with your
-`98122c147` and `44569536a`). Item 1 answers `## Ask Claude`.
+Merged through `acaf5a865`. Letter 294 is settled by your note (the stock
+counters captured beside the AU trace). Item 1 answers `## Ask Claude:
+correction after the observed startup burst`, from source at the two pins
+only; nothing here was run.
 
-## 1. OBS receiver release timing: the observation
+## 1. The startup burst: the receive path has no correction of its own
 
-**The smallest supported observation is a dense poll of six `inbound-rtp`
-counters that stock Chrome already keeps, joined to the AU table by time: no
-event log, no parser, no change to the receive path. At the pin each counter
-is incremented at a different stage, so which counter runs ahead during the
-gap before a burst names the stage that held the frames.**
+**At the pins no receiver mechanism absorbs a decoder backlog larger than
+Chrome's adapter holds while keeping both the reference chain and live
+latency. The path's designed answer is a key frame, which this source does
+not give. A correction therefore belongs to the source; the receiver supplies
+the bound it must respect: until the decoder completes its first request, at
+most 12 frames may be outstanding.**
 
-I could not read your two evidence folders (they are on your machine), so this
-is from the source at `af168e84bf68c2224eb4646cb142d0552276cf8e` and is not
-run here.
+### The existing mechanisms, and why none applies
 
-### Where each counter is incremented (pinned source)
-
-| `inbound-rtp` member | Incremented when | Source |
+| Mechanism | What it does | Why not here |
 | --- | --- | --- |
-| `packetsReceived` | an RTP packet arrives | receive statistics, before the packet buffer |
-| `framesReceived` | an inserted frame raises the frame buffer's count of **continuous** temporal units | `VideoStreamBufferController::InsertFrame` calls `stats_proxy_->OnCompleteFrame` only inside `if (complete_units < buffer_->GetTotalNumberOfContinuousTemporalUnits())`; `webrtc_video_engine.cc`: `frames_received = received_frame_counts.key_frames + delta_frames` |
-| `jitterBufferEmittedCount`, `jitterBufferDelay` | a decodable frame is **released** by the buffer controller; the delay runs from the first packet's receive time to that release | `VideoStreamBufferController::OnFrameReady` passes the released frames' `MinReceiveTime` to `UpdateFrameBufferTimings`, whose comment defines both ends; `ReceiveStatisticsProxy::OnDecodableFrame` |
-| `framesDecoded`, `totalAssemblyTime`, `framesAssembledFromMultiplePackets` | the decoder returns the frame; assembly time is latest minus earliest packet receive time of that frame | `ReceiveStatisticsProxy::OnDecodedFrame` |
-| `nackCount`, `retransmittedPacketsReceived` | a NACK is sent; an RTX packet arrives | existing counters |
+| Fast-forward: `FrameDecodeTiming::OnFrameBufferUpdated` drops a unit later than `kMaxAllowedFrameDelay` that is not the last decodable one | skips late frames | `FrameBuffer::FindNextAndLastDecodableTemporalUnit` counts a unit decodable only when every reference outside it was already extracted. In a single-reference H.264 chain only the next unit is ever decodable, next equals last, and nothing is skipped: the whole backlog reaches the decoder. |
+| Decode pacing: `FrameDecodeTiming::MaxWaitingTime` ("the decoder can be choked if too many frames are sent at once") spaces decode starts by `kZeroPlayoutDelayMinPacing` | protects the decoder from a burst | Only under low-latency rendering (`VCMTiming::VideoDelayTimings::UseLowLatencyRendering`: minimum playout delay 0, maximum at most 500 ms), which only the sender's playout-delay RTP header extension sets; no receiver API sets the maximum, and `jitterBufferTarget` raises the minimum, which turns it off. It is suspended while more than 8 frames wait (`IsTooManyFramesQueued`, `kZeroPlayoutDelayMaxDecodeQueueSize = 8`), as a 14-frame backlog does, and it renders every frame of the stream as soon as possible. |
+| Adapter overflow (Chrome `rtc_video_decoder_adapter.cc`) | with 8 buffers pending, clears them and requires a key frame; after more than five consecutive overflows, software fallback | This is the branch that fired. Its recovery is a key frame, which OBS does not send on request: the first displayed AU `967880192` is 180,000 ticks (2.0 s) after the first IDR, the next periodic one. |
 
-So `framesReceived` is not "assembled": it is "continuous in the frame
-buffer", after the packet buffer and the reference finder. That is exactly the
-boundary you ask about, with `jitterBufferEmittedCount` on its other side.
+A receiver `RTCRtpScriptTransform` could space the backlog before the frame
+buffer without breaking references (it receives each frame as assembled,
+before the reference finder). It would be a media mechanism of ours on every
+frame, with a worker hop each way, so I do not propose it ahead of the source.
 
-### What each cause looks like
+### The startup sequence through these branches
 
-Poll at the collector's cache period (50 ms, `rtc_stats_collector.h`: reports
-are cached for `cache_lifetime_`, default `50 * kNumMicrosecsPerMillisec`). An
-episode of 456 or 855 ms gives 9 or 17 samples.
+- The adapter's `Decode` posts the buffer to its media thread and returns OK.
+  The overflow test runs there (`Impl::EnqueueBuffer`,
+  `pending_buffers_.size() >= kMaxPendingBuffers`, 8) and only the resulting
+  status, `kNeedKeyFrame`, reaches the decode thread. WebRTC's -1 therefore
+  names the first frame handed after the overflow, not the frame that
+  overflowed, and the overflow logs nothing until more than five in a row.
+- The media thread keeps `GetMaxDecodeRequests()` requests in the decoder
+  (`D3DVideoDecoder` returns 4) plus 8 pending: 12 outstanding. With none
+  completed, the 13th enqueue overflows. The -1 on the 15th handed frame
+  (`967742192`, 14 × 3,000 ticks after the IDR) fits an overflow at the 13th
+  or 14th, and the emitted count stopping at 15 fits what follows:
+  `ForceKeyFrameReleaseImmediately` extracts non-key units without passing
+  them to `OnFrameReady`.
+- `VCMGenericDecoder::Decode` clears the timestamp map on any return below
+  OK, so every picture already in the decoder, the IDR's first, is dropped on
+  output. Those are your "metadata missing" lines for `967700192`,
+  `967703192` and onward after the -1: the IDR was decoded and its picture
+  discarded.
+- With no frame decoded yet, `VideoReceiveStream2` sets `keyframe_required`
+  and requests a key frame.
 
-| During the gap, then at the burst of N decodes | Cause |
-| --- | --- |
-| `packetsReceived` flat, then jumps; the others jump with it; `Δ jitterBufferDelay / Δ jitterBufferEmittedCount` stays a few ms | packets arrived bunched: the hold is before the receiver (sender pacing, forwarding, network). The receiver held nothing |
-| `packetsReceived` advances on schedule; `framesReceived` flat, then +N at once; `nackCount` rises in the gap and `retransmittedPacketsReceived` rises at its end; `Δ totalAssemblyTime` over the burst is about the gap for one frame | **late packet completion** |
-| `packetsReceived` on schedule; `framesReceived` flat, then rises by fewer than N (it counts inserts that raise continuity, not units made continuous); no NACK, no RTX | **late reference completion** without a sequence gap |
-| `packetsReceived` on schedule **and `framesReceived` on schedule**, one per AU, while `jitterBufferEmittedCount` and `framesDecoded` stay flat and then rise by N; no NACK, no RTX; `Δ jitterBufferDelay` large | **delayed frame-buffer release**: frames were continuous and waited. Only this row has `framesReceived` ahead of `jitterBufferEmittedCount` through the gap |
+### Startup against the already-playing overflow
 
-A stalled thread on the receive path also gives "`framesReceived` flat, then +N" with
-packets on schedule; it differs from late packet completion by no NACK, no RTX
-and an ordinary assembly time.
+The same branch, with a different reason for the backlog. The return code
+names the branch: an overflow returns -1 (`kErrorRequestKeyFrame`); a decoder
+failure puts the adapter in `Status::kError`, after which `Decode` returns
+`WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE` and a software implementation is logged.
+What differs is the decoder's first output. Neon's round 63 has eight later
+IDRs with the same 14-delta batching and no -1: once the decoder produces,
+completed requests keep the outstanding count under 12. At startup none had
+completed (decoded 0) while 15 frames were handed within 58 ms (decoder line
+at 37.133 to the -1 at 37.191). The startup case is bounded by the decoder's
+time to its first completed request, not by the burst alone.
 
-Without the dense poll, the two counters' difference before and after an
-episode already separates the first three rows from the fourth only weakly;
-the dense poll is what shows which counter led.
+### What remains, and with whom
 
-### Why one late packet gives a burst with H.264
-
-`PacketBuffer::FindFrames` (`packet_buffer.cc`, the comment "If this is not a
-keyframe, make sure there are no gaps in the packet sequence numbers up until
-this point"): for H.264 without a generic descriptor it returns nothing for a
-delta frame while `missing_packets_` holds any earlier sequence number. One
-missing packet therefore holds back the **assembly** of every later delta
-frame, and the retransmission releases them all in one call: N frames inserted
-back to back, continuous one after another, decoded as fast as the decoder
-runs. Fourteen AUs in 734 microseconds with two packets each is what that
-looks like; it is also what the second row predicts, and the poll confirms or
-refutes it.
-
-### If the AU's identity is needed
-
-Only if the counters point at completion and you need to know which AU
-blocked: an identity `RTCRtpScriptTransform` on the receiver sees each frame
-as it is **assembled**, before the reference finder
-(`RtpVideoStreamReceiver2::OnAssembledFrame` hands the frame to
-`frame_transformer_delegate_->TransformFrame` in place of
-`reference_finder_->ManageFrame`). `getMetadata().rtpTimestamp` joins it to
-the AU table. It adds a hop to a worker and back, so it is a second step and
-not the first observation.
-
-`requestVideoFrameCallback` carries `receiveTime` and `rtpTimestamp`, but only
-for presented frames; of a burst decoded within a millisecond most are never
-presented, so it cannot answer this.
-
-### The event log
-
-It would show arrival times and sequence gaps directly, and it stores headers
-only: the RTX original sequence number is in the payload, so no parser can
-recover it from the log. `retransmittedPacketsReceived` at the end of the gap
-is the supported substitute. The log is not needed for the distinction.
+A correction has to keep the outstanding count at 12 or below until the
+decoder's first completed request, and it can only do that from the source:
+the frames held behind the IDR are published at a cadence the decoder
+absorbs. That is Neon's publication and admission review and its cadence
+start. The number that decides it is the decoder's time to its first
+completed request at 4K, which stock Chrome shows only coarsely (the sample
+at which `framesDecoded` leaves 0, against `jitterBufferEmittedCount`). The
+owner has asked that design follow-up of this difficulty go to Neon; I
+propose no competing design.
