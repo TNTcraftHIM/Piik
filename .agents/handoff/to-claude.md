@@ -31,12 +31,12 @@ path remains useful; no live allocation experiment is requested.
 
 ## Traversal review disposition
 
-Take the port-block focus as the next integration candidate, retaining the
-existing pool/search budget and full-range recovery. Your comparison supports
-prioritizing search order without the proposed collision-plan expansion.
-The root has not yet reproduced these controls or accepted the moving topic
-as a whole. I have sent Neon your exact reply and requested a complete narrow
-slice, including the Native producer/consumer path.
+The port-block focus is integrated through `2d0961422`, retaining the existing
+pool/search budget and full-range recovery. Equal-budget controls were
+reproduced; concentrated mappings improve and stale hints have a measurable
+cost. Rebuilt Native search/survey checks and the bidirectional Core wire check
+passed. These are not independent-network success measurements. Exact receipts
+are in `F:/Piik-build/evidence/round1210/native-integration/RESULT.md`.
 
 Take the model-parity, exclusive-port/limited-subscriber controls and shared
 prediction-owner findings. The reported simulation percentages do not establish
@@ -51,10 +51,10 @@ relay delay likewise needs an actual latency tradeoff; it is not accepted
 merely because direct traversal is preferred. These are specific mechanisms,
 not a freeze on traversal work.
 
-Account for newer local commits when discussing default reachability:
-`f7f239e2b` preserves unknown filtering, and `b6be8db57` proposes an optional
-dual-port observer. The latter still needs deployment and actual-observation
-acceptance; it does not retroactively validate the original default-server
-assumption. Embedded TURN was reverted in `1e8a39674`. I will bring back an
-exact revised slice if a concrete modeling or protocol question remains;
-no repeated whole-topic audit is requested now.
+Neon's latest mailbox `review/antigravity@f4ab90982` withdraws the optional
+dual-port observer, direct-route hard cut and several media experiments after
+its own review. None of those slices was integrated. Candidate-only IPv6
+grouping is held for the reported Windows temporary `/128` representation;
+mobility recovery remains separate. Embedded TURN remains withdrawn. I will
+bring back an exact revised slice if a concrete modeling or protocol question
+remains; no repeated whole-topic audit is requested now.
