@@ -258,7 +258,7 @@ five seconds after promotion, neither upstream H264 layer added frames, packets
 or bytes, while H265 and Opus continued. Adding another compatible reader
 restored H264 presentation on both pages; the original page retained its video
 track, MID and SSRC and its independent Opus track. The advanced section became
-inactive until publication teardown. Carrier and CPU return use the same live
+inactive until publication teardown. Carrier return and the former CPU-triggered return used the same live
 cross-encoding freshness rule as other switches: encoders can complete an
 independent frame at the same or slightly earlier source time. A paused input
 still requires a newer source frame. Constrained-uplink behavior and remaining
@@ -308,10 +308,10 @@ Browser freeze. The control used Native `0cc7ae0e1` plus the reader change and
 the beta.120 Web bundle. Visible presentation still had brief keyframe gaps,
 up to 152.7 ms; field acceptance remains separate.
 
-Windows Auto capture can nominate a hardware AV1 encoder on the capture
-adapter. A positive bitrate allocation can start an encoder for a viewer. The pool shares
+With AV1 selected manually, Windows capture can nominate a hardware AV1
+encoder on the capture adapter. A positive bitrate allocation can start an encoder for a viewer. The pool shares
 its output with compatible readers and stops it when the last reader leaves.
-With automatic encoding, Windows can use spare allocation to try a Main
+For that selection, Windows can use spare allocation to try a Main
 profile AV1 representation above a receiver's declared level or tier. The
 browser must decode and present that candidate on its own track before the
 Driver retires the incumbent video. The selected representation and its
@@ -328,7 +328,7 @@ Windows MFT and Chrome 156 exercised AV1, manual H264 on the same MID, and
 a second AV1 upgrade with moving 1080p input. Audio and a second H264 viewer
 continued through the changes. If the trial fails, the viewer keeps the incumbent video.
 
-Windows Auto can nominate adapter-bound hardware HEVC for compatible ordinary
+With HEVC selected manually, Windows can nominate adapter-bound hardware HEVC for compatible ordinary
 peers. The supported form is Main profile, Main tier, 8-bit 4:2:0 with in-band
 parameter sets. A receiver's negotiated ceiling and the configured source
 determine the worker level before its current bitrate grant is applied. The
@@ -410,6 +410,10 @@ GPU utilization, with peaks up to 95%. All four runs delivered their steady-stat
 frames; hardware p95 remained below software, whose GPU readback wait increased.
 These synthetic controls do not establish the result for saturated game capture.
 
+The following software AV1/H264 controls measured the former Auto nomination
+and CPU-triggered return. Current codec selection follows the
+[media-quality standard](../standards/media-quality.md#codec-decision).
+
 A Windows software AV1/H264 control on `8959accf1` used the Ryzen 7 9700X's
 ordinary multicore scheduling, a background transcode and a real Chromium
 receiver at 720p30 and 4 Mbps. In the final 45 seconds, H264 reduced encoding
@@ -427,8 +431,8 @@ freezes despite its better cadence. The AV1 worker reported sustained CPU
 limitation, but its pixel reduction restarted estimator warm-up. This supports
 considering the cheaper compatible codec under software contention, not a
 switching threshold or a claim that all freezes improve. The runs used separate
-outputs, without a live codec change. Native Auto with explicitly selected
-Software can offer AV1; default Windows execution instead nominates an
+outputs, without a live codec change. The tested Auto mode with explicitly selected
+Software could offer AV1; default Windows execution instead nominated an
 adapter-bound hardware AV1 encoder. This software comparison does not establish
 a policy for that hardware path.
 
@@ -436,8 +440,8 @@ A real Windows/Chrome receiver control then returned a presented software AV1
 output to its negotiated H264 floor on the same MID and SSRC, with the other
 H264 output and Opus continuing. It supplied the encoder's limitation counters
 at the existing Browser policy's 40-second boundary; encoding, RTP delivery,
-decoding and presentation were real. The selected reader switches at a fresh
-H264 independent frame and retires its observation on source, settings, encoder
+decoding and presentation were real. The selected reader switched at a fresh
+H264 independent frame and retired its observation on source, settings, encoder
 or connection changes. This verifies that transition, not a new optimal
 threshold, hardware switching or downstream decoding cost.
 
@@ -525,7 +529,7 @@ served another viewer with a higher grant. The trace does not establish whether
 that worker still fit the Host's reduced grant; the implementation retains an
 incumbent that fits until the replacement's independent frame. Larger delivered
 frames do not by themselves establish a playback benefit. This video-only
-control does not change the return policy.
+control did not isolate a sustained playback benefit.
 
 A separate H264 control joined the reader's actual fit decision to worker
 startup and Chrome presentation. During one imposed grant window, neither
@@ -590,9 +594,8 @@ limitation or output-queue waits. The selected reader requested return after
 40.989 seconds of accumulated CPU limitation and accepted an independent H264
 frame. Direct Chrome playback retained its pair, flow, track, MID and SSRC,
 decoded H264 and presented 19 further frames over the next 597 ms. An independent
-H264 reader kept presenting and decoding generated Opus. This establishes the
-worker-to-player handoff and short continuation; sustained post-return benefit,
-broader workloads and physical capture remain to be measured.
+H264 reader kept presenting and decoding generated Opus. This established the
+worker-to-player handoff and short continuation in that revision.
 
 Android measures MediaCodec processing from Surface submission through
 the matching complete output. This follows WebRTC's
@@ -602,8 +605,7 @@ from delivery cadence. Android's [Surface timestamp conversion](https://android.
 provides the exact microsecond PTS match. The actual MediaCodec provider's
 software/hardware declarations determine eligibility and the
 [processing thresholds](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/adaptation/video_stream_encoder_resource_manager.cc).
-Sustained overload and visible return on physical Android devices remain to be
-verified.
+Physical Android provider behavior under sustained load remains to be verified.
 
 ## Pinned Baseline
 

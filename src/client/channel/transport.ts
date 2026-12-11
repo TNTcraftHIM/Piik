@@ -6,7 +6,7 @@ import { control_queue_frames, data_frame_bytes } from "../../../crates/browser/
 import { inputFrameFits } from "../remote-control/protocol";
 import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
-import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, encoderLoaded, RTC_STATS_SAMPLE_MS, type LimitedWindow, type OutboundDurations, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
+import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, type LimitedWindow, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
 import { debugRemoteTrickle, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
@@ -18,16 +18,12 @@ import {
   floorVideoCodecs,
   matchesVideoCodec,
   normalizeVideoOfferSdp,
-  peekWebrtcVideoEncodeSmooth,
   supplyCodecPreferences,
   switchableCodecPreferences,
-  webrtcVideoEncodeSmooth,
   type BetterVideoCodec,
   type BrowserVideoCodec,
   type BrowserVideoCodecPreference,
   type SenderVideoCodec,
-  type WebrtcVideoCapabilityCache,
-  type WebrtcVideoProbeConfig,
 } from "../webrtc/video-codec";
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
@@ -41,12 +37,6 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 
 // Bound observation work while the binding waits for its first encoded frames.
 const STARTUP_FRAME_SAMPLE_MS = 500;
-/**
- * Piik's observation window before returning a CPU-limited better picture to its compatible codec.
- * The interval borrows libwebrtc's resolution-recovery delay (`kStandardRampUpDelayMs` in
- * video/adaptation/overuse_frame_detector.cc); it is not an SDK-defined codec-switch deadline.
- */
-const ENCODER_LOAD_RUN_MS = 40_000;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
 export type ReplayCandidates = (sdp: string, completed: boolean) => void;
@@ -62,7 +52,7 @@ export interface OutgoingMedia {
   /** A forwarded flow uses its locally selected codec preference without live publisher edits. */
   fixedVideoCodec?: boolean;
   /**
-   * Set while the sharer leaves the format to the page and the viewer goes on with this flow.
+   * Set while the sharer requests an advanced format and the viewer goes on with this flow.
    * "offer": the viewer has proved the flow's picture and the pair compares no other route, so a better picture may be offered beside it.
    * "hold": not now. What the viewer judged of a better picture stands under either, and lapses without them.
    * A receiver that forwards the flow shows nothing and is offered none: under either it is declared the better
@@ -74,19 +64,6 @@ export interface OutgoingMedia {
 function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamTrack, layered: boolean) {
   const count = layered ? 2 : 1;
   return screenShareEncodings(profile, source.getSettings(), count, count);
-}
-
-function encodeProbeConfig(profile: VideoSenderProfile, source: MediaStreamTrack): WebrtcVideoProbeConfig | undefined {
-  const settings = source.getSettings();
-  const { width, height, frameRate } = settings;
-  if (!width || !height || !frameRate || ![width, height, frameRate].every(value => Number.isFinite(value) && value > 0)) return;
-  const encoding = screenShareEncodings(profile, settings, 1, 1)[0]!;
-  return {
-    width: Math.max(1, Math.floor(width / encoding.scaleResolutionDownBy!)),
-    height: Math.max(1, Math.floor(height / encoding.scaleResolutionDownBy!)),
-    bitrate: encoding.maxBitrate!,
-    framerate: Math.min(frameRate, encoding.maxFramerate!),
-  };
 }
 
 /**
@@ -206,7 +183,6 @@ export class ChannelTransport {
   private stableSenders: Map<RTCRtpSender, MediaStreamTrack | null> | null = null;
   private remoteIds = new Map<string, string>();
   private frameBaselines = new Map<string, ReadonlyMap<string, number | null> | null>();
-  private readonly mediaCapabilityCache: WebrtcVideoCapabilityCache = new Map();
   private receiving = new Map<string, MediaStream>();
   private applyingRemote = false;
   private ignoreOffer = false;
@@ -895,7 +871,8 @@ export class ChannelTransport {
   private reviewPicture(): void {
     if (this.closed) return;
     if (this.options.canReceiveVideoLayers) { this.reviewSupplies(); return; }
-    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.better === "offer" && !this.trial.owner.editing)) this.endTrial(this.trial, false);
+    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.better === "offer"
+      && !this.trial.owner.editing && this.trial.owner.codec?.better.includes(this.trial.family))) this.endTrial(this.trial, false);
     if (!this.dueFloor()) return;
     // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
     this.enqueue(async () => {
@@ -908,31 +885,13 @@ export class ChannelTransport {
         const due = this.dueFloor();
         if (!due) return false;
         if (due[1] === owner && due[2] === floor && due[3] === family && floor.source === source
-          && owner.profile === profile && owner.codec?.automatic === mode.automatic
-          && owner.codec.primary === mode.primary) return true;
+          && owner.profile === profile && owner.codec?.primary === mode.primary) return true;
         this.reviewPicture();
         return false;
       };
       const granted = await this.granted(floor, profile);
       if (!stillDue()) return;
-      const probe = mode.automatic ? encodeProbeConfig(trialProfile(profile, granted), source) : undefined;
-      let candidateCodecs = codecs;
-      if (probe) {
-        const familyCodecs = codecs.filter(codec => matchesVideoCodec(codec, family));
-        const verdicts = await waitForConnectionOperation(floor.lifetime.signal, () => Promise.all(
-          familyCodecs.map(codec => webrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache)),
-        )).catch(() => undefined);
-        if (!verdicts || !stillDue()) return;
-        const surviving = new Set(familyCodecs.filter((_, index) => verdicts[index] !== false));
-        if (!surviving.size) {
-          this.judge(floor, source, profile, family);
-          debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId, family, reason: "not-smooth" });
-          this.reviewPicture();
-          return;
-        }
-        candidateCodecs = codecs.filter(codec => !matchesVideoCodec(codec, family) || surviving.has(codec));
-      }
-      this.offerPicture(flowId, owner, floor, family, candidateCodecs, granted);
+      this.offerPicture(flowId, owner, floor, family, codecs, granted);
     });
   }
 
@@ -1058,67 +1017,6 @@ export class ChannelTransport {
     // The picture it now is takes the flow's whole ceiling.
     this.enqueue(async () => { if (trial.owner.profile) await this.applyVideoProfile(trial.flowId, trial.owner, trial.candidate, trial.owner.profile); });
     this.offer();
-    void this.watchLoad(trial.flowId, trial.owner, trial.candidate);
-  }
-
-  /**
-   * A viewer's proof says it can show a better picture, not that this side can go on encoding it. While the sender
-   * sends one under the automatic choice, its encoder's report is read: the pool's producer where one encodes for
-   * it. The network never returns a picture, and neither does a reduction the SDK undoes. One held for load through
-   * an unbroken ENCODER_LOAD_RUN_MS does: the sender takes in place the floor's family its section negotiated, the
-   * flow's chosen one before the other, and that source and settings are not offered the better family again.
-   * A run is of one source at one profile from one encoder, sending on a section its receiver takes and with no edit
-   * in flight. Anything else begins its own, and that is asked again after the read and where the change is made.
-   * A supply is read the same way while its receiver asks for it, and one given up and asked for again begins a run
-   * under the same watch. Its section carries no floor family to take in place, so one held through a run is
-   * withdrawn, and its carrier goes on with the floor.
-   */
-  private async watchLoad(id: string, owner: OutgoingBinding, binding: SenderBinding): Promise<void> {
-    const signal = binding.lifetime.signal;
-    let run: { source: MediaStreamTrack; profile: VideoSenderProfile; encoder: object; reading: OutboundDurations; since?: number } | undefined;
-    try {
-      for (;;) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await waitForConnectionOperation(signal, () => new Promise<void>(resolve => { timer = setTimeout(resolve, RTC_STATS_SAMPLE_MS); }));
-        } finally { clearTimeout(timer); }
-        const family = this.ownsSender(id, owner, binding) ? this.betterCodec(binding) : undefined;
-        if (!family) return;
-        const source = binding.source, profile = owner.profile;
-        const steady = () => this.ownsSender(id, owner, binding) && !!owner.codec?.automatic && !owner.paused && !owner.editing && !owner.replacement
-          && this.pc.connectionState === "connected" && sectionSends(binding.transceiver)
-          && binding.source === source && owner.profile === profile && this.betterCodec(binding) === family;
-        // A sender the pool encodes for sends a producer's frames. Where no producer vouches, its own report is the carrier's.
-        const pooled = binding.pooled?.encoderReport();
-        const report = !steady() || pooled === null ? undefined
-          : pooled?.report ?? await waitForConnectionOperation(signal, () => binding.sender.getStats());
-        const encoder = pooled?.producer ?? binding.sender;
-        const before = run?.source === source && run.profile === profile && run.encoder === encoder ? run : undefined;
-        const { loaded, reading } = report && profile && steady() ? encoderLoaded(report, before?.reading) : { loaded: null, reading: undefined };
-        if (!reading) { run = undefined; continue; }
-        // The same report read again closes no other window.
-        if (reading.timestamp === before?.reading.timestamp) continue;
-        run = { source, profile: profile!, encoder, reading, since: loaded ? before!.since ?? before!.reading.timestamp : undefined };
-        if (run.since === undefined || reading.timestamp - run.since < ENCODER_LOAD_RUN_MS) continue;
-        run = undefined;
-        if (binding.supply) {
-          if (!steady()) continue;
-          debugEvent("webrtc", "picture-returned", { ...this.options.identity, flowId: id, family, outcome: "withdrawn" });
-          this.endSupply(owner, binding, true);
-          return;
-        }
-        const negotiated = binding.sender.getParameters().codecs;
-        const floor = floorVideoCodecs(owner.codec!.primary).find(floor => negotiated.some(codec => matchesVideoCodec(codec, floor)));
-        const outcome = floor ? await this.changeCodec(id, owner, binding, floor, steady) : "not-negotiated";
-        debugEvent("webrtc", "picture-returned", { ...this.options.identity, flowId: id, family, floor, outcome });
-        if (outcome !== "applied") continue;
-        // The judgement is of the source and settings the run was of, whatever the sender carries by now.
-        this.judge(binding, source, profile!, family);
-        this.reviewPicture();
-      }
-    } catch (error) {
-      if (!signal.aborted) debugError("webrtc", "picture-load-unread", error, { ...this.options.identity, flowId: id });
-    }
   }
 
   /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent: its family is not offered again, and the next one is. */
@@ -1149,28 +1047,8 @@ export class ChannelTransport {
       for (const family of families) {
         const codecs = owner.senders.some(binding => binding.supply === family) ? undefined : supplyCodecPreferences(family);
         if (!codecs) continue;
-        let supplyCodecs = codecs;
-        const probe = owner.codec!.automatic ? encodeProbeConfig(profile, floor.source) : undefined;
-        if (probe) {
-          const familyCodecs = codecs.filter(codec => matchesVideoCodec(codec, family));
-          const verdicts = familyCodecs.map(codec => peekWebrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache));
-          const pending = familyCodecs.filter((_, index) => verdicts[index] === undefined);
-          if (pending.length) {
-            void Promise.all(
-              pending.map(codec => webrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache)),
-            ).then(() => { if (!this.closed) this.reviewPicture(); });
-            continue;
-          }
-          const surviving = new Set(familyCodecs.filter((_, index) => verdicts[index] !== false));
-          if (!surviving.size) {
-            this.judge(floor, floor.source, profile, family);
-            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId: id, family, reason: "not-smooth" });
-            continue;
-          }
-          supplyCodecs = codecs.filter(codec => !matchesVideoCodec(codec, family) || surviving.has(codec));
-        }
         try {
-          const supply = this.betterSender(profile, floor, family, supplyCodecs);
+          const supply = this.betterSender(profile, floor, family, codecs);
           supply.supply = family;
           owner.senders.push(supply);
           changed = true;
@@ -1184,16 +1062,14 @@ export class ChannelTransport {
     if (changed) this.retryOffer();
   }
 
-  /** A supply its receiver asks for takes its picture as any sender takes a new source, and its encoder is read as a proved picture's is. */
+  /** A supply its receiver asks for takes its picture as any sender takes a new source. */
   private async startSupply(id: string, owner: OutgoingBinding, supply: SenderBinding): Promise<void> {
     if (!this.ownsSender(id, owner, supply) || supply.sender.track || !sectionSends(supply.transceiver)) return;
     try { await this.replaceSource(id, owner, supply, supply.source); }
     catch (error) {
       debugError("webrtc", "supply-start-failed", error, { ...this.options.identity, flowId: id, family: supply.supply });
       this.endSupply(owner, supply, true);
-      return;
     }
-    if (this.ownsSender(id, owner, supply)) void this.watchLoad(id, owner, supply);
   }
 
   /** Withdraws a supply's declaration. One this side could not start or hold is judged, and its family is not declared again. */
@@ -1388,21 +1264,22 @@ export class ChannelTransport {
     // A candidate on trial and a supply are not the flow's picture, and a choice that no longer allows one has already ended it.
     return Promise.all(owner.senders.filter(binding => binding.source.kind === "video" && binding !== this.trial?.candidate && !binding.supply).map(async (binding): Promise<SenderCodecOutcome> => {
       if (!binding.codecSelection) return "refused";
-      // A choice that still tries the better family a viewer proved leaves that picture. A sender it finds on another
-      // family takes the floor's, and a better picture is offered beside it and proved again.
+      // A choice that still tries the better family a viewer proved leaves that picture. Otherwise return to the
+      // negotiated floor (allowing VP8 fallback when Auto/advanced permits it); a refused live edit keeps its working encoding.
       const proved = this.betterCodec(binding);
-      return this.changeCodec(id, owner, binding, proved && better.includes(proved) ? proved : family);
+      if (proved && better.includes(proved)) return this.changeCodec(id, owner, binding, proved);
+      const negotiated = binding.sender.getParameters().codecs;
+      const floor = family === "h264" && owner.codec?.vp8Fallback
+        ? floorVideoCodecs(family).find(candidate => negotiated.some(codec => matchesVideoCodec(codec, candidate))) ?? family
+        : family;
+      return this.changeCodec(id, owner, binding, floor);
     }));
   }
 
-  /**
-   * Moves one sender to a family its section negotiated, through the pool where one may encode for it. `still` is
-   * what the caller decided on, asked again in the sender's queue where the change is made.
-   */
-  private async changeCodec(id: string, owner: OutgoingBinding, binding: SenderBinding, target: SenderVideoCodec,
-    still: () => boolean = () => true): Promise<SenderCodecOutcome> {
+  /** Moves one sender to a family its section negotiated, through the pool where one may encode for it. */
+  private async changeCodec(id: string, owner: OutgoingBinding, binding: SenderBinding, target: SenderVideoCodec): Promise<SenderCodecOutcome> {
     const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
-      this.ownsSender(id, owner, binding) && still() ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
+      this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
     if (!binding.pooled) return apply();
     try {
       return await binding.pooled.changeCodec(apply, target);
@@ -1774,7 +1651,6 @@ export class ChannelTransport {
     this.sending.clear();
     this.receiving.clear();
     this.frameBaselines.clear();
-    this.mediaCapabilityCache.clear();
     this.pendingOffer = null;
     this.stableSenders = null;
     this.answer = null;

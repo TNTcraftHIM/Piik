@@ -64,47 +64,19 @@ pub(crate) struct Control {
     pub(crate) encoding: watch::Sender<Option<(VideoCodec, VideoCodecMode, EncodingExecution)>>,
     video_settings: watch::Sender<Settings>,
     video_requests: mpsc::Sender<VideoSettingsRequest>,
-    video_edits: watch::Sender<usize>,
 }
 #[derive(Clone, Copy)]
 enum VideoChange {
     Quality(Settings),
     Encoding(VideoCodecMode, EncodingExecution),
 }
-struct VideoEdit(watch::Sender<usize>);
-
-impl VideoEdit {
-    fn begin(edits: &watch::Sender<usize>) -> Self {
-        edits.send_modify(|count| *count += 1);
-        Self(edits.clone())
-    }
-}
-
-impl Drop for VideoEdit {
-    fn drop(&mut self) {
-        self.0.send_modify(|count| *count -= 1);
-    }
-}
 
 struct VideoSettingsRequest {
-    // Keep the edit live while queued and while the actor prepares its first frame.
-    _editing: VideoEdit,
     change: VideoChange,
     result: oneshot::Sender<Result<VideoCodec>>,
 }
 
 impl Control {
-    pub(super) fn auto_h264_settings(&self) -> Option<impl Fn() -> bool + Send + Sync + 'static> {
-        let encoding = self.encoding.subscribe();
-        let edits = self.video_edits.subscribe();
-        if !matches!(*encoding.borrow(), Some((VideoCodec::H264, VideoCodecMode::Auto, _)))
-            || *edits.borrow() != 0 {
-            return None;
-        }
-        let video = self.video.clone();
-        Some(move || !video.is_stopped() && matches!(encoding.has_changed(), Ok(false)) && matches!(edits.has_changed(), Ok(false)))
-    }
-
     pub fn settings(&self) -> Settings {
         *self.video_settings.borrow()
     }
@@ -122,10 +94,7 @@ impl Control {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         let (result, applied) = oneshot::channel();
         self.video_requests
-            .send(VideoSettingsRequest {
-                _editing: VideoEdit::begin(&self.video_edits),
-                change, result,
-            })
+            .send(VideoSettingsRequest { change, result })
             .await
             .map_err(|_| anyhow!("capture_unavailable"))?;
         applied.await.map_err(|_| anyhow!("capture_unavailable"))?
@@ -322,7 +291,6 @@ impl Producer {
             encoding: watch::channel(None).0,
             video_settings,
             video_requests,
-            video_edits: watch::channel(0).0,
         };
         let (ready, started) = oneshot::channel();
         let (demands, requests) = watch::channel(Vec::new());
@@ -491,7 +459,7 @@ pub(crate) mod tests {
             kind: MediaKind::Video, layers: None, feed: SourceFeed::Video(feed) };
         let control = Control { video: frames.control(), encoding: watch::channel(Some((family, mode, execution))).0,
             video_settings: watch::channel(Settings { width: 640, height: 360, fps: 30, bitrate: 1_000_000,
-                degradation_preference: crate::capture::DegradationPreference::Balanced }).0, video_requests: mpsc::channel(1).0, video_edits: watch::channel(0).0 };
+                degradation_preference: crate::capture::DegradationPreference::Balanced }).0, video_requests: mpsc::channel(1).0 };
         let stopping = control.clone();
         let task = tokio::spawn(async move { stopping.stopped().await; None });
         Ok(Producer { video, source: watch::channel(Some(source)).0,
@@ -552,16 +520,8 @@ pub(crate) mod tests {
             let (video_settings, _) = watch::channel(previous);
             let (video_requests, mut requests) = mpsc::channel(1);
             let control = Control { video: frames.control(), encoding: watch::channel(None).0,
-                video_settings, video_requests, video_edits: watch::channel(0).0 };
+                video_settings, video_requests };
 
-            control.encoding.send_replace(Some((VideoCodec::H264, VideoCodecMode::Av1, EncodingExecution::Software)));
-            assert!(control.auto_h264_settings().is_none());
-            for execution in [EncodingExecution::Hardware, EncodingExecution::Software, EncodingExecution::Auto] {
-                control.encoding.send_replace(Some((VideoCodec::H264, VideoCodecMode::Auto, execution)));
-                assert!(control.auto_h264_settings().unwrap()());
-            }
-            let old_settings = control.auto_h264_settings().unwrap();
-            assert!(old_settings());
             // A codec edit and a quality edit can arrive before the actor takes the first.
             let codec = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto);
             tokio::pin!(codec);
@@ -577,8 +537,6 @@ pub(crate) mod tests {
             tokio::pin!(update);
             assert!(futures_util::poll!(&mut update).is_pending());
             let encoding = requests.recv().await.unwrap();
-            assert!(!old_settings());
-            assert!(control.auto_h264_settings().is_none());
             assert!(matches!(encoding.change, VideoChange::Encoding(..)));
             encoding.result.send(Ok(VideoCodec::Vp8)).unwrap();
             assert_eq!(codec.await?, VideoCodec::Vp8);

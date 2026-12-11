@@ -283,13 +283,6 @@ impl Video {
     }
 
     #[cfg(feature = "capture")]
-    fn software_limitation(&self) -> Option<crate::capture::LimitationReading> {
-        let reading = self.limitation()?;
-        (self.implementation()?.execution == crate::capture::ActualEncoderExecution::Software)
-            .then_some(reading)
-    }
-
-    #[cfg(feature = "capture")]
     pub fn attach_implementation_reader(
         &self,
         reader: impl Fn() -> Option<crate::capture::EncoderImplementation> + Send + Sync + 'static,
@@ -481,8 +474,6 @@ impl Input {
             carrier_supply,
             state: Mutex::new(State {
                 trial: None,
-                #[cfg(feature = "capture")]
-                cpu_return: None,
                 rejected_format: None,
                 current: None,
                 temporal: Temporal::default(),
@@ -529,38 +520,7 @@ enum InputStatus {
     PictureHandoffRejected,
 }
 
-#[cfg(feature = "capture")]
-struct CpuReturn {
-    output: uuid::Uuid,
-    floor: Video,
-    av1: Video,
-    last: crate::capture::LimitationReading,
-    at_ceiling: bool,
-    bandwidth_at_start: u64,
-    cpu_ms: u64,
-    settings_current: Box<dyn Fn() -> bool + Send + Sync>,
-}
-
-#[cfg(feature = "capture")]
-impl CpuReturn {
-    fn continues(&self, reading: crate::capture::LimitationReading, at_ceiling: bool) -> bool {
-        let before = self.last.observation;
-        let now = reading.observation;
-        let bandwidth = now.durations.bandwidth;
-        (self.settings_current)()
-            && self.last.encoder == reading.encoder
-            && now.processing_since.is_some()
-            && before.processing_since == now.processing_since
-            && before.durations.none == now.durations.none
-            && before.durations.cpu <= now.durations.cpu
-            && before.durations.bandwidth <= bandwidth
-            && (bandwidth == self.bandwidth_at_start || self.at_ceiling && at_ceiling)
-    }
-}
-
 struct State {
-    #[cfg(feature = "capture")]
-    cpu_return: Option<CpuReturn>,
     trial: Option<PictureTrial>,
     rejected_format: Option<((crate::capture::VideoCodec, std::num::NonZeroU32), RtpCodec)>,
     current: Option<Video>,
@@ -595,19 +555,7 @@ impl State {
         Some(frame)
     }
 
-    #[cfg(feature = "capture")]
-    fn returning(&self) -> bool {
-        self.cpu_return.as_ref().zip(self.pending.as_ref())
-            .is_some_and(|(run, pending)| pending.video.same(&run.floor))
-    }
-    #[cfg(feature = "capture")]
-    fn cancel_cpu_return(&mut self) {
-        if self.returning() { self.pending = None; }
-        self.cpu_return = None;
-    }
     fn clear_presentation(&mut self) {
-        #[cfg(feature = "capture")]
-        self.cancel_cpu_return();
         self.trial = None;
         self.pending = None;
         self.clear_current();
@@ -642,8 +590,6 @@ impl State {
         if self.is_closed() {
             return;
         }
-        #[cfg(feature = "capture")]
-        self.cancel_cpu_return();
         self.status = status;
         self.clear_queue();
         self.pending = None;
@@ -714,69 +660,6 @@ impl Input {
             Some(PictureTrial::Presented(feed, _)) => Some(feed.clone()),
             _ => None,
         }
-    }
-    #[cfg(feature = "capture")]
-    pub(crate) fn cancel_cpu_return(&self) {
-        self.state.lock().unwrap().cancel_cpu_return();
-    }
-
-    #[cfg(feature = "capture")]
-    pub(crate) fn observe_cpu_return(
-        self: &Arc<Self>,
-        floor: &Video,
-        output: uuid::Uuid,
-        at_ceiling: bool,
-        allocation_bps: Option<u32>,
-        settings_current: impl Fn() -> bool + Send + Sync + 'static,
-    ) {
-        // Same interval as Browser watchLoad. Only the selected encoder's recorded CPU reduction counts.
-        const CPU_RETURN_MS: u64 = 40_000;
-        let mut state = self.state.lock().unwrap();
-        let reading = match (&state.trial, &state.current) {
-            (Some(PictureTrial::Presented(proved, _)), Some(current))
-                if state.active && !state.is_closed() && proved.same(current)
-                    && (state.pending.is_none() || state.returning()) =>
-                current.software_limitation().map(|reading| (current.clone(), reading)),
-            _ => None,
-        };
-        let Some((av1, reading)) = reading else { state.cancel_cpu_return(); return };
-        if reading.observation.processing_since.is_none() || !settings_current() {
-            state.cancel_cpu_return();
-            return;
-        }
-        let same = state.cpu_return.as_ref().is_some_and(|run|
-            run.av1.same(&av1) && run.floor.same(floor) && run.continues(reading, at_ceiling));
-        if !same {
-            state.cancel_cpu_return();
-            state.cpu_return = Some(CpuReturn {
-                output,
-                floor: floor.clone(),
-                av1,
-                last: reading,
-                at_ceiling,
-                bandwidth_at_start: reading.observation.durations.bandwidth,
-                cpu_ms: 0,
-                settings_current: Box::new(settings_current),
-            });
-            return;
-        }
-        let run = state.cpu_return.as_mut().unwrap();
-        let elapsed = reading.observation.durations.counted() - run.last.observation.durations.counted();
-        run.cpu_ms += elapsed;
-        run.last = reading;
-        // A repeated encoder tick cannot close the interval around a grant change.
-        run.at_ceiling = at_ceiling && (elapsed > 0 || run.at_ceiling);
-        let processing_ms = run.cpu_ms;
-        let bandwidth_at_start = run.bandwidth_at_start;
-        if processing_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
-        let bandwidth_overlap_ms = reading.observation.durations.bandwidth - bandwidth_at_start;
-        state.pending = Some(Pending { ordinary_return: false, video: floor.clone(), required: false, temporal: None, formats: None });
-        drop(state);
-        crate::diagnostics::video_cpu_return_requested(
-            output, reading, processing_ms, bandwidth_overlap_ms, allocation_bps, at_ceiling,
-        );
-        floor.attach(self);
-        floor.request_keyframe();
     }
 
     pub(crate) fn wants_picture(&self) -> bool {
@@ -1124,8 +1007,6 @@ impl Input {
             .is_some_and(|current| current.same(video))
         {
             state.temporal.target = temporal;
-            #[cfg(feature = "capture")]
-            if state.returning() { return Ok(()); }
             let cancelled = state.pending.take().is_some();
             let request = state.active && state.waiting_keyframe;
             drop(state);
@@ -1176,8 +1057,6 @@ impl Input {
         if state.is_closed() || state.active == active {
             return;
         }
-        #[cfg(feature = "capture")]
-        if !active { state.cancel_cpu_return(); }
         state.active = active;
         state.clear_queue();
         state.waiting_keyframe = true;
@@ -1224,16 +1103,6 @@ impl Input {
             .as_ref()
             .is_some_and(|pending| pending.video.same(video));
         if pending {
-            #[cfg(feature = "capture")]
-            if state.returning() {
-                let run = state.cpu_return.as_ref().unwrap();
-                if !matches!(&state.trial, Some(PictureTrial::Presented(feed, _)) if feed.same(&run.av1))
-                    || !state.current.as_ref().is_some_and(|current| current.same(&run.av1))
-                    || !run.av1.software_limitation().is_some_and(|now| run.continues(now, run.at_ceiling)) {
-                    state.cancel_cpu_return();
-                    return;
-                }
-            }
             let candidate = state.pending.as_ref().unwrap();
             if let Some((formats, request)) = &candidate.formats {
                 if let Some(
@@ -1330,15 +1199,8 @@ impl Input {
             }
         }
         state.temporal = temporal;
-        #[cfg(feature = "capture")]
-        let mut committed_cpu_return = None;
         if pending {
             if state.pending.as_ref().unwrap().ordinary_return {
-                state.trial = None;
-            }
-            #[cfg(feature = "capture")]
-            if state.returning() {
-                committed_cpu_return = state.cpu_return.take();
                 state.trial = None;
             }
             if let Some(PictureTrial::Pending(Some((proved, _))) | PictureTrial::Presented(proved, _)) =
@@ -1369,10 +1231,6 @@ impl Input {
         state.queued_bytes += charge;
         state.queue.push_back(frame);
         drop(state);
-        #[cfg(feature = "capture")]
-        if let Some(run) = committed_cpu_return {
-            crate::diagnostics::video_cpu_return_committed(run.output, run.last.encoder);
-        }
         if pending {
             self.changed.notify_one();
         }
@@ -1464,8 +1322,6 @@ impl Input {
             return false;
         }
         if pending {
-            #[cfg(feature = "capture")]
-            if state.returning() { state.cancel_cpu_return(); }
             state.pending = None;
         }
         let current = state.current.as_ref().is_some_and(|v| v.same(video));
@@ -1608,151 +1464,6 @@ mod tests {
         assert_eq!(reader.recv().await.unwrap().bytes[0], 20);
         video.write(temporal_frame(epoch, 21, None, false, false, 128));
         assert_eq!(reader.recv().await.unwrap().bytes[0], 21);
-    }
-
-    #[cfg(feature = "capture")]
-    #[tokio::test]
-    async fn sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe() -> Result<()> {
-        use crate::capture::{ActualEncoderExecution, EncoderImplementation, LimitationObservation, LimitationReading, VideoCodec};
-        crate::diagnostics::install()?;
-        let epoch = Instant::now();
-        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
-        let floor = Video::new(time.clone(), Arc::new(Notify::new()));
-        floor.set_codec(RtpCodec::h264([0x42, 0xe0, 0x1f]))?;
-        let av1 = Video::new(time, floor.changed());
-        let format = VideoCodec::Av1.matching_format();
-        av1.set_codec(format.clone())?;
-        let record = Arc::new(Mutex::new(LimitationReading {
-            encoder: 1,
-            observation: LimitationObservation { processing_since: Some(0), ..Default::default() },
-        }));
-        let observed = record.clone();
-        av1.attach_limitation_reader(move || Some(*observed.lock().unwrap()));
-        let execution = Arc::new(Mutex::new(None));
-        let observed = execution.clone();
-        av1.attach_implementation_reader(move || {
-            observed.lock().unwrap().map(|execution| EncoderImplementation { provider: None, execution })
-        });
-        let input = av1.subscribe();
-        let sibling = av1.subscribe();
-        input.mark_trial();
-        av1.write(temporal_frame(epoch, 3, None, true, true, 8));
-        input.recv().await.unwrap();
-        input.sent_trial_packet(&av1, format);
-        assert!(input.promote_trial());
-        let output = uuid::Uuid::new_v4();
-        let observe = |at_ceiling: bool| {
-            input.observe_cpu_return(&floor, output, at_ceiling, at_ceiling.then_some(4_000_000), || true);
-        };
-        observe(false);
-        record.lock().unwrap().observation.durations.cpu = 40_000;
-        observe(false);
-        assert!(!floor.needed());
-        *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
-        observe(false);
-        record.lock().unwrap().observation.durations.cpu += 40_000;
-        observe(false);
-        assert!(!floor.needed());
-        *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
-        observe(false);
-        // A below-ceiling bandwidth interval breaks the run even when processing held.
-        record.lock().unwrap().observation.durations.bandwidth += 40_000;
-        observe(false);
-        assert!(!floor.needed());
-        // The restored grant cannot reattribute time before the previous reading.
-        record.lock().unwrap().observation.durations.bandwidth += 40_000;
-        observe(true);
-        assert!(!floor.needed());
-        // At the ceiling, FrameDropper's displayed reason can overlap an unbroken CPU run.
-        record.lock().unwrap().observation.durations.cpu += 19_999;
-        record.lock().unwrap().observation.durations.bandwidth += 20_000;
-        observe(true);
-        observe(true);
-        assert!(!floor.needed());
-        record.lock().unwrap().observation.durations.bandwidth += 1;
-        observe(true);
-        assert!(floor.needed());
-        // A return that relied on full grant is withdrawn before the next encoder tick.
-        observe(false);
-        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
-        assert!(!floor.needed());
-        assert!(input.wants_picture());
-        // Pure CPU limitation can still return without evidence of full grant.
-        record.lock().unwrap().observation.durations.cpu += 40_000;
-        observe(false);
-        assert!(floor.needed());
-        // A child restart after the request invalidates the pending return before its IDR.
-        record.lock().unwrap().encoder = 2;
-        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
-        assert!(!floor.needed());
-        assert!(input.wants_picture());
-        observe(false);
-        record.lock().unwrap().observation.durations.cpu += 40_000;
-        observe(false);
-        assert!(floor.needed());
-        *execution.lock().unwrap() = Some(ActualEncoderExecution::Hardware);
-        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
-        assert!(!floor.needed());
-        assert!(input.wants_picture());
-        *execution.lock().unwrap() = Some(ActualEncoderExecution::Software);
-        observe(false);
-        record.lock().unwrap().observation.durations.cpu += 40_000;
-        observe(false);
-        assert!(floor.needed());
-        // Processing recovered after the request without advancing the diagnostic durations.
-        record.lock().unwrap().observation.processing_since = None;
-        floor.write(temporal_frame(epoch, 2, None, true, true, 8));
-        assert!(!floor.needed());
-        assert!(input.wants_picture());
-        {
-            let mut record = record.lock().unwrap();
-            record.observation.processing_since = Some(record.observation.durations.counted());
-        }
-        observe(true);
-        record.lock().unwrap().observation.durations.bandwidth += 40_000;
-        observe(true);
-        assert!(floor.needed());
-        floor.write(temporal_frame(epoch, 2, None, false, false, 8));
-        assert!(input.wants_picture());
-        // The live encodings can produce independent frames at the same source time.
-        floor.write(temporal_frame(epoch, 3, None, true, true, 8));
-        assert!(!input.wants_picture());
-        assert!(input.recv_with_source().await.unwrap().0.same(&floor));
-        assert!(sibling.recv_with_source().await.unwrap().0.same(&av1));
-
-        let mut bytes = Vec::new();
-        crate::diagnostics::snapshot().write_archive(
-            &mut bytes, "test", "test", "fixture", crate::diagnostics::ExportOptions::default(),
-        )?;
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
-        let events = serde_json::Deserializer::from_reader(archive.by_name("events.ndjson")?)
-            .into_iter::<serde_json::Value>();
-        let output = output.to_string();
-        let mut facts = Vec::new();
-        for event in events {
-            let event = event?;
-            let Some(message) = event["message"].as_str() else { continue; };
-            let Ok(fact) = serde_json::from_str::<serde_json::Value>(message) else { continue; };
-            if fact["output"] == output {
-                facts.push(fact);
-            }
-        }
-
-        let stages: Vec<_> = facts.iter().map(|fact| fact["event"].as_str().unwrap()).collect();
-        assert_eq!(stages, [
-            "video_cpu_return_requested", // Grant withdrawn.
-            "video_cpu_return_requested", // Encoder replaced.
-            "video_cpu_return_requested", // Execution changed.
-            "video_cpu_return_requested", // Processing recovered.
-            "video_cpu_return_requested",
-            "video_cpu_return_committed",
-        ]);
-        let decision = &facts[4];
-        assert_eq!(decision["processingWindowMs"], 40_000);
-        assert_eq!(decision["bandwidthOverlapMs"], 40_000);
-        assert_eq!(decision["allocationEncoderBps"], 4_000_000);
-        assert_eq!(facts[5]["encoderId"], decision["encoderId"]);
-        Ok(())
     }
 
     #[test]

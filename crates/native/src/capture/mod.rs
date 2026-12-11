@@ -526,7 +526,7 @@ fn windows_software_codecs(h264: anyhow::Result<bool>) -> Vec<VideoCodec> {
 impl VideoCodecMode {
     pub(crate) fn allows_picture(self, codec: VideoCodec) -> bool {
         #[cfg(feature = "capture")]
-        { matches!((self, codec), (Self::Auto | Self::Av1, VideoCodec::Av1) | (Self::Auto | Self::Hevc, VideoCodec::Hevc { .. })) }
+        { matches!((self, codec), (Self::Av1, VideoCodec::Av1) | (Self::Hevc, VideoCodec::Hevc { .. })) }
         #[cfg(not(feature = "capture"))]
         { let _ = codec; false }
     }
@@ -822,14 +822,29 @@ mod tests {
     #[test]
     fn windows_software_av1_candidates_follow_explicit_preferences() {
         use super::{EncodingExecution, VideoCodec, VideoCodecMode};
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
+        for (mode, allows_av1, allows_hevc) in [
+            (VideoCodecMode::Auto, false, false),
+            (VideoCodecMode::H264, false, false),
+            (VideoCodecMode::Vp8, false, false),
+            (VideoCodecMode::Av1, true, false),
+            (VideoCodecMode::Hevc, false, true),
+        ] {
+            assert_eq!(mode.allows_picture(VideoCodec::Av1), allows_av1, "{mode:?}/AV1");
+            assert_eq!(mode.allows_picture(hevc), allows_hevc, "{mode:?}/HEVC");
+        }
         for (mode, execution, expects_av1) in [
             (VideoCodecMode::Auto, EncodingExecution::Auto, false),
             (VideoCodecMode::Auto, EncodingExecution::Hardware, false),
-            (VideoCodecMode::Auto, EncodingExecution::Software, true),
+            (VideoCodecMode::Auto, EncodingExecution::Software, false),
+            (VideoCodecMode::Av1, EncodingExecution::Auto, true),
             (VideoCodecMode::Av1, EncodingExecution::Hardware, true),
+            (VideoCodecMode::Av1, EncodingExecution::Software, true),
+            (VideoCodecMode::Hevc, EncodingExecution::Software, false),
         ] {
             let candidates = mode.candidates(VideoCodec::Vp8, execution);
             assert_eq!(candidates.contains(&VideoCodec::Av1), expects_av1, "{mode:?}/{execution:?}");
+            assert!(!candidates.contains(&hevc), "{mode:?}/{execution:?}");
         }
     }
 

@@ -320,29 +320,10 @@ impl Driver {
     ) {
         let now = Instant::now();
         for (id, p) in &mut self.pairs {
-            let connected = p.connected() && p.pending_offer.is_none();
             for flow in &p.plan.outgoing {
                 let Some(output) = p.outputs.get_mut(&(flow.id, MediaKind::Video)) else {
                     continue;
                 };
-                if output.trial_attempt.is_some() {
-                    let source = live_capture(&self.local_producers, output.source);
-                    let owner = self.local_producers.get(&output.source).and_then(|p| p.producer.capture());
-                    let eligible = connected && flow.selected && self.publications.get(&flow.publication_id).is_some_and(|p| !p.paused);
-                    if let Some((floor, owner)) = source.as_ref().and_then(Source::video).zip(owner).filter(|_| eligible) {
-                        let state = p.state.clone();
-                        let plan = &plans[id];
-                        output.consider_software_return(
-                            floor,
-                            &owner.producer.control,
-                            plan.at_ceiling(flow.id),
-                            plan.video.get(&flow.id).map(|allocation| allocation.encoder_bps),
-                            move || state.load(Ordering::Acquire) == PeerState::Connected as u8,
-                        );
-                    } else if let Some(input) = output.video_input().and_then(|i| i.upgrade()) {
-                        input.cancel_cpu_return();
-                    }
-                }
                 if output.trial_attempt.is_some()
                     && (!flow.selected
                         || !self
@@ -930,6 +911,173 @@ async fn failed_outputs_keep_their_join_after_retirement() -> Result<()> {
         anyhow::ensure!(found == [(trial.to_string(), true), (floor.to_string(), false)], "{found:?}");
         Ok(())
     }.await;
+    fixture.close().await;
+    result
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+#[tokio::test]
+async fn auto_is_compatible_only_and_manual_to_auto_returns_trials_supplies_and_proved_outputs() -> Result<()> {
+    use crate::capture::{EncodingExecution, VideoCodec, VideoCodecMode};
+    use crate::media::encodings::EncodingRequest;
+    use crate::media::{video::Video, RtpCodecParameters, SourceFeed};
+    use crate::peer::tests::support::{h264, vp8, Fixture};
+    use piik_core::wire::CarrierFamily;
+
+    let mut fixture = Fixture::new(h264()).await?;
+    let result = async {
+        let sink = fixture.sink;
+        let flow_id = fixture.plans.last().unwrap().outgoing[0].id;
+        let video_key = (flow_id, MediaKind::Video);
+        let audio_key = (flow_id, MediaKind::Audio);
+        fixture
+            .until(|f| {
+                let pair = &f.driver.pairs[&sink];
+                pair.connected()
+                    && pair.outputs.contains_key(&video_key)
+                    && pair.outputs.contains_key(&audio_key)
+            })
+            .await?;
+
+        let scope = CaptureScope {
+            room_id: fixture.publication.room_id.clone(),
+            publication_id: fixture.publication.id,
+            binding_id: Uuid::new_v4(),
+        };
+        let _lease = fixture.driver.selected_fixture(
+            scope.clone(),
+            CaptureLifetime::PageControl,
+            VideoCodecMode::Auto,
+        )?;
+        let owner = fixture
+            .driver
+            .local_producers
+            .values()
+            .find(|p| p.scope.publication_id == scope.publication_id)
+            .unwrap();
+        let capture = &owner.producer.capture().unwrap().producer;
+        let mut source = capture.source.borrow().as_ref().unwrap().clone();
+        assert!(source.picture_candidates().next().is_none(), "Auto fixture must not nominate AV1/HEVC");
+        let original = source.video().unwrap();
+        let floor = Video::new(original.time(), original.changed());
+        floor.set_codec(h264())?;
+        source.feed = SourceFeed::Video(floor.clone());
+        let with_mode = |base: &Source, mode: VideoCodecMode| {
+            let mut next = base.clone();
+            next.origin = SourceOrigin::Capture(mode.candidates(VideoCodec::H264, EncodingExecution::Auto).into());
+            next
+        };
+        let auto_source = with_mode(&source, VideoCodecMode::Auto);
+        assert!(auto_source.picture_candidates().next().is_none());
+        capture.source.send_replace(Some(auto_source.clone()));
+        fixture.driver.publications.get_mut(&scope.publication_id).unwrap().session_id = fixture.driver.session;
+        fixture.driver.sources.insert(auto_source.id, auto_source.clone());
+
+        let formats = vec![
+            RtpCodecParameters { rtp_codec: h264(), payload_type: 96 },
+            RtpCodecParameters { rtp_codec: vp8(), payload_type: 97 },
+            RtpCodecParameters { rtp_codec: VideoCodec::Av1.matching_format(), payload_type: 45 },
+        ];
+        let pair = fixture.driver.pairs.get_mut(&sink).unwrap();
+        pair.plan.outgoing.retain(|f| f.id == flow_id);
+        pair.plan.outgoing[0].input_flow_id = None;
+        pair.plan.outgoing[0].presentation = false;
+        let audio_id = pair.outputs[&audio_key].id;
+        let old = Output::new(
+            &pair.pc, &auto_source, "auto-floor".into(), sink, video_key,
+            fixture.driver.events.clone(), pair.reports.clone(), false, false, false,
+        ).await?;
+        let floor_output_id = old.id;
+        assert!(old.confirm(Some(formats.clone()), Some(&auto_source)));
+        old.delivered.store(true, Ordering::Relaxed);
+        if let Some(prev) = pair.outputs.insert(video_key, old) {
+            prev.close(&pair.pc).await;
+        }
+        pair.pending_offer = None;
+        pair.stable_outputs.get_or_insert_with(Default::default).insert(floor_output_id);
+        pair.bandwidth = watch::channel(transport::Estimate::Feedback(3_000_000.)).1;
+
+        // Auto mode never creates direct advanced trials or carrier supplies.
+        fixture.driver.reconcile_encodings().await;
+        assert!(fixture.driver.pairs[&sink].picture.is_none());
+        assert!(fixture.driver.pairs[&sink].carriers.outputs.is_empty());
+
+        let publish_mode = |driver: &mut Driver, next: Source| {
+            driver.local_producers[&next.id].producer.capture().unwrap()
+                .producer.source.send_replace(Some(next.clone()));
+            SourceReady { source: next, media: InitialMedia::AttachedVideo }
+        };
+
+        // Switching to manual AV1 opens both a direct Picture trial and a CarrierSupply output.
+        let manual_av1 = with_mode(&source, VideoCodecMode::Av1);
+        assert!(manual_av1.picture_candidates().any(|c| c == VideoCodec::Av1));
+        let ready = publish_mode(&mut fixture.driver, manual_av1.clone());
+        fixture.driver.install_source(ready).await.unwrap();
+        fixture.driver.reconcile_encodings().await;
+        assert!(fixture.driver.pairs[&sink].picture.is_some());
+        assert!(fixture.driver.pairs[&sink].carriers.outputs.iter().any(|c| c.family == CarrierFamily::Av1));
+
+        // Live manual -> Auto withdraws the uncommitted trial and carrier supply while preserving audio.
+        let auto_after_pending = with_mode(&source, VideoCodecMode::Auto);
+        let ready = publish_mode(&mut fixture.driver, auto_after_pending);
+        fixture.driver.install_source(ready).await.unwrap();
+        fixture.driver.reconcile_encodings().await;
+        assert!(fixture.driver.pairs[&sink].picture.is_none());
+        assert!(fixture.driver.pairs[&sink].carriers.outputs.is_empty());
+        assert_eq!(fixture.driver.pairs[&sink].outputs[&video_key].id, floor_output_id);
+        assert_eq!(fixture.driver.pairs[&sink].outputs[&audio_key].id, audio_id);
+
+        // Switching back to manual AV1 and proving presentation promotes the AV1 output.
+        let manual_av1_again = with_mode(&source, VideoCodecMode::Av1);
+        let ready = publish_mode(&mut fixture.driver, manual_av1_again.clone());
+        fixture.driver.install_source(ready).await.unwrap();
+        fixture.driver.reconcile_encodings().await;
+        let trial = fixture.driver.pairs.get_mut(&sink).unwrap().picture.as_mut().expect("manual AV1 trial");
+        let promoted_id = trial.output.id;
+        assert!(trial.output.confirm(Some(formats), Some(&manual_av1_again)));
+        let exchange = Uuid::new_v4();
+        trial.exchange = Some(exchange);
+        let mut accepted = trial.binding(exchange);
+        accepted.state = PictureState::Accepted;
+        let mut presented = trial.binding(exchange);
+        presented.state = PictureState::Presented;
+        let trial_input = trial.output.video_input().unwrap().upgrade().unwrap();
+        let av1_feed = Video::new(floor.time(), floor.changed());
+        let av1_codec = VideoCodec::Av1.matching_format();
+        av1_feed.set_codec(av1_codec.clone())?;
+        trial_input.select(&av1_feed, true)?;
+        trial_input.set_active(true);
+        fixture.driver.picture_receipt(sink, accepted).await;
+        av1_feed.write(crate::EncodedFrame {
+            bytes: vec![1], keyframe: true, vp8: None, presentation_time: Instant::now(),
+        });
+        trial_input.sent_trial_packet(&av1_feed, av1_codec);
+        fixture.driver.picture_receipt(sink, presented).await;
+        fixture.driver.pairs.get_mut(&sink).unwrap().stable_outputs.as_mut().unwrap().insert(promoted_id);
+        assert_eq!(fixture.driver.pairs[&sink].outputs[&video_key].id, promoted_id);
+        assert!(fixture.driver.pairs[&sink].outputs[&video_key].wants_picture());
+        assert!(trial_input.presented_feed().is_some_and(|f| f.same(&av1_feed)));
+
+        // Live manual -> Auto on a proved AV1 sender returns it to compatible floor and withdraws supplies.
+        let auto_after_proved = with_mode(&source, VideoCodecMode::Auto);
+        let ready = publish_mode(&mut fixture.driver, auto_after_proved);
+        fixture.driver.install_source(ready).await.unwrap();
+        fixture.driver.reconcile_encodings().await;
+        let pair = &fixture.driver.pairs[&sink];
+        assert_eq!(pair.outputs[&video_key].id, promoted_id);
+        assert!(!pair.outputs[&video_key].wants_picture());
+        assert!(trial_input.presented_feed().is_none());
+        assert!(pair.picture.is_none());
+        assert!(pair.carriers.outputs.is_empty());
+        assert_eq!(pair.outputs[&audio_key].id, audio_id);
+        let demands = fixture.driver.local_producers[&source.id]
+            .producer.capture().unwrap().producer.diagnostics_demands();
+        let returned = demands.iter().find(|d| d.output == promoted_id).expect("returned floor demand");
+        assert_eq!(returned.encoding, EncodingRequest::Forward);
+        assert!(returned.source.as_ref().is_some_and(|video| video.same(&floor)));
+        Ok(())
+    }
+    .await;
     fixture.close().await;
     result
 }

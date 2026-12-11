@@ -34,7 +34,7 @@ software encoder, and device-loss recovery remains separate). A failed retry
 reports its error. With Auto codec selection, software startup uses the system
 CPU H264 encoder and a failed H264 startup can try software VP8. An explicit
 format selection keeps that codec family.
-With automatic encoding, supported adapters can also try AV1 per output and
+With manual AV1 or HEVC selection, supported adapters can try that family per output and
 keep it after that receiver presents the candidate. The compatible video stays
 available during the trial. [Codec decisions](../../docs/standards/media-quality.md#codec-decision)
 Software availability is advertised from the local component; actual startup
@@ -114,8 +114,8 @@ the GStreamer Rust bindings use MIT/Apache-2.0. GStreamer and system-installed
 plugins retain their own licenses.
 
 Android uses MediaProjection and independent NDK MediaCodec encodings through
-the Rust JNI, NDK and EGL bindings. H264/VP8 remain the startup formats;
-Auto can nominate AV1/HEVC from the device's actual Surface encoder capabilities.
+the Rust JNI, NDK and EGL bindings. H264/VP8 remain the startup and Auto formats;
+manual AV1/HEVC can nominate those families from the device's actual Surface encoder capabilities.
 Software execution selects a provider Android reports as software-only. Codec
 metadata is queried without starting projection or an encoder. At startup the
 named provider must accept the requested Surface format and emit an independent
