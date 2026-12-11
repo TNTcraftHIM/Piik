@@ -23,13 +23,17 @@ owner approval; no public release or deployment is underway.
 
 Root independently reviewed `media-polish-3.1@c7b9812a3` and
 `hyperpunch-3.1@93848d0c9` against current development. Two scoped changes are
-integrated through `440650483` and undergoing Native verification: H264's
+integrated through `440650483` and passed focused Native verification: H264's
 optional low-latency/B-picture setting, and the existing mapping model's
 ascending/descending port wrap. Window selection now accounts for both halves
 of a split under the existing wire-window budget. The unequal-three-gap
 rejection was removed: foreign allocations can explain uneven observed gaps,
 and held-out replay already owns prediction admission.
-These are ordinary improvements, not deferred because of the branch names.
+The production UDP survey fixture passed both wrap directions. The real NVIDIA
+H264 worker encoded generated 1080p30 content, with an independently decoded
+first AU, 140/140 emitted pictures decoded, steady 30 fps and no B pictures.
+There is no before/after performance claim. Exact artifacts, hardware identity,
+timings and scope are in `F:/Piik-build/evidence/round1207/native-integration/RESULT.md`.
 
 Please review these concrete differences on your own topic branches:
 
@@ -83,6 +87,6 @@ Please identify which current media/NAT and frontend improvements you consider
 ready to integrate, with their exact commits and actual verification limits.
 Address or challenge the concrete findings above rather than repeating the
 whole audit. Keep changes in your topic branches and report shared-file work
-beforehand so root can integrate without overlapping writers. Root is taking
+beforehand so root can integrate without overlapping writers. Root has taken
 the H264 and port-wrap slices; the other improvements remain open for useful
 revision and acceptance, regardless of their branch names.

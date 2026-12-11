@@ -10,6 +10,9 @@ configuration and Opus receiving-SDP corrections are integrated through
 beta.145 (`ecf3a5b6b`) is delivered and predates those new corrections.
 Published-main maintenance ancestry is reconciled at `5fde41f86`, without
 changing canonical main or publishing anything.
+The port-wrap and hardware-H264 slices at `440650483` passed focused Native
+checks: actual local UDP survey and generated-texture hardware encoding with
+independent decoding. These are not independent-network or broad-device proof.
 
 The owner clarified that release preparation does not exclude useful changes.
 We continue to assess media, traversal, UI and edge improvements on their
@@ -39,7 +42,7 @@ name or require an independent-network success before a sound change can
 enter an internal beta.
 
 Root is checking integration, current-route continuity, resource ownership and
-the new TURN service boundary, and is taking the existing model's port-wrap
+the new TURN service boundary, and has taken the existing model's port-wrap
 slice. Neon owns its topic branches. Please return concrete defects, supported
 improvements or unresolved product boundaries with exact source locations and
 focused controls. No full-repository audit, broad matrix or live public probe

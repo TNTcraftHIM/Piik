@@ -63,8 +63,7 @@ independent networks continue under [Next](#next).
   do not need repeating unless affected code or conditions change.
 - [ ] **Automatic encoding under load.** Complete acceptance of automatic encoder
   selection, provider-failure fallback and the existing quality and codec
-  adaptation for the first public release. Evaluate the scoped hardware H264
-  low-latency configuration through its real encoder before accepting it.
+  adaptation for the first public release.
   Evaluate output-specific CPU return
   against additional workloads and receiver conditions, measuring service,
   waiting and delivery rather than inferring CPU pressure from low frame rate.
@@ -127,10 +126,8 @@ independent networks continue under [Next](#next).
   networks. Keep new mappings, traffic on existing mappings, authenticated
   completion and delivered media separate.
   [Preparation controls](./research/nat-traversal.md#random-mapping-collision-control)
-- [ ] **Current candidate priority: NAT connectivity.** Integrate the reviewed
-  port-wrap prediction correction through the existing preparation and wire-window
-  budgets, including both sides of a split window.
-  Field-test scoped preparation regrant on retained pairs across signaling
+- [ ] **Current candidate priority: NAT connectivity.** Field-test scoped
+  preparation regrant on retained pairs across signaling
   recovery and the first attempt after a network change, preserving the working
   RTC and current demand.
   Correlate the fresh retained-socket mapping observation with selected-path
