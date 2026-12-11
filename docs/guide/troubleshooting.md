@@ -296,9 +296,11 @@ switching sources. Browser identity and settings are stored separately.
 
 ### If macOS blocks Piik App
 
-If macOS says it cannot verify the developer, confirm where the App came from. If a checksum was provided with the download, compare it before continuing. See [Apple’s instructions for opening an app](https://support.apple.com/102445).
+If macOS cannot verify the developer or check the App for malicious software, first confirm that you trust the download source. If the provider published a SHA-256 for that version, compare it with the downloaded ZIP. If it differs, leave the App closed.
 
-If macOS says the App contains malware or will damage your computer, leave it closed and [report the exact alert and download link](#reporting-a-problem).
+After trying to open the App, go to **System Settings → Privacy & Security → Open Anyway** and confirm only if you trust this copy. If the option is unavailable, contact the provider or your Mac administrator. [Apple’s instructions for opening an app](https://support.apple.com/102445)
+
+If macOS reports malware, says the App is damaged or will damage your computer, or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
 
 ### If a friend's link won't open
 
