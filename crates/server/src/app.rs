@@ -869,7 +869,7 @@ pub(crate) async fn serve_owned(
                             if let Err(error) = app.registry.lock().await.sites.set_quit_preference(QuitPreference::Quit) {
                                 view.feedback(
                                     terminal::Feedback::Error,
-                                    &format!("Save quit preference / 保存退出设置失败: {error:#}"),
+                                    &format!("Could not save quit preference / 保存退出设置失败: {error:#}"),
                                     false,
                                 );
                             }
