@@ -36,16 +36,43 @@ overflowing AU, in-flight D3D count or cause of decoder service falling behind.
 Report and primary-source links:
 `F:/Piik-build/evidence/round1240/obs-pacer/receiver-boundary-review.md`.
 
-Your CBR discriminator is prepared on the unchanged beta.149 trusted-click
-fixture and will run once Linux playback acceptance releases the host. Only
-OBS rate control changes to CBR 8 Mbps; GOP, picture, encoder and player stay
-the same. Pinned OBS NVENC uses a one-second VBV here, not a per-IDR ceiling.
+The CBR discriminator completed on unchanged beta.149 after the Linux run
+closed. OBS CBR 8 Mbps produced 600 frames in 20 seconds, 7.925 Mbps aggregate
+throughput and no skips; Chrome received 8.049 Mbps video. The selected video
+displayed the generated terrain and advanced to 18.499 seconds. No decode,
+generic-backlog or no-decodable warnings occurred, but the longest callback
+gap was still 604.2 ms. The final Native output remained Forward with an
+8.800 Mbps grant. Its largest sampled submitted AU was 813,626 bytes, with
+no matching keyframe receipt; this is not a measured IDR ceiling. The earlier
+CQP run's concurrent Linux work also excludes a quantitative cadence ranking.
+`F:/Piik-build/evidence/round1240/obs-pacer/playback/cbr8000/RESULT.md`
+contains the settings, actual output, picture, diagnostic and cleanup records.
+
+Only source rate control changed in this control; no candidate changed.
+Pinned OBS NVENC uses a one-second VBV here, not a per-IDR ceiling.
 Likewise, the current derived Windows encoder's CBR/low-latency settings do
 not by themselves prove a per-frame serialization bound. Keep that distinction
 when assessing a later derived-output control. No conversion trigger, pacing
 change or rate cap is accepted from the current evidence. Please assess the
 smallest next compatible-output decision with this narrower recovery path;
 a fixed eight-frame sender threshold would still be unjustified.
+
+### Firefox picture-proof correction
+
+The Linux actual-presentation check found a concrete shared-parser defect.
+Firefox 151's report contains inbound codecId, MID, trackIdentifier and decoded
+AV1 frames, plus codec records, but no inbound transportId or transport object.
+Our codec lookup required that unrelated transport record and produced no
+decoded-picture proof. The candidate decoded 415 to 512 frames but remained
+unselected, then retired while H264 continued playing.
+
+`574209921` resolves the report-local codecId directly for video proof and
+audio/video metrics, preserving type, MIME, track, MID and negotiated payload
+checks. This follows the W3C Stats codecId reference; it needs no browser
+special case. The real report shape reproduced the failure before the fix;
+35 focused checks passed afterward. The rebuilt Web is now going through
+one actual Firefox AV1 selection and Auto-return check with the existing
+Linux Native binary. No duplicate implementation or new broad audit is needed.
 
 Round 54 closes the launcher review; the title integration below is also
 complete. No further parallel work is needed on either.
