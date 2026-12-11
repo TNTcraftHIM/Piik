@@ -391,7 +391,7 @@ export const zh = {
   "screen.obsFailed": "OBS 输入失败",
   "screen.shareSettingsHelp": "调整你在{room}中的分享。",
   "screen.shareSettingsNext": "用于你接下来开始的分享。",
-  "screen.obsQualityHelp": "画质和声音在 OBS 中设置，观众的接收画质仍会自动适配。",
+  "screen.obsQualityHelp": "在 OBS 中调整分辨率、帧率、码率和声音。",
   "screen.obsSettings": "OBS 连接设置",
   "screen.copyManually": "请选中内容后手动复制。",
   "screen.obsLive": "正在分享 OBS 画面",

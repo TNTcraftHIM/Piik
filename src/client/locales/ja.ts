@@ -379,7 +379,7 @@ export const ja = {
   "screen.obsFailed": "OBS の入力に失敗しました",
   "screen.shareSettingsHelp": "{room}での自分の共有に適用します。",
   "screen.shareSettingsNext": "次回の共有開始時に使用します。",
-  "screen.obsQualityHelp": "映像と音声は OBS で設定します。配信は各視聴者の状況に応じて調整されます。",
+  "screen.obsQualityHelp": "解像度、フレームレート、ビットレート、音声は OBS で調整します。",
   "screen.obsSettings": "OBS 接続設定",
   "screen.copyManually": "値を選択して手動でコピーしてください。",
   "screen.obsLive": "OBS の出力を共有中",
