@@ -173,8 +173,9 @@ async function verifyLocalPackage(root, target, version, revision, temporaryRoot
     if (!appReady) {
       fail(`Packaged App discovery did not become ready${spawnFailure ? `: ${spawnFailure.message}` : ""}`);
     }
-    const request = async (path) => {
+    const request = async (path, headers) => {
       const response = await fetch(new URL(path, `${origin}/`), {
+        headers,
         signal: AbortSignal.timeout(2_000),
       });
       if (!response.ok) {
@@ -183,7 +184,7 @@ async function verifyLocalPackage(root, target, version, revision, temporaryRoot
       }
       return response;
     };
-    const identity = await (await request("/api/app-launcher")).json();
+    const identity = await (await request("/api/app-launcher", { "Sec-Fetch-Site": "same-origin" })).json();
     if (identity.version !== version || identity.revision !== revision)
       fail("Packaged App build identity mismatch");
     const html = await (await request("/app")).text();
@@ -274,6 +275,7 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
         }
         if (!ready) fail("LaunchServices App discovery did not become ready");
         const identity = await (await fetch(`${origin}/api/app-launcher`, {
+          headers: { "Sec-Fetch-Site": "same-origin" },
           signal: AbortSignal.timeout(2_000),
         })).json();
         if (identity.version !== version || identity.revision !== revision)

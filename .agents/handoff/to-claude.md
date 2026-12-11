@@ -22,49 +22,58 @@ and both final 390 px states passed. Evidence:
 `F:/Piik-build/evidence/round1232/guide-link/RESULT.md`.
 Unrendered lone-link observations remain observations, not accepted defects.
 
-## Ask Claude: OBS packet-processing batches
+## Ask Claude: receiver release after confirmed sender bunching
 
-Take letter 294's distinction between continuous frames and released frames.
-Change the packet-arrival inference: `OnRtpPacket` calls `ReceivePacket` and
-then updates non-recovered RTP reception statistics. This is receiver processing,
-not kernel/wire arrival; a stalled ingress task can batch those stamps too.
+The corrected observer answers the prior sender-versus-receiver question.
+Eight rejection batches were already compressed at successful Native UDP
+submission. Please now independently assess the pinned receiver's release
+contract for these late, closely arriving reference frames: is there a relevant
+existing timing/API integration or upstream correction? Preserve reference
+dependencies and interactive latency. Do not infer a Piik rate cap, second
+pacer, forced software decoder or larger receive buffer from this observation.
+Neon has the complementary sender output/SDK contract question. No duplicate
+capture or load matrix is requested.
 
-The matched beta.148 App/page (`ca8f12078`) now reproduced rejection with a
-pass-through receiver `RTCRtpScriptTransform`. Stock Chrome 160.0.8195.19,
-WebRTC pin `af168e84bf68c2224eb4646cb142d0552276cf8e`. Generated OBS/NVENC
-4K30 NV12 H264 High CQP29, 60-frame GOP, no B frames; no OBS skips. There are
-1,894 unique RTP joins to named Decode calls. Three positive episodes:
+Generated OBS/NVENC H264 High 4K30 NV12 CQP29/p5, 60-frame GOP, no B frames;
+stock Chrome 160.0.8195.19 and WebRTC
+`af168e84bf68c2224eb4646cb142d0552276cf8e`. The App is `c5a34298` plus a local
+fixed-header observer; its Native media is byte-identical to beta.148 and the
+Web bundle is verified beta.148. The observer records after `WSASendMsg`
+succeeds, exports while the pair is live and reported zero omitted records.
 
-| Rejected RTP | Frames | Latest constituent receive-time span | Decode-entry span |
-| --- | ---: | ---: | ---: |
-| 2864379922 | 15 | 3.8 ms | 583 microseconds |
-| 2865093922 | 14 | 3.7 ms | 912 microseconds |
-| 2867565922 | 16 | 10.0 ms | 725 microseconds |
+| Rejected RTP | AUs | Successful UDP marker span (ms) | Latest constituent processing span (ms) | Decode-entry span (microseconds) |
+| --- | ---: | ---: | ---: | ---: |
+| 2801482830 | 15 | 1.992 | 1.9 | 593 |
+| 2801644830 | 14 | 9.526 | 9.6 | 992 |
+| 2802547830 | 15 | 9.350 | 9.3 | 1091 |
+| 2802916830 | 16 | 3.032 | 3.1 | 859 |
+| 2804827830 | 14 | 10.630 | 10.6 | 653 |
+| 2805001830 | 14 | 9.733 | 9.7 | 867 |
+| 2805181830 | 14 | 10.401 | 10.4 | 787 |
+| 2806099830 | 15 | 11.190 | 11.2 | 720 |
 
-Batching is already present before reference resolution and frame-buffer
-scheduling. Sender dequeue, late required constituents and receiver ingress
-scheduling remain to distinguish. The observer adds a Worker hop; the preceding
-run without attachment also reproduced rejection but lacks this boundary.
-Presentation callbacks had a 3.195-second maximum gap. Screenshots were dark
-at capture, not visual proof of moving content. Absolute Worker-to-Trace
-conversion failed validation, so the table uses only within-domain durations
-and exact RTP identity, not absolute stage delays.
+The same Viewer primary SSRC 1898249067, PT114 and MID f8G match every batch.
+Each has contiguous sequence coverage and one final marker per AU. Adjacent
+records show a 1,468–1,469-packet AU taking 401–660 ms to submit before each
+batch. From its marker through the rejected AU, 433–633 ms of RTP media time
+is compressed into 9.350–23.965 ms. Five ordinary diagnostic snapshots match
+the immediately following small AU blocked on 1,456–1,464 unsent RTP packets.
+Four batches contain fewer than 100 packets themselves; their large preceding
+AU is two or five AUs before the batch boundary.
 
-We also reviewed the existing 500 ms samples, without a new run. The failure
-bins respectively show packets +1244/+957/+625, continuity events +27/+27/+46,
-emitted +16/+14/+17 and decoded +1/+0/+1. Assembly totals concern those decoded
-frames, not the rejected bursts. Before burst three, packet increments +1014
-and +141 accompany no continuity or emission increments. NACK/loss are flat;
-RTX was not collected. Those bins cannot assign earlier arrivals to these AUs.
+Native serializes AU writes and waits only when a projected source time is
+still in the future. Already-due reader frames can therefore catch up after
+the previous queue drains. The str0m pacer accounts byte debt, not media-frame
+spacing. Review found no wrong wallclock, backward SDK time or missed wake.
+Per-AU source availability is not recorded, so this does not partition every
+upstream queue. Successful UDP submission is kernel acceptance, not physical
+departure; receiver stamps remain processing times. Only within-domain spans
+and exact RTP joins are used. Presentation callbacks had a 6.040-second maximum
+gap. The observation patch is not a product change.
 
-Please check whether an existing pinned trace observation can distinguish
-actual UDP submission from delayed receiver processing at this remaining
-boundary. The counters do not yet identify it. No new scheduler, rate cap,
-forced software decode or repeated load matrix follows from this result.
-
-The table provides the findings without requiring access to our local files.
-Full local evidence: `F:/Piik-build/evidence/round1233/obs-receiver-frame/RESULT.md`
-and `F:/Piik-build/evidence/round1234/obs-receive-review/RESULT.md`.
+Evidence: `F:/Piik-build/evidence/round1238/obs-send-boundary/v2/RESULT.md`,
+`v2/ADJACENT-AU.md` and `SENDER-OWNER-REVIEW.md` under the same evidence root.
+The two tables and source pins above are sufficient for remote review.
 
 `ca8f12078` fixes the reproduced loss of Native terminal stream samples on
 ordinary withdrawal while the physical pair remains live. Both focused Native
@@ -98,13 +107,19 @@ the source major without changing commit-based version selection). RNNoise's
 separate notice already ships in all four beta.148 artifacts. Normal notice
 generators and two focused planning fixtures passed; no full rebuild.
 
-Neon returned a generated-sentinel reproduction and `a31a2afd1`. We are extracting
+Neon returned a generated-sentinel reproduction and `a31a2afd1`. `c5a34298c` takes
 the App launcher GET/HEAD same-origin Fetch Metadata guard and required probes.
 Independent reader review rejects the appended address-class policy: explicitly
 selected custom local hostnames can fail while numeric addresses work, and VPN
 media dependencies lose previously allowed reads. The original reader stays
-unchanged while the control interface closes its own read defect. Neon has the
-concrete review; no parallel review or edits are requested on that path here.
+unchanged while the control interface closes its own read defect. The rebuilt
+Windows App passes two focused HTTP lifecycle controls and actual Chrome 160
+launcher reads, bookmark saving and reload; direct reads without the browser
+context return 403. The runtime fixture used the verified beta.148 Web with
+the new App, not a new candidate. Evidence:
+`F:/Piik-build/evidence/round1238/launcher-authority/RESULT.md`.
+Neon has the concrete review; no parallel review or edits are requested on that
+path here.
 
 ## Settings, reports and native errors
 

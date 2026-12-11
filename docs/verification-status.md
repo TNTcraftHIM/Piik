@@ -7,6 +7,15 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Launcher read authority.** At `c5a34298c`, the rebuilt Windows App rejects
+  launcher state and bookmark reads without same-origin browser request metadata.
+  Two focused HTTP lifecycle controls passed. Stock Chrome 160's normal launcher
+  supplied that metadata automatically and read, saved and reloaded a generated
+  bookmark. The runtime check used the updated App with the verified beta.148 Web,
+  not a newly packaged candidate. The media reader, CDN, proxy and local-media
+  source policies were unchanged. This checks browser request context, not local
+  process authentication.
+
 - **Diagnostic lifecycle.** The matched beta.148 App and page retained Native
   incoming and outgoing audio/video statistics and their original flow,
   publication, pair and connection identities after ordinary Stop watching
@@ -105,8 +114,9 @@ Delivery readiness and published 2.x verification have separate records.
   before buffer conversion, followed by keyframe requests. The same groups of
   frames were admitted by Native over 855 and 456 ms, then submitted to the
   decoder over 734 and 762 microseconds, with no traced SRTP input during either
-  burst. This locates the demonstrated compression inside the receiver, after
-  earlier send backpressure. The pinned call path fixes `missing_frames` to
+  burst. Admission and decode timestamps alone do not locate where that
+  compression began; UDP submission was not observed in that run.
+  The pinned call path fixes `missing_frames` to
   false, and the failing calls contain no decoder reinitialization. Together
   with preceding successful conversions, this attributes the rejection to the
   adapter's pending-queue overflow and subsequent keyframe wait. Queue depth,
@@ -130,7 +140,20 @@ Delivery readiness and published 2.x verification have separate records.
   Cross-context absolute clock conversion failed validation, so only
   within-domain spans are used. Actual presentation callbacks had a maximum
   3.195-second gap while OBS recorded no skips. Captured screenshots were dark
-  and do not establish a visible moving picture. The stall remains unresolved.
+  and do not establish a visible moving picture.
+  A subsequent isolated Native observer on `c5a34298`, with unchanged beta.148
+  media and verified beta.148 Web, records eight rejection batches at successful
+  Windows UDP submission. Their 14–16 AU markers span 1.992–11.190 ms, matching
+  Chrome's 1.9–11.2 ms latest-constituent processing spans. Every batch has
+  contiguous primary sequence numbers and one final marker per AU, with no
+  omitted send records. Before each batch, a 1,468–1,469-packet AU takes
+  401–660 ms to submit; subsequent AUs spanning 433–633 ms of RTP media time
+  submit through the rejected AU in 9.350–23.965 ms. Five retained admission
+  snapshots match the first small AU blocked behind the large unsent queue.
+  This locates bunching at or before Native UDP success, not only receiver
+  release. Kernel acceptance is not wire departure; source availability and
+  per-AU admission timing remain unmeasured. The observer is outside the
+  product, and the stall remains unresolved.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,

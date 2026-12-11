@@ -108,8 +108,9 @@
 .c3-other-activity { display: flex; align-items: center; gap: 8px; min-width: 0; padding-block: 4px; }
 .c3-activity-description > .c3-settings-error { grid-column: 1 / -1; }
 .c3-other-activity > svg, .c3-other-activity > .lr-btn { flex: none; }
-.c3-other-activity > .c3-activity-description { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 6px; align-items: baseline; flex: 1; min-width: 0; }
+.c3-other-activity > .c3-activity-description { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 6px; align-items: baseline; flex: 1; min-width: 0; }
 .c3-other-activity small, .c3-activity-room { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
+.c3-other-activity small { min-width: 0; overflow-wrap: anywhere; }
 .c3-other-activity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-other-activity strong, .c3-activity-room { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-activity-room { grid-column: 1 / -1; }

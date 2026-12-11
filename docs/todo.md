@@ -46,12 +46,6 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
-- [ ] **Media-reader control authority.** Close the protected App launcher read
-  path at its control-interface owner. Verify the correction through the
-  unchanged media reader with generated sentinel data and an actual launcher
-  browser. Preserve cross-origin CDN media and explicitly selected local,
-  LAN and VPN sources; network-address classification does not by itself define
-  their read authority. Complete this review before public release.
 - [ ] **Diagnostic field coverage.** Extend the
   [matched local lifecycle](./verification-status.md#current-evidence) to
   retained preparation grants and independent network paths.
@@ -88,6 +82,10 @@ independent networks continue under [Next](#next).
   Field-test external-video conversion across quiet scenes and rate changes
   with the corrected SDK demand path. Keep measured ingress, exploratory demand
   and encoder allocation distinct.
+  Resolve the reproduced OBS send-queue drain followed by clustered frame
+  submissions and decoder rejection. The successful-UDP boundary is measured;
+  distinguish source availability and output admission before selecting a
+  correction at the existing pacing or playback owner.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
