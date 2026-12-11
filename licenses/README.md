@@ -25,12 +25,11 @@ its unbundled GStreamer, Portal, PipeWire and encoder services through
 ## Independent Tunnel And Source Attribution
 
 The [pinned source index](./upstream.json) records exact commits and SHA-256
-values for Cloudflared, the retained WebRTC SDK and npm packages missing license
+values for Cloudflared, pinned native/JVM runtimes and packages missing license
 files. Retained texts normalize line endings and incidental whitespace only.
 Cloudflared's text includes its root and dependency LICENSE, COPYING and NOTICE
 files, including platform variants; regenerate its inventory with `go mod vendor`
-at the pinned upstream revision. The protobuf text retains Google's BSD varint
-attribution. The [Android Cloudflared owner](../mobile/cloudflared/README.md)
+at the pinned upstream revision. The [Android Cloudflared owner](../mobile/cloudflared/README.md)
 describes its independent Go module/toolchain and local overlays.
 
 Published 2.x attribution remains with its immutable sources
@@ -41,4 +40,4 @@ and matching release artifacts.
 Copied or modified upstream files retain attribution, as the MIT and Apache-2.0
 notice conditions require, and mark their changes, as Apache-2.0 section 4
 requires of modified files. Update the
-corresponding pinned text/index when a retained runtime or fixture SDK changes.
+corresponding pinned text/index when a pinned dependency or retained runtime changes.
