@@ -113,6 +113,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["voice_noise_processing_failed"], "voice.noise.failed"],
   [["voice_noise_processing_unsupported"], "voice.noise.unsupported"],
   [["voice_gate_failed"], "voice.mode.failed"],
+  [["voice_microphone_secure_context_required"], { message: "voice.error.microphoneUnavailable", topic: "permissions" }],
   [["voice_microphone_permission_denied", "microphone_authorization_cancelled"], { message: "voice.error.microphoneDenied", topic: "permissions" }],
   [["unsupported_encoding_execution", "capture_encoding_unsupported"], { message: "channel.error.captureEncodingUnsupported", topic: "shareStart" }],
   [["capture_codec_unsupported"], { message: "channel.error.captureCodecUnsupported", topic: "shareStart" }],
@@ -137,21 +138,10 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [/disconnect|closed|offline/i, "channel.error.disconnected", true],
 ];
 
-function isInsecureContext(): boolean {
-  return typeof window !== "undefined" && window.isSecureContext === false;
-}
-
 export function channelErrorCopy(code: string | null | undefined, fallback: CopyKey = "channel.error.actionFailed") {
   if (!code) return null;
   const rule = errorRules.find(([codes]) => codes instanceof RegExp ? codes.test(code) : codes.includes(code));
   const copy = rule?.[1] ?? fallback;
-  if (typeof copy === "object" && copy.topic === "permissions" && isInsecureContext()) {
-    const message: CopyKey = copy.message === "voice.error.microphoneDenied"
-      ? "voice.error.microphoneUnavailable"
-      : "channel.error.deviceAccessSecureContext";
-    const diagnosis: ChannelDiagnosis = { ...copy, message };
-    return { code, message: diagnosis.message, diagnosis, connectionHelp: rule?.[2] === true };
-  }
   return { code, message: typeof copy === "object" ? copy.message : copy,
     diagnosis: typeof copy === "object" ? copy : null, connectionHelp: rule?.[2] === true };
 }

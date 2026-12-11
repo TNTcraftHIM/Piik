@@ -762,7 +762,6 @@ export const zh = {
   "channel.error.sessionExpired": "上一次连接已超时。",
   "channel.error.forbidden": "此操作需要由负责人完成。",
   "channel.error.deviceAccessDenied": "设备访问未获允许，请检查浏览器或系统设置。",
-  "channel.error.deviceAccessSecureContext": "当前页面不是受信任的 HTTPS 地址，浏览器会阻止访问麦克风、摄像头或屏幕。请通过 HTTPS 或本机地址打开。",
   "channel.error.roomCommunicationFailed": "房间通信未能完成，请重试。",
   "channel.error.incompleteHistory": "聊天记录接收不完整，请重新加载。",
   "channel.error.messageUnavailable": "原消息已不可用。",

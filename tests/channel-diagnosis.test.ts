@@ -152,6 +152,7 @@ describe("diagnosis using the current operation", () => {
   });
 
   it.each([
+    [["voice_microphone_secure_context_required"], "voice.error.microphoneUnavailable", "permissions"],
     [["voice_microphone_permission_denied", "microphone_authorization_cancelled"], "voice.error.microphoneDenied", "permissions"],
     [["permission", "denied", "NotAllowedError", "permission_denied_request_timeout"], "channel.error.deviceAccessDenied", "permissions"],
     [["capture_failed"], "channel.error.captureFailed", "shareStart"],
@@ -170,14 +171,14 @@ describe("diagnosis using the current operation", () => {
     }
   });
 
-  it("distinguishes insecure HTTP contexts for permission errors", () => {
+  it("keeps permission errors tied to their producer on an insecure page", () => {
     vi.stubGlobal("window", { isSecureContext: false });
     try {
-      expect(channelErrorCopy("voice_microphone_permission_denied")?.diagnosis).toEqual({
-        message: "voice.error.microphoneUnavailable", topic: "permissions",
+      expect(channelErrorCopy("microphone_authorization_cancelled")?.diagnosis).toEqual({
+        message: "voice.error.microphoneDenied", topic: "permissions",
       });
       expect(channelErrorCopy("NotAllowedError")?.diagnosis).toEqual({
-        message: "channel.error.deviceAccessSecureContext", topic: "permissions",
+        message: "channel.error.deviceAccessDenied", topic: "permissions",
       });
     } finally {
       vi.unstubAllGlobals();
