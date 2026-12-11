@@ -138,17 +138,17 @@ export const sectionAnchors = {
   ],
   "deployment.md": [
     ["server-release-and-recovery", "服务端部署与恢复"],
-    ["open-the-site-as-its-owner", null, ["open-the-channel-as-its-owner", null]],
-    ["release-boundary", null],
-    ["managed-one-click-hosting", null],
-    ["flyio-candidate", null],
-    ["build-host", null],
-    ["update-check", null],
-    ["keep-2x-and-30-installations-separate", null],
-    ["atomic-cutover", null],
-    ["persistent-state", null],
-    ["postflight", null],
-    ["recovery", null]
+    ["open-the-site-as-its-owner", "以频道所有者身份打开频道", ["open-the-channel-as-its-owner", "以频道所有者身份打开频道"]],
+    ["release-boundary", "发布边界"],
+    ["managed-one-click-hosting", "托管平台一键部署"],
+    ["flyio-candidate", "flyio-候选方案"],
+    ["build-host", "构建主机"],
+    ["update-check", "更新检查"],
+    ["keep-2x-and-30-installations-separate", "隔离-2x-与-30-部署"],
+    ["atomic-cutover", "原子切换"],
+    ["persistent-state", "持久状态"],
+    ["postflight", "发布后验收"],
+    ["recovery", "恢复与回滚"]
   ],
   "translating.md": [
     ["help-translate-piik", "参与-piik-翻译"],

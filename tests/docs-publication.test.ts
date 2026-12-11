@@ -75,10 +75,6 @@ describe("reader documentation publication", () => {
     expect(links.some(url => url.search && url.hash)).toBe(true);
     for (const url of links) {
       const fragment = url.hash.slice(1);
-      if (url.pathname.endsWith("/self-hosting.html")) {
-        expect(fragment).toBe("optional-media-fallback");
-        continue;
-      }
       const path = url.pathname.slice("/docs/".length).replace(/\.html$/, ".md");
       expect(pages.find(page => page.path === path)?.anchors.get(fragment), url.href).toBe(fragment);
     }
