@@ -369,7 +369,7 @@ describe("App-default visible profile", () => {
       await act(() => dispatch("click", trigger!));
       const dialog = container.getElementsByTagName("dialog")[0];
       expect(dialog).toBeDefined();
-      expect(dialog.textContent).toContain("Used when joining new channels approved for this App");
+      expect(dialog.textContent).toContain("Used when you join a new channel. Your profiles in existing channels stay unchanged.");
       const input = dialog.getElementsByTagName("input")[0];
       expect(input).toBeDefined();
       const form = dialog.getElementsByTagName("form")[0];
