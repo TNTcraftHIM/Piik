@@ -11,9 +11,13 @@ Delivery readiness and published 2.x verification have separate records.
   keep fallback playback selected through repeated direct-pair failures and
   promote a later success only after receiver proof. They also cover overlapping
   screen subscriptions and retirement when the recovery demand ends.
-  The affected Core library and service-transit tests were rebuilt; these
-  deterministic controls do not establish live RTC or independent-network
-  presentation.
+  The affected Core library and service-transit tests were rebuilt.
+  The matched beta.146 Linux package then retained Server playback during an
+  actual Browser direct-pair failure under a controlled UDP filter. After its
+  removal, a new direct pair connected in 5.56 seconds and decoded in 6.32.
+  That candidate decoded 239 frames but did not report switch readiness before
+  withdrawal; the Server route kept playing. This establishes live RTC retry,
+  not completed promotion, Server retirement or independent-network recovery.
 
 - **Oversized H264 delivery.** At `9a42050ff`, two Windows Apps and stock
   Chrome 160 replayed the 2,786,375-byte H264 input through the real OBS/WHIP
@@ -52,6 +56,15 @@ Delivery readiness and published 2.x verification have separate records.
   Viewer presented within 530 ms of Watch and had no picture interval above
   44 ms. It did not reproduce
   the earlier startup pause, so the new facts do not establish that pause's cause.
+  In matched beta.146, generated 4K30 CQP29 OBS input also produced actual
+  NVIDIA re-encoding with finite grants. OBS recorded no rendering, encoding
+  or output skips, but independent Chrome had 1.771- and 1.931-second motion
+  gaps. During the first, the Native reader had ready frames behind an unsent
+  RTP batch while source and local output continued. During the start of the
+  second, Native submissions and Chrome's complete received frames advanced
+  while decoding held. These are distinct observations, not a single established
+  cause, proof of mandatory compatibility conversion, or reproduction of the
+  older field report's long freezes.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
