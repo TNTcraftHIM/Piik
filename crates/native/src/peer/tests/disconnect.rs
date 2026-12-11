@@ -773,6 +773,12 @@ async fn runtime_notify_network_change_triggers_online_ice_restart_and_signaling
 
     let mut left_runtime = Runtime::new(None);
     left_runtime.test_binds = Some(&["127.0.0.1:0"]);
+    #[cfg(not(target_os = "android"))]
+    {
+        left_runtime.test_interfaces = Some(n0_watcher::Watchable::new(
+            netwatch::interfaces::State::fake(),
+        ));
+    }
     let right_runtime = Runtime::ipv4_loopback();
     let mut net_changes = left_runtime.network_changes();
 
@@ -780,6 +786,13 @@ async fn runtime_notify_network_change_triggers_online_ice_restart_and_signaling
     let (left, mut left_events) = endpoint(&left_runtime, pair).await?;
     let (right, mut right_events) = endpoint(&right_runtime, pair).await?;
     let (send, receive) = open(&left, &right, &mut right_events).await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while left.call(|e| Ok(e.state.load(Ordering::Acquire) != PeerState::Connected as u8)).await? {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
     while left_events.try_recv().is_ok() {}
     let ufrag_before = left
         .call(|e| Ok(e.rtc.direct_api().local_ice_credentials().ufrag))
