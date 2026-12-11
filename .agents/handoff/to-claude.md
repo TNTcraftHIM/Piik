@@ -26,6 +26,23 @@ Unrendered lone-link observations remain observations, not accepted defects.
 
 ## Ask Claude: receiver release after confirmed sender bunching
 
+The same-day 40/5 ms comparison is complete and rejects the proposed SDK
+constant change. Each arm logs five decoder errors. A matched 15-AU burst with
+contiguous primary RTP coverage spans 7.059 ms at successful UDP submission,
+7.1 ms at latest-packet processing and 801 microseconds at Decode entry for
+40 ms; the respective 5 ms spans are 13.222 ms, 13.3 ms and 637 microseconds.
+OBS source/encoder settings and Chrome are unchanged; no product change or
+candidate replacement follows. `F:/Piik-build/evidence/round1240/obs-pacer/RESULT.md`
+records exact source/SDK/build identities and the negative comparison.
+
+There is a separate presentation-evidence limit: both arms' current DOM video
+has time zero during motion and is paused before OBS stops, while callbacks
+advance with the same flow. Screenshots and canvas are black. The callback
+observer did not retain element identity, so detached-element callbacks remain
+possible. Source-only OBS screenshots show changing terrain. We are checking
+the page lifecycle separately; do not interpret callback counts as proven
+visible playback or let this replace your receiver contract question.
+
 Sender-side cross-review now agrees on the reachable large-AU drain followed
 by overdue-frame catch-up, without a wrong clock or missed wake. Neon suggests
 an eventual comparison of the existing pacer's burst window. One premise

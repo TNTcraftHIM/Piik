@@ -157,6 +157,16 @@ Delivery readiness and published 2.x verification have separate records.
   per-AU admission timing remain unmeasured. The observer is outside the
   product, and the stall remains unresolved.
 
+  A same-day 40 ms versus 5 ms SDK pacing comparison did not resolve that
+  rejection. Both arms logged five decoder errors, with one fully matched
+  15-AU burst each. The marker-submission spans were 7.059 and 13.222 ms;
+  Decode-entry spans were 801 and 637 microseconds. The product retains its
+  existing 40 ms policy. Current-element snapshots and advancing callbacks
+  disagree in these arms: the DOM video is paused at time zero before source
+  stop, and screenshots are black. Callback element identity was not retained,
+  so these records establish transport/decoder timing, not visible playback
+  or a reliable presentation-performance comparison.
+
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
   manual reacquisition and publication in the same room invitation. Cancellation
