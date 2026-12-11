@@ -57,10 +57,8 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
     : diagnosis;
   const details: CopyKey[] = [];
   if (admitted && !playbackFailed) details.push("diagnosis.roomAdmitted");
-  if (!playbackFailed && udpPreparation) details.push(udpPreparationCopy[udpPreparation]);
-  if (routeFailed) details.push("diagnosis.pictureRouteFailed");
-  if (playbackFailed) details.push("diagnosis.picturePlaybackFailed");
-  if (stage?.peer === "site") details.push("diagnosis.viaSiteForwarding");
+  if (!playbackFailed && udpPreparation && !udpUnsuccessful) details.push(udpPreparationCopy[udpPreparation]);
+  if (stage?.peer === "site") details.push("connection.siteForwarding");
   if (!playbackFailed && stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
   if (!asked && !early) return null;
   return <>

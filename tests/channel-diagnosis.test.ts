@@ -308,7 +308,6 @@ describe("diagnosis using the current operation", () => {
       expect(text).toContain(t("en", "diagnosis.enableForwarding"));
       expect(text).toContain(t("en", "host.details"));
       expect(text).toContain(t("en", "diagnosis.roomAdmitted"));
-      expect(text).toContain(t("en", "diagnosis.pictureRouteFailed"));
       const links = Array.from(dialog.getElementsByTagName("a")).map(node => node.getAttribute("href"));
       expect(links).toContain("/docs/network.html#campus-networks-and-strict-nat");
     } finally {
