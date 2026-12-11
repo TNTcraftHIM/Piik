@@ -383,19 +383,16 @@ impl Shortcut {
     pub fn key(&self) -> Option<u8> { Some(self.key) }
 
     pub fn new(key: u8) -> Result<Self> {
-        ensure!(CGPreflightPostEventAccess(), "input_permission_required");
+        ensure!(
+            CGPreflightPostEventAccess() || CGRequestPostEventAccess(),
+            "input_permission_required"
+        );
         Ok(Self { key, held: false })
     }
     pub fn pressed(&mut self) -> bool {
         let down = |key| CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, key);
         let key = keyboard::scan(&format!("F{}", self.key)).unwrap();
-        let pressed = (down(59) || down(62))
-            && (down(58) || down(61))
-            && !down(54)
-            && !down(55)
-            && !down(56)
-            && !down(60)
-            && down(key);
+        let pressed = (down(59) || down(62)) && (down(58) || down(61)) && down(key);
         let rising = pressed && !self.held;
         self.held = pressed;
         rising
