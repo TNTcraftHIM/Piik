@@ -65,7 +65,7 @@ pub fn dealt_targets<E>(
 }
 
 /// Bit-reversed stratified permutation covering `[low..=high]` exactly once with even early density.
-fn block_order(low: u16, high: u16, start: u16) -> Vec<u16> {
+fn block_order(low: u16, high: u16, start: u16, cap: usize) -> Vec<u16> {
     if low > high {
         return Vec::new();
     }
@@ -76,11 +76,12 @@ fn block_order(low: u16, high: u16, start: u16) -> Vec<u16> {
     let pow2 = len.next_power_of_two();
     let shift = u32::BITS - pow2.trailing_zeros();
     let rot = u32::from(start) % len;
-    let mut out = Vec::with_capacity(len as usize);
+    let mut out = Vec::with_capacity(cap.min(len as usize));
     for index in 0..pow2 {
         let slot = index.reverse_bits() >> shift;
         if slot < len {
             out.push(low + ((slot + rot) % len) as u16);
+            if out.len() == cap { break; }
         }
     }
     out
@@ -96,18 +97,17 @@ pub fn focused_block_prefix(block: PortBlock, max_ports: u16, start: u16) -> Vec
     }
     let obs_low = block.observed_low.max(block.low).min(block.high);
     let obs_high = block.observed_high.max(obs_low).min(block.high);
-    let mut out = block_order(obs_low, obs_high, start);
+    let mut out = block_order(obs_low, obs_high, start, cap);
     if out.len() >= cap {
-        out.truncate(cap);
         return out;
     }
     let left = if block.low < obs_low {
-        block_order(block.low, obs_low - 1, start.wrapping_add(1))
+        block_order(block.low, obs_low - 1, start.wrapping_add(1), cap - out.len())
     } else {
         Vec::new()
     };
     let right = if obs_high < block.high {
-        block_order(obs_high + 1, block.high, start.wrapping_add(2))
+        block_order(obs_high + 1, block.high, start.wrapping_add(2), cap - out.len())
     } else {
         Vec::new()
     };

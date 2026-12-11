@@ -521,7 +521,7 @@ impl SurveyReading {
             Err(Unusable::AddressesDiffer) => return Observation::MultipleAddresses { endpoints: endpoints.clone() },
             _ => {}
         }
-        let block = piik_nat::mapping::port_block(samples).map(|b| piik_core::wire::UdpPortBlock {
+        let block = piik_nat::plan::port_block(samples, RANDOM_TARGETS as u16).map(|b| piik_core::wire::UdpPortBlock {
             low: b.low, observed_low: b.observed_low, observed_high: b.observed_high, high: b.high,
         });
         Observation::Irregular { block, address, observed_ports }
@@ -668,14 +668,18 @@ impl ProbePlan {
                 // endpoints measured on that socket are tried before the range.
                 let early_targets = if multiple { endpoints } else { Vec::new() };
                 let mut targets = if multiple { early_targets.clone() } else { named.iter().flat_map(Window::ports).map(at).collect() };
+                let range = search_targets(&addresses)?;
                 if let Observation::Irregular { block: Some(b), .. } = remote {
                     let block = piik_nat::mapping::PortBlock {
                         low: b.low, observed_low: b.observed_low, observed_high: b.observed_high, high: b.high,
                     };
                     targets.extend(piik_nat::search::focused_block_prefix(block, piik_nat::plan::NAMED_PACKETS, 0)
                         .into_iter().map(at));
+                    let focused: std::collections::HashSet<_> = targets.iter().copied().collect();
+                    targets.extend(range.into_iter().filter(|target| !focused.contains(target)).take(RANDOM_TARGETS - focused.len()));
+                } else {
+                    targets.extend(range);
                 }
-                targets.extend(search_targets(&addresses)?);
                 Self { targets, early_targets, random: Some(RandomRole::Search) }
             }
             Some(Part::Pool { port }) => Self {
@@ -3196,19 +3200,20 @@ pub(super) mod tests {
             Sample {
                 socket: (i / 3) as u16, local_port: 50000 + (i / 3) as u16,
                 observer: SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 1 + (i % 3) as u8), 3478),
-                sent_ms: i * 20, mapped: SocketAddrV4::new(address, 40523 + ((state >> 33) % 1024) as u16),
+                sent_ms: i * 20, mapped: SocketAddrV4::new(address, 40523 + ((state >> 33) % 4096) as u16),
             }
         }).collect();
         let endpoints: Vec<_> = samples[..3].iter().map(|sample| sample.mapped).collect();
-        assert!(piik_nat::mapping::port_block(&samples[..7]).is_none());
+        assert!(piik_nat::plan::port_block(&samples[..7], RANDOM_TARGETS as u16).is_none());
         let reading = SurveyReading::Varying { samples, endpoints: endpoints.clone(), began: Instant::now() };
         let remote: Observation = serde_json::from_slice(&serde_json::to_vec(&reading.classify())?)?;
         let Observation::Irregular { block: Some(block), .. } = &remote else { panic!("{remote:?}") };
         assert_eq!(remote.observed_endpoints(), endpoints);
         let stable = Observation::Stable { address: Ipv4Addr::new(203, 0, 113, 8), port: 42000 };
         let plan = ProbePlan::new(&stable, &remote)?;
-        let prefix_len = plan.targets.len() - RANDOM_TARGETS;
-        assert_eq!(prefix_len, usize::from(piik_nat::plan::NAMED_PACKETS));
+        assert_eq!(plan.targets.len(), RANDOM_TARGETS);
+        assert_eq!(plan.targets.iter().collect::<HashSet<_>>().len(), RANDOM_TARGETS);
+        let prefix_len = usize::from(piik_nat::plan::NAMED_PACKETS);
         assert!(plan.targets[..prefix_len].iter().all(|target| (block.low..=block.high).contains(&target.port())));
         let unfocused = Observation::Irregular {
             address, observed_ports: endpoints.iter().map(SocketAddrV4::port).collect(), block: None,
@@ -3216,9 +3221,9 @@ pub(super) mod tests {
         let baseline = ProbePlan::new(&stable, &unfocused)?;
         assert_eq!(baseline.targets.len(), RANDOM_TARGETS);
         assert!(baseline.targets[..prefix_len].iter().any(|target| !(block.low..=block.high).contains(&target.port())));
-        // A stale hint can miss every socket. A disjoint pool occupying one complete
-        // full-range stratum still receives a request within the original range budget.
-        let missed_hint_pool = 1024..1087;
+        // A stale hint can miss every socket. A disjoint 256-port pool still receives
+        // a request from the remaining stratified whole-range searches.
+        let missed_hint_pool = 1024..1280;
         assert!(!plan.targets[..prefix_len].iter().any(|target| missed_hint_pool.contains(&target.port())));
         assert!(plan.targets[prefix_len..].iter().any(|target| missed_hint_pool.contains(&target.port())));
         assert!(matches!(ProbePlan::new(&remote, &stable)?.random, Some(RandomRole::Pool { .. })));
@@ -4119,7 +4124,7 @@ pub(super) mod tests {
                     assert!(windows.iter().any(|window| window.holds(65534)), "{windows:?}");
                     assert!(windows.iter().any(|window| window.holds(1024)), "{windows:?}");
                 }
-                ("a counter for each destination" | "draws", Observation::Irregular { .. }, _) => {}
+                ("a counter for each destination" | "draws", Observation::Irregular { block: None, .. }, _) => {}
                 _ => panic!("{name}: {observation:?}"),
             }
             assert!(retained.is_some());

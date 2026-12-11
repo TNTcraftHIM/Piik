@@ -964,7 +964,7 @@ impl UdpObservation {
                     })
             }
             Self::Irregular { block, .. } => block.is_none_or(|b| b.low >= 1024 && b.low <= b.observed_low
-                && b.observed_low <= b.observed_high && b.observed_high <= b.high && b.high - b.low < 2048),
+                && b.observed_low <= b.observed_high && b.observed_high <= b.high),
             Self::MultipleAddresses { .. } | Self::Unknown => false,
         }
     }

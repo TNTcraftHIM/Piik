@@ -5321,7 +5321,7 @@ fn udp_observation_preserves_port_bounds_in_both_directions() {
         json!({"kind":"observed","address":"203.0.113.5"})).is_err());
     for (low, observed_low, observed_high, high) in [
         (1023, 1100, 1200, 1300), (2001, 2000, 2100, 2200), (2000, 2100, 2050, 2200),
-        (2000, 2100, 2200, 2199), (2000, 2100, 2200, 4048),
+        (2000, 2100, 2200, 2199),
     ] {
         let block = piik_core::wire::UdpPortBlock { low, observed_low, observed_high, high };
         assert!(!UdpObservation::Irregular { block: Some(block), observed_ports: vec![2100], address }.valid());

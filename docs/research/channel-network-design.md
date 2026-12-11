@@ -836,7 +836,9 @@ outcome, without a separate deadline that cancels its still-active survey.
 The same plan selects each side's work: retained endpoints send to each other;
 a retained endpoint searches a varying peer's named windows or its survey's
 cross-address-validated port block first, then the stratified range, while that
-peer opens a pool toward the retained tuple. The block guides only the search.
+peer opens a pool toward the retained tuple. Block searches share the existing
+1,024-target budget between at most 256 focused probes and the remaining
+stratified probes across the whole port range.
 Two peers with named ports open sockets toward each other's meeting port.
 When no predictive plan applies to valid observations, both peers keep their
 survey sockets and check the measured endpoints using the existing authenticated
