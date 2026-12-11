@@ -203,17 +203,19 @@ deployed frontend requires no Node runtime.
 ### Native outbound proxies
 
 Native channel verification, release metadata, watch-media HTTP requests, room
-signaling and TURN TCP/TLS streams use HTTP(S) proxies from `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
+signaling and TURN TCP/TLS streams use HTTP(S) or SOCKS5 proxies from `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
 (with lowercase variants) and the matcher's `NO_PROXY` exclusions. Secure
 signaling uses the HTTPS proxy setting. Windows also reads an enabled manual
 proxy with one server address and supported override entries. PAC, per-scheme
-Windows server lists, the Windows `<local>` token and SOCKS are outside this
+Windows server lists and the Windows `<local>` token are outside this
 support.
 
-TURN stream proxy selection uses the configured TURN hostname; CONNECT targets
-its locally resolved endpoint, and TURN TLS still verifies that hostname.
+Use `socks5://` for local destination DNS or `socks5h://` for proxy-side DNS.
+TURN stream proxy selection uses the configured TURN hostname. HTTP(S) and
+`socks5://` connect to a locally resolved endpoint; `socks5h://` passes the
+hostname to the proxy without local resolution. TURN TLS verifies the original
+hostname in either case.
 A proxy refusal fails that connection rather than retrying it directly.
-TURN names resolvable only by the proxy remain unsupported by this path.
 
 Loopback URLs connect directly. The Server's connection to its own listener
 also connects directly when bound to an explicit LAN address. Browser and
