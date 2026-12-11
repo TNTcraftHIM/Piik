@@ -52,7 +52,12 @@ file_count="$(sed -n 's|^  "fileCount": \([0-9]\{1,\}\),\{0,1\}$|\1|p' "$descrip
 main_asset="$(descriptor_text mainAsset)"
 
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-[[ "$version" = development || "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+validate_version() {
+  local number='0|[1-9][0-9]*'
+  local identifier="($number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+  [[ "$version" = development || "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-$identifier(\.$identifier)*)?$ ]]
+}
+validate_version
 [[ "$release_id" =~ ^[0-9a-f]{7}$ ]]
 test "$release_id" = "${revision:0:7}"
 validate_artifact_names() {
@@ -204,10 +209,21 @@ test "$(dirname -- "$(realpath -m -- "$stage")")" = "$release_root"
 chmod 0755 "$stage"
 tar --no-same-owner --no-same-permissions -xzf "$artifact" -C "$stage"
 
+validate_manifest_paths() {
+  local tab=$'\t' path
+  if grep -qEv "^[0-9a-f]{64}${tab}[0-9]+${tab}(LICENSE|REVISION|THIRD-PARTY-NOTICES\.txt|piik-server|web/[A-Za-z0-9_.@/-]+)$" "$manifest"; then
+    return 63
+  fi
+  while IFS="$tab" read -r _ _ path; do
+    case "/$path/" in
+      *'/../'*|*'/./'*|*'//'*) printf 'invalid manifest path: %s\n' "$path" >&2; return 63 ;;
+    esac
+  done < "$manifest"
+}
 tab=$'\t'
 if [ -n "$(tail -c 1 "$manifest")" ]; then exit 61; fi
 if grep -qEv "^[0-9a-f]{64}${tab}[0-9]+${tab}[^${tab}]*$" "$manifest"; then exit 62; fi
-if grep -qEv "^[0-9a-f]{64}${tab}[0-9]+${tab}(LICENSE|REVISION|THIRD-PARTY-NOTICES\.txt|piik-server|web/[A-Za-z0-9_./-]+)$" "$manifest"; then exit 63; fi
+if ! validate_manifest_paths; then exit 63; fi
 if [ -n "$(cut -f3 "$manifest" | sort | uniq -d)" ]; then exit 64; fi
 if [ "$(wc -l < "$manifest")" -ne "$file_count" ]; then exit 65; fi
 if [ -n "$(find "$stage" -type l)" ]; then exit 66; fi
@@ -215,9 +231,6 @@ if [ -n "$(find "$stage" -type f -printf '%D:%i\n' | sort | uniq -d)" ]; then ex
 if [ -n "$(find "$stage" ! -type f ! -type d ! -type l)" ]; then exit 68; fi
 if [ "$(find "$stage" -type f | wc -l)" -ne "$file_count" ]; then exit 69; fi
 while IFS="$tab" read -r _ size path; do
-  case "/$path/" in
-    *'/../'*|*'/./'*|*'//'*) printf 'invalid manifest path: %s\n' "$path" >&2; exit 63 ;;
-  esac
   test "$(stat -c '%s' "$stage/$path")" = "$size" || exit 70
 done < "$manifest"
 if ! awk -F'\t' '{ printf "%s  %s\n", $1, $3 }' "$manifest" | (cd "$stage" && sha256sum -c --strict --quiet -); then exit 70; fi

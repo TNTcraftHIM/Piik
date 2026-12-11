@@ -2,9 +2,16 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { snapshotSchema, type ChannelMessage, type StoredMessage } from '../src/client/channel/protocol';
+import type {
+  ProfileUpdate as SdkProfileUpdate,
+  StoredMessage as SdkStoredMessage,
+  TextMessageEdit as SdkTextMessageEdit,
+} from '../crates/browser/node/index';
 
 test('Node text conversation ignores unrelated media descriptions and retains delivery checks', async () => {
   const rust = await import('../crates/browser/pkg/piik_browser.js');
@@ -24,6 +31,7 @@ test('Node text conversation ignores unrelated media descriptions and retains de
   let editOutcome: object | undefined;
   let futureDelete: object | undefined;
   let heldHistory: (() => void) | undefined;
+  let onHeldChat: (() => void) | undefined;
   const firstLive = new Promise<ChannelMessage>(resolve => client.once('ready', () => client.once('live', resolve)));
   client.on('live', value => live.push(value));
   server.on('connection', (socket, request) => socket.on('message', raw => {
@@ -104,6 +112,7 @@ test('Node text conversation ignores unrelated media descriptions and retains de
               reply({ type: 'confirmed', message: storedMessage, inserted: true });
             } else {
               expect(request.command).toMatchObject({ type: 'chat', text: 'notice', attachments: [] });
+              if (onHeldChat) { onHeldChat(); onHeldChat = undefined; return; }
               reply({ type: 'confirmed', message: { ...storedMessage, text: 'notice' }, inserted: true });
               reply({ type: 'live_message', message: { ...message, text: 'live' } }, 'notice');
             }
@@ -168,13 +177,14 @@ test('Node text conversation ignores unrelated media descriptions and retains de
       expect(commands.filter(command => command === 'join')).toHaveLength(1);
       expect(client.summary()).toMatchObject({ reading: true, bindingId: binding });
     }
-    // A receipt can arrive during the old socket's closing handshake.
+    // Explicit reconnect terminates the replaced socket and rejects pending commands without replay.
+    const arrived = new Promise<void>(resolve => { onHeldChat = resolve; });
     const send = client.chat('notice');
-    const reconnect = client.reconnect();
-    const [result] = await Promise.allSettled([send, reconnect]);
-    await reconnect;
-    expect(result).toMatchObject({ status: 'fulfilled', value: { id: message.id } });
-    expect(receipts).toHaveLength(1);
+    await arrived;
+    const sendRejected = expect(send).rejects.toThrow('disconnected');
+    await client.reconnect();
+    await sendRejected;
+    expect(receipts).toEqual([]);
     expect(live.filter(entry => entry.text === 'live')).toHaveLength(1);
     await client.stop();
     expect(commands).toEqual(['join', 'browse', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'conversation', 'join', 'browse', 'leave']);
@@ -574,5 +584,125 @@ test('text message reactions use Core counted-history nonce semantics', async ()
     await client.stop(); room.free();
     for (const socket of server.clients) socket.terminate();
     await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('reconnect terminates half-open OPEN and held-upgrade CONNECTING sockets cleanly without replaying pending commands', async () => {
+  const { TextParticipant } = await import('../crates/browser/node/text-participant');
+  // Compile-time check that package root exports match public method/event types.
+  const recoveredProfile: SdkProfileUpdate = { name: 'Recovered' };
+  const _edit: SdkTextMessageEdit | null = null;
+  const _stored: SdkStoredMessage | null = null;
+  void [_edit, _stored];
+
+  const userId = randomUUID();
+  const state = { channel: { hostingMode: 'hosted', rooms: [] }, sessions: [] };
+
+  // 1. Half-open OPEN socket (peer pauses TCP reads and never replies to Close).
+  const halfOpenServer = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(halfOpenServer, 'listening');
+  const halfOpenAddr = halfOpenServer.address();
+  if (!halfOpenAddr || typeof halfOpenAddr === 'string') throw new Error('Expected loopback port');
+  const halfOpenClient = new TextParticipant({
+    url: `ws://127.0.0.1:${halfOpenAddr.port}`,
+    origin: 'http://127.0.0.1',
+  });
+  let halfOpenConnections = 0;
+  let halfOpenProfileUpdates = 0;
+  let stalledTcp: Duplex | undefined;
+  halfOpenServer.on('connection', (socket, request) => {
+    halfOpenConnections++;
+    const sessionId = randomUUID();
+    socket.on('message', raw => {
+      const command = JSON.parse(raw.toString());
+      if (command.type === 'join') {
+        socket.send(JSON.stringify({
+          type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture',
+          sessionId, selfProfile: { id: userId }, state,
+        }));
+        if (halfOpenConnections === 1) stalledTcp = request.socket;
+      } else if (command.type === 'set_profile') {
+        halfOpenProfileUpdates++;
+        socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
+      } else if (command.type === 'leave') {
+        socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
+      }
+    });
+  });
+  try {
+    await halfOpenClient.connect();
+    const firstSession = halfOpenClient.summary().sessionId;
+    expect(stalledTcp).toBeDefined();
+    stalledTcp!.pause();
+    const pending = halfOpenClient.setProfile({ name: 'Stalled' });
+    const pendingRejected = expect(pending).rejects.toThrow('disconnected');
+    await halfOpenClient.reconnect();
+    await pendingRejected;
+    expect(halfOpenConnections).toBe(2);
+    expect(halfOpenClient.summary().sessionId).not.toBe(firstSession);
+    expect(halfOpenProfileUpdates).toBe(0);
+    await halfOpenClient.setProfile(recoveredProfile);
+    expect(halfOpenProfileUpdates).toBe(1);
+  } finally {
+    stalledTcp?.destroy();
+    await halfOpenClient.stop().catch(() => {});
+    for (const socket of halfOpenServer.clients) socket.terminate();
+    await new Promise<void>(resolve => halfOpenServer.close(() => resolve()));
+  }
+
+  // 2. Socket still in CONNECTING (HTTP upgrade held open by server).
+  const httpServer = createServer();
+  const wsServer = new WebSocketServer({ noServer: true });
+  let upgrades = 0;
+  let connectingProfileUpdates = 0;
+  let heldUpgrade: Duplex | undefined;
+  let upgradeArrived!: () => void;
+  const firstUpgrade = new Promise<void>(resolve => { upgradeArrived = resolve; });
+  httpServer.on('upgrade', (request, socket, head) => {
+    upgrades++;
+    if (upgrades === 1) {
+      heldUpgrade = socket;
+      upgradeArrived();
+      return;
+    }
+    wsServer.handleUpgrade(request, socket, head, ws => wsServer.emit('connection', ws, request));
+  });
+  wsServer.on('connection', socket => {
+    socket.on('message', raw => {
+      const command = JSON.parse(raw.toString());
+      if (command.type === 'join') {
+        socket.send(JSON.stringify({
+          type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture',
+          sessionId: randomUUID(), selfProfile: { id: userId }, state,
+        }));
+      } else if (command.type === 'set_profile') {
+        connectingProfileUpdates++;
+        socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
+      } else if (command.type === 'leave') {
+        socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
+      }
+    });
+  });
+  await new Promise<void>(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+  const httpAddr = httpServer.address();
+  if (!httpAddr || typeof httpAddr === 'string') throw new Error('Expected loopback port');
+  const connectingClient = new TextParticipant({
+    url: `ws://127.0.0.1:${httpAddr.port}`,
+    origin: 'http://127.0.0.1',
+  });
+  try {
+    const firstConnect = connectingClient.connect().catch((error: Error) => error);
+    await firstUpgrade;
+    await connectingClient.reconnect();
+    expect(await firstConnect).toBeInstanceOf(Error);
+    expect(upgrades).toBe(2);
+    expect(connectingClient.summary().userId).toBe(userId);
+    await connectingClient.setProfile({ name: 'AfterUpgrade' });
+    expect(connectingProfileUpdates).toBe(1);
+  } finally {
+    heldUpgrade?.destroy();
+    await connectingClient.stop().catch(() => {});
+    for (const socket of wsServer.clients) socket.terminate();
+    await new Promise<void>(resolve => wsServer.close(() => httpServer.close(() => resolve())));
   }
 });

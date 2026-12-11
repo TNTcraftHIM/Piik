@@ -1013,9 +1013,16 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-client-port-options > .lr-client-port { padding-top: 12px; }
 .lr-client-port > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
 .lr-client-port .lr-quality-number input { width: 6ch; }
+.lr-app:has(.lr-client-approval) { height: 100dvh; }
+.lr-app:has(.lr-client-approval) > .lr-client-footer { padding-block: 0 6px; }
+.lr-client-launch:has(.lr-client-approval) {
+  min-height: 0; grid-template-rows: minmax(0, 1fr); padding-block: clamp(8px, 2.5dvh, 24px);
+}
 .lr-client-approval {
-  display: grid; width: min(480px, 100%); min-width: 0; gap: 20px;
-  padding: clamp(18px, 5vw, 32px); border: 1px solid var(--line);
+  display: flex; flex-direction: column;
+  width: min(480px, 100%); max-height: 100%; min-width: 0; min-height: 0;
+  gap: clamp(8px, 2.5dvh, 20px);
+  padding: clamp(12px, 3dvh, 32px) clamp(18px, 5vw, 32px); border: 1px solid var(--line);
   border-radius: 28px; background: var(--paper); box-shadow: var(--control-shadow);
 }
 .lr-client-approval-heading { display: grid; justify-items: center; gap: 14px; text-align: center; }
@@ -1028,7 +1035,15 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line);
   color: var(--muted); overflow-wrap: anywhere; text-wrap: pretty;
 }
-.lr-client-approval-site { display: grid; min-width: 0; gap: 12px; }
+.lr-client-approval > :not(.lr-client-approval-body) { flex: none; }
+.lr-client-approval-body {
+  display: grid; align-content: start; min-width: 0; min-height: 0; gap: 12px;
+  overflow: auto; overscroll-behavior: contain;
+}
+@media (max-height: 650px) {
+  .lr-client-approval-heading { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .lr-client-approval-heading > svg { max-width: 72px; max-height: 32px; flex: none; }
+}
 .lr-client-approval-origin {
   display: flex; align-items: center; gap: 12px; min-width: 0;
   padding: 14px; border-radius: 16px; background: var(--control-hover);
