@@ -304,7 +304,7 @@ export function CaptureSourcePicker({
           ) : null}
 
           {activeTab === "camera" ? <CameraSources {...cameraSources} selected={initialCamera}
-            disabled={selectionDisabled} onSelect={id => {
+            disabled={selectionDisabled} onRefresh={cameraSources.refresh} onSelect={id => {
               cameraSources.cancel();
               onCamera(id);
             }} /> : <>
@@ -379,7 +379,8 @@ export function CaptureSourcePicker({
             </span>
           ) : null}
           {nativeTab && (nativeSources.kind === "failed" || (nativeSources.kind === "ready" && sources.length === 0)) &&
-            <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis ?? { topic: "capture" }} />}
+            <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis && nativeFailure.diagnosis.topic !== "permissions"
+              ? nativeFailure.diagnosis : { topic: "capture" }} />}
         </div>
       </div>
     </div>

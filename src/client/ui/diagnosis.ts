@@ -5,7 +5,7 @@ import type { NativeRoomOpenReason } from "../channel/hosting-api";
 import type { RoomOpenFailure } from "../channel/types";
 import { channelErrorCopy } from "./error-presentation";
 
-const guideSections = {
+export const guideSections = {
   troubleshooting: ["troubleshooting", ""],
   localAccess: ["troubleshooting", "local-invitation-will-not-open"],
   site: ["troubleshooting", "the-page-opens-but-the-site-will-not-connect"],
@@ -22,13 +22,59 @@ const guideSections = {
   gamepad: ["remote-control", "gamepads"],
   attachment: ["troubleshooting", "an-attachment-will-not-open-or-download"],
   storage: ["troubleshooting", "the-beta-app-reports-unsupportedstorageversion"],
+  publicAddress: ["troubleshooting", "public-address-will-not-open-or-shows-1033"],
+  appStartup: ["troubleshooting", "app-startup-fails-or-no-page-opens"],
+  pictureQuality: ["troubleshooting", "picture-blurs-stutters-or-stops"],
+  shareStart: ["troubleshooting", "sharing-does-not-start-after-source-selection"],
+  codecWindows: ["troubleshooting", "h264-sharing-fails-on-windows"],
+  noSound: ["troubleshooting", "picture-but-no-source-sound"],
+  voiceAudio: ["troubleshooting", "cannot-hear-someone-speaking"],
+  echo: ["troubleshooting", "echo-or-unwanted-application-audio"],
+  permissions: ["troubleshooting", "microphone-or-remote-controls-are-unavailable"],
+  strictNat: ["network", "campus-networks-and-strict-nat"],
+  webrtcBlocked: ["network", "browser-webrtc-restrictions"],
 } as const;
 
 export type ChannelHelpTopic = keyof typeof guideSections;
+
+const guideLabels: Record<ChannelHelpTopic, CopyKey> = {
+  troubleshooting: "diagnosis.guide.troubleshooting",
+  localAccess: "diagnosis.guide.localAccess",
+  site: "diagnosis.guide.site",
+  app: "diagnosis.guide.app",
+  appConnection: "diagnosis.guide.appConnection",
+  appVersion: "diagnosis.guide.appVersion",
+  room: "diagnosis.guide.room",
+  manageRoom: "diagnosis.guide.manageRoom",
+  offline: "diagnosis.guide.offline",
+  picture: "diagnosis.guide.picture",
+  capture: "diagnosis.guide.capture",
+  obs: "diagnosis.guide.obs",
+  webpage: "diagnosis.guide.webpage",
+  gamepad: "diagnosis.guide.gamepad",
+  attachment: "diagnosis.guide.attachment",
+  storage: "diagnosis.guide.storage",
+  publicAddress: "diagnosis.guide.publicAddress",
+  appStartup: "diagnosis.guide.appStartup",
+  pictureQuality: "diagnosis.guide.pictureQuality",
+  shareStart: "diagnosis.guide.shareStart",
+  codecWindows: "diagnosis.guide.codecWindows",
+  noSound: "diagnosis.guide.noSound",
+  voiceAudio: "diagnosis.guide.voiceAudio",
+  echo: "diagnosis.guide.echo",
+  permissions: "diagnosis.guide.permissions",
+  strictNat: "diagnosis.guide.strictNat",
+  webrtcBlocked: "diagnosis.guide.webrtcBlocked",
+};
+
 export function diagnosisGuide(topic: ChannelHelpTopic, lang: string) {
   const zh = lang === "zh" || lang === "zh-Hant";
   const [page, anchor] = guideSections[topic];
   return `/docs/${zh ? "zh/" : ""}${page}.html${anchor && `#${anchor}`}`;
+}
+
+export function diagnosisGuideLabel(topic: ChannelHelpTopic): CopyKey {
+  return guideLabels[topic];
 }
 
 export interface ChannelDiagnosis {

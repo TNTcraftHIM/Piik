@@ -27,7 +27,6 @@ import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-med
 import { screenTitle, shareTitleKey, shareTitles, type ShareDisplayTitle } from "../presentation";
 import { formatMediaTime } from "../../media/media-time";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
-import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
@@ -979,6 +978,5 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
         <Btn type="submit" form={addressForm} icon="play" tone="primary" title={addressAction} cap={addressAction} busy={busy} disabled={busy || !validURL} />
       </ChannelSettingsActions>
     </form>}
-    {failure?.diagnosis && <ChannelDiagnosisHelp diagnosis={failure.diagnosis} />}
   </ChannelSettingsDialog>;
 }

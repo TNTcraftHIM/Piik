@@ -318,12 +318,12 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
 }
 
 interface RoomSettingsProps {
-  channel: ChannelController; room: ChannelRoom; onClose(): void; onClosedOutcome?: ClosedFormOutcome;
+  channel: ChannelController; room: ChannelRoom; initialTask?: RoomSettingsTask; onClose(): void; onClosedOutcome?: ClosedFormOutcome;
   onDelete(deleteData: boolean): Promise<void>; deleteError?: string | null; deleting?: boolean;
 }
 /** One dialog instance manages the requested room independently of room navigation. */
-export function ChannelRoomSettingsDialog({ channel, room, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
-  return <RoomSettings key={room.id} channel={channel} room={room} onClose={onClose}
+export function ChannelRoomSettingsDialog({ channel, room, initialTask, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
+  return <RoomSettings key={room.id} channel={channel} room={room} initialTask={initialTask} onClose={onClose}
     onDelete={onDelete} deleteError={deleteError} deleting={deleting} onClosedOutcome={onClosedOutcome} />;
 }
 type RoomSettingsTask = "room" | "relay" | "data";
@@ -362,7 +362,7 @@ function RoomMemberAccess({ channel, room, userId, disabled }: {
         busy={channel.pending.has(`revoke:${room.id}:${userId}`)} disabled={disabled}
         onConfirm={() => { void run(() => channel.revokeRoomAccess(room.id, userId)); }} />
     </div>
-    <ChannelSettingsError error={error} />
+    <ChannelSettingsError error={error} showHelp={false} />
     {error && <ChannelDiagnosisHelp diagnosis={{ topic: "manageRoom" }} />}
   </div>;
 }
@@ -401,7 +401,7 @@ function NativeRoomOpenNotice({ channel, roomId, operator, serverHosted = false 
   </div>;
 }
 
-function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
+function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
   const { t, lang } = useCopy();
   const id = useId();
   const { error, run } = useSettingsAction();
@@ -412,7 +412,7 @@ function RoomSettings({ channel, room, onClose, onDelete, deleteError, deleting,
   const [draft, setDraft] = useState<Partial<RoomDraft>>({});
   const networkPanel = useRef<HTMLElement>(null);
   const [imageBusy, setImageBusy] = useState(false);
-  const [task, setTask] = useState<RoomSettingsTask>(can(room, "manage") ? "room" : "relay");
+  const [task, setTask] = useState<RoomSettingsTask>(initialTask ?? (can(room, "manage") ? "room" : "relay"));
   const [backupAvailable, setBackupAvailable] = useState(false);
   const [includeFiles, setIncludeFiles] = useState(true);
   const [fileLimits, setFileLimits] = useState<AttachmentLimits | null>(null);

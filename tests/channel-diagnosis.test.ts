@@ -1,12 +1,24 @@
-import { describe, expect, it } from "vitest";
-import { diagnoseChannelFact } from "../src/client/ui/diagnosis";
-import { channelErrorPresentation } from "../src/client/ui/error-presentation";
+import { act, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { sectionAnchors } from "../site/docs/section-anchors.mjs";
+import { diagnoseChannelFact, diagnosisGuide, diagnosisGuideLabel, guideSections, type ChannelHelpTopic } from "../src/client/ui/diagnosis";
+import { channelErrorCopy, channelErrorPresentation } from "../src/client/ui/error-presentation";
+import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
+import { ChannelStage } from "../src/client/channel/components/ChannelStage";
+import { SiteConnectionHelp } from "../src/client/channel/components/ChannelSiteEntry";
+import { ChannelConnectionReport } from "../src/client/channel/components/ChannelConnections";
+import { CameraSources } from "../src/client/components/living/CameraSources";
+import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
+import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { roomOpenFailure } from "../src/client/channel/types";
+import { SurfaceDocument } from "../src/client/ui/panel-window";
+import { setCopy, t } from "../src/client/ui/copy";
+import { mountReactDOM } from "./fixtures/react-dom";
 
 describe("diagnosis using the current operation", () => {
   it.each([
     [["credential", "unauthorized", "join_required", "CredentialDenied"], "channel.error.identityUnverified"],
-    [["permission", "denied", "NotAllowedError", "permission_denied_request_timeout"], "channel.error.deviceAccessDenied"],
     [["watch_path_unavailable", "room_path_unavailable", "room_delivery_unavailable", "room_control_busy",
       "peer_data_unavailable", "data_channel_unavailable", "data_channel_busy", "request_timeout",
       "request_timeout_camera_unavailable"], "channel.error.roomCommunicationFailed", true],
@@ -122,5 +134,202 @@ describe("diagnosis using the current operation", () => {
     expect(diagnoseChannelFact({ area: "roomOpen", failure: "unsupported_version" }))
       .toEqual({ message: "channel.error.unsupportedStorageVersion", topic: "storage" });
     expect(diagnoseChannelFact({ area: "roomOpen", failure: "unreadable" })).toEqual({ message: "room.unopened.unreadable", topic: "storage" });
+  });
+
+  it("aligns every diagnosis topic with site/docs/section-anchors.mjs and bilingual guide labels", () => {
+    for (const [topic, [page, anchor]] of Object.entries(guideSections) as [ChannelHelpTopic, readonly [string, string]][]) {
+      const entries = sectionAnchors[`${page}.md` as keyof typeof sectionAnchors];
+      expect(entries, `${topic}: page ${page}.md`).toBeDefined();
+      if (anchor) {
+        expect(entries.some(([id]) => id === anchor), `${topic}: ${page}.md#${anchor}`).toBe(true);
+      }
+      const labelKey = diagnosisGuideLabel(topic);
+      expect(t("zh", labelKey).trim(), `zh ${topic}`).not.toBe("");
+      expect(t("en", labelKey).trim(), `en ${topic}`).not.toBe("");
+      expect(diagnosisGuide(topic, "zh")).toContain(`/docs/zh/${page}.html`);
+      expect(diagnosisGuide(topic, "en")).toContain(`/docs/${page}.html`);
+    }
+  });
+
+  it.each([
+    [["voice_microphone_permission_denied", "microphone_authorization_cancelled"], "voice.error.microphoneDenied", "permissions"],
+    [["permission", "denied", "NotAllowedError", "permission_denied_request_timeout"], "channel.error.deviceAccessDenied", "permissions"],
+    [["capture_failed"], "channel.error.captureFailed", "shareStart"],
+    [["capture_audio_failed"], "channel.error.captureAudioFailed", "noSound"],
+    [["capture_codec_unsupported"], "channel.error.captureCodecUnsupported", "codecWindows"],
+    [["video_codec_unsupported"], "channel.error.videoCodecUnsupported", "codecWindows"],
+    [["unsupported_encoding_execution", "capture_encoding_unsupported"], "channel.error.captureEncodingUnsupported", "codecWindows"],
+    [["peer_transport_unavailable"], "channel.error.peerTransportUnavailable", "webrtcBlocked"],
+    [["file_transfer_interrupted"], "channel.attachment.transferInterrupted", "attachment"],
+    [["file_storage_full"], "channel.attachment.storageFull", "attachment"],
+    [["room_host_conflict", "room_storage_in_use"], "channel.error.roomHostConflict", "manageRoom"],
+  ] as const)("maps %j to %s with diagnosis topic %s", (codes, message, topic) => {
+    for (const code of codes) {
+      expect(channelErrorPresentation(code, key => key)).toEqual({ message, connectionHelp: false });
+      expect(diagnoseChannelFact({ area: "error", code })).toEqual({ message, topic });
+    }
+  });
+
+  it("distinguishes insecure HTTP contexts for permission errors", () => {
+    vi.stubGlobal("window", { isSecureContext: false });
+    try {
+      expect(channelErrorCopy("voice_microphone_permission_denied")?.diagnosis).toEqual({
+        message: "voice.error.microphoneUnavailable", topic: "permissions",
+      });
+      expect(channelErrorCopy("NotAllowedError")?.diagnosis).toEqual({
+        message: "channel.error.deviceAccessSecureContext", topic: "permissions",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders a quiet contextual docs link inside ChannelSettingsError when diagnosis is present", () => {
+    setCopy({ lang: "en" });
+    const withHelp = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_failed" }));
+    expect(withHelp).toContain('role="alert"');
+    expect(withHelp).toContain('href="/docs/troubleshooting.html#sharing-does-not-start-after-source-selection"');
+    expect(withHelp).toContain(t("en", "diagnosis.guide.shareStart"));
+
+    const optedOut = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_failed", showHelp: false }));
+    expect(optedOut).not.toContain("<a ");
+  });
+
+  it("auto-checks currentSiteResponds on a failed entry and leads with Quick Tunnel advice when unreachable", async () => {
+    setCopy({ lang: "zh" });
+    vi.stubGlobal("location", new URL("https://site.invalid/"));
+    const fetchSpy = vi.fn().mockRejectedValue(new Error("unreachable"));
+    vi.stubGlobal("fetch", fetchSpy);
+    const { root, container } = mountReactDOM();
+    try {
+      await act(async () => {
+        root.render(createElement(SiteConnectionHelp, { checkSite: true, defaultOpen: true }));
+      });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      const text = container.textContent ?? "";
+      const tempIdx = text.indexOf(t("zh", "channel.siteEntry.temporaryLinkAdvice"));
+      const adminIdx = text.indexOf(t("zh", "channel.siteEntry.siteUnconfirmed"));
+      expect(tempIdx).toBeGreaterThanOrEqual(0);
+      expect(adminIdx).toBeGreaterThan(tempIdx);
+      const links = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
+      expect(links).toContain("/docs/zh/troubleshooting.html#public-address-will-not-open-or-shows-1033");
+    } finally {
+      await act(() => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders a calm outbound limitation notice in ChannelConnectionReport for native cpu/bandwidth stats only", () => {
+    setCopy({ lang: "en" });
+    const { state, roomId, sessionId, topology, metrics } = channelConnectionPreview("both");
+    const limited = metrics.map(sample => sample.direction === "send" && sample.media === "video"
+      ? { ...sample, metrics: { ...sample.metrics, qualityLimitationReason: "bandwidth" } }
+      : sample);
+    const html = renderToStaticMarkup(createElement(ChannelConnectionReport, {
+      state, roomId, sessionId, topology, metrics: limited,
+    }));
+    expect(html).toContain(t("en", "connection.qualityLimitedBandwidth"));
+    expect(html).toContain('href="/docs/troubleshooting.html#picture-blurs-stutters-or-stops"');
+
+    const clear = metrics.map(sample => ({ ...sample, metrics: { ...sample.metrics, qualityLimitationReason: "none" } }));
+    const clearHtml = renderToStaticMarkup(createElement(ChannelConnectionReport, {
+      state, roomId, sessionId, topology, metrics: clear,
+    }));
+    expect(clearHtml).not.toContain(t("en", "connection.qualityLimitedBandwidth"));
+    expect(clearHtml).not.toContain(t("en", "connection.qualityLimitedCpu"));
+  });
+
+  it("shows 3-layer progressive disclosure in PictureDeliveryHelp when UDP preparation is unsuccessful", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const page = container.ownerDocument!;
+    const observer = class { observe() {} disconnect() {} };
+    const view = Object.assign(new EventTarget(), {
+      innerWidth: 1024, innerHeight: 768, HTMLIFrameElement: class {}, performance,
+      ResizeObserver: observer, IntersectionObserver: observer,
+      getComputedStyle: () => ({ getPropertyValue: () => "0px", paddingTop: "0px", paddingBottom: "0px", gap: "0px", rowGap: "0px", columnGap: "0px", maxHeight: "none", flexGrow: "0" }),
+      requestAnimationFrame: vi.fn(() => 1), cancelAnimationFrame: vi.fn(),
+    });
+    Object.assign(page, { body: container, defaultView: view, timeline: { currentTime: 0 }, querySelectorAll: () => [] });
+    Object.assign(page.documentElement!, { dataset: {} });
+    vi.stubGlobal("window", Object.assign(view, { document: page }));
+    vi.stubGlobal("getComputedStyle", view.getComputedStyle);
+    vi.stubGlobal("MutationObserver", observer);
+    vi.stubGlobal("ResizeObserver", observer);
+    const create = vi.mocked(page.createElement).getMockImplementation()!;
+    vi.mocked(page.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      Object.assign(node, { children: [], querySelectorAll: () => [], getAnimations: () => [], getBoundingClientRect: () => ({ width: 800, height: 450, left: 0, top: 0, right: 800, bottom: 450 }) });
+      if (tag === "dialog") {
+        const dialog = node as unknown as HTMLDialogElement;
+        Object.assign(node, { open: false, showModal() { dialog.open = true; }, close() { dialog.open = false; } });
+      }
+      return node;
+    });
+    const createNS = vi.mocked(page.createElementNS).getMockImplementation()!;
+    vi.mocked(page.createElementNS).mockImplementation((ns, tag) => Object.assign(createNS(ns, tag), { getAnimations: () => [] }));
+    const onRetry = vi.fn(), onOpenRoomRelaySettings = vi.fn(), onOpenConnections = vi.fn();
+    try {
+      await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+        createElement(ChannelStage, {
+          companion: "none",
+          theaterMode: [false, vi.fn()],
+          focusedId: null,
+          canSubscribe: true,
+          onOpenConnections,
+          sources: [{
+            kind: "screen", id: "pic", userId: "friend", name: "Friend", roomName: "Room",
+            source: { kind: "screen", name: null }, title: null, owned: false, localSource: false,
+            subscribed: true, paused: false, audience: [], roomAdmitted: true, deliveryFailed: true,
+            stage: { step: "connecting", udpPreparation: "unsuccessful" },
+            onOpenRoomRelaySettings,
+          }],
+          onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture: onRetry, async onPause() {}, onStop() {},
+          onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {},
+          onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+        }))));
+      const helpTrigger = Array.from(container.getElementsByTagName("button"))
+        .find(btn => btn.getAttribute("aria-label") === t("en", "screen.pictureHelp"))!;
+      expect(helpTrigger).toBeDefined();
+      expect(helpTrigger.textContent).toContain(t("en", "screen.troubleConnecting"));
+
+      await act(() => dispatch("click", helpTrigger));
+      const dialog = container.getElementsByTagName("dialog")[0];
+      expect(dialog).toBeDefined();
+      const text = dialog.textContent ?? "";
+      expect(text).toContain(t("en", "diagnosis.udpBlocked"));
+      expect(text).toContain(t("en", "screen.retryPicture"));
+      expect(text).toContain(t("en", "diagnosis.enableForwarding"));
+      expect(text).toContain(t("en", "host.details"));
+      expect(text).toContain(t("en", "diagnosis.roomAdmitted"));
+      expect(text).toContain(t("en", "diagnosis.pictureRouteFailed"));
+      const links = Array.from(dialog.getElementsByTagName("a")).map(node => node.getAttribute("href"));
+      expect(links).toContain("/docs/network.html#campus-networks-and-strict-nat");
+    } finally {
+      await act(() => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers retry and contextual docs links on CameraSources and LauncherTemporaryAddress failures", () => {
+    setCopy({ lang: "en" });
+    const cameraHtml = renderToStaticMarkup(createElement(CameraSources, {
+      sources: [], busy: false, error: "host.camera.denied", selected: "", disabled: false,
+      onSelect: () => {}, onRefresh: () => {},
+    }));
+    expect(cameraHtml).toContain(t("en", "common.retry"));
+    expect(cameraHtml).toContain('href="/docs/troubleshooting.html#microphone-or-remote-controls-are-unavailable"');
+
+    const unreachableHtml = renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
+      address: { state: "published", origin: "https://example.trycloudflare.com", reachable: false },
+    }));
+    expect(unreachableHtml).toContain('href="/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
+
+    const unavailableHtml = renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
+      address: { state: "unavailable", reason: "tunnel-exited", status: 1 },
+    }));
+    expect(unavailableHtml).toContain('href="/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
   });
 });

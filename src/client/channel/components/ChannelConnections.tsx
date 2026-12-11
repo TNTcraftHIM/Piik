@@ -3,13 +3,15 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
-import { Btn } from "../../components/living/primitives";
+import { Btn, Notice } from "../../components/living/primitives";
 import { FloatingPanel } from "../../components/living/FloatingPanel";
 import { ConnectionDetails } from "../../components/living/ConnectionDetails";
 import { RouteGraph } from "../../components/living/RouteGraph";
 import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
+import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
+import "../../components/channel-diagnosis-help.css";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, hasSelectedLocalDisplay } from "./channel-connection-data";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../native-connection-metrics";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -55,9 +57,12 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
   state: ChannelSnapshot; roomId: string; sessionId: string; topology: ChannelTopology | null;
   metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean; showGraph?: boolean;
 }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
+  const limitation = rows.find(row => !row.detailOnly && row.direction === "send" && row.media === "video"
+    && (row.metrics?.qualityLimitationReason === "cpu" || row.metrics?.qualityLimitationReason === "bandwidth"))
+    ?.metrics?.qualityLimitationReason as "cpu" | "bandwidth" | undefined;
   return <div className="c3-connection-report">
     {graph && <RouteGraph {...graph} label={topology?.screen ? undefined : t("connection.room")}
       emptyLabel={t(topology?.screen ? "connection.noScreenPath" : "connection.noRoomLinks")} />}
@@ -66,13 +71,19 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
       && <p className="c3-connection-note">{t("connection.appMetricScope")}</p>}
     {rows.some(row => row.presentation)
       && <p className="c3-connection-note">{t("connection.displayMetricScope")}</p>}
+    {limitation && <Notice tone="warn" icon="alert">
+      <span>{t(limitation === "cpu" ? "connection.qualityLimitedCpu" : "connection.qualityLimitedBandwidth")}</span>{" "}
+      <a className="c3-inline-guide-link" href={diagnosisGuide("pictureQuality", lang)} target="_blank" rel="noopener noreferrer">
+        {t(diagnosisGuideLabel("pictureQuality"))}
+      </a>
+    </Notice>}
     <ConnectionDetails rows={rows} />
     {showEmpty && !rows.length && <p className="c3-connection-note">{t("connection.noMedia")}</p>}
   </div>;
 }
 
 const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const ownerDocument = useSurfaceDocument();
   const [selection, setSelection] = useState<string>();
   const [result, setResult] = useState<Observations>();
@@ -191,6 +202,11 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
         {userId && peerNames.get(userId) || t("voice.participant")} · {t(udpPreparationCopy[attempt.state])}
       </p>;
     })}
+    {available && preparation.some(attempt => attempt.state === "unsuccessful") && <p className="c3-connection-note">
+      <a className="c3-inline-guide-link" href={diagnosisGuide("strictNat", lang)} target="_blank" rel="noopener noreferrer">
+        <Glyph name="book" size={14} />{t(diagnosisGuideLabel("strictNat"))}
+      </a>
+    </p>}
     {available && observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
     {available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}

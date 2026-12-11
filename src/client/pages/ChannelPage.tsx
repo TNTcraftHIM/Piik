@@ -186,6 +186,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const [stageLayoutHome, setStageLayoutHome] = useState<HTMLDivElement | null>(null);
   const siteHome = useRef<HTMLButtonElement>(null);
   const [managedRoomId, setManagedRoomId] = useState<string | null>(null);
+  const [managedRoomTask, setManagedRoomTask] = useState<"room" | "relay" | "data">();
   const [newRoom, setNewRoom] = useState<{ after: AfterRoomCreation; interruption?: RoomCreationInterrupted } | null>(null);
   const [closedOutcome, setClosedOutcome] = useState<{ target: string; code: string | null; success?: ClosedFormSuccess; interruption?: RoomCreationInterrupted }>();
   const owner = useMemo(() => ({}), [state?.channel.id, channel.self?.id, sessionId]);
@@ -201,7 +202,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       setClosedOutcome({ target, code, success, interruption: error instanceof RoomCreationInterrupted ? error : undefined });
     }
   };
-  const closeRoomSettings = useCallback(() => setManagedRoomId(null), []);
+  const closeRoomSettings = useCallback(() => {
+    setManagedRoomId(null);
+    setManagedRoomTask(undefined);
+  }, []);
   const previousDrawer = useRef<typeof mobilePane>("room");
   const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
@@ -860,7 +864,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       }} />}
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
       roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
-    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} onClosedOutcome={reportClosedOutcome}
+    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} initialTask={managedRoomTask} onClosedOutcome={reportClosedOutcome}
       deleteError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} deleting={roomRemovalPending}
       onDelete={deleteData => removeRoom(managedRoom, deleteData)}
       onClose={closeRoomSettings} />}
@@ -1058,6 +1062,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             </div></StageTv>
           </div>}
           <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
+            diagnosticAppPort={diagnosticAppPort}
+            onOpenConnections={can(room, "read") ? () => { (ownerDocument ?? document).getElementById(connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : "c3-connections-trigger")?.click(); } : undefined}
             onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),
@@ -1081,6 +1087,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,
               rooms.find(value => value.id === publication.roomId)?.delivery?.bindingId]),
             stage: screenStages.get(publication.id),
+            onOpenRoomRelaySettings: (() => {
+              const sourceRoom = rooms.find(value => value.id === publication.roomId);
+              return sourceRoom && can(sourceRoom, "manage") && sourceRoom.available && sourceRoom.serviceRelay?.available && !sourceRoom.serviceRelay.enabled
+                ? () => { setManagedRoomTask("relay"); setManagedRoomId(sourceRoom.id); } : undefined;
+            })(),
             available: rooms.find(value => value.id === publication.roomId)?.available ?? false,
             subscribed: state?.subscriptions.includes(publication.id) ?? false, stream: streams.get(publication.id), inputs: channel.screenInputs.get(publication.id),
             interaction: channel.interactionsByRoom.get(publication.roomId) ?? null,
@@ -1125,7 +1136,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={togglePeople}
         inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
       {can(room, "read") && <ChannelConnections key={roomId} channel={channel} roomId={roomId}
-        triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : undefined} />}
+        triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : "c3-connections-trigger"} />}
       <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
         {phone && <div className="c3-presence-tools" data-tooltip-controls>{can(room, "read") && <div id="c3-connections-in-presence" ref={setConnectionsTriggerHome} />}<div ref={setToolTriggerHome} /></div>}
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}

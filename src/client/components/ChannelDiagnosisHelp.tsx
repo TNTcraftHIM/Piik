@@ -1,7 +1,7 @@
 import { DisclosureSummary } from "./living/primitives";
 import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
-import { diagnosisGuide, type ChannelDiagnosis } from "../ui/diagnosis";
+import { diagnosisGuide, diagnosisGuideLabel, type ChannelDiagnosis } from "../ui/diagnosis";
 import "./channel-diagnosis-help.css";
 
 export function ChannelDiagnosisHelp({ diagnosis, details }: {
@@ -12,7 +12,7 @@ export function ChannelDiagnosisHelp({ diagnosis, details }: {
   const guide = diagnosisGuide(diagnosis.topic, lang);
   return <div className="c3-diagnosis-help">
     <a href={guide} target="_blank" rel="noopener noreferrer">
-      <Glyph name="book" size={16} />{t("diagnosis.guide")}
+      <Glyph name="book" size={16} />{t(diagnosisGuideLabel(diagnosis.topic))}
     </a>
     {!!details?.length && <details>
       <DisclosureSummary>{t("diagnosis.details")}</DisclosureSummary>

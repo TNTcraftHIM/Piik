@@ -6,7 +6,7 @@ import { useStagePicture } from "./use-stage-picture";
 import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
-import { useCopy, type Copy } from "../../ui/copy";
+import { useCopy, type Copy, type CopyKey } from "../../ui/copy";
 import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
@@ -33,24 +33,50 @@ import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
+import { DiagnosticsButton } from "../../components/living/Header";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 
-function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, onRetry }: {
-  diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; onRetry?: () => void;
+function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections }: {
+  diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean;
+  stage?: ScreenStageStatus; diagnosticAppPort?: number;
+  onRetry?: () => void; onOpenRoomRelay?: () => void; onOpenConnections?: () => void;
 }) {
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
+  const udpPreparation = stage?.udpPreparation;
+  const udpUnsuccessful = !playbackFailed && udpPreparation === "unsuccessful";
+  const effectiveDiagnosis: ChannelDiagnosis = udpUnsuccessful
+    ? { ...diagnosis, message: "diagnosis.udpBlocked", topic: "strictNat" }
+    : diagnosis;
+  const details: CopyKey[] = [];
+  if (admitted && !playbackFailed) details.push("diagnosis.roomAdmitted");
+  if (udpPreparation) details.push(udpPreparationCopy[udpPreparation]);
+  if (routeFailed) details.push("diagnosis.pictureRouteFailed");
+  if (playbackFailed) details.push("diagnosis.picturePlaybackFailed");
+  if (stage?.peer === "site") details.push("diagnosis.viaSiteForwarding");
+  if (stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
   return <>
-    <ChannelAction icon="help" label={t("screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
+    <ChannelAction icon="help" label={t("screen.troubleConnecting")} accessibleLabel={t("screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
     {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
-        {routeFailed && <Comic kind="route-failed" theme="paper" />}
-        <p className="c3-diagnosis-verdict">{t(diagnosis.message)}</p>
-        {onRetry && diagnosis.next && <Btn icon="refresh" size="compact" tone="primary"
-          title={diagnosis.next} cap={diagnosis.next}
-          onClick={() => { setOpen(false); onRetry(); }} />}
-        <ChannelDiagnosisHelp diagnosis={diagnosis} details={admitted && !playbackFailed ? ["diagnosis.roomAdmitted"] : undefined} />
+        {(routeFailed || udpUnsuccessful) && <Comic kind="route-failed" theme="paper" />}
+        <p className="c3-diagnosis-verdict">{t(effectiveDiagnosis.message)}</p>
+        {(onRetry && effectiveDiagnosis.next || onOpenRoomRelay) && <div className="c3-diagnosis-actions">
+          {onRetry && effectiveDiagnosis.next && <Btn icon="refresh" size="compact" tone="primary"
+            title={effectiveDiagnosis.next} cap={effectiveDiagnosis.next}
+            onClick={() => { setOpen(false); onRetry(); }} />}
+          {onOpenRoomRelay && <Btn icon="sliders" size="compact" quiet
+            title="diagnosis.enableForwarding" cap="diagnosis.enableForwarding"
+            onClick={() => { setOpen(false); onOpenRoomRelay(); }} />}
+        </div>}
+        <div className="c3-diagnosis-secondary-actions">
+          {onOpenConnections && <Btn icon="gauge" size="dense" quiet
+            title="host.details" cap="host.details"
+            onClick={() => { setOpen(false); onOpenConnections(); }} />}
+          <DiagnosticsButton appPort={diagnosticAppPort} size="dense" quiet />
+        </div>
+        <ChannelDiagnosisHelp diagnosis={effectiveDiagnosis} details={details.length ? details : undefined} />
       </div>
     </ChannelSettingsDialog>}
   </>;
@@ -137,6 +163,7 @@ export interface ScreenStageSource extends StagePictureSource {
   roomAdmitted?: boolean;
   deliveryScope?: string;
   stage?: ScreenStageStatus;
+  onOpenRoomRelaySettings?(): void;
   stream?: MediaStream;
   sourceAudio?: SourceAudioControl;
   shareControls?: (actions: PublicationActions, compact: boolean) => ReactNode;
@@ -306,6 +333,8 @@ export interface ChannelStageProps {
   hasPublishedShare?: boolean;
   focusedId: string | null;
   canSubscribe: boolean;
+  diagnosticAppPort?: number;
+  onOpenConnections?(): void;
   onFocus: (id: string | null) => void;
   onWatch: (id: string) => void;
   onUnwatch: (id: string) => void;
@@ -331,7 +360,7 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 }
 
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
-export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
+export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, diagnosticAppPort, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
   const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
@@ -532,8 +561,11 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               onClick={() => onRetryPicture(source.id)} />}
             {help && <PictureDeliveryHelp
               key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
-              routeFailed={!playbackFailed && !!source.deliveryFailed}
-              onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined} />}
+              routeFailed={!playbackFailed && !!source.deliveryFailed} stage={source.stage}
+              diagnosticAppPort={diagnosticAppPort}
+              onRetry={onRetryPicture ? () => onRetryPicture(source.id) : undefined}
+              onOpenRoomRelay={source.onOpenRoomRelaySettings}
+              onOpenConnections={onOpenConnections} />}
           </div>;
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
