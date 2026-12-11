@@ -609,8 +609,8 @@ Windows window-loop queue delay. The maximum reports sampled delay. Timer
 granularity affects the interval, and one in-flight probe bounds the backlog.
 
 Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
-memory until reload or close. **More options → Export diagnostic report** on a room
-page (or **More options → Diagnostic report** on the channel entry page) collects recent history and samples current media and
+memory until reload or close. Open **More options → Diagnostic report** and
+select **Export diagnostic report** to collect recent history and sample current media and
 connections. With a linked App, a local launcher page collects an App ZIP scoped
 to the approved requesting origin, includes `page-report.json`, and uses the
 WebView or Browser download flow. The requesting page receives the outcome,

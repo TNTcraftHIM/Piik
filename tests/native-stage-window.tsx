@@ -1,3 +1,4 @@
+import { AppearanceSettings } from "../src/client/components/living/AppearanceSettings";
 import { createRoot } from "react-dom/client";
 import { HeaderControls } from "../src/client/components/living/Header";
 import { ChannelWatchVideo } from "../src/client/channel/components/ChannelMedia";
@@ -23,6 +24,7 @@ function render() {
   root.render(<><header className="c3-site-bar"><HeaderControls diagnosticControl={null} /></header>
     <ChannelWatchVideo player={player} owned paused label="Fixture" presentation="full" nativeStage
       theaterMode={false} onToggleTheater={idle} disabled={false} onPlayback={idle} onResume={idle}
-      website originalPageAvailable onFocusWindow={idle} /></>);
+      website originalPageAvailable onFocusWindow={idle} />
+    <AppearanceSettings /></>);
 }
 void player.ready(new AbortController().signal).then(render);

@@ -133,21 +133,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-header-controls .lr-btn.is-compact:not([popover] .lr-btn, .lr-app-connect) { width: var(--control-compact-size); padding: 0; }
 .lr-header-controls .lr-cap:not([popover] .lr-cap, .lr-app-connect > .lr-cap) { display: none; }
 .lr-header-more { display: inline-flex; }
-/* The menu is one column on one edge. Its groups are parted by a rule, their rows by an even step, and a row
-   that is a button reaches past the edge so that its icon stands on it. */
-.lr-header-options:popover-open { display: grid; gap: 12px; }
 .lr-capture-device-controls > .lr-device-value { flex: 1; min-width: 0; }
-.lr-header-options .lr-help-content:not(:first-child) { padding-top: 12px; border-top: 1px solid var(--control-edge); }
-.lr-header-options .lr-help-content header { margin: 0 0 8px; }
-.lr-header-controls > .lr-header-options[popover] > button.lr-btn.is-compact,
-.lr-header-controls > .lr-header-options[popover] > span > .lr-comic-tip-wrap > .lr-btn.is-compact,
-.lr-header-controls > .lr-header-options[popover] .lr-help-content nav .lr-btn.is-compact {
-  justify-content: start;
-  width: calc(100% + 16px);
-  margin-inline: -8px;
-  padding-inline: calc(8px - var(--control-border-width));
-}
-.lr-header-options .lr-help-content nav { gap: 0; }
 .lr-top .lr-leds { width: var(--control-compact-size); height: var(--control-compact-size); padding: 0; justify-content: center; }
 .lr-top .lr-leds-label { display: none; }
 
@@ -233,11 +219,11 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* A separator divides a menu's groups, so the rows take their own heights around it. */
 .lr-menu:has(> [role="separator"]) { grid-auto-rows: auto; }
 .lr-menu-separator { height: 1px; margin-inline: 10px; background: var(--line); }
-.lr-menu.c3-room-more { grid-auto-rows: auto; }
-.c3-room-more [role="menu"] { display: grid; grid-auto-rows: 1fr; gap: 4px; }
-.c3-room-more .lr-choice-menu-item { grid-template-columns: 16px 1fr auto; text-decoration: none; }
-.c3-room-menu-version { padding: 4px 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-room-menu-version a { color: inherit; }
+.lr-menu.lr-more-menu { grid-auto-rows: auto; }
+.lr-more-menu [role="menu"] { display: grid; grid-auto-rows: 1fr; gap: 4px; }
+.lr-more-menu .lr-choice-menu-item { grid-template-columns: 16px 1fr auto; text-decoration: none; }
+.lr-menu-version { overflow-wrap: anywhere; padding: 4px 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-menu-version a { color: inherit; }
 .lr-language-mark {
   display: grid;
   place-items: center;
@@ -642,12 +628,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* A sheet that closes on an outside tap dims what it covers, as a modal bottom sheet does. */
 [popover="auto"].lr-phone-sheet::backdrop { background: var(--modal-backdrop-surface); }
 @media (prefers-reduced-motion: reduce) { .lr-anchored-card:popover-open { animation: none; } }
-.lr-help-content header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 2px 14px; }
-.lr-help-content header strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.lr-help-content header :is(a, span) { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.lr-help-content header a { text-underline-offset: 3px; }
-.lr-help-content nav { display: grid; gap: 4px; }
-.lr-help-content nav .lr-btn { width: 100%; justify-content: flex-start; }
 .lr-cap { font-size: var(--control-label-size); font-weight: 600; color: inherit; white-space: nowrap; }
 
 .lr-chip {
@@ -1256,8 +1236,6 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   .lr-leds { gap: 4px; padding: 6px; }
   .lr-top .lr-btn.is-compact:not(.lr-app-connect) { width: var(--control-compact-size); padding: 0; }
   .lr-top .lr-btn.is-compact:not(.lr-app-connect) .lr-cap:not([popover] .lr-cap) { display: none; }
-  .lr-top .lr-header-options[popover] .lr-btn.is-compact { width: auto; padding-inline: 12px; }
-  .lr-top .lr-header-options[popover] .lr-cap { display: inline; }
 }
 
 @media (orientation: landscape) and (max-height: 500px) {

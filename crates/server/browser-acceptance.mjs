@@ -1038,7 +1038,8 @@ async function roomBackupControls() {
   assert.notEqual(admitted.self.id, admitted.state.channel.ownerId, "backup uses an ordinary member");
   assert.equal(await evaluate(index, `${hook}.snapshot().appConnected`), false);
   assert.equal(await evaluate(index, "typeof window.__channelProbe"), "undefined", "no media fixture is installed");
-  await browser(index, "click", ".lr-header-more button");
+  const personalSettings = await evaluate(index, "(async () => (await import('/src/client/ui/copy.ts')).say('personal.settings'))()");
+  await browser(index, "find", "role", "button", "click", "--name", personalSettings, "--exact");
   await browser(index, "find", "role", "button", "click", "--name", "English", "--exact");
   await browser(index, "press", "Escape");
   await browser(index, "find", "role", "button", "click", "--name", "Create room", "--exact");

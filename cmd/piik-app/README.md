@@ -181,9 +181,8 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 
 ### Diagnostics
 
-On the local launcher, choose **More options → Diagnostic report** (or
-**More options → Export diagnostic report** on a room page) to open the report
-dialog. A report from the affected page includes App records when the App
+On the launcher or the affected page, open **More options → Diagnostic report**.
+A report from the affected page includes App records when the App
 responds. If it keeps you waiting, choose **Save page report only**. For
 connection problems, turn on **Include network addresses** in the dialog before
 selecting **Export diagnostic report**.
