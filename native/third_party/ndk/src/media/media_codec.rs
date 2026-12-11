@@ -1,4 +1,5 @@
 //! Bindings for [`AMediaCodec`]
+//! Piik modified output buffer access to read the payload size from its buffer info.
 //!
 //! [`AMediaCodec`]: https://developer.android.com/ndk/reference/group/media#amediacodec
 

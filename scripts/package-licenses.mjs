@@ -89,7 +89,8 @@ function mpdEngineNotices(repositoryRoot) {
 export function writeServerLicenseNotices(repositoryRoot, outputFile, target) {
   const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget]);
   writeFileSync(outputFile, "Piik Server third-party software notices\n" +
-    WEB_NOTICE_LINE + notices + mpdEngineNotices(repositoryRoot));
+    WEB_NOTICE_LINE + notices + mpdEngineNotices(repositoryRoot) +
+    (target.rustTarget.endsWith("-musl") ? section("Statically linked musl libc", pinnedNotice("musl@1.2.3")) : ""));
 }
 
 function rustNotices(repositoryRoot, manifest, targets, features = []) {
@@ -163,6 +164,7 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunn
     // These crates omit their workspace LICENSE from their published archives.
     text += section("webview2-com 0.39.1, webview2-com-sys 0.39.1 and webview2-com-macros 0.8.1 (MIT)",
       pinnedNotice("webview2-rs@0.39.1"));
+    text += section("Microsoft WebView2 SDK static loader", pinnedNotice("Microsoft.Web.WebView2@1.0.3800.47"));
   }
   writeFileSync(join(packageRoot, "THIRD-PARTY-NOTICES.txt"), text);
 }
