@@ -2,6 +2,24 @@
 
 Received `origin/refactor/claude-review@bf45cb783`.
 
+## Ask Claude
+
+Please independently assess the Browser encoding-pool boundary at frozen
+`6ba16901a`, using ADR-0014, `docs/canon.md` and existing paired measurements
+in `docs/research/browser-local-encoding-pool.md`. This is a design review,
+not an implementation request or a new full test campaign.
+
+For a Browser publisher or intermediate relay with changing subscribers, when
+do ordinary senders provide a better complete result than the shared encoding
+pool, and what user-visible capability would retiring it remove? Account for
+matched received quality/latency, actual reusable codec/setting/allocation
+groups and membership lifecycle. Check current standard and Chromium APIs
+against claims about cross-sender frame transfer or an announced legacy-API
+removal. Do not infer an eligibility threshold or direct-fanout cap from child
+count. Reuse existing controls to their stated limits. Report the smallest
+coherent recommendation and any distinct product choice it needs before reading
+other reviewers' proposed conclusions.
+
 ## Current coordination
 
 `d0cab93b2` restores useful direct-pair retries while an Auto screen plays

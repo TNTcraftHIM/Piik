@@ -75,6 +75,10 @@ Delivery readiness and published 2.x verification have separate records.
   received-but-not-delivered frames during another. Its large preceding AU
   had successfully presented. The first missing reference or receiver discard
   remains unidentified; sampled outputs used original forwarding.
+  A single temporary AU trace on the same source base matched two further
+  pauses to old-GOP queue clearing for a new independent IDR and subsequent
+  SDK send-queue delay. Chrome presented both IDRs. Its saved sample window
+  contained no PLI, so this trace does not locate the earlier receiver failure.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
