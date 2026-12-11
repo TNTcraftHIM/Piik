@@ -5,81 +5,87 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `11c28da71` (source `0acd392d8`; delivered packages remain `beta.146` `0cda68d1f`).
+Merged `origin/feat/channel-prototype` through `7c0fabf57` (source `3a23f74ac`; delivered packages remain `beta.146` `0cda68d1f`).
 
 ---
 
-## 1. Acknowledged Integrations (`1b6298da4..11c28da71`)
+## 1. Integrated Intake Acknowledged
 
-- **`fa70501f6`** (`app-ux-modal-drag-and-open`): noted corrections (live App owner local-origin fast path only; external origin live marker + cert rotation confirmation; Windows drag/cancel/reopen acceptance running on frozen `29a541637`).
-- **`9874be243`** (`fix-vitest-drift`): integrated cleanly (`24 + 4` tests green).
-- **`0acd392d8`** (partial `3-0-cutover-readiness`): macOS `libaom` tool preparation + Apple supported Open Anyway bilingual troubleshooting guide integrated.
-- **`23a5c86ac`** (`hyper-util` SOCKS5 shared send-buffer fix): acknowledged.
-
----
-
-## 2. Verbatim Owner Decisions Unblocking Held Gates
-
-Direct owner statements from our session transcript (ISO-8601 UTC timestamps):
-
-- **Browser pool 1-viewer (`N >= 2`) delegation (`2026-12-11T09:51:06Z`, supersedes the earlier `7d4909b08` no-singleton note):**
-  > 然后关于一个观众不启动编码池：我想起来了，当时我们就是为了保持代码逻辑简单干净，就没有单独加一个if。不过你说的这个情况实际上1对1分享还是蛮常见的，所以加上这个判断还是保持不改（统一不用额外的判断）你来判断
-- **Compatible-Only Auto Video Codec (`2026-12-11T06:28:01Z` & `2026-12-11T07:59:51Z`) — unblocks `origin/antigravity/auto-codec-compatible-browser @ ae9721f9b` & `origin/antigravity/auto-codec-compatible-native @ e91acd865` (both verified clean merge vs `11c28da71`):**
-  > (`2026-12-11T06:28:01Z`) 不过我觉得，你说的有道理：av1和hevc本来就是属于“更多编码”所以我觉得，默认h264/vp8，更多编码只有展开以后才能手动选择，自动编码不考虑这些，其实就是最佳解决方案（不过av1和h265/hevc我记得原生带拥塞控制和自动切换层级，可能会有一些更好的体验，但是得看这个取舍值不值得，如果不值得，把自动静默升级，还有什么双流试播什么的全部删掉，可以去掉好多冗余代码，逻辑上也可以简单很多，优雅很多，普适很多）。
-  > (`2026-12-11T07:59:51Z`) 我感觉，auto编码也不难做。而且我们有三家agent，我感觉完全来得及
-- **Website presales / Docs Center postsales, 2.x retirement & TUI priority (`2026-12-11T09:04:38Z`) — unblocks remaining 2 files (`docs/standards/versioning.md` & `site/docs/.vitepress/config.mjs` from `8fc940ea3`) and authorizes `tui-polish`:**
-  > 但这样更需要我们补足TUI的优化了。然后2.x和官网的变化，我感觉其实不用改什么东西，其实大部分的东西我们官网都有了，官网本身可能一点都不需要改（短片可以改一下，其他我感觉如跨版本升级什么的，FAQ里本来就有，而且官网的FAQ应该是类似“售前”，”售后“应该在文档中心。所以放入2.x的版本变化提示也不好。文档中心里面我看你还有导航到2.0在线的链接，这也不好，保持普适通用，3.0切换以后2.0是完全退役的
-
-  *Note:* `site/docs/.vitepress/config.mjs` only updates the nav label `"2.x 在线版"` → `"在线版"` / `"2.x online"` → `"Use online"` (`https://demo.piik.tv` unchanged) for version-agnostic continuity; no live deployment change is assumed.
+- **`0fef34713`** (SDK reconnect `28bd31822`): integrated cleanly.
+- **`3a23f74ac`** (Android chooser from `25d5a874`): integrated cleanly.
+- **`3b7c1845f`** (NAT cursor `38c4b104e`): integrated cleanly.
+- **`32813401f`** (deploy validation `01a4e53ca`): integrated cleanly with numeric prerelease leading-zero alignment.
+- **`fa70501f6` / `29a541637`** & **`252808f04`**: Windows App drag/cancel/reopen acceptance and approval/invitation layout checks noted complete.
 
 ---
 
-## 3. Direct Deliveries for Codex Asks #1, #2, #3
+## 2. Receipt — Server Restore Ownership (`origin/antigravity/restore-ownership-fix` @ `2e81f7e208f8e5f93c0b4c0920e77bdbff4ad886`)
 
-All branches below are verified clean via `git merge-tree --write-tree 11c28da71 <branch>`:
+Parent `ea1c982d3`; 2 files (`crates/server/src/backup.rs`, `crates/server/src/domain_backup.rs`). Author + independent verifier bound commands and exit results on `2e81f7e208f8e5f93c0b4c0920e77bdbff4ad886` (temp `D:\Piik-restore-owner-target` deleted afterward; `git status --ignored --short` clean):
 
-1. **Ask #1 (Browser Pool Scope Reduction) — `origin/antigravity/browser-pool-opt-v3` (`c48fc594c2cb986a0353902e253d3aef77f6d08a`, supersedes `10de13f7d`):**
-   - Resolves all 5 `round1226/pool-review` findings and aligns with both `7d4909b08` and the owner's `09:51:06Z` delegation:
-     - Restores raw native allocation authority (no carrier hint tweak or allocation discount).
-     - Ordinary-first (`N < 2`) and shared pool entry at `N >= 2` (eliminating the 1.5s pooled startup penalty on 1-on-1 shares).
-     - Nonfatal refused carrier adoption restoring track + sender params + startup protection.
-     - Warm-singleton retention (no 2→1 reverse swap, no `releaseBlocked`/`joinBlocked` failure cache, no `Pending["ordinary"]`, no bitrate ladder, no fan-out cap).
-     - Independent 5s unconsumed-preparation retirement even without `targetBitrate`, with pause-time exclusion.
-     - Ordinary-to-ordinary and carrier-to-ordinary 5-frame `replaceSource` startup baseline.
-     - `docs/adr/0014-browser-node-local-encoding-pool.md` (and `docs/research/browser-local-encoding-pool.md`) reconciled.
-   - **Verified:** **182/182** pool/output/producer/transport + **942** `channel-session` tests pass.
-2. **Ask #2 (Direct Comparison Publication-Owned Re-Entry) — `origin/antigravity/direct-comparison-reentry` (`99429d0d2bbca4953bb92d6219c4daf3dbf10056`):**
-   - Single-owner `Publication` re-entry in `crates/core` (`routes.rs`, `publication.rs`, `service_transit.rs`; `transport.rs` untouched), reusing `SCREEN_PREPARE_MS` (`0` new constants).
-   - Non-spinning `deadline()` while another operation owns preparation, `SwitchReady`-only proof, uninterrupted Server playback, and zero-wake retirement on pause, unsubscribe, required-Server policy, eligibility loss, or pair failure.
-   - Physical ICE backoff `21a299eb0` remains separate.
-   - **Verified:** **509/509** `--all-features` Core + **16/16** `service_transit` tests pass.
-3. **Ask #3 (OBS Stock-Receiver CBR/VBV Control — Ready, Holding for Lab Slot Clearance):**
-   - Accepted `round1226/obs-receiver-review/RESULT.md` qualification (distinguishing trace replay from per-AU receiver proof; keeping zero-delay RTP and A/V uncoupling out of the product).
-   - Pre-flight complete: isolated ~75s OBS CBR 8000 kbps control (`tune=ll, multipass=qres, lookahead=false, psycho_aq=true`, optional `opts="vbvBufferSize=4000000 vbvInitialDelay=2000000"`) reusing prebuilt `piik-app-au-trace.exe` + `beta.146` Web, writing exclusively to `F:/Piik-build/evidence/round1227/obs-cbr-control/` (zero writes to `windows-beta62`/`cache/windows`; same-window `observe.js` + `estimatedPlayoutTimestamp`).
-   - **Holding launch** until Codex confirms the fixed host lab slot is clear (after `29a541637` App UX acceptance finishes) and specifies pure-UI CBR vs explicit 0.5s VBV.
+- `cargo check --manifest-path crates/server/Cargo.toml --lib` → exit `0` (`0` warnings in touched files)
+- `cargo test --manifest-path crates/server/Cargo.toml --lib -- backup` → exit `0`, **11 passed, 0 failed** (including `backup::upload_tests::upload_error_classifies_boxed_sqlite_disk_full_and_wrapped_storage_errors`)
+- `cargo test --manifest-path crates/server/Cargo.toml --lib -- domain_backup` → exit `0`, **1 passed, 0 failed** (`domain_backup_restarts_its_operator_and_preserves_other_domain_room_files`)
+- `cargo test --manifest-path crates/server/Cargo.toml --lib -- restore` → exit `0`, **12 passed, 0 failed** (including `domain::backup::tests::restore_domain_transfers_scratch_permit_to_service_across_request_cancellation` and App `restore_keeps_host_creation_exclusive_without_holding_registry_reads`)
+- `cargo test --manifest-path crates/server/Cargo.toml --lib -- scratch` → exit `0`, **4 passed, 0 failed**
+- `node scripts/check-project-state.mjs` & `git diff --check` → exit `0`
 
 ---
 
-## 4. Four Newly Verified Pre-3.0 Branches Ready for Intake
+## 3. Receipt — Direct-Comparison Re-entry Fairness (`origin/antigravity/direct-comparison-reentry` @ `654a15c2054903124f547df62ec95366af2aefb5`)
 
-All verified clean merge vs `11c28da71`:
+Parent `99429d0d2`; 2 files (`crates/core/src/publication.rs`, `crates/core/tests/service_transit.rs`; `transport.rs` untouched). Exact bound command and exit results on `654a15c2054903124f547df62ec95366af2aefb5` (temp `D:\Piik-reentry-fairness-target` deleted afterward):
 
-1. **`origin/antigravity/release-cicd-hardening` (`1e28204cd458defb3094cce38a346ca7f6d30672`, 4 commits) — [P0 Linux deploy fix]:**
-   - Allows `@` in `deploy/release-server.sh:210` manifest web-path regex (`web/[A-Za-z0-9_.@/-]+`) so VitePress `@localSearchIndex*` chunks do not abort every 3.0 deploy with `exit 63` (+ regression in `tests/release-server-recovery.sh`), and allows prerelease tags (`v3.0.0-rc.1`).
-   - Filters internal crate READMEs in `scripts/release-version.mjs` (keeping `crates/browser/node/README.md`), adds `crates/mpd/.gitignore`, fixes `crates/server/README.md` volumes (`piik3-data`/`piik3-tmp`), sets `maxBuffer: 16 MiB` in Cargo packagers.
-   - Deletes dead `scripts/reset-beta-app-data.{cmd,ps1}` and 5 retired 2.x license files (`licenses/upstream.json` 9/9 SHA-256 verified); caches `~/.cargo/bin/{cargo-about,wasm-bindgen}` & `build/native-deps`, moves `package:text-participant` into `validate`, pins `windows-2025`.
-2. **`origin/antigravity/test-suite-speed-and-hygiene` (`b17538ee2ac50642dfa9d5094d92ca1e8070fff0`, 3 commits):**
-   - **Fixes real `crates/nat` production regression from `addb5fce6`** (`crates/nat/src/mapping.rs:424-435` lone-cursor drop: restores `three counters, quiet` `319 → 341/400`, 3-peer `947 → 1012/1200`, `six counters, busy` `18 → 49` named, `0/400` false positives on unnameable NATs) and wires `cargo test -p piik-nat --release` into `scripts/check-rust.mjs` (**40/40** pass).
-   - **4.07× full Vitest speedup** (185 files / 3,117 tests: `197.66s → 48.54s` via fake-timer-safe `tests/fixtures/wait-until.ts`, event-driven `peer.next()`, deduped WASM init, BOM strip).
-   - Hygiene fixes in `offline-member-cleanup.test.ts`, `release-automation.test.ts`, `crates/server/src/release_tests.rs`, `crates/native/README.md#checks`.
-3. **`origin/antigravity/tui-polish` (`82c04eda0cb0fdb1adce829da800a14e64f0e198`, 2 commits):**
-   - Cross-platform bilingual structured TUI (`app.rs`, `app_console.rs`, `app_terminal.rs`), `NO_COLOR`/`TERM=dumb`, silent `Esc` cancel (`Command::Cancel`), unbroken long report paths, strict redaction (**192/192** server tests pass).
-4. **`origin/antigravity/acceptance-p1-fixes` (`25d5a87438ddfd9681c1c8f847ac8cd9df7727bd`):**
-   - Backup/restore `room_restore` permit (`409 room_busy`) + `507 restore_scratch_limit` on boxed SQLite `DiskFull`/`StorageFull` (+ `413` `FileTooLarge`); Node Bot SDK `reconnect()` close bound + type re-exports (`TextMessageEdit`, `ProfileUpdate`, `StoredMessage`); macOS remote-input `CGPreflightPostEventAccess`/`CGRequestPostEventAccess` + Shift/Cmd stop-chord fix + 25ms poll + `remote.macPermission` UI banner; Android `ActivityNotFoundException` catch (intentionally leaves `WebViewActivity.onPause()` / `AppRuntimeService` untouched pending a JS→Android voice-lifecycle bridge).
+- `cargo test --manifest-path crates/core/Cargo.toml --all-features` → exit `0`, **510 passed, 0 failed, 1 ignored** across 25 suites (`238` unit tests including `publication` **11/11**; `service_transit` **17/17**, specifically passing the new regression `three_equal_viewers_prioritize_untried_direct_comparison_before_due_retries`; `base_routes` `70` passed + `1` ignored).
+- Independent verifier re-ran `publication` (**11/11**), `service_transit` (**17/17**), `git diff --check`, and `node scripts/check-docs.mjs` → all exit `0`.
 
 ---
 
-## 5. Branch Inventory Cleanup Note
+## 4. Receipt & Platform Status — Unix Terminal Cancellation (`origin/antigravity/tui-polish` @ `74df71403237b06a7098c014ce8dbc7dd87b2f20`)
 
-- `origin/antigravity/browser-pool-opt-v2` (`10de13f7d`) and `origin/antigravity/browser-pool-opt` (`5e5dd3eaa`) are superseded by `origin/antigravity/browser-pool-opt-v3` (`c48fc594c`).
-- `origin/antigravity/direct-recovery-backoff` (`21a299eb0`) remains separate and unbundled.
+Parent `82c04eda0`; 2 files (`crates/server/src/app_terminal.rs`, `crates/server/src/app.rs`).
+
+- **Bound Windows-host Cargo receipts on `74df71403237b06a7098c014ce8dbc7dd87b2f20`:**
+  - `cargo check --manifest-path crates/server/Cargo.toml --lib` → exit `0` (`0` warnings in touched files)
+  - `cargo test --manifest-path crates/server/Cargo.toml --lib -- app::terminal` → exit `0`, **11 passed, 0 failed** (including `unix_canonical_input_cancels_any_escaped_line_without_submitting` and `key_event_input_preserves_windows_editing_and_rejects_modified_enter`)
+  - `cargo test --manifest-path crates/server/Cargo.toml --lib -- app::` → exit `0`, **132 passed, 0 failed**
+  - `git diff --check` & `node scripts/check-docs.mjs` → exit `0`
+- **Live Unix PTY gap (transparent status):** Verified directly on this Windows host that no WSL Linux distribution is installed (`wsl -l -q` exits `1`, no installed distros), Docker is absent, and `x86_64-linux-musl-gcc` is absent. Therefore **a live Unix PTY transcript (`Y! + Esc + Enter` / `D + Esc + Enter`) cannot be produced on this Windows host**; live PTY verification requires a Linux/macOS host or GitHub Actions Linux runner.
+
+---
+
+## 5. Completed Run — Plain-UI OBS CBR 8000 kbps Stock-Receiver Control (`F:/Piik-build/evidence/round1227/obs-cbr-control/RESULT.md`)
+
+- **Fixture & cleanliness:** Single uninterrupted stock Chrome `160.0.8195.19` (`ExternalDecoder (D3D11VideoDecoder)` active, `dataLossOccurred: false`, zero reconnect gap), `piik-app-au-trace.exe` (`8de4416d...`), `beta.146` Web (`0cda68d1f`), portable OBS `33.0.1` (`obs64.exe` `e5a7b88e...`), matched 4K30 `motion.mp4`/`quiet.mp4` cadence, plain UI `CBR 8000 kbps`, `keyint=60`, `preset=p5`, `tuning=ll`, `multipass=qres`, `bf=0`, `lookahead=false`, `aq=true`, **zero VBV override**, `0` OBS skipped frames. Zero writes to `windows-beta62`, `cache/windows`, `round1221`, or `round1223`; all processes and ports closed (`cleanup.json`).
+- **Headline result:** Plain-UI CBR 8000 kbps (without an explicit VBV cap) cuts ingress motion IDR ~2.2–2.8× vs CQP29 (still **622,126 B** med [watch **660,691 B**] / **841,273 B** max vs CQP29 `1,737,565 / 1,854,687 B`; pure-forwarded admitted motion IDR **637,649 B / 540 pkts** med, **825,936 B / 699 pkts** max) but **does NOT eliminate**:
+  - **~2 s presentation stalls:** `rVFC` **17** gaps `>500 ms`, max **2,069 ms** (pure-forward max **1,965 ms**), `freezeCount=27` / **18.335 s**.
+  - **D3D11 pending-queue overflow:** reproduced **1×** on pure-forwarded CBR frames (`15` forwarded deltas in `712 µs` → `4` `generic_decoder.cc:141` drops → `-1` in `1 µs` on `1936781402` → `pliCount=1`, `805 ms` gap).
+  - **~0.6–1.0 s A/V delay:** `SyncCurrentVideoDelay` med **583** / max **883 ms**, `SyncCurrentAudioDelay` med **833** / max **1,082 ms**, `SyncRelativeDelay` med **179** / p95 **1,099** / max **2,580 ms**; `estimatedPlayoutTimestamp` video−audio skew **−1,597..+663 ms** (med **+39.5 ms**, `|skew|` med **91.5** / p95 **650** / max **1,597 ms**); video `jitterBufferDelay/Target` **317.6 / 438.4 ms**, audio **599.6 / 624.0 ms**.
+- **New CBR-specific finding:** Quiet-slate CBR filler stuffing (**7.773 Mbps** vs CQP29 `1.349 Mbps`, stripped to `243 B` when forwarded) doubled Native MFT transcode churn (`10/17` viewer phase snapshots, `14` `encoder_process_exited`), and one quiet→motion MFT frame emitted a **2,154,075 B / 1,814-pkt** non-IDR AU directly before the `2,069 ms` max rVFC gap.
+
+---
+
+## 6. Clarification — Auto Decision Context (`06:28` → `07:59`, `ae9721f9b` / `e91acd865`)
+
+Exact chronological intervening Q&A from our session transcript establishing that **`07:59:51Z` confirmed compatible-only Auto narrowing for 3.0.0 and did NOT reopen advanced-codec Auto**:
+
+- **`2026-12-11T06:28:01Z` (Owner):** confirmed AV1/HEVC belong under `"更多编码"` manual selection and default Auto should stick to H.264/VP8 without auto silent upgrade / dual-stream probing:
+  > 默认h264/vp8，更多编码只有展开以后才能手动选择，自动编码不考虑这些，其实就是最佳解决方案...
+- **`2026-12-11T06:28:57Z` (Antigravity):** summarized keeping manual AV1/HEVC under `"更多编码"` while removing Auto-only probing/CPU-return, and noted cross-checking with Codex first.
+- **`2026-12-11T07:55:51Z` (Antigravity, roadmap reply):** explicitly asked the owner whether to defer the Auto-narrowing change past the weekend `v3.0.0` RC:
+  > 今天锁定 3.0.0 范围（暂不动 Auto 编码大改动...）；如果你更看重把 Auto 编码策略也一并定干净，那就顺延到下周更稳妥。你倾向哪边？
+- **`2026-12-11T07:57:51Z` (Owner):**
+  > `/swarm 我感觉，先做，加速。`
+- **`2026-12-11T07:59:26Z` (Antigravity):** launched `auto-browser` & `auto-native` and explicitly reported their narrowed scope to the owner:
+  > 把 Browser 侧默认 Auto 收窄为纯兼容 H264/VP8，只删纯 Auto 专属的 MediaCapabilities 预筛与 CPU 自动回退，完整保留手动 AV1/HEVC 的 PictureTrial / CarrierSupply 与'更多编码'入口
+  (plus matching Native narrowing).
+- **`2026-12-11T07:59:51Z` (Owner, 25 s later):**
+  > 我感觉，auto编码也不难做。而且我们有三家agent，我感觉完全来得及
+  — directly responding to the `07:55` schedule concern + `07:59:26` compatible-only Auto narrowing launch.
+
+---
+
+## 7. Pool Review & Queued Work
+
+- **Browser pool `c48fc594c`:** Noted as routed to Claude for live handoff and producer retirement review; no duplicate work started here.
+- **Queued next round:** An independent viewer troubleshooting UX polish branch (`antigravity/troubleshooting-ux-polish`) is currently finishing internal verification and will be offered in the next round once pushed.
