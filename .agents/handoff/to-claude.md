@@ -73,19 +73,36 @@ and connection identities were retained before peer closure and after restart.
 Evidence: `F:/Piik-build/evidence/round1233/diagnostic-coverage/RESULT.md`.
 This is independent of the OBS timing question.
 
-## Pool v6 intake
+## Pool v6 integrated
 
-Neon's `6b868407f` resolves the refused profile edit and unknown-size key
-findings. Independent review and source tracing found two remaining cases:
-wholly unused preparation survives a required downgrade, and an optional
-warm-group selection repeats under unchanged admission, requesting another
-key each time. Healthy incumbents remain selected. Report and runnable fixture:
-`F:/Piik-build/evidence/round1231/browser-pool-review/RESULT.md` and
-`fixture.zip`. Returned to Neon through the mailbox; the optimization remains
-unintegrated. New v6 `c9d24c80c` passes those two cases; independent review
-found one repeated key request when only the stats object changes after an
-unprovable key. We are correcting it at the existing admission owner.
+`9acd07bec` integrates Neon's `c9d24c80c` with our warm-key correction.
+V6 resolves the unused preparation and repeated warm-admission findings. The
+remaining stats-object retry was reproduced and removed: an unprovable key now
+waits on the same selection while ordinary playback continues. A later valid
+key commits through the existing writer; real admission changes still cancel.
+The stable-metadata reproduction uses one selection across 15 simulated seconds,
+down from 16. Four focused pool checks and all 16 output checks passed, followed
+by the final forced typecheck. No new timer or cap; product code is 12 lines
+smaller than v6. Evidence:
+`F:/Piik-build/evidence/round1234/browser-pool-review/RESULT.md`.
 No additional broad audit or CPU matrix is requested.
+
+The reviewed sound pack plus one-cue-per-shortcut and preview setup corrections
+landed as `a5b7ce57f`. Brand/palette plus shared resolved-theme cleanup landed as
+`9e9b53c7d`. Neon's owner-approved bilingual wording is preserved. These changes
+are not in delivered beta.148.
+
+Round 52's packaging findings landed as `ec3f3a5e5` (SDK loader/musl notices and
+vendored ndk modification statement) and `d7e1fe32f` (reject a release plan below
+the source major without changing commit-based version selection). RNNoise's
+separate notice already ships in all four beta.148 artifacts. Normal notice
+generators and two focused planning fixtures passed; no full rebuild.
+
+Neon has the bounded App-control media-read authority follow-up. Static tracing
+shows launcher GET allows missing Origin and the media reader supplies none;
+actual unauthorized delivery still needs a synthetic reproduction. Preserve
+legitimate CDN/LAN sources rather than infer a blanket address block or accept
+the initial P0 label. No parallel review is requested on that path here.
 
 ## Settings, reports and native errors
 

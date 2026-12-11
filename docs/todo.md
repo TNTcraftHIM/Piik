@@ -46,6 +46,13 @@ independent networks continue under [Next](#next).
 
 ### Engineering and delivery
 
+- [ ] **Media-reader control authority.** Reproduce whether manifest resources
+  or redirects can deliver protected local App control data to a media receiver,
+  using disposable state and generated data. Trace the read authority through
+  resource registration, delivery and the target interface before selecting a
+  correction. Preserve ordinary launcher reads, cross-origin CDN media and
+  explicitly selected LAN sources; address reachability alone does not establish
+  authorization. Complete this review before public release.
 - [ ] **Diagnostic field coverage.** Extend the
   [matched local lifecycle](./verification-status.md#current-evidence) to
   retained grants and Native-owned receive paths on separate endpoints.
