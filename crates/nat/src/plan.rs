@@ -823,6 +823,30 @@ mod tests {
         // Step 9: Explicit RFC 4787 negative controls: APDM+APDF x APDM+ADF and Random x Random return None.
         assert_eq!(hyperplan(&apdm_apdf_rand, &apdm_adf_rand, true), None);
         assert_eq!(hyperplan(&apdm_adf_rand, &apdm_apdf_rand, false), None);
+
+        // Filtering::Unknown fails closed identically to AddressAndPortDependent across all pairs.
+        let pairs_with_apdf = [
+            (eim_apdf.clone(), apdm_apdf_rand.clone()),
+            (eim_apdf.clone(), apdm_apdf_b256.clone()),
+            (adm_apdf_cur.clone(), apdm_apdf_rand.clone()),
+            (adm_apdf_b1024.clone(), apdm_apdf_b1024.clone()),
+            (apdm_apdf_cur.clone(), apdm_apdf_b256.clone()),
+            (apdm_apdf_rand.clone(), apdm_adf_rand.clone()),
+        ];
+        for (a_apdf, b_apdf) in pairs_with_apdf {
+            let a_unk = Profile { filtering: Filtering::Unknown, ..a_apdf.clone() };
+            let b_unk = Profile {
+                filtering: if b_apdf.filtering == Filtering::AddressAndPortDependent {
+                    Filtering::Unknown
+                } else {
+                    b_apdf.filtering
+                },
+                ..b_apdf.clone()
+            };
+            assert_eq!(hyperplan_pair(&a_unk, &b_apdf), hyperplan_pair(&a_apdf, &b_apdf));
+            assert_eq!(hyperplan_pair(&a_apdf, &b_unk), hyperplan_pair(&a_apdf, &b_apdf));
+            assert_eq!(hyperplan_pair(&a_unk, &b_unk), hyperplan_pair(&a_apdf, &b_apdf));
+        }
         assert_eq!(hyperplan(&apdm_apdf_rand, &apdm_apdf_rand, true), None);
 
         // Symmetry and flow-budget invariant across the full Cartesian product of profiles.

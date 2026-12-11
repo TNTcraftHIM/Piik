@@ -917,7 +917,7 @@ pub enum UdpFiltering {
     EndpointIndependent,
     AddressDependent,
     AddressAndPortDependent,
-    #[serde(other, skip_serializing)]
+    #[serde(other)]
     Unknown,
 }
 
@@ -1153,6 +1153,15 @@ fn udp_nat_profile_is_additive_and_validates_bounds() {
     assert!(matches!(&round_trip, UdpSignal::Offer { profile: Some(p), .. } if p == &profile));
     assert_eq!(serde_json::to_value(&round_trip).unwrap(), encoded);
     assert!(wrap(round_trip).valid());
+
+    let unknown_profile = UdpNatProfile {
+        filtering: UdpFiltering::Unknown,
+        ..profile.clone()
+    };
+    let encoded_unknown = serde_json::to_value(&unknown_profile).unwrap();
+    assert_eq!(encoded_unknown["filtering"], "unknown");
+    let decoded_unknown: UdpNatProfile = serde_json::from_value(encoded_unknown).unwrap();
+    assert_eq!(decoded_unknown.filtering, UdpFiltering::Unknown);
 
     let future: UdpSignal = serde_json::from_value(serde_json::json!({
         "type": "answer",

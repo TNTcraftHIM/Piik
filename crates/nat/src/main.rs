@@ -455,12 +455,13 @@ fn report(survey: &Survey, observers: &[(String, SocketAddrV4)], questions: &Ask
     if let Some(by_port) = by_port {
         println!("same address, other port: {}", if by_port { "another mapping (depends on address and port)" } else { "the same mapping" });
     }
-    let from_other_address = survey.filtering.iter().find_map(|&(_, addr, _)| addr.filter(|&ok| ok))
-        .or_else(|| survey.filtering.iter().find_map(|&(_, addr, _)| addr));
-    let from_other_port = if survey.filtering.is_empty() {
-        None
+    let (from_other_address, from_other_port) = if survey.filtering.is_empty() {
+        (None, None)
     } else {
-        Some(survey.filtering.iter().any(|&(_, _, port)| port))
+        let from_other_address = survey.filtering.iter().find_map(|&(_, addr, _)| addr.filter(|&ok| ok))
+            .or_else(|| survey.filtering.iter().find_map(|&(_, addr, _)| addr));
+        let from_other_port = Some(survey.filtering.iter().any(|&(_, _, port)| port));
+        (from_other_address, from_other_port)
     };
     let filtering = Filtering::from_probes(from_other_address, from_other_port);
     if addresses.len() == 1 {

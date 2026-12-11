@@ -223,18 +223,19 @@ pub enum Filtering {
     AddressDependent,
     /// Address- and Port-Dependent Filtering (APDF): admits packets only from an exact tuple sent to.
     AddressAndPortDependent,
+    /// Filtering was not measured or probing was inconclusive.
+    Unknown,
 }
 
 impl Filtering {
     /// Classifies filtering from RFC 5780 CHANGE-REQUEST probe outcomes.
-    /// Unmeasured or unanswered probes default conservatively to [`Filtering::AddressAndPortDependent`].
+    /// Returns [`Filtering::Unknown`] whenever probing was skipped or inconclusive.
     pub fn from_probes(from_other_address: Option<bool>, from_other_port: Option<bool>) -> Self {
-        if from_other_address == Some(true) {
-            Self::EndpointIndependent
-        } else if from_other_port == Some(true) {
-            Self::AddressDependent
-        } else {
-            Self::AddressAndPortDependent
+        match (from_other_address, from_other_port) {
+            (Some(true), _) => Self::EndpointIndependent,
+            (_, Some(true)) => Self::AddressDependent,
+            (Some(false), Some(false)) => Self::AddressAndPortDependent,
+            _ => Self::Unknown,
         }
     }
 }
@@ -1117,7 +1118,9 @@ mod tests {
         assert_eq!(Filtering::from_probes(Some(false), Some(true)), Filtering::AddressDependent);
         assert_eq!(Filtering::from_probes(None, Some(true)), Filtering::AddressDependent);
         assert_eq!(Filtering::from_probes(Some(false), Some(false)), Filtering::AddressAndPortDependent);
-        assert_eq!(Filtering::from_probes(None, None), Filtering::AddressAndPortDependent);
+        assert_eq!(Filtering::from_probes(Some(false), None), Filtering::Unknown);
+        assert_eq!(Filtering::from_probes(None, Some(false)), Filtering::Unknown);
+        assert_eq!(Filtering::from_probes(None, None), Filtering::Unknown);
 
         // Unaligned real-world block 60523..=60579 across 3 observer IPs.
         let mut state = 42u64;

@@ -600,6 +600,7 @@ fn wire_filtering(filtering: Filtering) -> UdpFiltering {
         Filtering::EndpointIndependent => UdpFiltering::EndpointIndependent,
         Filtering::AddressDependent => UdpFiltering::AddressDependent,
         Filtering::AddressAndPortDependent => UdpFiltering::AddressAndPortDependent,
+        Filtering::Unknown => UdpFiltering::Unknown,
     }
 }
 
@@ -617,9 +618,8 @@ fn from_wire_filtering(filtering: UdpFiltering) -> Filtering {
     match filtering {
         UdpFiltering::EndpointIndependent => Filtering::EndpointIndependent,
         UdpFiltering::AddressDependent => Filtering::AddressDependent,
-        UdpFiltering::AddressAndPortDependent | UdpFiltering::Unknown => {
-            Filtering::AddressAndPortDependent
-        }
+        UdpFiltering::AddressAndPortDependent => Filtering::AddressAndPortDependent,
+        UdpFiltering::Unknown => Filtering::Unknown,
     }
 }
 
@@ -925,7 +925,7 @@ async fn probe_rfc5780(
     began: Instant,
 ) -> Result<(Filtering, Option<Sample>)> {
     let SocketAddr::V4(own) = socket.local_addr()? else {
-        return Ok((Filtering::AddressAndPortDependent, None));
+        return Ok((Filtering::Unknown, None));
     };
     let probe_start = Instant::now();
     let total_deadline = probe_start + RFC5780_TOTAL_BOUND;
@@ -998,15 +998,13 @@ async fn probe_rfc5780(
                         }
                         if peer.port() != server.port() {
                             from_other_port = Some(true);
-                        } else if from_other_port.is_none() {
-                            from_other_port = Some(false);
                         }
+                        // A reply from the exact same (server.ip(), server.port()) means the
+                        // server ignored CHANGE-REQUEST; leave None (inconclusive -> Unknown).
                     } else if !both_done && tx_both.is_some_and(|tx| piik_nat::stun::answer(&buf[..n], tx).is_some()) {
                         both_done = true;
                         if peer.ip() != server.ip() {
                             from_other_address = Some(true);
-                        } else if from_other_address.is_none() {
-                            from_other_address = Some(false);
                         }
                         if peer.port() != server.port() {
                             from_other_port = Some(true);
@@ -1014,6 +1012,14 @@ async fn probe_rfc5780(
                     }
                 }
             }
+        }
+        // Record Some(false) only when a CHANGE-REQUEST probe to an OTHER-ADDRESS server
+        // actually timed out with no reply from either endpoint.
+        if tx_port.is_some() && !port_done && from_other_port.is_none() {
+            from_other_port = Some(false);
+        }
+        if tx_both.is_some() && !both_done && from_other_address.is_none() {
+            from_other_address = Some(false);
         }
     }
     let filtering = Filtering::from_probes(from_other_address, from_other_port);
@@ -1098,7 +1104,7 @@ async fn observe_survey(
     }
     let first = *endpoints.first().ok_or_else(|| anyhow::anyhow!("no usable observed endpoint"))?;
     let (filtering, extra_sample) = if endpoints.iter().any(|ep| ep.ip() != first.ip()) {
-        (Filtering::AddressAndPortDependent, None)
+        (Filtering::Unknown, None)
     } else {
         let candidate = diagnostics
             .asked
@@ -1112,7 +1118,7 @@ async fn observe_survey(
         if let Some((server, elsewhere)) = candidate {
             probe_rfc5780(&socket, server, elsewhere, &diagnostics.asked, began).await?
         } else {
-            (Filtering::AddressAndPortDependent, None)
+            (Filtering::Unknown, None)
         }
     };
     if let Some(sample) = extra_sample {
@@ -6290,6 +6296,94 @@ pub(super) mod tests {
         assert_eq!(profile.granularity, UdpGranularity::AddressDependent);
         assert_eq!(profile.filtering, UdpFiltering::AddressDependent);
         assert!(!profile.cursors.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn survey_reports_unknown_filtering_without_other_address_or_when_change_request_is_ignored() -> Result<()> {
+        let public = Ipv4Addr::new(198, 51, 100, 44);
+        // Case A: STUN servers advertise NO OTHER-ADDRESS -> Filtering::Unknown.
+        {
+            let mut servers = Vec::new();
+            let mut tasks = tokio::task::JoinSet::<Result<()>>::new();
+            for index in 0..2u8 {
+                let ip = Ipv4Addr::new(127, 0, 0, 1 + index);
+                let sock = UdpSocket::bind((ip, 0)).await?;
+                let SocketAddr::V4(addr) = sock.local_addr()? else { unreachable!() };
+                servers.push(addr);
+                tasks.spawn(async move {
+                    let mut buf = [0u8; 512];
+                    loop {
+                        let (n, asking) = recv_datagram(&sock, &mut buf).await?;
+                        let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                        let mapped = SocketAddrV4::new(public, 41_000);
+                        let reply = piik_nat::stun::success(asked.transaction, mapped, None);
+                        sock.send_to(&reply, asking).await?;
+                    }
+                });
+            }
+            let (_, reading, _) = tokio::time::timeout(
+                Duration::from_secs(3),
+                observe_survey(Exchange::fixture(Uuid::new_v4()), stream::iter(servers), Default::default()),
+            )
+            .await??;
+            tasks.shutdown().await;
+            let (_, profile) = reading.classify_with_profile();
+            let profile = profile.context("missing NAT profile without OTHER-ADDRESS")?;
+            assert_eq!(profile.filtering, UdpFiltering::Unknown);
+        }
+
+        // Case B: Server advertises OTHER-ADDRESS, but ignores CHANGE-REQUEST and replies from the
+        // exact same (server.ip(), server.port()) -> must report Unknown (NOT APDF).
+        {
+            let alt_port_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let SocketAddr::V4(alt_local) = alt_port_sock.local_addr()? else { unreachable!() };
+            let advertised_elsewhere = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 4), alt_local.port());
+            let mut servers = Vec::new();
+            let mut tasks = tokio::task::JoinSet::<Result<()>>::new();
+            for index in 0..2u8 {
+                let ip = Ipv4Addr::new(127, 0, 0, 1 + index);
+                let sock = UdpSocket::bind((ip, 0)).await?;
+                let SocketAddr::V4(addr) = sock.local_addr()? else { unreachable!() };
+                servers.push(addr);
+                tasks.spawn(async move {
+                    let mut buf = [0u8; 512];
+                    loop {
+                        let (n, asking) = recv_datagram(&sock, &mut buf).await?;
+                        let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                        // Deliberately ignore CHANGE-REQUEST and reply from the same socket.
+                        let mapped = SocketAddrV4::new(public, 41_000);
+                        let elsewhere = (index == 0 && !asked.from_other_port && !asked.from_other_address)
+                            .then_some(advertised_elsewhere);
+                        let reply = piik_nat::stun::success(asked.transaction, mapped, elsewhere);
+                        sock.send_to(&reply, asking).await?;
+                    }
+                });
+            }
+            tasks.spawn(async move {
+                let mut buf = [0u8; 512];
+                loop {
+                    let (n, asking) = recv_datagram(&alt_port_sock, &mut buf).await?;
+                    let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                    let mapped = SocketAddrV4::new(public, 41_000);
+                    let reply = piik_nat::stun::success(asked.transaction, mapped, None);
+                    alt_port_sock.send_to(&reply, asking).await?;
+                }
+            });
+            let (_, reading, _) = tokio::time::timeout(
+                Duration::from_secs(3),
+                observe_survey(Exchange::fixture(Uuid::new_v4()), stream::iter(servers), Default::default()),
+            )
+            .await??;
+            tasks.shutdown().await;
+            let (_, profile) = reading.classify_with_profile();
+            let profile = profile.context("missing NAT profile for same-endpoint reply")?;
+            assert_eq!(
+                profile.filtering,
+                UdpFiltering::Unknown,
+                "same-endpoint reply ignoring CHANGE-REQUEST must stay Unknown, not APDF"
+            );
+        }
         Ok(())
     }
 
