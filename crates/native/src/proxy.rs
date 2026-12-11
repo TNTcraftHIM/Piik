@@ -258,11 +258,6 @@ enum Socks5Target<'a> {
     Domain(&'a str),
 }
 
-enum Socks5AttemptError {
-    Fatal(anyhow::Error),
-    Target(anyhow::Error),
-}
-
 async fn connect_socks5(
     proxy: &Intercept,
     destination: &Uri,
@@ -326,22 +321,21 @@ async fn connect_socks5_targets(
 
     let mut last_error = None;
     for &target in targets {
-        match connect_socks5_once(proxy_host, proxy_port, auth, target, port).await {
+        match socks5_handshake(proxy_host, proxy_port, auth, target, port).await {
             Ok(transport) => return Ok(transport),
-            Err(Socks5AttemptError::Fatal(error)) => return Err(error),
-            Err(Socks5AttemptError::Target(error)) => last_error = Some(error),
+            Err(error) => last_error = Some(error),
         }
     }
     Err(last_error.unwrap_or_else(|| anyhow!("no SOCKS5 destination targets")))
 }
 
-async fn connect_socks5_once(
+async fn socks5_handshake(
     proxy_host: &str,
     proxy_port: u16,
     auth: Option<(&str, &str)>,
     target: Socks5Target<'_>,
     port: u16,
-) -> std::result::Result<Transport, Socks5AttemptError> {
+) -> Result<Transport> {
     const VER: u8 = 0x05;
     const METHOD_NO_AUTH: u8 = 0x00;
     const METHOD_USER_PASS: u8 = 0x02;
@@ -350,14 +344,9 @@ async fn connect_socks5_once(
     const ATYP_IPV4: u8 = 0x01;
     const ATYP_DOMAIN: u8 = 0x03;
     const ATYP_IPV6: u8 = 0x04;
-    const REP_RULESET_DENIED: u8 = 0x02;
 
-    let mut stream = TcpStream::connect((proxy_host, proxy_port))
-        .await
-        .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
-    stream
-        .set_nodelay(true)
-        .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+    let mut stream = TcpStream::connect((proxy_host, proxy_port)).await?;
+    stream.set_nodelay(true)?;
 
     // RFC 1928 §3: method greeting.
     let greeting: &[u8] = if auth.is_some() {
@@ -365,65 +354,30 @@ async fn connect_socks5_once(
     } else {
         &[VER, 1, METHOD_NO_AUTH]
     };
-    stream
-        .write_all(greeting)
-        .await
-        .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+    stream.write_all(greeting).await?;
     let mut selection = [0u8; 2];
-    stream
-        .read_exact(&mut selection)
-        .await
-        .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
-    if selection[0] != VER {
-        return Err(Socks5AttemptError::Fatal(anyhow!(
-            "invalid SOCKS5 greeting version"
-        )));
-    }
+    stream.read_exact(&mut selection).await?;
+    ensure!(selection[0] == VER, "invalid SOCKS5 greeting version");
     match selection[1] {
         METHOD_NO_AUTH => {}
         METHOD_USER_PASS => {
             let (user, pass) = auth.ok_or_else(|| {
-                Socks5AttemptError::Fatal(anyhow!(
-                    "SOCKS5 proxy requested authentication without credentials"
-                ))
+                anyhow!("SOCKS5 proxy requested authentication without credentials")
             })?;
             // RFC 1929 §2: username/password subnegotiation.
             let mut req = Vec::with_capacity(3 + user.len() + pass.len());
-            req.push(0x01);
-            req.push(user.len() as u8);
+            req.extend_from_slice(&[0x01, user.len() as u8]);
             req.extend_from_slice(user.as_bytes());
             req.push(pass.len() as u8);
             req.extend_from_slice(pass.as_bytes());
-            stream
-                .write_all(&req)
-                .await
-                .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+            stream.write_all(&req).await?;
             let mut reply = [0u8; 2];
-            stream
-                .read_exact(&mut reply)
-                .await
-                .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
-            if reply[0] != 0x01 {
-                return Err(Socks5AttemptError::Fatal(anyhow!(
-                    "invalid SOCKS5 auth response version"
-                )));
-            }
-            if reply[1] != 0x00 {
-                return Err(Socks5AttemptError::Fatal(anyhow!(
-                    "SOCKS5 authentication rejected"
-                )));
-            }
+            stream.read_exact(&mut reply).await?;
+            ensure!(reply[0] == 0x01, "invalid SOCKS5 auth response version");
+            ensure!(reply[1] == 0x00, "SOCKS5 authentication rejected");
         }
-        METHOD_NO_ACCEPTABLE => {
-            return Err(Socks5AttemptError::Fatal(anyhow!(
-                "SOCKS5 proxy rejected authentication methods"
-            )));
-        }
-        other => {
-            return Err(Socks5AttemptError::Fatal(anyhow!(
-                "unsupported SOCKS5 authentication method: 0x{other:02x}"
-            )));
-        }
+        METHOD_NO_ACCEPTABLE => anyhow::bail!("SOCKS5 proxy rejected authentication methods"),
+        other => anyhow::bail!("unsupported SOCKS5 authentication method: 0x{other:02x}"),
     }
 
     // RFC 1928 §4: CONNECT request.
@@ -445,66 +399,31 @@ async fn connect_socks5_once(
         }
     }
     connect.extend_from_slice(&port.to_be_bytes());
-    stream
-        .write_all(&connect)
-        .await
-        .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+    stream.write_all(&connect).await?;
 
     // RFC 1928 §6: CONNECT reply.
     let mut head = [0u8; 4];
-    stream
-        .read_exact(&mut head)
-        .await
-        .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
-    if head[0] != VER {
-        return Err(Socks5AttemptError::Fatal(anyhow!(
-            "invalid SOCKS5 reply version"
-        )));
-    }
-    if head[2] != 0x00 {
-        return Err(Socks5AttemptError::Fatal(anyhow!(
-            "invalid SOCKS5 reply reserved byte"
-        )));
-    }
-    if head[1] != 0x00 {
-        let error = anyhow!("SOCKS5 CONNECT failed with reply code 0x{:02x}", head[1]);
-        return Err(if head[1] == REP_RULESET_DENIED {
-            Socks5AttemptError::Fatal(error)
-        } else {
-            Socks5AttemptError::Target(error)
-        });
-    }
+    stream.read_exact(&mut head).await?;
+    ensure!(head[0] == VER, "invalid SOCKS5 reply version");
+    ensure!(head[2] == 0x00, "invalid SOCKS5 reply reserved byte");
+    ensure!(
+        head[1] == 0x00,
+        "SOCKS5 CONNECT failed with reply code 0x{:02x}",
+        head[1]
+    );
     let mut discard = [0u8; 257];
     match head[3] {
         ATYP_IPV4 => {
-            stream
-                .read_exact(&mut discard[..6])
-                .await
-                .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+            stream.read_exact(&mut discard[..6]).await?;
         }
         ATYP_IPV6 => {
-            stream
-                .read_exact(&mut discard[..18])
-                .await
-                .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+            stream.read_exact(&mut discard[..18]).await?;
         }
         ATYP_DOMAIN => {
-            let len = usize::from(
-                stream
-                    .read_u8()
-                    .await
-                    .map_err(|e| Socks5AttemptError::Fatal(e.into()))?,
-            );
-            stream
-                .read_exact(&mut discard[..len + 2])
-                .await
-                .map_err(|e| Socks5AttemptError::Fatal(e.into()))?;
+            let len = usize::from(stream.read_u8().await?);
+            stream.read_exact(&mut discard[..len + 2]).await?;
         }
-        other => {
-            return Err(Socks5AttemptError::Fatal(anyhow!(
-                "invalid SOCKS5 reply address type: 0x{other:02x}"
-            )));
-        }
+        other => anyhow::bail!("invalid SOCKS5 reply address type: 0x{other:02x}"),
     }
 
     Ok(TokioIo::new(MaybeHttpsStream::Http(TokioIo::new(stream))))
