@@ -44,7 +44,10 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
   const backdropPointer = useRef<number | null>(null);
   const titleId = useId();
   const { t } = useCopy();
+  const integrated = ownerDocument?.defaultView?.piikNativeWindow === "integrated"
+    || ownerDocument?.documentElement?.dataset?.piikNativeWindow === "integrated";
   const outside = (event: PointerEvent<HTMLDialogElement>) => {
+    if (integrated && event.clientY < surfaceViewport(event.currentTarget.ownerDocument).top) return false;
     const bounds = event.currentTarget.getBoundingClientRect();
     return event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom;
   };
@@ -72,11 +75,11 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
   }, [ownerDocument]);
   useLayerHistory(dialog, !!ownerDocument);
   return ownerDocument && createPortal(<dialog ref={dialog} className={`c3-settings-dialog ${className}`} data-compact={compact || undefined} data-modal-material={material}
-    closedby={closeDisabled ? "none" : dismissOnBackdrop ? "any" : "closerequest"}
+    closedby={closeDisabled ? "none" : dismissOnBackdrop && !integrated ? "any" : "closerequest"}
     onCancel={event => { if (closeDisabled) event.preventDefault(); }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={titleId} aria-describedby={describedBy}
     onClose={event => { if (!event.currentTarget.open) onClose(); }}
-    onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && !("closedBy" in event.currentTarget) && outside(event) ? event.pointerId : null; }}
+    onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null; }}
     onPointerUp={event => {
       if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) event.currentTarget.close();
       backdropPointer.current = null;

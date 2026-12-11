@@ -1377,16 +1377,58 @@ async fn verify_launcher_site(
         .map(str::to_owned);
     let origin = local.as_deref().unwrap_or(origin);
     let target = health_target(origin)?;
-    let host = app_tls::tls_host(&target).filter(|_| !crate::outbound::https_proxy_shares_host(&target));
-    let Some(host) = host else {
-        return verify_marker(probe_site(target, None, observation).await?).await;
+    let tls_host = app_tls::tls_host(&target).map(str::to_owned);
+    let confirmation_owned = confirmation.map(str::to_owned);
+    let trust = app.trust.clone();
+    let setup_target = target.clone();
+    let (client, attempt, proxy) = tokio::task::spawn_blocking(move || -> std::result::Result<(Option<reqwest::Client>, Option<app_tls::Attempt>, crate::outbound::TargetProxy), SiteCheckError> {
+        let proxy = crate::outbound::inspect_proxy(&setup_target);
+        let shares_host = matches!(proxy, crate::outbound::TargetProxy::System { shares_https_host: true });
+        let Some(host) = tls_host.filter(|_| !shares_host) else {
+            return match proxy {
+                crate::outbound::TargetProxy::Direct => Ok((None, None, proxy)),
+                crate::outbound::TargetProxy::System { .. } => {
+                    #[cfg(target_os = "android")]
+                    return Ok((None, None, proxy));
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let client = reqwest::Client::builder()
+                            .redirect(reqwest::redirect::Policy::none())
+                            .timeout(IO_TIMEOUT)
+                            .build()
+                            .map_err(probe_failure)?;
+                        Ok((Some(client), None, proxy))
+                    }
+                }
+            };
+        };
+        let attempt = app_tls::Attempt {
+            confirmation: confirmation_owned,
+            ..Default::default()
+        };
+        let tls = trust.config(&host, Some(attempt.clone())).map_err(|_| site_unavailable())?;
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(IO_TIMEOUT)
+            .tls_backend_preconfigured(tls)
+            .tls_info(true);
+        if matches!(proxy, crate::outbound::TargetProxy::Direct) {
+            builder = builder.no_proxy();
+        }
+        let client = builder.build().map_err(probe_failure)?;
+        Ok((Some(client), Some(attempt), proxy))
+    })
+    .await
+    .map_err(|_| site_unavailable())??;
+    let client = match client {
+        Some(client) => client,
+        None => plain_probe_client_for_proxy(proxy).await?,
     };
-    let attempt = app_tls::Attempt {
-        confirmation: confirmation.map(str::to_owned),
-        ..Default::default()
+    let Some(attempt) = attempt else {
+        return verify_marker(send_probe(client, target, observation).await?).await;
     };
-    let tls = app.trust.config(host, Some(attempt.clone())).map_err(|_| site_unavailable())?;
-    let response = probe_site(target.clone(), Some(tls), observation).await;
+    let host = app_tls::tls_host(&target).expect("custom TLS probe targets HTTPS");
+    let response = send_probe(client, target.clone(), observation).await;
     let observed = attempt.observed.lock().unwrap().take();
     match (response, observed) {
         (Ok(response), certificate) => {
@@ -1434,28 +1476,79 @@ fn health_target(origin: &str) -> std::result::Result<url::Url, SiteCheckError> 
     url::Url::parse(&format!("{origin}/healthz")).map_err(|_| site_unavailable())
 }
 
-async fn probe_site(
+async fn direct_probe_client() -> std::result::Result<reqwest::Client, SiteCheckError> {
+    static CLIENT: std::sync::Mutex<Option<reqwest::Client>> = std::sync::Mutex::new(None);
+    if let Some(client) = CLIENT.lock().unwrap().clone() {
+        return Ok(client);
+    }
+    #[cfg(target_os = "android")]
+    let android_tls = {
+        let mut tls = piik_native::proxy::platform_tls()
+            .await
+            .map_err(|_| site_unavailable())?;
+        // A preconfigured backend skips reqwest's default HTTP/1.1 ALPN.
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tls
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(IO_TIMEOUT);
+        #[cfg(target_os = "android")]
+        let builder = builder.tls_backend_preconfigured(android_tls);
+        builder.build()
+    })
+    .await
+    .map_err(|_| site_unavailable())?
+    .map_err(probe_failure)?;
+    *CLIENT.lock().unwrap() = Some(client.clone());
+    Ok(client)
+}
+
+async fn plain_probe_client(target: &url::Url) -> std::result::Result<reqwest::Client, SiteCheckError> {
+    if piik_native::proxy::is_loopback(target) {
+        return direct_probe_client().await;
+    }
+    let check_target = target.clone();
+    let proxy = tokio::task::spawn_blocking(move || crate::outbound::inspect_proxy(&check_target))
+        .await
+        .map_err(|_| site_unavailable())?;
+    plain_probe_client_for_proxy(proxy).await
+}
+
+async fn plain_probe_client_for_proxy(
+    proxy: crate::outbound::TargetProxy,
+) -> std::result::Result<reqwest::Client, SiteCheckError> {
+    if matches!(proxy, crate::outbound::TargetProxy::Direct) {
+        return direct_probe_client().await;
+    }
+    #[cfg(target_os = "android")]
+    let android_tls = {
+        let mut tls = piik_native::proxy::platform_tls()
+            .await
+            .map_err(|_| site_unavailable())?;
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tls
+    };
+    tokio::task::spawn_blocking(move || {
+        let builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(IO_TIMEOUT);
+        #[cfg(target_os = "android")]
+        let builder = builder.tls_backend_preconfigured(android_tls);
+        builder.build()
+    })
+    .await
+    .map_err(|_| site_unavailable())?
+    .map_err(probe_failure)
+}
+
+async fn send_probe(
+    client: reqwest::Client,
     target: url::Url,
-    tls: Option<rustls::ClientConfig>,
     observation: Option<&LauncherOpenObservation>,
 ) -> std::result::Result<reqwest::Response, SiteCheckError> {
-    let mut client = crate::outbound::client(&target)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(IO_TIMEOUT);
-    if let Some(tls) = tls {
-        client = client.tls_backend_preconfigured(tls).tls_info(true);
-    } else {
-        #[cfg(target_os = "android")]
-        {
-            let mut tls = piik_native::proxy::platform_tls()
-                .await
-                .map_err(|_| site_unavailable())?;
-            // A preconfigured backend skips reqwest's default HTTP/1.1 ALPN.
-            tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-            client = client.tls_backend_preconfigured(tls);
-        }
-    }
-    let client = client.build().map_err(probe_failure)?;
     log::info!(target: "piik.app", "{}", json!({"event":"site_probe_request_started"}));
     if let Some(observation) = observation {
         observation.mark(|milestones| &mut milestones.probe_send_ms);
@@ -1465,6 +1558,33 @@ async fn probe_site(
         observation.mark(|milestones| &mut milestones.probe_headers_ms);
     }
     Ok(response)
+}
+
+async fn probe_site(
+    target: url::Url,
+    tls: Option<rustls::ClientConfig>,
+    observation: Option<&LauncherOpenObservation>,
+) -> std::result::Result<reqwest::Response, SiteCheckError> {
+    let client = if let Some(tls) = tls {
+        let check_target = target.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut builder = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(IO_TIMEOUT)
+                .tls_backend_preconfigured(tls)
+                .tls_info(true);
+            if matches!(crate::outbound::inspect_proxy(&check_target), crate::outbound::TargetProxy::Direct) {
+                builder = builder.no_proxy();
+            }
+            builder.build()
+        })
+        .await
+        .map_err(|_| site_unavailable())?
+        .map_err(probe_failure)?
+    } else {
+        plain_probe_client(&target).await?
+    };
+    send_probe(client, target, observation).await
 }
 
 fn probe_failure(error: reqwest::Error) -> SiteCheckError {
@@ -1513,6 +1633,13 @@ async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(
         Ok(())
     } else { Err(mismatch()) }
 }
+fn is_local_origin(registry: &Registry, origin: &str) -> bool {
+    registry.local.as_ref().is_some_and(|site| {
+        site.origin == origin
+            || (site.invitation().as_deref() == Some(origin) && matches!(site.mode, hosted::Mode::Local))
+    })
+}
+
 #[derive(Deserialize)]
 struct OpenWindow {
     url: String,
@@ -1539,9 +1666,9 @@ async fn open_window(
         *latest = latest.wrapping_add(1);
         (navigation, *latest)
     });
-    verify_launcher_site(&app, &origin, request.certificate.as_deref(), Some(&observation)).await?;
-    observation.mark(|milestones| &mut milestones.verified_ms);
     let Some((navigation, intent)) = navigation else {
+        verify_launcher_site(&app, &origin, request.certificate.as_deref(), Some(&observation)).await?;
+        observation.mark(|milestones| &mut milestones.verified_ms);
         app.registry.lock().await.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
         return Ok(Json(json!({"opened":false})));
     };
@@ -1552,11 +1679,29 @@ async fn open_window(
         )
     };
     let (reply, completed) = oneshot::channel();
+    let mut pending_reply = Some(reply);
     {
+        let registry = app.registry.lock().await;
+        // Only the live App-owned site can establish readiness without a probe.
+        if request.certificate.is_none()
+            && is_local_origin(&registry, &origin)
+            && registry.permission(&origin).is_some()
+        {
+            let latest = navigation.latest.lock().unwrap();
+            if *latest != intent {
+                return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
+            }
+            if !(navigation.dispatch)(request.url.clone(), true, pending_reply.take().unwrap()) {
+                return Err(unavailable());
+            }
+            observation.mark(|milestones| &mut milestones.dispatched_ms);
+        }
+    }
+    if let Some(reply) = pending_reply {
+        verify_launcher_site(&app, &origin, request.certificate.as_deref(), Some(&observation)).await?;
+        observation.mark(|milestones| &mut milestones.verified_ms);
         let mut registry = app.registry.lock().await;
-        let local = registry.local.as_ref().is_some_and(|site| {
-            site.origin == origin || (site.invitation().as_deref() == Some(origin.as_str()) && matches!(site.mode, hosted::Mode::Local))
-        });
+        let local = is_local_origin(&registry, &origin);
         let latest = navigation.latest.lock().unwrap();
         if *latest != intent {
             return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
@@ -4456,6 +4601,12 @@ mod lifecycle_tests {
             rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "localhost".into()]).unwrap();
         let rotated = app_tls::fingerprint(cert.der());
         lan_tls.reload_from_der(vec![cert.der().to_vec()], signing_key.serialize_der()).await.unwrap();
+        let navigation_count = navigations.lock().unwrap().len();
+        let challenge = check(&open, json!({"url":invite})).await.unwrap();
+        assert_eq!(challenge.status(), StatusCode::PRECONDITION_REQUIRED);
+        let challenge: Value = serde_json::from_str(&challenge.text().await.unwrap()).unwrap();
+        assert_eq!(challenge, json!({"detail":"site_certificate_untrusted","origin":lan_origin,"fingerprint":rotated}));
+        assert_eq!(navigations.lock().unwrap().len(), navigation_count);
         let challenge = check(&open, json!({"url":invite,"certificate":lan_fingerprint})).await.unwrap();
         assert_eq!(challenge.status(), StatusCode::PRECONDITION_REQUIRED);
         let challenge: Value = serde_json::from_str(&challenge.text().await.unwrap()).unwrap();
@@ -5387,6 +5538,80 @@ mod lifecycle_tests {
 
         let _ = stop.send(());
         timeout(IO_TIMEOUT, service).await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_window_rechecks_the_marker_for_an_approved_external_origin() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Mutex as StdMutex,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let marker_available = Arc::new(AtomicBool::new(true));
+        let routes = Router::new().route(
+            "/healthz",
+            get({
+                let marker_available = marker_available.clone();
+                move || {
+                    let marker_available = marker_available.clone();
+                    async move {
+                        if marker_available.load(Ordering::Relaxed) {
+                            crate::domain::HEALTH_MARKER
+                        } else {
+                            "Temporary address expired"
+                        }
+                    }
+                }
+            }),
+        );
+        let site = tokio::spawn(async move {
+            axum::serve(listener, routes).await.unwrap();
+        });
+        let navigations = Arc::new(StdMutex::new(Vec::new()));
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let mut app = fixture_app(directory.path(), 39799, sites);
+        app.config.window_navigation = Some(WindowNavigation::new({
+            let navigations = navigations.clone();
+            move |url, local, reply| {
+                assert!(!local);
+                navigations.lock().unwrap().push(url);
+                let _ = reply.send(Ok(()));
+                true
+            }
+        }));
+        let app = Arc::new(app);
+        let address = format!("{origin}/#room=one");
+        let open = |url, observation| {
+            open_window(
+                State(app.clone()),
+                Extension(observation),
+                Json(OpenWindow { url, certificate: None }),
+            )
+        };
+        let first = Arc::new(LauncherOpenObservation::new());
+        assert_eq!(
+            open(address.clone(), first.clone()).await.unwrap().0,
+            json!({"opened": true})
+        );
+        assert!(first.milestones.lock().unwrap().verified_ms.is_some());
+        assert!(app.registry.lock().await.sites.approved().unwrap().contains_key(&origin));
+
+        marker_available.store(false, Ordering::Relaxed);
+        let second = Arc::new(LauncherOpenObservation::new());
+        let error = open(format!("{origin}/#room=two"), second.clone()).await.unwrap_err();
+        assert_eq!(error.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error.1 .0["detail"], "not_piik_site");
+        assert_eq!(*navigations.lock().unwrap(), vec![address]);
+        {
+            let milestones = second.milestones.lock().unwrap();
+            assert!(milestones.probe_send_ms.is_some());
+            assert!(milestones.dispatched_ms.is_none());
+        }
+        site.abort();
+        let _ = site.await;
     }
 }
 

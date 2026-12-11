@@ -271,6 +271,7 @@ enum ServiceEvent {
     Mount(watch_mount::Request, String, u64),
     Finished,
     PopupClosed(WindowId),
+    RetirePopups,
     PopupLoaded(WindowId),
     PopupPresentation(WindowId, popup::Message),
     PopupAppearance(WindowId, Theme, Language, Option<ModalMaterial>),
@@ -858,6 +859,34 @@ impl PopupWindow {
 }
 type Popups = Rc<RefCell<Vec<PopupWindow>>>;
 
+fn retire_popups(
+    popups: &Popups,
+    retiring: &mut Vec<PopupWindow>,
+    bookmarks_window: &mut Option<WindowId>,
+    events: &EventLoopProxy<ServiceEvent>,
+    mut should_retire: impl FnMut(&PopupWindow) -> bool,
+) {
+    let was_empty = retiring.is_empty();
+    let mut live = popups.borrow_mut();
+    let mut kept = Vec::with_capacity(live.len());
+    for child in live.drain(..) {
+        if should_retire(&child) {
+            child.window.set_visible(false);
+            if *bookmarks_window == Some(child.window.id()) {
+                *bookmarks_window = None;
+            }
+            retiring.push(child);
+        } else {
+            kept.push(child);
+        }
+    }
+    *live = kept;
+    drop(live);
+    if was_empty && !retiring.is_empty() {
+        let _ = events.send_event(ServiceEvent::RetirePopups);
+    }
+}
+
 fn install_site_trust(view: &WebView, trust: crate::app_tls::Trust) -> Result<()> {
     use rustls::pki_types::{pem::PemObject, CertificateDer};
     use windows_core::Interface;
@@ -1259,6 +1288,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let mut launcher_url: Option<url::Url> = None;
     let mut tray = None::<tray::Tray>;
     let mut bookmarks_window = None;
+    let mut retiring_popups: Vec<PopupWindow> = Vec::new();
     let mut prompt: Option<Prompt> = None;
     let mut slot = None;
     let mut minimum_scale = window.as_ref().map(|main| main.window.scale_factor());
@@ -1396,7 +1426,13 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         prompt.take();
                     }
                     permission::retire_pending(&pending, |request| retires(request.owner));
-                    popups.borrow_mut().retain(|child| !switch_site && matches!(child.overlay_mode.get(), popup::Mode::Panel));
+                    retire_popups(
+                        &popups,
+                        &mut retiring_popups,
+                        &mut bookmarks_window,
+                        &permission_events,
+                        |child| switch_site || !matches!(child.overlay_mode.get(), popup::Mode::Panel),
+                    );
                     main.caption.content_loading();
                 }
             }
@@ -1614,6 +1650,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                             if address && open.content.url()? != launcher.as_str() {
                                 open.content.load_url(launcher.as_str())?;
                             }
+                            open.window.set_visible(true);
                             open.window.set_minimized(false);
                             open.window.set_focus();
                             return Ok(());
@@ -1650,7 +1687,14 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     if room.is_none() { main.origins.borrow_mut().opening.take(); }
                     log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
                 });
-                if accepted.is_ok() { main.present(); }
+                if accepted.is_ok() {
+                    if let Some(id) = bookmarks_window {
+                        if let Some(open) = popups.borrow().iter().find(|child| child.window.id() == id) {
+                            open.window.set_visible(false);
+                        }
+                    }
+                    main.present();
+                }
                 let _ = reply.send(accepted);
             }
             Event::UserEvent(ServiceEvent::OverlayAvailable(address, generation)) => {
@@ -1752,10 +1796,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         prompt.take();
                     }
                     permission::retire_pending(&pending, |request| request.owner == window_id);
-                    popups
-                        .borrow_mut()
-                        .retain(|child| child.window.id() != window_id);
+                    retire_popups(
+                        &popups,
+                        &mut retiring_popups,
+                        &mut bookmarks_window,
+                        &permission_events,
+                        |child| child.window.id() == window_id,
+                    );
                 }
+            }
+            Event::UserEvent(ServiceEvent::RetirePopups) => {
+                retiring_popups.clear();
             }
             Event::UserEvent(ServiceEvent::Finished) => {
                 core.stop();
@@ -1767,6 +1818,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             tray.take();
             prompt.take();
             pending.borrow_mut().clear();
+            retiring_popups.clear();
         } else {
             if let Some(intent) = quit.begin_check(prompt.is_some()) {
                 let events = permission_events.clone();
@@ -1829,6 +1881,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     drop(tray);
     drop(prompt);
     pending.borrow_mut().clear();
+    retiring_popups.clear();
     popups.borrow_mut().clear();
     drop(window);
     core.finish(result, failure)

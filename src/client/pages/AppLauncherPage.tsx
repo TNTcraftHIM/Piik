@@ -496,7 +496,7 @@ export function AppLauncherPage() {
             </div>
           </section>
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
-          bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} onRetryBookmarks={navigation.retry}
+          bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} opening={navigation.opening} onRetryBookmarks={navigation.retry}
           onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
           profile={{
             name: serverState?.defaultProfile.name ?? "",
