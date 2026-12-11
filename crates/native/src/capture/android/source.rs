@@ -89,7 +89,7 @@ impl Capture {
         self.encode_with_execution(settings, codec, EncodingExecution::Auto)
     }
     pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
-        super::platform::surface_encoder(super::encoding::mime(codec), None, EncodingExecution::Auto)
+        super::platform::surface_encoder(super::encoding::mime(codec), None, EncodingExecution::Hardware)
             .is_ok_and(|name| name.is_some())
     }
     pub(crate) fn encode_with_execution(

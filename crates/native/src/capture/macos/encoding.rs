@@ -432,6 +432,10 @@ fn run(
                 drop(codec.take());
                 let (next, identity) = match format {
                     VideoCodec::Av1 => {
+                        ensure!(
+                            execution != EncodingExecution::Hardware,
+                            "hardware AV1 encoder unavailable"
+                        );
                         let encoder = SoftwareAv1::new(fitted)?;
                         (WorkerCodec::Av1(encoder), Some(EncoderImplementation {
                             provider: Some("libaom".into()),

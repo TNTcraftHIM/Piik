@@ -670,7 +670,8 @@ async fn child(
 }
 
 fn allows_software_fallback(codec: VideoCodec, execution: EncodingExecution) -> bool {
-    codec == VideoCodec::H264 && execution != EncodingExecution::Software
+    (codec == VideoCodec::H264 && execution != EncodingExecution::Software)
+        || (codec == VideoCodec::Av1 && execution == EncodingExecution::Auto)
 }
 
 fn child_result(write: Result<()>, read: Result<()>) -> Result<()> {
@@ -754,12 +755,17 @@ mod tests {
     }
 
     #[test]
-    fn only_floor_h264_falls_back_from_hardware_to_software() {
+    fn software_fallback_follows_floor_h264_and_explicit_auto_av1_policy() {
         let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
         assert!(allows_software_fallback(VideoCodec::H264, EncodingExecution::Auto));
         assert!(allows_software_fallback(VideoCodec::H264, EncodingExecution::Hardware));
         assert!(!allows_software_fallback(VideoCodec::H264, EncodingExecution::Software));
-        for codec in [VideoCodec::Av1, hevc, VideoCodec::Vp8] {
+        // Explicit AV1 + Auto falls back to bundled libaom when HW AV1 is unavailable,
+        // while Hardware execution stays strictly hardware-only.
+        assert!(allows_software_fallback(VideoCodec::Av1, EncodingExecution::Auto));
+        assert!(!allows_software_fallback(VideoCodec::Av1, EncodingExecution::Hardware));
+        assert!(!allows_software_fallback(VideoCodec::Av1, EncodingExecution::Software));
+        for codec in [hevc, VideoCodec::Vp8] {
             for execution in [
                 EncodingExecution::Auto,
                 EncodingExecution::Hardware,

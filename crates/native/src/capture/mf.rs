@@ -382,7 +382,7 @@ impl Encoder {
             provider: super::mf_common::encoder_name(&encoder.activate),
             execution: super::ActualEncoderExecution::Hardware,
         };
-        let mut converter = Converter::new(&device, current)?;
+        let mut converter = Converter::new_async(&device, current, codec)?;
         let mut need_input = 0;
         let mut resizing = false;
         let mut discontinuity = false;
@@ -533,7 +533,7 @@ impl Encoder {
                             encoder
                                 .resize(current, rate_control_fps)
                                 .context("hardware video resize")?;
-                            converter = Converter::new(&device, current)?;
+                            converter = Converter::new_async(&device, current, codec)?;
                             resizing = false;
                             discontinuity = true;
                         }

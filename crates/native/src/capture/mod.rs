@@ -834,6 +834,9 @@ mod tests {
                 "{mode:?}/{execution:?} unexpectedly nominated software AV1: {candidates:?}"
             );
         }
+        assert!(VideoCodecMode::Av1
+            .candidates(VideoCodec::H264, EncodingExecution::Auto)
+            .contains(&VideoCodec::Av1));
         assert!(VideoCodecMode::Auto
             .candidates(VideoCodec::H264, EncodingExecution::Software)
             .contains(&VideoCodec::Av1));

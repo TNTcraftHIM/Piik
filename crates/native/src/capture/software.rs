@@ -115,7 +115,7 @@ pub(super) fn run(
     let (mut current, initial_limit) = codec.encoding_settings(fitted_initial, requested_max);
     let mut encoder = Encoder::new(codec, current)?;
     let mut implementation = encoder.implementation();
-    let mut converter = Converter::new(&device, current)?;
+    let mut converter = Converter::new_synchronous(&device, current, codec)?;
     let mut staging = None;
     let mut last_capture = None;
     let mut presentation = Presentation::default();
@@ -214,7 +214,7 @@ pub(super) fn run(
             current = next;
             encoder = Encoder::new(codec, current)?;
             implementation = encoder.implementation();
-            converter = Converter::new(&device, current)?;
+            converter = Converter::new_synchronous(&device, current, codec)?;
             staging = None;
             force = true;
         }

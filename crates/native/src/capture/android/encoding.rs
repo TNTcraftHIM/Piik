@@ -113,7 +113,10 @@ impl Codec {
             Err(StartupError::Provider { name, error }) => (name, error),
             Err(StartupError::Other(error)) => return Err(error),
         };
-        if execution == EncodingExecution::Software || video_codec.is_picture_candidate() {
+        if execution == EncodingExecution::Software
+            || (video_codec.is_picture_candidate()
+                && !(execution == EncodingExecution::Auto && video_codec == VideoCodec::Av1))
+        {
             return Err(error);
         }
         let Some(software) = select(EncodingExecution::Software)
@@ -200,15 +203,16 @@ impl Codec {
             format.set_i32("level", level);
             log::info!(target: "piik.encoder", "Android AVC encoder configuration provider={name} profile={profile} level={level}");
         }
-        // Best-effort API 30+ low-latency mode; drop and recreate a clean codec
-        // without the key if an API 29 runtime or vendor HAL rejects it at configure().
+        // Best-effort API 26+ encoder-only KEY_LATENCY ("latency" = 1); KEY_LOW_LATENCY
+        // ("low-latency") is decoder-only per AOSP CCodecConfig. Drop and recreate a clean
+        // codec without the key if a vendor HAL rejects it at configure().
         let mut low_latency = format
             .try_clone()
             .context("clone Android MediaFormat")
             .map_err(provider_error)?;
-        low_latency.set_i32("low-latency", 1);
+        low_latency.set_i32("latency", 1);
         if let Err(error) = codec.configure(&low_latency, None, MediaCodecDirection::Encoder) {
-            log::info!(target: "piik.encoder", "Android encoder {name} rejected low-latency key ({error}); retrying without it");
+            log::info!(target: "piik.encoder", "Android encoder {name} rejected latency key ({error}); retrying without it");
             drop(codec);
             codec = create_codec()?;
             codec.configure(&format, None, MediaCodecDirection::Encoder)

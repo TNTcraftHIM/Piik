@@ -138,7 +138,7 @@ impl Capture {
         self.frames.encode(settings, codec)
     }
     pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
-        super::encoding::available(codec, EncodingExecution::Auto).unwrap_or(false)
+        super::encoding::available(codec, EncodingExecution::Hardware).unwrap_or(false)
     }
     pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
         self.frames.encode_with_execution(settings, codec, execution)

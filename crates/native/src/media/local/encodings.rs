@@ -69,9 +69,41 @@ fn current_demands(source: &Source, inputs: &[VideoDemand], now: std::time::Inst
     }).collect()
 }
 
-fn encode_granted(capture: &Capture, source: Settings, bitrate: u32, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
+fn resolve_candidate_execution(
+    mode: VideoCodecMode,
+    codec: VideoCodec,
+    execution: EncodingExecution,
+    has_hardware_encoder: bool,
+) -> EncodingExecution {
+    if mode == VideoCodecMode::Auto
+        && codec.is_picture_candidate()
+        && execution == EncodingExecution::Auto
+    {
+        // Auto format keeps advanced codecs hardware-only even if hardware startup fails.
+        EncodingExecution::Hardware
+    } else if mode == VideoCodecMode::Av1
+        && codec == VideoCodec::Av1
+        && execution == EncodingExecution::Auto
+        && !has_hardware_encoder
+    {
+        // Explicit AV1 + Auto falls back cleanly to software AV1 when hardware AV1 is absent.
+        EncodingExecution::Software
+    } else {
+        execution
+    }
+}
+
+fn encode_granted(
+    capture: &Capture,
+    source: Settings,
+    bitrate: u32,
+    codec: VideoCodec,
+    mode: VideoCodecMode,
+    execution: EncodingExecution,
+) -> Result<Encoding> {
     // The output type stays stable through grant changes and fitted-size changes.
     let codec = crate::capture::hevc_worker_codec(codec, source);
+    let execution = resolve_candidate_execution(mode, codec, execution, capture.has_encoder(codec));
     capture.encode_with_execution(Settings { bitrate, ..source }, codec, execution)
 }
 
@@ -520,7 +552,7 @@ pub(super) async fn run(
                     publish_formats(&published_source, &route, &frames, candidates).await;
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &demands.borrow(), std::time::Instant::now());
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {
-                        encode_granted(&capture, settings, bitrate, target, execution)
+                        encode_granted(&capture, settings, bitrate, target, mode, execution)
                     }).await;
                     if let Some(first) = lower_first { low.write(first); }
                     frames.write(prepared.first);
@@ -555,7 +587,7 @@ pub(super) async fn run(
                     }
                     let next = current_demands(published_source.borrow().as_ref().unwrap(), &raw, now);
                     let failed = encodings.reconcile(&next, None, |target, bitrate| {
-                        encode_granted(&capture, settings, bitrate, target, execution)
+                        encode_granted(&capture, settings, bitrate, target, mode, execution)
                     }).await;
                     for (video, result) in failed {
                         report_failure(&route, &control.video, source_id, video, &layers, startup_codec(&result)).await?;
@@ -990,6 +1022,39 @@ mod tests {
             None,
         ));
         assert!(!cpu_tracker.observe(1_000, 30, false, reading(2, 0, 0, 6_000, Some(0)), 75, None));
+    }
+
+    #[test]
+    fn candidate_execution_keeps_auto_hw_only_and_allows_explicit_av1_auto_software_fallback() {
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 120 };
+        // Auto mode keeps advanced codecs strictly hardware-only.
+        assert_eq!(
+            resolve_candidate_execution(VideoCodecMode::Auto, VideoCodec::Av1, EncodingExecution::Auto, true),
+            EncodingExecution::Hardware
+        );
+        assert_eq!(
+            resolve_candidate_execution(VideoCodecMode::Auto, hevc, EncodingExecution::Auto, true),
+            EncodingExecution::Hardware
+        );
+        // Explicit AV1 + Auto falls back to software when hardware AV1 is absent, and tries Auto when present.
+        assert_eq!(
+            resolve_candidate_execution(VideoCodecMode::Av1, VideoCodec::Av1, EncodingExecution::Auto, false),
+            EncodingExecution::Software
+        );
+        assert_eq!(
+            resolve_candidate_execution(VideoCodecMode::Av1, VideoCodec::Av1, EncodingExecution::Auto, true),
+            EncodingExecution::Auto
+        );
+        // Explicit AV1 + Hardware stays strictly hardware-only.
+        assert_eq!(
+            resolve_candidate_execution(VideoCodecMode::Av1, VideoCodec::Av1, EncodingExecution::Hardware, false),
+            EncodingExecution::Hardware
+        );
+        // Floor H.264 keeps Auto/Hardware execution so startup fallback remains active.
+        assert_eq!(
+            resolve_candidate_execution(VideoCodecMode::Auto, VideoCodec::H264, EncodingExecution::Auto, false),
+            EncodingExecution::Auto
+        );
     }
 
     #[tokio::test]

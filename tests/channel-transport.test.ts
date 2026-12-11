@@ -1349,8 +1349,9 @@ test("sender Auto nomination stays on H264 when MediaCapabilities reports no pow
 });
 
 test.each([
-  ["powerEfficient false", { supported: true, smooth: true, powerEfficient: false }, false],
+  ["smooth software decode (dav1d: powerEfficient false)", { supported: true, smooth: true, powerEfficient: false }, true],
   ["smooth false", { supported: true, smooth: false, powerEfficient: true }, false],
+  ["supported false", { supported: false, smooth: true, powerEfficient: true }, false],
   ["powerEfficient and smooth true", { supported: true, smooth: true, powerEfficient: true }, true],
 ] as const)("receiver declines or accepts incoming AV1 trial when MediaCapabilities decodingInfo reports %s", async (_, verdict, accepted) => {
   const decodingInfo = vi.fn(async () => verdict);

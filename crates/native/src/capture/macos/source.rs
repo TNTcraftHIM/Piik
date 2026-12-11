@@ -48,7 +48,7 @@ impl Capture {
         self.frames.encode(settings, codec)
     }
     pub fn has_encoder(&self, codec: VideoCodec) -> bool {
-        super::encoding::available(codec, EncodingExecution::Auto)
+        super::encoding::available(codec, EncodingExecution::Hardware)
     }
     pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
         Encoding::start(self.frames.clone(), settings, codec, execution)

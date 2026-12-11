@@ -434,7 +434,10 @@ fn encoder_factories(codec: VideoCodec, execution: EncodingExecution) -> Vec<gst
             })
     })
     .collect();
-    let software = if execution == EncodingExecution::Software || codec == VideoCodec::H264 {
+    let software = if execution == EncodingExecution::Software
+        || codec == VideoCodec::H264
+        || (execution == EncodingExecution::Auto && codec == VideoCodec::Av1)
+    {
         match codec {
             VideoCodec::H264 => gst::ElementFactory::find("x264enc"),
             VideoCodec::Hevc { .. } => gst::ElementFactory::find("x265enc"),

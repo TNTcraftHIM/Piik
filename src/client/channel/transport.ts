@@ -21,7 +21,7 @@ import {
   peekWebrtcVideoEncodeEfficient,
   supplyCodecPreferences,
   switchableCodecPreferences,
-  webrtcVideoDecodeEfficient,
+  webrtcVideoDecodeSmooth,
   webrtcVideoEncodeEfficient,
   type BetterVideoCodec,
   type BrowserVideoCodec,
@@ -1610,11 +1610,11 @@ export class ChannelTransport {
                   height: floorSettings.height,
                   framerate: floorSettings.frameRate,
                 } : undefined;
-                const verdicts = await Promise.all(formats.map(format => webrtcVideoDecodeEfficient(format, decodeProbe)));
+                const verdicts = await Promise.all(formats.map(format => webrtcVideoDecodeSmooth(format, decodeProbe)));
                 if (this.closed) return;
-                const efficient = formats.filter((_, index) => verdicts[index] !== false);
-                if (!efficient.length) reason = "picture-decode-inefficient";
-                else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, efficient)) reason = "picture-admission-declined";
+                const smooth = formats.filter((_, index) => verdicts[index] !== false);
+                if (!smooth.length) reason = "picture-decode-unsmooth";
+                else if (!this.options.picture?.(picture, stream, tr.receiver, tr.mid, smooth)) reason = "picture-admission-declined";
                 else {
                   this.remotePicture = picture;
                   accepted = { ...picture, state: "accepted" };

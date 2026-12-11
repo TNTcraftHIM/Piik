@@ -164,14 +164,14 @@ function cachedWebrtcVideoCapability(
         const info = direction === "encode"
           ? await capabilities.encodingInfo({ type: "webrtc", video })
           : await capabilities.decodingInfo({ type: "webrtc", video });
-        if (info && typeof info.supported === "boolean" && typeof info.powerEfficient === "boolean") {
-          if (direction === "decode") {
-            if (typeof info.smooth === "boolean") {
-              result = info.supported && info.smooth && info.powerEfficient;
-            }
-          } else {
-            result = info.supported && info.powerEfficient;
+        if (direction === "decode") {
+          if (info && typeof info.supported === "boolean" && typeof info.smooth === "boolean") {
+            // Smooth software decoders such as dav1d report powerEfficient: false while
+            // still decoding smoothly; require supported && smooth for playback admission.
+            result = info.supported && info.smooth;
           }
+        } else if (info && typeof info.supported === "boolean" && typeof info.powerEfficient === "boolean") {
+          result = info.supported && info.powerEfficient && (typeof info.smooth !== "boolean" || info.smooth);
         }
       } catch {
         result = null;
@@ -210,11 +210,11 @@ export function peekWebrtcVideoEncodeEfficient(
 }
 
 /**
- * Pre-flight WebRTC decode smoothness and power-efficiency probe via MediaCapabilities (`type: "webrtc"`).
- * Returns `true` when supported, smooth, and power-efficient; `false` when any of those is
- * explicitly false; and `null` when MediaCapabilities WebRTC is unavailable.
+ * Pre-flight WebRTC decode smoothness probe via MediaCapabilities (`type: "webrtc"`).
+ * Returns `true` when supported and smooth (including smooth software decoders such as dav1d),
+ * `false` when explicitly unsupported or unsmooth, and `null` when unavailable.
  */
-export function webrtcVideoDecodeEfficient(
+export function webrtcVideoDecodeSmooth(
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
   config?: WebrtcVideoProbeConfig,
 ): Promise<boolean | null> {

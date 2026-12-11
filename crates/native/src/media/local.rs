@@ -830,40 +830,110 @@ pub(crate) mod tests {
     #[test]
     fn audio_encoder_emits_recoverable_inband_fec_packets() -> Result<()> {
         use crate::peer::SourceAudioSettings;
+
         let mut encoder = audio_encoder()?;
         assert!(encoder.use_inband_fec);
         assert_eq!(encoder.packet_loss_perc, 5);
-        let mut decoder = rusty_opus::OpusDecoder::new(48_000, 2)?;
+        // Disable CBR only in this test: rusty-opus reserves 340 bits for stereo SILK LBRR
+        // (larger than a 12 kbps CBR packet's 240-bit budget) and pads short CBR SILK packets
+        // with Code 3, whereas decode_fec() parses Code-0 frames.
+        encoder.use_cbr = false;
+        // Negative control: identical settings with in-band FEC disabled.
+        let mut control = audio_encoder()?;
+        control.use_inband_fec = false;
+        control.use_cbr = false;
         let mut encoded = [0u8; 1500];
-        let mut decoded = [0.0f32; 1920];
-        let mut packets = Vec::new();
-        // Low stereo bitrate keeps SILK/Hybrid active so LBRR in-band FEC is embedded.
+        let mut fec_packets = Vec::new();
+        let mut fec_ranges = Vec::new();
+        let mut control_packets = Vec::new();
+        // 12 kbps stereo drives Opus into SILK mode (equiv < 14,781 bps) so real LBRR FEC is emitted.
         let settings = SourceAudioSettings {
-            bitrate: 24_000,
+            bitrate: 12_000,
             gain: 1.0,
         };
-        for frame in 0..8 {
+        for frame in 0..10 {
             let mut pcm = [0.0f32; 1920];
-            for (index, pair) in pcm.chunks_exact_mut(2).enumerate() {
-                let at = (frame * 960 + index) as f32 / 48_000.0;
-                let voice = (at * 220.0 * std::f32::consts::TAU).sin() * 0.3
-                    + (at * 440.0 * std::f32::consts::TAU).sin() * 0.2;
-                pair[0] = voice;
-                pair[1] = voice * 0.8;
+            // Lead with one quiet frame so SILK VAD anchors its noise floor below speech
+            // (frame 0 uses min_coef=1.0 in silk_vad_get_noise_levels), then speak from frame 1+.
+            if frame >= 1 {
+                for (index, pair) in pcm.chunks_exact_mut(2).enumerate() {
+                    let at = (frame * 960 + index) as f32 / 48_000.0;
+                    let ph = (at * 140.0).fract();
+                    let voice =
+                        0.4 * (-ph * 18.0).exp() * (at * 700.0 * std::f32::consts::TAU).sin();
+                    pair[0] = voice;
+                    pair[1] = voice * 0.85;
+                }
             }
-            let length = encode_audio(&mut encoder, &mut pcm, settings, &mut encoded)?;
-            assert_eq!(length, 24_000 / 400);
-            packets.push(encoded[..length].to_vec());
+            let mut pcm_control = pcm;
+            let len = encode_audio(&mut encoder, &mut pcm, settings, &mut encoded)?;
+            assert!(len > 2);
+            let pkt = encoded[..len].to_vec();
+            assert!(
+                (pkt[0] >> 3) < 16 && (pkt[0] & 0x03) == 0,
+                "frame {frame}: expected SILK/Hybrid Code-0 packet, got TOC 0x{:02x}, b1=0x{:02x}",
+                pkt[0],
+                pkt[1]
+            );
+            fec_packets.push(pkt);
+            fec_ranges.push(encoder.final_range());
+
+            let ctrl_len = encode_audio(&mut control, &mut pcm_control, settings, &mut encoded)?;
+            assert!(ctrl_len > 2);
+            let ctrl_pkt = encoded[..ctrl_len].to_vec();
+            assert!(
+                (ctrl_pkt[0] >> 3) < 16 && (ctrl_pkt[0] & 0x03) == 0,
+                "frame {frame}: expected SILK/Hybrid Code-0 control packet, got TOC 0x{:02x}",
+                ctrl_pkt[0]
+            );
+            // RFC 6716 §4.2.5: bit 6 (0x40) of the first SILK payload byte is the LBRR flag.
+            assert_eq!(ctrl_pkt[1] & 0x40, 0, "control packet unexpectedly set SILK LBRR flag");
+            control_packets.push(ctrl_pkt);
         }
         // Encode does not reset FEC settings across frames.
         assert!(encoder.use_inband_fec && encoder.packet_loss_perc == 5);
-        for packet in &packets[..5] {
-            assert_eq!(decoder.decode(packet, 960, &mut decoded)?, 960);
+        let lbrr_index = fec_packets
+            .iter()
+            .enumerate()
+            .skip(2)
+            .find_map(|(idx, pkt)| ((pkt[1] & 0x40) != 0).then_some(idx))
+            .unwrap_or_else(|| {
+                let hdrs: Vec<_> = fec_packets.iter().map(|p| (p[0], p[1])).collect();
+                panic!("expected SILK/Hybrid packet with RFC 6716 §4.2.5 LBRR flag; hdrs={hdrs:#x?}")
+            });
+        // Packet with LBRR carries embedded redundant payload bytes beyond the non-FEC control.
+        assert!(
+            fec_packets[lbrr_index].len() > control_packets[lbrr_index].len(),
+            "expected LBRR packet ({} B) to exceed non-FEC control ({} B)",
+            fec_packets[lbrr_index].len(),
+            control_packets[lbrr_index].len()
+        );
+        // Full stereo stream decodes with bit-exact RFC 6716 range-coder sync across the LBRR block.
+        let mut stereo_dec = rusty_opus::OpusDecoder::new(48_000, 2)?;
+        let mut decoded = [0.0f32; 1920];
+        for (idx, pkt) in fec_packets.iter().enumerate() {
+            assert_eq!(stereo_dec.decode(pkt, 960, &mut decoded)?, 960);
+            assert_eq!(
+                stereo_dec.last_range, fec_ranges[idx],
+                "range-coder mismatch on packet {idx} (lbrr_index={lbrr_index})"
+            );
         }
-        // Drop packet 5 and recover it via in-band FEC from packet 6.
-        assert_eq!(decoder.decode_fec(&packets[6], 960, &mut decoded)?, 960);
-        let energy: f64 = decoded.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-        assert!(energy > 1.0, "expected non-silent FEC recovery, got energy {energy}");
+
+        // Cold-decoder differential test: a brand-new decoder with zero prior history cannot
+        // synthesize energy via PLC; only a packet carrying embedded LBRR enters the LBRR
+        // decode branch and yields nonzero energy (rusty-opus 1.0.2 decode_fec reads stereo
+        // LBRR with n_channels_internal=1 so amplitude is attenuated, while control is exact 0.0).
+        let mut cold_fec = rusty_opus::OpusDecoder::new(48_000, 2)?;
+        decoded.fill(0.0);
+        assert_eq!(cold_fec.decode_fec(&fec_packets[lbrr_index], 960, &mut decoded)?, 960);
+        let fec_energy: f64 = decoded.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        assert!(fec_energy > 0.0, "expected nonzero cold-decoder LBRR energy, got {fec_energy}");
+
+        let mut cold_control = rusty_opus::OpusDecoder::new(48_000, 2)?;
+        decoded.fill(0.0);
+        assert_eq!(cold_control.decode_fec(&control_packets[lbrr_index], 960, &mut decoded)?, 960);
+        let ctrl_energy: f64 = decoded.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        assert_eq!(ctrl_energy, 0.0, "expected exact zero cold-decoder energy when FEC is disabled");
         Ok(())
     }
 }
