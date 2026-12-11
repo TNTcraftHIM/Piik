@@ -107,6 +107,19 @@ Delivery readiness and published 2.x verification have separate records.
   histograms had no samples. The page probe did not survive
   navigation, so this trace does not measure visible pause duration. It does not
   establish a sender-pacing or source-rate change as the remedy.
+  Matched beta.148 reproduced three further rejections with a pass-through
+  encoded-frame observer in stock Chrome 160. By exact RTP identity, the
+  respective 15, 14 and 16 frames had latest constituent-packet processing
+  timestamps spanning 3.8, 3.7 and 10.0 ms; their Decode calls spanned 583, 912
+  and 725 microseconds. Batching was already present before reference
+  resolution and decode scheduling. These timestamps do not distinguish
+  actual sender dequeue, network arrival, late constituents or receiver
+  ingress scheduling. The observer adds a Worker hop; the same failure also
+  reproduced without it, but that run has no receive-stage metadata.
+  Cross-context absolute clock conversion failed validation, so only
+  within-domain spans are used. Actual presentation callbacks had a maximum
+  3.195-second gap while OBS recorded no skips. Captured screenshots were dark
+  and do not establish a visible moving picture. The stall remains unresolved.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,
