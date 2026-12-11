@@ -1,5 +1,40 @@
 //! The terminal presents App lifecycle events; the launcher owns their state.
-use std::io::IsTerminal;
+use std::{ffi::OsStr, io::IsTerminal};
+
+pub(super) fn is_dumb_term() -> bool {
+    std::env::var("TERM").is_ok_and(|term| term.eq_ignore_ascii_case("dumb"))
+}
+
+pub(super) fn supports_color() -> bool {
+    let no_color = std::env::var_os("NO_COLOR");
+    let term = std::env::var("TERM").ok();
+    let vt_hint = std::env::var_os("WT_SESSION").is_some()
+        || std::env::var_os("COLORTERM").is_some_and(|value| !value.is_empty())
+        || std::env::var_os("TERM_PROGRAM").is_some_and(|value| !value.is_empty())
+        || std::env::var_os("ANSICON").is_some()
+        || std::env::var("ConEmuANSI").is_ok_and(|value| value.eq_ignore_ascii_case("ON"));
+    supports_color_from(
+        std::io::stderr().is_terminal(),
+        no_color.as_deref(),
+        term.as_deref(),
+        vt_hint,
+    )
+}
+
+pub(super) fn supports_color_from(
+    is_tty: bool,
+    no_color: Option<&OsStr>,
+    term: Option<&str>,
+    vt_hint: bool,
+) -> bool {
+    if !is_tty || no_color.is_some_and(|value| !value.is_empty()) {
+        return false;
+    }
+    match term {
+        Some(term) => !term.is_empty() && !term.eq_ignore_ascii_case("dumb"),
+        None => vt_hint,
+    }
+}
 
 pub(super) struct Console {
     language: Option<&'static str>,
@@ -13,13 +48,10 @@ impl Console {
             Some("en") => Some("en"),
             _ => None,
         };
-        let ansi = match std::env::var("TERM") {
-            Ok(term) => !term.is_empty() && term != "dumb",
-            Err(_) => std::env::var_os("WT_SESSION").is_some(),
-        };
-        let color =
-            std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() && ansi;
-        Self { language, color }
+        Self {
+            language,
+            color: supports_color(),
+        }
     }
 
     fn text(&self, english: &str, chinese: &str) -> String {
@@ -153,7 +185,7 @@ fn text(language: Option<&str>, english: &str, chinese: &str) -> String {
     }
 }
 
-pub(super) fn site_addresses(
+fn site_addresses(
     language: Option<&str>,
     local: Option<&str>,
     invitation: Option<&str>,

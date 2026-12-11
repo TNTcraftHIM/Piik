@@ -25,8 +25,8 @@ and the [codec and adaptation contract](./standards/media-quality.md),
 plus any confirmed blocking defect a maintainer can reproduce. Other planned
 features and reports awaiting field reproduction remain in Now or Next.
 
-The remaining media work covers acceptance of automatic encoder selection,
-failure fallback, the existing quality and codec adaptation, AV1/HEVC sending
+The remaining media work covers acceptance of compatible automatic encoder selection,
+provider-failure fallback, existing quality adaptation, manual AV1/HEVC sending
 from Browser and supported App adapters, and compatible software encoding where
 hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
 tracks the implementation and device acceptance. ADR-0018 records controlled
@@ -68,25 +68,12 @@ independent networks continue under [Next](#next).
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
-- [ ] **Automatic encoding under load.** Complete acceptance of automatic encoder
-  selection, provider-failure fallback and the existing quality and codec
-  adaptation for the first public release.
-  Evaluate output-specific CPU return
-  against additional workloads and receiver conditions, measuring service,
-  waiting and delivery rather than inferring CPU pressure from low frame rate.
-  Field-test Windows, Android, Linux and macOS processing feedback under
-  sustained load.
-  Account for estimator warm-up and worker replacement, and separate return
-  benefit from the cold-start cost of a required H264 handoff.
-  Verify macOS libaom return through the actual worker and a directly
-  connected Browser, including the compatible output and independent subscriber.
-  Verify sustained Android software overload and visible return, including
-  receiver presentation after return. Extend the observed Android software
-  resize continuity to physical MediaCodec providers, and correlate the selected
-  output's encoding lifetime and limitation durations through macOS resizing
-  after the same-provider implementation-identity correction. Whole-device
-  utilization does not identify the return condition.
-  Extend Browser CPU-return acceptance to real workloads and constrained links.
+- [ ] **Automatic encoding under load.** Field-test compatible H264/VP8
+  selection, provider-failure fallback and quality adaptation under sustained
+  load on Windows, Android, Linux and macOS. Account for estimator warm-up and
+  worker replacement when interpreting processing feedback. Verify resize
+  continuity on physical Android MediaCodec providers and correlate the selected
+  output's encoding lifetime and limitation durations through macOS resizing.
   [Existing load controls](./research/webrtc-encoder-pool.md#rust-worker-cadence-control)
   Field-test the corrected encoded-frame queue under sender backpressure.
   Extend per-output compatible delivery for large H264 frames to real OBS
@@ -98,10 +85,10 @@ independent networks continue under [Next](#next).
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Complete the remaining
-  first-release AV1/HEVC acceptance in Android, macOS and Linux,
+  first-release manual AV1/HEVC acceptance in Android, macOS and Linux,
   using mature encoders and actual platform capabilities, with a compatible
-  software path where hardware is unavailable. Field-test Windows Auto on additional capture
-  adapters and receiving browsers. Extend the
+  software path where hardware is unavailable. Field-test the selected AV1 or HEVC family on additional Windows
+  capture adapters and receiving browsers. Extend the
   real-feedback trial observations to difficult networks, preserving the
   compatible picture and independent audio when a candidate loses its allocation.
   Preserve the distinction between trial withdrawal and an exhausted overall
@@ -126,9 +113,8 @@ independent networks continue under [Next](#next).
   [Codec design](./research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 - [ ] **Transparent encoding choices.** Field-test the shared format and
   execution controls against actual platform capabilities and live fallback.
-  Compare receiver decoding cost and sustained presentation under matched input
-  before choosing an automatic response; current promotion checks presentation,
-  not sustained decoding cost.
+  Compare receiver decoding cost and sustained presentation for manually
+  selected codecs under matched input.
 - [ ] **Native preparation resource policy.** Establish the Pool socket allowance
   from measured process resources and validate the DNS, classification and
   active-check windows, including late-starting wider-survey sockets.

@@ -43,6 +43,8 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
   const [password, setPassword] = useState("");
   const [failure, setFailure] = useState<{ id: string; error: unknown } | null>(null);
   const failedId = failure?.id;
+  const macPermissionFailed = platform === "darwin"
+    && failure?.error instanceof Error && failure.error.message === "input_permission_required";
   const [pendingActions, setPendingActions] = useState<Map<string, symbol>>(() => new Map());
   const latestOperation = useRef<symbol | null>(null);
   const busy = pendingActions.size > 0;
@@ -192,8 +194,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
           </div>}
         </form>}
         {failedId === "policy" && <p role="alert"><Glyph name="alert" size={14} />
-          <span>{t(platform === "darwin" && failure?.error instanceof Error && failure.error.message === "input_permission_required"
-            ? "remote.macPermission" : "remote.decisionFailed")}</span></p>}
+          <span>{t(macPermissionFailed ? "remote.macPermission" : "remote.decisionFailed")}</span></p>}
         <p className="lr-remote-note">{t(platform === "linux" && mode === "off" ? "remote.linuxEnable" : "remote.policyLifetime")}</p>
         {onShortcut && shortcut && <>
           <RemoteShortcutSelect host mac={platform === "darwin"} value={shortcut.key} disabled={busy || disabled}
@@ -207,7 +208,7 @@ export function HostRemoteControl({ mode, platform, requests, disabled, iconOnly
             <Glyph name="mouse" size={14} /> <span>{t("remote.panelStop")}</span>
           </p>}
           {((!shortcut.available && shortcut.stopShortcutLabel === undefined) || failedId === "shortcut") && <p role="alert"><Glyph name="alert" size={14} />
-            <span>{t("remote.shortcutFailed")}</span></p>}
+            <span>{t(failedId === "shortcut" && macPermissionFailed ? "remote.macPermission" : "remote.shortcutFailed")}</span></p>}
         </>}
         {!onShortcut && (mode === "room" || mode === "password" || requests.some(request => request.state !== "pending")) && <p className="lr-remote-note">
           {platform === "linux" ? <><Glyph name="mouse" size={14} /> <span>{t("remote.linuxStop")}</span></>

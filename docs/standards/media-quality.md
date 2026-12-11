@@ -275,7 +275,8 @@ it sets the next source's preference; during sharing it edits the selected
 source when that runtime supports the operation. This preference is local
 state, separate from each output's observed codec and from room quality.
 
-Auto and manual advanced-format choices first select a compatible picture.
+Auto selects a compatible H.264 or VP8 picture only; manual AV1 and HEVC choices
+also start with that compatible picture before trying their selected family.
 The Browser clones the live video track and tries H.264 on a temporary local WebRTC
 pair: [WebRTC codec discovery](https://www.w3.org/TR/webrtc/#rtcrtpsender-interface)
 is optimistic and reserves no hardware, so an advertised codec does not prove
@@ -296,36 +297,25 @@ change and groups them again from their actual format. This operation keeps
 the existing external connection and media section. Browsers without this
 sender capability retain initial codec selection.
 
-Before declaring an advanced Browser trial or supply, Auto consults
-[Media Capabilities](https://www.w3.org/TR/media-capabilities/#media-capabilities-interface)
-for each available profile at the known source and candidate encoding settings.
-An unsupported or non-smooth result excludes that profile; smooth software
-encoding remains eligible. Unknown configuration or an unavailable query keeps
-the live trial available. This is admission advice, not a replacement for
-receiver presentation or ongoing RTC adaptation. Manual format selection keeps
-its existing behavior.
-
-After a Browser viewer proves its compatible picture, an automatic share can
-offer H265 where the sender advertises it, then AV1, on the same connection.
-A manual AV1 or HEVC choice offers only that advanced family.
-Only one family is tried at a time. The candidate sends no track until accepted;
-the existing video remains until the receiver decodes and presents a negotiated
-candidate format. Audio keeps its original sender. Refusal or failed
-preparation retires only that candidate, and the same family is not offered
-again for those source/settings on that flow. Pause, manual selection, an
-explicit quality edit and route comparison withdraw an uncommitted trial.
+Auto sends compatible H.264 (with VP8 fallback) only and does not offer
+unsolicited AV1 or HEVC trials or carrier supplies. After a Browser viewer
+proves its compatible picture, a manual AV1 or HEVC choice can offer only that
+selected advanced family on the same connection (and declare its carrier supply
+for a receiving App's linked page). Only one family is tried at a time. The
+candidate sends no track until accepted; the existing video remains until the
+receiver decodes and presents a negotiated candidate format. Audio keeps its
+original sender. Refusal or failed preparation retires only that candidate, and
+the same family is not offered again for those source/settings on that flow.
+Pause, codec changes (including switching from manual AV1 or HEVC to Auto), an
+explicit quality edit and route comparison withdraw an uncommitted trial and
+carrier supplies. Switching a proved Browser manual sender to Auto attempts to
+return outputs to their negotiated compatible floor under the live-edit
+contract above; an output that refuses the edit retains its working encoding.
 Formats outside the encoding pool use the ordinary sender. The pool and RTP
 sender share the candidate's effective ceiling while it is on trial.
 That ceiling uses the current low-layer policy applied to the observed grant,
 or the configured ceiling when no positive grant is available; it does not
 prove spare capacity. Low-grant acceptance remains unfinished.
-
-An automatic Browser output that remains CPU-limited on its proved better
-family can return in place to its negotiated compatible family. The decision
-uses the current active encoder's SDK statistics and belongs to that source
-and its settings. Pause, replacement and manual changes invalidate the old
-decision; audio retains its sender. This does not select a Browser's hardware
-implementation or replace WebRTC's own adaptation.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Codec restrictions must not strip recovery or disable
@@ -341,9 +331,11 @@ both defaulting to Auto. The execution labels are simply 自动、硬件、软�
 Chinese. Hardware may fall back to software for the selected format; Software
 selects only software. Actual format and implementation are runtime results,
 shown separately from the preference without interrupting a working share.
-Auto starts with a compatible picture and may adapt each output to its sender
-and receiver capabilities. A manual AV1 or HEVC preference limits which advanced
-family is tried; each output keeps its compatible picture until that receiver
+Auto selects only compatible H.264 or VP8 outputs (with H.264 startup proof,
+VP8 fallback and provider-failure retry) and does not start unsolicited AV1 or
+HEVC trials or carrier supplies. A manual AV1 or HEVC preference starts with a
+compatible picture and tries only that selected advanced family on direct and
+linked-App paths; each output keeps its compatible picture until that receiver
 proves the candidate. It does not force every viewer to decode that family.
 Successful presentation alone does not establish low decoding cost. The
 remaining control and platform work is in [TODO](../todo.md#now).
@@ -382,35 +374,21 @@ output and reports failure. Successful startup reuses the encoder and its first
 frame as the shared source and preview. Individual outputs can use another
 negotiated representation.
 
-Native capture can try an allowed AV1 or HEVC candidate for an output when the
-capture adapter supplies it and bandwidth is available. The compatible video remains
-until that receiver decodes and presents the candidate. Manual codec changes
-use the MID's retained negotiated formats; a new representation cannot borrow
-an old candidate's proof. A confirmed encoder startup failure excludes that
-family for the output's current capture encoding, leaving other negotiated
-families eligible. Generic rejection or elapsed proof time does not establish
-encoder failure. Software execution and manual H264/VP8 keep their
-chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
+Under a manual AV1 or HEVC preference, Native capture can try that selected
+candidate for an output when the capture adapter supplies it and bandwidth is
+available. The compatible video remains until that receiver decodes and
+presents the candidate. Manual codec changes use the MID's retained negotiated
+formats; a new representation cannot borrow an old candidate's proof. A
+confirmed encoder startup failure excludes that family for the output's current
+capture encoding, leaving other negotiated families eligible. Generic rejection
+or elapsed proof time does not establish encoder failure. Software execution
+and manual H264/VP8 keep their chosen behavior. [Encoding ownership and interoperability](../research/webrtc-encoder-pool.md#codec-interoperability-boundary)
 
 A local trial may share the selected video's existing allocation while its
 compatible H264 picture can continue unchanged. Its measured sending cost is
 reserved; the candidate uses only the remainder. Ordinary quality recovery
 takes priority, and withdrawal restores the ordinary allocation in the same
 update. Other flows keep their allocations.
-
-On Windows, macOS, Linux and Android, Auto format can return a presented AV1 output whose actual encoder
-is software to its negotiated H264 floor after sustained encoder-reported CPU
-limitation, using the Browser policy's observation interval. This includes Auto
-or Hardware execution that fell back to software. The execution preference stays
-unchanged. The selected reader switches on a fresh independent frame. Other
-outputs and audio keep their own delivery. Source, settings, encoder or connection
-changes invalidate the old observation. Hardware or unknown AV1 implementations
-do not accumulate a software CPU-return decision.
-
-The processing restriction can remain in force while the encoder reports bandwidth
-as its primary limitation. Such an interval counts toward return only when both
-observations show the full source bitrate grant. Withdrawing that grant cancels
-a return that relied on such an interval.
 
 Android feeds the processing-usage estimator with elapsed time from Surface
 submission to the matching complete encoded picture when the actual MediaCodec
@@ -424,7 +402,7 @@ excluding conversion and bitstream copying. When a full output queue blocks
 that worker, unfinished timings crossing the wait are discarded; completed
 samples remain valid. Encoding and downstream waiting keep separate owners.
 
-Native capture can nominate platform-provided HEVC for a compatible ordinary peer.
+When HEVC is selected, Native capture can nominate platform-provided HEVC for a compatible ordinary peer.
 The negotiated Main-tier level limits what that peer can receive. Capture and
 forwarding identify the actual format from the VPS and SPS used by an
 independent picture. An incoming format change replaces the encoded feed for
@@ -445,17 +423,18 @@ sound, publication and RTP timeline. The encoding pool continues to allocate
 derived representations from current bandwidth demand; a moving bitrate is
 not codec incompatibility. Allocation failure affects that representation's
 consumers under the existing failure boundary. Selecting Auto during Native
-sharing retains the compatible capture codec and updates which output
-representations may be tried. The first public release includes automatic
-encoder selection, provider-failure fallback, the existing quality and codec
-adaptation, and AV1/HEVC sending through Browser and supported platform adapters.
+sharing retains the compatible capture codec, withdraws pending advanced trials
+and carrier supplies, and returns proved manual AV1/HEVC outputs to their
+negotiated compatible floor while keeping audio and the capture generation. The
+first public release includes compatible-only Auto selection (H.264 with VP8
+fallback), provider-failure fallback, the existing quality adaptation, and
+manual AV1/HEVC sending through Browser and supported platform adapters.
 Use mature implementations and actual encoder/receiver capabilities; device
 labels do not establish availability. A compatible software path is required
 when hardware encoding is unavailable.
 
 Load adaptation uses the current encoder and the accepted RTC/encoder policy
-to adjust bitrate, frame rate and resolution, alongside the existing
-software-AV1-to-H264 return. Piik does not switch hardware/software providers
+to adjust bitrate, frame rate and resolution. Piik does not switch hardware/software providers
 merely because load changes. Buffering changes must account for their effect on
 end-to-end latency. Platform and physical-device acceptance remain open;
 [TODO](../todo.md#now) tracks them.

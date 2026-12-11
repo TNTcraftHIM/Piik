@@ -278,35 +278,6 @@ pub(crate) fn encoded_output_failure(pair: Uuid, output: Uuid, error: &anyhow::E
     serde_json::json!({"event": "encoded_output_failed", "pairId": pair, "output": output, "error": format!("{error:#}")})
 }
 
-#[cfg(feature = "capture")]
-pub(crate) fn video_cpu_return_requested(
-    output: Uuid,
-    reading: crate::capture::LimitationReading,
-    processing_ms: u64,
-    bandwidth_overlap_ms: u64,
-    allocation_bps: Option<u32>,
-    at_ceiling: bool,
-) {
-    RECORDER.retained_media_fact("piik.rtc", log::Level::Info, serde_json::json!({
-        "event": "video_cpu_return_requested",
-        "output": output,
-        "encoderId": reading.encoder,
-        "processingSinceMs": reading.observation.processing_since,
-        "processingWindowMs": processing_ms,
-        "bandwidthOverlapMs": bandwidth_overlap_ms,
-        "allocationEncoderBps": allocation_bps,
-        "atCeiling": at_ceiling,
-    }));
-}
-
-/// The selected reader admitted the compatible keyframe to its queue.
-#[cfg(feature = "capture")]
-pub(crate) fn video_cpu_return_committed(output: Uuid, encoder: u64) {
-    RECORDER.retained_media_fact("piik.rtc", log::Level::Info, serde_json::json!({
-        "event": "video_cpu_return_committed", "output": output, "encoderId": encoder,
-    }));
-}
-
 pub(crate) fn output_elapsed_ms(since: std::time::Instant, at: std::time::Instant) -> u64 {
     at.saturating_duration_since(since).as_millis() as u64
 }
@@ -684,12 +655,7 @@ impl SessionEvent {
     }
     fn is_media_outcome(&self) -> bool {
         match self.detail["event"].as_str() {
-            Some(
-                "page_receiver_observed"
-                | "retired_stream_sample"
-                | "video_cpu_return_requested"
-                | "video_cpu_return_committed",
-            ) => true,
+            Some("page_receiver_observed" | "retired_stream_sample") => true,
             Some("retired_connection_sample") => !self.detail["sampleTimestampMs"].is_null() || !self.detail["bweBps"].is_null(),
             _ => false,
         }
@@ -1355,34 +1321,6 @@ mod tests {
         assert!(session.iter().all(SessionEvent::is_failure));
         assert!(session.iter().any(|e| e.is_error() && e.detail["message"].as_str().unwrap().contains("earlier fatal cause errno=42")));
         assert!(session.back().unwrap().detail["message"].as_str().unwrap().contains(&format!("warning burst {}", SESSION_EVENTS + 9)));
-    }
-
-    #[test]
-    fn cpu_return_facts_retain_clean_session_after_routine_events_fill_the_tail() {
-        let recorder = Recorder::new();
-        recorder.lock().buffer = Some(Buffer::new());
-        let stages = ["video_cpu_return_requested", "video_cpu_return_committed"];
-        for event in stages {
-            recorder.retained_media_fact(
-                "piik.rtc",
-                log::Level::Info,
-                serde_json::json!({ "event": event, "encoderId": 17 }),
-            );
-        }
-
-        let mut state = recorder.lock();
-        let buffer = state.buffer.as_mut().unwrap();
-        for _ in 0..SESSION_EVENTS {
-            buffer.note_session(serde_json::json!({ "event": "page_retired", "reason": "closed" }));
-        }
-        assert_eq!(buffer.session.len(), SESSION_EVENTS);
-        let retained: Vec<_> = buffer
-            .session
-            .iter()
-            .filter(|event| event.retains_clean_session())
-            .map(|event| event.detail["event"].as_str().unwrap())
-            .collect();
-        assert_eq!(retained, stages);
     }
 
     #[test]

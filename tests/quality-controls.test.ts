@@ -66,12 +66,26 @@ describe("Numeric quality editing group", () => {
 
 });
 
-it("offers only the known encoder’s formats alongside Auto", () => {
-  const html = renderToStaticMarkup(createElement(VideoCodecControl, {
+it("keeps compatible codecs primary and groups AV1 and HEVC under expandable More codecs", () => {
+  const compatibleOnly = renderToStaticMarkup(createElement(VideoCodecControl, {
+    value: "auto", formats: ["h264", "vp8"], onChange: vi.fn(),
+  }));
+  expect(compatibleOnly).not.toContain("<details");
+
+  const collapsed = renderToStaticMarkup(createElement(VideoCodecControl, {
     value: "auto", formats: ["h264", "av1"], onChange: vi.fn(),
   }));
-  const formats = [...html.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1]);
-  expect(formats).toEqual(["auto", "h264", "av1"]);
+  const [primaryHtml, moreHtml] = collapsed.split("<details");
+  expect([...primaryHtml.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1])).toEqual(["auto", "h264"]);
+  expect(moreHtml).toBeDefined();
+  expect(moreHtml).not.toMatch(/^[^>]*\bopen\b/);
+  expect([...moreHtml.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1])).toEqual(["av1"]);
+
+  const selectedAdvanced = renderToStaticMarkup(createElement(VideoCodecControl, {
+    value: "h265", formats: ["h264", "vp8", "av1", "h265"], onChange: vi.fn(),
+  }));
+  expect(selectedAdvanced).toMatch(/<details[^>]*\bopen\b/);
+  expect(selectedAdvanced).toContain(">HEVC<");
 });
 
 it("keeps a requested codec selected when its capability disappears and returns", async () => {

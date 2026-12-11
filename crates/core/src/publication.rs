@@ -36,6 +36,7 @@ pub(crate) struct Publication {
 struct Comparison {
     incumbent: Uuid,
     capacity_refused_by: Option<Uuid>,
+    retry_after: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -53,6 +54,7 @@ enum OperationKind {
         root: Uuid,
         helper: Option<Uuid>,
         legs: BTreeMap<Uuid, Shadow>,
+        retry_on_expire: bool,
     },
 }
 
@@ -145,6 +147,12 @@ impl Publication {
             self.operation = None;
         }
         self.plan.detach(session);
+        self.compared.retain(|&(child, nearer), comparison| {
+            comparison.retry_after.is_none()
+                || (child != session
+                    && nearer != session
+                    && self.plan.parents.get(&child) == Some(&comparison.incumbent))
+        });
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -152,10 +160,11 @@ impl Publication {
         if paused {
             self.limited.clear();
             self.relief_tried.clear();
+            self.compared.retain(|_, comparison| comparison.retry_after.is_none());
             // A deliberate pause withdraws an unproved change, not the live tree.
             match self.operation.as_mut().map(|op| &mut op.kind) {
                 Some(OperationKind::Switch {
-                    root, helper: None, legs,
+                    root, helper: None, legs, ..
                 }) => {
                     let parent = legs[root].flow.sender;
                     self.compared.remove(&(*root, parent));
@@ -445,6 +454,29 @@ impl Publication {
         let live: BTreeSet<_> = self.flows().map(|flow| flow.id).collect();
         self.limited.retain(|flow| live.contains(flow));
         self.relief_tried.retain(|(flow, _), _| self.limited.contains(flow));
+        if self.compared.values().any(|comparison| comparison.retry_after.is_some()) {
+            let retire: Vec<_> = self
+                .compared
+                .iter()
+                .filter_map(|(&(child, nearer), comparison)| {
+                    comparison.retry_after?;
+                    (!self.direct_over_service_eligible(
+                        child,
+                        nearer,
+                        comparison.incumbent,
+                        requested,
+                        connected,
+                        helpers,
+                        limits,
+                        available,
+                    ))
+                    .then_some((child, nearer))
+                })
+                .collect();
+            for key in retire {
+                self.compared.remove(&key);
+            }
+        }
         let recovery_pending = recovery_placement.is_some()
             && self
                 .operation
@@ -466,7 +498,7 @@ impl Publication {
         if let Some(operation) = &self.operation {
             let current = match &operation.kind {
                 OperationKind::Prepare { flow } => self.preparing_flows().any(|id| id == *flow),
-                OperationKind::Switch { root, helper, legs } => {
+                OperationKind::Switch { root, helper, legs, .. } => {
                     self.current_switch(legs)
                         && self.switch_fits(legs, limits)
                         && match helper {
@@ -509,7 +541,7 @@ impl Publication {
                 return;
             }
             if !current {
-                if let OperationKind::Switch { root, helper: None, legs } = &operation.kind {
+                if let OperationKind::Switch { root, helper: None, legs, .. } = &operation.kind {
                     if !self.switch_fits(legs, limits) {
                         self.compared.remove(&(*root, legs[root].flow.sender));
                     }
@@ -537,6 +569,7 @@ impl Publication {
                             root,
                             helper: Some(parent),
                             legs,
+                            retry_on_expire: false,
                         },
                     });
                     return;
@@ -559,7 +592,12 @@ impl Publication {
         if let Some((root, helper, legs)) = assisted {
             self.operation = Some(RouteOperation {
                 deadline: now.saturating_add(SCREEN_PREPARE_MS),
-                kind: OperationKind::Switch { root, helper, legs },
+                kind: OperationKind::Switch {
+                    root,
+                    helper,
+                    legs,
+                    retry_on_expire: false,
+                },
             });
             return;
         }
@@ -574,41 +612,111 @@ impl Publication {
             });
             return;
         }
-        // Each playing branch is compared once with each nearer parent it can reach.
-        let nearer = self.plan.branches_first().into_iter().find_map(|root| {
+        // Each playing branch is compared once with each nearer parent it can reach,
+        // prioritizing untried candidates before due direct-over-Server retries.
+        let order = self.plan.branches_first();
+        let candidate_legs = |root: Uuid, parent: Uuid| {
+            let mut parents = self.plan.parents.clone();
+            parents.insert(root, parent);
+            let legs = self.branch(&parents, requested);
+            (!legs.is_empty() && self.switch_fits(&legs, limits)).then_some(legs)
+        };
+        let untried = order.iter().copied().find_map(|root| {
             let parent = self.plan.nearer_parent(root, connected, helpers, limits, |parent| {
                 (parent == self.plan.source || relays.contains(&parent))
                     && available.get(&parent).is_some_and(|peers| peers.contains(&root))
                     && !self.compared.contains_key(&(root, parent))
             })?;
-            self.plan
-                .subtree(root)
-                .iter()
-                .all(|receiver| {
-                    connected.contains(receiver)
-                        && (!requested.contains(receiver)
-                            || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
-                })
-                .then_some((root, parent))
+            let playing = self.plan.subtree(root).iter().all(|receiver| {
+                connected.contains(receiver)
+                    && (!requested.contains(receiver)
+                        || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
+            });
+            playing
+                .then(|| candidate_legs(root, parent))
+                .flatten()
+                .map(|legs| (root, parent, legs))
         });
-        let Some((root, parent)) = nearer else {
+        let due_retry = || {
+            order
+                .iter()
+                .enumerate()
+                .filter_map(|(rank, &root)| {
+                    let parent = self.plan.source;
+                    let retry_after = self.compared.get(&(root, parent))?.retry_after?;
+                    (retry_after <= now).then_some((retry_after, rank, root, parent))
+                })
+                .min_by_key(|&(retry_after, rank, ..)| (retry_after, rank))
+                .and_then(|(_, _, root, parent)| {
+                    candidate_legs(root, parent).map(|legs| (root, parent, legs))
+                })
+        };
+        let Some((root, parent, legs)) = untried.or_else(due_retry) else {
             return self.relieve(requested, connected, relays, helpers, limits, available, now);
         };
-        let mut parents = self.plan.parents.clone();
-        parents.insert(root, parent);
-        let legs = self.branch(&parents, requested);
-        if !self.switch_fits(&legs, limits) {
-            return;
-        }
-        self.compared.insert((root, parent), Comparison { incumbent: self.plan.parents[&root], capacity_refused_by: None });
+        let incumbent = self.plan.parents[&root];
+        let retry_on_expire = parent == self.plan.source
+            && self.plan.path_uses_fallback(incumbent, limits.fallback);
+        self.compared.insert(
+            (root, parent),
+            Comparison {
+                incumbent,
+                capacity_refused_by: None,
+                retry_after: None,
+            },
+        );
         self.operation = Some(RouteOperation {
             deadline: now.saturating_add(SCREEN_PREPARE_MS),
             kind: OperationKind::Switch {
                 root,
                 helper: None,
                 legs,
+                retry_on_expire,
             },
         });
+    }
+
+    fn direct_over_service_eligible(
+        &self,
+        root: Uuid,
+        parent: Uuid,
+        incumbent: Uuid,
+        requested: &BTreeSet<Uuid>,
+        connected: &BTreeSet<Uuid>,
+        helpers: &BTreeMap<Uuid, Uuid>,
+        limits: &RelayLimits,
+        available: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+    ) -> bool {
+        if self.info.kind != Kind::Screen
+            || self.info.paused
+            || parent != self.plan.source
+            || !connected.contains(&self.plan.source)
+            || self.plan.parents.get(&root) != Some(&incumbent)
+            || !self.plan.path_uses_fallback(incumbent, limits.fallback)
+        {
+            return false;
+        }
+        if self
+            .plan
+            .nearer_parent(root, connected, helpers, limits, |candidate| {
+                candidate == parent
+                    && available.get(&parent).is_some_and(|peers| peers.contains(&root))
+            })
+            != Some(parent)
+        {
+            return false;
+        }
+        if !self.plan.subtree(root).iter().all(|receiver| {
+            connected.contains(receiver)
+                && (!requested.contains(receiver)
+                    || self.plan.readiness(*receiver) == Some(Readiness::Decoded))
+        }) {
+            return false;
+        }
+        let mut parents = self.plan.parents.clone();
+        parents.insert(root, parent);
+        let legs = self.branch(&parents, requested);
+        !legs.is_empty() && self.switch_fits(&legs, limits)
     }
 
     /// The viewer's copy, when at least two copies of this publication leave one logical
@@ -680,6 +788,7 @@ impl Publication {
                     root,
                     helper: None,
                     legs,
+                    retry_on_expire: false,
                 },
             });
             return;
@@ -802,17 +911,38 @@ impl Publication {
     }
 
     pub fn deadline(&self) -> Option<u64> {
-        self.operation.as_ref().map(|op| op.deadline)
+        self.operation.as_ref().map(|op| op.deadline).or_else(|| {
+            (!self.info.paused)
+                .then(|| {
+                    self.compared
+                        .values()
+                        .filter_map(|comparison| comparison.retry_after)
+                        .min()
+                })
+                .flatten()
+        })
     }
 
     pub fn expire(&mut self, now: u64) -> bool {
-        if self.deadline().is_none_or(|deadline| deadline > now) {
+        if self.operation.as_ref().is_none_or(|op| op.deadline > now) {
             return false;
         }
         match self.operation.take().unwrap().kind {
-            OperationKind::Switch { root, helper, .. } => {
+            OperationKind::Switch {
+                root,
+                helper,
+                legs,
+                retry_on_expire,
+            } => {
                 if let Some(helper) = helper {
                     self.plan.reject_parent(root, helper);
+                } else if retry_on_expire && legs[&root].replaces.is_some() {
+                    // Reuse SCREEN_PREPARE_MS as the post-expiration quiet interval before
+                    // re-entering direct-over-Server comparison on the retained physical pair.
+                    let parent = legs[&root].flow.sender;
+                    if let Some(comparison) = self.compared.get_mut(&(root, parent)) {
+                        comparison.retry_after = now.checked_add(SCREEN_PREPARE_MS);
+                    }
                 }
                 true
             }
@@ -877,6 +1007,10 @@ impl Publication {
             self.operation = None;
         }
         self.plan.failed_pair(first, second);
+        self.compared.retain(|(child, _), comparison| {
+            comparison.retry_after.is_none()
+                || self.plan.parents.get(child) == Some(&comparison.incumbent)
+        });
         if let Some(RouteOperation {
             kind: OperationKind::Switch { legs, .. },
             ..
@@ -917,12 +1051,16 @@ impl Publication {
         }) {
             return false;
         }
-        let OperationKind::Switch { root, helper, legs } = self.operation.take().unwrap().kind else {
+        let OperationKind::Switch { root, helper, legs, .. } = self.operation.take().unwrap().kind else {
             unreachable!()
         };
         // An optional move has compared the viewer's two parents: nearness does not call it back.
         if let (None, Some(&incumbent)) = (helper, self.plan.parents.get(&root)) {
-            let comparison = Comparison { incumbent: legs[&root].flow.sender, capacity_refused_by: None };
+            let comparison = Comparison {
+                incumbent: legs[&root].flow.sender,
+                capacity_refused_by: None,
+                retry_after: None,
+            };
             self.compared.insert((root, incumbent), comparison);
         }
         self.adopt(legs);
@@ -957,7 +1095,7 @@ impl Publication {
             }
         }
         if let Some(RouteOperation {
-            kind: OperationKind::Switch { root, helper, legs },
+            kind: OperationKind::Switch { root, helper, legs, .. },
             ..
         }) = &mut self.operation
         {
@@ -968,13 +1106,18 @@ impl Publication {
                 if limited || matches!(state, FlowState::Failed | FlowState::CapacityUnavailable) {
                     if let Some(helper) = helper {
                         self.plan.reject_path(*root, *helper, (sender, receiver));
-                    } else if state == FlowState::CapacityUnavailable {
+                    } else {
                         if let Some(comparison) = self.compared.get_mut(&(*root, nearer)) {
-                            comparison.capacity_refused_by = Some(sender);
+                            comparison.retry_after = None;
+                            if state == FlowState::CapacityUnavailable {
+                                comparison.capacity_refused_by = Some(sender);
+                            }
                         }
-                        let relief = self.leases.get(root).map(|flow| (flow.id, nearer));
-                        if let Some(refused) = relief.and_then(|key| self.relief_tried.get_mut(&key)) {
-                            *refused = Some(sender);
+                        if state == FlowState::CapacityUnavailable {
+                            let relief = self.leases.get(root).map(|flow| (flow.id, nearer));
+                            if let Some(refused) = relief.and_then(|key| self.relief_tried.get_mut(&key)) {
+                                *refused = Some(sender);
+                            }
                         }
                     }
                     self.operation = None;
@@ -1438,5 +1581,502 @@ mod tests {
         let replacement = direct.flows().find(|flow| flow.receiver == viewer).unwrap();
         assert_eq!(replacement.sender, source);
         assert!(replacement.selected && replacement.proof.is_none());
+    }
+
+    #[test]
+    fn expired_direct_over_service_trial_reenters_after_quiet_interval_and_retires_cleanly() {
+        let [source, service, viewer1, viewer2, relay] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        let all: BTreeSet<_> = [source, service, viewer1, viewer2, relay].into();
+        let down = BTreeSet::new();
+        let helpers = BTreeMap::new();
+        let auto_limits = RelayLimits {
+            fallback: Some(service),
+            ..Default::default()
+        };
+        let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
+        let confirm = |graph: &mut BTreeMap<Uuid, BTreeSet<Uuid>>, a: Uuid, b: Uuid| {
+            graph.entry(a).or_default().insert(b);
+            graph.entry(b).or_default().insert(a);
+        };
+        for (a, b) in [(source, service), (service, viewer1)] {
+            confirm(&mut neighbors, a, b);
+        }
+
+        let requested1: BTreeSet<_> = [viewer1].into();
+        let mut publication = screen(source, None);
+        publication.watch_order = vec![viewer1];
+        for now in 0..2 {
+            publication.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &neighbors,
+                &neighbors,
+                now,
+            );
+            for flow in publication.flows().collect::<Vec<_>>() {
+                let state = if flow.receiver == service {
+                    FlowState::Forwardable
+                } else {
+                    FlowState::Decoded
+                };
+                publication.flow_state(flow.id, flow.receiver, flow.sender, state, now, &down);
+            }
+        }
+        let incumbent = publication
+            .flows()
+            .find(|flow| flow.selected && flow.receiver == viewer1)
+            .unwrap();
+        assert_eq!(incumbent.sender, service);
+
+        // Confirm direct pair and open trial #1.
+        confirm(&mut neighbors, source, viewer1);
+        publication.reconcile(
+            &down,
+            &requested1,
+            &all,
+            &all,
+            &helpers,
+            &auto_limits,
+            &neighbors,
+            &neighbors,
+            100,
+        );
+        let trial1 = publication
+            .flows()
+            .find(|flow| !flow.selected && flow.receiver == viewer1)
+            .expect("direct-over-Server trial starts");
+        assert_eq!(trial1.sender, source);
+        let first_expire = 100 + SCREEN_PREPARE_MS;
+        assert_eq!(publication.deadline(), Some(first_expire));
+
+        // Explicit FlowState::Failed does not schedule quiet-interval re-entry.
+        let mut explicit_fail = publication.clone();
+        assert!(explicit_fail.flow_state(trial1.id, viewer1, source, FlowState::Failed, 200, &down));
+        explicit_fail.reconcile(
+            &down,
+            &requested1,
+            &all,
+            &all,
+            &helpers,
+            &auto_limits,
+            &neighbors,
+            &neighbors,
+            200,
+        );
+        assert_eq!(explicit_fail.deadline(), None);
+
+        // Decoded without SwitchReady does not promote; expiration schedules SCREEN_PREPARE_MS quiet gap.
+        assert!(!publication.flow_state(trial1.id, viewer1, source, FlowState::Decoded, 5_000, &down));
+        publication.reconcile(
+            &down,
+            &requested1,
+            &all,
+            &all,
+            &helpers,
+            &auto_limits,
+            &neighbors,
+            &neighbors,
+            first_expire,
+        );
+        assert!(publication.flows().all(|flow| flow.selected));
+        assert!(publication
+            .flows()
+            .any(|flow| flow.id == incumbent.id && flow.selected));
+        let quiet_until = first_expire + SCREEN_PREPARE_MS;
+        assert_eq!(publication.deadline(), Some(quiet_until));
+
+        // Demand retirement leaves no wake: pause, unsubscribe, required-Server, loss of eligibility, pair failure.
+        {
+            let mut paused = publication.clone();
+            paused.set_paused(true);
+            assert_eq!(paused.deadline(), None);
+            paused.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &neighbors,
+                &neighbors,
+                quiet_until,
+            );
+            assert_eq!(paused.deadline(), None);
+            assert!(paused.flows().all(|flow| flow.selected));
+        }
+        {
+            let mut unsubscribed = publication.clone();
+            unsubscribed.reconcile(
+                &down,
+                &BTreeSet::new(),
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &neighbors,
+                &neighbors,
+                first_expire + 1,
+            );
+            assert_eq!(unsubscribed.deadline(), None);
+        }
+        {
+            let mut required = publication.clone();
+            let required_limits = auto_limits.for_kind(crate::routes::TransitMode::Required);
+            required.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &required_limits,
+                &neighbors,
+                &neighbors,
+                first_expire + 1,
+            );
+            assert_eq!(required.deadline(), None);
+        }
+        {
+            let mut disconnected = publication.clone();
+            let mut available = neighbors.clone();
+            available.get_mut(&source).unwrap().remove(&viewer1);
+            available.get_mut(&viewer1).unwrap().remove(&source);
+            disconnected.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &neighbors,
+                &available,
+                first_expire + 1,
+            );
+            assert_eq!(disconnected.deadline(), None);
+        }
+        {
+            let mut full = publication.clone();
+            let mut limited = auto_limits.clone();
+            limited.source_direct_limit = Some(1);
+            full.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &limited,
+                &neighbors,
+                &neighbors,
+                first_expire + 1,
+            );
+            assert_eq!(full.deadline(), None);
+        }
+        {
+            let mut failed_direct = publication.clone();
+            failed_direct.failed_pair(source, viewer1);
+            assert_eq!(failed_direct.deadline(), None);
+        }
+
+        // While another operation (viewer2's Prepare) owns preparation past viewer1's quiet interval,
+        // deadline() exposes the active operation's deadline instead of spinning on viewer1's elapsed retry.
+        {
+            let mut busy = publication.clone();
+            let mut busy_neighbors = neighbors.clone();
+            confirm(&mut busy_neighbors, service, viewer2);
+            let both: BTreeSet<_> = [viewer1, viewer2].into();
+            busy.watch_order = vec![viewer1, viewer2];
+            let prepare_at = quiet_until - 5_000;
+            busy.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &busy_neighbors,
+                &busy_neighbors,
+                prepare_at,
+            );
+            let prepare_deadline = prepare_at + SCREEN_PREPARE_MS;
+            assert_eq!(busy.deadline(), Some(prepare_deadline));
+            let v2_flow = busy
+                .flows()
+                .find(|flow| flow.selected && flow.receiver == viewer2)
+                .unwrap();
+
+            // Even after viewer1's quiet interval elapses, viewer2's Prepare still owns preparation.
+            busy.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &busy_neighbors,
+                &busy_neighbors,
+                quiet_until + 1,
+            );
+            assert_eq!(busy.deadline(), Some(prepare_deadline));
+            assert!(busy.flows().all(|flow| flow.selected));
+
+            // Finishing viewer2's Prepare immediately opens viewer1's fresh direct trial.
+            assert!(busy.flow_state(
+                v2_flow.id,
+                viewer2,
+                service,
+                FlowState::Decoded,
+                quiet_until + 2,
+                &down
+            ));
+            busy.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &busy_neighbors,
+                &busy_neighbors,
+                quiet_until + 2,
+            );
+            let retried = busy
+                .flows()
+                .find(|flow| !flow.selected && flow.receiver == viewer1)
+                .expect("elapsed direct retry opens immediately once preparation frees");
+            assert_eq!(retried.sender, source);
+            assert_ne!(retried.id, trial1.id);
+            assert_eq!(busy.deadline(), Some(quiet_until + 2 + SCREEN_PREPARE_MS));
+        }
+
+        // Earliest actionable wake across two viewers' staggered quiet intervals:
+        // viewer2 expires later than viewer1, so once viewer2's trial ends, deadline() returns viewer1's earlier wake.
+        {
+            let mut staggered = publication.clone();
+            let mut staggered_neighbors = neighbors.clone();
+            confirm(&mut staggered_neighbors, service, viewer2);
+            let both: BTreeSet<_> = [viewer1, viewer2].into();
+            staggered.watch_order = vec![viewer1, viewer2];
+            let v2_join = first_expire + 1_000;
+            staggered.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &staggered_neighbors,
+                &staggered_neighbors,
+                v2_join,
+            );
+            let v2_incumbent = staggered
+                .flows()
+                .find(|flow| flow.selected && flow.receiver == viewer2)
+                .unwrap();
+            assert_eq!(v2_incumbent.sender, service);
+            assert!(staggered.flow_state(
+                v2_incumbent.id,
+                viewer2,
+                service,
+                FlowState::Decoded,
+                v2_join + 100,
+                &down
+            ));
+            // Confirm direct pair for viewer2 while viewer1 is still in its quiet interval.
+            confirm(&mut staggered_neighbors, source, viewer2);
+            let v2_trial_start = v2_join + 200;
+            staggered.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &staggered_neighbors,
+                &staggered_neighbors,
+                v2_trial_start,
+            );
+            let v2_trial = staggered
+                .flows()
+                .find(|flow| !flow.selected && flow.receiver == viewer2)
+                .expect("viewer2 starts its own direct-over-Server trial while viewer1 waits");
+            // Active trial owns preparation: deadline is v2_trial's deadline, not viewer1's earlier quiet_until.
+            let v2_expire = v2_trial_start + SCREEN_PREPARE_MS;
+            assert!(v2_expire > quiet_until);
+            assert_eq!(staggered.deadline(), Some(v2_expire));
+            // If viewer2 promotes early (before quiet_until), viewer1's earlier wake immediately resurfaces.
+            let mut early_promote = staggered.clone();
+            assert!(early_promote.flow_state(
+                v2_trial.id,
+                viewer2,
+                source,
+                FlowState::SwitchReady,
+                v2_trial_start + 500,
+                &down
+            ));
+            early_promote.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &staggered_neighbors,
+                &staggered_neighbors,
+                v2_trial_start + 500,
+            );
+            assert_eq!(early_promote.deadline(), Some(quiet_until));
+
+            // If instead viewer2 fails explicitly before quiet_until, viewer1's wake surfaces;
+            // and if two retries coexist (viewer2 expires before viewer1's second retry), min() wins.
+            staggered.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &staggered_neighbors,
+                &staggered_neighbors,
+                v2_expire,
+            );
+            // At v2_expire (> quiet_until): viewer2 expires (retry_after = v2_expire + SCREEN_PREPARE_MS)
+            // and viewer1's elapsed retry opens immediately with deadline = v2_expire + SCREEN_PREPARE_MS.
+            let v1_retried = staggered
+                .flows()
+                .find(|flow| !flow.selected && flow.receiver == viewer1)
+                .expect("viewer1 opens immediately when viewer2 expires past viewer1's quiet interval");
+            assert_ne!(v1_retried.id, trial1.id);
+            assert_eq!(staggered.deadline(), Some(v2_expire + SCREEN_PREPARE_MS));
+            // When viewer1 promotes early, viewer2's pending retry_after becomes the earliest actionable wake.
+            assert!(staggered.flow_state(
+                v1_retried.id,
+                viewer1,
+                source,
+                FlowState::SwitchReady,
+                v2_expire + 500,
+                &down
+            ));
+            staggered.reconcile(
+                &down,
+                &both,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &staggered_neighbors,
+                &staggered_neighbors,
+                v2_expire + 500,
+            );
+            assert_eq!(staggered.deadline(), Some(v2_expire + SCREEN_PREPARE_MS));
+        }
+
+        // Non-Server P2P shortcut expiration must not schedule quiet-interval re-entry.
+        {
+            let mut p2p = screen(source, None);
+            let mut p2p_neighbors = BTreeMap::new();
+            for (a, b) in [(source, relay), (relay, viewer1)] {
+                confirm(&mut p2p_neighbors, a, b);
+            }
+            for now in 0..2 {
+                p2p.reconcile(
+                    &down,
+                    &requested1,
+                    &all,
+                    &all,
+                    &helpers,
+                    &auto_limits,
+                    &p2p_neighbors,
+                    &p2p_neighbors,
+                    now,
+                );
+                for flow in p2p.flows().collect::<Vec<_>>() {
+                    let state = if flow.receiver == relay {
+                        FlowState::Forwardable
+                    } else {
+                        FlowState::Decoded
+                    };
+                    p2p.flow_state(flow.id, flow.receiver, flow.sender, state, now, &down);
+                }
+            }
+            confirm(&mut p2p_neighbors, source, viewer1);
+            p2p.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &p2p_neighbors,
+                &p2p_neighbors,
+                100,
+            );
+            assert!(p2p.flows().any(|flow| !flow.selected && flow.sender == source));
+            p2p.reconcile(
+                &down,
+                &requested1,
+                &all,
+                &all,
+                &helpers,
+                &auto_limits,
+                &p2p_neighbors,
+                &p2p_neighbors,
+                100 + SCREEN_PREPARE_MS,
+            );
+            assert_eq!(
+                p2p.deadline(),
+                None,
+                "expired non-Server P2P shortcut must not schedule quiet-interval re-entry"
+            );
+        }
+
+        // Before quiet interval ends: no shadow flow; at quiet_until: fresh flow opens and promotes only on SwitchReady.
+        publication.reconcile(
+            &down,
+            &requested1,
+            &all,
+            &all,
+            &helpers,
+            &auto_limits,
+            &neighbors,
+            &neighbors,
+            quiet_until - 1,
+        );
+        assert!(publication.flows().all(|flow| flow.selected));
+        assert_eq!(publication.deadline(), Some(quiet_until));
+
+        publication.reconcile(
+            &down,
+            &requested1,
+            &all,
+            &all,
+            &helpers,
+            &auto_limits,
+            &neighbors,
+            &neighbors,
+            quiet_until,
+        );
+        let trial2 = publication
+            .flows()
+            .find(|flow| !flow.selected && flow.receiver == viewer1)
+            .expect("fresh direct-over-Server trial opens after quiet interval");
+        assert_eq!(trial2.sender, source);
+        assert_ne!(trial2.id, trial1.id);
+        assert!(publication
+            .flows()
+            .any(|flow| flow.id == incumbent.id && flow.selected));
+        assert_eq!(publication.deadline(), Some(quiet_until + SCREEN_PREPARE_MS));
+
+        assert!(!publication.flow_state(trial2.id, viewer1, source, FlowState::Decoded, quiet_until + 50, &down));
+        assert!(publication
+            .flows()
+            .any(|flow| flow.id == incumbent.id && flow.selected));
+        assert!(publication.flow_state(trial2.id, viewer1, source, FlowState::SwitchReady, quiet_until + 100, &down));
+        assert!(publication
+            .flows()
+            .any(|flow| flow.id == trial2.id && flow.selected));
+        assert_eq!(publication.deadline(), None);
     }
 }

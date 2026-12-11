@@ -1464,6 +1464,7 @@ export const ja = {
   "host.advanced.route.peerOnlyRequired": "このサービスはピアツーピア（P2P）のメディア接続だけに対応しているため、プライバシーモードは常にオンです",
   "host.advanced.codec": "映像コーデック",
   "host.advanced.codec.auto": "自動",
+  "host.advanced.codec.more": "その他のコーデック",
   "host.advanced.codec.av1Hint": "再生できる視聴者には AV1、ほかの人には互換形式",
   "host.advanced.codec.h265Hint": "再生できる視聴者には HEVC、ほかの人には互換形式",
   "host.advanced.codec.autoHint": "自動で選択",

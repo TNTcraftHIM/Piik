@@ -710,7 +710,7 @@ impl Plan {
         true
     }
 
-    fn path_uses_fallback(&self, child: Uuid, fallback: Option<Uuid>) -> bool {
+    pub(crate) fn path_uses_fallback(&self, child: Uuid, fallback: Option<Uuid>) -> bool {
         fallback.is_some_and(|fallback| {
             fallback != self.source
                 && std::iter::successors(Some(child), |node| self.parents.get(node).copied())

@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 
 fn source_candidates(capture: &Capture, mode: VideoCodecMode, baseline: VideoCodec, execution: EncodingExecution) -> Arc<[VideoCodec]> {
     let mut candidates = mode.candidates(baseline, execution);
-    if execution != EncodingExecution::Software && mode.flexible_floor() {
+    if execution != EncodingExecution::Software && matches!(mode, VideoCodecMode::Av1 | VideoCodecMode::Hevc) {
         // Nominate the HEVC family here. Each output binds its negotiated ceiling.
         for codec in [VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }] {
             if mode.allows_picture(codec) && !candidates.contains(&codec) && capture.has_encoder(codec) {
@@ -598,7 +598,6 @@ mod tests {
             let (result, _reply) = oneshot::channel();
             let prepared = prepare(Ok(Encoding::with_test_frame(frame)), &candidate, &frames.control(),
                 VideoCodec::Vp8, &mut VideoSettingsRequest {
-                    _editing: VideoEdit::begin(&watch::channel(0).0),
                     change: VideoChange::Encoding(VideoCodecMode::Vp8, EncodingExecution::Software), result,
                 }).await;
             if independent {
@@ -656,7 +655,7 @@ mod tests {
                 &video,
                 &control,
                 VideoCodec::H264,
-                &mut VideoSettingsRequest { _editing: VideoEdit::begin(&watch::channel(0).0), change: VideoChange::Quality(settings), result },
+                &mut VideoSettingsRequest { change: VideoChange::Quality(settings), result },
             )
             .await;
             assert_eq!(prepared.is_ok(), compatible, "candidate {profile:x?}");
