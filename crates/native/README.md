@@ -271,7 +271,7 @@ interface notification and lease fixes. Regenerate the Native, Server and Androi
 locks and verify IPv6 trickle, mapping lifecycle and package notices.
 
 Native, Server and Android use str0m 0.26.0 with the `rust-crypto` provider
-from [revision `2c6b0923`](https://github.com/TNTcraftHIM/str0m/commit/2c6b09232b7ad88beacb3db71f0037dab120e97e),
+from [revision `3449ec4b`](https://github.com/TNTcraftHIM/str0m/commit/3449ec4b5c8e559482159513450c47b5830be8b8),
 based on official [release commit `6b996d99`](https://github.com/algesten/str0m/commit/6b996d994df0f333c943e77fba2cc35ee484cabe).
 The temporary SDK repair separates send-consent expiry from candidate
 connectivity, retains authorized playback during ICE restart, and permits
@@ -285,6 +285,8 @@ Periodic bandwidth estimates respect their own update deadline, including
 Probe discovery sizes periodic ALR probes from the current estimate, waits for
 an outstanding allocation probe result and retires queued probes when demand
 reaches zero. Public-API regressions cover quiet traffic and resumed media.
+Probe-result deadlines are consumed once, so capped discovery cannot keep
+returning an expired wakeup; later demand and valid feedback can still probe.
 Remove this repair when a published SDK preserves those behaviors and passes
 the Native demand checks. The public BWE API is unchanged.
 Nominating an already checked pair clears its cached keepalive deadline,
