@@ -1,5 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../src/client/webrtc/video-codec";
+import {
+  normalizeVideoOfferSdp,
+  peekWebrtcVideoEncodeSmooth,
+  webrtcVideoEncodeSmooth,
+  withoutVideoOrientation,
+  type WebrtcVideoCapabilityCache,
+} from "../src/client/webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -74,4 +80,42 @@ it("declines CVO while retaining the other negotiated header extensions", () => 
   const cvo = "a=extmap:13/sendrecv urn:3gpp:video-orientation\r\n";
   expect(normalizeVideoOfferSdp(section + cvo)).toBe(section + cvo);
   expect(withoutVideoOrientation(section + cvo)).toBe(section);
+});
+
+const av1 = { mimeType: "video/AV1", clockRate: 90_000, sdpFmtpLine: "profile=0" };
+const encodeConfig = { width: 4096, height: 2160, bitrate: 5_000_000, framerate: 60 };
+
+it("keeps the live path available when WebRTC MediaCapabilities is unavailable", async () => {
+  const cache: WebrtcVideoCapabilityCache = new Map();
+  vi.stubGlobal("navigator", {});
+  expect(await webrtcVideoEncodeSmooth(av1, encodeConfig, cache)).toBeNull();
+
+  const encodingInfo = vi.fn(async () => { throw new TypeError("unsupported type webrtc"); });
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+  expect(await webrtcVideoEncodeSmooth(av1, encodeConfig, cache)).toBeNull();
+  expect(peekWebrtcVideoEncodeSmooth(av1, encodeConfig, cache)).toBeNull();
+  expect(encodingInfo).toHaveBeenCalledOnce();
+});
+
+it("caches exact configuration and profile only within the owning transport", async () => {
+  const encodingInfo = vi.fn(async ({ video }: MediaEncodingConfiguration) => ({
+    supported: video?.contentType === "video/AV1; profile=0",
+    smooth: (video?.width ?? 0) <= 4096,
+    powerEfficient: false,
+  }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+  const cache: WebrtcVideoCapabilityCache = new Map();
+  const pending = webrtcVideoEncodeSmooth(av1, encodeConfig, cache);
+  expect(peekWebrtcVideoEncodeSmooth(av1, encodeConfig, cache)).toBeUndefined();
+  expect(webrtcVideoEncodeSmooth(av1, encodeConfig, cache)).toBe(pending);
+  expect(await pending).toBe(true);
+  expect(peekWebrtcVideoEncodeSmooth(av1, encodeConfig, cache)).toBe(true);
+  expect(encodingInfo).toHaveBeenCalledExactlyOnceWith({
+    type: "webrtc",
+    video: { ...encodeConfig, contentType: "video/AV1; profile=0" },
+  });
+  expect(await webrtcVideoEncodeSmooth(av1, { ...encodeConfig, width: 4100 }, cache)).toBe(false);
+  expect(await webrtcVideoEncodeSmooth({ ...av1, sdpFmtpLine: "profile=1" }, encodeConfig, cache)).toBe(false);
+  expect(await webrtcVideoEncodeSmooth(av1, encodeConfig, new Map())).toBe(true);
+  expect(encodingInfo).toHaveBeenCalledTimes(4);
 });

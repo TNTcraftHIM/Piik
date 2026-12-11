@@ -10,7 +10,25 @@ import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSampl
 import { debugRemoteTrickle, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
-import { applyVideoCodecPreference, BETTER_VIDEO_CODECS, betterCodecPreferences, betterVideoFormats, floorVideoCodecs, matchesVideoCodec, switchableCodecPreferences, supplyCodecPreferences, normalizeVideoOfferSdp, type BetterVideoCodec, type BrowserVideoCodec, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
+import {
+  applyVideoCodecPreference,
+  BETTER_VIDEO_CODECS,
+  betterCodecPreferences,
+  betterVideoFormats,
+  floorVideoCodecs,
+  matchesVideoCodec,
+  normalizeVideoOfferSdp,
+  peekWebrtcVideoEncodeSmooth,
+  supplyCodecPreferences,
+  switchableCodecPreferences,
+  webrtcVideoEncodeSmooth,
+  type BetterVideoCodec,
+  type BrowserVideoCodec,
+  type BrowserVideoCodecPreference,
+  type SenderVideoCodec,
+  type WebrtcVideoCapabilityCache,
+  type WebrtcVideoProbeConfig,
+} from "../webrtc/video-codec";
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
@@ -56,6 +74,19 @@ export interface OutgoingMedia {
 function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamTrack, layered: boolean) {
   const count = layered ? 2 : 1;
   return screenShareEncodings(profile, source.getSettings(), count, count);
+}
+
+function encodeProbeConfig(profile: VideoSenderProfile, source: MediaStreamTrack): WebrtcVideoProbeConfig | undefined {
+  const settings = source.getSettings();
+  const { width, height, frameRate } = settings;
+  if (!width || !height || !frameRate || ![width, height, frameRate].every(value => Number.isFinite(value) && value > 0)) return;
+  const encoding = screenShareEncodings(profile, settings, 1, 1)[0]!;
+  return {
+    width: Math.max(1, Math.floor(width / encoding.scaleResolutionDownBy!)),
+    height: Math.max(1, Math.floor(height / encoding.scaleResolutionDownBy!)),
+    bitrate: encoding.maxBitrate!,
+    framerate: Math.min(frameRate, encoding.maxFramerate!),
+  };
 }
 
 /**
@@ -175,6 +206,7 @@ export class ChannelTransport {
   private stableSenders: Map<RTCRtpSender, MediaStreamTrack | null> | null = null;
   private remoteIds = new Map<string, string>();
   private frameBaselines = new Map<string, ReadonlyMap<string, number | null> | null>();
+  private readonly mediaCapabilityCache: WebrtcVideoCapabilityCache = new Map();
   private receiving = new Map<string, MediaStream>();
   private applyingRemote = false;
   private ignoreOffer = false;
@@ -859,13 +891,40 @@ export class ChannelTransport {
     if (!this.dueFloor()) return;
     // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
     this.enqueue(async () => {
-      const [, owner, floor] = this.dueFloor() ?? [];
-      if (!owner || !floor) return;
-      const granted = await this.granted(floor, owner.profile!);
-      const due = !this.pendingOffer && this.pc.signalingState === "stable" && this.dueFloor();
-      // The reading is that floor's. Another floor due by now is offered from its own.
-      if (due && due[2] !== floor) this.reviewPicture();
-      else if (due) this.offerPicture(...due, granted);
+      const initial = this.dueFloor();
+      if (!initial) return;
+      const [flowId, owner, floor, family, codecs] = initial;
+      const source = floor.source, profile = owner.profile!, mode = owner.codec!;
+      const stillDue = () => {
+        if (this.closed || this.pendingOffer || this.pc.signalingState !== "stable") return false;
+        const due = this.dueFloor();
+        if (!due) return false;
+        if (due[1] === owner && due[2] === floor && due[3] === family && floor.source === source
+          && owner.profile === profile && owner.codec?.automatic === mode.automatic
+          && owner.codec.primary === mode.primary) return true;
+        this.reviewPicture();
+        return false;
+      };
+      const granted = await this.granted(floor, profile);
+      if (!stillDue()) return;
+      const probe = mode.automatic ? encodeProbeConfig(trialProfile(profile, granted), source) : undefined;
+      let candidateCodecs = codecs;
+      if (probe) {
+        const familyCodecs = codecs.filter(codec => matchesVideoCodec(codec, family));
+        const verdicts = await waitForConnectionOperation(floor.lifetime.signal, () => Promise.all(
+          familyCodecs.map(codec => webrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache)),
+        )).catch(() => undefined);
+        if (!verdicts || !stillDue()) return;
+        const surviving = new Set(familyCodecs.filter((_, index) => verdicts[index] !== false));
+        if (!surviving.size) {
+          this.judge(floor, source, profile, family);
+          debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId, family, reason: "not-smooth" });
+          this.reviewPicture();
+          return;
+        }
+        candidateCodecs = codecs.filter(codec => !matchesVideoCodec(codec, family) || surviving.has(codec));
+      }
+      this.offerPicture(flowId, owner, floor, family, candidateCodecs, granted);
     });
   }
 
@@ -893,7 +952,7 @@ export class ChannelTransport {
       const floor = owner.senders.find(binding => binding.source.kind === "video");
       // A floor already sending a better picture has moved: its viewer proved that picture.
       if (owner.better !== "offer" || owner.editing || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
-        || !this.stableSenders?.has(floor.sender) || this.betterCodec(floor)) continue;
+        || floor.source.readyState !== "live" || !this.stableSenders?.has(floor.sender) || this.betterCodec(floor)) continue;
       for (const family of this.untried(owner.codec, owner.profile, floor)) {
         const codecs = betterCodecPreferences(owner.codec.primary, family);
         if (codecs) return [id, owner, floor, family, codecs];
@@ -1082,8 +1141,28 @@ export class ChannelTransport {
       for (const family of families) {
         const codecs = owner.senders.some(binding => binding.supply === family) ? undefined : supplyCodecPreferences(family);
         if (!codecs) continue;
+        let supplyCodecs = codecs;
+        const probe = owner.codec!.automatic ? encodeProbeConfig(profile, floor.source) : undefined;
+        if (probe) {
+          const familyCodecs = codecs.filter(codec => matchesVideoCodec(codec, family));
+          const verdicts = familyCodecs.map(codec => peekWebrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache));
+          const pending = familyCodecs.filter((_, index) => verdicts[index] === undefined);
+          if (pending.length) {
+            void Promise.all(
+              pending.map(codec => webrtcVideoEncodeSmooth(codec, probe, this.mediaCapabilityCache)),
+            ).then(() => { if (!this.closed) this.reviewPicture(); });
+            continue;
+          }
+          const surviving = new Set(familyCodecs.filter((_, index) => verdicts[index] !== false));
+          if (!surviving.size) {
+            this.judge(floor, floor.source, profile, family);
+            debugEvent("webrtc", "picture-encode-skipped", { ...this.options.identity, flowId: id, family, reason: "not-smooth" });
+            continue;
+          }
+          supplyCodecs = codecs.filter(codec => !matchesVideoCodec(codec, family) || surviving.has(codec));
+        }
         try {
-          const supply = this.betterSender(profile, floor, family, codecs);
+          const supply = this.betterSender(profile, floor, family, supplyCodecs);
           supply.supply = family;
           owner.senders.push(supply);
           changed = true;
@@ -1685,6 +1764,7 @@ export class ChannelTransport {
     this.sending.clear();
     this.receiving.clear();
     this.frameBaselines.clear();
+    this.mediaCapabilityCache.clear();
     this.pendingOffer = null;
     this.stableSenders = null;
     this.answer = null;
