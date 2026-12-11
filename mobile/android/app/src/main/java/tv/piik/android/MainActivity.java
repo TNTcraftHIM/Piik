@@ -147,9 +147,16 @@ public final class MainActivity extends Activity {
       finish();
       return;
     }
-    pending.projectionRequest = true;
-    startActivityForResult(getSystemService(android.media.projection.MediaProjectionManager.class).createScreenCaptureIntent(), PROJECTION);
-    captureStage("chooser_launched");
+    try {
+      startActivityForResult(getSystemService(android.media.projection.MediaProjectionManager.class).createScreenCaptureIntent(), PROJECTION);
+      pending.projectionRequest = true;
+      captureStage("chooser_launched");
+    } catch (ActivityNotFoundException ignored) {
+      captureStage("chooser_unavailable");
+      pending.capture = null;
+      capture.close();
+      finish();
+    }
   }
   void captureClosed(CaptureRequest owner) {
     if (pending == null || pending.capture != owner) return;
