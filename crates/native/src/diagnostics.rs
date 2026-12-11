@@ -673,7 +673,12 @@ impl SessionEvent {
     }
     fn is_media_outcome(&self) -> bool {
         match self.detail["event"].as_str() {
-            Some("page_receiver_observed" | "retired_stream_sample") => true,
+            Some(
+                "page_receiver_observed"
+                | "retired_stream_sample"
+                | "video_cpu_return_requested"
+                | "video_cpu_return_committed",
+            ) => true,
             Some("retired_connection_sample") => !self.detail["sampleTimestampMs"].is_null() || !self.detail["bweBps"].is_null(),
             _ => false,
         }
@@ -1339,6 +1344,34 @@ mod tests {
         assert!(session.iter().all(SessionEvent::is_failure));
         assert!(session.iter().any(|e| e.is_error() && e.detail["message"].as_str().unwrap().contains("earlier fatal cause errno=42")));
         assert!(session.back().unwrap().detail["message"].as_str().unwrap().contains(&format!("warning burst {}", SESSION_EVENTS + 9)));
+    }
+
+    #[test]
+    fn cpu_return_facts_retain_clean_session_after_routine_events_fill_the_tail() {
+        let recorder = Recorder::new();
+        recorder.lock().buffer = Some(Buffer::new());
+        let stages = ["video_cpu_return_requested", "video_cpu_return_committed"];
+        for event in stages {
+            recorder.retained_media_fact(
+                "piik.rtc",
+                log::Level::Info,
+                serde_json::json!({ "event": event, "encoderId": 17 }),
+            );
+        }
+
+        let mut state = recorder.lock();
+        let buffer = state.buffer.as_mut().unwrap();
+        for _ in 0..SESSION_EVENTS {
+            buffer.note_session(serde_json::json!({ "event": "page_retired", "reason": "closed" }));
+        }
+        assert_eq!(buffer.session.len(), SESSION_EVENTS);
+        let retained: Vec<_> = buffer
+            .session
+            .iter()
+            .filter(|event| event.retains_clean_session())
+            .map(|event| event.detail["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(retained, stages);
     }
 
     #[test]

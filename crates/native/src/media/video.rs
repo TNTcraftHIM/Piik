@@ -771,10 +771,10 @@ impl Input {
         if processing_ms < CPU_RETURN_MS || state.pending.is_some() { return; }
         let bandwidth_overlap_ms = reading.observation.durations.bandwidth - bandwidth_at_start;
         state.pending = Some(Pending { ordinary_return: false, video: floor.clone(), required: false, temporal: None, formats: None });
+        drop(state);
         crate::diagnostics::video_cpu_return_requested(
             output, reading, processing_ms, bandwidth_overlap_ms, allocation_bps, at_ceiling,
         );
-        drop(state);
         floor.attach(self);
         floor.request_keyframe();
     }
@@ -1368,11 +1368,11 @@ impl Input {
         state.waiting_keyframe = false;
         state.queued_bytes += charge;
         state.queue.push_back(frame);
+        drop(state);
         #[cfg(feature = "capture")]
         if let Some(run) = committed_cpu_return {
             crate::diagnostics::video_cpu_return_committed(run.output, run.last.encoder);
         }
-        drop(state);
         if pending {
             self.changed.notify_one();
         }
