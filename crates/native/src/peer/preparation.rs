@@ -627,10 +627,10 @@ fn reconstruct_profile(observation: &Observation, wire: &UdpNatProfile) -> Optio
     let granularity = from_wire_granularity(wire.granularity);
     let filtering = from_wire_filtering(wire.filtering);
     let allocation = match observation {
-        Observation::MultipleAddresses { .. } | Observation::Unknown => return None,
-        Observation::Stable { port, .. } | Observation::Observed { port, .. } => {
-            Allocation::Point(*port)
+        Observation::MultipleAddresses { .. } | Observation::Observed { .. } | Observation::Unknown => {
+            return None;
         }
+        Observation::Stable { port, .. } => Allocation::Point(*port),
         Observation::Named { .. } | Observation::Irregular { .. } => {
             if let Some(b) = wire.block {
                 Allocation::Block(PortBlock {
@@ -810,8 +810,15 @@ impl SurveyReading {
         let (samples, endpoints, filtering, began) = match self {
             Self::Fixed { observation, filtering, .. } => {
                 let wire_profile = match observation {
-                    Observation::Stable { .. } | Observation::Observed { .. } => Some(UdpNatProfile {
+                    Observation::Stable { .. } => Some(UdpNatProfile {
                         granularity: UdpGranularity::EndpointIndependent,
+                        filtering: wire_filtering(*filtering),
+                        block: None,
+                        cursors: Vec::new(),
+                        lead_ms: 0,
+                    }),
+                    Observation::Observed { .. } => Some(UdpNatProfile {
+                        granularity: UdpGranularity::Unknown,
                         filtering: wire_filtering(*filtering),
                         block: None,
                         cursors: Vec::new(),
@@ -826,7 +833,11 @@ impl SurveyReading {
             }
         };
         let address = *endpoints[0].ip();
-        let observed_ports = endpoints.iter().map(SocketAddrV4::port).collect::<Vec<_>>();
+        let observed_ports = endpoints
+            .iter()
+            .take(Observation::SURVEY_DESTINATIONS)
+            .map(SocketAddrV4::port)
+            .collect::<Vec<_>>();
         let horizon_ms = (began.elapsed() + OPENING_LEAD)
             .as_millis().try_into().unwrap_or(u32::MAX);
         let observation = match tell_with_window_limit(samples, horizon_ms, Observation::NAMED_WINDOWS) {
@@ -1126,11 +1137,29 @@ async fn observe_survey(
             (Filtering::Unknown, None)
         }
     };
+    let extra_differs_ip = extra_sample.is_some_and(|sample| sample.mapped.ip() != first.ip());
+    let extra_differs_port = extra_sample.is_some_and(|sample| sample.mapped != first);
     if let Some(sample) = extra_sample {
-        if !endpoints.contains(&sample.mapped) {
+        if extra_differs_ip && !endpoints.contains(&sample.mapped) {
+            if endpoints.len() >= Observation::SURVEY_DESTINATIONS {
+                endpoints.pop();
+            }
+            endpoints.push(sample.mapped);
+        } else if !extra_differs_ip
+            && !endpoints.contains(&sample.mapped)
+            && endpoints.len() < Observation::SURVEY_DESTINATIONS
+        {
             endpoints.push(sample.mapped);
         }
     }
+    let answered_ips = diagnostics
+        .asked
+        .iter()
+        .zip(observations)
+        .filter_map(|((server, _), seen)| seen.map(|_| *server.ip()))
+        .collect::<std::collections::HashSet<_>>();
+    let proven_cross_ip = answered_ips.len() >= 2
+        || (!answered_ips.is_empty() && answered_ips.iter().all(Ipv4Addr::is_loopback));
     let reading = if endpoints.iter().any(|ep| ep.ip() != first.ip()) {
         SurveyReading::Fixed {
             observation: Observation::MultipleAddresses { endpoints },
@@ -1138,13 +1167,13 @@ async fn observe_survey(
             began,
             answered_stun,
         }
-    } else if endpoints.len() > 1 {
+    } else if endpoints.len() > 1 || extra_differs_port {
         varying(
             local, &socket, &diagnostics.asked, observations, endpoints, filtering, extra_sample,
             began, answered_stun,
         )
         .await?
-    } else if observations.iter().all(|seen| *seen == Some(first)) {
+    } else if observations.iter().all(|seen| *seen == Some(first)) && proven_cross_ip {
         SurveyReading::Fixed {
             observation: Observation::Stable { address: *first.ip(), port: first.port() },
             filtering,
@@ -6396,6 +6425,200 @@ pub(super) mod tests {
                 "same-endpoint reply ignoring CHANGE-REQUEST must stay Unknown, not APDF"
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn apdm_four_distinct_ports_with_alt_port_probe_caps_wire_observed_ports_and_plans_cleanly() -> Result<()> {
+        use std::sync::atomic::{AtomicU16, Ordering};
+
+        let public = Ipv4Addr::new(203, 0, 113, 44);
+        let alt_port_sock = Arc::new(UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 1), 0)).await?);
+        let SocketAddr::V4(alt_local) = alt_port_sock.local_addr()? else { unreachable!() };
+        let advertised_elsewhere = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 4), alt_local.port());
+        let counter = Arc::new(AtomicU16::new(42_000));
+        let mut servers = Vec::new();
+        let mut tasks = tokio::task::JoinSet::<Result<()>>::new();
+        // 3 distinct primary STUN servers + 4th alt-port observer all returning distinct APDM ports.
+        for index in 0..3u8 {
+            let ip = Ipv4Addr::new(127, 0, 0, 1 + index);
+            let sock = UdpSocket::bind((ip, 0)).await?;
+            let SocketAddr::V4(addr) = sock.local_addr()? else { unreachable!() };
+            servers.push(addr);
+            let counter = Arc::clone(&counter);
+            let alt = Arc::clone(&alt_port_sock);
+            tasks.spawn(async move {
+                let mut buf = [0u8; 512];
+                loop {
+                    let (n, asking) = recv_datagram(&sock, &mut buf).await?;
+                    let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                    if asked.from_other_address {
+                        continue;
+                    }
+                    if asked.from_other_port {
+                        let mapped = SocketAddrV4::new(public, counter.fetch_add(1, Ordering::Relaxed));
+                        let reply = piik_nat::stun::success(asked.transaction, mapped, Some(advertised_elsewhere));
+                        alt.send_to(&reply, asking).await?;
+                        continue;
+                    }
+                    let mapped = SocketAddrV4::new(public, counter.fetch_add(1, Ordering::Relaxed));
+                    let elsewhere = (index == 0).then_some(advertised_elsewhere);
+                    let reply = piik_nat::stun::success(asked.transaction, mapped, elsewhere);
+                    sock.send_to(&reply, asking).await?;
+                }
+            });
+        }
+        {
+            let counter = Arc::clone(&counter);
+            let alt = Arc::clone(&alt_port_sock);
+            tasks.spawn(async move {
+                let mut buf = [0u8; 512];
+                loop {
+                    let (n, asking) = recv_datagram(&alt, &mut buf).await?;
+                    let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                    // Distinct 4th port for the same-IP alt-port probe (proves APDM).
+                    let mapped = SocketAddrV4::new(public, counter.fetch_add(1, Ordering::Relaxed));
+                    let reply = piik_nat::stun::success(asked.transaction, mapped, None);
+                    alt.send_to(&reply, asking).await?;
+                }
+            });
+        }
+
+        let (local, reading, retained) = tokio::time::timeout(
+            Duration::from_secs(4),
+            observe_survey(Exchange::fixture(Uuid::new_v4()), stream::iter(servers), Default::default()),
+        )
+        .await??;
+        tasks.shutdown().await;
+        let (observation, profile) = reading.classify_with_profile();
+        assert!(observation.valid(), "APDM 4-port survey produced invalid observation: {observation:?}");
+        let observed_ports = match &observation {
+            Observation::Named { observed_ports, .. } | Observation::Irregular { observed_ports, .. } => observed_ports,
+            other => bail!("expected Named or Irregular APDM observation, got {other:?}"),
+        };
+        assert_eq!(observed_ports.len(), Observation::SURVEY_DESTINATIONS);
+        let profile = profile.context("missing 3.1 APDM NAT profile")?;
+        assert!(profile.valid());
+        assert_eq!(profile.granularity, UdpGranularity::AddressAndPortDependent);
+
+        // Survey::probe_plan must accept the capped observation without bailing.
+        let mut survey = Survey {
+            preparation: Preparation::new(Exchange::fixture(Uuid::new_v4()), [1; 32], local, Instant::now() + PHASE_BOUND)?,
+            initiator: true,
+            observation,
+            profile: Some(profile),
+            model: None,
+            retained,
+            began: Instant::now(),
+            answer_sent: None,
+            answered_stun: None,
+        };
+        let remote_obs = Observation::Stable { address: Ipv4Addr::new(198, 51, 100, 9), port: 45_000 };
+        let remote_prof = UdpNatProfile {
+            granularity: UdpGranularity::EndpointIndependent,
+            filtering: UdpFiltering::AddressDependent,
+            block: None,
+            cursors: Vec::new(),
+            lead_ms: 0,
+        };
+        let _plan = survey.probe_plan(&remote_obs, Some(&remote_prof))?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn single_observer_ip_observed_is_not_promoted_to_proven_endpoint_independent() -> Result<()> {
+        let public = Ipv4Addr::new(203, 0, 113, 55);
+        let main_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let alt_sock = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?);
+        let SocketAddr::V4(main_addr) = main_sock.local_addr()? else { unreachable!() };
+        let SocketAddr::V4(alt_addr) = alt_sock.local_addr()? else { unreachable!() };
+        let advertised_elsewhere = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 4), alt_addr.port());
+        let mut tasks = tokio::task::JoinSet::<Result<()>>::new();
+        {
+            let alt = Arc::clone(&alt_sock);
+            tasks.spawn(async move {
+                let mut buf = [0u8; 512];
+                loop {
+                    let (n, asking) = recv_datagram(&main_sock, &mut buf).await?;
+                    let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                    if asked.from_other_address {
+                        continue;
+                    }
+                    let mapped = SocketAddrV4::new(public, 41_000);
+                    let reply = piik_nat::stun::success(asked.transaction, mapped, Some(advertised_elsewhere));
+                    if asked.from_other_port {
+                        alt.send_to(&reply, asking).await?;
+                    } else {
+                        main_sock.send_to(&reply, asking).await?;
+                    }
+                }
+            });
+        }
+        {
+            let alt = Arc::clone(&alt_sock);
+            tasks.spawn(async move {
+                let mut buf = [0u8; 512];
+                loop {
+                    let (n, asking) = recv_datagram(&alt, &mut buf).await?;
+                    let Some(asked) = piik_nat::stun::asked(&buf[..n]) else { continue };
+                    // Under ADM, same observer IP alt-port returns the SAME port 41_000.
+                    let mapped = SocketAddrV4::new(public, 41_000);
+                    let reply = piik_nat::stun::success(asked.transaction, mapped, None);
+                    alt.send_to(&reply, asking).await?;
+                }
+            });
+        }
+
+        let (local, reading, retained) = tokio::time::timeout(
+            Duration::from_secs(3),
+            observe_survey(Exchange::fixture(Uuid::new_v4()), stream::iter([main_addr]), Default::default()),
+        )
+        .await??;
+        tasks.shutdown().await;
+        let (observation, profile) = reading.classify_with_profile();
+        assert!(matches!(observation, Observation::Observed { address, port: 41_000 } if address == public));
+        let profile = profile.context("missing NAT profile for single-IP Observed")?;
+        assert_eq!(
+            profile.granularity,
+            UdpGranularity::Unknown,
+            "single observer IP must NOT be promoted to proven EndpointIndependent"
+        );
+        assert_eq!(profile.filtering, UdpFiltering::AddressDependent);
+        assert!(
+            reconstruct_profile(&observation, &profile).is_none(),
+            "Observation::Observed must NOT reconstruct into a proven Point profile for hyperplan"
+        );
+
+        // Against an APDM+APDF Irregular peer, probe_plan must NOT choose PrimeAndAccept
+        // (falls back cleanly to 3.0 ProbePlan::new conservative exchange).
+        let mut survey = Survey {
+            preparation: Preparation::new(Exchange::fixture(Uuid::new_v4()), [2; 32], local, Instant::now() + PHASE_BOUND)?,
+            initiator: true,
+            observation,
+            profile: Some(profile),
+            model: None,
+            retained,
+            began: Instant::now(),
+            answer_sent: None,
+            answered_stun: Some(main_addr),
+        };
+        let remote_irreg = Observation::Irregular {
+            address: Ipv4Addr::new(198, 51, 100, 88),
+            observed_ports: vec![20_010, 20_240],
+        };
+        let remote_prof = UdpNatProfile {
+            granularity: UdpGranularity::AddressAndPortDependent,
+            filtering: UdpFiltering::AddressAndPortDependent,
+            block: None,
+            cursors: Vec::new(),
+            lead_ms: 0,
+        };
+        let plan = survey.probe_plan(&remote_irreg, Some(&remote_prof))?;
+        assert!(
+            !matches!(plan.mode, CheckMode::PrimeAndAccept),
+            "single-IP Observed must NOT arm PrimeAndAccept"
+        );
+        assert!(matches!(plan.mode, CheckMode::Search));
         Ok(())
     }
 

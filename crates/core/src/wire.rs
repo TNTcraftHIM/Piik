@@ -907,7 +907,7 @@ pub enum UdpGranularity {
     EndpointIndependent,
     AddressDependent,
     AddressAndPortDependent,
-    #[serde(other, skip_serializing)]
+    #[serde(other)]
     Unknown,
 }
 
@@ -1155,12 +1155,15 @@ fn udp_nat_profile_is_additive_and_validates_bounds() {
     assert!(wrap(round_trip).valid());
 
     let unknown_profile = UdpNatProfile {
+        granularity: UdpGranularity::Unknown,
         filtering: UdpFiltering::Unknown,
         ..profile.clone()
     };
     let encoded_unknown = serde_json::to_value(&unknown_profile).unwrap();
+    assert_eq!(encoded_unknown["granularity"], "unknown");
     assert_eq!(encoded_unknown["filtering"], "unknown");
     let decoded_unknown: UdpNatProfile = serde_json::from_value(encoded_unknown).unwrap();
+    assert_eq!(decoded_unknown.granularity, UdpGranularity::Unknown);
     assert_eq!(decoded_unknown.filtering, UdpFiltering::Unknown);
 
     let future: UdpSignal = serde_json::from_value(serde_json::json!({
