@@ -1,6 +1,13 @@
 # Sources and licences of the sound in this branch
 
-Working copies of an unreleased film. The picture and the composition of film B are Piik's own.
+Working copies of an unreleased film and of unreleased songs. The picture and the composition of film B are
+Piik's own.
+
+## Songs (`songs/*.mp3`)
+
+Words written for this project (`songs/lyrics.md`). Voice and accompaniment were generated on the project's own
+machine by the open-source song model ACE-Step 1.5 from those words and a style description; no recording of a
+person and no other source is in them.
 
 ## Music of film A (`audio/film-A.mp3`, `audio/open12-A.mp3`)
 
