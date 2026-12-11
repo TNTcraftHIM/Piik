@@ -1,0 +1,61 @@
+{
+ "length_s": 133.5,
+ "original_vocal_rms_db": -21.1,
+ "mix_peak_before_limit": 0.795,
+ "replies": {
+  "zunda": [
+   -0.35,
+   0.0,
+   -4.5
+  ],
+  "tsumugi": [
+   0.15,
+   0.01,
+   -6.5
+  ],
+  "metan": [
+   0.35,
+   0.018,
+   -4.5
+  ]
+ },
+ "bridge_lead": [
+  94.39,
+  106.59,
+  -1.5
+ ],
+ "stems": [
+  {
+   "file": "mitemite-full-lead-ritsu.wav",
+   "seconds": 133.5,
+   "peak": 0.45,
+   "rms_db": -22.4,
+   "hz_holding_99_9_percent": 8671,
+   "db_above_10k": -34.4
+  },
+  {
+   "file": "mitemite-full-reply-zunda.wav",
+   "seconds": 133.5,
+   "peak": 0.577,
+   "rms_db": -19.5,
+   "hz_holding_99_9_percent": 7030,
+   "db_above_10k": -36.1
+  },
+  {
+   "file": "mitemite-full-reply-tsumugi.wav",
+   "seconds": 133.5,
+   "peak": 0.543,
+   "rms_db": -19.5,
+   "hz_holding_99_9_percent": 6982,
+   "db_above_10k": -39.1
+  },
+  {
+   "file": "mitemite-full-reply-metan.wav",
+   "seconds": 133.5,
+   "peak": 0.625,
+   "rms_db": -19.6,
+   "hz_holding_99_9_percent": 9471,
+   "db_above_10k": -32.9
+  }
+ ]
+}

@@ -28,6 +28,14 @@ that carry it), VOICEVOX:ずんだもん (`chorus4-lead-zunda.wav`, `chorus4-rep
 mix holds the three reply voices. The accompaniment under the mixes is the separated accompaniment of the
 candidate `mitemite-A`.
 
+## Full-song voices (`songs/r5/`)
+
+This project's own song sung whole from this project's score by voices of VOICEVOX on the project's own machine.
+Credit as its terms require: VOICEVOX:波音リツ (`mitemite-full-lead-ritsu.flac`), VOICEVOX:ずんだもん
+(`mitemite-full-reply-zunda.flac`), VOICEVOX:春日部つむぎ (`mitemite-full-reply-tsumugi.flac`), VOICEVOX:四国めたん
+(`mitemite-full-reply-metan.flac`); `mitemite-full-voices.mp3` and `mitemite-full-rough.mp3` hold all four, the
+latter over the separated accompaniment of the candidate `mitemite-A`.
+
 `songs/v2/ato5fun-v2-1-tail-*.mp3` are `ato5fun-v2-1.mp3` with a synthetic reverberation added to its ending
 (decaying noise as the room; no recording).
 
