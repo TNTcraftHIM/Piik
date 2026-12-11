@@ -168,9 +168,14 @@ Delivery readiness and published 2.x verification have separate records.
   Trusted mouse input grants user activation and restores visible playback
   without a product change. That trusted control still records decoder errors
   within two callback gaps on the same selected, connected, unpaused element,
-  followed by keyframe requests. Generic decoder bookkeeping reports backed-up
-  frames; the first failing adapter branch is not captured. Concurrent functional
-  work excludes a cadence performance comparison. The OBS issue remains open.
+  followed by keyframe requests. Generic backed-up warnings describe decoded
+  images missing their RTP metadata, not hardware queue occupancy. Pinned
+  receiver analysis excludes missing-frame input, color reinitialization and
+  adapter replacement for the two active gaps. Their delta failures therefore
+  reflect NeedKeyFrame after Blink pending-buffer overflow. The triggering AU,
+  D3D credits and why service fell behind remain unmeasured; Chrome's internal
+  queue sizes do not establish a sender cap. Concurrent functional work excludes
+  a cadence performance comparison. The OBS issue remains open.
 
 - **Invitation address lifecycle.** The matched beta.141 App and page passed
   initial acquisition, simulated HTTP 429 with a retry countdown, cancellation,

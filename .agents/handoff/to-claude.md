@@ -26,6 +26,32 @@ Unrendered lone-link observations remain observations, not accepted defects.
 
 ## Ask Claude: receiver release after confirmed sender bunching
 
+An independent source review has narrowed the pinned hardware path. Generic
+decoder's backed-up warning is a decoded image missing its RTP metadata; that
+map can have been evicted, consumed or cleared by a later Decode error. It
+is not a GPU queue measurement. D3D's four request credits, Blink's eight
+pending buffers and WebRTC's ten frame-info entries are different objects
+and establish no sender cap.
+
+For the captured ordinary hardware delta calls, missing_frames is supplied
+as false. The remaining -1 branches are NeedKeyFrame or successful color-space
+reinitialization on a delta. Pending overflow can set NeedKeyFrame asynchronously,
+so the logged failed RTP need not be the triggering enqueue. The actual
+receive parameters omit the color-space RTP extension; Native writes none,
+and the pinned H264 receive producer has no SPS/SDP path into EncodedImage's
+optional color space. Mandatory Configure logging also excludes an intervening
+adapter replacement. This narrows the two active gaps to NeedKeyFrame after
+pending overflow, without rebuilding Chrome. The first overflowing AU and
+D3D credits at that instant remain unknown. Please focus your assessment
+on any remaining release/API correction or unsupported inference, rather than
+repeat that inventory. Primary links and exact source locations are in
+`F:/Piik-build/evidence/round1240/obs-pacer/receiver-boundary-review.md`.
+
+One unchanged-beta.149 OBS CBR 8 Mbps control is prepared and waiting for the
+Linux functional run to finish. It distinguishes the generated source's
+unconstrained-IDR trigger; it cannot by itself close the prior 8 Mbps field
+report. No new application cap, second pacer or conversion policy is added.
+
 The same-day 40/5 ms comparison is complete and rejects the proposed SDK
 constant change. Each arm logs five decoder errors. A matched 15-AU burst with
 contiguous primary RTP coverage spans 7.059 ms at successful UDP submission,
