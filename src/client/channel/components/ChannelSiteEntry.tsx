@@ -44,15 +44,14 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false, children }:
     <DisclosureSummary>{t("channel.siteEntry.connectionHelp")}</DisclosureSummary>
     {failedCheck ? <>
       <p role="status">{t("channel.siteEntry.temporaryLinkAdvice")}</p>
-      <a href={diagnosisGuide("publicAddress", lang)} target="_blank" rel="noopener noreferrer">
-        <Glyph name="book" size={15} />{t(diagnosisGuideLabel("publicAddress"))}
-      </a>
       <p>{t("channel.siteEntry.siteUnconfirmed")}</p>
-    </> : checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
-      : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
-    <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">
-      <Glyph name="book" size={15} />{t(diagnosisGuideLabel("site"))}
-    </a>
+    </> : <>
+      {checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
+        : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
+      <a href={diagnosisGuide("site", lang)} target="_blank" rel="noopener noreferrer">
+        <Glyph name="book" size={15} />{t(diagnosisGuideLabel("site"))}
+      </a>
+    </>}
     {children}
   </details>;
 }

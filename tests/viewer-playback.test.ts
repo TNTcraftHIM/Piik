@@ -111,7 +111,7 @@ describe("Playback audio controls", () => {
     expect(html).toContain('aria-label="Own screen的分享控制"');
     expect(html.split("<footer>")[0]).not.toContain("所有观众");
     expect(html).not.toContain('c3-mini-volume');
-    expect(html.match(/<button\b[^>]*aria-label="分享源没有音频"[^>]*>/)?.[0]).toContain("disabled");
+    expect(html.match(/<button\b[^>]*aria-label="对方未分享声音"[^>]*>/)?.[0]).toContain("disabled");
 
     const live = { ...sourceAudio, hasAudio: true, available: true };
     const silent = render({ ...live, muted: true, level: 0 });
@@ -204,7 +204,7 @@ describe("Local source playback", () => {
     }));
     expect(html).toContain("<video");
     expect(html).not.toContain('c3-mini-volume');
-    expect(html).not.toContain("No audio in this share");
+    expect(html).not.toContain(en["playback.noAudio"]);
     const source = { kind: "screen" as const, id: "screen", userId: "self", name: "Me", roomName: "Room", source: { kind: "screen" as const, name: null },
       title: null, owned: false, localSource: true, audience: [], subscribed: true, paused: false, stream };
     const props: ChannelStageProps = { companion: "none", theaterMode: [false, vi.fn()], sources: [source], focusedId: null, canSubscribe: true,

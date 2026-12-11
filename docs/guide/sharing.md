@@ -51,7 +51,7 @@ Move the pointer over a picture, or tap it, to show its playback bar. Choose an 
 
 **Note:** Your **Local preview** stays silent on your device. Its source-sound controls change the sound you send to friends. A preview paused in the background doesn't mean your share has stopped.
 
-To choose headphones or speakers, open **Sound settings** beside your name, then choose a **Playback device**. Website players and separate webpage windows may use the system's playback device instead.
+To choose headphones or speakers, open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Audio & voice**, then choose a **Playback device**. Website players and separate webpage windows may use the system's playback device instead.
 
 ## Stop watching or sharing
 

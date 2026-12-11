@@ -39,6 +39,7 @@ import "./channel-media.css";
 import type { WatchPlayer } from "../watch-playback";
 import type { WatchPlayback } from "../protocol";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
+import { diagnosisGuide, diagnosisGuideLabel } from "../../ui/diagnosis";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import type { VoiceRendering } from "../use-voice-playback";
@@ -581,7 +582,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const nativeRequested = useRef(false);
   const current = useRef({ displayed, inputs, onPresentation });
   current.current = { displayed, inputs, onPresentation };
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   const hasAudio = !localSource && streamHasAudio;
   const silent = audio.muted || audio.level === 0;
   const volumeTitle = !hasAudio ? "playback.noAudio" : "playback.volume";
@@ -751,6 +752,8 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const comic = !interactive || ready || held || failure ? undefined
     : sourcePaused ? "host-paused" : stage && screenStageComic(stage);
   const game = waitingGame && !blocked && !sourcePaused && !held && !ready && !failure;
+  const showWaitActions = !blocked && !sourcePaused
+    && (held || Boolean(failure) || !ready && (waitingGame || Boolean(stage && stage.step !== "ready")));
   return <div className="c3-video c3-mini-player" data-tooltip-player data-screen-wait={game || undefined} data-controls-hidden={visibility.hidden} data-thumbnail={thumbnail || undefined} inert={presentation === "background"}>
     {rendered.map(input => <ChannelVideoInput key={`${input.flowId}:${input.stream.id}`} input={input} localSource={localSource} visible={shown(input)} held={held && shown(input)}
       negotiatedFlowId={"localDisplayKey" in input ? undefined : input.flowId}
@@ -764,7 +767,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       {(sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">
         {!game && <>{comic && <PictureComic kind={comic} />}{sourcePaused ? <Glyph name="pause" size={24} /> : <BrandMark size={32} motion="loop" />}</>}
         {sourcePaused ? t("host.pauseNotice") : stage && stage.step !== "ready" ? <ScreenStageCaption stage={stage} /> : t("screen.waitingPicture")}</span>}
-      {game && waitActions}
+      {showWaitActions && waitActions}
       {failure && <PictureFailure error={failure} onDismiss={clearFailure} />}
     </div>}
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"
@@ -825,6 +828,17 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {
             picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
           }} /> : null} />}
+        {pictureOpen && !owned && !localSource && <div className="c3-playback-help">
+          {!hasAudio && <p className="c3-playback-help-note">{t("playback.noAudio")}</p>}
+          <div className="c3-playback-help-links">
+            <a className="c3-inline-guide-link" href={diagnosisGuide("noSound", lang)} target="_blank" rel="noopener noreferrer">
+              <Glyph name="book" size={14} />{t(diagnosisGuideLabel("noSound"))}
+            </a>
+            <a className="c3-inline-guide-link" href={diagnosisGuide("pictureQuality", lang)} target="_blank" rel="noopener noreferrer">
+              <Glyph name="book" size={14} />{t(diagnosisGuideLabel("pictureQuality"))}
+            </a>
+          </div>
+        </div>}
         {pictureOpen && !owned && !localSource && <footer className="lr-playback-settings-more"><Btn icon="branch" quiet size="dense"
           title="personal.openPlayback" cap="personal.openPlayback" hasPopup="dialog" onClick={() => {
             picturePanel.current?.hidePopover();

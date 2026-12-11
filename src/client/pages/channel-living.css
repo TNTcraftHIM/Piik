@@ -520,7 +520,7 @@
   align-items: center;
   gap: 4px;
   & > .c3-voice-room-info { min-width: 0; }
-  & > .c3-voice-room-actions { flex: none; }
+  & > .c3-voice-room-actions { flex: none; flex-wrap: wrap; }
   & .c3-voice-room-disclosure > span svg { display: none; }
   &[data-current] > .c3-voice-room-info,
   & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
@@ -744,7 +744,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 .c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-personal[data-identity-only] { display: none; }
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
 @container living-bar (max-width: 860px) {
-  .c3-voice-room-actions .lr-btn .lr-cap { display: none; }
+  .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-identity {
   grid-column: 1;
@@ -775,7 +775,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 [data-minimal] .c3-quick-start p:not(:lang(ja)) { word-break: keep-all; }
 [data-minimal] .c3-quick-start p:lang(ja) { word-break: auto-phrase; }
 [data-minimal] .c3-quick-start .lr-btn { border-radius: var(--c3-inset-radius); }
-[data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions .lr-cap { display: none; }
+[data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
 [data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-actions .lr-btn:has(> .lr-cap) > :is(.lr-glyph, .lr-voice-mic-level) {
   grid-area: 1 / 1;
 }

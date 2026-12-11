@@ -25,7 +25,7 @@ test("only a known silent source hides local volume for either role; unknown pag
   for (const owned of [false, true]) {
     const silent = render(false, owned);
     const volumeSlider = /<input[^>]*type="range"[^>]*aria-label="Volume"/;
-    expect(silent).toContain("No audio in this share");
+    expect(silent).toContain("No sound shared");
     expect(silent).not.toMatch(volumeSlider);
     expect(silent).not.toContain('aria-label="Mute"');
     expect(silent).not.toContain('role="alert"');
@@ -33,7 +33,7 @@ test("only a known silent source hides local volume for either role; unknown pag
       const html = render(availability, owned);
       expect(html).toMatch(volumeSlider);
       expect(html).toContain('aria-label="Mute"');
-      expect(html).not.toContain("No audio in this share");
+      expect(html).not.toContain("No sound shared");
     }
     volumeLocked = true;
     const locked = render(true, owned);

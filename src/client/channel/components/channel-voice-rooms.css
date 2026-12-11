@@ -54,6 +54,7 @@
 .c3-voice-room-name > button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .c3-voice-room-row .c3-voice-room-name > button[aria-current] { font-weight: var(--type-weight-strong); }
 .c3-voice-room-status { grid-column: 1 / -1; min-width: 0; }
+.c3-voice-room-status > .c3-voice-play { margin-block-start: 4px; }
 .c3-voice-room-status small {
   display: block;
   overflow-wrap: break-word;
@@ -147,6 +148,22 @@
   .c3-voice-options { min-inline-size: var(--control-compact-size); }
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }
+.c3-voice-room-layout[data-density="rail"] .c3-voice-play {
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  min-height: var(--control-compact-size);
+  padding: 5px 4px;
+  border-radius: var(--c3-inset-radius);
+  text-align: center;
+}
+.c3-voice-room-layout[data-density="rail"] .c3-voice-play .lr-cap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--type-badge-size);
+  line-height: var(--type-badge-line);
+}
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-disclosure > span .lr-btn > svg { display: none; }
 .c3-voice-room-disclosure > span .lr-btn .lr-cap { font-variant-numeric: tabular-nums; }
 .c3-voice-rooms-popover { width: min(320px, calc(100vw - 16px)); overflow: auto; }
