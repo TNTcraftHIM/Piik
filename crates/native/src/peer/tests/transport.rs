@@ -2287,7 +2287,7 @@ fn interface_state_changes_only_admit_usable_ipv6_addresses() -> Result<()> {
 }
 
 #[test]
-fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_deduplicates_per_64() -> Result<()> {
+fn ipv6_host_candidate_hygiene_preserves_configured_prefixes_and_applies_rfc8445_privacy() -> Result<()> {
     use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
     let v6_net = |cidr: &str, flags: Ipv6AddrFlags| IpNet::V6 {
         net: cidr.parse().unwrap(),
@@ -2315,18 +2315,24 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_deduplicates_per_64(
         v6_net("::ffff:192.0.2.1/96", active),       // IPv4-mapped (::ffff:0:0/96)
         v6_net("2606:4700::99/64", Ipv6AddrFlags { tentative: true, ..Default::default() }),
         v6_net("2606:4700::98/64", Ipv6AddrFlags { duplicated: true, ..Default::default() }),
-        // Sole deprecated global in its own /64 falls back after active ULAs:
+        // Sole deprecated global on its own prefix falls back after active ULAs:
         v6_net("2a00:1450:99::dead/64", deprecated),
-        // Two distinct ULA /64 prefixes (both MUST be preserved, no per-class cap):
+        // Two distinct ULA /64 prefixes (both MUST be preserved):
         v6_net("fd12:3456:1::1/64", active),
         v6_net("fd12:3456:2::1/64", active),
-        // Same global /64 with stable + temporary + deprecated siblings -> ONLY temporary emitted:
+        // Same /64 with stable + temporary + deprecated siblings -> ONLY temporary emitted (RFC 8445 §5.1.1.1):
         v6_net("2606:4700:1::1/64", active),
         v6_net("2606:4700:1::2/64", temp),
         v6_net("2606:4700:1::dead/64", deprecated_temp),
-        // 2nd and 3rd distinct global /64 prefixes on the same interface (ALL preserved):
+        // Two non-deprecated stable addresses on the SAME /64 with NO temporary replacement -> BOTH kept:
         v6_net("2606:4700:2::1/64", active),
-        v6_net("2606:4700:3::1/64", active),
+        v6_net("2606:4700:2::2/64", active),
+        // Two distinct /128 addresses sharing top 64 bits -> BOTH kept:
+        v6_net("2606:4700:10::1/128", active),
+        v6_net("2606:4700:10::2/128", active),
+        // Two distinct /80 prefixes sharing top 64 bits (even when one has a temp) -> BOTH kept:
+        v6_net("2606:4700:11:0:1::1/80", temp),
+        v6_net("2606:4700:11:0:2::1/80", active),
         // Non-documentation global just above 3fff::/20 IS valid:
         v6_net("3fff:1000::1/64", active),
     ];
@@ -2339,13 +2345,17 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_deduplicates_per_64(
         vec![
             "[2606:4700:1::2]:42000".parse::<SocketAddr>()?,
             "[2606:4700:2::1]:42000".parse::<SocketAddr>()?,
-            "[2606:4700:3::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:2::2]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:10::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:10::2]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:11:0:1::1]:42000".parse::<SocketAddr>()?,
+            "[2606:4700:11:0:2::1]:42000".parse::<SocketAddr>()?,
             "[3fff:1000::1]:42000".parse::<SocketAddr>()?,
             "[fd12:3456:1::1]:42000".parse::<SocketAddr>()?,
             "[fd12:3456:2::1]:42000".parse::<SocketAddr>()?,
             "[2a00:1450:99::dead]:42000".parse::<SocketAddr>()?,
         ],
-        "expected per-/64 temporary preference, all distinct global/ULA /64s preserved, and (deprecated, is_ula) ordering"
+        "expected OS-configured prefix grouping, conditional RFC 8445 privacy exclusion, and (deprecated, is_ula) ordering"
     );
 
     // IPv4 global unicast sorts before RFC 1918 private and CGNAT (100.64.0.0/10).
@@ -2362,12 +2372,12 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_deduplicates_per_64(
     assert_eq!(v4_admitted.len(), 3);
 
     // Multi-interface state: default route interface precedes secondary within each
-    // (deprecated, is_unique_local) tier, while preserving every distinct /64 per interface.
+    // (deprecated, is_unique_local) tier.
     let secondary = [
         v6_net("fd22:1::1/64", active),
         v6_net("fd22:2::1/64", active),
         v6_net("2001:4860:1::1/64", active),
-        v6_net("2001:4860:1::2/64", temp), // same /64 -> temp beats stable
+        v6_net("2001:4860:1::2/64", temp), // same /64 -> temp excludes stable
         v6_net("2001:4860:2::1/64", active),
         v6_net("2001:4860:3::1/64", active),
     ];
@@ -2408,8 +2418,9 @@ fn ipv6_host_candidate_hygiene_filters_special_prefixes_and_deduplicates_per_64(
 }
 
 #[tokio::test]
-async fn deprecated_ipv6_sibling_rotation_does_not_trigger_mobility_churn() -> Result<()> {
-    use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
+async fn non_representative_selected_ip_removal_restarts_while_unused_sibling_churn_does_not() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, open};
+    use netwatch::interfaces::{IpNet, Ipv6AddrFlags, State};
     let v6_net = |cidr: &str, flags: Ipv6AddrFlags| IpNet::V6 {
         net: cidr.parse().unwrap(),
         scope_id: 0,
@@ -2419,50 +2430,80 @@ async fn deprecated_ipv6_sibling_rotation_does_not_trigger_mobility_churn() -> R
     let temp = Ipv6AddrFlags { temporary: true, ..Default::default() };
     let deprecated_temp = Ipv6AddrFlags { deprecated: true, temporary: true, ..Default::default() };
 
-    let before = [
+    let with_deprecated = [
         v6_net("2606:4700:1::1/64", active),
         v6_net("2606:4700:1::cafe/64", temp),
         v6_net("2606:4700:1::dead/64", deprecated_temp),
     ];
-    let after = [
+    let after_deprecated_removed = [
         v6_net("2606:4700:1::1/64", active),
         v6_net("2606:4700:1::cafe/64", temp),
-        v6_net("2606:4700:1::beef/64", deprecated_temp),
-        v6_net("2606:4700:1::fade/64", deprecated_temp),
     ];
-    let admitted_before = admitted_ips_by_interface(Some("wlan0"), [("wlan0", before.iter().cloned())]);
-    let admitted_after = admitted_ips_by_interface(Some("wlan0"), [("wlan0", after.iter().cloned())]);
-    assert_eq!(admitted_before, admitted_after);
+    // Candidate prioritization stays on the active temporary IP in both snapshots, while the full
+    // usable_ip() set observed by run_mobility_watcher DOES detect removal of the deprecated IP.
     assert_eq!(
-        admitted_after,
-        HashSet::from(["2606:4700:1::cafe".parse::<std::net::IpAddr>()?])
+        admitted_ips_by_interface(Some("wlan0"), [("wlan0", with_deprecated.iter().cloned())]),
+        admitted_ips_by_interface(Some("wlan0"), [("wlan0", after_deprecated_removed.iter().cloned())]),
     );
-    // Deprecated addresses remain valid in usable_ip() so selected_ip_gone does not disrupt
-    // an active flow on a newly-deprecated address (RFC 4862).
-    assert_eq!(
-        usable_ip(&after[2]),
-        Some("2606:4700:1::beef".parse::<std::net::IpAddr>()?)
-    );
+    let usable_before: HashSet<_> = with_deprecated.iter().filter_map(usable_ip).collect();
+    let usable_after: HashSet<_> = after_deprecated_removed.iter().filter_map(usable_ip).collect();
+    assert_ne!(usable_before, usable_after, "watcher usable_ips must notice deprecated IP removal");
 
-    // Confirm an Engine whose local host candidate is the admitted temp IP sees NO fresh IP
-    // when deprecated siblings rotate inside the same /64.
-    let (runtime, _) = Runtime::fixed_loopback()?;
-    let (pc, _) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
-    pc.call(move |e| {
-        let host = Candidate::host("[2606:4700:1::cafe]:42000".parse()?, "udp")?;
-        e.local_candidates.push(host);
-        assert!(
-            !e.has_fresh_usable_ip(&admitted_after),
-            "rotating deprecated IPv6 siblings must not trigger has_fresh_usable_ip"
-        );
-        // A genuinely new /64 prefix IS detected as fresh.
-        let mut with_new_prefix = admitted_after.clone();
-        with_new_prefix.insert("2606:4700:2::1".parse()?);
-        assert!(e.has_fresh_usable_ip(&with_new_prefix));
-        Ok(())
+    // Live Engine check:
+    // 1. Healthy consented path with selected IP still in usable_ips does NOT restart when an
+    //    unused sibling / route changes.
+    // 2. Removing a selected non-representative IP from usable_ips DOES trigger selected_ip_gone
+    //    and restarts cleanly.
+    let left_runtime = Runtime::ipv4_loopback();
+    let right_runtime = Runtime::ipv4_loopback();
+    let pair = Uuid::new_v4();
+    let (left, _left_events) = endpoint(&left_runtime, pair).await?;
+    let (right, mut right_events) = endpoint(&right_runtime, pair).await?;
+    let (_send, _receive) = open(&left, &right, &mut right_events).await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while left.call(|e| Ok(e.state.load(Ordering::Acquire) != PeerState::Connected as u8)).await? {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
     })
-    .await?;
-    runtime.close().await;
+    .await??;
+
+    let initial_state = State::fake();
+    let fake_ip = initial_state
+        .interfaces
+        .values()
+        .next()
+        .unwrap()
+        .addrs()
+        .next()
+        .unwrap()
+        .addr();
+    let mut sibling_route_state = initial_state.clone();
+    sibling_route_state.default_route_interface = Some("eth1".into());
+    let mut removed_selected_state = initial_state.clone();
+    removed_selected_state.interfaces.clear();
+
+    let (restarted_on_unused, restarted_on_removal) = left
+        .call(move |e| {
+            // 1. Selected IP is still live -> healthy consented path must NOT restart.
+            e.test_selected_local_ip = Some(fake_ip);
+            let (r1, _) = e.on_interfaces_changed(&sibling_route_state);
+            assert!(!e.ice_restart_pending && e.mobility_restart_until.is_none());
+
+            // 2. Selected non-representative/deprecated IP is removed from usable_ips -> MUST restart.
+            e.test_selected_local_ip = Some("2606:4700:1::dead".parse()?);
+            let (r2, _) = e.on_interfaces_changed(&removed_selected_state);
+            assert!(e.ice_restart_pending && e.mobility_restart_until.is_some());
+            Ok((r1, r2))
+        })
+        .await?;
+    assert!(!restarted_on_unused, "unused sibling/route change must not restart healthy consented path");
+    assert!(restarted_on_removal, "removing selected non-representative IP must trigger ICE restart");
+
+    left.close().await?;
+    right.close().await?;
+    left_runtime.close().await;
+    right_runtime.close().await;
     Ok(())
 }
 

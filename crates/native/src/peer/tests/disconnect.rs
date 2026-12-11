@@ -767,18 +767,27 @@ async fn speculative_turn_gate_skips_direct_p2p_and_activates_when_blocked() -> 
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 #[tokio::test]
 async fn runtime_notify_network_change_triggers_online_ice_restart_and_signaling_probe() -> Result<()> {
     use crate::peer::tests::support::{endpoint, exchange, open};
+    use netwatch::interfaces::State;
+
+    let initial_state = State::fake();
+    let fake_ip = initial_state
+        .interfaces
+        .values()
+        .next()
+        .unwrap()
+        .addrs()
+        .next()
+        .unwrap()
+        .addr();
+    let states = n0_watcher::Watchable::new(initial_state.clone());
 
     let mut left_runtime = Runtime::new(None);
     left_runtime.test_binds = Some(&["127.0.0.1:0"]);
-    #[cfg(not(target_os = "android"))]
-    {
-        left_runtime.test_interfaces = Some(n0_watcher::Watchable::new(
-            netwatch::interfaces::State::fake(),
-        ));
-    }
+    left_runtime.test_interfaces = Some(states.clone());
     let right_runtime = Runtime::ipv4_loopback();
     let mut net_changes = left_runtime.network_changes();
 
@@ -793,15 +802,55 @@ async fn runtime_notify_network_change_triggers_online_ice_restart_and_signaling
         Ok::<_, anyhow::Error>(())
     })
     .await??;
+    left.call(move |e| {
+        e.test_selected_local_ip = Some(fake_ip);
+        Ok(())
+    })
+    .await?;
     while left_events.try_recv().is_ok() {}
     let ufrag_before = left
         .call(|e| Ok(e.rtc.direct_api().local_ice_credentials().ufrag))
         .await?;
 
-    // Trigger platform-style explicit network change (as Android ConnectivityManager does).
+    // (a) Platform notify_network_change (e.g. Android onAvailable / onLinkPropertiesChanged)
+    //     while the selected IP is still live and send consent holds MUST bump network_changes
+    //     (signaling probe) and refresh interfaces WITHOUT forcing an ICE restart.
+    let mut refreshed_route_state = initial_state.clone();
+    refreshed_route_state.default_route_interface = Some("cell0".into());
+    states.set(refreshed_route_state).unwrap();
     left_runtime.notify_network_change();
     tokio::time::timeout(Duration::from_secs(2), net_changes.changed()).await??;
-    ensure!(*net_changes.borrow() >= 1, "notify_network_change did not bump network_changes");
+    let gen_after_healthy = *net_changes.borrow();
+    ensure!(gen_after_healthy >= 1, "notify_network_change did not bump network_changes");
+
+    let (restarted_on_healthy, route_refreshed) = left
+        .call(|e| {
+            Ok((
+                e.ice_restart_pending || e.mobility_restart_until.is_some(),
+                e.default_route_interface.as_deref() == Some("cell0"),
+            ))
+        })
+        .await?;
+    ensure!(
+        !restarted_on_healthy,
+        "notify_network_change forced an ICE restart on a healthy consented path"
+    );
+    ensure!(route_refreshed, "notify_network_change did not refresh interface state");
+    ensure!(
+        !std::iter::from_fn(|| left_events.try_recv().ok())
+            .any(|event| matches!(event, Event::Negotiate(id) if id == pair)),
+        "healthy consented path unexpectedly emitted Negotiate on notify_network_change"
+    );
+
+    // (b) When the selected IP actually disappears, notify_network_change MUST trigger online
+    //     ICE restart immediately and recover cleanly.
+    let mut gone_state = initial_state.clone();
+    gone_state.interfaces.clear();
+    gone_state.default_route_interface = Some("cell0".into());
+    states.set(gone_state).unwrap();
+    left_runtime.notify_network_change();
+    tokio::time::timeout(Duration::from_secs(2), net_changes.changed()).await??;
+    ensure!(*net_changes.borrow() > gen_after_healthy);
 
     tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(event) = left_events.recv().await {
@@ -815,7 +864,7 @@ async fn runtime_notify_network_change_triggers_online_ice_restart_and_signaling
 
     ensure!(
         left.call(|e| Ok(e.ice_restart_pending && e.mobility_restart_until.is_some())).await?,
-        "notify_network_change did not arm online ICE restart"
+        "notify_network_change did not arm online ICE restart after selected IP vanished"
     );
 
     let Description { kind, sdp } = left.offer().await?.context("missing restart offer")?;

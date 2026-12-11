@@ -119,9 +119,13 @@ fn usable_ips(state: &netwatch::interfaces::State) -> HashSet<std::net::IpAddr> 
         .collect()
 }
 
-/// Filter and deduplicate usable host IPs for a single interface.
-/// For IPv6, groups by `/64` prefix and keeps 1 best address per `/64` ranked by
-/// `(deprecated, !temporary)` per RFC 8445 §5.1.1.1 / RFC 6724 §5.
+/// Filter and prioritize usable host IPs for a single interface.
+/// For IPv6, groups by the OS-configured prefix `(net.network(), net.prefix_len())`:
+/// - When a prefix has at least one non-deprecated temporary address, keeps only its
+///   non-deprecated temporary address(es) (RFC 8445 §5.1.1.1 conditional privacy rule,
+///   excluding location-tracking stable addresses on the same prefix).
+/// - Otherwise keeps all distinct non-deprecated addresses on that prefix, falling back
+///   to deprecated addresses only when the prefix has zero non-deprecated addresses.
 /// Returns `(ip, deprecated, is_default_iface)` tuples.
 fn select_interface_ips(
     addresses: impl Iterator<Item = netwatch::interfaces::IpNet>,
@@ -141,31 +145,52 @@ fn select_interface_ips(
         }
         return kept;
     }
-    let mut best_by_prefix: Vec<([u16; 4], std::net::Ipv6Addr, bool, bool)> = Vec::new();
+    type PrefixKey = (std::net::Ipv6Addr, u8);
+    let mut groups: Vec<(PrefixKey, Vec<(std::net::Ipv6Addr, bool, bool)>)> = Vec::new();
     for address in addresses {
         let Some(std::net::IpAddr::V6(v6)) = usable_ip(&address) else {
             continue;
         };
-        let (deprecated, temporary) = match address {
-            netwatch::interfaces::IpNet::V6 { flags, .. } => (flags.deprecated, flags.temporary),
+        let (prefix, deprecated, temporary) = match address {
+            netwatch::interfaces::IpNet::V6 { net, flags, .. } => {
+                ((net.network(), net.prefix_len()), flags.deprecated, flags.temporary)
+            }
             netwatch::interfaces::IpNet::V4(_) => continue,
         };
-        let s = v6.segments();
-        let prefix = [s[0], s[1], s[2], s[3]];
-        let rank = (deprecated, !temporary);
-        if let Some(existing) = best_by_prefix.iter_mut().find(|(p, _, _, _)| *p == prefix) {
-            let existing_rank = (existing.2, !existing.3);
-            if rank < existing_rank {
-                *existing = (prefix, v6, deprecated, temporary);
+        let group = if let Some((_, entries)) = groups.iter_mut().find(|(k, _)| *k == prefix) {
+            entries
+        } else {
+            groups.push((prefix, Vec::new()));
+            &mut groups.last_mut().unwrap().1
+        };
+        if let Some(existing) = group.iter_mut().find(|(seen, _, _)| *seen == v6) {
+            if (deprecated, !temporary) < (existing.1, !existing.2) {
+                *existing = (v6, deprecated, temporary);
             }
         } else {
-            best_by_prefix.push((prefix, v6, deprecated, temporary));
+            group.push((v6, deprecated, temporary));
         }
     }
-    best_by_prefix
-        .into_iter()
-        .map(|(_, v6, deprecated, _)| (std::net::IpAddr::V6(v6), deprecated, is_default_iface))
-        .collect()
+    let mut kept = Vec::new();
+    for (_, entries) in groups {
+        let has_active_temp = entries
+            .iter()
+            .any(|&(_, deprecated, temporary)| !deprecated && temporary);
+        let has_active = entries.iter().any(|&(_, deprecated, _)| !deprecated);
+        for (v6, deprecated, temporary) in entries {
+            let admit = if has_active_temp {
+                !deprecated && temporary
+            } else if has_active {
+                !deprecated
+            } else {
+                true
+            };
+            if admit {
+                kept.push((std::net::IpAddr::V6(v6), deprecated, is_default_iface));
+            }
+        }
+    }
+    kept
 }
 
 fn admitted_ips_by_interface<'a, I>(
@@ -300,10 +325,7 @@ enum Command {
     ),
     #[cfg(not(target_os = "android"))]
     RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
-    InterfacesChanged {
-        state: netwatch::interfaces::State,
-        force_restart: bool,
-    },
+    InterfacesChanged(netwatch::interfaces::State),
     #[cfg_attr(not(test), allow(dead_code))]
     NetworkChanged,
     CheckMobility(Uuid, Uuid),
@@ -908,8 +930,9 @@ impl Runtime {
     }
 
     /// Notify this runtime that the host's active network changed (e.g. Android ConnectivityManager).
-    /// Immediately bumps `network_changes` for signaling fast-probe and triggers online ICE restart
-    /// on established non-local engines.
+    /// Immediately bumps `network_changes` for signaling fast-probe and refreshes host interfaces
+    /// so established non-local engines recover when their selected path or send consent is lost
+    /// without disrupting healthy consented paths.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn notify_network_change(&self) {
         if self.fixed.is_some() {
@@ -918,10 +941,7 @@ impl Runtime {
         self.network_changes.send_modify(|gen| *gen = gen.wrapping_add(1));
         #[cfg(all(test, not(target_os = "android")))]
         if let Some(states) = &self.test_interfaces {
-            let _ = self.tx.try_send(Command::InterfacesChanged {
-                state: states.get(),
-                force_restart: true,
-            });
+            let _ = self.tx.try_send(Command::InterfacesChanged(states.get()));
             return;
         }
         let _ = self.tx.try_send(Command::NetworkChanged);
@@ -1075,14 +1095,13 @@ impl Runtime {
                                 engine.drain();
                             }
                         }
-                        Some(Command::InterfacesChanged { state, force_restart }) => {
+                        Some(Command::InterfacesChanged(state)) => {
                             if fixed_run.is_none() {
                                 let (retired, shared) = apply_interfaces_changed(
                                     &mut engines,
                                     &mut gateway,
                                     &mut mapped,
                                     &state,
-                                    force_restart,
                                 );
                                 if let Some(mut retired) = retired {
                                     retired.close().await;
@@ -1237,7 +1256,7 @@ impl Runtime {
                                     e.handle.instance == instance && !e.events.local() && e.rtc.is_alive()
                                 ) else { continue };
                                 if fixed_run.is_none() {
-                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&interfaces, false);
+                                    let (restarted, fresh_shared) = engine.on_interfaces_changed(&interfaces);
                                     if restarted {
                                         for host in fresh_shared {
                                             shared.entry(host.addr()).or_insert_with(|| (host, engine.handle.clone()));
@@ -1333,7 +1352,6 @@ impl Runtime {
                                 &mut gateway,
                                 &mut mapped,
                                 &state,
-                                true,
                             );
                             if let Some(mut retired) = retired {
                                 retired.close().await;
@@ -1934,7 +1952,6 @@ fn apply_interfaces_changed(
     gateway: &mut Option<super::mapping::Mapping>,
     mapped: &mut Option<Candidate>,
     state: &netwatch::interfaces::State,
-    force_restart: bool,
 ) -> (Option<super::mapping::Mapping>, Vec<(Candidate, Transport)>) {
     let addresses = || {
         state
@@ -1963,7 +1980,7 @@ fn apply_interfaces_changed(
         if engine.events.local() || !engine.rtc.is_alive() {
             continue;
         }
-        let (restarted, fresh_shared) = engine.on_interfaces_changed(state, force_restart);
+        let (restarted, fresh_shared) = engine.on_interfaces_changed(state);
         for host in fresh_shared {
             shared
                 .entry(host.addr())
@@ -1988,7 +2005,7 @@ async fn run_mobility_watcher(
 ) {
     use n0_watcher::Watcher;
     let initial = monitor.get();
-    let mut last_ips = admitted_ips(&initial);
+    let mut last_ips = usable_ips(&initial);
     let mut last_default_iface = initial.default_route_interface.clone();
     loop {
         let Ok(mut latest) = monitor.updated().await else {
@@ -2006,7 +2023,7 @@ async fn run_mobility_watcher(
                 }
             }
         }
-        let ips = admitted_ips(&latest);
+        let ips = usable_ips(&latest);
         let default_iface = latest.default_route_interface.clone();
         if ips == last_ips && default_iface == last_default_iface {
             continue;
@@ -2014,14 +2031,7 @@ async fn run_mobility_watcher(
         last_ips = ips;
         last_default_iface = default_iface;
         network_changes.send_modify(|gen| *gen = gen.wrapping_add(1));
-        if tx
-            .send(Command::InterfacesChanged {
-                state: latest,
-                force_restart: false,
-            })
-            .await
-            .is_err()
-        {
+        if tx.send(Command::InterfacesChanged(latest)).await.is_err() {
             return;
         }
     }
@@ -3424,7 +3434,6 @@ impl Engine {
     fn on_interfaces_changed(
         &mut self,
         state: &netwatch::interfaces::State,
-        force_restart: bool,
     ) -> (bool, Vec<Candidate>) {
         self.latest_interfaces = Some(state.clone());
         if !PeerState::established(self.state.load(Ordering::Acquire)) {
@@ -3439,8 +3448,7 @@ impl Engine {
             .selected_local_ip()
             .is_some_and(|ip| !ip.is_loopback() && !live_ips.contains(&ip));
         let has_fresh_usable_ip = self.has_fresh_usable_ip(&admitted);
-        if !(force_restart
-            || selected_ip_gone
+        if !(selected_ip_gone
             || !self.rtc.has_send_consent()
             || (self.ice_disconnected && (has_fresh_usable_ip || default_route_changed)))
         {
