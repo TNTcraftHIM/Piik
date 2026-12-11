@@ -12,6 +12,14 @@ pub(super) struct AccessUnit {
     pub keyframe: bool,
 }
 
+fn content_tuning(preference: super::DegradationPreference) -> i32 {
+    match preference {
+        super::DegradationPreference::MaintainFramerate => aom::AOM_CONTENT_DEFAULT as i32,
+        super::DegradationPreference::MaintainResolution
+        | super::DegradationPreference::Balanced => aom::AOM_CONTENT_SCREEN as i32,
+    }
+}
+
 impl Encoder {
     pub fn new(settings: super::Settings) -> Result<Self> {
         let iface = unsafe { aom::aom_codec_av1_cx() };
@@ -54,17 +62,18 @@ impl Encoder {
             rc == aom::AOM_CODEC_OK,
             "software AV1 realtime setup failed ({rc})"
         );
-        // Screen-content tuning enables palette mode and intra block copy for sharp text/UI.
+        // Use screen-content tuning (palette + IBC) for Detail/Balanced screen sharing, and
+        // default natural-video tuning when motion/framerate is prioritized.
         let rc = unsafe {
             aom::aom_codec_control(
                 &mut *encoder.ctx,
                 aom::AV1E_SET_TUNE_CONTENT as _,
-                aom::AOM_CONTENT_SCREEN as i32,
+                content_tuning(settings.degradation_preference),
             )
         };
         ensure!(
             rc == aom::AOM_CODEC_OK,
-            "software AV1 screen-content setup failed ({rc})"
+            "software AV1 content-tuning setup failed ({rc})"
         );
         let tile_columns = if settings.width >= 2560 || settings.height >= 1440 {
             2u32
@@ -285,6 +294,36 @@ mod tests {
                 (expected_primaries, 1, expected_matrix)
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn content_tuning_uses_screen_for_detail_or_balanced_and_default_for_smooth() -> Result<()> {
+        assert_eq!(
+            content_tuning(DegradationPreference::MaintainResolution),
+            aom::AOM_CONTENT_SCREEN as i32
+        );
+        assert_eq!(
+            content_tuning(DegradationPreference::Balanced),
+            aom::AOM_CONTENT_SCREEN as i32
+        );
+        assert_eq!(
+            content_tuning(DegradationPreference::MaintainFramerate),
+            aom::AOM_CONTENT_DEFAULT as i32
+        );
+        let settings = Settings {
+            width: 320,
+            height: 180,
+            fps: 60,
+            bitrate: 1_000_000,
+            degradation_preference: DegradationPreference::MaintainFramerate,
+        };
+        let mut encoder = Encoder::new(settings)?;
+        let pixels = vec![128u8; 320 * 180 * 3 / 2];
+        let unit = encoder
+            .encode_nv12(&pixels, 320, 0, 166_667, true)?
+            .expect("AV1 keyframe");
+        assert!(unit.keyframe);
         Ok(())
     }
 }

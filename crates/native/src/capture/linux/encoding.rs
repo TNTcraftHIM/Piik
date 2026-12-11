@@ -514,7 +514,12 @@ impl Codec {
             }
             let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(64) as u64);
             let _ = numeric(&encoder, "threads", threads, NumericRange::CapAtMaximum);
-            enum_nick(&encoder, "tune-content", "screen");
+            let content = match settings.degradation_preference {
+                crate::capture::DegradationPreference::MaintainFramerate => "default",
+                crate::capture::DegradationPreference::MaintainResolution
+                | crate::capture::DegradationPreference::Balanced => "screen",
+            };
+            enum_nick(&encoder, "tune-content", content);
         }
         let pipeline = Pipeline(gst::Pipeline::with_name("video-encoding"));
         clock.pipeline(&pipeline.0);

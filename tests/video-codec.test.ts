@@ -128,3 +128,28 @@ it("caches WebRTC MediaCapabilities encode efficiency and decode smoothness answ
   expect(await webrtcVideoDecodeSmooth({ mimeType: "video/H265", sdpFmtpLine: "profile-id=1" })).toBe(false);
   expect(await webrtcVideoDecodeSmooth(h265)).toBe(false);
 });
+
+it("buckets and caps WebRTC MediaCapabilities cache entries at 64", async () => {
+  const encodingInfo = vi.fn(async () => ({ supported: true, smooth: true, powerEfficient: true }));
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+  const av1 = { mimeType: "video/AV1" };
+
+  // Minor resolution, fps, and bitrate jitter share a single bucketed cache key.
+  expect(await webrtcVideoEncodeEfficient(av1, { width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 })).toBe(true);
+  expect(await webrtcVideoEncodeEfficient(av1, { width: 1916, height: 1078, bitrate: 5_050_000, framerate: 59.94 })).toBe(true);
+  expect(encodingInfo).toHaveBeenCalledTimes(1);
+
+  // Fill 64 distinct bitrate buckets beyond the first entry to trigger FIFO eviction.
+  for (let i = 1; i <= 64; i++) {
+    expect(await webrtcVideoEncodeEfficient(av1, { width: 1920, height: 1080, bitrate: 1_000_000 + i * 500_000, framerate: 30 })).toBe(true);
+  }
+  expect(encodingInfo).toHaveBeenCalledTimes(65);
+
+  // Most recent 64 entries remain cached without re-probing.
+  expect(await webrtcVideoEncodeEfficient(av1, { width: 1920, height: 1080, bitrate: 1_000_000 + 64 * 500_000, framerate: 30 })).toBe(true);
+  expect(encodingInfo).toHaveBeenCalledTimes(65);
+
+  // The oldest bucket was evicted and re-probes on demand.
+  expect(await webrtcVideoEncodeEfficient(av1, { width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 })).toBe(true);
+  expect(encodingInfo).toHaveBeenCalledTimes(66);
+});

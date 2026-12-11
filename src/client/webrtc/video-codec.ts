@@ -121,6 +121,8 @@ interface CachedWebrtcCapability {
   settled?: boolean | null;
 }
 
+const MAX_MEDIA_CAPABILITY_CACHE_ENTRIES = 64;
+
 const mediaCapabilityCache = new WeakMap<object, Map<string, CachedWebrtcCapability>>();
 
 function normalizedVideoProbe(
@@ -140,6 +142,15 @@ function normalizedVideoProbe(
   };
 }
 
+function capabilityCacheKey(direction: "encode" | "decode", video: VideoConfiguration): string {
+  const bucket = (value: number, step: number) => Math.max(step, Math.round(value / step) * step);
+  const width = bucket(video.width, 64);
+  const height = bucket(video.height, 64);
+  const framerate = bucket(video.framerate, 5);
+  const bitrate = bucket(video.bitrate, 250_000);
+  return `${direction}|${video.contentType}|${width}x${height}@${framerate}|${bitrate}`;
+}
+
 function cachedWebrtcVideoCapability(
   direction: "encode" | "decode",
   codec: Pick<RTCRtpCodec, "mimeType" | "sdpFmtpLine">,
@@ -149,7 +160,7 @@ function cachedWebrtcVideoCapability(
   const method = direction === "encode" ? capabilities?.encodingInfo : capabilities?.decodingInfo;
   if (!capabilities || typeof method !== "function") return null;
   const video = normalizedVideoProbe(codec, config);
-  const key = `${direction}|${video.contentType}|${video.width}x${video.height}@${video.framerate}|${video.bitrate}`;
+  const key = capabilityCacheKey(direction, video);
   let entries = mediaCapabilityCache.get(method);
   if (!entries) {
     entries = new Map();
@@ -179,6 +190,10 @@ function cachedWebrtcVideoCapability(
       record.settled = result;
       return result;
     })();
+    if (entries.size >= MAX_MEDIA_CAPABILITY_CACHE_ENTRIES) {
+      const oldest = entries.keys().next().value;
+      if (oldest !== undefined) entries.delete(oldest);
+    }
     entries.set(key, record);
     entry = record;
   }
