@@ -27,40 +27,110 @@ export function withBrowserDebug(target: string, enabled = browserDebugProbes): 
   return url.href;
 }
 
-// Each kind of event keeps its own newest few hundred, as a system log keeps separate buffers:
+// Each kind of event keeps its own newest few hundred in an O(1) circular ring:
 // an event repeated all session long cannot push out the rare one that explains a failure.
 const MAX_EVENTS_PER_KIND = 512;
 const MAX_BYTES = 8 * 1024 * 1024;
 // Match the Long Animation Frames API's threshold (w3.org/TR/long-animation-frames/).
 const LONG_ANIMATION_FRAME_MS = 50;
-interface Kind { entries: Array<{ record: BrowserDebugEvent; bytes: number }>; bytes: number }
-const kinds = new Map<string, Kind>();
+// Compact JSON envelope bytes for BrowserDebugEvent excluding dynamic values and optional truncated flag:
+// {"sequence":,"at":,"elapsedMs":,"scope":,"event":,"details":}
+const RECORD_ENVELOPE_BYTES = 61;
+const TRUNCATED_FLAG_BYTES = 17; // ,"truncated":true
+const TRUNCATED_VALUE_BYTES = 13; // "[truncated]"
+const CIRCULAR_VALUE_BYTES = 12; // "[circular]"
+const UNAVAILABLE_VALUE_BYTES = 15; // "[unavailable]"
+const UNAVAILABLE_OBJECT_BYTES = 20; // {"unavailable":true}
+const MIN_SLOT_BYTES = UNAVAILABLE_OBJECT_BYTES;
+interface KindEntry { record: BrowserDebugEvent; bytes: number }
+interface KindRing { slots: Array<KindEntry | undefined>; head: number; length: number; bytes: number }
+const kinds = new Map<string, KindRing>();
 const startedAt = new Date().toISOString();
 const started = performance.now();
 let sequence = 0, retainedBytes = 0, evictedEvents = 0, truncatedEvents = 0;
 // While a report is being made, what the live owners say of themselves is its state.
 let collecting: BrowserDebugEvent[] | null = null;
 
-function evictOldest(kind: Kind): void {
-  const oldest = kind.entries.shift()!;
-  kind.bytes -= oldest.bytes;
+/** Exact UTF-8 byte length of JSON.stringify(text) without allocating an escaped string or TextEncoder buffer. */
+function jsonStringBytes(text: string): number {
+  let bytes = 2; // opening and closing quotes
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
+        bytes += 2;
+      } else if (code < 0x20) {
+        bytes += 6; // \u00xx
+      } else {
+        bytes += 1;
+      }
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < text.length) {
+        const low = text.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) { bytes += 4; i++; continue; }
+      }
+      bytes += 6; // lone high surrogate escaped as \udXXX by well-formed JSON.stringify
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6; // lone low surrogate escaped as \udXXX
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function jsonNumberBytes(value: number): number {
+  return Number.isFinite(value) ? String(value).length : 4;
+}
+
+function jsonValueBytes(value: DebugValue): number {
+  if (typeof value === "string") return jsonStringBytes(value);
+  if (typeof value === "number") return jsonNumberBytes(value);
+  if (value === null) return 4;
+  if (typeof value === "boolean") return value ? 4 : 5;
+  if (Array.isArray(value)) {
+    let bytes = 2;
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) bytes += 1;
+      bytes += jsonValueBytes(value[i]!);
+    }
+    return bytes;
+  }
+  let bytes = 2, first = true;
+  for (const key of Object.keys(value)) {
+    if (!first) bytes += 1;
+    first = false;
+    bytes += jsonStringBytes(key) + 1 + jsonValueBytes(value[key]!);
+  }
+  return bytes;
+}
+
+function evictOldest(ring: KindRing): void {
+  const oldest = ring.slots[ring.head]!;
+  ring.slots[ring.head] = undefined;
+  ring.head = (ring.head + 1) % MAX_EVENTS_PER_KIND;
+  ring.length--;
+  ring.bytes -= oldest.bytes;
   retainedBytes -= oldest.bytes;
   evictedEvents++;
 }
 
-function retain(record: BrowserDebugEvent): void {
-  const bytes = new TextEncoder().encode(JSON.stringify(record)).byteLength;
+function retain(record: BrowserDebugEvent, bytes: number): void {
   const name = `${record.scope}/${record.event}`;
-  let kind = kinds.get(name);
-  if (!kind) kinds.set(name, kind = { entries: [], bytes: 0 });
-  kind.entries.push({ record, bytes });
-  kind.bytes += bytes;
+  let ring = kinds.get(name);
+  if (!ring) kinds.set(name, ring = { slots: [], head: 0, length: 0, bytes: 0 });
+  if (ring.length === MAX_EVENTS_PER_KIND) evictOldest(ring);
+  ring.slots[(ring.head + ring.length) % MAX_EVENTS_PER_KIND] = { record, bytes };
+  ring.length++;
+  ring.bytes += bytes;
   retainedBytes += bytes;
-  if (kind.entries.length > MAX_EVENTS_PER_KIND) evictOldest(kind);
   // Over the whole budget, the kind that holds the most gives up its oldest.
   while (retainedBytes > MAX_BYTES) {
-    let heaviest = kind;
+    let heaviest = ring;
     for (const candidate of kinds.values()) if (candidate.bytes > heaviest.bytes) heaviest = candidate;
+    if (heaviest.length === 0) break;
     evictOldest(heaviest);
   }
 }
@@ -167,7 +237,10 @@ function redactInlineEndpoints(text: string): string {
   return out;
 }
 
+const mightNeedTextScrub = /[:=]|-----|\b(?:Bearer|Basic)\s|piik-|\beyJ/i;
+
 function safeText(value: string): string {
+  if (!mightNeedTextScrub.test(value)) return value;
   return value
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[redacted private key]")
     .replace(/\bv=0\r?\n[\s\S]*/g, "[redacted SDP]")
@@ -181,51 +254,84 @@ function safeText(value: string): string {
     .replace(/\b(?:(?:blob|data|file):|content:\/\/)[^\s<>"')]+/gi, "[redacted resource]");
 }
 
-function sanitize(value: unknown): { value: DebugValue; truncated: boolean } {
-  let remaining = MAX_BYTES, truncated = false;
+// Scrub inline secrets and drop secret/content fields at capture time while tracking exact
+// compact JSON UTF-8 bytes of the retained value without JSON.stringify or TextEncoder work.
+function sanitize(value: unknown, maxBytes = MAX_BYTES): { value: DebugValue; bytes: number; truncated: boolean } {
+  let used = 0, truncated = false;
   const seen = new WeakSet<object>();
-  const encoder = new TextEncoder();
-  const cost = (value: string) => encoder.encode(JSON.stringify(value)).length;
   const visit = (input: unknown): DebugValue => {
     if (typeof input !== "object" || input === null) {
-      const primitive = typeof input === "string" ? safeText(input) : typeof input === "number" ? Number.isFinite(input) ? input : null
+      const primitive: DebugValue = typeof input === "string" ? safeText(input)
+        : typeof input === "number" ? (Number.isFinite(input) ? input : null)
         : input === null || typeof input === "boolean" ? input : `[${typeof input}]`;
-      remaining -= typeof primitive === "string" ? cost(primitive) : String(primitive).length;
-      if (remaining < 0) { truncated = true; return "[truncated]"; }
+      const cost = typeof primitive === "string" ? jsonStringBytes(primitive)
+        : typeof primitive === "number" ? jsonNumberBytes(primitive)
+        : primitive === null ? 4 : primitive ? 4 : 5;
+      if (used + cost > maxBytes) {
+        truncated = true;
+        used += TRUNCATED_VALUE_BYTES;
+        return "[truncated]";
+      }
+      used += cost;
       return primitive;
     }
-    if (seen.has(input)) { remaining -= 12; return "[circular]"; }
+    if (seen.has(input)) { used += CIRCULAR_VALUE_BYTES; return "[circular]"; }
     seen.add(input);
-    remaining -= 2;
+    const startUsed = used;
+    used += 2;
     try {
       if (Array.isArray(input)) {
         const values: DebugValue[] = [];
         for (const item of input) {
-          if (--remaining <= 0) { truncated = true; break; }
+          const comma = values.length > 0 ? 1 : 0;
+          if (used + comma + MIN_SLOT_BYTES > maxBytes) { truncated = true; break; }
+          used += comma;
           values.push(visit(item));
         }
         return values;
       }
       const output: { [key: string]: DebugValue } = {};
+      let count = 0;
       for (const key of Object.keys(input)) {
         const field = key.replace(/[-_]/g, "");
         if (key === "__proto__" || privateField.test(field) && !(/^has[A-Z]/.test(key) && typeof (input as Record<string, unknown>)[key] === "boolean")) continue;
         const name = safeText(key);
-        remaining -= cost(name) + 2;
-        if (remaining <= 0) { truncated = true; break; }
+        let raw: unknown;
         try {
-          const value = (input as Record<string, unknown>)[key];
-          if (contentField.test(field) && (typeof value === "string" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer
-            || Array.isArray(value) && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255))) continue;
-          output[name] = visit(value);
+          raw = (input as Record<string, unknown>)[key];
+        } catch {
+          const existing = Object.prototype.hasOwnProperty.call(output, name);
+          const oldBytes = existing ? jsonValueBytes(output[name]!) : 0;
+          const keyCost = existing ? 0 : (count > 0 ? 1 : 0) + jsonStringBytes(name) + 1;
+          if (used - oldBytes + keyCost + UNAVAILABLE_VALUE_BYTES > maxBytes) { truncated = true; break; }
+          if (existing) used -= oldBytes;
+          else count++;
+          used += keyCost + UNAVAILABLE_VALUE_BYTES;
+          output[name] = "[unavailable]";
+          truncated = true;
+          continue;
         }
-        catch { output[name] = "[unavailable]"; truncated = true; }
+        if (contentField.test(field) && (typeof raw === "string" || ArrayBuffer.isView(raw) || raw instanceof ArrayBuffer
+          || Array.isArray(raw) && raw.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255))) continue;
+        const existing = Object.prototype.hasOwnProperty.call(output, name);
+        const oldBytes = existing ? jsonValueBytes(output[name]!) : 0;
+        const keyCost = existing ? 0 : (count > 0 ? 1 : 0) + jsonStringBytes(name) + 1;
+        if (used - oldBytes + keyCost + MIN_SLOT_BYTES > maxBytes) { truncated = true; break; }
+        if (existing) used -= oldBytes;
+        else count++;
+        used += keyCost;
+        output[name] = visit(raw);
       }
       return output;
-    } catch { truncated = true; return { unavailable: true }; }
+    } catch {
+      truncated = true;
+      used = startUsed + UNAVAILABLE_OBJECT_BYTES;
+      return { unavailable: true };
+    }
     finally { seen.delete(input); }
   };
-  return { value: visit(value), truncated };
+  const sanitized = visit(value);
+  return { value: sanitized, bytes: used, truncated };
 }
 
 function errorDetails(error: unknown, operation = true, seen = new WeakSet<object>()): object {
@@ -250,19 +356,26 @@ function errorDetails(error: unknown, operation = true, seen = new WeakSet<objec
 
 function record(scope: string, event: string, details: DebugDetails, history: boolean): BrowserDebugEvent | undefined {
   try {
-    const safe = sanitize(details);
-    const record: BrowserDebugEvent = {
-      sequence: ++sequence, at: new Date().toISOString(), elapsedMs: performance.now() - started,
+    const seq = ++sequence;
+    const at = new Date().toISOString();
+    const elapsedMs = performance.now() - started;
+    const headerBytes = RECORD_ENVELOPE_BYTES + jsonNumberBytes(seq) + jsonStringBytes(at) +
+      jsonNumberBytes(elapsedMs) + jsonStringBytes(scope) + jsonStringBytes(event);
+    const maxDetailsBytes = Math.max(MIN_SLOT_BYTES, MAX_BYTES - headerBytes - TRUNCATED_FLAG_BYTES);
+    const safe = sanitize(details, maxDetailsBytes);
+    const entry: BrowserDebugEvent = {
+      sequence: seq, at, elapsedMs,
       scope, event, details: safe.value as BrowserDebugEvent["details"],
       ...(safe.truncated ? { truncated: true } : {}),
     };
-    collecting?.push(record);
+    const recordBytes = headerBytes + safe.bytes + (safe.truncated ? TRUNCATED_FLAG_BYTES : 0);
+    collecting?.push(entry);
     if (history) {
-      retain(record);
+      retain(entry, recordBytes);
       if (safe.truncated) truncatedEvents++;
     }
-    if (browserDebugProbes) console.info("[piik]", record);
-    return record;
+    if (browserDebugProbes) console.info("[piik]", entry);
+    return entry;
   } catch { /* Diagnostics must not interrupt the operation being observed. */ }
 }
 
@@ -284,7 +397,8 @@ export function debugSample(scope: string, event: string, details: () => DebugDe
 }
 
 export function debugError(scope: string, event: string, error: unknown, details: DebugDetails = {}): DebugValue | undefined {
-  return record(scope, event, { ...details, error: errorDetails(error, scope !== "window") }, true)?.details.error;
+  const err = record(scope, event, { ...details, error: errorDetails(error, scope !== "window") }, true)?.details.error;
+  return err === undefined ? undefined : structuredClone(err);
 }
 
 export function debugOperation(scope: string, event: string, details: DebugDetails = {}):
@@ -300,8 +414,13 @@ export function debugOperation(scope: string, event: string, details: DebugDetai
 }
 
 function snapshot(): BrowserDebugEvent[] {
-  return structuredClone([...kinds.values()].flatMap(kind => kind.entries.map(({ record }) => record))
-    .sort((left, right) => left.sequence - right.sequence));
+  const out: BrowserDebugEvent[] = [];
+  for (const ring of kinds.values()) {
+    for (let i = 0; i < ring.length; i++) {
+      out.push(structuredClone(ring.slots[(ring.head + i) % MAX_EVENTS_PER_KIND]!.record));
+    }
+  }
+  return out.sort((left, right) => left.sequence - right.sequence);
 }
 
 type DebugCollector = (current: () => boolean) => void | Promise<void>;
@@ -403,7 +522,7 @@ async function writeReport(state: BrowserDebugEvent[]) {
       absent: retiredCollectors.map(collector => ({ collector, reason: "owner_retired_during_collection" })) },
     probes: browserDebugProbes,
     // What the live owners said of themselves while this report was made.
-    state: structuredClone(state),
+    state,
     events: history,
   };
 }
@@ -483,7 +602,7 @@ export function installBrowserDebug(): () => void {
   window.__PIIK_DEBUG__ = {
     events: snapshot,
     clear: () => {
-      for (const kind of kinds.values()) evictedEvents += kind.entries.length;
+      for (const ring of kinds.values()) evictedEvents += ring.length;
       kinds.clear();
       retainedBytes = 0;
     },
