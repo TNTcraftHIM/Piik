@@ -72,7 +72,7 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
         if (event.newState === "closed") event.currentTarget.removeAttribute("style");
         setSheetOpen(event.newState === "open");
       }}>
-      {sheetOpen ? grid : <Tooltip kind="hint-reaction-picker" className="c3-message-action" disabled={open} text={label}>
+      {sheetOpen ? grid : <Tooltip className="c3-message-action" disabled={open} text={label}>
       <button ref={trigger} popoverTarget={id} className={`lr-btn is-dense is-quiet c3-add-reaction${open ? " is-on" : ""}`} type="button" aria-label={label}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={id} disabled={disabled || !session}>
         <Glyph name="smile" size={16} /><Glyph name="plus" size={10} />

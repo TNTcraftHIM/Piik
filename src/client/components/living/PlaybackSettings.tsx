@@ -6,7 +6,6 @@ import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { Btn, Cap, FieldCap, Pill, RowGroup, SegmentedChoice, SwitchItem } from "./primitives";
 import { NumberControl } from "./NumberControl";
-import { Tooltip } from "./Tooltip";
 import "./playback-controls.css";
 
 // Editable starting target; the browser owns actual playout delay.
@@ -40,11 +39,11 @@ function PlaybackPictureControls({ settings }: {
   return <>
     <Btn icon={settings.pictureFit === "contain" ? "fitContain" : settings.pictureFit === "cover" ? "fitCover" : "fitStretch"}
       title="playback.changeFit" cap={`playback.fit.${settings.pictureFit}`}
-      hint={`hint-fit-${settings.pictureFit}`} hintText="playback.fitCycle"
+      textTooltip hintText="playback.fitCycle"
       hintVars={{ current: t(`playback.fit.${settings.pictureFit}`), next: t(`playback.fit.${nextFit}`) }}
       onClick={() => settings.setPictureFit(nextFit)} />
     <Btn icon="rotatePicture" title="playback.rotation" cap="playback.rotation"
-      hint="hint-picture-rotation" hintText="playback.rotationHint"
+      textTooltip hintText="playback.rotationHint"
       onClick={() => settings.setPictureRotation((settings.pictureRotation + 90) % 360 as VideoRotation)} />
   </>;
 }
@@ -94,7 +93,7 @@ export function PlaybackSettings({ picture, windowControls, preview, remoteTouch
         <h3><Glyph name="tv" size={17} /><span>{t("host.preview")}</span></h3>
       </div>
       <RowGroup><SwitchItem checked={preview.autoPause} onChange={preview.onChange}
-        label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} hint="hint-local-pause" /></RowGroup>
+        label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} /></RowGroup>
       <p>{t("host.previewAutoPauseHint")}</p>
     </section>}
     {buffering && <section aria-label={t("playback.buffering")}>
@@ -106,7 +105,7 @@ export function PlaybackSettings({ picture, windowControls, preview, remoteTouch
         name="screen-buffer-target" label={t("playback.bufferTarget")} disabled={buffering.status === "unsupported"}
         onChange={buffering.onChange} className="lr-door-group">{input => <div className="lr-quality-heading">
           <FieldCap k="playback.bufferTarget" />
-          <Tooltip kind="hint-metric-video-buffer" text={t("playback.bufferHint")}>{input}</Tooltip>
+          {input}
         </div>}</NumberControl>}
       <p>{t("playback.bufferHint")}</p>
       {buffering.status === "unsupported" && <Pill icon="alert" label={t("playback.bufferUnsupported")} comic="warning" />}

@@ -12,9 +12,7 @@ export function InvitationLink({ url, label, copyLabel, disabled = false }: { ur
   const action = copied ? t("common.copied") : copyLabel ?? t("channel.invitationLink.copyInvitation");
   return <div className="c3-invitation-link">
     <Btn icon={copied ? "check" : failed ? "alert" : "copy"} tone="primary" size="compact"
-      title={{ text: action }} cap={{ text: action }} hint={failed ? "copy-failed" : "hint-copy-invite"}
-      hintText={failed ? "channel.invitationLink.copyFailed" : undefined} hintTone={copied ? "live" : undefined}
-      hintMotion={copied ? "still" : undefined}
+      title={{ text: action }} cap={{ text: action }}
       disabled={disabled} onClick={clipboard.copy} />
     <input className="c3-input" readOnly value={url} aria-label={label} onFocus={event => event.currentTarget.select()} />
     <p role="status" aria-atomic="true" className={failed ? undefined : "visually-hidden"}>

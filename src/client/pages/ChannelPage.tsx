@@ -714,7 +714,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {!phone && can(room, "read") && <><div id="c3-connections-in-header" ref={setConnectionsTriggerHome} /><div ref={setToolTriggerHome} /></>}
   </div>;
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
-  const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"} hint="hint-room-list"
+  const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"}
     className={listUnread ? "c3-room-list-unread" : undefined}
     title={{ text: listUnread ? t("channel.previewPage.roomList") + " · " + t("room.item.unread") : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
@@ -928,7 +928,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
           {!roomListCompact && <div className="c3-room-list-actions">
               {interfaceMenu}
-              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet hint="hint-create-room"
+              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
               title={{ text: t("channel.previewPage.createRoom") }}
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
@@ -1001,10 +1001,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                 {failure && <ChannelSettingsError error={failure} />}</div>
               <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
-              {requestingScreen ? <Btn icon="x" quiet size="dense" title="common.cancel" cap="common.cancel" hint="hint-close"
+              {requestingScreen ? <Btn icon="x" quiet size="dense" title="common.cancel" cap="common.cancel"
                 busy={channel.screenUnwatchPending?.(source.id)} disabled={channel.screenUnwatchPending?.(source.id)}
                 onClick={() => attemptPicture(source.id, () => channel.unwatch(source.id))} />
-              : ended && !source.recovering ? <Btn icon="x" quiet size="dense" title="notice.dismiss" hint="hint-close"
+              : ended && !source.recovering ? <Btn icon="x" quiet size="dense" title="notice.dismiss" textTooltip
                 onClick={() => closeWaiting(source.id)} />
               : <Btn icon={owned ? "stop" : "eyeOff"} quiet={!owned} size="dense" tone={owned ? "danger" : undefined}
                 title={{ text: owned ? t("screen.stopSharing", { title }) : t("screen.stopWatching", { title }) }}
@@ -1040,7 +1040,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               : <div className="c3-first-room"><span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
                 <h2 id="c3-first-room-heading" tabIndex={-1}>{t(canCreateRoom ? "channel.previewPage.startWithARoom" : "channel.previewPage.noRoomsAvailableYet")}</h2>
                 <p>{t(canCreateRoom ? "channel.previewPage.firstRoomHint" : "channel.previewPage.ownerCreatesRooms")}</p>
-                {canCreateRoom && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary" hint="hint-create-room"
+                {canCreateRoom && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary"
                   title={{ text: t("channel.previewPage.createYourFirstRoom") }} cap={{ text: t("channel.previewPage.createYourFirstRoom") }}
                   disabled={!connected || busy("create-room")} busy={busy("create-room")}
                   onClick={() => { void createDefaultRoom(t("channel.previewPage.livingRoom"), "invite"); }} />}

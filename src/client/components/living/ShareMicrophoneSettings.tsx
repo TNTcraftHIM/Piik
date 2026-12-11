@@ -3,7 +3,7 @@ import { MicrophoneSettings } from "./MicrophoneSettings";
 import { SwitchItem } from "./primitives";
 import { useCopy } from "../../ui/copy";
 
-export type ShareMicrophoneSettingsProps = Omit<ComponentProps<typeof MicrophoneSettings>, "host" | "sharing"> & {
+export type ShareMicrophoneSettingsProps = Omit<ComponentProps<typeof MicrophoneSettings>, "sharing"> & {
   available: boolean;
   busy?: boolean;
   canDisable?: boolean;
@@ -16,12 +16,12 @@ export function ShareMicrophoneSettings({ available, enabled, disabled, busy, ca
   const { t } = useCopy();
   return <div className="lr-door-group lr-audio-settings">
     <SwitchItem checked={enabled} label={t("host.commentary.include")}
-      hint={enabled ? "hint-microphone-off" : "hint-microphone-on"}
       note={t(!available ? "host.commentary.unavailable" : "host.commentary.description")}
       disabled={!available || (disabled || busy) && !(enabled && canDisable)} onChange={onEnabled} />
+    <small>{t(!available ? "host.commentary.unavailable" : "host.commentary.description")}</small>
     {enabled && roomMicrophone ? <small role="status">
       {t("host.commentary.duplicate")}
     </small> : null}
-    {enabled ? <MicrophoneSettings {...settings} host sharing enabled={enabled} disabled={!available || disabled} /> : null}
+    {enabled ? <MicrophoneSettings {...settings} sharing enabled={enabled} disabled={!available || disabled} /> : null}
   </div>;
 }

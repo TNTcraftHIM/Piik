@@ -98,10 +98,9 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
     </>;
     const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
     const overflow = { text: name, selector: ".lr-pawn-name" };
-    const hint = session ? { kind: "hint-reaction-picker" as const, text: [action, ...labels].join("\n"), overflow }
-      : { text: labels.length ? labels.join("\n") : undefined, overflow };
+    const statusText = labels.length ? labels.join("\n") : undefined;
     return <span key={person.userId} className="c3-couch-seat" data-room-peer={person.userId} data-pawn-clipped={clipped || undefined}>
-      <Tooltip {...hint} disabled={active} toggleOnClick={!session && !!details}>
+      <Tooltip text={statusText} overflow={overflow} disabled={active} toggleOnClick={!session && !!details}>
         {session ? <button type="button" className={pawnClass} aria-label={action} aria-description={details}
           aria-expanded={active} aria-controls={pickerId}
           onClick={event => setTarget({ userId: person.userId, trigger: event.currentTarget })}>{inner}</button>

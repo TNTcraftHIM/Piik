@@ -352,7 +352,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         event.currentTarget.querySelector<HTMLButtonElement>("button:not(.lr-sheet-close)")?.focus();
       }}>
       <div className="lr-app-connect-head">
-        <Btn className="lr-sheet-close" icon="x" quiet size="compact" title="common.close" onClick={() => help.current?.hidePopover()} />
+        <Btn className="lr-sheet-close" icon="x" quiet size="compact" textTooltip title="common.close" onClick={() => help.current?.hidePopover()} />
         {checking ? <LoadingStatus label="client.connect.discovering" /> :
           <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}

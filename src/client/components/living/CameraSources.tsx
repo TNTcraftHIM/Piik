@@ -32,11 +32,12 @@ export function CameraSources({ sources, busy, error, selected, disabled, onSele
   }) {
   const { t } = useCopy();
   return <>
+    <p className="lr-source-picker-note">{t("host.sourcePicker.cameraHint")}</p>
     <div className="lr-source-picker-list" aria-busy={busy}>
       {sources.map((source, index) => <CaptureSourceCard key={source.id} cameraKey={source.id}
         title={source.label || `${t("host.device.camera")} ${index + 1}`}
         action={t("host.sourcePicker.camera", { title: source.label || `${t("host.device.camera")} ${index + 1}` })}
-        icon="camera" hint="hint-capture-camera" preview={source.preview}
+        icon="camera" preview={source.preview}
         selected={source.id === selected} disabled={disabled} onSelect={() => onSelect(source.id)} />)}
     </div>
     {busy && <span className="lr-source-picker-status" role="status" aria-label={t("host.sourcePicker.loading")}>

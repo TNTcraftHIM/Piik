@@ -13,8 +13,8 @@ export function SidebarHome({ label, onClick, ref, compact }: {
 }
 
 export function SidebarToggle(props: Pick<ComponentProps<typeof Btn>,
-  "className" | "id" | "size" | "hint" | "title" | "controls" | "expanded" | "onClick">) {
-  return <Btn icon="sidebar" quiet size="dense" {...props} />;
+  "className" | "id" | "size" | "hint" | "textTooltip" | "title" | "controls" | "expanded" | "onClick">) {
+  return <Btn icon="sidebar" quiet size="dense" textTooltip {...props} />;
 }
 
 export function SidebarHeading({ className, children }: { className: string; children: ReactNode }) {

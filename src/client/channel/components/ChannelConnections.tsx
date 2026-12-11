@@ -207,7 +207,7 @@ export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: 
   const roomName = channel.state?.channel.rooms.find(room => room.id === roomId)?.name;
   const title = roomName ? t("connection.roomDetails", { room: roomName }) : t("host.details");
   const gauge = <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
-    hint="hint-details" expanded={open} controls={id} popoverTarget={id} />;
+    textTooltip expanded={open} controls={id} popoverTarget={id} />;
   return <>
     {triggerHome === undefined ? gauge : triggerHome && createPortal(gauge, triggerHome)}
     <FloatingPanel id={id} trigger={trigger} title={title} detachable anchorOnOpen className="c3-connections"

@@ -56,7 +56,7 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
   const profileName = triggerStyle === "name" ? displayName : undefined;
   return <>
     <span className="c3-profile-editor">
-      <Tooltip kind="hint-rename" text={editLabel}
+      <Tooltip text={editLabel}
         overflow={profileName ? { text: profileName, selector: "strong" } : undefined} disabled={!!open}>
         <button type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
           aria-label={profileName && profileName !== editLabel ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}

@@ -775,7 +775,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           className="lr-anchored-card c3-room-preview-options" onToggle={event => {
             if (event.target === event.currentTarget) setOptionsOpen(event.newState === "open");
           }}>
-          <header><h2>{zh ? "预览选项" : "Preview options"}</h2><Btn icon="x" title="common.close" hint="hint-close" quiet size="compact"
+          <header><h2>{zh ? "预览选项" : "Preview options"}</h2><Btn icon="x" title="common.close" textTooltip quiet size="compact"
             onClick={() => optionsPanel.current?.hidePopover()} /></header>
           <p>{zh ? "画面为本地合成样本，没有实际网络连接。" : "Pictures are local synthetic samples, without network connections."}</p>
           <fieldset><legend>{zh ? "界面入口" : "Interface entry"}</legend><div className="c3-room-preview-tools">

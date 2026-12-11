@@ -1,8 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Cap } from "../../components/living/primitives";
-import { Tooltip } from "../../components/living/Tooltip";
-import type { HintKind } from "../../components/living/hints";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { UnsupportedVideoFormat } from "../../native/wire";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -121,19 +119,16 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
 }
 
 export function ChannelSettingsTabs<T extends string>({ id, label, tasks, selected, onSelect }: {
-  id: string; label: string; tasks: readonly { value: T; label: string; icon: GlyphName; hint?: HintKind }[];
+  id: string; label: string; tasks: readonly { value: T; label: string; icon: GlyphName }[];
   selected: T; onSelect(value: T): void;
 }) {
   return <div className="c3-settings-navigation"><nav className="lr-toggle c3-settings-nav" role="tablist"
     style={{ "--lr-segments": tasks.length } as CSSProperties} aria-label={label} onKeyDown={navigateTabs}>
-    {tasks.map(task => {
-      const button = <button key={task.value} type="button" role="tab" className={selected === task.value ? "is-selected" : undefined}
-        id={`${id}-${task.value}-tab`} aria-label={task.label} aria-selected={selected === task.value}
-        aria-controls={`${id}-${task.value}`} tabIndex={selected === task.value ? 0 : -1} onClick={() => onSelect(task.value)}>
-        <Glyph name={task.icon} size={18} /><Cap k={{ text: task.label }} />
-      </button>;
-      return task.hint ? <Tooltip key={task.value} kind={task.hint} text={task.label}>{button}</Tooltip> : button;
-    })}
+    {tasks.map(task => <button key={task.value} type="button" role="tab" className={selected === task.value ? "is-selected" : undefined}
+      id={`${id}-${task.value}-tab`} aria-label={task.label} aria-selected={selected === task.value}
+      aria-controls={`${id}-${task.value}`} tabIndex={selected === task.value ? 0 : -1} onClick={() => onSelect(task.value)}>
+      <Glyph name={task.icon} size={18} /><Cap k={{ text: task.label }} />
+    </button>)}
   </nav></div>;
 }
 

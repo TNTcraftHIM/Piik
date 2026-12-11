@@ -1,12 +1,10 @@
 import { useId } from "react";
 import { RangeSlider } from "./primitives";
-import { Tooltip } from "./Tooltip";
-import type { HintKind } from "./hints";
 import { useCopy, type CopyKey } from "../../ui/copy";
 
-export function AudioVolumeControl({ volume, onVolume, disabled, label, hint, hintText, max = 2, compact = false }: {
+export function AudioVolumeControl({ volume, onVolume, disabled, label, max = 2, compact = false }: {
   volume: number; onVolume: (volume: number) => void; disabled?: boolean;
-  label: CopyKey; hint?: HintKind; hintText?: CopyKey;
+  label: CopyKey;
   max?: number;
   compact?: boolean;
 }) {
@@ -20,6 +18,6 @@ export function AudioVolumeControl({ volume, onVolume, disabled, label, hint, hi
       <span>{t(label)}</span>
       <span className="lr-volume-value" aria-hidden="true">{percent}%</span>
     </label>}
-    {hint ? <Tooltip kind={hint} text={t(hintText ?? label)}>{slider}</Tooltip> : slider}
+    {slider}
   </>;
 }

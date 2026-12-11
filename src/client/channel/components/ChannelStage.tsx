@@ -22,7 +22,6 @@ import { stageFocusSidebar, fittedStage, type StageTile } from "../stage-layout"
 import type { useTheaterMode } from "../../components/living/use-theater-mode";
 import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
 import { Btn, Cap } from "../../components/living/primitives";
-import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { ChannelUser, ViewingGlyph } from "./ChannelUser";
 import { screenTitle, viewingAppearance, type AudiencePerson, type ShareDisplayTitle } from "../presentation";
@@ -43,7 +42,7 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
   return <>
-    <ChannelAction icon="help" label={t("screen.pictureHelp")} iconOnly quiet onClick={() => setOpen(true)} />
+    <ChannelAction icon="help" label={t("screen.pictureHelp")} quiet onClick={() => setOpen(true)} />
     {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
         {routeFailed && <Comic kind="route-failed" theme="paper" />}
@@ -79,7 +78,7 @@ function ScreenPauseControl({ source, onPause, resultHost }: {
       ? t("screen.actionAfterReconnect", { action: t(source.paused ? "host.resume" : "host.pause") })
       : t(source.paused ? "host.resume" : "host.pause") }} pressed={source.paused}
     disabled={source.pauseAvailable === false || source.pausePending}
-    hint={source.paused ? "hint-resume" : "hint-pause"} busy={source.pausePending}
+    textTooltip busy={source.pausePending}
     onClick={() => { void action.run(() => onPause(source.id, !source.paused)); }} />
     {action.feedback}
   </>;
@@ -97,6 +96,7 @@ function SourceSound({ sound, title, resultHost }: { sound: SourceAudioControl; 
       <Btn icon={!sound.hasAudio || silent ? "speakerOff" : "speaker"} quiet size="dense"
         title={!sound.hasAudio ? "playback.noAudio" : !sound.available ? "host.shareVolume.unavailable"
           : silent ? "host.shareVolume.unmute" : "host.shareVolume.mute"}
+        textTooltip={!available}
         disabled={!available || sound.busy && !(sound.canMute && !silent)}
         onClick={() => void action.run(() => sound.onChange({ level: sound.level || 1, muted: !silent }))} />
     </AudioVolumeMenu>
@@ -216,7 +216,7 @@ function SourceOfferAction({ source, disabled, onWatch }: {
       return hint ? <small>{hint}</small> : null;
     }
   }
-  return <ChannelAction icon="eye" label={t("screen.watch")} hint="hint-watch"
+  return <ChannelAction icon="eye" label={t("screen.watch")}
     disabled={disabled} busy={source.pending} onClick={join} />;
 }
 
@@ -455,18 +455,14 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
         {active.map(source => <option key={source.id} value={source.id}>{stageTitle(source, t)} / {source.name} / {source.roomName}</option>)}
       </select></label>}
     <div className="lr-toggle" role="group" aria-label={t("screen.layout")}>
-      <Tooltip kind="hint-screen-grid" text={t("screen.gridView")}>
-        <button type="button" className={!focused ? "is-selected" : undefined} aria-pressed={!focused}
-          aria-label={t("screen.gridView")} onClick={() => onFocus(null)}>
-          <Glyph name="screenGrid" size={16} /><span>{t("screen.grid")}</span>
-        </button>
-      </Tooltip>
-      <Tooltip kind="hint-screen-focus" text={t("screen.focusView")}>
-        <button type="button" className={focused ? "is-selected" : undefined} aria-pressed={!!focused}
-          aria-label={t("screen.focusView")} onClick={() => onFocus(focused?.id ?? active[0].id)}>
-          <Glyph name="screenFocus" size={16} /><span>{t("screen.focus")}</span>
-        </button>
-      </Tooltip>
+      <button type="button" className={!focused ? "is-selected" : undefined} aria-pressed={!focused}
+        aria-label={t("screen.gridView")} onClick={() => onFocus(null)}>
+        <Glyph name="screenGrid" size={16} /><span>{t("screen.grid")}</span>
+      </button>
+      <button type="button" className={focused ? "is-selected" : undefined} aria-pressed={!!focused}
+        aria-label={t("screen.focusView")} onClick={() => onFocus(focused?.id ?? active[0].id)}>
+        <Glyph name="screenFocus" size={16} /><span>{t("screen.focus")}</span>
+      </button>
     </div>
   </div>;
 
@@ -544,7 +540,6 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             {microphone && <VoiceMicrophoneButton title="host.commentary.device" draw="voice-microphone" active={microphone.enabled}
               quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
-              hint={microphone.enabled ? "hint-microphone-off" : "hint-microphone-on"}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
             <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} />
           </>;
@@ -582,9 +577,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                   {!waiting && <SourceSocial source={source} />}
                 </div>
                 <div className="c3-monitor-tile-actions">
-                  {active.length > 1 && !isFocused && <Tooltip className="c3-monitor-layout-action" kind="hint-screen-focus"
-                    text={t("screen.focusNamed", { title })}><Btn icon="screenFocus" quiet size="dense"
-                      title={{ text: t("screen.focusNamed", { title }) }} onClick={() => onFocus(source.id)} /></Tooltip>}
+                  {active.length > 1 && !isFocused && <span className="c3-monitor-layout-action"><Btn icon="screenFocus" quiet size="dense"
+                    title={{ text: t("screen.focusNamed", { title }) }} textTooltip onClick={() => onFocus(source.id)} /></span>}
                   {!waiting && source.owned && <div className="c3-monitor-publishing" role="group"
                     aria-label={t("screen.sharingControls", { title })}>
                     {source.shareControls ? !source.hidden && source.shareControls(publishingActions, compactCaption) : publishingActions()}
@@ -592,13 +586,13 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       onInputPolicy={onInputPolicy} onInputDecide={onInputDecide} onInputSimultaneous={onInputSimultaneous} onInputShortcut={onInputShortcut} />}
                     <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
                       title={{ text: t("screen.stopSharing", { title }) }}
-                      hint="hint-share-stop" busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
+                      textTooltip busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
                   </div>}
                   {(waiting || !source.owned) && <span className="c3-monitor-close">{(waiting ? source.recovering : source.subscribed)
-                    ? <Btn icon="eyeOff" quiet size="dense" title={{ text: t("screen.stopWatching", { title }) }} textTooltip
+                    ? <Btn icon="eyeOff" quiet size="dense" title={{ text: t("screen.stopWatching", { title }) }} textTooltip={compactCaption}
                       cap={compactCaption ? undefined : "screen.stopWatching.short"}
                       busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} />
-                    : <Btn icon="x" quiet size="dense" title={waiting ? "notice.dismiss" : "common.cancel"} hint="hint-close"
+                    : <Btn icon="x" quiet size="dense" title={waiting ? "notice.dismiss" : "common.cancel"} textTooltip={waiting || compactCaption}
                       cap={waiting || compactCaption ? undefined : "common.cancel"}
                       busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} />}</span>}
                 </div>
@@ -683,18 +677,17 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         <SourceSocial source={source} />
       </div>
       <div className="c3-monitor-tile-actions">
-        {focusable && !focused && <Tooltip className="c3-monitor-layout-action" kind="hint-screen-focus"
-          text={t("screen.focusNamed", { title: source.title })}><Btn icon="screenFocus" quiet size="dense"
-          title={{ text: t("screen.focusNamed", { title: source.title }) }} onClick={() => onFocus(source.id)} /></Tooltip>}
+        {focusable && !focused && <span className="c3-monitor-layout-action"><Btn icon="screenFocus" quiet size="dense"
+          title={{ text: t("screen.focusNamed", { title: source.title }) }} textTooltip onClick={() => onFocus(source.id)} /></span>}
         {source.owned ? <div className="c3-monitor-publishing" role="group" aria-label={t("screen.sharingControls", { title: source.title })}>
           {!source.hidden && source.shareControls}
           <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
-            title={{ text: t("screen.stopSharing", { title: source.title }) }} busy={source.stopPending} disabled={source.stopPending} onClick={source.onStop} /></span>
+            title={{ text: t("screen.stopSharing", { title: source.title }) }} textTooltip busy={source.stopPending} disabled={source.stopPending} onClick={source.onStop} /></span>
         </div> :
         <span className="c3-monitor-close"><Btn icon={source.subscribed ? "eyeOff" : "x"} quiet size="dense"
           title={source.subscribed ? { text: t("screen.stopWatching", { title: source.title }) } : "common.cancel"}
           cap={compactCaption ? undefined : source.subscribed ? "screen.stopWatching.short" : "common.cancel"}
-          hint={source.subscribed ? undefined : "hint-close"} textTooltip={source.subscribed} busy={source.leaving} disabled={source.leaving}
+          textTooltip={compactCaption} busy={source.leaving} disabled={source.leaving}
           onClick={source.onLeave} /></span>}
       </div>
     </div></footer>

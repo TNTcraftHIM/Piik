@@ -96,7 +96,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
   });
   useEffect(() => () => { for (const part of parts) targets[part].remove(); }, [targets]);
   const entry = <div className="c3-room-tool-entry"><small>{caption ?? title}</small>
-    <Tooltip kind={panelOpen ? "hint-pip-exit" : inline || overlay ? "hint-chat-open" : "hint-window-detach"} text={label}>
+    <Tooltip text={label}>
       <button ref={trigger} type="button" className={`lr-btn is-compact is-quiet${panelOpen ? " is-on" : ""}`} aria-label={label}
         aria-haspopup="dialog" aria-expanded={panelOpen} popoverTarget={detached ? undefined : id}>
         <Glyph name={panelOpen ? "pipExit" : "pip"} size={18} />
@@ -127,7 +127,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
       {panelOpen && bridge && (canPinPanel || voiceRoomName) && <div className="c3-room-tool-modes">
         {canPinPanel && <Btn icon="pip" size="compact" quiet cap="channel.roomTool.pin" title="channel.roomTool.pinHelp" textTooltip onClick={() => presentation("panel-pinned")} />}
         {voiceRoomName && <Btn icon="pip" size="compact" quiet cap="channel.voiceDock.speakersOverlay"
-          title={{ text: t("channel.voiceDock.openRoomOverlay", { name: voiceRoomName }) }} textTooltip onClick={() => presentation("editing")} />}
+          title={{ text: t("channel.voiceDock.openRoomOverlay", { name: voiceRoomName }) }} onClick={() => presentation("editing")} />}
       </div>}
       <div ref={setOverlayTarget} className="c3-room-slot" />
     </FloatingPanel>
