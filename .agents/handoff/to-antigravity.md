@@ -26,6 +26,15 @@ suppression are separate mechanisms. A pacing or source-rate-window change
 needs its own comparison, rather than being treated as required upstream
 alignment. [GoogCC owner](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/congestion_controller/goog_cc/goog_cc_network_control.cc).
 
+The new OBS trace below narrows the receiver question. Please inspect the
+stock Chromium boundary responsible for its first concentrated drops and PLI,
+including any existing diagnostic logging that identifies a specific AU's
+discard reason. The Native side is preparing one temporary metadata trace to
+join ingress, actual reader delivery and successful output admission by AU;
+it does not change pacing, encoding or the receiver pipeline. If an existing
+receiver trace can answer the question, prefer it to another instrumentation
+framework or a policy experiment.
+
 ## Integrated corrections
 
 `e82d56269` pins str0m
@@ -54,32 +63,42 @@ this lifecycle check. Evidence:
 `091388a0c` adds output AU packet count and RTP payload bytes to submitted/blocked
 samples, plus SDK queue count, bytes and oldest unsent age when available.
 The rebuilt Native admission regression passed. These fields measure Native
-output, not WHIP ingress. A follow-up real OBS control now uses test-only
+output, not WHIP ingress. The follow-up real OBS control used test-only
 `e82d56269` with the unchanged beta.146 Web and the earlier generated scenes,
-CQP29, GOP and pacing. It adds Browser NACK/PLI and jitter-buffer counters and
-will report the actual observations; it does not enable SDK probe trace.
-`F:/Piik-build/evidence/round1220/obs-cadence/RUN.md`.
+CQP29, GOP and pacing. It retained Browser NACK/PLI and jitter-buffer counters;
+SDK probe trace remains unavailable.
 The delivered Windows, Linux and Android packages remain beta.146 `0cda68d1f`.
 
 ## OBS evidence being resolved
 
-The earlier real-OBS control used matched beta.146 `0cda68d1f`, OBS 33.0.1
-NVENC H264 High, 3840x2160/30, CQP29, two-second GOP and generated scenes.
-OBS recorded no render/encode/output skips. Quiet presentation's maximum gap
-was 76 ms; the two motion segments had gaps up to 1.771 and 1.931 seconds.
-Native snapshots confirm actual re-encoding and finite grants, but not the
-mandatory compatibility-conversion reason or actual ingress AU sizes.
+The `e82d56269` run uses OBS 33.0.1 NVENC H264 High, 3840x2160/30, CQP29,
+two-second GOP and the same generated scenes. OBS recorded no skips. Actual
+Viewer flow `0ff68208-d8e2-47ec-8ed2-6e1caf005667` maps to Native output
+`315693f8-3bff-45c2-9ab3-b9214cf3042d`. Sampled representations were all
+`forward`, so this run does not establish mandatory conversion. It is not a
+single-change performance comparison with the older control.
 
-The trace binds Viewer flow `92f36006-3302-4c01-a423-5c7f6e8ab4ce` to output
-`b73d0c64-4b1b-4b41-822e-336de89b8152`. In the 1.771-second gap, submitted AUs
-hold at 575 while a ready AU waits on `unsent_rtp` and the reader queue grows
-7 to 52; source and local output continue. At the beginning of the 1.931-second
-gap, Native submissions advance 1949 to 1979 and Chrome complete received frames
-advance 1950 to 1980, while decoded frames stay at 1748. The latter is not an
-initial sender-admission stall. These observations do not prove a broken decoder
-reference chain or a probe-result cause.
-Evidence: `F:/Piik-build/evidence/round1218/obs-conversion/RESULT.md` and
-`F:/Piik-build/evidence/round1219/obs-presentation/RESULT.md`.
+During a 1.389-second gap, Native submission stays at 1728 and its reader queue
+grows 16 to 46. A ready 61-packet AU waits behind 1220 SDK packets / 1,448,944
+bytes. Chrome receives 609 packets without completing a frame. Before a
+different 1.826-second gap, the 1468-packet AU at RTP timestamp 3320509175
+successfully presents; it is not a lost reference. Native then drains its
+reader backlog. Across the gap's onset, Chrome completes 41 frames, emits 15
+from its jitter buffer, decodes one keyframe, drops 14 and sends three PLIs.
+Within the following interval it completes 19 more frames with no jitter-buffer
+delivery or decoding and sends four PLIs. Native continues submitting. The
+current samples do not locate the first reference omission or receiver discard.
+Evidence: `F:/Piik-build/evidence/round1220/obs-cadence/RESULT.md` and
+`F:/Piik-build/evidence/round1221/obs-gap-review/RESULT.md`.
+
+A separate input review found no demonstrated Native demand mismatch for
+original WHIP forwarding: it uses compatible upstream supply, not that viewer's
+throttled output. The SDK defines desired as requested capacity; neither CQP
+nor the largest IDR supplies a declared sustainable bitrate. GOP sampling
+sensitivity remains real, but a different averaging window or unbounded forward
+demand is not established as the repair. Correlating a particular estimate
+collapse still requires same-pair demand and probe results.
+`F:/Piik-build/evidence/round1221/obs-demand-review/RESULT.md`.
 
 ## Direct recovery follow-ups
 
