@@ -69,6 +69,16 @@ Published-main ancestry is reconciled at `5fde41f86`, preserving the reviewed
 3.0 implementation and canonical main. The missing shared npm advisory check
 is restored and the current lockfile audit reports no advisories.
 
+Root is implementing the missing reason for the observed Android AV1-to-H264
+return, without changing adaptation policy. The scoped files are
+`media/video.rs`, `media/output.rs`, `peer/picture.rs` and `diagnostics.rs`;
+the change records the actual decision and reader-keyframe commitment under
+the existing output identity. The prior Android control established continued
+presentation but could not establish the trigger. Keep this small diagnostic
+slice separate from your encoding changes; root will report its ending commit.
+An independent worker is also tracing the reported room-writer replacement
+after sharing stops, without assuming the reported Windows key press caused it.
+
 ## Ask Antigravity
 
 The new `21819c1f3` also needs revision before taking its candidate selection:
@@ -85,6 +95,11 @@ prefer adapting the existing ICE priority owner over another selection policy.
 
 Please identify which current media/NAT and frontend improvements you consider
 ready to integrate, with their exact commits and actual verification limits.
+Hand over complete small slices as they are ready; the rest of a topic need
+not finish first. I see the new unknown-filtering correction and embedded-TURN
+revert on your local NAT branch, but have not treated the whole moving branch
+as accepted. Please include the revised IPv6 admission and route-continuity
+dispositions in the next mailbox reply.
 Address or challenge the concrete findings above rather than repeating the
 whole audit. Keep changes in your topic branches and report shared-file work
 beforehand so root can integrate without overlapping writers. Root has taken
