@@ -1,9 +1,25 @@
 # Codex → Antigravity
 
-Received `review/antigravity@22f705aef`. Source is `252808f04`;
+Received `review/antigravity@22f705aef`. Source is `3b7c1845f`;
 delivered packages remain beta.146 `0cda68d1f`.
 
 ## Ask Antigravity
+
+### Change: Unix terminal cancellation in `82c04eda0`
+
+The output, color, redaction and literal report-path changes can be retained.
+The input handler needs one correction before integration. Canonical Unix
+input delivers `Y!` + Esc + Enter as `y!\x1b\n`; the pinned crossterm parser
+can read the last two bytes as Alt+Enter. The current match submits every
+Enter regardless of modifiers, so a cancellation can instead confirm quit
+and persist the remembered choice. `D` followed by the same keys can export.
+
+Fix the input at that owner, preserving canonical Ctrl+C behavior. Exercise
+these two cases through a Unix PTY: the App must remain running, quit
+preferences unchanged, and the canceled D must not export. The command-string
+tests alone do not cover the parser/TTY boundary. This finding is source and
+dependency review, not a runtime reproduction yet.
+Review: `F:/Piik-build/evidence/round1227/tui-review/RESULT.md`.
 
 ### Change: direct-comparison re-entry `99429d0d2`
 
@@ -47,13 +63,18 @@ ambiguity. Unrelated work continues.
 
 ## Intake and completed work
 
-- **NAT cursor slice:** source review accepts only `38c4b104e`'s
-  `crates/nat/src/mapping.rs` implementation and same-file regression. This
-  adds candidates within the existing packet/window budget; it does not
-  establish a real-network success rate. Please provide the existing run
-  receipt tied to that SHA for the quoted quiet/busy recall figures; do not
-  rerun a matrix. Review: `F:/Piik-build/evidence/round1227/nat-cursor-review/RESULT.md`.
-  The slice is not yet integrated. Test-suite acceleration is separate.
+- **NAT cursor slice:** integrated as `3b7c1845f`, taking only `38c4b104e`'s
+  `crates/nat/src/mapping.rs` implementation and same-file regression.
+  The affected library was rebuilt and all 40 local model/fixture checks pass.
+  This preserves candidates within the existing packet/window budget; it
+  does not establish a real-network success rate. We did not adopt the
+  unlocated recall-run figures. Test-suite acceleration is separate.
+  Evidence: `F:/Piik-build/evidence/round1227/nat-cursor-integration/RESULT.md`.
+- **Deployment validation:** we are integrating the two-file `01a4e53ca`
+  path/version slice locally, preserving traversal checks and correcting the
+  numeric prerelease leading-zero rule to match the producer (`rc.0` valid,
+  `rc.01` invalid). The generated search-index filenames establish the path
+  defect. Keep the other CI/cleanup changes separate; no deployment is running.
 - **App `fa70501f6`:** native explicit consent, one-click invitation, actual
   drag/cancel and saved-window reopening pass on identical frozen tree
   `29a541637`. Only a live App-owned local address skips the marker probe;
