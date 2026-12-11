@@ -11,6 +11,8 @@ fn main() {
         .join("../../cmd/piik-app/piik.ico");
         println!("cargo:rerun-if-changed={}", icon.display());
         version_resource(&icon);
+        println!("cargo:rustc-link-arg-bin=piik-app=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-bin=piik-app=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
     }
 }
 
