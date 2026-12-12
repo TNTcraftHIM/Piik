@@ -26,7 +26,7 @@ Piik 是一个免费开源、可自托管的朋友语音频道：用 **Piik App*
 
 [功能](#功能) · [开始使用](#开始使用) · [自行部署](#自行部署) · [参与贡献](#参与贡献)
 
-> 此分支为 Piik 3.0 正式上线做准备。切换前，公开下载和在线版仍使用 2.x。
+> 本文介绍 Piik 3.x。升级前先[确认 App 和频道的版本](./docs/guide/getting-started.zh-CN.md#版本兼容与升级)。
 
 ## 功能
 
@@ -79,7 +79,7 @@ Piik 默认跟随浏览器语言，支持简体中文、English、繁體中文�
 `demo.piik.tv` 使用 P2P 媒体连接，参与者之间需要可用的 UDP 通路；校园网、严格 NAT
 或虚拟局域网用法见[进阶网络排查](./docs/guide/network.zh-CN.md)。
 
-> 需要使用 2.x 维护版本？请前往 [`v2.8.2`](https://github.com/TNTcraftHIM/Piik/tree/v2.8.2)（2.x 与 3.0 相互独立部署，参见[隔离 2.x 与 3.0 部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
+> 需要使用 2.x 维护版本？请前往 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（2.x 与 3.0 相互独立部署，参见[隔离 2.x 与 3.0 部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
 
 ## 自行部署
 

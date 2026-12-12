@@ -1047,7 +1047,7 @@ export const ja = {
   "client.launch.existingAddressHint": "この HTTPS アドレスを上のローカル転送先に転送してください。",
   "client.launch.forwardTarget": "ローカルの転送先",
   "client.launch.forwardPortHint": "ポートを変更した場合は、プロキシの転送先も更新してください。",
-  "client.launcher.eyebrow": "無料で使えるオープンソースの画面共有",
+  "client.launcher.eyebrow": "友だちと話せる無料のオープンソース通話アプリ",
   "client.launcher.headlineFirst": "いいもの、",
   "client.launcher.headlineLast": "一緒に見よう。",
   "client.launcher.description": "画面を共有して、友だちを招待しよう。",

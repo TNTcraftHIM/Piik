@@ -1047,7 +1047,7 @@ export const zhHant = {
   "client.launch.existingAddressHint": "請將這個 HTTPS 網址轉發到上方的本機目標。",
   "client.launch.forwardTarget": "本機轉發目標",
   "client.launch.forwardPortHint": "更改連接埠後，請同步更新代理的轉發目標。",
-  "client.launcher.eyebrow": "免費開源的螢幕共享",
+  "client.launcher.eyebrow": "免費開源的朋友語音頻道",
   "client.launcher.headlineFirst": "來，看點",
   "client.launcher.headlineLast": "好康的。",
   "client.launcher.description": "開個房間，叫朋友來一起看。",

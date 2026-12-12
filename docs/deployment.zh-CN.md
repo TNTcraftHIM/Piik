@@ -4,7 +4,7 @@
 
 本文档负责常规的不可变 Server 发布流程。Rust 运行时的环境变量见[服务端启动说明](../crates/server/README.md#run)；[systemd](../deploy/systemd/piik.service.example) 与[容器](../deploy/container/compose.yaml)示例均读取这套配置。生产环境的精确版本身份由不可变发布描述文件（release descriptor）、运行时 `REVISION` 文件及部署记录决定。
 
-当前分支打包独立的 Rust 3.0 运行时。仓库内的 `release-server.sh` 用于更新已有的 Rust 部署（裸机 nginx 或 Caddy、nftables 防火墙及应用端口 8787）。从 2.x 切换到 3.0 属于单独的发布阶段。若使用其他反向代理、防火墙管理方、应用端口或首次安装，请准备对应范围的初始化或更新脚本，不要把该包装脚本视为通用工具。脚本中的防火墙校验会在忽略流量计数器的前提下比对 nftables 规则集，不依赖特定表名。其他防火墙写入方需避开切换窗口协调操作。参见 [nft 输出选项](https://netfilter.org/projects/nftables/manpage.html)。
+本文适用于 Piik Server 3.0。仓库内的 `release-server.sh` 用于更新已有的 Rust 部署（裸机 nginx 或 Caddy、nftables 防火墙及应用端口 8787）。从 2.x 升级时，请先[单独部署 3.0](#隔离-2x-与-30-部署)。若使用其他反向代理、防火墙管理方、应用端口或首次安装，请准备对应范围的初始化或更新脚本，不要把该包装脚本视为通用工具。脚本中的防火墙校验会在忽略流量计数器的前提下比对 nftables 规则集，不依赖特定表名。其他防火墙写入方需避开切换窗口协调操作。参见 [nft 输出选项](https://netfilter.org/projects/nftables/manpage.html)。
 
 ## 以频道所有者身份打开频道
 

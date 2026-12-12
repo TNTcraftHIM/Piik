@@ -48,7 +48,7 @@ export const pages = [
 });
 
 export const repository = 'https://github.com/TNTcraftHIM/Piik';
-export const documentationBranch = 'feat/channel-prototype';
+export const documentationBranch = 'main';
 
 // Repository readers switch translations below the title. On the website the header owns this control.
 export function documentBody(markdown, source) {

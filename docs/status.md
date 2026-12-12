@@ -5,8 +5,8 @@ Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
 
 ## 3.0 Internal Beta
 
-The locally delivered beta.149 Windows x64 App, Linux x64 Server and universal
-Android test APK share frozen revision `25642f59c` and the same Web bundle.
+The locally delivered beta.150 Windows x64 App, Linux x64 Server and universal
+Android test APK share revision `36e42e875` and the same Web bundle.
 They use one Rust core shared by Server, Native and
 Browser/WASM, and one Web UI, on `feat/channel-prototype`.
 [Architecture](./adr/0016-shared-rust-core.md)
@@ -62,8 +62,8 @@ The [Server/App reference](../crates/server/README.md),
 ## Accepted Release Contract
 
 Published 2.x compatibility is owned by the
-[maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md#accepted-release-contract)
-and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/versioning.md).
+[maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/status.md#accepted-release-contract)
+and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
 The 3.0 candidate uses the product-version handshake. Its first public baseline
 is defined in the versioning standard; the [release cutover](./todo.md#first-public-30-release)
 remains open.
@@ -83,4 +83,4 @@ share one room layout and activity lifecycle. Full is the default.
 setup and [deployment](./deployment.md) owns packaging and rollout.
 
 Published Demo/private services, website delivery and mirrors remain on the
-maintenance line. [Published deployment index](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md#deployment)
+maintenance line. [Published deployment index](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/status.md#deployment)

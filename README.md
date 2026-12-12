@@ -29,7 +29,7 @@ and friends join right in their browsers with no accounts or installs.
 
 [Features](#features) · [Get started](#get-started) · [Self-hosting](#self-hosting) · [Contributing](#contributing)
 
-> This branch prepares Piik 3.0. The public demo and downloads still use 2.x until cutover.
+> This guide covers Piik 3.x. [Match your App to the channel](./docs/guide/getting-started.md#version-compatibility-and-upgrades) before upgrading.
 
 ## Features
 
@@ -87,7 +87,7 @@ Browser capture, microphone access, and remote control require HTTPS or
 need a usable UDP path between participants; for campus networks, strict NAT, or
 virtual LANs, see [Advanced network checks](./docs/guide/network.md).
 
-> Looking for the 2.x maintenance release? See [`v2.8.2`](https://github.com/TNTcraftHIM/Piik/tree/v2.8.2) (2.x and 3.0 run separately; see [keeping 2.x and 3.0 installations separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
+> Looking for the 2.x maintenance release? See [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0) (2.x and 3.0 run separately; see [keeping 2.x and 3.0 installations separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
 
 ## Self-hosting
 

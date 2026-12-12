@@ -11,7 +11,7 @@ import { ChannelExternalInput, ConnectionField } from "../channel/components/Cha
 import "./channel-integration-preview.css";
 
 const textCommand = 'node --import tsx crates/browser/examples/text-participant.ts --url wss://YOUR_CHANNEL_HOST/channel --origin https://YOUR_CHANNEL_HOST --room YOUR_ROOM_ID --name "Build notices"';
-const textExample = "https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/crates/browser/examples/README.md";
+const textExample = "https://github.com/TNTcraftHIM/Piik/blob/main/crates/browser/examples/README.md";
 const obsKey = "EXAMPLE_ONLY.whip.input_permit";
 const obsEndpoint = "https://inert.example/whip/owned-input";
 

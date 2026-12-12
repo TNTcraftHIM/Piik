@@ -71,7 +71,7 @@ A declined reaction does not undo the already-confirmed reply.
 `support-bot.ts` runs Piika as an ordinary room participant. Select Piika in
 the room's mention picker, or reply to one of its messages with the reply
 notification enabled. Piika quotes your message once with screen-sharing,
-picture and sound tips and a link to the Piik 3.0 test guide. Mentions and reply
+picture and sound tips and a link to the Piik guide. Mentions and reply
 notifications match the participant's ID. Typing `@Piika` by itself does not
 trigger the FAQ. The handler only listens to new live messages.
 

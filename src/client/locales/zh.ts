@@ -1061,7 +1061,7 @@ export const zh = {
   "client.launch.existingAddressHint": "请将这个 HTTPS 地址转发到上方的本机目标。",
   "client.launch.forwardTarget": "本机转发目标",
   "client.launch.forwardPortHint": "更改端口后，请同步更新代理的转发目标。",
-  "client.launcher.eyebrow": "免费开源的屏幕共享",
+  "client.launcher.eyebrow": "免费开源的朋友语音频道",
   "client.launcher.headlineFirst": "来，看点",
   "client.launcher.headlineLast": "好康的。",
   "client.launcher.description": "开个房间，叫朋友来一起看。",

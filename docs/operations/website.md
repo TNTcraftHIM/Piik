@@ -20,11 +20,13 @@ The separate `stun.piik.tv` hostname stays DNS-only for direct UDP connectivity.
 
 GitHub Pages hosts the website's
 [static HTML, CSS and JavaScript](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages).
-The Demo runs the published 2.x room service, WebSocket signaling and UDP STUN
-on the separate US server. Its configuration, Caddy cache policy and updates
-belong to the maintenance line's
-[Demo runbook](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/website.md#public-demo-configuration).
-After a separate 3.0 installation, use the [Caddy mode of the 3.0 updater](../deployment.md#atomic-cutover).
+The Demo runs on a separate US server. Keep the
+[2.x service](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/website.md#public-demo-configuration)
+and its data intact while [staging 3.0 separately](../deployment.md#keep-2x-and-30-installations-separate).
+Use the [Demo preset](../../deploy/systemd/piik-demo.conf.example) with
+`piik3.service`. Verify an invitation, chat, voice and a received picture
+before routing visitors to it. Later 3.x updates use the
+[Caddy mode of the updater](../deployment.md#atomic-cutover).
 
 ### Managed Hosting Assessment
 
@@ -234,8 +236,10 @@ and issues; AtomGit is only a download mirror.
    Actions publishing does not need a `CNAME` file in the source tree.
 4. Accepted main pushes run CI first; success triggers **Website**, which checks
    out that CI run's exact commit. Manual dispatch uses its selected `main` commit.
-   Before publishing, both paths skip a build that is no longer current main;
-   dispatch again for the latest commit when needed. The separate AtomGit mirror
+   Both paths skip deployment if the checkout is behind main or the latest
+   public GitHub download belongs to another major. If publication was held,
+   verify the Demo and downloads, then dispatch Website on current main.
+   The separate AtomGit mirror
    workflow does not gate Website deployment. Download links resolve through each provider, so
    publishing a package or retrying its mirror needs no link refresh.
    Only `build/site/` is uploaded; website work does not package App/Server.

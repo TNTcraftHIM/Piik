@@ -39,16 +39,19 @@ still require correction before release.
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
   Exercise the Rust release jobs and align the homepage, help, downloads and
-  Demo with the published packages. Build a matching App/Server/Web candidate
-  for the owner's review of the first share. Close public-entry and in-place
-  storage-upgrade acceptance on that final baseline, retaining identities,
-  room authority and history; publish the actual 2.x-to-3.0 upgrade steps and
-  incompatible combinations. Ending 2.x maintenance is not decided.
+  Demo with the published packages. Review the first share with the owner.
+  Verify public entry and carry the [upgrade evidence](./verification-status.md#current-evidence)
+  forward only where the candidate's storage, authority and interfaces still match.
+  Publish the 2.x-to-3.0 steps, including how to keep existing 2.x containers
+  on their installed version. Ending 2.x maintenance is not decided.
 
 ## Now
 
 ### Engineering and delivery
 
+- [ ] **Windows capture cadence.** Compare the [low capture rate](./verification-status.md#current-evidence)
+  on a physical display and a virtual display with the same moving window.
+  Check the system capture rate before attributing losses to encoding or delivery.
 - [ ] **Windows send pressure during sharing.** Repeat the matched Windows to
   Android run with the current Auto codec policy and UDP buffer change. Compare
   selected-path send errors, per-layer rates, incoming loss and visible freezes

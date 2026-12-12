@@ -131,6 +131,8 @@ export const sectionAnchors = {
   "frp.md": [
     ["use-frp-for-a-fixed-public-piik-site-address", "用-frp-给-piik-设置固定公网地址", ["use-frp-for-a-fixed-public-piik-address", "用-frp-给-piik-设置固定公网地址"]],
     ["get-a-public-address", "取得公网地址"],
+    ["sakurafrp", "sakurafrp樱花映射", ["sakurafrp-樱花映射", "sakurafrp樱花映射"]],
+    ["self-hosted-frps", "自建-frps"],
     ["set-the-site-address-in-piik", "在-piik-中设置站点地址", ["set-the-public-address-in-piik", "在-piik-中设置公网地址"]],
     ["desktop-app", "桌面-app"],
     ["existing-server", "已部署的-server"],

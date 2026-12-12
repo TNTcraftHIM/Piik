@@ -1,7 +1,6 @@
 # Piik App
 
-本页适用于提供给测试者的 3.0 内测 App。公开下载和在线 Demo 仍是 2.x，
-使用这些版本时请看 [2.x App 参考](https://github.com/TNTcraftHIM/Piik/blob/v2.8.0/cmd/piik-app/README.zh-CN.md)。
+本页介绍 Piik App 3.x。使用 2.x 时，请看 [2.x App 说明](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/cmd/piik-app/README.zh-CN.md)。
 
 [English](./README.md) · 简体中文 · [上手指南](../../docs/guide/getting-started.zh-CN.md)
 
@@ -10,17 +9,15 @@ Piik App 可以运行你们的频道、在网页关闭后继续托管房间，
 
 ## 运行程序包
 
-使用本次测试提供的对应平台程序包：
-
 - **Windows**：完整解压 ZIP，保留 `piik-app.exe` 旁的 `web/` 和 `runtime/`，再打开程序。
-- **Android**：安装测试 APK 后打开 Piik。同一测试渠道更新时保留 App 数据，步骤见[上手指南](../../docs/guide/getting-started.zh-CN.md#用-piik-app-分享)。
-- **Linux／macOS（提供相应测试包时）**：保留完整程序包；Linux 运行 `./piik-app`，macOS 打开 `Piik App.app`。
+- **Android**：安装 APK 后打开 Piik App。
+- **Linux／macOS**：保留完整程序包；Linux 运行 `./piik-app`，macOS 打开 `Piik App.app`。
   平台要求与实机覆盖见 [Native 说明](../../crates/native/README.md)和[验证范围](../../docs/verification-status.md)（英文）。
 
 Windows 和 Android 默认在 Piik 窗口中通过系统 WebView 打开启动页，Linux 和 macOS 使用系统浏览器。
 Windows 运行 `.\piik-app.exe --browser` 可选择浏览器；系统 WebView 不可用时也会改用浏览器。
 电脑上的浏览器没有自动打开时，手动打开终端显示的 **App 启动页**地址。
-使用服务期间保持 App 运行。macOS 拦截相应测试包时，按 [Mac 打开说明](../../docs/guide/troubleshooting.zh-CN.md#如果-macos-阻止打开-piik-app)处理。
+使用服务期间保持 App 运行。macOS 阻止打开 App 时，按 [Mac 打开说明](../../docs/guide/troubleshooting.zh-CN.md#如果-macos-阻止打开-piik-app)处理。
 
 ## 运行模式
 
@@ -49,10 +46,10 @@ Windows 运行 `.\piik-app.exe --browser` 可选择浏览器；系统 WebView �
 
 ## 加入或创建房间
 
-到朋友那里时，在浏览器打开对方的完整 **3.0** 邀请即可。
+到朋友那里时，在浏览器打开对方的完整邀请即可。
 启动自己的 App 频道会进入另一处空间，不会加入或接管朋友的频道。
 
-打开自己的或其他 **3.0** 频道，点击**创建房间**，留意表单中的托管说明：
+打开自己的或其他频道，点击**创建房间**，留意表单中的托管说明：
 
 - **由 App 托管**：连接的 App 保存房间。关闭当前网页后，只要 App 继续运行，房间就继续可用。
 - **由此网页托管**：浏览器保存房间，关闭该页后暂停托管；之后连接 App 不会自动迁移这个房间。
@@ -63,7 +60,7 @@ Windows 运行 `.\piik-app.exe --browser` 可选择浏览器；系统 WebView �
 
 ### 已授权频道
 
-搭配已有 **3.0** 频道使用时：
+搭配已有频道使用时：
 
 1. 保持 App 运行，在频道页面点击 **App → 打开 App 页面**。
 2. 在本机确认页核对完整网址，点击**允许使用**；浏览器询问本地网络权限时允许访问。
@@ -111,18 +108,15 @@ Browser 托管房间使用该浏览器在这个网址下的存储，清除它可
 
 ## 升级
 
-使用本次 3.0 内测提供的新版程序包，保留内附的网页界面。
-如果提示更新，请参阅[版本排障指南](../../docs/guide/troubleshooting.zh-CN.md#如果-app-和网页版本不兼容)。
+升级前先看[版本兼容与升级](../../docs/guide/getting-started.zh-CN.md#版本兼容与升级)，确认新版 App 能连接你使用的频道。
+内测版请按随包说明更新，不要用公开版直接覆盖内测版。
 
-1. 保存需要的备份，结束传输和个人活动。
-2. 正常关闭 App。电脑上把完整新版解压到新目录，让旧版仍可打开它保存的数据；Android 使用同一测试渠道的新版覆盖安装。
-3. 使用原应用数据目录启动；邀请地址变化后，再发送当前链接。
+更新同一主版本的公开版时，先[备份数据](#数据与备份)，结束传输和通话，正常退出 App。
+电脑上将完整新版解压到新目录，保留随包的网页界面。Android 上用同一安装渠道的新版 APK 覆盖安装，保留 App 数据。
+重启后，若地址有变，请重新发送邀请。
 
-提示 `unsupported_storage_version` 或 `unsupported_domain_checkpoint` 时，
-按[存储格式排查](../../docs/guide/troubleshooting.zh-CN.md#app-提示-unsupported_storage_version)
-及该内测包附带的说明处理。
-
-启动页会检查已发布版本并链接版本说明。当前内测应按收到的测试包与说明升级，不要改装成另一个公开渠道。
+如果提示 `unsupported_storage_version` 或 `unsupported_domain_checkpoint`，
+请按[存储格式排查](../../docs/guide/troubleshooting.zh-CN.md#app-提示-unsupported_storage_version)处理。
 
 ## 问题排查
 

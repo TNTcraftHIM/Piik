@@ -9,10 +9,10 @@ is described in [Server startup](../crates/server/README.md#run);
 identity is owned by the immutable release descriptor, runtime `REVISION`, and
 deployment record.
 
-This branch packages the isolated Rust 3.0 runtime. The tracked
+This guide covers the 3.0 Server.
 `release-server.sh` updates an existing Rust deployment with bare-metal nginx or Caddy,
-nftables, and application port 8787. The 2.x-to-3.0 cutover is a separate release
-phase. Another proxy, firewall owner, application port or first installation needs its own scoped
+nftables, and application port 8787. Moving from 2.x needs a [separate installation](#keep-2x-and-30-installations-separate).
+Another proxy, firewall owner, application port or first installation needs its own scoped
 bootstrap/updater; do not call this wrapper generic.
 Its firewall check compares the nftables ruleset without traffic counters; it
 does not depend on a particular table name. Coordinate other firewall writers

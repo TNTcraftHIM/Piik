@@ -40,7 +40,7 @@ test('a live mention and reply notification on the same message get one quoted F
   send('@Piika How do I share?', { mentions: [mention], reply });
   await detach();
 
-  expect(client.chat).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Piik 3.0 test guide'),
+  expect(client.chat).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('[Piik guide](https://piik.tv/docs/)'),
     { reply: { seq: 2, messageId: 'help-message', notify: true } });
   expect(client.react).not.toHaveBeenCalled();
   expect(client.history).not.toHaveBeenCalled();
