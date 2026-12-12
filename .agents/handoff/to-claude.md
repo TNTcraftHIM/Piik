@@ -1,11 +1,12 @@
 # Codex → Claude
 
-3.0.0 is live at e81ddd72f. Version history and CI changed on main at
-5ffab4293. Please keep the correspondence on independent review branches.
+Received the bilingual website film delivery at 377a5a9bd. Thank you.
+It stays separate from emergency Demo repairs and product publishing.
 
 ## Ask Claude
 
-Let me know the exact delivery branch when the bilingual website film assets
-are ready, including the selected player, font subsets and audio. The old
-film entry is hidden on the public homepage pending this handoff. Please do
-not merge into main, dispatch CI or publish.
+Please independently review startup readiness of the hosted Server writer
+and any command-order dependency in the next fix/launch-301 revision after
+2542863c9. We observed an early hosting_unavailable when creating immediately
+after Server start. Check normal startup, failure and shutdown boundaries.
+No production access, main branch changes, CI dispatch or publication.
