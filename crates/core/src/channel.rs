@@ -62,6 +62,7 @@ pub(crate) enum ConversationDelivery {
 pub(crate) enum HostStateChange {
     #[default]
     None,
+    Readers,
     ServiceRelay,
     All,
 }
@@ -1955,7 +1956,20 @@ impl Channel {
         room.binding_mut().unwrap().unadmitted = unadmitted;
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        let unchanged_projection = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
+        let previous = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
+        // Voice is visible to every reader, including people who are not in the call.
+        // Compare the rest of the projection as a whole so new fields default to a full update.
+        let mut change = HostStateChange::All;
+        if let Some(mut previous) = previous {
+            let next = room.projection().unwrap();
+            let voice_changed = previous.voice != next.voice;
+            if voice_changed { previous.voice.clone_from(&next.voice); }
+            if previous == *next {
+                change = if voice_changed { HostStateChange::Readers }
+                    else if restoring_routes { HostStateChange::ServiceRelay }
+                    else { HostStateChange::None };
+            }
+        }
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {
@@ -1963,7 +1977,7 @@ impl Channel {
         }
         // Even an unchanged writer projection must reconcile: other room views
         // and the shared connection plan may still advance in this turn.
-        let unchanged = (unchanged_projection && !invalidated).then(|| (
+        let shared = (!matches!(change, HostStateChange::All) && !invalidated).then(|| (
             self.transports.clone(),
             self.shared_forwarding.clone(),
             self.remote.values().map(|room| room.projection().cloned()).collect::<Vec<_>>(),
@@ -1971,20 +1985,12 @@ impl Channel {
         self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.summary_changed = summary_changed;
-        let changed = unchanged.as_ref().is_none_or(|(transports, groups, projections)| {
+        let changed = shared.as_ref().is_none_or(|(transports, groups, projections)| {
             transports != &self.transports
                 || groups != &self.shared_forwarding
                 || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
         });
-        // With the same projection and shared plan, restoring routes only
-        // restores the service relay field in the reader's full snapshot.
-        accepted.state_change = if changed {
-            HostStateChange::All
-        } else if restoring_routes {
-            HostStateChange::ServiceRelay
-        } else {
-            HostStateChange::None
-        };
+        accepted.state_change = if changed { HostStateChange::All } else { change };
         // A room output can grant access to an already confirmed pair in another room.
         // A suspended planning scope likewise becomes visible on its covering output.
         let current_scope = self.remote[id]

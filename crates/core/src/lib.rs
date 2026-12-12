@@ -463,12 +463,7 @@ impl Authority {
                     if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
                         // Full snapshots carry the history head for every reader, even outside the room.
                         self.publish_input_states(&mut effects);
-                        self.broadcast_state(|channel, session| {
-                            matches!(session.snapshot_form, SnapshotForm::Full)
-                                && channel.remote[&room_id].projection()
-                                    .and_then(|room| room.views.get(&session.id))
-                                    .is_some_and(RoomRecipient::reads)
-                        }, &mut effects);
+                        self.broadcast_readers(&room_id, &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -936,6 +931,7 @@ impl Authority {
             self.publish_input_states(effects);
             match accepted.state_change {
                 channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
+                channel::HostStateChange::Readers => self.broadcast_readers(room_id, effects),
                 channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
                     matches!(session.snapshot_form, SnapshotForm::Full)
                         && channel.remote[room_id].projection().is_some_and(|room|
@@ -974,6 +970,15 @@ impl Authority {
     fn broadcast(&mut self, except: Option<Uuid>, effects: &mut Effects) {
         self.publish_input_states(effects);
         self.broadcast_state(|_, session| Some(session.id) != except, effects);
+    }
+
+    fn broadcast_readers(&mut self, room_id: &str, effects: &mut Effects) {
+        self.broadcast_state(|channel, session| {
+            matches!(session.snapshot_form, SnapshotForm::Full)
+                && channel.remote[room_id].projection()
+                    .and_then(|room| room.views.get(&session.id))
+                    .is_some_and(RoomRecipient::reads)
+        }, effects);
     }
 
     fn broadcast_state(&mut self, include: impl Fn(&Channel, &identity::Session) -> bool, effects: &mut Effects) {

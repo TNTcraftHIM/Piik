@@ -2201,6 +2201,49 @@ fn presence_follows_current_read_access_across_devices_and_directory_queries() {
 }
 
 #[test]
+fn voice_updates_reach_every_reader_without_rebuilding_unrelated_snapshots() {
+    use piik_core::{wire::RoomCreationPolicy, StandbyScope};
+    use std::collections::BTreeSet;
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    let [writer, reader, outsider, text] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+    let (_, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    admit(&mut net, outsider, json!({"type":"join","name":"Visitor"}));
+    command(&mut net, text, json!({"type":"join","name":"Text","credential":credential,
+        "snapshotForm":"conversation","canUsePeerTransport":false}));
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    command(&mut net, writer, json!({"type":"browse","roomId":id,"active":true}));
+    let mut voice = |joined, muted| command(&mut net, writer, json!({
+        "type":"voice","roomId":id,"joined":joined,"muted":muted,"deafened":false,"requestId":"voice"
+    }));
+    voice(true, false);
+    for joined in [true, false] {
+        let update = voice(joined, true);
+        let mut recipients = BTreeSet::new();
+        for (to, event) in &update.events {
+            match event {
+                Event::State { state } => {
+                    assert_eq!(state.voice.len(), usize::from(joined));
+                    assert!(state.voice.iter().all(|v| v.muted));
+                    recipients.insert(*to);
+                }
+                Event::ConversationState { .. } => panic!("conversation snapshots carry no voice"),
+                _ => {}
+            }
+        }
+        assert_eq!(recipients, BTreeSet::from([writer, reader]));
+        assert_eq!(update.events.iter().filter(|(to, event)| *to == writer && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "voice")).count(), 1);
+    }
+}
+
+#[test]
 fn only_losing_a_confirmed_pair_delays_a_pending_voice_publication() {
     use piik_core::wire::Request;
     for (participating, confirmed, replace, fail) in [

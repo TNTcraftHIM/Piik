@@ -815,15 +815,14 @@ impl RemoteRoom {
         self.pause()
     }
 
-    /// Apply a validated host output at this revision. Returns whether the previous
-    /// read policy was current and the projection unchanged. Permissions this Domain does
-    /// not know are not installed.
+    /// Apply a validated output and return the previous view for comparison
+    /// only if its read policy was current.
     pub(crate) fn apply_output(
         &mut self,
         revision: u64,
         mut next: RoomProjection,
         scoped_identity: Option<&crate::identity::Identity>,
-    ) -> bool {
+    ) -> Option<RoomProjection> {
         for view in next.views.values_mut() {
             view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
         }
@@ -836,7 +835,6 @@ impl RemoteRoom {
         if let Some(previous) = &self.projection {
             next.advance_history(previous.last_message_seq);
         }
-        let unchanged = read_policy_current && self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
         // The first scoped projection can confirm a grant before it includes
@@ -861,8 +859,7 @@ impl RemoteRoom {
                             .any(|plan| plan.receiving || plan.source_id == Some(*id))))
                 .then_some(*id)
             }));
-        self.projection = Some(next);
-        unchanged
+        self.projection.replace(next).filter(|_| read_policy_current)
     }
 
     pub(crate) fn planning_sessions(
