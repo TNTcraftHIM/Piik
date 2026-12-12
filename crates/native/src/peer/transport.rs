@@ -228,6 +228,15 @@ impl UdpIo {
         if state.recv_buffer_size((&socket).into()).unwrap_or(0) < 2 * 1024 * 1024 {
             let _ = state.set_recv_buffer_size((&socket).into(), 2 * 1024 * 1024);
         }
+        // Winsock can reject a burst with WSAEWOULDBLOCK before the SDK's next
+        // pacing turn. Keep larger caller buffers and avoid blocking the shared pump.
+        #[cfg(windows)]
+        {
+            const SEND_BUFFER: usize = 256 * 1024;
+            if state.send_buffer_size((&socket).into()).is_ok_and(|size| size < SEND_BUFFER) {
+                let _ = state.set_send_buffer_size((&socket).into(), SEND_BUFFER);
+            }
+        }
         Ok(Self { socket, state, #[cfg(test)] read_fault: AtomicU8::new(0) })
     }
     fn local_addr(&self) -> std::io::Result<SocketAddr> {

@@ -30,7 +30,7 @@ use wry::{
 };
 
 const DOCUMENT: &str = include_str!("../../../../src/client/ui/native-permission.html");
-const BRAND_MARK: &str = include_str!("../../../../public/favicon.svg");
+const BRAND_MARK: &str = include_str!("../../../../src/client/ui/brand-mark.svg");
 const BUTTONS: &str = include_str!("../../../../src/client/components/living/button.css");
 const CHECKBOX: &str = include_str!("../../../../src/client/ui/checkbox.css");
 const PANEL: &str =

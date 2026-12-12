@@ -129,7 +129,7 @@ function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disa
   const { name, icon, access, hidden, password, removePassword } = value;
   const id = useId();
   return <>
-    <ChannelIdentityFields name={name} icon={icon} label={t("room.settings.name")} nameRef={nameRef}
+    <ChannelIdentityFields name={name} icon={icon} label={t("room.settings.name")} nameRef={nameRef} selectInitialName={!room}
       roomPicture={{ value: value.picture === undefined ? room?.picture ?? null : value.picture, onChange: picture => change({ picture }) }}
       disabled={disabled} onName={name => change({ name })} onIcon={icon => change({ icon })} imageBusy={imageBusy} onImageBusyChange={onImageBusyChange} />
     {inviteOnly ? <p>{t(roomAccessNoteKey("invite_only"))}</p> : <>
@@ -166,10 +166,6 @@ type RoomCreationState = {
   inspecting: boolean;
   creating: boolean;
 };
-
-const emptyRoomCreation = (): RoomCreationState => ({
-  draft: roomDraft(), imageBusy: false, copy: null, inspecting: false, creating: false,
-});
 
 function RoomCreationForm({ formId, channel, inviteOnly, creation, disabled, canLoadCopy, canSave, onChange, onImageBusyChange, onRemoveCopy, onInspectCopy, onSave }: {
   formId: string; channel: ChannelController; inviteOnly: boolean; creation: RoomCreationState;
@@ -221,11 +217,16 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
   const showCreateForm = !completed && creationPolicy !== "owner_only";
   const { error, run } = useSettingsAction(showCreateForm, owner);
   const formScope = showCreateForm ? owner : null;
-  const [creation, setCreation] = useState(emptyRoomCreation);
+  const newCreation = (): RoomCreationState => ({
+    draft: { ...roomDraft(), name: channel.self
+      ? t("room.create.defaultName", { name: memberName(channel.self.id, channel.self.name) }) : "" },
+    imageBusy: false, copy: null, inspecting: false, creating: false,
+  });
+  const [creation, setCreation] = useState(newCreation);
   const [creationScope, setCreationScope] = useState(formScope);
   if (creationScope !== formScope) {
     setCreationScope(formScope);
-    setCreation(emptyRoomCreation());
+    setCreation(newCreation());
   }
   const setImageBusy = useCallback((imageBusy: boolean) =>
     setCreation(previous => previous.imageBusy === imageBusy ? previous : { ...previous, imageBusy }), []);

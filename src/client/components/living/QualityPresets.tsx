@@ -217,7 +217,7 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
   const controls = [
     { name: "maxFramerate", label: "host.advanced.framerate", icon: "frames",
       inputHint: "host.video.inputHint",
-      value: value.maxFramerate, min: MIN_VIDEO_FRAMERATE, max: fpsMax, step: 1, unit: "fps",
+      value: value.maxFramerate, min: MIN_VIDEO_FRAMERATE, max: fpsMax, step: 1, buttonSteps: 1, unit: "fps",
       sliderMin: 15, sliderMax: 60, sliderStep: 5,
       change: (maxFramerate: number) => onChange({ maxFramerate }) },
     // The rate is a whole number of bits a second. Its least value and its step are that unit seen in Mbps,
@@ -225,7 +225,7 @@ export function VideoRateControls({ value, limits, disabled, onChange }: {
     { name: "maxBitrate", label: "host.advanced.bitrate", icon: "gauge",
       inputHint: "host.video.rateInputHint", invalid: "host.quality.invalidRate",
       value: value.maxBitrate / 1_000_000, min: MIN_VIDEO_BITRATE / 1_000_000,
-      max: limits.maxVideoBitrate / 1_000_000, step: 0.000001, stepCount: 100_000, unit: "Mbps",
+      max: limits.maxVideoBitrate / 1_000_000, step: 0.000001, buttonSteps: 100_000, unit: "Mbps",
       sliderMin: 2, sliderMax: 12, sliderStep: 0.5,
       change: (mbps: number) => onChange({ maxBitrate: Math.round(mbps * 1_000_000) }) },
   ] as const;

@@ -83,9 +83,9 @@ function ShareTitleEditor({ sharing, channel, disabled }: {
       event.preventDefault();
       void run(() => channel.setScreenTitle(sharing.id, draft.trim() || null), close);
     }} onKeyDownCapture={protectFormComposition}>
-      <label htmlFor={id}>{t("screen.shareTitle")}</label>
-      <span className="lr-input"><input id={id} value={draft} maxLength={MAX_NAME_UNITS} placeholder={automatic}
-        autoComplete="off" disabled={disabled || pending} onChange={event => setDraft(event.target.value)} aria-describedby={`${id}-help`} /></span>
+      <label className="c3-field-label" htmlFor={id}>{t("screen.shareTitle")}</label>
+      <input className="c3-input" id={id} value={draft} maxLength={MAX_NAME_UNITS} placeholder={automatic}
+        autoComplete="off" disabled={disabled || pending} onChange={event => setDraft(event.target.value)} aria-describedby={`${id}-help`} />
       <p id={`${id}-help`}>{t("screen.shareTitleHelp")}</p>
       <div className="c3-form-actions">
         <Btn icon="x" cap="common.cancel" title="common.cancel" quiet size="compact" disabled={pending} onClick={close} />

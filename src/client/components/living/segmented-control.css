@@ -100,7 +100,8 @@
   background: transparent;
   color: color-mix(in srgb, var(--ink) 68%, var(--paper));
   font-size: var(--control-label-size);
-  font-weight: 600;
+  line-height: var(--control-label-line);
+  font-weight: var(--type-weight-strong);
   transition: color var(--motion-feedback) ease, background-color var(--motion-feedback) ease, var(--control-motion);
 }
 .lr-lang button { min-width: 0; padding: 0; }

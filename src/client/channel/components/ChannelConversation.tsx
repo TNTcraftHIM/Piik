@@ -18,7 +18,7 @@ import { firstUnreadMessageId, messageAuthorName, messageDateFormats, profileAva
 import { ChannelAttachment } from "./ChannelAttachment";
 import { ChannelMessageContent } from "./ChannelMessageContent";
 import { type AttachmentLimits, type DraftFile, type ChannelAttachments, draftAttachmentIssue, fileSize } from "../attachments";
-import { ChannelRoomStart, type ChannelEntry } from "./ChannelRoomStart";
+import { ChannelRoomStart, ChatGreeting, type ChannelEntry } from "./ChannelRoomStart";
 import { ChannelContentReactions } from "./ChannelContentReactions";
 import { BackButton } from "../../components/living/primitives";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
@@ -570,7 +570,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
       <div className="c3-message-content" ref={content}>
         {!roomId ? <ChannelRoomStart entry={entry ?? { kind: "entry" }} />
           : available && history && !loadingHistory && !history.hasMore && messages.length === 0 &&
-          <p className="c3-chat-empty">{t(canSend ? "channel.roomStart.sayHello" : "channel.roomStart.noMessagesYet")}</p>}
+          <p className="c3-chat-empty">{canSend ? <ChatGreeting key={conversationScope} /> : t("channel.roomStart.noMessagesYet")}</p>}
         {history?.hasMore && <div className="c3-history-more"><ChannelAction icon="arrowUp" quiet label={t("conversation.earlier")}
           busy={loadingHistory} disabled={!available} onClick={() => {
             cancelUnreadLookup();

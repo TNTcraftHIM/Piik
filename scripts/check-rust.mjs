@@ -60,6 +60,7 @@ run(process.execPath, ["scripts/build-mpd-resolver.mjs", "--check"]);
 // Android owns a separate lock even though its runtime uses the shared Server.
 cargo("fetch", "android");
 cargo("test", "mpd");
+cargo("test", "nat");
 cargo("test", "core");
 cargo("test", "core", "--features", "sqlite");
 // Native's default capture feature needs platform SDKs; forwarding does not.

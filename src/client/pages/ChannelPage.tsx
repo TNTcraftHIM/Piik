@@ -170,12 +170,6 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const ownerDocument = useSurfaceDocument();
   const [workspaceElement, workspace] = useElementWidthLayout(() => ownerDocument?.documentElement.clientWidth ?? 640, workspaceLayout);
   const { phone, chatInBar } = workspace;
-  useLayoutEffect(() => {
-    if (!ownerDocument) return;
-    const root = ownerDocument.documentElement;
-    root.setAttribute("data-living-room", "");
-    return () => root.removeAttribute("data-living-room");
-  }, [ownerDocument]);
   const minimal = layout === "minimal";
   const bar = phone || minimal;
   const [roomListFolded, setRoomListFolded] = useState(() => readRoomPreferences("roomListFolded"));

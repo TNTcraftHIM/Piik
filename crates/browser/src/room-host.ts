@@ -143,7 +143,7 @@ function transaction<T>(db: IDBDatabase, stores: string[], mode: IDBTransactionM
   }).finally(release);
 }
 
-interface BackupMarker { seq: 0; stageId: string }
+interface BackupMarker { seq: 0; stageId: string; roomId: string }
 
 // One replaceable work slot per participant database. Interrupted work leaves
 // at most one temporary history, reused by the next operation without a GC owner.
@@ -167,7 +167,7 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
   initialize(tx: IDBTransaction): void {
     const store = tx.objectStore("backup");
     store.clear();
-    store.put({ seq: 0, stageId: this.stageId } satisfies BackupMarker);
+    store.put({ seq: 0, stageId: this.stageId, roomId: this.roomId } satisfies BackupMarker);
   }
 
   append(row: BackupHistoryRow): Promise<void> {
@@ -449,7 +449,11 @@ export class BrowserRoomHost implements HostedRoom {
       let result: HistoryResult | undefined;
       try {
         if (work.delete) {
-          await this.roomTransaction(["rooms", "messages"], "readwrite", tx => {
+          await this.roomTransaction(["rooms", "messages", "backup"], "readwrite", (tx, abort) => {
+            const backup = tx.objectStore("backup");
+            read<BackupMarker | undefined>(backup.get(0), marker => {
+              if (marker?.roomId === this.roomId) backup.clear();
+            }, abort);
             tx.objectStore("rooms").delete(this.roomId);
             tx.objectStore("messages").delete(IDBKeyRange.bound([this.roomId], [this.roomId, Infinity]));
           }, () => {}, signal);

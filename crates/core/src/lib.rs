@@ -172,6 +172,17 @@ impl Authority {
         self.channel.export_state()
     }
 
+    /// Restoring a directory cannot authorize an older copy of a room.
+    /// An unknown copy needs the creator's explicit room restore.
+    pub fn retain_room_installations_from(&mut self, current: &Self) {
+        let same_channel = self.identity() == current.identity();
+        for (id, room) in &mut self.channel.remote {
+            room.installation = current.channel.remote.get(id)
+                .filter(|known| same_channel && known.summary().creator_id == room.summary().creator_id)
+                .and_then(|known| known.installation);
+        }
+    }
+
     /// Seed a newly opened domain before admitting its first connection.
     pub fn set_room_creation_policy(&mut self, policy: wire::RoomCreationPolicy) {
         self.channel.set_room_creation_policy(policy);

@@ -618,8 +618,11 @@ Domain restore belongs to the existing App or Server service owner. It stops and
 joins its Native operators before replacing the domain's checkpoint and retiring
 old clients, then uses the restored owner key for bootstrap. Room files stay
 scoped to their domain and owner; importing another domain preserves the former
-files without registering them under the new authority. A missing room database
-remains unavailable rather than being recreated from its directory summary.
+files without registering them under the new authority. A restored directory keeps
+the last locally accepted installation for the same channel, owner, room and
+creator. An archive cannot authorize a previous installation. Without a current
+match the room stays offline until its creator explicitly restores a room backup.
+A directory summary cannot recreate missing room data.
 
 Storage commit, Domain acceptance and renewed connectivity have separate outcomes.
 A locally committed room restore without confirmed Domain acceptance reports that

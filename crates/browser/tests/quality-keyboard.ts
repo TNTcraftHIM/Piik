@@ -11,7 +11,7 @@ export function checkQualityKeyboardDraft() {
   const submitted: number[] = [];
   try {
     flushSync(() => root.render(createElement(NumberControl, {
-      value: 30, min: 15, max: 120, step: 1, unit: "fps", name: "maxFramerate",
+      value: 30, min: 15, max: 120, step: 1, buttonSteps: 1, unit: "fps", name: "maxFramerate",
       label: "Frame rate", disabled: false, className: "lr-quality-rate",
       onChange: value => submitted.push(value), children: field => field,
     })));
