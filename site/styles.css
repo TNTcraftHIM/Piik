@@ -133,6 +133,7 @@ h3 { font-size: 21px; font-weight: 700; letter-spacing: -.03em; line-height: 1.3
 #release-list b { grid-area: version; color: var(--ink); font-variant-numeric: tabular-nums; }
 #release-list time { grid-area: date; font-size: var(--type-caption-size); }
 #release-list a > span { grid-area: text; align-self: center; overflow-wrap: anywhere; }
+#release-list strong { display: block; color: var(--ink); font-weight: 650; }
 #release-list a > [aria-hidden] { grid-area: arrow; color: var(--action-text); }
 @media (max-width: 560px) {
   #release-list a { grid-template-columns: auto 1fr auto; grid-template-areas: 'version date arrow' 'text text text'; row-gap: 4px; align-items: baseline; }

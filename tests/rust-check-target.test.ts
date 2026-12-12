@@ -46,7 +46,11 @@ vi.mock("../scripts/build-web.mjs", () => ({
     expect(options.cargoTarget).toBe(process.env.CARGO_TARGET_DIR);
     return "matched-web";
   },
-  verifyCheckoutWeb: () => { throw new Error("Unexpected packaged-Web path"); },
+  verifyCheckoutWeb: (root: string, directory: string) => {
+    expect(root).toBe(process.cwd());
+    expect(directory).toBe("downloaded-web");
+    return "verified-web";
+  },
 }));
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
@@ -80,6 +84,14 @@ test.each([undefined, "x86_64-pc-windows-msvc"])(
     expect(process.stderr.write).toHaveBeenCalledWith("fixture compiler warning\n");
   },
 );
+
+test("packaging checks run the protocol against the verified shared Web", async () => {
+  setup();
+  vi.stubEnv("PIIK_WEB_DIR", "downloaded-web");
+  await import("../scripts/check-rust.mjs");
+  const protocol = build.calls.find(call => call.args[0] === "crates/server/run-browser-check.mjs");
+  expect(protocol?.env.PIIK_WEB_DIR).toBe("verified-web");
+});
 
 test.each(["missing", "failed"])("standard checks never fall back to an old executable after a %s build", async failure => {
   setup("x86_64-pc-windows-msvc");

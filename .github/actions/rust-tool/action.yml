@@ -1,0 +1,43 @@
+name: Install pinned Rust CLI
+description: Reuse a single host tool without caching Cargo state or project binaries.
+inputs:
+  tool:
+    description: cargo-about or wasm-bindgen
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+      run: |
+        case "$TOOL" in
+          cargo-about) version=0.9.3 ;;
+          wasm-bindgen) version=0.2.129 ;;
+          *) exit 1 ;;
+        esac
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v5
+      id: cache
+      with:
+        path: ${{ runner.temp }}/${{ inputs.tool }}/bin
+        key: cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.image }}-rust1.91.0-${{ inputs.tool }}-${{ steps.pin.outputs.version }}-${{ hashFiles('.github/actions/rust-tool/action.yml') }}
+    - shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        VERSION: ${{ steps.pin.outputs.version }}
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        root="$RUNNER_TEMP/$TOOL"
+        if [[ "$HIT" != true ]]; then
+          case "$TOOL" in
+            cargo-about) args=(cargo-about --features cli) ;;
+            wasm-bindgen) args=(wasm-bindgen-cli) ;;
+          esac
+          unset CARGO_TARGET_DIR
+          cargo +1.91.0 install "${args[@]}" --version "$VERSION" --locked --bin "$TOOL" --root "$root"
+        fi
+        [[ "$("$root/bin/$TOOL" --version)" == "$TOOL $VERSION" ]]
+        echo "$root/bin" >> "$GITHUB_PATH"

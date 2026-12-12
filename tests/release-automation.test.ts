@@ -229,6 +229,7 @@ describe("release automation", () => {
         "scripts/network-lab.ts", "scripts/media-gate-geometry.ts",
         "scripts/network-lab/network.ts", "scripts/network-lab/udp.ts", "scripts/network-lab/packets.ts",
         "tests/room.test.ts", ".agents/skills/ponytail/SKILL.md", ".github/workflows/website.yml",
+        ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",
         ".github/workflows/atomgit-mirror.yml", ".github/workflows/gitee-mirror.yml", "mobile/README.md", "scripts/release-mirror-source.mjs"]) {
         mkdirSync(dirname(join(root, path)), { recursive: true });
         writeFileSync(join(root, path), "Peripheral content");
@@ -283,7 +284,7 @@ describe("release automation", () => {
       const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "crates/server/src/domain.rs",
         "cmd/piik-app/piik.ico", "scripts/windows-capture-deps.mjs", "public/guide.md",
         "licenses/NOTICE.md", "LICENSE", "package-lock.json", ".go-version",
-        "scripts/check-rust.mjs", "scripts/app-package-targets.mjs", ".github/workflows/repository-hygiene.yml",
+        "scripts/check-rust.mjs", "scripts/app-package-targets.mjs",
         "new-product-input.json"];
       for (const path of inputs) {
         mkdirSync(dirname(join(root, path)), { recursive: true });

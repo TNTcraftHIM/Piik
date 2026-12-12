@@ -332,7 +332,8 @@ retries and matching deployments proceed within that scope without asking again.
 After one-time activation, a complete squash PR merged to main runs the existing
 CI pipeline. `scripts/release-version.mjs` filters unreleased first-parent
 commits by actual changed paths. Website/film, documentation, research, agent
-instructions and standalone maintenance tools do not create product versions.
+instructions, CI scheduling, tool caching and standalone maintenance tools
+do not create product versions.
 Shared product UI, runtime code, public assets, licenses, dependencies and
 packaging inputs remain eligible; unknown paths are treated as product inputs.
 The script owns the exclusion list, shared with release-note generation.

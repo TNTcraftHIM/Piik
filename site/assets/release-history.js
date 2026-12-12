@@ -21,12 +21,7 @@ function showLatest(metadata) {
   label.hidden = false;
   if (!release.headline) return;
   const heading = document.getElementById('download-headline');
-  for (const text of heading.querySelectorAll('[lang]')) {
-    const { title, description } = release.headline[text.lang];
-    text.querySelector('strong').textContent = title;
-    text.querySelector('span').textContent = description;
-    text.querySelector('span').hidden = !description;
-  }
+  heading.replaceChildren(...localized(release.headline.en, release.headline['zh-CN']));
   heading.hidden = false;
 }
 
@@ -40,10 +35,11 @@ function stableReleases(entries) {
   return [...releases.values()].sort((a, b) => rcompare(a.version, b.version));
 }
 
-// Older releases sometimes have only an unlabelled list. Link to their notes
-// instead of showing the wrong language or reusing a campaign headline.
+// Some older releases mix English and Chinese bullets without section headings.
 function introduction(body, language) {
-  const line = body?.match(new RegExp(`^### ${language}[ \\t]*\\r?\\n\\s*([^\\r\\n]+)`, 'm'))?.[1].trim();
+  const line = body?.match(new RegExp(`^### ${language}[ \\t]*\\r?\\n\\s*([^\\r\\n]+)`, 'm'))?.[1].trim()
+    ?? (body?.startsWith('- ') && body.split(/\r?\n/).find(item =>
+      item.startsWith('- ') && /\p{Script=Han}/u.test(item) === (language === '中文')));
   if (!line || line.startsWith('#')) return;
   return line.replace(/^- /, '').replaceAll('**', '');
 }
@@ -52,7 +48,18 @@ function localized(en, zh) {
   return [['en', en], ['zh-CN', zh]].map(([lang, text]) => {
     const span = document.createElement('span');
     span.lang = lang;
-    span.textContent = text;
+    if (typeof text === 'string') {
+      span.textContent = text;
+    } else {
+      const title = document.createElement('strong');
+      title.textContent = text.title;
+      span.append(title);
+      if (text.description) {
+        const description = document.createElement('span');
+        description.textContent = text.description;
+        span.append(description);
+      }
+    }
     return span;
   });
 }
@@ -60,7 +67,7 @@ function localized(en, zh) {
 function renderHistory(releases) {
   const content = document.createDocumentFragment();
   let previous;
-  for (const { version, publishedAt, releaseURL, body } of releases) {
+  for (const { version, publishedAt, releaseURL, body, headline } of releases) {
     const series = major(version);
     if (previous !== series) {
       const heading = document.createElement('h3');
@@ -79,7 +86,10 @@ function renderHistory(releases) {
     date.dateTime = publishedAt;
     date.textContent = publishedAt.slice(0, 10);
     const summary = document.createElement('span');
-    summary.append(...localized(introduction(body, 'English') || 'Release notes', introduction(body, '中文') || '查看版本说明'));
+    summary.append(...localized(
+      headline?.en ?? introduction(body, 'English') ?? 'Release notes',
+      headline?.['zh-CN'] ?? introduction(body, '中文') ?? '查看版本说明',
+    ));
     const arrow = document.createElement('span');
     arrow.setAttribute('aria-hidden', 'true');
     arrow.textContent = '↗';

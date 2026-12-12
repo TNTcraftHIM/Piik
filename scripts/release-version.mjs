@@ -24,6 +24,7 @@ const nonProductPaths = [
   "cmd/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
   ".github/workflows/website.yml", ".github/workflows/atomgit-mirror.yml",
+  ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",
   // Retired workflow deletions remain outside historical product diffs.
   ".github/workflows/gitee-mirror.yml",
   "scripts/build-website.mjs", "scripts/update-website-hero.mjs", "scripts/build-film-controls.mjs",
