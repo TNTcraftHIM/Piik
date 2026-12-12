@@ -280,11 +280,12 @@ The manual mirror link opens AtomGit releases directly.
 Older installed Apps cannot acquire new warning UI from release metadata.
 Their historical download behavior is accepted; do not split release feeds or
 force a stepping-stone release solely to make advisory presentation identical.
-Before a major release, put bilingual upgrade guidance near the top of its
-release notes and in the documentation center. The download page links to that
-guide from its collapsed version history and groups releases by major version.
-Name the actual incompatible App/channel combinations, required upgrade order, interruptions and any persistent
-data implications. Do not assume everyone installed the preceding minor/patch.
+The [compatibility guide](../guide/getting-started.md#version-compatibility-and-upgrades)
+explains how to match the App and channel and when to upgrade. Link to it from
+the collapsed version history, grouped by major version. Keep transition-specific
+instructions near the top of that major release's bilingual notes. Cover the
+affected versions, upgrade order, interruptions and data handling there.
+Link to the deployment steps when operators need to migrate.
 Verify the oldest relevant public App/page and the last preceding-major release
 against the candidate: actual mismatches must fail clearly at their owning
 contract. Keep historical packages available through GitHub releases.
@@ -415,9 +416,11 @@ guess a headline from older releases. A missing headline does not invalidate an
 otherwise valid update. AtomGit retains the same body. Do not add a campaign registry or automatic
 version-based inheritance; review any reused headline when preparing the PR.
 
-Then introduce **this update** in each language with one or two factual sentences:
-its actual changes, who benefits and any required upgrade action. A headline is
-optional; that explanation is not. Urgent security, data-loss or compatibility
+Then introduce **this update** under `### English` and `### 中文`. The version
+history uses each section's first line as a plain-text summary. State what
+changed, who benefits and any required action. Put links and formatting in
+the details that follow. Include the summary even without a headline.
+Urgent security, data-loss or compatibility
 instructions take precedence over a playful opening.
 
 Then group concrete changes under useful headings such as highlights, fixes,

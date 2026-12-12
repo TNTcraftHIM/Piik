@@ -388,13 +388,11 @@ Open Piik App and keep it running. Click **App → Retry** in the webpage, then
 allow local-network access if your browser asks. If the **Open App page** button
 does not open the approval page, allow popups for this web address and try again.
 
+An older page may not recognize a running App. [Check the versions](./getting-started.md#version-compatibility-and-upgrades) before reinstalling.
+
 ### If the App and page versions are incompatible
 
-If Piik asks you to refresh, reload the page. If it asks you to update App, check
-the channel's major version and get the matching App from [Version history](https://piik.tv/#releases).
-Read the [upgrade steps](./getting-started.md#upgrading) before changing major versions.
-Restart App after installing. If the page still needs an update, contact the
-channel administrator. Then select **App** again.
+Reload the channel page. If the warning remains, [choose a compatible App](./getting-started.md#version-compatibility-and-upgrades), restart it and select **App** again. If the channel needs an update, contact its administrator.
 
 ## Chat and files
 

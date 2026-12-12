@@ -15,7 +15,7 @@ export const sectionAnchors = {
     ["use-an-existing-public-address", "使用已有公网地址"],
     ["invite-friends", "邀请朋友"],
     ["use-app-with-an-existing-site", "通过已有站点使用-app", ["use-app-with-an-existing-channel", "通过已有频道使用-app"]],
-    ["upgrading", "版本升级"],
+    ["upgrading", "版本升级", ["version-compatibility-and-upgrades", "版本兼容与升级"]],
     ["share-from-an-existing-site", "使用已有站点分享", ["share-from-an-existing-channel", "使用已有频道分享"]],
     ["other-setups", "其他设置"],
     ["next-steps", "接下来可以做什么", ["want-to-learn-more", "想要进一步了解"]]
