@@ -90,7 +90,9 @@ During replacement the activity releases its old use after delivery on the
 new path is confirmed. The transport adapter owns the sockets used by Native
 preparation.
 
-The current implementation opens the pairs selected by room demand and sparse standby.
+Room demand selects connections. [Preconnection scope](../../crates/server/README.md#peer-preconnection)
+determines whether idle peers prepare additional paths across the channel,
+within a room, or only when an activity needs them.
 When site policy permits participant paths for any kind, channel standby also
 keeps established pairs whose peer-capable endpoints are online and confirmed
 on their current signaling connections. Room grants and flows still follow

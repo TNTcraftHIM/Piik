@@ -24,7 +24,8 @@ The Demo runs on a separate US server. Keep the
 [2.x service](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/website.md#public-demo-configuration)
 and its data intact while [staging 3.0 separately](../deployment.md#keep-2x-and-30-installations-separate).
 Use the [Demo preset](../../deploy/systemd/piik-demo.conf.example) with
-`piik3.service`. Verify an invitation, chat, voice and a received picture
+`piik3.service`. Check that a new visitor sees no other group or room
+and makes no unrelated peer connections. Verify an invitation, chat, voice and a received picture
 before routing visitors to it. Later 3.x updates use the
 [Caddy mode of the updater](../deployment.md#atomic-cutover).
 

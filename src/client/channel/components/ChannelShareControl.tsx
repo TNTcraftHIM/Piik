@@ -20,7 +20,7 @@ import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureS
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
-import { externalInputError, supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureSources } from "../app-link";
+import { externalInputError, supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureRequest, type NativeCaptureSources } from "../app-link";
 import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
@@ -104,6 +104,14 @@ export type ShareStartAction = {
   run(target: SourceTarget, operation: () => Promise<void>, onSuccess?: () => void, title?: string): void;
   clearError(target: SourceTarget): void;
 };
+
+type CaptureConfirmation = { request: NativeCaptureRequest; compact: boolean };
+
+function ConfirmInApp({ request, compact, split }: CaptureConfirmation & { split?: boolean }) {
+  return <Btn icon="window" title="native.confirmInApp" cap={compact ? undefined : "native.confirmInApp"}
+    className={split ? "is-split-main" : undefined} size="compact" tone="primary" textTooltip={compact}
+    onClick={() => activateNativePicker(request.activationURL)} />;
+}
 
 /** A row and its tile use the same source controls, bound to that share's identity. */
 export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
@@ -362,9 +370,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     }} />;
   let primaryButton: ReactNode = sourcePickerButton;
   if (captureRequest) {
-    primaryButton = <Btn icon="window" title="native.confirmInApp" cap={compact ? undefined : "native.confirmInApp"}
-      className={split ? "is-split-main" : undefined} size="compact" tone="primary" textTooltip={compact}
-      onClick={() => activateNativePicker(captureRequest.activationURL)} />;
+    primaryButton = <ConfirmInApp request={captureRequest} compact={compact} split={split} />;
   } else if (row && cancellable && (!preparation || switchingPreparation)) {
     primaryButton = cancelButton;
   } else if (row && !switchSource && target) {
@@ -559,8 +565,9 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, children }: {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, confirmation, children }: {
   rowCount: number; publishedCount: number;
+  confirmation?: CaptureConfirmation;
   /** What went wrong among the rows, so a folded list says it on its button. Without a label a share could not start. */
   failures?: readonly { id: string; code?: string; label?: string }[];
   compact: boolean; children: ReactNode;
@@ -598,10 +605,12 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
   }, [disclosed, updateEngagement]);
   return <>
     <span className="visually-hidden" aria-live="polite">
+      {disclosed && !open && confirmation && t("native.confirmInApp")}
       {disclosed && failures.map(({ id, code, label }) => <span key={id}>
         {label ?? t("host.shareStartFailed")} {code && channelErrorPresentation(code, t).message}
       </span>)}
     </span>
+    {disclosed && !open && confirmation && <ConfirmInApp {...confirmation} />}
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
       <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />

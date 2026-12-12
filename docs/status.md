@@ -12,7 +12,9 @@ The channel owns identity and room discovery.
 [Naming](./standards/naming.md) The room writer runs on the creator's
 device in a lightweight channel, which an App starts, or on the Server for a
 hosted channel. The public Demo profile admits guest-created rooms by
-invitation. [Hosting and moderation](./research/server-hosting-plan.md)
+invitation and scopes member presence and preconnections to shared rooms.
+[Hosting and moderation](./research/server-hosting-plan.md) ·
+[Server settings](../crates/server/README.md#member-visibility)
 
 Conversation reaches the room writer through the channel's signaling WebSocket. Each screen,
 voice source, attachment source and forwarded webpage source uses its own delivery

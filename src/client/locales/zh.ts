@@ -1211,6 +1211,8 @@ export const zh = {
   "navigation.askInvitation": "如需加入房间，请向房主索取新邀请。",
   "startup.failed": "页面未能加载",
   "startup.retry": "请刷新页面后重试。",
+  "startup.updateAndroidWebView": "请更新 Android 系统 WebView 后重新打开 Piik，也可以先在浏览器中继续。",
+  "startup.openInBrowser": "在浏览器中打开",
   "startup.updateBrowser": "请更新浏览器，或用其他浏览器打开此频道。",
   "startup.allowWebAssembly": "请在浏览器中启用 WebAssembly，或用允许 WebAssembly 的浏览器打开此频道。",
   "startup.secureAddress": "加入房间需要安全地址。请用受信任的 HTTPS 链接打开频道。如果频道运行在本机，也可以使用 localhost。",

@@ -4,7 +4,7 @@ use piik_core::wire::SessionInfo;
 use serde_json::json;
 
 #[tokio::test]
-async fn hosted_creation_reports_its_installed_file_after_registration_failure() -> Result<()> {
+async fn a_hosted_file_does_not_confirm_channel_registration() -> Result<()> {
     use piik_core::wire::Request;
     for lose_completion in [false, true] {
         let (mut session, mut socket, mut remote, state) = capture_projection_session().await;
@@ -43,7 +43,7 @@ async fn hosted_creation_reports_its_installed_file_after_registration_failure()
         session.release().await?;
         let file = directory.path().join(format!("{id}.sqlite"));
         assert_eq!(HostedRoom::open(&file, &id, creator)?.summary().id, id);
-        assert_eq!(error.reason(), "room_created_connection_failed");
+        assert_eq!(error.reason(), "room_creation_unconfirmed");
     }
     Ok(())
 }

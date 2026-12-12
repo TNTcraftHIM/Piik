@@ -1050,6 +1050,20 @@ async fn join_with_credential(
     name: &str,
     credential: Option<&str>,
 ) -> (Socket, Uuid, Snapshot, String) {
+    let mut socket = send_join(address, key, name, credential).await;
+    let Event::Welcome {
+        session_id,
+        state,
+        credential,
+        ..
+    } = event(&mut socket).await
+    else {
+        panic!("authenticated welcome")
+    };
+    (socket, session_id, state, credential)
+}
+
+async fn send_join(address: std::net::SocketAddr, key: &str, name: &str, credential: Option<&str>) -> Socket {
     let mut request = format!("ws://{address}/channel")
         .into_client_request()
         .unwrap();
@@ -1062,16 +1076,7 @@ async fn join_with_credential(
         json!({"type":"join", "ownerKey":(key!="invite").then_some(key), "name":name, "credential":credential}),
     )
     .await;
-    let Event::Welcome {
-        session_id,
-        state,
-        credential,
-        ..
-    } = event(&mut socket).await
-    else {
-        panic!("authenticated welcome")
-    };
-    (socket, session_id, state, credential)
+    socket
 }
 
 async fn room_backup_http(
@@ -2088,7 +2093,8 @@ async fn room_creation_attempt_and_written_reply_reach_diagnostic_export() {
             RoomCreationPolicy::Ordinary, Some(mode),
         ).unwrap());
         let (address, stop, task, _) = start_server(folder.path()).await;
-        let (mut socket, _, _) = connect(address, "owner", "Fixture creator").await;
+        // A buffered creation may reach the Server before its own writer's Welcome.
+        let mut socket = send_join(address, "owner", "Fixture creator", None).await;
         let request = Uuid::new_v4().to_string();
         send_request(&mut socket, json!({
             "type": "create_room", "requestId": request,

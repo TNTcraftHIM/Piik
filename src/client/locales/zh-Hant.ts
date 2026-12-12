@@ -1196,6 +1196,8 @@ export const zhHant = {
   "gate.checking": "正在驗證頻道存取",
   "startup.failed": "頁面未能載入",
   "startup.retry": "請重新整理頁面後重試。",
+  "startup.updateAndroidWebView": "請更新 Android 系統 WebView 後重新開啟 Piik，也可以先在瀏覽器中繼續。",
+  "startup.openInBrowser": "在瀏覽器中開啟",
   "startup.updateBrowser": "請更新瀏覽器，或使用其他瀏覽器開啟此頻道。",
   "startup.allowWebAssembly": "請在瀏覽器中啟用 WebAssembly，或使用允許 WebAssembly 的瀏覽器開啟此頻道。",
   "startup.secureAddress": "加入房間需要安全網址。請使用受信任的 HTTPS 連結開啟頻道。如果頻道在這台裝置上執行，也可以使用 localhost。",

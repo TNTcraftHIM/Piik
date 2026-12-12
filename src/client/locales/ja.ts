@@ -1196,6 +1196,8 @@ export const ja = {
   "gate.checking": "チャンネルへのアクセスを確認中",
   "startup.failed": "ページを読み込めませんでした",
   "startup.retry": "ページを再読み込みして再試行してください。",
+  "startup.updateAndroidWebView": "Android システムの WebView を更新して Piik を開き直すか、ブラウザーで続けてください。",
+  "startup.openInBrowser": "ブラウザーで開く",
   "startup.updateBrowser": "ブラウザーを更新するか、別のブラウザーでチャンネルを開いてください。",
   "startup.allowWebAssembly": "ブラウザーで WebAssembly を有効にするか、WebAssembly が使えるブラウザーでチャンネルを開いてください。",
   "startup.secureAddress": "ルームに参加するには安全なアドレスが必要です。信頼できる HTTPS リンクからチャンネルを開いてください。チャンネルがこの端末で動作している場合は、localhost も使えます。",

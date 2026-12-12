@@ -495,6 +495,19 @@ describe("Native sharing capabilities", () => {
     expect(single).toContain('class="c3-share-list-trigger"');
   });
 
+  it("keeps App confirmation reachable before opening a folded share list", () => {
+    setCopy({ lang: "en" });
+    const confirmation = { request: { publicationId: "share", activationURL: "piik://app" }, compact: false };
+    const render = (compact: boolean) => renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 1, publishedCount: 0, compact, confirmation, children: "Share row",
+    }));
+    const [outside, inside] = render(true).split(' popover="auto"');
+    expect(outside).toContain('aria-label="Confirm in App"');
+    expect(outside).toContain('>Confirm in App</span>');
+    expect(inside).toContain("Share row");
+    expect(render(false)).not.toContain("Confirm in App");
+  });
+
   it("names and announces a folded failed start outside the closed share list", () => {
     setCopy({ lang: "en" });
     const failure = t("en", "host.shareStartFailed");

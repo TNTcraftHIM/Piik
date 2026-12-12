@@ -285,6 +285,11 @@ with the codec comparison. If both codecs fail, also check
 3. If startup still fails, save the complete error and download the diagnostic report
    from **More options → Diagnostic report** on the local launcher.
 
+If the Android notification says Piik is ready but the launcher asks you to
+update your browser, update **Android System WebView** and reopen Piik.
+You can also select **Open in browser** and leave the App running. When
+sharing, select **Confirm in App** if the system capture prompt does not open.
+
 If startup opens an expired temporary channel address, return to the App launcher,
 start your channel and select startup on its current entry again. **Open my channel
 when App starts (mode)** saves the launch mode. For an external channel, **Open this address when App starts** uses its fixed address. Clear your channel’s startup option before restarting App to choose

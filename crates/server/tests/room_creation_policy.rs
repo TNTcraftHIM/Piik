@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use piik_core::{conversation::ConversationPacket, PRODUCT_VERSION};
+use piik_core::PRODUCT_VERSION;
 use piik_server::domain::Domain;
 use serde_json::{json, Value};
 use std::{net::UdpSocket, path::Path, process::Stdio, time::Duration};

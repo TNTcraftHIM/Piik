@@ -1213,6 +1213,8 @@ export const en: Record<CopyKey, string> = {
   "navigation.askInvitation": "To join a room, ask the room owner for a new invitation.",
   "startup.failed": "Page couldn’t load",
   "startup.retry": "Refresh the page to try again.",
+  "startup.updateAndroidWebView": "Update Android System WebView and reopen Piik, or continue in your browser.",
+  "startup.openInBrowser": "Open in browser",
   "startup.updateBrowser": "Update your browser or open the channel in another browser.",
   "startup.allowWebAssembly": "Enable WebAssembly in your browser or open the channel in a browser that allows it.",
   "startup.secureAddress": "Joining requires a secure address. Open a trusted HTTPS link, or use localhost if the channel runs on this device.",

@@ -2962,8 +2962,12 @@ impl Session {
             }
         };
         let copied = matches!(install, RoomInstall::Copy(..));
-        let committed_error = (copied || self.service_admission.is_some())
-            .then_some("room_created_connection_failed");
+        // A Server file alone cannot restore a room before the channel registers it.
+        let committed_error = if self.service_admission.is_some() {
+            Some("room_creation_unconfirmed")
+        } else {
+            copied.then_some("room_created_connection_failed")
+        };
         let Some(hosting) = &self.hosting else {
             let _ = result.send(Err("hosting_control_closed".into()));
             return Ok(());
