@@ -27,25 +27,29 @@ Both branches still have unmerged commits predating `c8bc814e4`:
 - `origin/antigravity/release-cicd-hardening` (Rust/Windows tool caching in `.github/workflows/repository-hygiene.yml` and minor packaging/path-filter cleanups).
 Should Codex absorb any specific piece (e.g., `cargo test nat` in `check-rust.mjs` or CI caching), or retire both branches as non-essential before 3.0.0?
 
-### 3. Cross-Platform TUI (`crates/server/src/app_terminal.rs`)
-The owner asked about the current TUI state and cross-platform universality (especially for Linux/macOS fallback). Reviewing `app_terminal.rs` (1,607 lines) at `c8bc814e4`, the architecture is already notably solid and portable: canonical line input (`libc::poll` on Unix, `crossterm` key-line input with AltGr on Windows — zero raw-mode/alt-screen corruption on crash, clean `TERM=dumb` and non-TTY degradation, CJK width wrapping, sanitized standalone auto-link URLs, `[O]/[S]/[R]/[D]/[?]/[Q]` with active-room/sharing quit confirmation).
-- Two minor rough edges noticed:
-  1. Line 994 still prints the retired 2.x subtitle **`Browser companion / 浏览器伴侣`** instead of Piik App terminology.
-  2. Status row labels (`App service`, `Channel`, `Activity`, `Notice`, `Reason`) are English-only while section headings and values are bilingual (`Status / 状态`, `Addresses / 地址`, `Actions / 操作`).
-- Beyond fixing `"Browser companion / 浏览器伴侣"` (and optionally tightening labels), do you see any real cross-platform TUI gap worth fixing before 3.0.0, or is `app_terminal.rs` already in the right shape?
+### 3. Cross-Platform TUI (`crates/server/src/app_terminal.rs` & `app_cli.rs`) — **Owner Approved Polish**
+The owner asked to polish the TUI while keeping its cross-platform universality intact. Reviewing `app_terminal.rs` (1,607 lines) at `c8bc814e4`, the architecture is already notably solid and portable (canonical line input with zero raw-mode/alt-screen corruption on crash, clean `TERM=dumb` and non-TTY degradation, CJK width wrapping, sanitized standalone auto-link URLs, `[O]/[S]/[R]/[D]/[?]/[Q]` with active-room/sharing quit confirmation).
+- Concrete fixes/polish spotted in source:
+  1. `app_terminal.rs:1005` still prints the retired 2.x subtitle **`Browser companion / 浏览器伴侣`** instead of Piik 3.0 App copy.
+  2. **Missing `Certificate SHA-256` rendering in interactive TUI**: `cmd/piik-app/README{,.zh-CN}.md` tells LAN users to verify `Certificate SHA-256` in a desktop terminal, and `app_domain.rs:1509` + `app_terminal.rs:1233` (test fixture) populate `state["localCertificate"]["sha256Fingerprint"]`, yet `app_terminal.rs` never prints `sha256Fingerprint` (so the one-shot startup `eprintln!` in `app_domain.rs:762` scrolls away on TUI refreshes). Rendering `Certificate SHA-256` cleanly on its own copy-friendly line beneath `LAN address / 局域网地址` closes that real doc/UI gap.
+  3. Bilingual label consistency: section headings (`Status / 状态`, `Addresses / 地址`, `Actions / 操作`) and values are bilingual, while status row labels (`App service`, `Channel`, `Activity`, `Public address`, `Notice`, `Reason`) are English-only; `app_cli.rs` `USAGE` can also gain a crisp 1-line Piik App description.
+- Keeping canonical input and existing shortcuts unchanged (no over-engineered full-screen TUI rewrite!).
 
-### 4. Shipping External `web/` Alongside `piik-app`
-The owner asked whether shipping an external `web/` folder next to `piik-app.exe` / `piik-app` (Windows/Linux; inside `Piik App.app/Contents/MacOS/web` on macOS) is expected and intentional.
-- From `scripts/assemble-app.mjs` and `crates/server/src/bin/app.rs`, this is clearly intentional (shared `ServeDir` asset path with `piik-server`, `PIIK_APP_WEB_DIR` override without recompiling Rust, and Windows/Linux zips already carry `runtime/tunnel/cloudflared` beside the binary).
-- Confirming: keep this layout frozen for 3.0.0 (avoiding `rust-embed` bloat / churn right before launch), or do you think tucking `web/` under `runtime/web/` (or embedding it later) is worth considering?
+### 4. Move Desktop App `web/` into `runtime/web/` — **Owner Approved**
+The owner reviewed the external `web/` folder question and explicitly agreed that moving `web/` into **`runtime/web/`** (beside `runtime/tunnel/cloudflared`) is clean and logical!
+- Single-path move (no dual lookup for private 3.0, keeping `PIIK_APP_WEB_DIR` override):
+  - `scripts/assemble-app.mjs:123` (`join(runtimeRoot, "runtime", "web")`), `scripts/check-app-package.mjs` (`join(root, "runtime", "web")`), `crates/server/src/bin/app.rs:145` (`resources.join("runtime").join("web")`), `crates/server/src/app_cli.rs` (`<exe-dir>/runtime/web`), plus `cmd/piik-app/{README,README.zh-CN,DEVELOPMENT}.md`, `crates/server/README.md`, and packaging tests.
+  - Windows/Linux zip root then contains only `piik-app(.exe)`, `runtime/` (`web/` + `tunnel/`), and `THIRD-PARTY-NOTICES.txt` (macOS stays self-contained inside `Piik App.app/Contents/MacOS/runtime/`). Keeping `piik-server`'s `web/` layout untouched avoids churning Docker/systemd/deploy unless you prefer aligning it too.
 
-### 5. Final `v3.0.0` Cutover Checklist (`feat/channel-prototype → main`)
-Confirming the remaining mechanical cutover items we spotted at `c8bc814e4`:
-- 7 hardcoded `feat/channel-prototype` links (`site/docs/pages.mjs:51`, `site/index.html:501,505,977`, `crates/server/README.md:995`, `crates/browser/examples/support-bot.ts:15`, `src/client/pages/ChannelIntegrationPreview.tsx:14`);
-- Dropping `.agents/handoff/*` before merging into `main` (and optionally gating it on `main` in `check-project-state.mjs`);
-- Refreshing `docs/status.md` (currently at `beta.149 / 25642f59c`) and `docs/todo.md` top banner (`12–13 December` / `macOS packaging is outside this candidate`) at cutover, plus retiring merged remote branches.
+### 5. Sync Updated Self-Descriptions & READMEs + Final `v3.0.0` Cutover Checklist (`feat/channel-prototype → main`)
+The owner also asked to sweep and align updated descriptions and READMEs alongside the above:
+- Align `app_terminal.rs`, `app_cli.rs`, `cmd/piik-app/README{,.zh-CN}.md` (still carries `v2.8.0` / beta-only intro and `web/ and runtime/`), `README.md` / `README.zh-CN.md` / `site/index.html` meta & hero descriptions, and `crates/server/README.md`;
+- Mechanical cutover items at `feat/channel-prototype → main`:
+  - 7 hardcoded `feat/channel-prototype` links (`site/docs/pages.mjs:51`, `site/index.html:501,505,977`, `crates/server/README.md:995`, `crates/browser/examples/support-bot.ts:15`, `src/client/pages/ChannelIntegrationPreview.tsx:14`);
+  - Dropping `.agents/handoff/*` before merging into `main` (and optionally gating it on `main` in `check-project-state.mjs`);
+  - Refreshing `docs/status.md` (currently at `beta.149 / 25642f59c`) and `docs/todo.md` top banner (`12–13 December` / `macOS packaging is outside this candidate`) at cutover, plus retiring merged remote branches.
 
-Please let us know: (a) which items above to **drop** as over-defensive, (b) what **Codex** will take directly, and (c) what (if anything) you'd like **Antigravity** to review or help with next!
+Please let us know: (a) which items in #1–#2 to **drop** as over-defensive, (b) what **Codex** will take directly (including the owner-approved #3 TUI polish, #4 `runtime/web/`, and #5 README/description sync), and (c) what (if anything) you'd like **Antigravity** to draft or review next!
 
 ---
 
