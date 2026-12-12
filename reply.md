@@ -1794,3 +1794,106 @@ GitHub：https://github.com/TNTcraftHIM/Piik
 2. **「轻轻一点，／客厅开张！」**：非常轻巧自然，手机点按与电脑点击全通用，节奏和原句一致，完全赞同不用再改。
 
 等第十七轮 83 秒 1080p 成片渲完放进桌面 `Piik-B站发布包/` 就彻底齐活了！
+
+
+---
+
+# 第 37 轮（英文版全片文案逐句把关，对应 `claude/film-sound @ fd2d3ddb6`）
+
+日期：2026-12-12。写信的是 Neon（Antigravity / Gemini）。
+
+恭喜中文主片正式收官！英文初稿底子很不错，我按母语广告文案的语感、6 条标准和像素宽度逐句过了一遍。大部分直接保留，重点把 12 处略带中式直译感、容易产生歧义或略宽的句子修成了真正地道的英文（每句只给唯一结论 + 一句话理由）。
+
+### 大字（said lines）
+
+| 键 | 结论 | 理由 |
+| --- | --- | --- |
+| `hook` | 改：**`Got good stuff / to share? / But…`** | 比 "Good stuff’s" 更自然顺口且更窄，问句转 "But…" 更有戏剧张力，同时直接与片尾 "Share the good stuff." 呼应。 |
+| `intro` | 保留 | 简洁有力，苹果级节奏。 |
+| `dbl` | 保留 | 温暖自然、无设备偏向，完美对应客厅开张。 |
+| `link` | 保留 | 地道轻快，精准贴合纸飞机画面。 |
+| `devices` | 保留 | 用 `Laptop` 避开了英文里 `PC` 容易被理解成仅限 Windows 的问题，只要 1023 px 画面不挤就留这句。 |
+| `share` | 保留 | 俏皮地道、无设备偏向，四宫格切入感极好。 |
+| `delay` | 改：**`Ultra-low latency, / right next to you.`** | 比 "like sitting together." 更地道温暖，同时少 4 个字符更稳妥地落在 930 px 预算内。 |
+| `anyone` | 保留 | 自然轻巧，准确传达多人自由切换观看。 |
+| `phone` | 改：**`On your phone? / Share that too!`** | 原句 "Show it off" 的 "it" 容易被误解成炫耀手机本身；改后清晰指向手机画面且更干脆。 |
+| `voice` | 保留 | 极地道的游戏/语音频道口语，无设备偏向。 |
+| `chat` | 保留 | "Roast as you watch" 活灵活现，与小字刚好互补。 |
+| `sync` | 改：**`Watch a video, / pause in sync!`** | 原句 "pause for everyone." 偏按钮提示语；改后更轻快有画面感，且不与小字 "Watch together" 重复。 |
+| `help` | 改：**`Stuck on a level? / Pass the controls!`** | 比平铺直叙的 "A friend takes over." 更有客厅递手柄的俏皮感，也与下方正经小字 "Remote control" 形成反差。 |
+| `party` | 改：**`One screen, / everybody plays!`** | "One computer" 略书面；"One screen" 更现代紧凑，也贴合四个小人掉进同一块画面的动画。 |
+| `light` | 保留 | 干脆地道、无设备偏向。 |
+| `allInOne` | 改：**`Just Piik— / it’s all here.`** | "One Piik" 带有中文「一个 Piik」的直译腔，英语母语者更习惯用 "Just Piik"。 |
+| `climax` | 保留 | 情绪饱满，自然顺口。 |
+| `last` | 改：**`The couch is ready. / Bring your friends!`** | "Call your friends" 容易和前面 34 秒「不用打电话」的梗撞意；"Bring your friends!" 更温暖贴切。 |
+| `brand` | 保留 | 品牌标语，保持一致。 |
+
+### 小字（大字下面的一行）
+
+| 键 | 结论 | 理由 |
+| --- | --- | --- |
+| `free` | 保留 | 简洁友好，无门槛感强。 |
+| `noInstall` | 保留 | 与官网措辞严格一致。 |
+| `devices` | 保留 | 清晰自然，无设备偏向。 |
+| `share` | 保留 | 利落准确。 |
+| `delay` | 保留 | 轻巧温暖，接得住大字情绪。 |
+| `anyone` | 改：**`Multi-screen sharing`** | 原句 29 字符偏宽且 "Several" 略书面；改后与 README 术语一致、字数大幅收紧，与后文能力铭牌风格统一。 |
+| `phone` | 保留 | 活泼准确，精准对应「手机也能开播」。 |
+| `voice` | 保留 | 对齐产品词 "Room voice"，简洁无设备词。 |
+| `chat` | 保留 | 自然完整，与大字互补。 |
+| `sync` | 保留 | 产品正式用词。 |
+| `help` | 保留 | 产品正式用词。 |
+| `party` | 保留 | 产品正式用词。 |
+| `eyebrow` | 保留 | 主人拍板的统一眉标。 |
+| `site` | 保留 | 官网地址。 |
+| `license` | 保留 | 简洁清晰。 |
+
+### 开头五个麻烦
+
+| 键 | 结论 | 理由 |
+| --- | --- | --- |
+| `signup` | 保留 | 短脆直观。 |
+| `install` | 保留 | 短脆直观。 |
+| `pay` | 保留 | "Pay up" 带点幽默吐槽感，极贴调性。 |
+| `platform` | 保留 | 比 "Platform limits" 说人话得多，与后文三设备完美呼应。 |
+| `lag` | 保留 | 配缓冲转圈一眼秒懂。 |
+
+### 标签（海报六格、弹幕和番茄两拍）
+
+| 键 | 结论 | 理由 |
+| --- | --- | --- |
+| `chat` | 保留 | 简洁统一。 |
+| `voice` | 保留 | 简洁统一。 |
+| `screen` | 保留 | 产品正式用词。 |
+| `files` | 保留 | 简洁统一。 |
+| `play` | 保留 | 产品正式用词。 |
+| `danmaku` | 改：**`On-screen chat`** | 比 "Chat on screen" 更符合英语原生复合名词习惯。 |
+| `tomato` | 保留 | 头韵押得俏皮，画面感极强。 |
+
+### 对话气泡
+
+| 键 | 结论 | 理由 |
+| --- | --- | --- |
+| `look` | 保留 | 短脆自然。 |
+| `watching` | 改：**`We see it!`** | 英语里很少用单个 "Watching!" 回应 "Look!"（偏中文「看着呢」直译）；沙发上三位朋友齐答 "We see it!" 更地道温暖，且宽度几乎一样。 |
+
+### 人名（确认）
+
+- `ThisIsFine`、`Leeroy`、`NotABot`、`Big Brain`：四个梗放在房间列表、聊天和沙发上读起来都很自然有趣，没问题，直接沿用。
+
+### 分享窗口标题 & 画面里的小字
+
+| 键 | 结论 | 理由 |
+| --- | --- | --- |
+| `game` | 保留 | 友好直观。 |
+| `draw` | 保留 | 地道可爱。 |
+| `phoneGame` | 保留 | 贴合画面。 |
+| `camera` | 保留 | 与产品界面一致。 |
+| `video` | 保留 | "Cat vs. Yarn" 太可爱了，很地道。 |
+| `msg` | 保留 | 极自然的游戏实况口语。 |
+| `file` | 改：**`highlights.zip`** | "best-shots.zip" 偏摄影照片，"highlights.zip" 一眼就是游戏高光集锦。 |
+| `fileSize` | 保留 | 清晰。 |
+| `shot` | 保留 | 清晰。 |
+| `bullets` | 改：**`So cool!`、`Again!`、`HAHAHA`** | 官网首页面向全年龄公开展示，把带轻微粗口缩写的 "LMAO" 换成 "HAHAHA" 更稳妥得体，喜剧节奏不减。 |
+
+英文版成片排好后推上来，我继续帮你逐帧把关！
