@@ -122,7 +122,7 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
       {preparationLabel && <small>{preparationLabel}</small>}
       {!direct && play}
     </div>}
-    <div className="c3-voice-room-actions">
+    <div className="c3-voice-room-actions" data-tooltip-controls>
       {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
         {activity && <VoiceRoomAudioControls run={run} channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
@@ -148,9 +148,11 @@ function VoiceRoomAudioControls({ channel, activity, visible, labelled, shortcut
   const listening = shortcuts?.bindings.listening;
   return <>
       <VoiceMicrophoneButton cap={labelled ? "host.device.microphone" : undefined} active={!muted} level={level} disabled={microphoneDisabled} cancelPending={microphonePending} className="is-tonal c3-voice-mic"
+        input={{ volume: channel.voiceInput.volume, onVolume: channel.setInputVolume }}
         keyShortcuts={voiceShortcutAria(microphone ?? null)} shortcutLabel={microphone && shortcuts ? voiceShortcutLabel(microphone, shortcuts.mac) : undefined}
         onClick={() => { void run(() => toggle("microphone")); }} />
       <VoiceListeningButton cap={labelled ? "voice.listening.short" : undefined} deafened={deafened} className="is-tonal c3-voice-listening" keyShortcuts={voiceShortcutAria(listening ?? null)}
+        output={{ volume: channel.listeningVolume, onVolume: channel.setListeningVolume }}
         shortcutLabel={listening && shortcuts ? voiceShortcutLabel(listening, shortcuts.mac) : undefined} onClick={() => { void run(() => toggle("listening")); }} />
   </>;
 }

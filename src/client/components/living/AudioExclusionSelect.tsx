@@ -2,38 +2,35 @@ import { useEffect, useId, useState } from "react";
 import type { NativeCaptureTarget } from "../../native/wire";
 import { audioApplicationKey, audioApplications } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
-import { Glyph } from "../../ui/icons";
-import { Btn } from "./primitives";
+import { Btn, HelpButton } from "./primitives";
 
-export function AudioExclusionSelect({ sources, value, onChange, disabled, busy, failed, onRefresh, showLabel = true }: {
+export function AudioExclusionSelect({ sources, value, onChange, disabled, busy, failed, onRefresh }: {
   sources: NativeCaptureTarget[]; value?: NativeCaptureTarget;
   onChange: (target: NativeCaptureTarget | undefined) => void;
-  disabled?: boolean; busy?: boolean; failed?: boolean; onRefresh?: () => void; showLabel?: boolean;
+  disabled?: boolean; busy?: boolean; failed?: boolean; onRefresh?: () => void;
 }) {
   const { t } = useCopy();
   const id = useId();
   const applications = audioApplications(sources);
   const key = value ? audioApplicationKey(value) : "";
   const missing = !!value && !applications.some(target => audioApplicationKey(target) === key);
+  const label = t("host.sourcePicker.excludeAudio");
+  const status = failed ? t("host.sourcePicker.excludeListFailed") : value ? t("host.sourcePicker.excludeAudioLifetime") : undefined;
   return <div className="lr-capture-device lr-audio-exclusion-select">
-    {showLabel && <label htmlFor={id}>
-      <Glyph name="speakerOff" size={16} />
-      {t("host.sourcePicker.excludeAudio")}
-    </label>}
+    <label htmlFor={id}>{label}</label>
     <div className="lr-capture-device-controls">
       <select id={id} value={key} disabled={disabled || busy}
-        aria-label={t("host.sourcePicker.excludeAudio")} aria-describedby={`${id}-hint`}
+        aria-describedby={status ? `${id}-hint` : undefined}
         onChange={event => onChange(applications.find(target => audioApplicationKey(target) === event.target.value))}>
         <option value="">{t("host.sourcePicker.excludeNone")}</option>
         {missing && <option value={key} disabled>{value.title} ({t("host.sourcePicker.excludeMissing")})</option>}
         {applications.map(target => <option key={audioApplicationKey(target)} value={audioApplicationKey(target)}>{target.title}</option>)}
       </select>
+      {!status && <HelpButton label={label} text={t("host.sourcePicker.excludeAudioChoose")} />}
       {onRefresh && <Btn icon="refresh" className="lr-device-refresh" title="host.sourcePicker.refreshApplications" textTooltip
         disabled={disabled || busy} busy={busy} onClick={onRefresh} />}
     </div>
-    <small id={`${id}-hint`} role={failed ? "status" : undefined}>
-      {t(failed ? "host.sourcePicker.excludeListFailed" : value ? "host.sourcePicker.excludeAudioLifetime" : "host.sourcePicker.excludeAudioChoose")}
-    </small>
+    {status && <small id={`${id}-hint`} role={failed ? "status" : undefined}>{status}</small>}
   </div>;
 }
 

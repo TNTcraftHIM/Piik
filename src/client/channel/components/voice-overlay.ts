@@ -5,11 +5,12 @@ export type OverlayMode = "panel" | "panel-pinned" | SpeakerMode;
 export function isSpeakerOverlay(mode?: OverlayMode): mode is SpeakerMode {
   return mode === "editing" || mode === "pinned";
 }
+export function isRoomToolPinned(mode?: OverlayMode) {
+  return mode === "panel-pinned" || mode === "pinned";
+}
 export const VoiceOverlay = createContext<{
   target: HTMLElement;
   mode: SpeakerMode;
-  edit(): void;
-  close(): void;
 } | null>(null);
 
 declare global {

@@ -44,6 +44,12 @@ pub(super) enum Mode {
     Panel,
 }
 
+impl Mode {
+    pub(super) fn pinned(self) -> bool {
+        matches!(self, Self::Pinned | Self::PanelPinned)
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Overlay {

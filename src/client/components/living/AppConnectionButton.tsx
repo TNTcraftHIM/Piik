@@ -2,15 +2,16 @@ import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalSto
 import { activateClient, clientLaunchURL, isClientActivated, watchClientActivation } from "../../lib/app-launch";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
+import { BrandMark } from "./BrandMark";
 import { Btn } from "./primitives";
 import { Tooltip } from "./Tooltip";
 import { Comic } from "./Comic";
 import { HintComic } from "./hints";
 import { LoadingStatus } from "./WaitingStatus";
 import { useAnchoredPopover } from "./use-anchored-popover";
-import { androidAppIntent } from "../../native/activation";
+import { androidAppIntent, hasAndroidPickerHandoff } from "../../native/activation";
 import type { AppDiscovery } from "../../native/discovery";
-import type { AppReleaseIdentity } from "../../lib/release-update";
+import { webRelease, webVersion, type AppReleaseIdentity } from "../../lib/release-update";
 import { useReleaseUpdate } from "../../lib/use-release-update";
 import { AppReleaseNotice } from "./AppReleaseNotice";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
@@ -18,6 +19,13 @@ import { currentTheme, subscribeTheme } from "../../ui/theme";
 import type {} from "../../ui/native-window";
 import { diagnoseChannelFact, isAppConnectionIssue, type AppConnectionState } from "../../ui/diagnosis";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
+
+// A suggestion only. Do not gate discovery or the browser experience on platform detection.
+export function canSuggestApp() {
+  if (typeof window === "undefined" || window.piikNativeWindow || hasAndroidPickerHandoff() || typeof navigator === "undefined") return false;
+  const { userAgent, maxTouchPoints } = navigator;
+  return /Windows NT|Android|Linux/.test(userAgent) || /Macintosh/.test(userAgent) && !(maxTouchPoints > 1);
+}
 
 interface AppConnectionProps {
   onConnected?: (health: NonNullable<Awaited<ReturnType<AppDiscovery["health"]>>>, signal: AbortSignal) => void | Promise<void>;
@@ -315,12 +323,14 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   const message = state === "discovering" ? t("client.connect.permissionHint")
     : state === "busy" ? undefined : approval && !inApp ? label : controlLabel;
   const action = t("client.connect.action");
+  const openInClient = targetURL && !(typeof window !== "undefined" && window.piikNativeWindow);
+  const compactStatus = ready && !update && !openInClient && !navigationMessage && !helpDiagnosis;
   const showCard = ready || failed || hasControl;
   const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
     text={state === "idle" && !inApp ? t("client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
-    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : approval ? " is-primary" : " is-quiet"}${helpOpen ? " is-on" : ""}`}
+    <button id="c3-connect-app" ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : approval ? " is-primary" : " is-quiet"}${helpOpen ? " is-on" : ""}`}
       aria-label={ready ? title : action} aria-description={!ready && title !== action ? title : undefined}
       aria-busy={busy || undefined} data-update={availableUpdate || undefined}
       popoverTarget={showCard ? helpId : undefined} aria-haspopup={approval ? undefined : "dialog"}
@@ -343,7 +353,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       </a>
     </Tooltip>}
     <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
-      className="lr-anchored-card lr-app-connect-help" onToggle={event => {
+      className={`lr-anchored-card lr-app-connect-help${compactStatus ? " is-compact-status" : ""}`} onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
         if (event.newState === "closed") setNavigationIssue(null);
@@ -355,14 +365,15 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       }}>
       <div className="lr-app-connect-head">
         <Btn className="lr-sheet-close" icon="x" quiet size="compact" textTooltip title="common.close" onClick={() => help.current?.hidePopover()} />
-        {checking ? <LoadingStatus label="client.connect.discovering" /> :
-          <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (ready ? <HintComic kind="hint-app-ready" /> : state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
+        {ready ? null : checking ? <LoadingStatus label="client.connect.discovering" /> :
+          <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
             <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}
       </div>
-      {message && <p id={`${helpId}-message`}>{message}</p>}
+      {message && <p id={`${helpId}-message`} className={ready ? "lr-app-connect-status" : undefined}>
+        {ready && helpOpen && <BrandMark size={26} motion="once" />}{message}
+      </p>}
       {state === "ready" && build && <p className="lr-app-connect-version">
         <span>{t("client.launch.version", { version: build.version })}</span>
-
       </p>}
       {update && <AppReleaseNotice update={update} />}
       <div className="lr-app-connect-actions">
@@ -374,11 +385,15 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
           <Glyph name="window" size={16} /><span>{t("client.connect.wakeApp")}</span>
         </a>}
       </div>
-      {targetURL && !(typeof window !== "undefined" && window.piikNativeWindow) && <OpenInClient
+      {openInClient && <OpenInClient
         discovery={discovery} targetURL={targetURL} active={helpOpen} disabled={busy} onIssue={setNavigationIssue}
         onOpen={state === "discovering" ? retireDiscovery : undefined} />}
       {navigationMessage && navigationMessage !== diagnosis?.message && <p role="status">{t(navigationMessage)}</p>}
       {helpOpen && helpDiagnosis && <ChannelDiagnosisHelp diagnosis={helpDiagnosis} />}
+      {state === "unavailable" && !verifiedAppSeen.current && canSuggestApp() && <p className="lr-app-connect-install">
+        {webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer">{t("client.connect.download", { version: webVersion })}</a>
+          : t("client.connect.previewApp")}
+      </p>}
       {state !== "ready" && <p className="lr-app-connect-optional">{t("client.connect.browserHint")}</p>}
     </div>
   </>;

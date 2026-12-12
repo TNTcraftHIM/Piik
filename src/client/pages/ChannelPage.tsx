@@ -47,7 +47,7 @@ import { useLongWait } from "../ui/long-wait";
 import { ChannelSiteEntry, SiteConnectionHelp } from "../channel/components/ChannelSiteEntry";
 import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
 import { ChannelCouch } from "../channel/components/ChannelCouch";
-import { isSpeakerOverlay } from "../channel/components/voice-overlay";
+import { isRoomToolPinned, isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
@@ -55,7 +55,7 @@ import { requiredForwarding, roomHasUnread, roomPeople, roomSessionViewing, view
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
-import { AppConnectionButton } from "../components/living/AppConnectionButton";
+import { AppConnectionButton, canSuggestApp } from "../components/living/AppConnectionButton";
 import { channelAppDiscovery, externalInputError } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
@@ -335,6 +335,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (home && home.ownerDocument.activeElement === home.ownerDocument.body) home.focus();
   }, [state?.channel.id, managedRoomId, managedRoom?.id, managedRemovableRoom?.id]);
   const connected = connection === "connected";
+  const offerApp = connected && !channel.appConnected && !channel.appControlConnected && canSuggestApp();
   const chooseInitialLayout = (value: RoomLayout) => {
     onLayoutChange(value);
     requestAnimationFrame(() => (document.getElementById("c3-first-action")
@@ -347,7 +348,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   // Returning to one's own room needs no permission to make another.
   const quickShare = minimal && (canCreateRoom || !!rememberedShareRoom);
   const rememberedRoomOffline = rememberedShareRoom?.available === false;
-  const quickStartLabel = rememberedRoomOffline ? "channel.previewPage.openRoom" : "channel.previewPage.startSharing";
+  const quickStartLabel = rememberedRoomOffline ? "channel.previewPage.openRoom" : "host.start";
   // A creation with the form's defaults shows its failure at its button; another site retires it.
   const quickStart = useSettingsAction(true, simpleShareKey ?? state?.channel.id);
   const openCreatedRoom = (id: string, after: AfterRoomCreation) => {
@@ -437,6 +438,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const baseCompanion = companionChoice ?? defaultCompanion;
   const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
   const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
+  const voiceInTool = toolSurface.open && !isRoomToolPinned(toolSurface.mode);
   const companionShown = !overview && !roomToolOpen && companionPane !== "none";
   // Beside a picture the room list counts the companion's column only while the companion takes it.
   const roomListForced = phone || !workspace.roomListFits || (hasPictures
@@ -529,6 +531,23 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const visibleCompanion = companionVisible && (companionPane === "people" || chatAside) ? companionPane : "none";
   const peopleCoverRoom = phone && visibleCompanion === "people";
   const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen && (theaterVisible || peopleCoverRoom || !(mainChatOpen || chatAside)));
+  useLayoutEffect(() => {
+    if (bar || !mainChatOpen || conversationHidden) return;
+    const panel = chatPanel.current, sidebar = roomSidebar.current?.parentElement;
+    const input = panel?.querySelector(".c3-compose-input");
+    if (!panel || !sidebar || !input) return;
+    // Reply and file notices sit above the input and should not raise the personal dock.
+    const observer = new ResizeObserver(() => {
+      sidebar.style.setProperty("--chat-dock-height", sidebar.getBoundingClientRect().bottom - input.getBoundingClientRect().top + "px");
+    });
+    observer.observe(input);
+    observer.observe(panel);
+    observer.observe(sidebar);
+    return () => {
+      observer.disconnect();
+      sidebar.style.removeProperty("--chat-dock-height");
+    };
+  }, [bar, mainChatOpen, conversationHidden, roomId, sessionId]);
   const setConversationPopout = channel.setConversationPopout;
   useLayoutEffect(() => {
     const popout = roomToolOpen && !conversationHidden && toolSurface.document !== document ? toolSurface.document : null;
@@ -761,7 +780,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant="split" compact={compact} startOfferedElsewhere={stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
+      variant={publishedCount > 0 ? "start" : "split"} compact={compact}
+      secondaryStart={publishedCount > 0 || stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
@@ -783,13 +803,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    {/* A phone folds every row. The rail's width holds a share's icons but not a failure's message. */}
     <ChannelShareListDisclosure rowCount={orderedShareTargets.length + failedAdds.length} publishedCount={publishedCount}
-      failures={[...failedAdds, ...failedInputs]} compact={compactShareDock} inlineLimit={phone || railDock && failedAdds.length > 0 ? 0 : 1}>
-      {orderedShareTargets.map(target => shareControl(target, railDock))}
+      failures={[...failedAdds, ...failedInputs]} compact={compactShareDock}>
+      {shareControl(undefined, (phone || railDock) && !orderedShareTargets.length && !failedAdds.length)}
+      {orderedShareTargets.map(target => shareControl(target, false))}
       {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>
-    {shareControl(undefined, phone || railDock)}
   </div>;
   const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
@@ -805,15 +824,16 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     </div>;
   const identityOnly = (minimal || phone) && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
-    {bar && identity}
+    {/* Keep the actions in place across the phone breakpoint. Moving their DOM closes native popovers. */}
+    {minimal && identity}
     <div className="c3-living-actions">
-      {roomToolOpen && <small className="c3-popout-voice">{voiceRoomName
+      {voiceInTool && <small className="c3-popout-voice">{voiceRoomName
         ? `${t("channel.voiceDock.voiceJoined")}: ${voiceRoomName}`
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
       {shareActions && <div className="c3-dock-end">{chatInBar && chatToggle}{shareActions}</div>}
     </div>
-    {!bar && identity}
+    {!minimal && identity}
   </div>;
   if (!state) {
     return <div className="lr-app c3-app">
@@ -1046,7 +1066,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           {stageOffersStart && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
               <p>{t("channel.previewPage.quickStartHint")}</p>
-              <Btn icon="cast" tone="primary" title="channel.previewPage.startSharing" cap="channel.previewPage.startSharing"
+              <Btn icon="cast" tone="primary" title="host.start" cap="host.start"
                 disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />
             </div></StageTv>
           </div>}
@@ -1079,6 +1099,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,
               rooms.find(value => value.id === publication.roomId)?.delivery?.bindingId]),
             stage: screenStages.get(publication.id),
+            onConnectApp: offerApp && rooms.some(value => value.id === publication.roomId && value.available &&
+              can(value, "read") && !value.serviceRelay?.required.includes("screen"))
+              ? () => ownerDocument?.getElementById("c3-connect-app")?.click() : undefined,
             onOpenRoomRelaySettings: (() => {
               const sourceRoom = rooms.find(value => value.id === publication.roomId);
               return sourceRoom && can(sourceRoom, "manage") && can(sourceRoom, "read") && sourceRoom.available && sourceRoom.serviceRelay?.available && !sourceRoom.serviceRelay.enabled
@@ -1152,7 +1175,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             historyChanges={channel.historyChangesByRoom[roomId]}
             interaction={channel.interactionsByRoom.get(roomId) ?? null}
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}
-          voice={(!overview || hasVoiceIntent) && <ChannelVoiceDock density={bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
+          voice={(!overview || hasVoiceIntent) && <ChannelVoiceDock density={voiceInTool || bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
             shortcuts={voiceShortcuts} onSettings={trigger => openPersonalSettings({ section: "audio", microphone: true, trigger })}
             joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
             renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} />} />

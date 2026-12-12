@@ -74,9 +74,9 @@ export function PlaybackSettingsHeading({ onClose }: { onClose(): void }) {
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, windowControls, preview, remoteTouch, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
+export function PlaybackSettings({ picture, preview, remoteTouch, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
   picture?: PlaybackSettingsProps;
-  windowControls?: ReactNode; overlaySettings?: ReactNode; reconnect: ReactNode;
+  overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t } = useCopy();
   const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect].filter(Boolean).length;
@@ -85,7 +85,6 @@ export function PlaybackSettings({ picture, windowControls, preview, remoteTouch
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("playback.viewControls")}</span></h3>
       </div>
-      {windowControls}
       <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} /></div>
     </section>}
     {preview && <section aria-label={t("host.preview")}>
@@ -112,17 +111,17 @@ export function PlaybackSettings({ picture, windowControls, preview, remoteTouch
       {buffering.status === "failed" && <Pill icon="alert" tone="bad" label={t("playback.bufferFailed")} comic="settings-failed" />}
     </section>}
     {remoteTouch && <RemoteTouchSettings {...remoteTouch} />}
-    {overlaySettings && <section aria-label={t("playback.overlay")}>
-      <div className="lr-viewer-settings-heading">
-        <h3><Glyph name="danmaku" size={17} /><span>{t("playback.overlay")}</span></h3>
-      </div>
-      {overlaySettings}
-    </section>}
     {reconnect && <section aria-label={t("playback.connection")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="branch" size={17} /><span>{t("playback.connection")}</span></h3>
         {reconnect}
       </div>
+    </section>}
+    {overlaySettings && <section aria-label={t("playback.overlay")}>
+      <div className="lr-viewer-settings-heading">
+        <h3><Glyph name="danmaku" size={17} /><span>{t("playback.overlay")}</span></h3>
+      </div>
+      {overlaySettings}
     </section>}
   </div>;
 }

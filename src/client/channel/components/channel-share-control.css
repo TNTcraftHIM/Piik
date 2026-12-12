@@ -1,5 +1,4 @@
 .c3-share-control { display: inline-flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
-.c3-action-space { inline-size: var(--control-compact-size); block-size: var(--control-compact-size); }
 .lr-btn-split > .c3-share-control { display: grid; }
 .lr-btn-split .is-split-main { width: 100%; }
 .c3-share-action-group, .c3-share-list-inline { display: contents; }
@@ -14,9 +13,7 @@
   gap: 6px;
   min-width: 0;
 }
-.c3-share-dock > .c3-share-feedback,
-.c3-share-list-inline > .c3-share-feedback,
-.c3-share-dock > .c3-share-instance { max-width: 100%; }
+.c3-share-instance { max-width: 100%; }
 .c3-share-feedback[data-share-row] { gap: 2px 8px; }
 .c3-share-row-title {
   display: block;
@@ -44,22 +41,24 @@
 }
 .c3-share-dock[data-density="rows"] { padding-inline: 4px; }
 /* In a column, starting another share keeps a group's distance from the running shares and their Stop. */
-.c3-share-dock:not([data-density="bar"]) > :is(.c3-share-list-trigger, .c3-share-list-inline:has(> [data-share-row]))
-  ~ .c3-share-feedback:not([data-share-row]) { margin-block-start: 10px; }
+.c3-share-dock[data-density="rows"] .c3-share-feedback:not([data-share-row]):has(~ [data-share-row]) { margin-block-end: 10px; }
+:is(.c3-share-dock[data-density="rows"], .c3-share-list) .c3-share-feedback:not([data-share-row]) > .c3-share-actions > .c3-share-action-group > .c3-share-control {
+  display: grid; width: 100%;
+  & .lr-btn { width: 100%; }
+}
 .c3-share-dock[data-density="bar"] {
   display: flex;
   align-items: end;
   flex-wrap: wrap;
   max-width: 100%;
 }
-.c3-share-dock[data-density="bar"] > .c3-share-list-inline > .c3-share-feedback {
+.c3-share-dock[data-density="bar"] > .c3-share-list-inline > [data-share-row] {
   max-inline-size: 12rem;
   > .c3-share-actions { min-block-size: var(--control-compact-size); }
 }
-.c3-share-dock[data-density="bar"] > .c3-share-instance { max-inline-size: 16rem; }
 .c3-share-dock[data-density="rail"] { justify-items: center; max-width: 100%; }
-.c3-share-dock[data-density="rail"] > .c3-share-list-inline > .c3-share-feedback > .c3-share-row-title { display: none; }
-.c3-share-dock[data-density="rail"] > .c3-share-list-inline > .c3-share-feedback > .c3-share-actions { flex-direction: column; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-inline > [data-share-row] > .c3-share-row-title { display: none; }
+.c3-share-dock[data-density="rail"] > .c3-share-list-inline > [data-share-row] > .c3-share-actions { flex-direction: column; }
 .c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-btn {
   width: var(--control-compact-size);
   gap: 2px;
@@ -71,7 +70,7 @@
   width: min(320px, calc(100vw - 16px));
   overflow: auto;
 }
-.c3-share-list:popover-open { display: grid; gap: 8px; }
+.c3-share-list:popover-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .c3-share-list .c3-share-actions { justify-content: start; }
 .c3-share-list > .c3-share-feedback[data-share-row]:has(~ .c3-share-feedback[data-share-row]) { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .c3-share-dock .c3-share-feedback[data-share-row] .c3-share-wait { margin: 0; }

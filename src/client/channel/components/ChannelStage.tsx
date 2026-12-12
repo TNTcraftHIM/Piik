@@ -37,10 +37,10 @@ import { DiagnosticsButton } from "../../components/living/Header";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 
-function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, needsAttention, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections }: {
+function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, needsAttention, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections, onConnectApp }: {
   diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; needsAttention: boolean;
   stage?: ScreenStageStatus; diagnosticAppPort?: number;
-  onRetry?: () => void; onOpenRoomRelay?: () => void; onOpenConnections?: () => void;
+  onRetry?: () => void; onOpenRoomRelay?: () => void; onOpenConnections?: () => void; onConnectApp?: () => void;
 }) {
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
@@ -60,6 +60,13 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
       <div className="c3-settings-panels c3-diagnosis-result">
         {routeFailed && <Comic kind="route-failed" theme="paper" />}
         <p className="c3-diagnosis-verdict">{t(effectiveDiagnosis.message)}</p>
+        {routeFailed && onConnectApp && !udpPreparation && stage?.peer !== "site" && !stage?.waitingForCapacity &&
+          <p className="c3-diagnosis-app">{t("diagnosis.tryApp")}{" "}
+            <button type="button" onClick={event => {
+              event.currentTarget.closest("dialog")?.close();
+              onConnectApp();
+            }}>{t("client.connect.action")}</button>
+          </p>}
         {(onRetry && effectiveDiagnosis.next || onOpenRoomRelay) && <div className="c3-diagnosis-actions">
           {onRetry && effectiveDiagnosis.next && <Btn icon="refresh" size="compact" tone="primary"
             title={effectiveDiagnosis.next} cap={effectiveDiagnosis.next}
@@ -104,6 +111,7 @@ function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFail
       diagnosticAppPort={diagnosticAppPort}
       onRetry={onRetryPicture && retryable && !retryDisabled ? () => onRetryPicture(source.id) : undefined}
       onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
+      onConnectApp={source.onConnectApp}
       onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} />}
   </div>;
 }
@@ -190,6 +198,7 @@ export interface ScreenStageSource extends StagePictureSource {
   deliveryScope?: string;
   stage?: ScreenStageStatus;
   onOpenRoomRelaySettings?(): void;
+  onConnectApp?(): void;
   stream?: MediaStream;
   sourceAudio?: SourceAudioControl;
   shareControls?: (actions: PublicationActions, compact: boolean) => ReactNode;

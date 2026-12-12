@@ -49,11 +49,15 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
   const menuRef = useAnchoredPopover(trigger, menu, { side: "above", align: "center", enabled: open, closeWhenAnchorClipped: "messageSeq" in target });
   const canSend = !!state?.canSend && !disabled;
   const send = (reaction: typeof REACTION_IDS[number]) => { if (canSend) session?.send({ kind: "reaction", reaction }, target); };
-  const counts = REACTION_IDS.filter(reaction => (reactions?.counts[reaction] ?? 0) > 0).map(reaction => {
+  const active = REACTION_IDS.filter(reaction => (reactions?.counts[reaction] ?? 0) > 0);
+  const shortcuts = "source" in target
+    ? active.sort((a, b) => reactions!.counts[b]! - reactions!.counts[a]!).slice(0, 3)
+    : active;
+  const counts = shortcuts.map(reaction => {
     const count = reactions!.counts[reaction]!;
     return <button key={reaction} className="lr-chip c3-message-reaction" type="button"
       aria-label={`${t(`interaction.reaction.${reaction}`)} ${count}`} disabled={!canSend} onClick={() => send(reaction)}>
-      <ReactionIcon reaction={reaction} /><span>{count}</span>
+      <ReactionIcon reaction={reaction} /><span>{"source" in target && count > 999 ? "999+" : count}</span>
     </button>;
   });
   const effects = effectsEnabled && state?.reactions.filter(event => !existingEvents.has(event.id)
@@ -83,6 +87,6 @@ export function ChannelContentReactions({ reactions, session, target, disabled =
       {open && grid}
     </div>
     {session && effects && effects.map(event => event.payload.kind === "reaction" && <ReactionBurst key={event.id}
-      reaction={event.payload.reaction} id={event.id} expiresAt={event.expiresAt} now={session.now} anchor={effectAnchor} origin={() => trigger.current?.getClientRects().length ? trigger.current : row?.current ?? null} />)}
+      reaction={event.payload.reaction} id={event.id} expiresAt={event.expiresAt} onImpact={event.onImpact} now={session.now} anchor={effectAnchor} origin={() => trigger.current?.getClientRects().length ? trigger.current : row?.current ?? null} />)}
   </div>;
 }

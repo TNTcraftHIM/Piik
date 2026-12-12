@@ -823,7 +823,6 @@ struct PopupWindow {
     overlay_document: Option<u64>,
     overlay_token: uuid::Uuid,
     overlay_mode: std::cell::Cell<popup::Mode>,
-    panel_geometry: std::cell::Cell<Option<(LogicalSize<f64>, bool)>>,
     caption: caption::Caption,
     content: WebView,
     window: Rc<Window>,
@@ -905,12 +904,25 @@ impl PopupWindow {
         }
         Ok(Self {
             overlay_document, overlay_token: token,
-            overlay_mode: std::cell::Cell::new(popup::Mode::Panel), panel_geometry: Default::default(), caption, content: webview, window,
+            overlay_mode: std::cell::Cell::new(popup::Mode::Panel), caption, content: webview, window,
         })
     }
 
+    fn layout(&self, controls: &WindowControls) {
+        let pinned = self.overlay_mode.get().pinned();
+        let _ = self.caption.view.set_visible(!pinned);
+        if pinned {
+            let _ = self.content.set_bounds(wry::Rect {
+                position: LogicalPosition::new(0.0, 0.0).into(),
+                size: self.window.inner_size().into(),
+            });
+        } else {
+            self.caption.layout(&self.window, &self.content, controls);
+        }
+    }
+
     fn set_overlay_mode(&self, mode: popup::Mode, opacity: u8, controls: &WindowControls, opener: &MainWindow) {
-        let pinned = matches!(mode, popup::Mode::Pinned | popup::Mode::PanelPinned);
+        let pinned = mode.pinned();
         if self.overlay_mode.get() == mode {
             if pinned {
                 self.set_overlay_opacity(opacity);
@@ -922,26 +934,21 @@ impl PopupWindow {
         }
         let previous = self.overlay_mode.replace(mode);
         self.window.set_focusable(!pinned);
-        if matches!(mode, popup::Mode::Panel | popup::Mode::PanelPinned) {
-            if let Some((size, maximized)) = self.panel_geometry.take() {
-                self.window.set_maximized(false);
-                self.window.set_inner_size(size);
-                self.window.set_maximized(maximized);
+        if previous.pinned() != pinned {
+            use tao::platform::windows::WindowExtWindows;
+            // The pinned page paints its own backdrop, leaving only CSS holes transparent.
+            let background = if pinned { (0, 0, 0, 0) } else { (255, 255, 255, 255) };
+            if let Err(error) = self.content.set_background_color(background) {
+                log::warn!(target: "piik.app", "popup background change failed: {error}");
             }
-        } else if self.panel_geometry.get().is_none() {
-            let maximized = self.window.is_maximized();
-            if maximized {
-                self.window.set_maximized(false);
-            }
-            let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
-            self.panel_geometry.set(Some((size, maximized)));
-            self.window.set_inner_size(caption::window_size(LogicalSize::new(304., 216.), controls));
+            self.window.set_undecorated_shadow(!pinned);
+            self.layout(controls);
         }
         self.window.set_always_on_top(true);
         if pinned {
             self.set_overlay_opacity(opacity);
         }
-        if matches!(mode, popup::Mode::Editing) || matches!((previous, mode), (popup::Mode::PanelPinned, popup::Mode::Panel)) {
+        if previous.pinned() && !pinned {
             self.window.set_focus();
             let _ = self.content.focus();
         } else if pinned && activity::foreground(&self.window) {
@@ -1149,13 +1156,14 @@ impl MainWindow {
                 }
                 let create = || -> Result<NewWindowResponse> {
                     let focused = activity::foreground(&popup_opener);
-                    let window = Rc::new(popup::builder(window_builder()?, features.size, features.position, &popup_controls)
-                        .with_focused(focused).with_decorations(false).with_undecorated_shadow(true).build(&popup_target)?);
                     let mut opener = windows_core::PWSTR::null();
                     unsafe { features.opener.webview.Source(&mut opener)?; }
                     let address = webview2_com::take_pwstr(opener);
                     let overlay_document = (url == "about:blank" && popup_origins.borrow().overlay_document(&address))
                         .then(|| opener_generation.get());
+                    let window = Rc::new(popup::builder(window_builder()?, features.size, features.position, &popup_controls)
+                        .with_transparent(overlay_document.is_some())
+                        .with_focused(focused).with_decorations(false).with_undecorated_shadow(true).build(&popup_target)?);
                     let popup = PopupWindow::new(window, overlay_document, focused, features.opener.environment, popup_events.clone(),
                         popup_pending.clone(), popup_origins.clone(), &popup_controls)?;
                     install_site_trust(&popup.content, popup_trust.clone())?;
@@ -1669,7 +1677,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 }
                 else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
                     child.caption.ready(&theme, language);
-                    child.caption.layout(&child.window, &child.content, &controls);
+                    child.layout(&controls);
                 } else { pages.caption_ready(id, &theme, language, &controls); }
             }
             Event::UserEvent(ServiceEvent::PopupTitle(id, title)) => {
@@ -1706,7 +1714,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), window_id, .. } => {
                 if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == window_id) {
-                    child.caption.layout(&child.window, &child.content, &controls);
+                    child.layout(&controls);
                 } else { pages.resize(window_id, &controls); }
             }
             Event::UserEvent(ServiceEvent::Fullscreen(active)) => {

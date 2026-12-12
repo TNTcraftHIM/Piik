@@ -13,6 +13,7 @@ import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { useLongWait } from "../../ui/long-wait";
+import { webRelease, webVersion } from "../../lib/release-update";
 import { Btn, Notice, Pill, SwitchItem } from "./primitives";
 import "./diagnostic-export.css";
 
@@ -122,10 +123,6 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     </ChannelSettingsDialog>}
   </>;
 }
-
-const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
-const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
-  ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
 function WebVersion({ onClick }: { onClick(): void }) {
   return webRelease ? <a href={webRelease} onClick={onClick} target="_blank" rel="noopener noreferrer"

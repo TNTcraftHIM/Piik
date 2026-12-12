@@ -8,7 +8,7 @@ import { Btn, RangeSlider } from "../../components/living/primitives";
 import { BrandMark } from "../../components/living/BrandMark";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 import { PlaybackControlsReveal } from "../../components/living/PlaybackControlsReveal";
-import { PlaybackPictureButton, PlaybackWindowControls } from "../../components/living/PlaybackWindowControls";
+import { PlaybackWindowControls } from "../../components/living/PlaybackWindowControls";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { PlaybackSettings, PlaybackSettingsHeading } from "../../components/living/PlaybackSettings";
 import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../../components/living/RoomChatOverlay";
@@ -387,17 +387,9 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
             {owned && player.media.page && surface.kind !== "external" && <Btn icon="window" quiet title={player.video ? "watch.openedPage" : "watch.focusWindow"}
               cap={player.video ? "watch.openedPage" : "watch.focusWindow"} onClick={onFocusWindow} />}
             {overlaySession && <RoomChatOverlaySettings session={overlaySession} />}
-            {windowControls && <div className="c3-watch-settings-window">
-              <b>{t("playback.viewControls")}</b>
-              <PlaybackWindowControls {...windowControls} group={thumbnail ? "all" : "display"} />
-            </div>}
           </WatchPlaybackSettings>
-          {windowControls && <PlaybackPictureButton {...windowControls} />}
           {showWindowAction && <Btn icon="window" quiet title="watch.focusWindow" textTooltip onClick={onFocusWindow} />}
-          {!thumbnail && windowControls && <span className="c3-watch-wide-windows">
-            <PlaybackWindowControls {...windowControls} group="display" />
-          </span>}
-          {!thumbnail && windowControls && fullscreen.supported && <PlaybackWindowControls {...windowControls} group="fullscreen" />}
+          {windowControls && <PlaybackWindowControls {...windowControls} timelineControls={showTimeline ? controls : undefined} />}
         </div>}
       </div>
     </div>}
@@ -594,7 +586,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const picture = usePictureInPicture(playbackRef);
   const backgroundPaused = useHostPreviewPlayback(playbackRef, owned ? displayed?.stream ?? null : null, previewAutoPause, localSource);
   const previewSuspended = backgroundPaused && !sourcePaused && !blocked && !failure;
-  const picturePanelRef = useAnchoredPopover(pictureTrigger, picturePanel, { align: "center", maxHeight: 360, minVisibleHeight: 240 });
+  const picturePanelRef = useAnchoredPopover(pictureTrigger, picturePanel, { align: "center", maxHeight: 540, minVisibleHeight: 300 });
   const attachPicturePanel = useCallback((panel: HTMLDivElement | null) => {
     // Native popover focus runs before the settings content mounts.
     panel?.setAttribute("autofocus", "");
@@ -827,9 +819,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
             }} />
         </div>}
         {pictureOpen && <PlaybackSettings
-          windowControls={<div className="c3-watch-settings-window">
-            <PlaybackWindowControls {...windowControls} group={thumbnail ? "all" : "display"} />
-          </div>} picture={{ pictureFit, pictureRotation,
+          picture={{ pictureFit, pictureRotation,
           setPictureFit: (fit: VideoFit) => { setPictureFit(fit); saveRoomPreferences({ pictureFit: fit }); },
           setPictureRotation,
         }} preview={owned ? { autoPause: previewAutoPause, onChange: autoPause => {
@@ -848,11 +838,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
             if (trigger) onPlaybackSettings(trigger);
           }} /></footer>}
       </div>
-      <PlaybackPictureButton {...windowControls} />
-      {!thumbnail && <span className="c3-watch-wide-windows">
-        <PlaybackWindowControls {...windowControls} group="display" />
-      </span>}
-      {!thumbnail && fullscreen.supported && <PlaybackWindowControls {...windowControls} group="fullscreen" />}
+      <PlaybackWindowControls {...windowControls} />
     </div>
     <PlaybackControlsReveal controls={controls} controlsId={controlsId} hidden={visibility.hidden} />
   </div>;

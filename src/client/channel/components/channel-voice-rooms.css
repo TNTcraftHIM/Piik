@@ -70,9 +70,11 @@
 .c3-voice-shared-tools {
   gap: 4px;
 }
-.c3-voice-audio-controls { gap: 1px; --joined-edge: calc(-1px - var(--control-border-width)); }
-/* Two joined controls that are both on share one edge. */
-.c3-voice-audio-controls > :is(.is-on, :has(> .is-on)) + :is(.is-on, :has(> .is-on)) { margin-inline-start: var(--joined-edge); }
+/* Keep the joint in place regardless of which control is active. */
+.c3-voice-audio-controls { gap: 0; --joined-edge: calc(-1 * var(--control-border-width)); }
+.c3-voice-audio-controls > .lr-audio-volume-menu + .lr-audio-volume-menu { margin-inline-start: var(--joined-edge); }
+.c3-voice-audio-controls > .lr-audio-volume-menu:has(> .is-on) { z-index: 1; }
+.c3-voice-audio-controls > .lr-audio-volume-menu:focus-within { z-index: 2; }
 .c3-voice-audio-controls:has(> .c3-voice-tools-home:empty:only-child) { display: none; }
 .c3-voice-audio-controls .c3-voice-mic { border-start-end-radius: 0; border-end-end-radius: 0; }
 .c3-voice-audio-controls .c3-voice-listening,
@@ -140,7 +142,7 @@
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-status > small[data-status="joined"] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] {
   .c3-voice-audio-controls, .c3-voice-shared-tools { flex-direction: column; }
-  .c3-voice-audio-controls > :is(.is-on, :has(> .is-on)) + :is(.is-on, :has(> .is-on)) { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
+  .c3-voice-audio-controls > .lr-audio-volume-menu + .lr-audio-volume-menu { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
   .c3-voice-mic { border-radius: var(--c3-inset-radius) var(--c3-inset-radius) 0 0; }
   .c3-voice-audio-controls .c3-voice-listening,
   .c3-voice-audio-controls:has(.c3-voice-mic) .c3-voice-options { border-radius: 0 0 var(--c3-inset-radius) var(--c3-inset-radius); }

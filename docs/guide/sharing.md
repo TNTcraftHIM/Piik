@@ -6,7 +6,7 @@ In a Piik room, you can share a window, screen or camera with friends. Several p
 
 ## Start sharing
 
-1. In the room, select **Start sharing**.
+1. In the room, select **Start sharing**. If the compact toolbar shows a share count, select that button first.
 2. Choose what you want to share:
    - **An application window:** In Piik App, choose **Apps / Windows**, then select the window.
    - **A whole screen:** In Piik App, choose **Screens**, then select the screen.
@@ -63,7 +63,7 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 
 ## Change share settings
 
-1. Select the arrow beside **Start sharing** to open **Share settings**. For an active share, open **Share settings** on that picture.
+1. Before your first share, use the arrow beside **Start sharing** to adjust the defaults. You can also open **Share settings** at the top of the source picker. To adjust an active share, use **Share settings** on that picture.
 2. Under **Picture**, choose a quality preset.
 
 Piik adjusts picture quality within your chosen settings as the content and network change.
@@ -186,7 +186,7 @@ Sharing system sound can include your friends' voices and send them back as an e
 
 To share the whole screen with a voice application excluded on Windows:
 
-1. Open **Start sharing → Screens** and turn on **System sound**.
+1. Open **Start sharing → Screens** and turn on **Share device audio**.
 2. Under **Exclude application audio**, choose the application playing the call. If it isn't listed, open its window and refresh the list.
 3. Choose the screen to share.
 
@@ -197,7 +197,7 @@ You can adjust available sound options later under **Share settings → Sound**.
 <details>
 <summary>Share sound from one playback device</summary>
 
-Under **Screens → System sound → Share sound from**, choose the playback device. **Default device** follows Windows.
+Under **Screens**, turn on **Share device audio**, then choose the playback device under **Share sound from**. **Default device** follows Windows.
 
 A selected device shares only its own sound. If it disconnects, picture and microphone sharing continue without that source sound. To exclude an application, choose **Default device** first.
 

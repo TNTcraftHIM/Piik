@@ -57,7 +57,7 @@ Browser capture requires HTTPS or localhost. For App sources, connect the channe
 ### Use App with an existing channel
 
 1. Open Piik App on this device.
-2. On the channel page, select **App** at the top right. If the browser requests local-network access, allow it to find the App.
+2. On the channel page, select **Connect App** at the top right. If the browser requests local-network access, allow it to find the App.
 3. If **Open App page** appears, select it.
 4. Check the web address on the approval page. Select **Allow access** if you trust that address to use your App.
 5. Return to the room. **Start sharing** now includes the App sources available on this device.

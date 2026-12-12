@@ -948,8 +948,14 @@ test("confirmed room events own personal feedback across text, attachments and t
     ]);
 
     const reaction = (id: string, senderUserId: string, target: import("../src/client/channel/protocol").ReactionTarget, reaction = "tomato") => {
+      const before = play.mock.calls.length;
       peer.reply(peer.interactions[0], { type: "reaction", nonce: 1, snapshot: null,
         event: { id, senderUserId, target, reaction, occurredAt: Date.now() } });
+      if (reaction === "tomato" || reaction === "poop") {
+        expect(play.mock.calls).toHaveLength(before);
+        const live = session.getSnapshot().interactionsByRoom.get("first")!.getSnapshot().reactions.find(event => event.id === id);
+        live?.onImpact?.();
+      }
     };
     // Throws and reactions in a non-selected background room stay silent.
     reaction("other-room-throw", "friend-user-1234", { type: "person", userId: "self-user-1234" });

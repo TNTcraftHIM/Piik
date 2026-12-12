@@ -62,8 +62,6 @@
 }
 /* Publishing settings take the adjustments on small cards. */
 .c3-monitor-grid[data-fitted] .c3-monitor-tile-actions { flex: none; }
-.c3-monitor-grid[data-fitted] .c3-monitor-source-info { min-width: min-content; }
-.c3-monitor-grid[data-fitted] .c3-monitor-social { min-width: max-content; }
 .c3-share-live-actions, .c3-share-inline-actions { display: contents; }
 .c3-share-publication-actions > .c3-settings-error { flex-basis: 100%; margin: 0; }
 .c3-monitor-tile > footer > .c3-settings-error { margin: 0; padding: 2px 8px; overflow-wrap: anywhere; }
@@ -72,8 +70,8 @@
 .c3-monitor-grid [data-compact-caption] .c3-monitor-source-row { padding-inline: 4px; }
 .c3-monitor-grid [data-compact-caption] .c3-monitor-layout-action { position: absolute; top: 4px; right: 4px; z-index: 1; }
 .c3-monitor-grid [data-compact-caption] .c3-monitor-layout-action .lr-btn { background: var(--wall); }
-@container (max-width: 240px) {
-  .c3-monitor-grid[data-fitted] .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); }
+@container source-info (width < 128px) {
+  .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); }
 }
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) {
   flex: none;
@@ -96,7 +94,7 @@
 .c3-monitor-tile > footer { display: flex; flex: none; flex-direction: column; gap: 2px; padding: 0; }
 .c3-monitor-source-row { align-items: center; min-width: 0; }
 .c3-monitor-source-info > svg { width: 20px; height: 26px; flex: none; }
-.c3-monitor-source { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
+.c3-monitor-source { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
 .c3-monitor .c3-watch-paused { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-watch-paused > .lr-glyph { color: var(--warn); }
 /* The sharer's name shows whole or not at all: where it does not fit beside the title it wraps onto a line the caption clips,
@@ -124,17 +122,26 @@
 }
 /* Keep publication controls available alongside the picture. */
 .c3-monitor-source-row { display: flex; flex-wrap: wrap; padding: 3px 6px; gap: 2px 6px; }
-.c3-monitor-source-info { display: grid; grid-template-columns: 20px minmax(5ch, 1fr) auto; flex: 1 1 min-content; align-items: center; gap: 2px; min-width: 0; }
-.c3-monitor-social { display: flex; align-items: center; gap: 2px; min-width: 0; }
-
-.c3-monitor-social > .c3-message-reactions { flex: 1; min-width: 0; flex-wrap: nowrap; }
-.c3-monitor-source-row .c3-message-reaction-counts { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; padding-block-end: 2px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; }
+.c3-monitor-source-info { container: source-info / inline-size; display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; }
+.c3-monitor-social { display: flex; flex: none; align-items: center; gap: 2px; }
+.c3-monitor-social > .c3-message-reactions { flex-wrap: nowrap; }
+.c3-monitor-source-row .c3-message-reaction-counts { display: flex; align-items: center; gap: 5px; }
 .c3-monitor-source-row .c3-message-reaction-counts:empty { display: none; }
-.c3-monitor-source-row .c3-message-reaction-counts > button, .c3-monitor-source-row .c3-message-action { flex: none; }
+/* Budget shortcuts from the space left after publication controls. The picker always offers the full set. */
+@container source-info (width < 396px) {
+  .c3-monitor-social .c3-message-reaction:nth-child(n+3) { display: none; }
+}
+@container source-info (width < 316px) {
+  .c3-monitor-social .c3-message-reaction:nth-child(n+2) { display: none; }
+}
+@container source-info (width < 236px) {
+  .c3-monitor-source-row .c3-message-reaction-counts { display: none; }
+}
+@container source-info (width < 180px) {
+  .c3-monitor-source-info > svg { display: none; }
+}
 @container (max-width: 360px) {
   .c3-monitor-layout > .lr-toggle button > span { display: none; }
-  .c3-monitor-source-info { grid-template-columns: minmax(5ch, 1fr) auto; }
-  .c3-monitor-source-info > svg { display: none; }
 }
 
 .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-dense-size); --button-padding: 0; min-width: var(--button-size); height: var(--button-size); gap: 2px; }

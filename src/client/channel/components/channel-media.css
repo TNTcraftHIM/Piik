@@ -27,14 +27,6 @@
 .c3-mini-player[data-thumbnail] .c3-watch-volume { display: grid; }
 .c3-watch-inline-volume { display: flex; width: clamp(var(--control-compact-size), 13cqi, calc(2 * var(--control-dense-size))); }
 .c3-watch-inline-volume input { width: 100%; min-width: 0; height: 28px; margin: 0; cursor: pointer; }
-.c3-watch-wide-windows { display: none; }
-.c3-watch-settings-window { display: grid; gap: 4px; }
-.c3-watch-receiving > .c3-watch-settings-window { padding-block-start: 8px; border-block-start: 1px solid var(--control-edge); }
-.c3-watch-settings-window > b { font-size: 12px; }
-@container media-stage (min-width: 600px) {
-  .c3-watch-wide-windows { display: flex; }
-  .c3-mini-player:not([data-thumbnail]) .c3-watch-settings-window { display: none; }
-}
 .c3-mini-message .c3-watch-result { flex-direction: column; max-width: min(360px, calc(100% - 24px)); text-align: center; }
 .c3-monitor-tile:not(.is-thumbnail) > .c3-watch-player:is([data-external], [data-failed]) { min-height: 240px; }
 .c3-watch-player:is([data-external], [data-failed]) .c3-mini-message { inset: 88px 12px 64px; }
@@ -122,7 +114,7 @@
   transition: opacity var(--motion-feedback) ease, transform var(--motion-control) ease;
 }
 .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: var(--control-compact-size); --button-icon-size: var(--control-icon-size); flex: none; min-width: 0; width: var(--button-size); height: var(--button-size); padding: 0; }
-.c3-mini-controls .lr-btn:has(> .lr-cap) { width: auto; padding-inline: 6px; }
+.c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):has(> .lr-cap) { width: auto; padding-inline: 6px; }
 @container (max-width: 520px) {
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(24px, 8cqi, var(--control-dense-size)); }
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):has(> .lr-cap) { width: var(--button-size); padding: 0; }
@@ -136,8 +128,6 @@
   width: fit-content;
   margin-inline: auto;
 }
-.c3-mini-controls .lr-playback-window { gap: inherit; }
-.c3-mini-controls .lr-playback-window::before { display: none; }
 @container (max-width: 360px) {
   .c3-mini-controls { --mini-controls-inset: 4px; gap: 2px; padding: 3px; }
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):focus-visible { outline-offset: -3px; }

@@ -349,6 +349,15 @@ export function RangeSlider({ min, max, step, value, className, style, ...props 
     style={{ ...style, "--range-fill": `${fill}%` } as CSSProperties} />;
 }
 
+export function HelpButton({ label, text }: { label: string; text: string }) {
+  const { t } = useCopy();
+  return <Tooltip toggleOnClick text={text} place="below">
+    <button type="button" className="lr-btn is-dense is-quiet" aria-label={label + " / " + t("help.title")}>
+      <Glyph name="help" size={16} />
+    </button>
+  </Tooltip>;
+}
+
 export function SwitchItem({
   checked,
   disabled,

@@ -6,7 +6,7 @@
 .c3-chat-heading > span { color: var(--muted); margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* History yields space; the composer and a readable message remain part of the minimum. */
 .c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; scrollbar-width: thin; }
-.c3-message-content { --chat-avatar-width: 38px; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
+.c3-message-content { --chat-avatar-width: 2.5rem; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
 .c3-message-content:has(> .c3-room-start.is-entry),
 .c3-message-content:has(> .c3-chat-empty:only-child) { display: flex; flex-direction: column; }
 .c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
@@ -31,10 +31,10 @@
 }
 .c3-message { display: flex; align-items: flex-start; gap: var(--chat-author-gap); margin: 16px 0 0; width: fit-content; max-width: 100%; }
 .c3-message:first-child { margin-top: 8px; }
-.c3-message > .lr-person { width: var(--chat-avatar-width); height: var(--chat-avatar-width); flex: none; }
+.c3-message > .lr-person { width: var(--chat-avatar-width); height: var(--chat-avatar-width); flex: none; margin-block-start: calc(var(--type-body-line) - var(--chat-avatar-width) / 2); }
 .c3-message-content-body { display: flow-root; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-message-body { flex: 0 1 auto; width: fit-content; max-width: 100%; min-width: 0; }
-.c3-message-content-body { --message-action-size: 24px; max-width: 80ch; }
+.c3-message-content-body { --message-action-size: max(24px, var(--type-body-line)); max-width: 80ch; }
 .c3-message-content-body > .c3-message-reactions { display: inline; position: static; margin: 0; }
 .c3-message-content-body .c3-content-actions:not(:popover-open) {
   position: static;

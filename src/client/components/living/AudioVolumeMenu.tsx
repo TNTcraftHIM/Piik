@@ -9,10 +9,10 @@ import { useCopy, type CopyKey } from "../../ui/copy";
 const TOUCH_HOLD_TOLERANCE_PX = 8;
 
 // The icon keeps its direct mute action; its attached slider never reflows the row.
-export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, children, max }: {
+export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, children, max, shortcut }: {
   volume: number; onVolume: (volume: number) => void; label: CopyKey;
   heading?: string; disabled?: boolean; children: ReactNode;
-  max?: number;
+  max?: number; shortcut?: { action: CopyKey; keys: string };
 }) {
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument(), view = ownerDocument?.defaultView;
@@ -96,6 +96,7 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
       className="lr-floating-surface lr-audio-settings lr-audio-volume-popover">
       {heading && <b>{heading}</b>}
       <AudioVolumeControl volume={volume} onVolume={onVolume} label={label} max={max} />
+      {shortcut && <small>{t(shortcut.action)} <kbd className="lr-tip-kbd">{shortcut.keys}</kbd></small>}
     </div>
   </span>;
 }

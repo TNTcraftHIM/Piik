@@ -6,8 +6,16 @@ export function WrappingSegmentedControl({ children, className = "", ...props }:
   useLayoutEffect(() => {
     const element = control.current!;
     const selected = element.querySelector<HTMLElement>(".is-selected");
-    if (!selected) return;
+    if (!selected) {
+      element.removeAttribute("data-placed");
+      return;
+    }
     const measure = () => {
+      // A closed dialog has a selection but no layout yet.
+      if (!selected.offsetWidth || !selected.offsetHeight) {
+        element.removeAttribute("data-placed");
+        return;
+      }
       // Include tooltip offset parents without measuring opening or press transforms.
       let x = 0, y = 0;
       for (let item: HTMLElement | null = selected; item && item !== element; item = item.offsetParent as HTMLElement | null) {

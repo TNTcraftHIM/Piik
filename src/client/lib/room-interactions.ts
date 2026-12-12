@@ -1,5 +1,5 @@
 import { interactionPayloadSchema, type InteractionPayload } from "../../shared/protocol";
-import { REACTION_DURATION_MS, REACTION_IDS, type ReactionId } from "../../shared/room-interactions";
+import { REACTION_DURATION_MS, REACTION_IDS, isThrow, type ReactionId } from "../../shared/room-interactions";
 import { INTERACTION_INTERVAL_MS } from "../../shared/core-limits";
 import { createOpaqueId } from "./opaque-id";
 import { identityHash } from "./identity-hash";
@@ -35,12 +35,13 @@ export const CHAT_OVERLAY_DURATION_MS = 6000;
 export const CHAT_HISTORY_LIMIT = 1000;
 type OverlayAppearance = RoomPreferences["overlayAppearance"];
 const CHAT_OVERLAY_LANES = 3;
+export type LiveReaction = RoomInteraction & { expiresAt: number; onImpact?: () => void };
 interface InteractionState {
   reactionIds: readonly ReactionId[];
   ready: boolean;
   peerId: string | null;
   messages: (RoomInteraction & { isSelf: boolean })[];
-  reactions: (RoomInteraction & { expiresAt: number })[];
+  reactions: LiveReaction[];
   overlayEnabled: boolean;
   overlayAppearance: OverlayAppearance;
   overlayMessages: (RoomInteraction & { expiresAt: number; durationMs: number; lane: number })[];
@@ -189,12 +190,24 @@ export class RoomInteractionSession {
       if (this.state.reactions.some(item => item.id === message.id)) return;
       const expiresAt = beganAt + REACTION_DURATION_MS;
       const reactions = retainEvents(this.state.reactions, item => item.expiresAt > now);
-      this.update({ reactions: expiresAt > now ? [...reactions.slice(-7), { ...message, expiresAt }] : reactions,
+      const live: LiveReaction = { ...message, expiresAt };
+      if (isThrow(message.payload.reaction)) {
+        // All surfaces share one impact. Removal or expiry cancels it without a timer.
+        let played = false;
+        live.onImpact = () => {
+          if (played || this.now() >= expiresAt || !this.state.reactions.includes(live)) return;
+          played = true;
+          this.onFeedback?.(message);
+        };
+      }
+      this.update({ reactions: expiresAt > now ? [...reactions.slice(-7), live] : reactions,
         pending, error: confirmsPending ? null : this.state.error });
     }
     this.expireEffects();
     const feedbackDuration = message.payload.kind === "chat" ? CHAT_OVERLAY_DURATION_MS : REACTION_DURATION_MS;
-    if (beganAt + feedbackDuration > now) this.onFeedback?.(message);
+    if (beganAt + feedbackDuration > now && (message.payload.kind === "chat" || !isThrow(message.payload.reaction))) {
+      this.onFeedback?.(message);
+    }
   }
 
   send(payload: ReactionPayload, contentTarget?: ContentReactionTarget): boolean {

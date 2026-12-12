@@ -43,7 +43,14 @@ If you have trouble using Piik, try the suggestions below.
 
 ### If you can’t watch a shared picture
 
-Wait a moment. If **Retry picture** appears, select it.
+If the room is offline, ask the host to bring it back online. If the [invitation won’t open](#if-a-friends-link-wont-open), check the link first.
+
+If you’re both in the room but the picture won’t connect, try connecting Piik App on both the sharer’s and the viewer’s devices. This can help Piik establish a direct connection.
+
+- A green check beside **App** means you’re connected. An update arrow can appear in its place.
+- If you have Piik App, open it and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel). Otherwise, [download Piik App](https://piik.tv/#download) or, for a beta channel, ask the person who invited you for the matching build.
+
+If you’re already connected or staying in the browser, continue below. Select **Retry picture** if it appears.
 
 If you’re watching:
 

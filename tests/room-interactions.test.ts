@@ -30,6 +30,10 @@ test("content reactions share confirmed events, cooldown and deduplication with 
     payload: { kind: "reaction" as const, reaction: "tomato" as const }, contentTarget: target };
   session.receive(event);
   session.receive(event);
+  expect(feedback).not.toHaveBeenCalled();
+  const [live] = session.getSnapshot().reactions;
+  live.onImpact!();
+  live.onImpact!(); // A second surface sees the same throw.
   expect(feedback).toHaveBeenCalledExactlyOnceWith(event);
   expect(session.getSnapshot().reactions).toHaveLength(1);
   expect(session.getSnapshot().pending).toBeNull();
@@ -38,7 +42,10 @@ test("content reactions share confirmed events, cooldown and deduplication with 
   expect(session.send({ kind: "reaction", reaction: "poop" }, { source: { kind: "screen", id: "one-screen" } })).toBe(true);
   const next = send.mock.calls.at(-1)![0];
   expect(next.type === "send-room-interaction" && next.requestId).not.toBe(request.requestId);
+  session.receive({ ...event, id: "cancelled", requestId: undefined });
+  const cancelled = session.getSnapshot().reactions.at(-1)!;
   session.close();
+  cancelled.onImpact!();
   expect(session.getSnapshot().reactions).toEqual([]);
   session.receive({ ...event, id: "after-close" });
   expect(feedback).toHaveBeenCalledTimes(1);

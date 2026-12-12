@@ -107,13 +107,12 @@ export type ShareStartAction = {
 
 /** A row and its tile use the same source controls, bound to that share's identity. */
 export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
-  compact = false, variant, startOfferedElsewhere = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
+  compact = false, variant, secondaryStart = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
   pickerSource, onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
   row?: boolean; failed?: boolean;
-  compact?: boolean; variant?: "split"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
-  /** Another start action in view carries the room's one filled look. */
-  startOfferedElsewhere?: boolean;
+  compact?: boolean; variant?: "split" | "start"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
+  secondaryStart?: boolean;
   stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
   onWatch(target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void): void;
@@ -126,8 +125,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const id = useId();
   const trigger = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const splitTrigger = useRef<HTMLSpanElement>(null);
   const settingsTrigger = useRef<HTMLSpanElement>(null);
+  const pickerSettingsTrigger = useRef<HTMLSpanElement>(null);
   const settingsPanel = useRef<HTMLDivElement>(null);
   const chooser = useRef<SourceTarget | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -221,8 +220,12 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const returnPickerFocus = useCallback(() => openedFrom.current?.checkVisibility() ? openedFrom.current : sourceButton(), [sourceButton]);
   const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
-  const split = variant === "split" && !row && !target;
-  const settingsPanelRef = useAnchoredPopover(split ? splitTrigger : settingsTrigger, settingsPanel, { phoneSheet: true, maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240 });
+  const dockStart = !!variant && !row && !target;
+  const split = dockStart && (variant === "split" || !!captureRequest);
+  // Both triggers open the same settings; the picker stays mounted underneath.
+  const settingsPanelRef = useAnchoredPopover(open ? pickerSettingsTrigger : settingsTrigger, settingsPanel, {
+    phoneSheet: true, side: open ? "viewport" : "below", maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240,
+  });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
   const refresh = useCallback(() => {
@@ -243,7 +246,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       if (request.current === current) request.current = null;
     });
   }, [nativeSources]);
-  const settingsNeedSources = settingsOpen && !watching && externalInput?.state !== "live"
+  const settingsNeedSources = !open && settingsOpen && !watching && externalInput?.state !== "live"
     && (!sharing || selectedNative?.current === true);
   useEffect(() => {
     return () => { request.current?.abort(); request.current = null; };
@@ -323,12 +326,12 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   if (target && !row && !sharing && !watching) return null;
   const hasSettings = !watching || !!sharing || pageWatch;
   const liveRow = row && switchSource;
-  const actionTone = switchSource || target || startOfferedElsewhere ? undefined : "primary";
-  const tonal = split && !actionTone ? " is-tonal" : "";
+  const actionTone = switchSource || target || secondaryStart ? undefined : "primary";
+  const tonal = dockStart && secondaryStart ? "is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const sourceButtonTitle = disabledReason ? t(disabledReason, { action: sourceTitle }) : sourceTitle;
-  const sourcePickerButton = <Btn id={!target && split ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
-      className={split ? "is-split-main" + tonal : undefined} size="compact" tone={actionTone} quiet={!split && compact}
+  const sourcePickerButton = <Btn id={dockStart ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
+      className={split ? `is-split-main ${tonal}`.trim() : tonal} size="compact" tone={actionTone} quiet={!dockStart && compact}
       textTooltip={Boolean(compact || liveRow || disabledReason)}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
       hasPopup="dialog" controls={directWatch ? undefined : id} popoverTarget={directWatch ? undefined : id}
@@ -336,9 +339,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const switchingPreparation = switchSource && preparation;
   const cancelLabel = switchingPreparation ? "host.capture.cancelPreparation" : "common.cancel";
   const cancelButton = <Btn icon="x" title={cancelLabel}
-      cap={compact || (split && captureRequest) ? undefined : cancelLabel} size="compact" quiet={!split}
-      className={split ? (captureRequest ? "is-split-more" : "is-split-main") : undefined}
-      textTooltip={Boolean(compact || (split && captureRequest))}
+      cap={compact || split ? undefined : cancelLabel} size="compact" quiet={!split}
+      className={split ? "is-split-more" : undefined}
+      textTooltip={compact || split}
       onClick={event => {
         // The primary button can become the source picker during this click.
         event?.preventDefault();
@@ -351,7 +354,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       }} />;
   const stopButton = stopAction && <Btn icon="stop" size="compact" tone="danger"
     title={title ? { text: t("screen.stopSharing", { title }) } : "host.stop"} textTooltip={Boolean(compact || liveRow)}
-    cap={compact || liveRow ? undefined : "host.stop"} className={split && hasSettings ? "is-split-main" : undefined}
+    cap={compact || liveRow ? undefined : "host.stop"}
     disabled={stopAction.busy} busy={stopAction.busy} onClick={event => {
       event?.preventDefault();
       const restoreFocus = focusAfterShareAction(event?.currentTarget);
@@ -369,17 +372,24 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   }
   const sourceControl = <span ref={trigger} className="c3-share-control"
     data-watch-predecessor={watching?.predecessor?.kind === "watch" ? sourceActionKey(roomId, watching.predecessor) : undefined}>
-    {primaryButton}{!row && !split && cancellable && (!preparation || switchingPreparation) && cancelButton}
+    {primaryButton}{!row && !dockStart && cancellable && (!preparation || switchingPreparation) && cancelButton}
     {switchingPreparation && <span className="c3-share-wait c3-share-phase" role="status">{t(switchingPreparation === "picker" ? "host.capture.chooseInSystem" : "host.capture.preparingPicture")}</span>}
   </span>;
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
   const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
-  const settingsControl = hasSettings && (!row || switchSource) && <span ref={settingsTrigger} className="c3-share-control">
-    <Btn icon={split ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={compact || split || liveRow ? undefined : { text: settingsLabel }}
-      className={split ? "is-split-more" + tonal : undefined} textTooltip={Boolean(compact || split || liveRow || (!panelHasActions && disabledReason))} size="compact" quiet={!split} tone={split ? actionTone : undefined}
-      disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog" popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
-  </span>;
+  const settingsControl = (inPicker: boolean) => {
+    if (!hasSettings || (row && !switchSource)) return null;
+    const dropdown = split && !inPicker;
+    const iconOnly = inPicker || compact || dockStart || liveRow;
+    return <span ref={inPicker ? pickerSettingsTrigger : settingsTrigger} className="c3-share-control">
+      <Btn icon={dropdown ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
+        className={dropdown ? `is-split-more ${tonal}`.trim() : undefined} tone={dropdown ? actionTone : undefined}
+        textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet={!dropdown}
+        disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
+        popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen && inPicker === open} />
+    </span>;
+  };
   const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
   const audioBitrate = sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate);
   const resultHost = panelHasActions ? (settingsOpen ? panelActions.current : null) : inlineActions.current?.closest("footer");
@@ -387,18 +397,17 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <span className="c3-share-feedback" data-share-row={row || undefined} data-publication-actions={hasPublicationActions || undefined}>
     {row && <ShareRowTitle title={title} displayTitle={displayTitle} />}
     <span className="c3-share-actions" role="group" aria-label={title ?? t("screen.screenSharing")}>
-    <span ref={splitTrigger} className={split ? "lr-btn-split" : "c3-share-action-group"}>
+    <span className={split ? "lr-btn-split" : "c3-share-action-group"}>
       {hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
       {(row || split) && captureRequest && cancelButton}
-      {!(split && captureRequest) && settingsControl}
-      {split && !captureRequest && !settingsControl && <span aria-hidden="true" className="c3-action-space" />}
+      {(!dockStart || split && !captureRequest) && settingsControl(false)}
       {!split && !cancellable && stopButton}
     </span>
     {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
       label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
       iconOnly={row && compact} textTooltip={row && compact} quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
     </span>
-    {committing ? <span className={split ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
+    {committing ? <span className={dockStart ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
       : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
     <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
@@ -481,6 +490,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
+        settings={settingsControl(true)}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
         initialAudio={pickerOptions.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio}
@@ -549,11 +559,11 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, inlineLimit = 1, children }: {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, children }: {
   rowCount: number; publishedCount: number;
   /** What went wrong among the rows, so a folded list says it on its button. Without a label a share could not start. */
   failures?: readonly { id: string; code?: string; label?: string }[];
-  compact: boolean; inlineLimit?: number; children: ReactNode;
+  compact: boolean; children: ReactNode;
 }) {
   const { t } = useCopy();
   const id = useId();
@@ -561,9 +571,9 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [engaged, setEngaged] = useState(false);
-  // Inline controls can already own focus or a nested picker when space changes.
-  // Keep the list in its current presentation until that interaction ends.
-  const disclosed = open || compact && rowCount > inlineLimit && !engaged;
+  // The same start button and rows live inline or in the list. Never relocate
+  // their parent while a nested picker or a row still has focus.
+  const disclosed = open || compact && rowCount > 0 && !engaged;
   const panelRef = useAnchoredPopover(trigger, panel, { side: "above", align: "start", minVisibleHeight: 120, enabled: disclosed });
   useLayoutEffect(() => {
     if (!rowCount && panel.current?.matches(":popover-open")) panel.current.hidePopover();
@@ -572,11 +582,12 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
   const label = [
     t("host.shareControls"),
     publishedCount ? t("screen.shares", { count: String(publishedCount) }) : undefined,
+    !publishedCount && rowCount > failures.length ? t("screen.preparingShare") : undefined,
     ...new Set(failures.map(failure => failure.label ?? t("host.shareStartFailed"))),
   ].filter(Boolean).join(" · ");
   const updateEngagement = useCallback(() => {
     const list = panel.current;
-    setEngaged(!!list && (list.contains(list.ownerDocument.activeElement)
+    setEngaged(!!list && (list.contains(list.ownerDocument.activeElement) && list.ownerDocument.activeElement?.id !== "c3-start-sharing"
       || !!list.querySelector(":popover-open:not([role=tooltip])")));
   }, []);
   useLayoutEffect(() => {
@@ -592,7 +603,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
       </span>)}
     </span>
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" quiet icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
+      <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}
@@ -606,7 +617,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
       onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setOpen(event.newState === "open");
-        if (event.newState === "open" || compact && rowCount > inlineLimit) return;
+        if (event.newState === "open" || compact && rowCount > 0) return;
         const list = event.currentTarget;
         const dock = list.closest(".c3-share-dock");
         const doc = list.ownerDocument;

@@ -10,7 +10,7 @@ import { useLayer } from "../../ui/layer-history";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { navigateTabs } from "../../ui/tab-navigation";
 import { HintComic } from "./hints";
-import { DisclosureSummary, Btn, Pill, SwitchItem } from "./primitives";
+import { Btn, HelpButton, Pill, SwitchItem } from "./primitives";
 import { AudioDeviceSelect } from "./AudioDeviceSelect";
 import { CameraSources, useCameraSources } from "./CameraSources";
 import { CaptureSourceCard } from "./CaptureSourceCard";
@@ -65,6 +65,7 @@ export function CaptureSourcePicker({
   nativeSources,
   systemPicker = false,
   roomName,
+  settings,
   onBrowser,
   onWatch,
   onCamera,
@@ -92,6 +93,7 @@ export function CaptureSourcePicker({
   /** The App offers the system's picker in place of windows and screens. Known before any source is listed. */
   systemPicker?: boolean;
   roomName?: string;
+  settings?: React.ReactNode;
   onBrowser: () => void;
   onWatch?: () => void;
   onCamera: (deviceId: string) => void;
@@ -176,6 +178,11 @@ export function CaptureSourcePicker({
   const exclusionUnavailable = activeTab === "display" && !computerCarrier && shareAudio && !!excludeAudio && (!canExcludeAudio || missingExclusion);
   const refreshing = activeTab === "camera" ? cameraSources.busy : nativeSources.kind === "loading";
   const refreshLabel = t(refreshing ? "host.sourcePicker.loading" : "host.sourcePicker.refresh");
+  const showDevices = activeTab === "display" && !computerCarrier && shareAudio && nativeSources.kind === "ready";
+  const outputs = showDevices && !excludeAudio ? nativeSources.renderEndpoints : undefined;
+  const showExclusion = showDevices && anyNativeAudio && !renderEndpointId && (canExcludeAudio || excludeAudio);
+  const borderHint = t("host.sourcePicker.showCaptureBorderHint");
+  const audioHint = t(anyNativeAudio ? "host.sourcePicker.audioHint" : "host.sourcePicker.audioUnavailable");
   const audioLabel = t(windowSound
     ? soundCarrier ? "host.sourcePicker.shareApplicationSound" : "host.sourcePicker.windowAudio"
     : soundCarrier ? "host.sourcePicker.shareComputerSound" : "host.sourcePicker.systemAudio");
@@ -203,6 +210,7 @@ export function CaptureSourcePicker({
           {roomName && <small id={`${pickerId}-room`}>{roomName}</small>}
           <div className="lr-anchored-dialog-heading">
             <strong id={`${pickerId}-title`}>{t("host.sourcePicker.title")}</strong>
+            {settings}
             {activeTab === "camera" || nativeTab || retryNativeTab ? <Btn
               icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
               disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
@@ -257,7 +265,8 @@ export function CaptureSourcePicker({
                 <div className="lr-source-picker-option">
                   <span aria-hidden="true"><Glyph name="window" size={19} /></span>
                   <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
-                    label={t("host.sourcePicker.showCaptureBorder")} note={t("host.sourcePicker.showCaptureBorderHint")} />
+                    label={t("host.sourcePicker.showCaptureBorder")} note={borderHint} />
+                  <HelpButton label={t("host.sourcePicker.showCaptureBorder")} text={borderHint} />
                 </div>
               ) : null}
               {supportsCaptureCursor && <div className="lr-source-picker-option">
@@ -276,30 +285,20 @@ export function CaptureSourcePicker({
                     disabled={!anyNativeAudio}
                     onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
                     label={audioLabel}
-                    note={t(anyNativeAudio ? "host.sourcePicker.audioHint" : "host.sourcePicker.audioUnavailable")}
+                    note={audioHint}
                     hintPlace="below"
                   />
+                  {anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />}
                 </div>
               ) : null}
-              {sources.length > 0 && !computerCarrier && anyNativeAudio && shareAudio ? (
-                <small className="lr-source-picker-note">{t("host.sourcePicker.audioHint")}</small>
-              ) : null}
-              {supportsCaptureBorder && !showCaptureBorder ? (
-                <small className="lr-source-picker-note">{t("host.sourcePicker.showCaptureBorderHint")}</small>
-              ) : null}
-              {activeTab === "display" && !computerCarrier && shareAudio && !excludeAudio && nativeSources.kind === "ready" && nativeSources.renderEndpoints !== undefined &&
-                <RenderEndpointSelect onRefresh={onRefresh} devices={nativeSources.renderEndpoints} value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
-              {activeTab === "display" && shareAudio && anyNativeAudio && !renderEndpointId && (canExcludeAudio || excludeAudio) ? (
-                <details className="lr-source-exclusion" onToggle={event => {
-                  if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
-                }}>
-                  <DisclosureSummary>{t("host.sourcePicker.excludeAudio")}
-                    {excludeAudio && <span className="c3-settings-value">{excludeAudio.title}</span>}
-                  </DisclosureSummary>
-                  <AudioExclusionSelect sources={canExcludeAudio ? applications : []} value={excludeAudio}
-                    showLabel={false} disabled={selectionDisabled} onChange={setExcludeAudio} />
-                </details>
-              ) : null}
+              {(outputs !== undefined || showExclusion) && (
+                <div className="lr-source-devices">
+                  {outputs !== undefined && <RenderEndpointSelect onRefresh={onRefresh} devices={outputs}
+                    value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
+                  {showExclusion && <AudioExclusionSelect sources={canExcludeAudio ? applications : []}
+                    value={excludeAudio} disabled={selectionDisabled} onChange={setExcludeAudio} />}
+                </div>
+              )}
             </div>
           ) : null}
 

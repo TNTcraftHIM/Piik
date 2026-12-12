@@ -488,6 +488,11 @@ describe("Native sharing capabilities", () => {
     }));
     expect(html).toContain('aria-label="Sharing controls · 2 shares"');
     expect(html).not.toContain("3 shares");
+    const single = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 1, publishedCount: 1, compact: true, children: "Current share",
+    }));
+    expect(single).toContain('popover="auto"');
+    expect(single).toContain('class="c3-share-list-trigger"');
   });
 
   it("names and announces a folded failed start outside the closed share list", () => {
@@ -495,12 +500,12 @@ describe("Native sharing capabilities", () => {
     const failure = t("en", "host.shareStartFailed");
     const message = t("en", "channel.error.captureFailed");
     const idle = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
-      rowCount: 0, publishedCount: 0, compact: true, inlineLimit: 0, children: null,
+      rowCount: 0, publishedCount: 0, compact: true, children: null,
     }));
     expect(idle).toContain('aria-live="polite"');
     const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 1, publishedCount: 0, failures: [{ id: "camera", code: "capture_failed" }],
-      compact: true, inlineLimit: 0, children: message,
+      compact: true, children: message,
     }));
     const [outside, inside] = html.split(' popover="auto"');
     expect(inside).toContain(message);

@@ -61,7 +61,7 @@
   --piik-dark-surface-glaze: linear-gradient(165deg, rgb(224 237 255 / .06), transparent 65%, rgb(0 0 0 / .035));
   --piik-dark-action: #f6f3eb;
   --piik-dark-action-ink: #29374a;
-  --piik-dark-action-text: var(--piik-dark-action);
+  --piik-dark-action-text: #8ab6ff;
   --piik-dark-brand-accent: #f29b5e;
   --piik-dark-hover: #414f67;
 }

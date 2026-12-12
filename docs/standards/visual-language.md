@@ -305,15 +305,19 @@ bar and the time readout sits beside the transport controls. The sharer can
 scrub with a pointer or keyboard. Followers see read-only progress. Live media
 shows the live state and uses the available replay window for the timeline when
 one exists. Mute is one tap away. A short listening-volume slider sits beside
-mute in the main picture and in playback settings for thumbnails. Fullscreen is
-directly available in the main picture when supported. Picture-in-picture stays
-on the playback bar, including on thumbnails. Theater mode moves into playback
-settings when the picture is narrow. Speed belongs in the sharer's playback settings. Embedded
+mute in the main picture and in playback settings for thumbnails. Picture-in-picture,
+theater and fullscreen share the playback bar. When space runs out, keep
+fullscreen visible first and group the other window actions in a labeled menu.
+Speed belongs in the sharer's playback settings. Embedded
 players retain their own transport controls.
 
 The source-information bar keeps publication, audience and leave actions
 available while playback controls hide when idle. Source selection and sharing
-settings remain directly available on the active share. Control groups size
+settings remain directly available on the active share. Before sharing, the
+start button's arrow opens the same settings as the source picker. Once
+sharing, the start button becomes secondary and drops its arrow;
+the rail and bottom bar group running shares behind one count, even for one share.
+Control groups size
 from their actual contents before the remaining width goes to source names and
 counts. A viewport breakpoint does not force an action group onto another row
 when it fits; source labels and count summaries yield space first. Upper and
@@ -328,17 +332,13 @@ outside the workspace. Its action opens the compact external window directly
 when supported, with the existing in-page panel as the named alternative. Its
 selected trigger returns an interactive panel's content to the page on a second
 activation, as does closing the window.
-On a supported Native window, pinning the room panel makes it translucent and
-passes pointer input through without changing its layout. Its main-page entry
-unlocks and focuses that same window, retaining the conversation and draft.
-The compact Windows App voice overlay uses the same external window and
-represents the selected voice activity. It opens ready to move and adjust.
-Pinning makes it translucent and passes pointer input through to applications
-beneath it. Its controls in Piik own adjustment and
-dismissal, and closing the window preserves voice participation. Its optional
-chat overlay uses the selected voice room's interaction session. Chat visibility
-and appearance share one entry in the overlay's editing mode; pinned mode
-remains display-only.
+Chat and Voice share one window and one footer. Voice shows the active speakers
+in the selected voice room and its optional chat overlay. Leaving the last voice
+room returns the window to Chat. Closing the window preserves voice participation.
+Supported Native windows keep pinning, opacity and background controls together.
+Pinning either view hides the window chrome and controls, passes clicks through
+and returns voice controls to the main page. The main page unlocks that same
+window. Text retains a readable backing even when the window background is hidden.
 
 The focus filmstrip is compact and left aligned, with bounded thumbnail widths.
 Grid cards keep equal visual weight and column widths, centering an incomplete

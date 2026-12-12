@@ -70,7 +70,7 @@ Use the controls for the room you joined to do one of the following:
 - **Listen without speaking:** Select the microphone button to turn it off. You stay in voice and can still hear your friends.
 - **Pause listening:** Select the headphones button. Select it again to hear the room.
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
-- **Change microphone or voice volume:** Open **Voice settings** using the settings button in the voice controls. Choose **Room voice microphone**, adjust its volume or change **Master voice volume**. You can also open **Personal settings** beside your name → **Audio & voice**.
+- **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
 - **Adjust one person's volume:** Open **Users**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
 - **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice** (or **Voice settings** in the voice controls), then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
@@ -124,17 +124,9 @@ To keep chat and voice within reach, select **Pop out room** in the room toolbar
 
 **Note:** Keep the original page open. In a browser that doesn't offer a separate window, **Room panel** opens a movable panel inside the page instead.
 
-If your Windows Piik App offers **Pin room panel** at the bottom of the small window, select it to make the panel translucent and let clicks pass through to the application underneath. To interact with it again, return to Piik and select **Unlock room window**.
+Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** shows who's speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
 
-To show only the people speaking:
-
-1. Join voice, then open **Pop out room**.
-2. At the bottom of the small window, select **Show active speakers**.
-3. Move or resize the overlay, then select **Pin translucent overlay** or press Esc.
-
-The pinned overlay is translucent and lets clicks pass through it. Select **Adjust voice overlay** in Piik to move it again. To close it, select **Close** in the voice controls; this keeps the voice conversation connected.
-
-**Note:** The speaker overlay is available when your Windows Piik App is hosting the channel. A windowed or borderless game lets you keep it visible; exclusive fullscreen may cover it. To show another joined voice room, select that room's name in the voice controls.
+In supported Windows App windows, use **Window settings** beside the pin at the bottom right to adjust **Opacity when pinned** or **Hide background when pinned**. Pinning hides the controls and lets clicks pass through. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
 
 ## Let a friend control your shared screen
 

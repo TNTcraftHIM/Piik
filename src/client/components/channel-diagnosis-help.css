@@ -18,6 +18,20 @@
   font-weight: 700;
 }
 
+.c3-diagnosis-app, .lr-app-connect-help .lr-app-connect-install {
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.c3-diagnosis-app button, .lr-app-connect-install a {
+  border: 0;
+  background: none;
+  color: var(--action);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.c3-diagnosis-app button { min-height: 24px; padding: 0 2px; }
+
 .c3-diagnosis-help {
   margin-block-start: 2px;
   width: 100%;

@@ -51,10 +51,10 @@
 .lr-reaction-from > svg { flex: none; color: var(--muted); }
 .lr-reaction-body { transform-box: fill-box; transform-origin: center bottom; }
 @keyframes lr-reaction-flight {
-  0% { opacity: 0; transform: translate(var(--from-x), var(--from-y)) scale(.3); }
-  10% { opacity: 1; }
-  22% { transform: translate(calc((var(--from-x) + var(--to-x)) / 2), calc(min(var(--from-y), var(--to-y)) - 48px)) rotate(calc(-15deg * var(--throw-direction))) scale(1); }
-  32% { transform: translate(var(--to-x), var(--to-y)) rotate(calc(8deg * var(--throw-direction))) scale(1.12, .85); }
+  0% { opacity: 0; transform: translate(var(--to-x), var(--to-y)) rotate(calc(-60deg * var(--throw-direction))) scale(.45); }
+  7% { opacity: 1; }
+  18% { transform: translate(var(--to-x), var(--to-y)) rotate(calc(-12deg * var(--throw-direction))) scale(1.05); }
+  32% { transform: translate(var(--to-x), var(--to-y)) rotate(calc(8deg * var(--throw-direction))) scale(1); }
   44% { transform: translate(var(--to-x), calc(var(--to-y) - 31px)) scale(.85); }
   56%, 74% { opacity: 1; transform: translate(var(--to-x), calc(var(--to-y) - 23px)) scale(.75); }
   100% { opacity: 0; transform: translate(var(--to-x), calc(var(--to-y) - 29px)) scale(.65); }
@@ -100,17 +100,17 @@
   90%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) scale(1.1); }
 }
 @keyframes lr-reaction-impact {
-  0%, 31% { opacity: 0; transform: scale(.4); }
+  0%, 32% { opacity: 0; transform: scale(.4); }
   34% { opacity: .55; }
   48%, 100% { opacity: 0; transform: scale(1.6); }
 }
 @keyframes lr-reaction-squash {
-  0%, 28%, 58%, 100% { transform: none; }
+  0%, 32%, 58%, 100% { transform: none; }
   34% { transform: scale(1.35, .65) rotate(-8deg); }
   44% { transform: scale(.9, 1.1) rotate(6deg); }
 }
 @keyframes lr-reaction-plop {
-  0%, 28%, 64%, 100% { transform: none; }
+  0%, 32%, 64%, 100% { transform: none; }
   34% { transform: scale(1.2, .8); }
   43% { transform: rotate(-14deg); }
   53% { transform: rotate(9deg); }
@@ -126,7 +126,7 @@
   95%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) rotate(var(--spark-turn)); }
 }
 @keyframes lr-reaction-spark-impact {
-  0%, 31% { opacity: 0; transform: scale(0); }
+  0%, 32% { opacity: 0; transform: scale(0); }
   38% { opacity: .85; }
   72%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) rotate(var(--spark-turn)) scale(.6); }
 }

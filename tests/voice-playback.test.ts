@@ -115,7 +115,7 @@ test.each<[ReceiveStage | undefined, string]>([
     sessions: [{ id: "speaker", userId: "friend" }, { id: "relay", userId: "other" }],
   });
   const receiveStage = vi.fn(() => stage);
-  const channel = { sessionId: "listener", receiveStage, voiceActivity: async () => new Map(), voiceMicrophonePending: () => false,
+  const channel = { sessionId: "listener", voiceInput: { volume: 1 }, listeningVolume: 1, receiveStage, voiceActivity: async () => new Map(), voiceMicrophonePending: () => false,
     canUnmute: () => true } as unknown as ChannelController;
   const html = renderToStaticMarkup(createElement(ChannelVoiceRooms, { channel, state,
     joined: state.voice.filter(voice => voice.sessionId === "listener" && voice.roomId === "a"), browsingRoomId: "a", onBrowse() {},
@@ -132,7 +132,7 @@ test("one room action plays all its blocked voices in the same press", async () 
   state.publications.push({ ...state.publications[0], id: "another-mic", sessionId: "another" });
   state.voice.find(voice => voice.sessionId === "listener" && voice.roomId === "b")!.deafened = true;
   Object.assign(state, { channel: { rooms: [{ id: "a", name: "Room A" }, { id: "b", name: "Room B" }] } });
-  const channel = { sessionId: "listener", voiceMicrophonePending: () => false, canUnmute: () => true } as unknown as ChannelController;
+  const channel = { sessionId: "listener", voiceInput: { volume: 1 }, listeningVolume: 1, voiceMicrophonePending: () => false, canUnmute: () => true } as unknown as ChannelController;
   const dom = mountReactDOM();
   try {
     await act(() => dom.root.render(createElement(ChannelVoiceRooms, { channel, state, browsingRoomId: "b", onBrowse() {},

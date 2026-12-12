@@ -292,7 +292,7 @@ describe("native capture source selection", () => {
     expect(html).toMatch(/<div class="lr-source-picker-options"[^>]* data-tooltip-controls=/);
     expect(html).toContain('role="switch"');
     expect(html).toContain('aria-checked="true"');
-    expect(html.includes("lr-source-exclusion")).toBe(processAudioExclusion);
+    expect(html.includes(t("en", "host.sourcePicker.excludeAudio"))).toBe(processAudioExclusion);
   });
 
   it("separates windows from displays while keeping Browser and Camera switching available", () => {
