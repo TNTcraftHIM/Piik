@@ -451,7 +451,8 @@ export class VoiceParticipation {
         if (!capture || next.readmission?.capture !== capture) return;
         delete next.readmission.capture;
         next.muted = true;
-        if (next.publicationId) this.captureEnded(next.publicationId, capture.stream);
+        if (next.publicationId && this.session.local.get(next.publicationId)?.stream === capture.stream)
+          this.retireEndedCapture(next.publicationId, roomId);
         this.refresh();
       }, { signal: next.lifetime.signal, once: true });
     }

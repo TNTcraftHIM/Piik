@@ -3390,7 +3390,7 @@ test("a manual picture Watch returns its failure and preserves the session notic
   } finally { session.close(); }
 });
 
-test.each(["joined", "fresh join", "fresh publish"] as const)("unplugging the input preserves listening (%s)", async phase => {
+test.each(["joined", "fresh join", "fresh publish", "retained track"] as const)("losing voice input preserves listening (%s)", async phase => {
   const { session, socket } = await setup(1000, false);
   const clone = remoteTrack("audio"), raw = remoteTrack("audio");
   microphoneMixer([remoteStream("publication", [clone])]);
@@ -3424,14 +3424,17 @@ test.each(["joined", "fresh join", "fresh publish"] as const)("unplugging the in
     recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state: fresh });
     await vi.waitFor(() => expect(recovered.sent.at(-1)).toMatchObject({ type: "voice", joined: true, muted: false }));
     const rejoin = recovered.sent.at(-1)!;
-    if (phase === "fresh publish") {
+    if (phase === "fresh publish" || phase === "retained track") {
       fresh.voice = [{ roomId: "first", sessionId: "fresh", muted: false, deafened: false }];
       recovered.receive({ type: "state", state: fresh });
       recovered.receive({ type: "reply", requestId: rejoin.requestId, result: { type: "done" } });
       await vi.waitFor(() => expect(recovered.sent.at(-1)?.type).toBe("publish"));
     }
     const pending = recovered.sent.at(-1)!;
-    raw.onended?.(new Event("ended"));
+    if (phase === "retained track") {
+      Object.defineProperty(clone, "readyState", { value: "ended" });
+      clone.dispatchEvent(new Event("ended"));
+    } else raw.onended?.(new Event("ended"));
     expect(raw.stop).toHaveBeenCalledOnce();
     expect(clone.stop).toHaveBeenCalledOnce();
     recovered.receive({ type: "reply", requestId: pending.requestId, result: { type: "done" } });
@@ -22882,7 +22885,7 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
   } finally { session.close(); }
 });
 
-test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser microphone can %s after waiting for the writer", async outcome => {
+test.each(["admit", "leave", "deny", "rebind", "ended"] as const)("fresh Browser microphone can %s after waiting for the writer", async outcome => {
   const { session, socket } = await setup(1000, false);
   const track = remoteTrack("audio");
   const stream = remoteStream("microphone", [track]);
@@ -22914,6 +22917,12 @@ test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser micropho
     expect(session.pendingVoiceReadmission()).toEqual(outcome === "rebind" ? ["first", "second"] : ["first"]);
     expect(session.getSnapshot().state?.voice).toEqual([]);
     expect(track.stop).not.toHaveBeenCalled();
+    if (outcome === "ended") {
+      Object.defineProperty(track, "readyState", { value: "ended" });
+      track.dispatchEvent(new Event("ended"));
+      expect(raw.stop).toHaveBeenCalledOnce();
+      expect(session.pendingVoiceReadmission()).toEqual(["first"]);
+    }
     if (outcome === "leave" || outcome === "rebind") {
       const leaving = session.leaveVoice(outcome === "rebind" ? "second" : "first");
       const leave = socket.sent.findLast(command => command.type === "voice" && command.joined === false);
@@ -22928,6 +22937,7 @@ test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser micropho
     if (outcome !== "leave") {
       await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "voice" && command.joined === true)).toHaveLength(outcome === "rebind" ? 3 : 2));
       const join = socket.sent.findLast(command => command.type === "voice" && command.joined === true)!;
+      if (outcome === "ended") expect(join).toMatchObject({ muted: true, deafened: false });
       reply(join, outcome === "deny" ? { type: "error", code: "forbidden" } : { type: "done" });
     }
     if (outcome === "rebind") {
@@ -22948,6 +22958,10 @@ test.each(["admit", "leave", "deny", "rebind"] as const)("fresh Browser micropho
       await leaving;
       expect(track.stop).toHaveBeenCalledOnce();
       expect(raw.stop).toHaveBeenCalledOnce();
+    } else if (outcome === "ended") {
+      await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+      expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(1);
+      expect(socket.sent.some(command => command.type === "voice" && command.joined === false)).toBe(false);
     } else if (outcome === "admit") {
       await vi.waitFor(() => expect(socket.sent.filter(command => command.type === "publish")).toHaveLength(2));
       const next = socket.sent.findLast(command => command.type === "publish")!;
