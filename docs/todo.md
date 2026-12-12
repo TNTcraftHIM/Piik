@@ -11,9 +11,8 @@ maintenance line.
 
 ## First public 3.0 release
 
-The owner targets 12–13 December 2026. Work toward a matched release candidate
-on 11 December, prioritizing the remaining first-release media work and
-reproducible failures of the supported core flows.
+The owner targets 12–13 December 2026. Prioritize the remaining first-release
+media work and reproducible failures of the supported core flows.
 
 Candidate preparation keeps useful improvements open. Complete the agreed
 connectivity, encoding and interaction work, including the shared frontend and
@@ -38,9 +37,9 @@ still require correction before release.
 
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
-  Carry the [non-publishing rehearsal](https://github.com/TNTcraftHIM/Piik/actions/runs/48936184238)
-  forward to the final candidate: its nine builds passed at `eac6de89c`,
-  before the later media and recovery fixes. Align the homepage, help,
+  Repeat the [non-publishing rehearsal](https://github.com/TNTcraftHIM/Piik/actions/runs/48946718118)
+  on the final candidate. Its nine builds and ten package checks passed at
+  `53024bec5`, before the H264, relay contract and interface changes. Align the homepage, help,
   downloads and Demo with the published packages. Review the first share with the owner.
   Verify public entry and carry the [upgrade evidence](./verification-status.md#current-evidence)
   forward only where the candidate's storage, authority and interfaces still match.
@@ -96,14 +95,17 @@ still require correction before release.
   Field-test external-video conversion across quiet scenes and rate changes
   with the corrected SDK demand path. Keep measured ingress, exploratory demand
   and encoder allocation distinct.
-  Resolve the reproduced OBS send-queue drain followed by clustered frame
-  submissions and decoder rejection. One control now correlates complete source
-  publication, Reader receipt, SDK admission and successful UDP submission;
-  select a correction at the existing ingress, pacing or playback owner that
-  preserves reference dependencies, rate recovery and interactive latency.
-  Distinguish its startup failure from the reported prolonged freezes.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
+- [ ] **OBS WHIP frame stalls.** Before release, isolate the reproduced 4K
+  playback stalls. With the same encoded pictures and timestamps, vary only
+  submission timing after large pictures. Correlate final sends, decoding and
+  presentation by RTP timestamp. Preserve reference chains, rate recovery and
+  interactive latency. Receiver queue sizes do not define a sender limit.
+  Distinguish startup and switching back to original video from sustained
+  playback. Recheck the reported 1080p60 case separately.
+  [Queue policy](./research/webrtc-encoder-pool.md) ·
+  [Playback evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Follow up manual AV1/HEVC
   acceptance on macOS and HEVC on a capable Android sender and receiver.
   Extend the verified Android software
@@ -259,26 +261,6 @@ still require correction before release.
   App capture control verifies the selected audio root; full-desktop exclusion
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
-- [ ] **OBS WHIP frame stalls.** Retest the reported long freezes in the matched
-  package. Resolve the decoder errors and picture gaps in ordinary trusted-click
-  playback of the generated 4K source. The pinned receiver and actual input
-  narrow the active gaps to pending-buffer overflow and keyframe recovery.
-  Resolve the output burst at the existing forwarding/compatible-output owner;
-  receiver bookkeeping capacities alone do not define a sender limit.
-  The earlier paused-Viewer
-  pacing comparison is not evidence of ordinary-playback fix efficacy.
-  The source-rate and existing-conversion controls do not establish a remedy
-  or explain the field report. Normal trusted-click CQP29 still reproduces
-  decoder failure without the dedicated Linux test workload, and the existing
-  derived H264 path also fails; do not infer a conversion trigger from the
-  shorter maximum gap in one window.
-  Keep the earlier viewing-start and synchronized startup-return pauses separate:
-  correlate output allocation, ready AUs and send backpressure for the former;
-  correlate complete-AU arrival and frame-buffer release with decoder scheduling
-  when the latter's first IDR callback is discarded. Distinguish these gaps
-  from sustained freezes and capture under CPU load.
-  [Queue policy and control](./research/webrtc-encoder-pool.md) ·
-  [Current evidence](./verification-status.md#current-evidence)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet
