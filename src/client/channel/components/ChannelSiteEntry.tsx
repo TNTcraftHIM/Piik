@@ -73,8 +73,9 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, diagnost
   const showFailure = !connecting || channel.error === "session_expired";
   const reloadRequired = channel.error === "page_update_required" || channel.error === "room_runtime_unavailable";
   const browserBlocked = channel.error === "webassembly_unavailable" || channel.error === "secure_context_required";
+  const updateRequired = channel.error === "domain_update_required";
   const nonNetworkError = reloadRequired || browserBlocked
-    || channel.error === "domain_update_required" || channel.error === "invalid_credential";
+    || updateRequired || channel.error === "invalid_credential";
   const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
   const report = diagnosticControl === undefined
     ? <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />
@@ -87,10 +88,13 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, diagnost
       <p className="c3-site-entry-address">{location.host}</p>
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
       {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
-        : !browserBlocked && <Btn icon="refresh" tone="primary"
+        : !browserBlocked && <>
+          {updateRequired && <GuideLink topic="appVersion" />}
+          <Btn icon="refresh" tone="primary"
             title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
             cap={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-            onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />}
+            onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />
+        </>}
     </PageStatus>
   </main>;
 }
