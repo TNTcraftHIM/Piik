@@ -134,15 +134,21 @@
 .c3-file-preparation > .c3-attachment-progress { flex: 1 1 12ch; }
 .c3-attachment { display: grid; gap: 8px; max-width: 440px; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--wall); padding: 10px; margin-top: 8px; }
 .c3-message-content-body > .c3-attachment:first-child { margin-top: 0; }
-.c3-attachment-file { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.c3-attachment-file { display: flex; align-items: center; gap: 10px; min-width: 0; container: attachment / inline-size; }
 .c3-attachment-file > svg { flex: none; color: var(--muted); }
 .c3-attachment-file > div { flex: 1 1 8ch; min-width: 0; }
 .c3-attachment-file > div > .lr-comic-tip-wrap { display: block; }
 .c3-attachment-file strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-@container conversation (max-width: 360px) {
+.c3-attachment-file .c3-attachment-saved { flex: none; margin: 0; white-space: nowrap; }
+.c3-attachment-saved > svg { display: none; }
+@container attachment (max-width: 330px) {
   .c3-attachment-file > .lr-comic-tip-wrap > .lr-btn { --button-padding: 0; }
   /* Keep the caption measurable by the shared overflow tooltip. */
   .c3-attachment-file > .lr-comic-tip-wrap .lr-cap { position: absolute; inline-size: 0; overflow: hidden; margin: 0; }
+}
+@container attachment (max-width: 220px) {
+  .c3-attachment-saved > svg { display: block; }
+  .c3-attachment-saved > span { position: absolute; clip-path: inset(50%); inline-size: 1px; overflow: hidden; }
 }
 .c3-attachment small { display: block; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin-top: 3px; }
 .c3-attachment > .lr-btn { justify-self: start; }

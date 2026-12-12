@@ -11,9 +11,9 @@ import "./channel-room-item.css";
 
 /** Room navigation and room management are separate actions on the same item.
  * An unavailable room this device should host but could not open is not described as offline. */
-export function ChannelRoomItem({ room, selected, voice = false, sharing = false, viewing,
+export function ChannelRoomItem({ room, selected, overview = false, voice = false, sharing = false, viewing,
   sourceCount = 0, settingsOpen = false, unread = false, unopened = false, participantDisclosure, peopleFaces, compact = false, participantCount, orderHandle, orderSteps, onSelect, onManage }: {
-  room: ChannelRoom; selected: boolean; voice?: boolean; sharing?: boolean; viewing?: ParticipantViewing; unopened?: boolean;
+  room: ChannelRoom; selected: boolean; overview?: boolean; voice?: boolean; sharing?: boolean; viewing?: ParticipantViewing; unopened?: boolean;
   sourceCount?: number; settingsOpen?: boolean; unread?: boolean; onSelect(): void; onManage(): void;
   compact?: boolean; participantCount?: number; peopleFaces?: ReactNode;
   participantDisclosure?: { open: boolean; count: number; controls: string; onToggle(): void };
@@ -39,10 +39,10 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
         expanded={participantDisclosure.open} controls={participantDisclosure.controls} onClick={participantDisclosure.onToggle} />
     </span>}
     <Tooltip className="c3-room-label" {...(compact ? { text: room.name } : { overflow: { text: room.name, selector: "strong" } })}>
-      <button type="button" className="lr-btn is-quiet c3-room-link" aria-label={room.name}
+      <button type="button" className="lr-btn is-quiet c3-room-link" aria-label={overview ? joinItems(lang, [room.name, t("channel.previewPage.openRoom")]) : room.name}
         aria-describedby={[unread && unreadId, !room.available && offlineId, activityLabel && activityId].filter(Boolean).join(" ") || undefined}
         aria-current={selected ? "page" : undefined} onClick={onSelect}>
-        <ChannelIdentityMark icon={room.icon} picture={selected ? room.picture : undefined} size={21} />
+        <ChannelIdentityMark icon={room.icon} picture={selected ? room.picture : undefined} size={overview ? 44 : 21} />
         {compact ? peopleFaces : <strong>{room.name}</strong>}
         {!compact && <span className="c3-room-activity" aria-hidden="true">
           {room.access === "private" && <Glyph name="lock" size={14} />}
@@ -52,6 +52,7 @@ export function ChannelRoomItem({ room, selected, voice = false, sharing = false
             : sourceCount > 0 ? <span>{sourceCount}<Glyph name="cast" size={14} /></span> : null}
           {peopleFaces}
         </span>}
+        {overview && <span className="c3-overview-enter">{t("channel.previewPage.openRoom")} <Glyph name="arrowRight" size={16} /></span>}
       </button>
     </Tooltip>
     {unread && <span id={unreadId} className="visually-hidden">{t("room.item.unread")}</span>}

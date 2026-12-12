@@ -27,7 +27,7 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { RTC_STATS_SAMPLE_MS } from "../webrtc/stats";
 import { ChannelInput } from "./input";
 import { ChannelConversation } from "./conversation";
-import { selectedRoom } from "./navigation";
+import { roomAddress, roomHash, selectedRoom } from "./navigation";
 import { RoomReadMarkers } from "./read-markers";
 import { historyProfileIds } from "./message-history";
 import { RoomHistory, type CompletedPage, type HistoryRefresh } from "./room-history";
@@ -1903,15 +1903,14 @@ export class ChannelSession {
   private refusedInvite?: { roomId: string; key: string };
 
   acceptInvitation = async (): Promise<string | null> => {
-    const params = new URLSearchParams(location.hash.slice(1));
-    const roomId = params.get("room"), key = params.get("invite");
+    const { room: roomId, invite: key } = roomAddress(location.hash);
     if (!key || !roomId || this.view.connection !== "connected") return roomId || null;
     const sessionId = this.view.sessionId;
     const currentSession = () => !this.closed && this.view.sessionId === sessionId;
     const currentInvitation = () => {
       if (!currentSession()) return null;
-      const current = new URLSearchParams(location.hash.slice(1));
-      return current.get("room") === roomId && current.get("invite") === key ? current : null;
+      const current = roomAddress(location.hash);
+      return current.room === roomId && current.invite === key ? current.params : null;
     };
     const wasRefused = () => this.refusedInvite?.roomId === roomId && this.refusedInvite.key === key;
     const entry = `enter:${roomId}`;
@@ -1924,6 +1923,7 @@ export class ChannelSession {
     if (!current) return null;
     const leaveAddress = (current: URLSearchParams) => {
       current.delete("invite");
+      current.delete("i");
       const hash = current.toString();
       try {
         history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
@@ -2882,7 +2882,7 @@ export class ChannelSession {
     const site = this.siteURL();
     if (!site) throw new Error("site_address_unavailable");
     const url = new URL(site);
-    url.hash = new URLSearchParams({ room: roomId, invite: key }).toString();
+    url.hash = roomHash(roomId, key);
     return url.href;
   }
   getRoomInvite = async (roomId: string): Promise<RoomInvitationState> => {

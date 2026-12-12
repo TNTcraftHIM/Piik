@@ -15,8 +15,8 @@ import { can } from "../protocol";
 const MAX_FACES = 3;
 
 /** Room presence shares its identity projection with the couch. */
-export function ChannelRoomListItem({ channel, room, selected, settingsOpen, unopened, onSelect, onManage, ordering, compact = false }: {
-  channel: ChannelController; room: ChannelRoom; selected: boolean; settingsOpen: boolean; unopened?: boolean; compact?: boolean;
+export function ChannelRoomListItem({ channel, room, selected, overview, settingsOpen, unopened, onSelect, onManage, ordering, compact = false }: {
+  channel: ChannelController; room: ChannelRoom; selected: boolean; overview?: boolean; settingsOpen: boolean; unopened?: boolean; compact?: boolean;
   onSelect(): void; onManage(): void;
   ordering?: { index: number; total: number; onMove(direction: -1 | 1): void; onDrag(): void; onDrop(): void; onEnd(): void; active: boolean };
 }) {
@@ -58,7 +58,7 @@ export function ChannelRoomListItem({ channel, room, selected, settingsOpen, uno
     onDragOver={event => { if (ordering?.active) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setOver(true); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
     onDrop={event => { if (ordering?.active) { event.preventDefault(); ordering.onDrop(); setOver(false); } }}>
-      <ChannelRoomItem room={room} selected={selected} settingsOpen={settingsOpen}
+      <ChannelRoomItem room={room} overview={overview} selected={selected} settingsOpen={settingsOpen}
         orderHandle={ordering && <Tooltip text={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}><button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" draggable aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
           aria-label={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}
           onDragStart={event => { event.dataTransfer.setData("text/plain", room.id); event.dataTransfer.effectAllowed = "move"; ordering.onDrag(); }}

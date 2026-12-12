@@ -2,7 +2,7 @@ import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState
 import { createPortal } from "react-dom";
 import { VoiceOverlay, isRoomToolPinned, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
 import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
-import { Btn, RangeSlider, SegmentedChoice, SwitchItem } from "../../components/living/primitives";
+import { Btn, RangeSlider, SegmentedChoice } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph } from "../../ui/icons";
@@ -21,9 +21,7 @@ function move(node: HTMLElement, parent: HTMLElement | null) {
   } else parent.append(node);
 }
 
-function WindowSettings({ opacity, onOpacity, clear, onClear }: {
-  opacity: number; onOpacity(value: number): void; clear: boolean; onClear(value: boolean): void;
-}) {
+function WindowSettings({ opacity, onOpacity }: { opacity: number; onOpacity(value: number): void }) {
   const { t } = useCopy();
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
@@ -38,7 +36,6 @@ function WindowSettings({ opacity, onOpacity, clear, onClear }: {
         <span>{t("channel.roomTool.opacity")}</span><span aria-hidden="true">{opacity}%</span>
         <RangeSlider min={0} max={100} value={opacity} aria-valuetext={`${opacity}%`} onChange={event => onOpacity(event.currentTarget.valueAsNumber)} />
       </label>
-      <SwitchItem checked={clear} label={t("channel.roomTool.clear")} onChange={onClear} />
     </div>
   </span>;
 }
@@ -59,7 +56,6 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
   const [targets] = useState(() => ({ couch: target(), conversation: target(), voice: target() }));
   const panel = useRef<PanelWindowControl>(null);
   const [opacity, setOpacity] = useState(80);
-  const [clear, setClear] = useState(false);
   const mode = surface.mode ?? "panel";
   const [overlayTarget, setOverlayTarget] = useState<HTMLDivElement | null>(null);
   const [readyDocument, setReadyDocument] = useState<Document | null>(null);
@@ -116,7 +112,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
     {triggerHome ? createPortal(entry, triggerHome) : entry}
     <FloatingPanel key={sessionId} onDetachedTrigger={pinned ? () => presentation(overlay ? "editing" : "panel") : undefined} onNativeReady={setReadyDocument}
       windowControl={panel} id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}
-      directWindow className={`c3-room-tool${overlay ? " is-voice-overlay" : ""}${pinned ? " is-room-pinned" : ""}${pinned && clear ? " is-clear" : ""}`}
+      directWindow className={`c3-room-tool${pinned ? " is-room-pinned" : ""}`}
       onOpenChange={(open, owner) => {
         // Placement-dependent children must render against their new ancestry.
         if (owner === document) setReadyDocument(null);
@@ -135,7 +131,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
       <div className="c3-room-tool-footer" hidden={!voiceInTool}>
         <div ref={voiceSlot} className="c3-room-slot" />
         {canPin && voiceInTool && <div className="c3-room-tool-window">
-          <WindowSettings opacity={opacity} onOpacity={setOpacity} clear={clear} onClear={setClear} />
+          <WindowSettings opacity={opacity} onOpacity={setOpacity} />
           <Btn icon="pin" className="c3-room-tool-pin" size="dense" quiet title="channel.roomTool.pinHelp" textTooltip
             onClick={() => presentation(overlay ? "pinned" : "panel-pinned")} />
         </div>}

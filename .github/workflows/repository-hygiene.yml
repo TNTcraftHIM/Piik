@@ -520,7 +520,7 @@ jobs:
           - target: android-universal
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.target == 'android-universal' && 45 || 35 }}
+    timeout-minutes: ${{ (matrix.target == 'android-universal' || matrix.target == 'darwin-amd64') && 45 || 35 }}
     env:
       PIIK_BUILD_VERSION: ${{ needs.validate.outputs.version }}
     steps:

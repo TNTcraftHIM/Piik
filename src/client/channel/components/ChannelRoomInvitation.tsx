@@ -8,6 +8,7 @@ import { currentThemePreference } from "../../ui/theme";
 import { clientLaunchURL, clientRuntimePort } from "../../lib/app-launch";
 import { isLoopbackPage } from "../../native/discovery";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
+import { roomHash } from "../navigation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
@@ -80,7 +81,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
     return () => { current = false; };
   }, [room.id, room.access, can(room, "manage"), available, room.delivery?.bindingId, channel.siteURL, busy, getRoomInvite, retry]);
   const roomURL = channel.siteURL ? new URL(channel.siteURL) : null;
-  if (roomURL) roomURL.hash = new URLSearchParams({ room: room.id }).toString();
+  if (roomURL) roomURL.hash = roomHash(room.id);
   const passwordLink = room.access === "private" && room.hasPassword && !includeInvite;
   const invite = room.access === "public" || passwordLink ? roomURL?.href ?? ""
     : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";

@@ -434,7 +434,7 @@ export function AppLauncherPage() {
       <p className="lr-client-launch-detail">{error.detail}</p>
     </details>}
   </> : undefined;
-  const appSettings = serverState?.quitPreference && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
+  const appSettings = serverState?.quitPreference !== undefined && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
     onClick={() => setPanel("settings")} />;
   const header = {
     appVersion: version,

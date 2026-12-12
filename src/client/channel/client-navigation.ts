@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { roomAddress, roomHash } from "./navigation";
 
 /** Admission removes invite from the address bar; only this page's memory retains it. */
 export function useClientNavigationTarget(roomId: string) {
@@ -11,10 +12,9 @@ export function useClientNavigationTarget(roomId: string) {
   const retireInvitation = useCallback((room: string, key: string) => {
     setEnteredURL(previous => {
       const url = new URL(previous);
-      const params = new URLSearchParams(url.hash.slice(1));
-      if (params.get("room") !== room || params.get("invite") !== key) return previous;
-      params.delete("invite");
-      url.hash = params.toString();
+      const current = roomAddress(url.hash);
+      if (current.room !== room || current.invite !== key) return previous;
+      url.hash = roomHash(room);
       return url.href;
     });
   }, []);
@@ -22,20 +22,13 @@ export function useClientNavigationTarget(roomId: string) {
 }
 
 export function clientNavigationTarget(enteredURL: string, roomId: string): string {
-  const url = incomingClientURL(enteredURL);
-  if (roomId && new URLSearchParams(url.hash.slice(1)).get("room") === roomId) return url.href;
-  url.hash = roomId ? new URLSearchParams({ room: roomId }).toString() : "";
-  return url.href;
+  return incomingClientURL(enteredURL, roomId).href;
 }
 
-function incomingClientURL(value: string): URL {
+function incomingClientURL(value: string, selected?: string): URL {
   const url = new URL(value);
-  const incoming = new URLSearchParams(url.hash.slice(1));
-  const hash = new URLSearchParams();
-  for (const key of ["room", "invite"]) {
-    const value = incoming.get(key);
-    if (value) hash.set(key, value);
-  }
-  url.hash = hash.toString();
+  const { room, invite } = roomAddress(url.hash);
+  const target = selected ?? room;
+  url.hash = target ? roomHash(target, target === room && invite ? invite : undefined) : "";
   return url;
 }

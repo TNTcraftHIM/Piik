@@ -12,7 +12,6 @@
 .c3-room-tool-entry > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .c3-room-tool-settings { display: inline-flex; }
 .c3-room-tool-settings > .lr-anchored-card { width: 254px; overflow-y: auto; }
-.c3-room-tool-settings .lr-switch-item { margin-top: 10px; width: 100%; justify-content: space-between; flex-direction: row-reverse; }
 /* The row gap keeps the slider's focus ring clear of its label. */
 .c3-room-tool-opacity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; color: var(--muted); font-size: var(--type-caption-size); }
 .c3-room-tool-opacity > input { grid-column: 1 / -1; min-width: 0; min-height: 28px; margin: 0; }
@@ -39,16 +38,3 @@
 .c3-room-tool.is-room-pinned :is(.c3-chat-compose-layout, .c3-history-more, .c3-content-actions, .c3-couch-browse, .c3-chat-empty, .c3-message-date, .c3-unread-divider) { display: none; }
 .c3-room-tool.is-room-pinned .lr-floating-body, .c3-room-tool.is-room-pinned .c3-message-log { scrollbar-width: none; }
 .c3-room-tool.is-room-pinned .c3-room-company { border: 0; }
-/* Only the native room window opts in to transparency; text retains its own contrast. */
-html:has(body.lr-panel-window .c3-room-tool.is-clear),
-body.lr-panel-window:has(.c3-room-tool.is-clear),
-.lr-panel-window .c3-room-tool.is-clear { background: transparent; }
-.c3-room-tool.is-clear :is(.c3-message-body, .c3-speaking-overlay-people > div) {
-  padding: 4px 9px;
-  border-radius: var(--c3-inset-radius);
-  background: color-mix(in srgb, var(--surface-frame) 90%, transparent);
-  color: var(--ink);
-}
-.c3-room-tool.is-clear .c3-message { width: fit-content; }
-.c3-room-tool.is-clear .c3-message.is-continuation { padding-inline-start: calc(var(--chat-avatar-width) + 8px); }
-.c3-room-tool.is-clear .c3-message-meta time { display: none; }

@@ -132,6 +132,21 @@ test("hash invitation admission cannot replay an older room after navigation", a
   expect(new URLSearchParams(location.hash.slice(1)).get("room")).toBe("second");
 });
 
+test("a compact link restores the full room ID and keeps its invitation only in that room", () => {
+  const room = "00112233-4455-4677-8899-aabbccddeeff";
+  const hash = "#r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ";
+  const location = new URL("https://channel.test/" + hash);
+  vi.stubGlobal("location", location);
+  vi.stubGlobal("history", { state: null, replaceState: (_state: unknown, _title: string, url: URL) => { location.href = url.href; } });
+  expect(selectedRoom()).toBe(room);
+  rememberRoom(room);
+  expect(location.hash).toBe(hash);
+  rememberRoom("another");
+  expect(location.hash).toBe("#room=another");
+  rememberRoom(room);
+  expect(location.hash).toBe("#r=ABEiM0RVRneImaq7zN3u_w");
+});
+
 test("a room switch writes an address for the selected room and discards the previous room invite", () => {
   const location = new URL("https://channel.test/?debug=1#room=first&invite=old-key&owner=owner-key&launch=launch-key&piik-app=1");
   const page = { piikChannelRoom: "remembered", piikRoomPane: "chat" };

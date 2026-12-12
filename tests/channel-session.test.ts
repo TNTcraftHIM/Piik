@@ -1373,6 +1373,26 @@ test("a keyless room fragment supplies navigation without performing admission",
   } finally { session.close(); }
 });
 
+test("a compact invitation round-trips both UUIDs and retires only the invitation after admission", async () => {
+  const roomId = "00112233-4455-4677-8899-aabbccddeeff";
+  const key = "ffeeccdd-9988-4abb-adce-fe0123456789";
+  const { session, socket } = await setup(1000, false, "", true, [roomId]);
+  try {
+    const creating = session.createRoomInvite(roomId);
+    const request = socket.sent.find(command => command.type === "room_invite")!;
+    socket.receive({ type: "reply", roomId, requestId: request.requestId, result: { type: "invite", key } });
+    const url = await creating;
+    expect(url).toBe("https://channel.test/#r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ");
+    location.hash = new URL(url).hash + "&other=keep";
+    const admission = session.acceptInvitation();
+    const entering = socket.sent.find(command => command.type === "enter_room")!;
+    expect(entering).toMatchObject({ roomId, inviteKey: key });
+    socket.receive({ type: "reply", requestId: entering.requestId, result: { type: "done" } });
+    await expect(admission).resolves.toBe(roomId);
+    expect(location.hash).toBe("#r=ABEiM0RVRneImaq7zN3u_w&other=keep");
+  } finally { session.close(); }
+});
+
 test("an explicit room link takes priority over the restored view and its invitation is applied separately", async () => {
   history.replaceState({ piikChannelRoom: "second" }, "");
   const { session, socket } = await setup(1000, false, "room=first&invite=room-link");

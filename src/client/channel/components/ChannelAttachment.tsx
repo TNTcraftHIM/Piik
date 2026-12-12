@@ -172,8 +172,11 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
     ? originalStatus : undefined;
   const cardStatus = [...new Set([downloadMessage, !imageOpen ? previewMessage : undefined, originalNotice].filter(Boolean))].join(" ");
   return <div className="c3-attachment" ref={downloadSurface}>
-    <div className="c3-attachment-file"><Glyph name={saved ? "check" : "fileDown"} size={21} />
+    <div className="c3-attachment-file"><Glyph name="fileDown" size={21} />
       <div><Tooltip overflow={{ text: file.name, selector: "strong" }}><strong>{file.name}</strong></Tooltip><small>{fileSize(file.size)}</small></div>
+      {!download.busy && !savePending && saved && <small className="c3-attachment-saved" role="status">
+        <Glyph name="check" size={16} /><span>{t("channel.attachment.saved")}</span>
+      </small>}
       <Btn icon={download.busy ? "x" : canReveal ? "folder" : canRetryDownload ? "refresh" : "arrowDown"}
         title={{ text: labelForFile(downloadLabel) }} cap={savePending ? undefined : { text: downloadLabel }} capOverflowTooltip
         quiet size="compact" busy={downloadControlBusy}
@@ -191,7 +194,6 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
     </div>
     {(download.busy || (previewBusy && !imageOpen)) && <TransferProgress label={progressLabel} accessibleLabel={labelForFile(progressLabel)} bytes={progressBytes} />}
     {saving && <TransferProgress label={saveLabel} accessibleLabel={labelForFile(saveLabel)} bytes={savedBytes} />}
-    {!download.busy && !savePending && saved && <small className="c3-attachment-saved" role="status">{t("channel.attachment.saved")}</small>}
     {!download.busy && downloadNotice && <small role="status">{downloadNotice}</small>}
     {isImage && !preview && <ChannelAction icon={previewBusy ? "x" : "eye"} quiet
       disabled={unavailable && !previewBusy}

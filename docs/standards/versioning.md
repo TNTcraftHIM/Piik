@@ -40,6 +40,16 @@ display GitHub's latest stable tag and `published_at` as optional metadata, neve
 a manually maintained version or the installed App's identity. Publication time
 is distinct from build time; an unavailable check must not block downloads.
 
+### Room link compatibility
+
+Room links use the URL fragment, never the query. For canonical UUIDs, `r`
+is the room and optional `i` is its invitation. Each is the original 16 bytes
+in UUID order, encoded as unpadded Base64url. The browser and App preserve
+the whole pair. Existing `room` and `invite` links remain readable and carry
+opaque values; when either long key is present, do not mix in short keys.
+The URL representation does not change room IDs, invitation authority or
+stored data. Keep this entry point readable across compatible upgrades.
+
 ## Unreleased 3.0
 
 Internal 3.0 builds follow the [invariant](../../AGENTS.md#invariants) for

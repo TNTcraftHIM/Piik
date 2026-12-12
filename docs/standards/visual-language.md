@@ -335,10 +335,10 @@ activation, as does closing the window.
 Chat and Voice share one window and one footer. Voice shows the active speakers
 in the selected voice room and its optional chat overlay. Leaving the last voice
 room returns the window to Chat. Closing the window preserves voice participation.
-Supported Native windows keep pinning, opacity and background controls together.
+Supported Native windows keep pinning and opacity controls together.
 Pinning either view hides the window chrome and controls, passes clicks through
 and returns voice controls to the main page. The main page unlocks that same
-window. Text retains a readable backing even when the window background is hidden.
+window.
 
 The focus filmstrip is compact and left aligned, with bounded thumbnail widths.
 Grid cards keep equal visual weight and column widths, centering an incomplete

@@ -5,12 +5,18 @@ html[data-piik-native-window="system"] .lr-app > main:has(> .lr-site-bookmark-ma
   flex: none;
 }
 html[data-piik-native-window="system"] .lr-app > main > .lr-site-bookmark-manager {
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
-/* The native caption already names this window. */
-html[data-piik-native-window="system"] .lr-site-bookmark-manager > header { display: none; }
+/* The native caption replaces the title, not the settings action beside it. */
+html[data-piik-native-window="system"] .lr-site-bookmark-manager > header {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px var(--floating-inset) 0;
+}
+html[data-piik-native-window="system"] .lr-site-bookmark-manager > header:not(:has(button)) { padding: 0; }
+html[data-piik-native-window="system"] #site-bookmarks-title { display: none; }
 html[data-piik-native-window="system"] .lr-site-bookmark-body {
   display: block;
   overflow-y: auto;

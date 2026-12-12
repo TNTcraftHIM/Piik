@@ -581,11 +581,11 @@ impl WorkspaceOrigins {
         let mut room = false;
         for (key, value) in url::form_urlencoded::parse(target.fragment()?.as_bytes()) {
             match key.as_ref() {
-                "room" if !value.is_empty() => {
+                "room" | "r" if !value.is_empty() => {
                     room = true;
                     fragment.append_pair(&key, &value);
                 }
-                "invite" => { fragment.append_pair(&key, &value); }
+                "invite" | "i" => { fragment.append_pair(&key, &value); }
                 "piik-app" | "piik-lang" | "piik-theme" | "piik-layout" => {}
                 _ => return None,
             }
@@ -606,7 +606,7 @@ impl WorkspaceOrigins {
         true
     }
 
-    fn overlay_document(&self, address: &str) -> bool {
+    fn local_channel_document(&self, address: &str) -> bool {
         url::Url::parse(address).is_ok_and(|url| {
             let origin = Some(url.origin());
             (origin == self.local_room || origin == self.launcher) && matches!(url.path(), "/" | "/index.html")
@@ -684,6 +684,9 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
         origins.room_navigation(current, target).unwrap().as_str(),
         "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"
     );
+    let compact = "r=MDEyMzQ1Njc4OWFiY2RlZg&i=ZmVkY2JhOTg3NjU0MzIxMA";
+    let incoming = target.replace("room=two&invite=key", compact);
+    assert_eq!(origins.room_navigation(current, &incoming).unwrap().fragment(), Some(compact));
     for target in [
         target.replace("site.example", "elsewhere.example"),
         target.replace("/view?", "/other?"),
@@ -710,9 +713,9 @@ fn pending_site_keeps_current_local_overlay_until_commit() {
         ..WorkspaceOrigins::default()
     };
     assert!(!origins.commit_opening(Some(&local.origin())));
-    assert!(origins.overlay_document(local.as_str()));
+    assert!(origins.local_channel_document(local.as_str()));
     assert!(origins.commit_opening(Some(&next.origin())));
-    assert!(!origins.overlay_document(local.as_str()));
+    assert!(!origins.local_channel_document(local.as_str()));
 }
 
 #[cfg(test)]
@@ -847,10 +850,7 @@ impl PopupWindow {
         let token = uuid::Uuid::new_v4();
         let mut builder = WebViewBuilder::new().with_focused(focused);
         if overlay_document.is_some() {
-            // WebView2 configures its backing surface when creating the controller.
-            // The room panel paints its normal background in CSS, except when hidden.
-            builder = builder.with_transparent(true)
-                .with_initialization_script_for_main_only(popup::overlay_script(token), true);
+            builder = builder.with_initialization_script_for_main_only(popup::overlay_script(token), true);
         }
         let webview = builder.with_environment(environment)
             .with_new_window_req_handler({
@@ -1157,10 +1157,9 @@ impl MainWindow {
                     let mut opener = windows_core::PWSTR::null();
                     unsafe { features.opener.webview.Source(&mut opener)?; }
                     let address = webview2_com::take_pwstr(opener);
-                    let overlay_document = (url == "about:blank" && popup_origins.borrow().overlay_document(&address))
+                    let overlay_document = (url == "about:blank" && popup_origins.borrow().local_channel_document(&address))
                         .then(|| opener_generation.get());
                     let window = Rc::new(popup::builder(window_builder()?, features.size, features.position, &popup_controls)
-                        .with_transparent(overlay_document.is_some())
                         .with_focused(focused).with_decorations(false).with_undecorated_shadow(true).build(&popup_target)?);
                     let popup = PopupWindow::new(window, overlay_document, focused, features.opener.environment, popup_events.clone(),
                         popup_pending.clone(), popup_origins.clone(), &popup_controls)?;
@@ -1472,8 +1471,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::Reveal(request, source, generation)) => {
                 if let Some(main) = &window {
                     if let Some(confirm) = reveal::Confirmation::prepare(main, request, &source, generation) {
+                        let local = main.origins.borrow().local_channel_document(&source)
+                            && main.content.url().ok().is_some_and(|url| main.origins.borrow().local_channel_document(&url));
                         if prompt.is_some() {
                             confirm.answer(main, false);
+                        } else if local {
+                            confirm.answer(main, true);
                         } else {
                             let next = Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Reveal(confirm.clone()), main.window.clone(), &theme, language);
                             match next {
@@ -1827,8 +1830,8 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::OverlayAvailable(address, generation)) => {
                 if let Some(main) = &window {
                     activity::sync(&main.window, &main.content);
-                    if generation == main.document.get() && main.origins.borrow().overlay_document(&address)
-                        && main.content.url().ok().is_some_and(|url| main.origins.borrow().overlay_document(&url))
+                    if generation == main.document.get() && main.origins.borrow().local_channel_document(&address)
+                        && main.content.url().ok().is_some_and(|url| main.origins.borrow().local_channel_document(&url))
                     {
                         let url = url::Url::parse(&address).expect("eligible room URL");
                         let origin = serde_json::json!(url.origin().ascii_serialization());
@@ -1844,8 +1847,8 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 let children = popups.borrow();
                 let Some(child) = children.iter().find(|child| child.overlay_token == message.token) else { return };
                 let mode = message.voice_overlay;
-                if generation != main.document.get() || !main.origins.borrow().overlay_document(&source) { return; }
-                if child.overlay_document != Some(main.document.get()) || !main.content.url().ok().is_some_and(|url| main.origins.borrow().overlay_document(&url))
+                if generation != main.document.get() || !main.origins.borrow().local_channel_document(&source) { return; }
+                if child.overlay_document != Some(main.document.get()) || !main.content.url().ok().is_some_and(|url| main.origins.borrow().local_channel_document(&url))
                     || child.content.url().ok().as_deref() != Some("about:blank") { return; }
                 if message.opacity <= 100 {
                     child.set_overlay_mode(mode, message.opacity, &controls, main);

@@ -50,7 +50,7 @@ To react to a picture, select an existing reaction beside its viewer count, or s
 
 1. Beside your name at the bottom-left, open **Personal settings** (the sliders icon) → **Audio & voice**.
 2. Turn on **Feedback sounds**.
-3. Adjust the volume, then use a sound's preview button to listen to it.
+3. Adjust the volume, then use a sound's preview button to listen to it. A custom file replaces all sounds in its category. For example, both thrown items will use the same clip.
 
 Message alerts play while the page is in the background. Throw sounds accompany tomatoes and poop while the page is in front. Feedback sounds start off.
 
@@ -126,7 +126,7 @@ To keep chat and voice within reach, select **Pop out room** in the room toolbar
 
 Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** shows who's speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
 
-In supported Windows App windows, use **Window settings** beside the pin at the bottom right to adjust **Opacity when pinned** or **Hide background when pinned**. Pinning hides the controls and lets clicks pass through. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
+In supported Windows App windows, use **Window settings** beside the pin at the bottom right to adjust **Opacity when pinned**. Pinning hides the controls and lets clicks pass through. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
 
 ## Let a friend control your shared screen
 

@@ -121,6 +121,18 @@ test("closing the reserved tab cancels its pending discovery and releases the na
   expect(page.onIssue).not.toHaveBeenCalledWith("unavailable");
 });
 
+test("App handoff preserves compact links and never pairs fields from different formats", () => {
+  const room = "00112233-4455-4677-8899-aabbccddeeff";
+  const compact = "ABEiM0RVRneImaq7zN3u_w";
+  const key = "_-7M3ZmISrutzv4BI0VniQ";
+  const url = site + "#r=" + compact;
+  expect(clientNavigationTarget(url + "&i=" + key + "&owner=other", room)).toBe(url + "&i=" + key);
+  expect(clientNavigationTarget(url + "&i=" + key, "another")).toBe(site + "#room=another");
+  expect(clientNavigationTarget(url + "&invite=legacy", room)).toBe(url);
+  expect(clientNavigationTarget(site + "#room=" + compact + "&i=" + key, compact)).toBe(site + "#room=" + compact);
+  expect(clientNavigationTarget(url + "&i=" + key.slice(0, -1) + "R", room)).toBe(url);
+});
+
 test("page memory survives admission cleanup, and another room receives no private invitation", () => {
   vi.stubGlobal("location", new URL(invitation));
   vi.stubGlobal("window", new EventTarget());
