@@ -21,7 +21,7 @@ export const guideSections = {
   webpage: ["sharing", "watch-a-webpage-video-together"],
   gamepad: ["remote-control", "gamepads"],
   attachment: ["troubleshooting", "an-attachment-will-not-open-or-download"],
-  storage: ["troubleshooting", "the-beta-app-reports-unsupportedstorageversion"],
+  storage: ["troubleshooting", "unsupported-storage-version"],
   publicAddress: ["troubleshooting", "public-address-will-not-open-or-shows-1033"],
   appStartup: ["troubleshooting", "app-startup-fails-or-no-page-opens"],
   pictureQuality: ["troubleshooting", "picture-blurs-stutters-or-stops"],

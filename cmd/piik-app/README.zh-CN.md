@@ -1,8 +1,8 @@
 # Piik App
 
-本页介绍 Piik App 3.x。使用 2.x 时，请看 [2.x App 说明](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/cmd/piik-app/README.zh-CN.md)。
-
 [English](./README.md) · 简体中文 · [上手指南](../../docs/guide/getting-started.zh-CN.md)
+
+本页介绍 Piik App 3.x。使用 2.x 时，请看 [2.x App 说明](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/cmd/piik-app/README.zh-CN.md)。
 
 Piik App 可以运行你们的频道、在网页关闭后继续托管房间，
 并提供当前设备支持的画面与声音采集。
@@ -109,7 +109,6 @@ Browser 托管房间使用该浏览器在这个网址下的存储，清除它可
 ## 升级
 
 升级前先看[版本兼容与升级](../../docs/guide/getting-started.zh-CN.md#版本兼容与升级)，确认新版 App 能连接你使用的频道。
-内测版请按随包说明更新，不要用公开版直接覆盖内测版。
 
 更新同一主版本的公开版时，先[备份数据](#数据与备份)，结束传输和通话，正常退出 App。
 电脑上将完整新版解压到新目录，保留随包的网页界面。Android 上用同一安装渠道的新版 APK 覆盖安装，保留 App 数据。

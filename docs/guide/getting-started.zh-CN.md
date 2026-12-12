@@ -83,8 +83,6 @@
 - **加入朋友的频道**时，等频道升级后再换用新大版本的 App。需要旧版时，可从 [GitHub](https://github.com/TNTcraftHIM/Piik/releases) 或 [AtomGit 国内镜像](https://atomgit.com/TNTcraftHIM/Piik/releases) 下载。
 - **自己托管频道**时，先[备份频道和房间](../../cmd/piik-app/README.zh-CN.md#数据与备份)，结束分享和通话。同一大版本内可沿用原数据目录。跨大版本时，保留旧程序和数据，按新版发布说明迁移，确认能用后再邀请朋友。
 
-内测版请按随包说明更新。
-
 ## 想要进一步了解？
 
 - [分享窗口及其声音](./sharing.zh-CN.md)

@@ -489,10 +489,24 @@ establish cross-origin fetch support.
 
 ## Public Release Baseline
 
-The first public 3.0 release establishes the baseline for this major. See
-[verification status](../verification-status.md) for device and network limits.
+The first public 3.0 release establishes the baseline for this major. Keep the
+original packages and their release checksums. For a later change to a public
+interface, pair the affected released and candidate endpoints in both directions.
+Relabeling one source tree exercises version negotiation, not an older reader.
+
+For a storage change, start with disposable data created by the released build.
+Keep the origin, data directory and test identities. After a clean stop, run the
+candidate against those data. Check the same channel, room and creator, an
+admitted guest and a revoked guest, and an acknowledged message. The admitted
+guest can read it and send the next one; the revoked guest still cannot enter.
+Check saved App approvals where applicable. See [verification status](../verification-status.md)
+for the scope of existing evidence.
 
 ## References
+
+- [AIP-180](https://google.aip.dev/180) distinguishes semantic compatibility
+  from successful decoding. [RFC 9170](https://www.rfc-editor.org/rfc/rfc9170)
+  motivates exercising extension points with the first implementations.
 
 - [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html): release meaning follows a
   declared public API; build metadata does not determine precedence.

@@ -83,8 +83,6 @@ On the channel page, open **More options** or **Help** to find the **Piik Web** 
 - **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases).
 - **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end shares and calls. Updates within a major version can use the same data directory. For a new major version, keep the old program and data, follow the release notes and test the channel before inviting friends.
 
-For test builds, follow the instructions supplied with the package.
-
 ## Want to learn more?
 
 - [Share a window and include its sound](./sharing.md)

@@ -23,6 +23,7 @@ describe("reader documentation publication", () => {
       const source = readFileSync(new URL("../" + page.source, import.meta.url), "utf8");
       const body = documentBody(source, page.source);
       expect(body).toContain("# " + page.text + "\n\n");
+      expect(page.anchors.get(githubSlug(page.text))).toBe("piik-documentation");
       expect(body).not.toMatch(/English.*简体中文/);
       const tasks = body.match(/<section class="help-actions">([\s\S]*?)<\/section>/)?.[1];
       expect(tasks?.match(/^- /gm)).toHaveLength(3);
@@ -61,8 +62,8 @@ describe("reader documentation publication", () => {
       .toBe("the-app-reports-unsupported_storage_version");
   });
 
-  it("maps bilingual storage troubleshooting links to the existing public section ID", () => {
-    const publicLink = "./troubleshooting.html#the-beta-app-reports-unsupportedstorageversion";
+  it("maps bilingual storage troubleshooting links to one public section ID", () => {
+    const publicLink = "./troubleshooting.html#unsupported-storage-version";
     expect(documentLink("./troubleshooting.md#the-app-reports-unsupported_storage_version",
       "docs/guide/getting-started.md")).toBe(publicLink);
     expect(documentLink("./troubleshooting.zh-CN.md#app-提示-unsupported_storage_version",
