@@ -68,7 +68,7 @@ const copy = {
     image: roomIllustration.alt,
   },
   'zh-CN': {
-    title: 'Piik — 免费开源的屏幕共享',
+    title: 'Piik — 免费开源的朋友语音频道与屏幕共享',
     description: '免费开源、可自托管的朋友语音频道——多人共享画面、开麦聊天、同步观影与远程同乐，发个链接，浏览器点开即进。',
     image: '戴着小金冠的房主分享 RPG 游戏、绘画、旅行照片和动画电影，三位朋友坐在沙发上观看。',
   },
