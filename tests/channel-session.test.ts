@@ -12957,13 +12957,17 @@ test("source replacement releases unmapped streams and ignores their late track 
   } finally { transport.close(); }
 });
 
-test("an empty pair starts SCTP and reports physical connectivity without enabling a room or input", async () => {
+test.each(["audio", "video"])("an empty pair negotiates send time on inactive %s without enabling a room or input", async kind => {
   const { session } = await setup();
   const base = session.getSnapshot().state!;
   session.close();
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   const send = vi.fn(), input = vi.fn();
   const media = new ChannelMedia(send, vi.fn(), undefined, undefined, input);
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: (media: string) => ({
+    headerExtensions: media === "video" || kind === "audio"
+      ? [{ uri: "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time" }] : [],
+  }) });
   const state = { ...base, pairs: [{ id: "probe", peerId: "z-peer", rooms: [], incoming: [], outgoing: [], canReceiveVideoLayers: false }] };
   media.update("a-source", state);
   const pc = RoomPeerConnection.instances.at(-1)!;
@@ -12971,7 +12975,7 @@ test("an empty pair starts SCTP and reports physical connectivity without enabli
   pc.onnegotiationneeded!();
   await vi.waitFor(() => expect(pc.localDescription?.type).toBe("offer"));
   expect(pc.transceivers).toMatchObject([
-    { direction: "inactive", sender: { track: null }, receiver: { track: { kind: "audio" } } },
+    { direction: "inactive", sender: { track: null }, receiver: { track: { kind } } },
   ]);
   expect(send.mock.calls.find(([c]) => c.type === "signal")?.[0].payload.tracks).toEqual([]);
   pc.connected(); pc.channels[0].open();

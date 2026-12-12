@@ -9,19 +9,15 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### 3.0 maintenance
 
-- [ ] **Room communication under load.** Monitor invitation, creation and
-  voice alongside a running share. Separate server queue age, host response,
-  media negotiation and actual playback. Reduce repeated member data on
-  voice updates without losing any permission change, reply or empty-list
-  clear. Test slow receivers separately from a paused lightweight host.
-- [ ] **Room recovery.** Exercise a linked App leaving or changing its
-  forwarding limit during entry, and a policy change during a writer
-  rebind. Keep unrelated rooms out of these updates. Check selection
-  and withdrawal of a video source across provider reconnection.
-- [ ] **Concurrent media setup.** Verify the first simultaneous audio-only
-  and video-only offers on an established data connection. Chromium can
-  reject conflicting RTP extension assignments. Recheck on mixed App and
-  Browser peers without removing congestion feedback.
+- [ ] **Room communication under load.** Monitor creation, invitations and
+  voice during sharing. Separate server queue age, the lightweight host's
+  response and actual playback. Measure repeated member data within one
+  busy room before changing its delivery. Keep baseline clients, permission
+  changes, replies and empty-list clears working.
+- [ ] **Concurrent media setup.** Check WebKit on a device with WebRTC.
+  Reproduce the Firefox reoffer after a Native video offer on a connected
+  pair and check the H.264 payload bindings. Record the initial offerer.
+  [Current coverage](./verification-status.md#current-evidence)
 - [ ] **Distribution.** Retry the mirror with the original artifacts
   after its Git synchronization. Ending 2.x maintenance is not decided.
 
