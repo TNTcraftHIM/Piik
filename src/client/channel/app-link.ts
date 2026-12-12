@@ -1,7 +1,7 @@
 import type { ReceiverObservation } from "./media";
 import { anySignal } from "../lib/abort-signal";
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import { temporaryAddressSchema, type TemporaryAddress, type TemporaryAddressAction } from "../native/temporary-address";
+import { confirmTemporaryAddressAction, temporaryAddressSchema, type TemporaryAddress, type TemporaryAddressAction } from "../native/temporary-address";
 import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
 import { PRODUCT_VERSION, productVersionSchema } from "./product-version";
 import { unsupportedVideoFormatSchema, type UnsupportedVideoFormat, nativePageEventSchema, nativePageStateSchema, nativePageMediaChoiceSchema, nativePageIndexedCandidateSchema,
@@ -470,7 +470,7 @@ export class ChannelApp {
 
   async temporaryAddressAction(action: TemporaryAddressAction): Promise<void> {
     if (!this.temporaryAddress) throw new Error("temporary_address_unavailable");
-    await this.request({ type: "temporary_address", action });
+    confirmTemporaryAddressAction(action, await this.request({ type: "temporary_address", action }));
   }
 
   private preparation: NativePreparation[] = [];

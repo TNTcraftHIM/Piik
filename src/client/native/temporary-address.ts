@@ -26,3 +26,11 @@ export const temporaryAddressSchema = knownAddressSchema.or(
 
 export type TemporaryAddress = NonNullable<z.output<typeof temporaryAddressSchema>>;
 export type TemporaryAddressAction = "check" | "replace" | "cancel";
+
+const addressCheck = z.object({ origin: z.string().url(), reachable: z.boolean() });
+const addressRequest = z.object({ asked: z.literal(true) });
+
+export function confirmTemporaryAddressAction(action: TemporaryAddressAction, reply: unknown): void {
+  const schema = action === "check" ? addressCheck : addressRequest;
+  if (!schema.safeParse(reply).success) throw new Error("invalid_app_response");
+}

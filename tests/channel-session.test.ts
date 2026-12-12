@@ -2549,6 +2549,14 @@ test.each([true, false])("temporary address controls follow the local App's addr
     }
 
     expect(session.getSnapshot().temporaryAddress).toEqual({ state: "acquiring", attempt: 1 });
+    for (const result of [{ asked: false }, { type: "future_outcome" }, null]) {
+      const unconfirmed = session.temporaryAddressAction("cancel");
+      app.receive({ id: app.sent.at(-1)!.id, result });
+      await expect(unconfirmed).rejects.toThrow("invalid_app_response");
+    }
+    const check = session.temporaryAddressAction("check");
+    app.receive({ id: app.sent.at(-1)!.id, result: { origin: "https://example.org", reachable: false } });
+    await check;
     const replace = session.temporaryAddressAction("replace");
     expect(app.sent.at(-1)).toMatchObject({ type: "temporary_address", action: "replace" });
     const lastFailure = {
@@ -2558,7 +2566,7 @@ test.each([true, false])("temporary address controls follow the local App's addr
     notify({
       state: "acquiring", attempt: 2, lastFailure, retryAfterMs: 1000,
     });
-    app.receive({ id: app.sent.at(-1)!.id, result: { asked: true } });
+    app.receive({ id: app.sent.at(-1)!.id, result: { asked: true, extra: true } });
     await replace;
     expect(session.getSnapshot().temporaryAddress).toMatchObject({
       state: "acquiring", attempt: 2, lastFailure, retryAt: expect.any(Number),

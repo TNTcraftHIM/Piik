@@ -832,10 +832,11 @@ User credentials are stored as digests, and room passwords as password hashes.
 The room owner retains a private invitation's digest and recoverable key so it
 can read the current link. The channel's bootstrap key is private hosting data.
 
-Domain hosting metadata version 2 contains domain authority version 6.
-Portable channel archives use version 3. Room storage and backups have separate
-versions. The [storage reference](../../docs/research/channel-storage-and-identity.md#backups)
-records the supported SQLite, IndexedDB, room backup and room copy formats.
+Restoring a channel keeps the last accepted copy of each matching room.
+Rooms without a matching local record stay offline until their creators
+restore them separately. See the [storage reference](../../docs/research/channel-storage-and-identity.md#backups)
+for the channel and room backup formats.
+
 **One hosted room is offline.** If the Server cannot read a room database, or
 two files claim the same room, that room may be unavailable while other rooms
 stay online. Keep the original files and ask the channel operator to check the

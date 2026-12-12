@@ -997,6 +997,30 @@ window.runBrowserRoomCheck = async () => {
         check(error === expected, `saved ${field} reports its policy error`);
         check((await storedPolicies(database)).includes(oldPolicy), `invalid saved ${field} remains unchanged`);
       }
+
+      const remove = async (roomId: string) => {
+        const target = await BrowserRoomHost.openExisting(database, roomId);
+        try {
+          await target.bind(bindingId);
+          const deleted = await dispatch({ type: "delete_room", roomId, deleteData: true }, undefined, target);
+          check(deleted.reply?.result.type === "deleted", "the writer confirmed room deletion");
+        } finally { await target.close(); }
+      };
+      const source = await BrowserRoomHost.openExisting(database, targetId);
+      const interrupted = await source.snapshot().finally(() => source.close());
+      try {
+        await remove(JSON.parse(otherPolicy).id);
+        const reader = interrupted.rows[Symbol.asyncIterator]();
+        check((await reader.next()).value?.id === copiedRow.id, "deleting another room preserves the export");
+        await remove(targetId);
+        const count = await new Promise<number>((resolve, reject) => {
+          const request = db.transaction("backup").objectStore("backup").count();
+          request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+        });
+        check(count === 0, "deleting the room removes the interrupted export without waiting for close");
+        try { await reader.next(); throw new Error("deleted snapshot completed"); }
+        catch (error) { check(String(error).includes("stale_backup"), "the interrupted reader detects deletion"); }
+      } finally { await interrupted.close(); }
     } finally { db.close(); }
     await checkReplyStorage();
     const fileScope = { domainId: crypto.randomUUID(), userId: owner.userId };
