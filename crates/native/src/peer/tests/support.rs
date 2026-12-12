@@ -371,6 +371,13 @@ impl Fixture {
         self.driver.reconcile_encodings().await;
         Ok(())
     }
+    // Both upstreams start asynchronously. Snapshot the sink only after both media kinds arrive.
+    pub(in crate::peer) fn sink_media_ready(&self) -> bool {
+        let pair = &self.driver.pairs[&self.sink];
+        pair.pending_offer.is_none() && pair.plan.outgoing.iter().all(|flow|
+            [MediaKind::Video, MediaKind::Audio].iter().all(|kind| pair.outputs.contains_key(&(flow.id, *kind))))
+    }
+
     pub(in crate::peer) async fn until(&mut self, ready: impl Fn(&Self) -> bool) -> Result<()> {
         let result = tokio::time::timeout(Duration::from_secs(12), async {
             while !ready(self) {

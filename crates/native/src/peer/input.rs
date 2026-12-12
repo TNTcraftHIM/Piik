@@ -633,8 +633,7 @@ pub(super) mod tests {
                     pair.data.senders().current(Lane::Input, *token, true)
                 })
             };
-            f.until(|f| ready(f) && f.remote_input.contains_key(&id)
-                && !f.driver.pairs[&id].output_ids().is_empty()).await?;
+            f.until(|f| ready(f) && f.remote_input.contains_key(&id) && f.sink_media_ready()).await?;
             let pair = &f.driver.pairs[&id];
             assert!(!pair.polite);
             let token = pair.input.as_ref().unwrap().0;

@@ -42,9 +42,7 @@ async fn native_disconnection_preserves_established_media_until_sdk_consent_expi
         let flow = f.plans.last().unwrap().outgoing[0].id;
         f.until(|f| {
             let p = &f.driver.pairs[&pair];
-            p.connected() && p.data.control_open() && p.pending_offer.is_none()
-                && p.plan.outgoing.iter().all(|flow|
-                    [MediaKind::Video, MediaKind::Audio].iter().all(|kind| p.outputs.contains_key(&(flow.id, *kind))))
+            p.connected() && p.data.control_open() && f.sink_media_ready()
         }).await?;
         let (_, stream) = f.output(flow, MediaKind::Video);
         f.until(|f| f.driver.pairs[&pair].outputs.iter()
