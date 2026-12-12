@@ -425,11 +425,13 @@ read your saved data. Open it with the Piik build that saved it. For a
 Browser-hosted room, use that build at the original web address in the
 original browser profile.
 
-To try the new build while keeping the old data, use a separate browser profile,
-or start the desktop App or Server with a fresh data directory. The [saved-data reference](../../crates/server/README.md#saved-data-and-files) lists the directory settings.
+**To start fresh**, close Piik and choose an empty data directory. Use
+`PIIK_APP_DATA_DIR` for the desktop App or `PIIK_DATA_DIR` for Server. Keep
+using that directory on later launches. For a browser-hosted room, use a
+separate browser profile. Clearing the attachment cache won't change the data format.
 
-For attachment cleanup, use **Room settings → Records → Clear local room cache**.
-See [Manage a room](./room-tools.md#manage-a-room).
+If a container keeps restarting after an update, follow the
+[steps to restore 2.x or set up 3.0](../deployment.md#keep-2x-and-30-installations-separate).
 
 ## Gamepads
 
