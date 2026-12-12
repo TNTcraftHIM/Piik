@@ -2301,8 +2301,8 @@ export class ChannelSession {
       // Lightweight servers can own an operator's room, but an App-hosted
       // channel has no embedded room service. Confirm it before choosing a writer.
       const description = hosted ? undefined : await native.describe(undefined, roomId).catch(error => {
-        if (!(error instanceof Error && error.message === "hosting_unavailable")) throw error;
-        return undefined;
+        if (error instanceof Error && error.message === "hosting_not_configured") return undefined;
+        throw new Error("room_host_unavailable", { cause: error });
       });
       current();
       if (hosted || description?.roomIds.includes(roomId) || description?.unavailable?.some(entry => entry.roomId === roomId)) {
@@ -2713,23 +2713,26 @@ export class ChannelSession {
     const owner = source.kind === "restore" ? source.owner : undefined;
     owner?.current();
     const target = metadata.policy.id;
-    if (!owner && this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
     if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
     let committed: "local" | "accepted" | undefined;
     try {
       const check = this.sessionContext();
+      const beforeInstall = owner?.current ?? (() => {
+        check();
+        if (this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
+      });
       const app = source.kind === "copy" ? source.app : this.app?.connected ? this.app : undefined;
       const native = owner?.native ?? (!owner && app ? { restore: (blob: Blob) => app.restoreRoom(blob) } : undefined);
       const previous = this.view.state?.channel.rooms.find(room => room.id === target);
       const oldBinding = previous?.delivery?.bindingId;
       // A Hosted room that was not live has no host to hold the new binding to: the site is its only writer.
       let expectedHost = owner?.native ? previous?.available ? previous.delivery?.hostSessionId : undefined : this.view.sessionId;
-      check(); owner?.current();
+      beforeInstall();
       if (native) {
         // A portable import can acquire its App writer after switching to the archived identity.
         const archive = source.kind === "restore" && (!source.stage || !metadata.retainedFiles.length)
           ? source.archive : await writeBackup({ ...metadata, retainedFiles: [] }, source.stage!.rows);
-        check(); owner?.current();
+        beforeInstall();
         if (!owner && (this.app !== app || !(source.kind === "copy" ? app?.admittedEndpoint : app?.connected))) {
           throw new Error("app_disconnected");
         }
@@ -2747,11 +2750,11 @@ export class ChannelSession {
         const stage = source.stage;
         if (!stage) throw new Error("invalid_backup");
         await this.request({ type: "admit_room", room: roomSummarySchema.parse({ ...metadata.policy, hasPassword: metadata.policy.passwordHash != null }) });
-        check(); owner?.current();
+        beforeInstall();
         // The transaction retires the durable writer. Keep the old host alive
         // until commit so a storage rollback needs no competing registration.
         await this.hosting.replace(target, async () => {
-          const cancel = this.abortWhenStale(check);
+          const cancel = this.abortWhenStale(beforeInstall);
           try {
             if (source.kind === "copy") await stage.createRoom(JSON.stringify(metadata.policy), cancel.signal);
             else await stage.replace(cancel.signal);

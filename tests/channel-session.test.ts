@@ -7637,21 +7637,21 @@ test.each(["room_already_hosted", "room_creation_restricted", "storage_failed"])
     const conflict = resumed.sent.find(command => command.type === "host_register")!;
     expect(conflict.room).toMatchObject({ id: "first" });
     resumed.receive({ type: "reply", requestId: conflict.requestId, result: { type: "error", code: denial } });
-    if (denial === "storage_failed") {
-      await vi.waitFor(() => expect(session.getSnapshot().hostingRestoreFailure).toBe(denial));
-      expect(resumed.sent.filter(command => command.type === "host_register")).toEqual([conflict]);
-      const updated = session.updateDomain({ name: "Updated" });
-      resumed.receive({ type: "reply", requestId: resumed.sent.at(-1)!.requestId, result: { type: "done" } });
-      await updated;
-      expect(session.getSnapshot().hostingRestoreFailure).toBe(denial);
-      return;
-    }
     await vi.waitFor(() => expect(resumed.sent.filter(command => command.type === "host_register")).toHaveLength(2));
     const own = resumed.sent.findLast(command => command.type === "host_register")!;
     expect(own).toMatchObject({ room: { id: "second" }, resumeBinding: "own-binding" });
     resumed.receive({ type: "host_bound", roomId: "second", bindingId: "own-binding" });
     resumed.receive({ type: "reply", requestId: own.requestId, result: { type: "done" } });
-    expect(hosts.get("first")!.close).toHaveBeenCalledOnce();
+    if (denial === "storage_failed") {
+      await vi.waitFor(() => expect(session.getSnapshot().hostingRestoreFailure).toBe(denial));
+      const updated = session.updateDomain({ name: "Updated" });
+      resumed.receive({ type: "reply", requestId: resumed.sent.at(-1)!.requestId, result: { type: "done" } });
+      await updated;
+      expect(session.getSnapshot().hostingRestoreFailure).toBe(denial);
+      expect(hosts.get("first")!.close).not.toHaveBeenCalled();
+    } else {
+      expect(hosts.get("first")!.close).toHaveBeenCalledOnce();
+    }
     expect(hosts.get("second")!.close).not.toHaveBeenCalled();
     expect(resumed.sent.some(command => command.type === "host_stop")).toBe(false);
     expect(session.getSnapshot().error).toBeNull();
@@ -21108,7 +21108,7 @@ test("hosted room copy waits for the server's new room and restores originals un
   } finally { session.close(); }
 });
 
-test("the channel operator restores an offline lightweight Server room at its existing writer", async () => {
+test.each(["installation_mismatch", "future_reason"])("a lightweight Server keeps its offline room when the reason is %s", async reason => {
   const { session, socket, state, metadata, stage } = await setupRoomBackup();
   const page = await mountRestorePage(session);
   state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
@@ -21116,7 +21116,7 @@ test("the channel operator restores an offline lightweight Server room at its ex
   const archive = new Blob(["history only"]);
   vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValue({ metadata, archive, contents: new Map() });
   const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ sessionId: crypto.randomUUID(), roomIds: [], unavailable: [{ roomId: "first", reason: "installation_mismatch" }] }))
+    .mockResolvedValueOnce(Response.json({ sessionId: crypto.randomUUID(), roomIds: [], unavailable: [{ roomId: "first", reason }] }))
     .mockResolvedValueOnce(Response.json({ error: "room_restored_connection_failed" }, { status: 409 }));
   vi.stubGlobal("fetch", fetch);
   try {
@@ -21127,12 +21127,49 @@ test("the channel operator restores an offline lightweight Server room at its ex
   } finally { await page.close(); }
 });
 
-test("a lightweight operator can still restore an offline device room on a new browser", async () => {
+test.each([409, 503])("an unavailable Server (%i) does not hand a room to the Browser", async status => {
   const { session, socket, state, stage } = await setupRoomBackup();
   const page = await mountRestorePage(session);
   state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
   socket.receive({ type: "state", state });
-  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ sessionId: crypto.randomUUID(), roomIds: [] }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "hosting_unavailable" }, { status })));
+  stage.replace.mockRejectedValueOnce(new Error("unexpected_local_write"));
+  try {
+    await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("room_host_unavailable");
+    expect(socket.sent.some(c => c.type === "admit_room")).toBe(false);
+    expect(stage.replace).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+test("an offline room that comes online during admission keeps its new writer", async () => {
+  const { session, socket, state, stage } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
+  const live = state.channel.rooms[0];
+  state.channel.rooms[0] = { ...live, available: false, delivery: undefined };
+  socket.receive({ type: "state", state });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ sessionId: crypto.randomUUID(), roomIds: [] })));
+  const send = socket.send.bind(socket);
+  socket.send = data => {
+    send(data);
+    if (JSON.parse(data).type === "admit_room") {
+      state.channel.rooms[0] = live;
+      socket.receive({ type: "state", state });
+    }
+  };
+  stage.replace.mockRejectedValueOnce(new Error("unexpected_local_write"));
+  try {
+    await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("room_host_conflict");
+    expect(stage.replace).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+test.each(["server", "app"])("a lightweight operator can restore an offline device room on a new browser (%s)", async kind => {
+  const { session, socket, state, stage } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
+  state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
+  socket.receive({ type: "state", state });
+  const fetch = vi.fn().mockResolvedValueOnce(kind === "app" ? Response.json({ error: "hosting_not_configured" }, { status: 404 })
+    : Response.json({ sessionId: crypto.randomUUID(), roomIds: [] }));
   vi.stubGlobal("fetch", fetch);
   stage.replace.mockRejectedValueOnce(new Error("storage_failed"));
   try {

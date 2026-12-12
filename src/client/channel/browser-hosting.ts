@@ -186,11 +186,16 @@ export class BrowserHosting {
       this.rooms.delete(id);
       await hosted.host.close();
     }
+    let firstFailure: Error | undefined;
     for (const id of retained) {
       if (!current()) return;
       if (id === skipRoom) continue;
       if (!this.session.view().state?.channel.rooms.some(room => room.id === id && room.creatorId === self.id)) continue;
-      await this.restoreRoom(id, storage, self.id, current);
+      try { await this.restoreRoom(id, storage, self.id, current); }
+      catch (error) {
+        // A late host_bound can still reach this writer while its siblings recover.
+        firstFailure ??= error instanceof Error ? error : new Error("storage_failed");
+      }
     }
     if (!current()) return;
     for (const room of this.session.view().state?.channel.rooms ?? []) {
@@ -198,6 +203,7 @@ export class BrowserHosting {
         this.session.write({ type: "host_stop", roomId: room.id, bindingId: room.delivery.bindingId });
       }
     }
+    if (firstFailure) throw firstFailure;
   }
 
   private async restoreRoom(id: string, storage: Awaited<ReturnType<typeof browserRoomStorage>>, userId: string,
