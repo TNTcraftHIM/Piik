@@ -369,8 +369,6 @@ impl Sdr {
 }
 impl Effects {
     unsafe fn new(device: &ID3D11Device) -> Result<Self> {
-        // WGC serializes our handler, but successive callbacks may use different
-        // platform threads. Let Direct2D own its factory's thread protection.
         let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
         let drawing = factory
             .CreateDevice(&device.cast::<IDXGIDevice>()?)?
