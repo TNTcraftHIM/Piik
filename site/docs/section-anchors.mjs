@@ -48,12 +48,12 @@ export const sectionAnchors = {
     ["back-up-or-copy-a-room", "备份或复制房间",["back-up-or-copy-a-room", "备份或复制房间"]]
   ],
   "remote-control.md": [
-    ["remote-control-and-playing-together","操作朋友的电脑并一起玩游戏",["control-a-friends-computer-and-play-together","操作朋友的电脑并一起玩游戏"]],
+    ["remote-control-and-playing-together","操作朋友的电脑并一起玩游戏",["remote-control-and-co-play","远程控制与多人同乐"]],
     ["start-remote-control","允许朋友控制你的电脑",["allow-a-friend-to-control-your-computer","允许朋友控制你的电脑"]],
     ["request-remote-control","请求控制朋友的电脑",["request-control-of-a-friends-computer","请求控制朋友的电脑"]],
     ["decline-a-remote-control-request","拒绝控制请求",["decline-a-control-request","拒绝控制请求"]],
     ["end-control","停止远程控制",["stop-remote-control","停止远程控制"]],
-    ["play-together","一起玩游戏",["play-together","一起玩游戏"]],
+    ["play-together","一起玩游戏",["co-play","多人同乐"]],
     ["gamepads","使用手柄",["use-a-gamepad","使用手柄"]],
     ["mouse-touch-and-permissions","使用鼠标和触摸控制",["use-mouse-and-touch-controls","使用鼠标和触摸控制"]],
     ["direct-touch","直接触摸画面",["control-the-picture-by-touch","直接触摸画面"]],

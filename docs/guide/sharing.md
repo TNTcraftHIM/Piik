@@ -209,5 +209,5 @@ If friends still hear an echo, see [Echo or unwanted application audio](./troubl
 
 - [Get started with Piik](./getting-started.md)
 - [Chat and talk with friends](./room-tools.md)
-- [Remote control and playing together](./remote-control.md)
+- [Remote control and co-play](./remote-control.md)
 - [Troubleshooting](./troubleshooting.md)

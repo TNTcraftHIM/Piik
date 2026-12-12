@@ -364,14 +364,16 @@ describe("App-default visible profile", () => {
         profile: { name: "", avatar: null, ready: true, busy: false, onSave: saved },
       })));
       const buttons = Array.from(container.getElementsByTagName("button"));
-      const trigger = buttons.find(button => button.textContent?.includes("Default profile"));
+      const trigger = buttons.find(button => button.getAttribute("aria-label") === "Guest Default profile");
       expect(trigger).toBeDefined();
+      expect(trigger?.textContent).toContain("Guest");
       await act(() => dispatch("click", trigger!));
       const dialog = container.getElementsByTagName("dialog")[0];
       expect(dialog).toBeDefined();
       expect(dialog.textContent).toContain("Used when you join a new channel. Your profiles in existing channels stay unchanged.");
       const input = dialog.getElementsByTagName("input")[0];
       expect(input).toBeDefined();
+      expect(input.value).toBe("");
       const form = dialog.getElementsByTagName("form")[0];
       await act(() => {
         dispatch("change", Object.assign(input, { type: "text", value: "Ada" }));

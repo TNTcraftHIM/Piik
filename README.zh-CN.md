@@ -1,6 +1,6 @@
 <p align="center"><img src="./src/client/ui/brand-mark.svg" width="64" height="64" alt="Piik 吉祥物"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>来，看点<br>好康的。</strong><br>免费开源、可自托管的朋友语音频道——看画面、开麦聊、一起玩。</p>
+<p align="center"><strong>来，看点<br>好康的。</strong><br>属于你的线上客厅——免费开源的屏幕共享、房间语音与多人同乐。</p>
 <p align="center">
   <a href="https://piik.tv/?lang=zh-CN">官网</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">下载</a> ·
@@ -15,7 +15,7 @@
 </p>
 <p align="center"><a href="./README.md">English</a> · 简体中文</p>
 
-Piik 是一个免费开源、可自托管的朋友语音频道：用 **Piik App** 或 **Piik Server** 开一间常驻频道，和朋友共享画面、开麦聊天、同步观影与远程同乐。免注册、免安装，把房间链接发给朋友，对方用浏览器就能加入。
+Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik App** 或 **Piik Server** 创建频道，和朋友共享画面、开麦聊天、同步观影、一起玩游戏。把房间链接发给朋友，对方用浏览器就能加入，无需注册或安装。
 
 <details open>
 <summary>客厅小剧场 · 展开 / 收起动画</summary>
@@ -36,7 +36,7 @@ Piik 是一个免费开源、可自托管的朋友语音频道：用 **Piik App*
 - **随时加入的房间语音。** 没人分享时也能加入语音，支持单人音量、降噪与回声消除、按键说话、快捷键，以及置顶的弹出房间小窗。
 - **聊天、互动与文件分享。** 持久 Markdown 聊天、回复与 `@` 提及、画面弹幕、沙发即时互动，以及 P2P 图片与文件传输。
 - **同步观看网页视频。** 同步播放、暂停、进度与倍速，支持各端直连播放或由分享者的 App 转发。[一起看网页视频](./docs/guide/sharing.zh-CN.md#一起看网页视频)
-- **远程控制与多人同乐。** 通过 Piik App 分享窗口或屏幕，授权朋友使用键鼠或 Windows 下的 Xbox 360 虚拟手柄一起玩，随时收回控制权。[操作朋友的电脑并一起玩游戏](./docs/guide/remote-control.zh-CN.md)
+- **[远程控制与多人同乐](./docs/guide/remote-control.zh-CN.md)。** 用 Piik App 分享窗口或屏幕，允许朋友帮忙操作，也可以让多位朋友同时控制，一起玩本地多人游戏。控制权随时可以收回。
 - **灵活自托管。** 可直接用 **Piik App** 托管（临时**公网地址**、自有反向代理或**局域网使用**），也可通过单个程序包或 Docker Compose 部署 24 小时在线的 **Piik Server**。
 
 <p align="center">

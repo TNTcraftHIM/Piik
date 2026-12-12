@@ -62,7 +62,7 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 - [分享和观看画面](./sharing.zh-CN.md)
 - [发送消息和表情](./room-tools.zh-CN.md#发送消息和表情)
 - [加入房间语音](./room-tools.zh-CN.md#加入和控制房间语音)
-- [操作朋友的电脑并一起玩游戏](./remote-control.zh-CN.md)
+- [远程控制与多人同乐](./remote-control.zh-CN.md)
 
 </section>
 

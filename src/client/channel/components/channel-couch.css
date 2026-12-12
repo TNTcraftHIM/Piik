@@ -19,8 +19,9 @@
   max-inline-size: calc(100% - 2px);
   margin-block-start: 7px;
   padding-inline: 3px;
-  border-radius: 7px;
-  background: var(--surface-frame);
+  border-radius: calc(var(--radius) / 2);
+  background: var(--surface-floating);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--ink);
   font-size: calc(var(--type-caption-size) / var(--c3-couch-zoom, 1));
   line-height: calc(var(--type-caption-line) / var(--c3-couch-zoom, 1));

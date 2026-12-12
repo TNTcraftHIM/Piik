@@ -1,6 +1,6 @@
 <p align="center"><img src="./src/client/ui/brand-mark.svg" width="64" height="64" alt="Piik mascot"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>Share the good stuff.</strong><br>Open-source, self-hosted group chat &amp; screen sharing for friends.</p>
+<p align="center"><strong>Share the good stuff.</strong><br>Your own online living room — free, open-source screen sharing, room voice &amp; co-play.</p>
 <p align="center">
   <a href="https://piik.tv">Website</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">Download</a> ·
@@ -15,10 +15,10 @@
 </p>
 <p align="center">English · <a href="./README.zh-CN.md">简体中文</a></p>
 
-Piik is a free, open-source group chat and screen-sharing space you host for
-your friends. Run persistent rooms for voice, multi-screen sharing, chat,
-watch-together, and co-play from **Piik App** or **Piik Server** — send a link,
-and friends join right in their browsers with no accounts or installs.
+Piik is your own online living room — free, open-source, and self-hosted.
+Run persistent rooms for voice, multi-screen sharing, chat, watch-together,
+and co-play from **Piik App** or **Piik Server** — send a link, and friends
+join right in their browsers with no accounts or installs.
 
 <details open>
 <summary>A little room · Show / hide animation</summary>
@@ -39,7 +39,7 @@ and friends join right in their browsers with no accounts or installs.
 - **Always-on room voice.** Join voice independently in any room (even before anyone shares), with per-user volume, noise suppression, push-to-talk, keyboard shortcuts, and an optional pop-out room window.
 - **Chat, reactions, and file attachments.** Persistent Markdown chat, replies, `@` mentions, on-screen chat, live couch reactions, and P2P image/file sharing.
 - **Watch together.** Synchronize webpage videos with shared play, pause, seek, and speed—playing directly from the website or forwarding from the sharer's App. [Watch a webpage video together](./docs/guide/sharing.md#watch-a-webpage-video-together)
-- **Remote control and local co-play.** Share an App window or screen, approve friends to control your keyboard/mouse or connect Xbox 360 virtual gamepads on Windows, and take control back at any time. [Control a friend's computer and play together](./docs/guide/remote-control.md)
+- **[Remote control and co-play](./docs/guide/remote-control.md).** Share a window or screen with Piik App. Let a friend help, or allow several friends to control the same share for a local multiplayer game. Take control back at any time.
 - **Self-hosted your way.** Host directly from **Piik App** (temporary **Public address**, your own reverse proxy, or **Local network**), or run an always-on **Piik Server** from a single packaged binary or Docker Compose.
 
 <p align="center">

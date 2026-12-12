@@ -29,6 +29,11 @@ owner. A **relay** is a participant that forwards for another. Forwarding by a
 server is called **server forwarding**. Its placement is owned by the
 [network model](../research/channel-network-design.md).
 
+**Remote control** (远程控制) is the feature. **Allow simultaneous control**
+(允许多人同时控制) lets several approved viewers operate the same share.
+**Co-play** (多人同乐) describes playing a local multiplayer game this way,
+not another grant or switch. See [Remote control](./remote-control.md).
+
 The table below describes the published 2.x model.
 
 | Meaning | English | Chinese |
@@ -61,6 +66,8 @@ The brand line is “Share the good stuff.” in English and “来，看点好�
 Chinese. The Chinese headline is displayed on two lines, “来，看点” / “好康的。”;
 metadata and ordinary prose keep the continuous sentence.
 
+The launcher and homepage introduce Piik as “Your own online living room”
+(“属于你的线上客厅”). Pair it with concrete capabilities in standalone copy.
 Keep the public brand line consistent in the homepage, film ending and README
 opening, beside a plain screen-sharing description. Scene titles should name
 the action or benefit; do not turn every section into another slogan. Games, drawings, photos and

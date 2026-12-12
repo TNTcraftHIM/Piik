@@ -132,7 +132,7 @@ In supported Windows App windows, use **Window settings** beside the pin at the 
 
 To share control of your computer, share a window or screen through Piik App, turn on **Remote control** for that share, then approve your friend's request. Your friend requests control from the picture's playback bar.
 
-To finish, your friend selects **End control**. You can also withdraw permission or stop the share at any time. See [Remote control and playing together](./remote-control.md) for the steps and gamepad controls.
+To finish, your friend selects **End control**. You can also withdraw permission or stop the share at any time. See [Remote control and co-play](./remote-control.md) for the steps and gamepad controls.
 
 ## Change your name and picture, and see who's here
 
@@ -226,5 +226,5 @@ A channel backup keeps the channel identity, accounts, settings and room directo
 
 - [Get started with Piik](./getting-started.md)
 - [Share and watch pictures](./sharing.md)
-- [Remote control and playing together](./remote-control.md)
+- [Remote control and co-play](./remote-control.md)
 - [Troubleshooting](./troubleshooting.md)

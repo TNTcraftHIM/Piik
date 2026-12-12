@@ -62,7 +62,7 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 - [Share and watch pictures](./sharing.md)
 - [Send messages and reactions](./room-tools.md#send-messages-and-reactions)
 - [Join room voice](./room-tools.md#join-and-control-room-voice)
-- [Control a friend’s computer and play together](./remote-control.md)
+- [Remote control and co-play](./remote-control.md)
 
 </section>
 

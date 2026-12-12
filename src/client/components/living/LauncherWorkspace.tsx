@@ -101,7 +101,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
           {sidebarOpen && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
           <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
             triggerStyle={sidebarOpen ? "name" : "pawn"}
-            displayName={profile.name || t("client.launcher.defaultProfile")}
+            displayName={profile.name || t("client.launcher.guest")}
             editLabel={t("client.launcher.defaultProfile")}
             dialogTitle={t("client.launcher.defaultProfile")}
             hint={t("client.launcher.defaultProfileHint")}

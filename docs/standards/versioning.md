@@ -421,8 +421,8 @@ update, advertise an unfinished prototype or trivialize a serious failure.
 
 When used, open with a short bold title followed by one plain paragraph explaining
 that headline's concrete meaning. Write the complete English pair first, then the
-Chinese pair. For example: **Play together. Your turn!** / Piik now supports
-remote control and remote co-play; **远程同乐，轮到你啦！** / Piik 现已支持远程控制与远程同乐。
+Chinese pair. For example: **Play together. Your turn!** / With remote control,
+friends can join a local multiplayer game; **多人同乐，轮到你啦！** / 开启远程控制，邀请朋友一起玩本地多人游戏。
 The explanation states the feature or fact, rather than adding another slogan;
 it does not replace the description of this update below. Keep each title and
 explanation to one authored line, using plain text inside `**...**` and the

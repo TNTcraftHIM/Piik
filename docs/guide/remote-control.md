@@ -1,8 +1,8 @@
-# Control a friend's computer and play together
+# Remote control and co-play
 
 English · [简体中文](./remote-control.zh-CN.md) · [Documentation](./README.md)
 
-With Piik, a friend can help on your computer or join a local multiplayer game. The person sharing uses Piik App; friends watch and request control from a browser.
+With **Remote control**, you can let a friend operate the computer you're sharing. You share through Piik App; your friend watches and requests control in a browser. To play a local multiplayer game together, see [Co-play](#co-play).
 
 ## Allow a friend to control your computer
 
@@ -42,9 +42,9 @@ Changing the source or stopping the share also ends remote control. A lost input
 
 **Tip:** On the shared computer, Ctrl+Alt+F10 stops remote input on Windows; Control+Option+F10 does so on macOS. On Linux, use the confirmed system shortcut shown in the control panel. You can change **Stop control shortcut** in the sharer's panel, or **Exit control shortcut** in the viewer's **Remote keyboard → Local controls**.
 
-## Play together
+## Co-play
 
-For a game that supports several people on one keyboard:
+Co-play uses remote control. By default, one friend can control your share at a time. To let several friends join, turn on **Allow simultaneous control** before approving their requests. For a game that supports a shared keyboard:
 
 1. The sharing person turns on **Remote control**, then **Allow simultaneous control**.
 2. Each friend selects **Request control**.
