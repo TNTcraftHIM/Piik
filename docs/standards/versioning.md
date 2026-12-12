@@ -1,9 +1,8 @@
 # Versions And Compatibility
 
-Reviewed 2026-09-13. `v1.0.0` is the declared public compatibility baseline.
-App, Server and the embedded Web build share one product version, plus the full
-Git SHA for source provenance. [Status](../status.md) owns the current publication
-state; automatic publication follows the product-change boundary below.
+A release assigns one product version to its App, Server and bundled Web
+build and records the full source SHA. See the [publication status](../status.md)
+and the [published 2.x contract](#published-2x).
 
 ## Give Each Identifier One Job
 
@@ -13,18 +12,26 @@ state; automatic publication follows the product-change boundary below.
 | Full Git SHA / `REVISION` | Exact source revision | Changes with the source commit; never use SHA inequality as release ordering or compatibility proof |
 | Artifact SHA-256 | Exact packaged bytes in the release descriptor | Each artifact; one source SHA can produce different platform/toolchain binaries |
 | Platform application version fields | Generated package metadata | Product version in the platform's numeric format; source SHA stays separate. XML/desktop-format versions remain specification values |
-| Browser/Server signaling identifier | WS contract in `src/shared/protocol.ts` and Go protocol constants | Change for an incompatible wire contract, not UI edits or every release |
-| Browser/App control identifier | `src/client/native/wire.ts` and App loopback/control | Independent compatibility boundary; installed App and Site can update separately |
-| Capture probe and encoded-frame envelope | `internal/app/nativecapture` and platform adapters | Internal matched bundle; change only the affected format |
+| Product major and minor on 3.0 connections | Derived from the product build version for Domain joins and App discovery | See [Extending Interfaces](#extending-interfaces) |
+| Capture probe and encoded-frame envelope | Rust Native capture/media owners; retained standalone helpers own their matched private formats | Internal matched bundle; change only the affected format |
 | SQLite schema, App config format, Browser storage-key format | Their storage/parser owners | Change with the actual stored representation; preserve accepted authority across a compatible upgrade |
+| Portable backup format | Core backup metadata and the archive adapters | Change when the exported archive representation changes; a new backup format does not imply resetting an unchanged live database |
 | Release descriptor schema | Packager and descriptor readers | Describes metadata format, not the product release |
-| Room authorization generation, share/route/publication/media generations, connection IDs | Current authority and resource owners | Runtime identity/freshness only; never reset or align them with release numbers |
+| Room policy and grants | Persisted room authority | Preserve accepted authority across compatible upgrades |
+| Share/route/publication/media generations, connection IDs and flow leases | Current resource owners | Follow the lifetime of the resource independently of releases |
 
-Current numeric values are in source and [status](../status.md#accepted-release-contract).
-Keep those internal values at the first public release: resetting schema or
-authorization counters for visual consistency can invalidate data or stale-work
-fences. A room number is a user-facing address, not a software version.
-The private tooling-only npm package carries no independent product version.
+Do not reset storage or authorization counters at the first public release:
+resetting them for visual consistency can invalidate data or stale-work fences.
+The private repository tooling package carries no independent product version. The Node text participant SDK uses the Piik product version.
+Local test candidates may set an explicit prerelease version in
+`PIIK_BUILD_VERSION`. This prerelease build identity does not declare a public
+release: stable-tag selection and publication remain stable-only. The handshake
+uses the major and minor from the build version. Build metadata keeps the full
+tag and source SHA.
+Android versionCode and macOS numeric bundle fields use the major/minor/patch
+base. Successive candidates with the same base therefore share an Android code
+and require explicit local replacement (for example, `adb install -r`); keep
+internal candidate distribution separate from the public channel.
 The shared App launcher displays its installed version from the existing launcher
 state; development builds also show their short source revision.
 The Web help menu displays its bundled build version without a network lookup.
@@ -33,19 +40,45 @@ display GitHub's latest stable tag and `published_at` as optional metadata, neve
 a manually maintained version or the installed App's identity. Publication time
 is distinct from build time; an unavailable check must not block downloads.
 
+### Room link compatibility
+
+Room links use the URL fragment, never the query. For canonical UUIDs, `r`
+is the room and optional `i` is its invitation. Each is the original 16 bytes
+in UUID order, encoded as unpadded Base64url. The browser and App preserve
+the whole pair. Existing `room` and `invite` links remain readable and carry
+opaque values; when either long key is present, do not mix in short keys.
+The URL representation does not change room IDs, invitation authority or
+stored data. Keep this entry point readable across compatible upgrades.
+
+## 3.0 Contract Changes
+
+The first public 3.0 release sets the compatibility baseline. Changes to
+scheduling, resource cleanup, code organization and presentation alone do not
+require new wire or storage identities. Review the actual message and data
+contracts, including nested payloads. Extend an existing operation before
+introducing an incompatible representation.
+An incompatible change needs a concrete requirement that the existing contract
+cannot express. Update affected runtimes, previews and guides together. Change
+storage identity when its representation changes and explain any required reset.
+
 ## Public Compatibility Promise
 
 The protected surface is documented App/Server startup and configuration, room
 and invitation behavior, persisted authority, and the Browser/Server/App
-interfaces needed for established sharing and viewing. Internal Go/TypeScript
+interfaces needed for established sharing and viewing. SDK-to-site connections
+follow the same participant wire contract. The Node SDK package API is
+experimental and may change in any release. Internal Rust/TypeScript
 symbols, capture sidecar details within a matched bundle, and undocumented
 diagnostic fields are not separately supported public APIs.
 
 - Within a public major, newer releases preserve established workflows and
-  accepted configuration/data for older public releases in that major. New features
-  require support at the receiving end; they are not sent speculatively.
+  accepted configuration/data for older public releases in that major. A new
+  feature needs the other end to know it; where it does not, the feature is
+  unavailable there and nothing else breaks.
 - A Site serves its own Web build, but an already-open page or installed App
-  can be older. Compatibility is checked at their actual contracts, not by
+  can be older. A launcher page open in a browser can also outlive an App
+  restart and use its existing launcher HTTP operations across same-major
+  versions. Compatibility is checked at their actual contracts, not by
   requiring identical product versions or SHAs. New App with older Site keeps
   established compatible functionality; newly added features may be unavailable.
 - A patch/minor cannot remove a documented command, require a new field from an
@@ -59,12 +92,13 @@ diagnostic fields are not separately supported public APIs.
   explain the impact rather than silently redefining compatibility.
 
 This does not require retaining every historical implementation. Keep one stable
-baseline contract; introduce a small optional capability only for a concrete
-new feature. Do not add a version-range solver, general adapter framework,
-parallel authority writers or blanket old-client fallback paths.
+baseline contract and add to it under the rule for
+[extending interfaces](#extending-interfaces). Do not add a flag per feature,
+a version-range solver, a general adapter framework, parallel authority
+writers or blanket old-client fallback paths.
 
-Keep the 2.x baseline long-lived. Substantial new functionality can remain a
-minor release when older peers retain established behavior and new behavior is
+Within a published major, substantial new functionality can remain a minor
+release when older peers retain established behavior and new behavior is
 explicitly opted into. A small feature can still be breaking if it unconditionally
 changes a strict message, existing semantics or durable authority. Review those
 boundaries before choosing the version; neither feature count nor a desire to
@@ -72,34 +106,132 @@ avoid a major justifies mislabeling an incompatible release.
 
 ## Extending Interfaces
 
-Command/event JSON objects still reject unknown keys, and required fields reject
-omissions. Most enums remain closed; the bounded display-only reaction identifier
-has an explicit [receive-side exception](./rooms-access.md#room-interactions).
-Therefore even adding a field can break the other side.
-The former required `sfu` addition to strict `/api/capabilities` demonstrated
-both directions of this problem; an unchanged signaling identifier does not
-cover HTTP compatibility.
+### 3.0
 
-Runtime capabilities and App discovery now ignore unknown descriptive fields
-while validating known types, bounds and required identity. An absent optional
-capability means unavailable. Commands, credentials and authority checks remain
-strict. A new
-message type, enum value or behavior-changing field is emitted only after the
-other side advertises support; accepting unknown metadata is not permission to
-execute unknown commands. A more tolerant reader does not update already-released
-readers: do not emit a new reaction to legacy pages merely because current pages
-can skip it. Verify both readers before calling a change additive.
+The [references](#references) give the sources. The rule:
 
-In the 2.0 contract, numeric media descriptions and retry progress
-are independent of current implementation limits and retry policy. Extending
-those policies does not require another count-specific capability flag.
-Representation acceptance still requires local operation/resource admission;
-it is not a promise that every same-major peer can produce a new media format.
+- **Two numbers.** A party states the first two numbers of its product version
+  in its existing handshake. The session states them in its join, the Domain
+  in its welcome or refusal for an incompatible major, and the App in local
+  discovery. The Domain publishes the numbers with the session's other facts,
+  including those of the room writer's host session. Equal majors pass the
+  version check. A major mismatch blocks the connection and prompts the user
+  to update the older side. The minor guides which features a client offers;
+  operation outcomes do not depend on it.
+- **Unknown kinds.** A request of a kind its receiver does not know is refused
+  as unsupported in that request's reply. A reply of a kind its requester does
+  not know ends only that request, as an unknown outcome, never as success; a
+  relay returns the error to the waiting caller. A notification of an unknown
+  kind is ignored, and no notification confirms a request.
+- **Unknown fields.** The final recipient ignores unknown object members at
+  every depth of requests, replies, notifications and state descriptions.
+  A relay forwards the conversation object with its unknown members intact. Known bounds,
+  types, required fields and kind values keep their defined contracts.
+  A writer stores the
+  fields it knows, and its confirmation carries the message as stored. Stores
+  and archives are the exception, because nobody is there to be told: content
+  their reader does not know is refused before anything is installed, at the
+  one place that reads an archive in.
+- **Room confirmations.** The channel owns the pending request for each binding
+  and revision. A writer echoes the original connection, session, request ID
+  and time for correlation. Adding optional context must not require an older
+  writer to echo it. Delivery and recovery use the channel's saved request.
+- **Where an addition goes.** A new action an older receiver must decline uses
+  a distinct request. The same applies to a new constraint whose omission
+  would widen authority, lifetime, recipients or the operation's target.
+  Every implementation understands the constraints defined for its baseline
+  requests. Changes to state older observers already display retain their
+  baseline update semantics.
+- **New forms.** A request names the optional parts and forms it wants, and
+  one that names none gets what the first release gave. A part that was not
+  asked for, or that the answering party does not know, is absent. Absent is
+  neither empty nor deleted.
+- **Everything else**, which is changing or removing something that exists,
+  waits for the next first number. That number also removes every branch
+  written for an older peer.
 
-Native discovery distinguishes an incompatible Piik App from an absent App and
-reports protocol numbers to local diagnostics; the source picker offers update/
-refresh guidance and Browser operation. Do not reload, reinstall or interrupt
+Within a public major, Browser, App and Server receivers preserve the byte
+range of valid envelopes accepted by released peers. The table lists the 3.0 capacities.
+
+| Receiver and unit | Capacity |
+| --- | ---: |
+| Domain WebSocket frame and complete message | 4 MiB each |
+| Conversation request on the Domain, including the complete outer UTF-8 JSON envelope | 1 MiB |
+| Encoded peer control frame | 32 KiB |
+| Inbound App control WebSocket frame and complete message | 256 KiB each |
+| Routed input frame / plaintext command / UTF-8 text field | 8 KiB / 4 KiB / 2 KiB |
+
+New fields must fit the published capacity of the receiving peer. Input text still
+has to fit the plaintext command after JSON escaping and wrapping. Field and
+permission checks still apply, and the room writer must be able to return the
+confirmed message in history.
+
+Oversize traffic may be rejected or end the affected transport. Under load,
+the operation or connection follows its existing busy and reconnect behavior.
+After a disconnect, callers may have an unknown outcome. Automatic retries and exactly-once execution are not guaranteed.
+
+A new required field or a new value in a set that released readers treat as
+closed changes the existing interface. Wire choices at every depth are open
+unless their owner identifies the invariant that closes them. Define the
+outcome of an unfamiliar value from the first release. A reader skips
+unfamiliar descriptive detail and preserves the surrounding state and
+authority. An unsupported optional operation ends as unavailable while
+established work continues. Values that carry constraints, authority or operation
+effects must be understood. Refuse an affected request as unsupported or treat
+its record as unknown. Omission preserves baseline state semantics and the
+action's constraints. Invalid contents still fail validation for their known form.
+
+An unfamiliar forwarding check leaves existing grants unchanged. A reader
+ignores only the unfamiliar byte target. A picture signal and its SDP form
+one exchange, so a receiver skips both when the picture state is unknown.
+Unsupported viewing reports and check answers fail only their request.
+
+Room snapshots name the payloads that require server forwarding. An older
+reader ignores unfamiliar names and keeps warnings for the ones it knows.
+The room writer instead executes a routing policy. Its baseline modes
+(`off`, `auto`, `required`) and their scope are closed: `files` includes
+forwarded Watch bytes. Never send a new strategy to an old writer or hide
+a mandatory constraint in a field it ignores. A new strategy needs a
+separately requested form unless the baseline rules express it exactly.
+
+Closed baseline choices are those a reader cannot skip: publication classes,
+which determine authorization, subscriptions and forwarding budgets; the
+Domain's rules for hosting, room creation and access, which remain effective in
+welcome and later state; Watch source kinds, delivery modes, clocks and byte
+formats, which select the player, clock, reader and authorization for peer byte
+delivery; and encoding degradation
+priorities, which select adaptation behavior. A change to playback semantics
+requires a distinct request and a requested state form. Capture preparation
+requires a supported codec before a source can transfer or commit.
+File and Watch are the closed source classes of the baseline byte envelope.
+An unfamiliar outer class is ignored without ending the channel; an additional
+source class requires a separately requested form.
+[Domain and Watch model](../research/channel-network-design.md)
+· [Media quality](./media-quality.md)
+
+The wire types and fixtures specify validation and fallback for descriptive
+extensions. Extensions use the existing version handshake and requested forms.
+Runtime descriptions remain scoped to the current runtime.
+[Core wire types](../../crates/core/src/wire.rs)
+· [Browser decoder](../../src/client/channel/protocol.ts)
+· [Browser wire tests](../../tests/channel-wire-images.test.ts)
+· [Browser session tests](../../tests/channel-session.test.ts)
+· [Page-media reader](../../src/client/native/wire.ts)
+· [Room conversation and peer controls](../../crates/core/src/conversation.rs)
+· [App discovery and control](../../src/client/channel/app-link.ts)
+
+A change is additive only once released readers and new producers have run
+against each other in both directions, including a peer with a higher minor.
+[Remaining baseline checks](../todo.md)
+
+Native discovery distinguishes an incompatible Piik App from an absent App. The source picker
+offers update/refresh guidance and Browser operation. Do not reload, reinstall or interrupt
 an active share just because an unrelated product/build label changed.
+
+### Published 2.x
+
+The 2.x maintenance line owns its published compatibility baseline, wire
+identifiers and extension rules. See [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
 
 ## Release And Recovery
 
@@ -113,8 +245,8 @@ Archive layout and checks stay in the
 existing packagers; a new build never replaces an already-published package.
 
 Android `versionName` uses the product version. Its `versionCode` is generated as
-`major * 1000000 + minor * 1000 + patch`; minor and patch must each be at most
-999, and the result must be in Android's `1..2100000000` range. Development
+`major * 1000000 + minor * 1000 + patch`; the generator refuses a minor or patch
+above 999 and a result outside Android's `1..2100000000` range. Development
 builds use code 1 and include the short revision in `versionName`. The shared
 product version remains the only release ordering input; no Android counter is
 maintained separately.
@@ -126,27 +258,26 @@ release descriptor. Fixed names allow GitHub's native latest-asset links;
 and verification of the matching AtomGit mirror.
 
 Android uses the installable `piik-app-android-universal.apk` for both ARM64 and
-x64. The same build also produces `piik-app-android-universal.zip`, containing
-only that unchanged signed APK. GitHub and AtomGit keep both originals;
-current Android download links use the installable APK directly.
-Both follow the same release identity, checksum and complete-target rules.
-[Android build instructions](../../mobile/README.md#signed-release-apk)
+x64. It follows the same release identity, checksum, complete-target and
+mirror rules. [Android build instructions](../../mobile/README.md#signed-release-apk)
 own signing input and installation details.
 
 Public Release attachments contain the App ZIPs/APK and Server runtime archives
-for the registered package targets. Package descriptors (`.release.json`), file manifests (`.manifest.tsv`)
-and standalone `.sha256` files remain build/deployment inputs in the local output
-and CI artifacts; publishers validate them but do not upload them to GitHub or
-AtomGit Releases. The release body includes a collapsed full source SHA and
-SHA-256 listing generated from the verified packages. GitHub's automatic source
+for the registered package targets. Starting with stable 3.0, they also contain
+`piik-text-participant-<version>.tgz` for Node.js.
+Package descriptors (`.release.json`), file manifests (`.manifest.tsv`)
+and standalone `.sha256` files stay in the local output and CI artifacts as
+build and deployment inputs; publishers validate them and do not upload them to
+GitHub or AtomGit Releases. The release body includes a collapsed full source
+SHA and SHA-256 listing generated from the verified packages. GitHub's automatic source
 archives are separate from Piik's uploaded packages. Retain original build
 metadata with operator deployment records as described in [deployment](../deployment.md).
 
 Update checks compare actual release precedence. The App reports its compiled
-OS/architecture and links to that platform's package in the selected release metadata;
-the release page remains the fallback when no matching attachment is available.
+OS/architecture and links to that platform's ZIP in the selected release metadata;
+the release page is the fallback when no matching attachment is available.
 Fixed archive names and published names with that release's SHA suffix are
-accepted only with the provider's exact release download URL. Downloads start on
+used only with the provider's exact release download URL. Downloads start on
 click; checking for an update does not fetch the archive.
 Newer version wins even when the source SHA is unchanged. Same version with a
 different known SHA reports a different official build, not a newer one. A
@@ -158,48 +289,45 @@ identity separately. Stable update notices ignore prereleases.
 
 Mode entry and the Site's App control share the check against the App's compiled
 identity. A newer stable release marks that App control; its panel groups the
-installed version, manual download and App management. This also covers starred
+installed version, release notes and App management or manual download. This also covers starred
 Site startup, which bypasses mode entry. Approved health supplies build identity;
 older Apps without that metadata retain their ordinary connection and management.
 
 ### Major-Upgrade Guidance
 
-The App update notice keeps direct download as its primary action, with a small
-mirror link below it. Published binaries retain Gitee until their next release;
-the current manual mirror is AtomGit. A newer major adds a short, visible breaking-change
-notice linking to the selected provider's release page; ordinary updates
-do not add a separate release-notes control. The Server logs the same distinction
-while preserving its checker JSON and exit codes. This is release guidance,
-not a replacement for actual wire checks.
-Updates remain a manual action. Release prose stays on GitHub/AtomGit; the App
-does not fetch or render remote Markdown or add a second changelog store.
-Keep the major warning inline, without a confirmation dialog or mandatory
-website detour. The mirror link opens provider releases without depending on the
-website. API response time does not measure package-download throughput;
-do not add speed probes or automatic
-provider switching to an otherwise valid update check.
+The App presents the selected release's existing body in its shared notes dialog,
+using the common Markdown renderer with raw HTML disabled. Provider pages remain
+the source; there is no second changelog store. A newer major adds a short, visible
+breaking-change notice. The Server logs the same distinction while preserving its
+checker JSON and exit codes. This is release guidance, not a replacement for wire
+checks. Keep the major warning inline, without a mandatory website detour.
+The manual mirror link opens AtomGit releases directly.
 
 Older installed Apps cannot acquire new warning UI from release metadata.
 Their historical download behavior is accepted; do not split release feeds or
 force a stepping-stone release solely to make advisory presentation identical.
-Before a major release, put bilingual upgrade guidance near the top of its
-release notes and on the website download entry. Name the actual incompatible
-App/Site combinations, required upgrade order, interruptions and any persistent
-data implications. Do not assume everyone installed the preceding minor/patch.
+The [compatibility guide](../guide/getting-started.md#version-compatibility-and-upgrades)
+explains how to match the App and channel and when to upgrade. Link to it from
+the collapsed version history, grouped by major version. Keep transition-specific
+instructions near the top of that major release's bilingual notes. Cover the
+affected versions, upgrade order, interruptions and data handling there.
+Link to the deployment steps when operators need to migrate.
 Verify the oldest relevant public App/page and the last preceding-major release
 against the candidate: actual mismatches must fail clearly at their owning
-contract. Keep historical packages available through GitHub releases. A major
-preparation change does not itself authorize a wire bump, migration or release.
+contract. Keep historical packages available through GitHub releases.
+
+### App Download And Installation
+
+The App checks for a newer release, shows its localized release notes and offers a manual package download. GitHub is the primary source and AtomGit provides the mirror.
 
 ## Automatic Publication
 
 Before a product-changing merge or manual run that can publish, present the
 planned version and complete Chinese/English release notes to the owner and
 obtain explicit authorization for that release. Implementation or UI acceptance
-does not authorize publication. Each later release needs fresh confirmation;
-previous release/deployment permission is not standing authority. Once a release
-is authorized, its packaging, mirror retries and matching deployments may proceed
-within that scope without asking again. Automation executes the approved release.
+does not authorize publication, and an earlier release or deployment permission
+is not standing authority. Once a release is authorized, its packaging, mirror
+retries and matching deployments proceed within that scope without asking again.
 
 After one-time activation, a complete squash PR merged to main runs the existing
 CI pipeline. `scripts/release-version.mjs` filters unreleased first-parent
@@ -222,18 +350,16 @@ after all required artifacts and checks pass. The publisher verifies matching
 version, source SHA and checksums, then creates/uploads/publishes one GitHub draft.
 When there are no unpublished product changes, CI validates a development build
 and skips packaging and publication; it never assigns an old release version to
-a new source SHA. The separate Website and AtomGit mirror workflows follow successful
-main CI independently. Mirror failure must remain visible without blocking GitHub
+a new source SHA. After a push to main, Website deployment requires successful CI.
+The AtomGit mirror checks for a published release when CI completes, regardless
+of its conclusion. Mirror failure must remain visible without blocking GitHub
 publication or Website deployment; retries use the original publishing artifacts.
-Failed draft uploads can resume; published artifacts are never overwritten.
-An older draft retried after a newer release cannot take over `latest`.
+Failed draft uploads can resume. An older draft retried after a newer release
+cannot take over `latest`.
 
 `PIIK_RELEASES_ENABLED` is a GitHub repository activation variable, not a product
 setting. Until the first release is explicitly enabled,
 main runs validation and manual `app_checks` dispatches create candidates only.
-Accepted external contributions may merge ahead of a release with this existing
-publication gate held off. Keep it off until the next authorized release;
-that release includes the eligible contributions since the previous tag.
 The [GitHub operations procedure](../operations/github.md#enable-automatic-publication-once)
 owns pausing and resuming publication.
 Ordinary branches do not run cloud CI. PRs run only a read-only release-note
@@ -242,12 +368,9 @@ owner as publication and the PR's net diff. Packaging and publication remain
 post-merge. [GitHub operations](../operations/github.md)
 owns activation and main protection; no workflow changes repository visibility.
 
-Updates remain explicit, outside an active share, using complete matching
-packages. [Deployment](../deployment.md) owns artifact verification, cutover and
-recovery. A changed storage format needs its own upgrade and rollback treatment;
-restoring an old authority database after newer grants/revocations is not a safe
-routine downgrade. No automatic updater or generic migration framework is
-introduced by this policy.
+Installation remains explicit and retires active sessions through their existing
+owners, using complete matching packages. [Deployment](../deployment.md) owns
+artifact verification, cutover and recovery, including a changed storage format.
 
 ## Container Distribution
 
@@ -285,9 +408,8 @@ their version labels artifacts and never enables publication. The PR body remain
 the review surface until integration preserves it in the squash commit.
 
 Supply multiline PR/release copy through a UTF-8 file and read back the stored
-body before integration. A terminal preview alone does not prove that Chinese
-text survived the shell/API boundary. Do not repair published history by
-rewriting main.
+body before integration: a terminal preview does not show whether Chinese text
+survived the shell and API boundary.
 
 The publisher appends generated build identity and package checksums to the
 reviewed text, passes it through a temporary notes file to GitHub, then removes
@@ -298,7 +420,7 @@ remain unchanged. An exact tag does not move
 the changelog's starting point. Keep no `CHANGELOG.md`, versioned note directory
 or generated history commits. PRs and Git retain editorial provenance.
 
-Keep the Release title `Piik vX.Y.Z`. The body may open with one short bilingual
+The publisher titles each Release `Piik vX.Y.Z`. The body may open with one short bilingual
 editorial headline. Its lifetime is independent of semver: keep, replace or omit
 it based on what is worth telling readers, not whether the version is a patch
 or minor update. An already-published feature, a verified community milestone,
@@ -308,21 +430,23 @@ update, advertise an unfinished prototype or trivialize a serious failure.
 
 When used, open with a short bold title followed by one plain paragraph explaining
 that headline's concrete meaning. Write the complete English pair first, then the
-Chinese pair. For example: **Play together. Your turn!** / Piik now supports
-remote control and remote co-play; **远程同乐，轮到你啦！** / Piik 现已支持远程控制与远程同乐。
+Chinese pair. For example: **Play together. Your turn!** / With remote control,
+friends can join a local multiplayer game; **多人同乐，轮到你啦！** / 开启远程控制，邀请朋友一起玩本地多人游戏。
 The explanation states the feature or fact, rather than adding another slogan;
 it does not replace the description of this update below. Keep each title and
 explanation to one authored line, using plain text inside `**...**` and the
-description. The website reads these same pairs from
-the published Release body and displays the current language; it does not keep
-another copy, interpret arbitrary Markdown or guess a headline from older
-releases. AtomGit retains the same body. Do not add a campaign registry or automatic
+description. The website and App update notices read these same pairs from
+the published Release body and display the current language; Server notices use
+English first. They do not keep another copy, interpret arbitrary Markdown or
+guess a headline from older releases. A missing headline does not invalidate an
+otherwise valid update. AtomGit retains the same body. Do not add a campaign registry or automatic
 version-based inheritance; review any reused headline when preparing the PR.
 
-Then introduce **this update** in each language with one or two factual sentences:
-its actual changes, who benefits and any required upgrade action. A headline is
-optional; that explanation is not. An internal refactor alone does not justify
-calling a release breaking or major. Urgent security, data-loss or compatibility
+Then introduce **this update** under `### English` and `### 中文`. The version
+history uses each section's first line as a plain-text summary. State what
+changed, who benefits and any required action. Put links and formatting in
+the details that follow. Include the summary even without a headline.
+Urgent security, data-loss or compatibility
 instructions take precedence over a playful opening.
 
 Then group concrete changes under useful headings such as highlights, fixes,
@@ -335,8 +459,8 @@ both are needed.
 
 Choose public highlights that help someone decide to update or try a changed
 feature. Use concise text and link to the relevant guide for instructions.
-Keep candidate previews, screenshots and internal evidence in the private
-review checklist unless the owner requests them in the public notes.
+Keep candidate previews, screenshots and internal evidence out of the public
+notes unless the owner requests them there.
 
 The approved final description must read as one release when several unpublished
 commits are included. Preview the rendered aggregate with at most one bilingual
@@ -346,12 +470,6 @@ order. Do not let repeated introductions or raw commit titles become its narrati
 preserves authored Markdown and appends identity/checksums; it does not infer an
 editorial summary from a version number. Keep provenance and the full changelog
 link after the user-facing explanation.
-
-Piik's release scope and upgrade instructions come from its own accepted changes.
-Editorial references reviewed on 2026-10-19: [Discord's update](https://discord.com/blog/discord-update-september-25-2026)
-combines a friendly voice with concrete changes; [VS Code's version notes](https://code.visualstudio.com/updates/v1_95)
-keep feature highlights alongside subsequent patch fixes. These inform the
-presentation, not Piik's version selection or feature claims.
 
 ## Release Sources
 
@@ -366,24 +484,25 @@ Build each target once. The mirror publisher reuses the shared artifact validato
 compares every original package with GitHub's published SHA-256 digest, and copies
 the existing release description plus its original source marker
 (`<!-- piik-source: <full-SHA> -->`). It publishes all original packages,
-including the signed Android APK and the existing ZIP wrapper. Neither package
-is rebuilt at the mirror. Tokens belong only to publishing.
+including the signed Android APK. Packages are not rebuilt at the mirror.
+Tokens belong only to publishing.
 
 Create an AtomGit prerelease, obtain each missing attachment's signed upload
 location, and upload its bytes. Signed locations and callback headers are temporary
 credentials and must not appear in logs. Before marking the release stable,
-anonymously download every package and verify its complete size and SHA-256.
-A rerun inventories the existing release and attachments first; never blindly
-retry a timed-out mutation or replace a published package. An incomplete release
+the publisher downloads every package anonymously, as the website's users do,
+and verifies its complete size and SHA-256.
+A timed-out upload may already exist, so a rerun inventories the existing
+release and attachments before uploading again. An incomplete release
 remains a prerelease. GitHub and website publication may proceed independently,
 but release completion requires the matching verified mirror. Scheduled retries
-do not replace this postflight. No automatic deletion or Gitee-specific quota policy applies to AtomGit.
+do not replace this postflight.
 
-GitHub remains the first update source. Already published App and Server binaries
-retain their embedded Gitee fallback until a subsequent software release changes
-that consumer. The website and current download guides use AtomGit. Update
-consumers must normalize provider fields into the existing release model, retain
-source provenance and semantic version comparison, and reject incomplete listings.
+GitHub remains the first update source; the current Rust App and Server use
+AtomGit when it is unavailable. The website and current download guides use
+AtomGit. Update consumers must normalize
+provider fields into the existing release model, retain source provenance and
+semantic version comparison, and reject incomplete listings.
 They must not treat provider update ordering as stable version precedence. A valid
 primary result, including an up-to-date result, does not consult a fallback.
 Use anonymous API metadata in the Browser; a normal attachment download does not
@@ -391,12 +510,24 @@ establish cross-origin fetch support.
 
 ## Public Release Baseline
 
-The declared `v1.0.0` release starts the compatibility promise above. Its packages,
-reviewed notes and descriptors are immutable. Subsequent releases preserve this
-baseline through compatible upgrades; the remaining physical device/network
-limits stay in [verification status](../verification-status.md).
+The first public 3.0 release establishes the baseline for this major. Keep the
+original packages and their release checksums. For a later change to a public
+interface, pair the affected released and candidate endpoints in both directions.
+Relabeling one source tree exercises version negotiation, not an older reader.
+
+For a storage change, start with disposable data created by the released build.
+Keep the origin, data directory and test identities. After a clean stop, run the
+candidate against those data. Check the same channel, room and creator, an
+admitted guest and a revoked guest, and an acknowledged message. The admitted
+guest can read it and send the next one; the revoked guest still cannot enter.
+Check saved App approvals where applicable. See [verification status](../verification-status.md)
+for the scope of existing evidence.
 
 ## References
+
+- [AIP-180](https://google.aip.dev/180) distinguishes semantic compatibility
+  from successful decoding. [RFC 9170](https://www.rfc-editor.org/rfc/rfc9170)
+  motivates exercising extension points with the first implementations.
 
 - [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html): release meaning follows a
   declared public API; build metadata does not determine precedence.
@@ -410,6 +541,12 @@ limits stay in [verification status](../verification-status.md).
   stable baseline messages and explicit optional capabilities allow independent
   endpoints to evolve. Piik uses that principle within its existing WebSocket/JSON
   contracts; it does not replace them with DAP or a generic negotiation framework.
+- [HTTP extension rules](https://www.rfc-editor.org/rfc/rfc9110.html#section-2.5),
+  [Protocol Buffers schema evolution](https://protobuf.dev/programming-guides/proto3/)
+  and [JSON-RPC request errors](https://www.jsonrpc.org/specification#error_object):
+  the sources of the 3.0 rules for unknown kinds and unknown fields.
+  [Clean-room design review](../research/clean-room-design-review.md) compared
+  the 3.0 contracts with designs derived from the requirements.
 - [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) provides
   the small release-intent vocabulary; standard SemVer libraries perform ordering.
 - Apple's [bundle build version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion)

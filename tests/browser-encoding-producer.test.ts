@@ -1,14 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-producer";
 import { BrowserEncodingPool } from "../src/client/media/browser-encoding-pool";
 import type { BrowserEncodingOutput } from "../src/client/media/browser-encoding-output";
-import { applyVideoCaptureProfile, configureVideoSender, QUALITY_PROFILES } from "../src/client/media/quality";
-import { cloneSenderVideoTrack } from "../src/client/media/sender-video-track";
-
-vi.mock("../src/client/media/sender-video-track", async (original) => ({
-  ...await original<typeof import("../src/client/media/sender-video-track")>(),
-  cloneSenderVideoTrack: vi.fn((source: MediaStreamTrack) => source.clone()),
-}));
+import { applyVideoCaptureProfile, configureVideoSender, QUALITY_PROFILES, screenVideoCeiling, type VideoSenderProfile } from "../src/client/media/quality";
 
 vi.mock("../src/client/media/quality", async (original) => ({
   ...await original<typeof import("../src/client/media/quality")>(),
@@ -35,13 +30,14 @@ class Connection {
   remoteDescription: RTCSessionDescriptionInit | null = null;
   readonly close = vi.fn(() => { this.connectionState = "closed"; });
   private frames!: ReadableStreamDefaultController<RTCEncodedVideoFrame>;
+  private parameters = { encodings: [{}] } as RTCRtpSendParameters;
   readonly getStats = vi.fn(async () => new Map<string, object>([
     ["video", { type: "outbound-rtp", kind: "video", mediaSourceId: "source", framesEncoded: 100 }],
     ["source", { type: "media-source", trackIdentifier: "capture" }],
   ]) as unknown as RTCStatsReport);
   readonly sender = {
-    getParameters: () => ({ encodings: [{}] }),
-    setParameters: vi.fn(async () => undefined),
+    getParameters: () => structuredClone(this.parameters),
+    setParameters: vi.fn(async (parameters: RTCRtpSendParameters) => { this.parameters = structuredClone(parameters); }),
     createEncodedStreams: () => ({
       readable: new ReadableStream<RTCEncodedVideoFrame>({ start: controller => { this.frames = controller; } }),
       writable: new WritableStream<RTCEncodedVideoFrame>(),
@@ -61,17 +57,20 @@ class Connection {
 }
 
 const producers: BrowserEncodingProducer[] = [];
-function createProducer(codec: RTCRtpCodec = { mimeType: "video/VP8", clockRate: 90000 }) {
+function createProducer(codec: RTCRtpCodec = { mimeType: "video/VP8", clockRate: 90000 },
+  profile: VideoSenderProfile = QUALITY_PROFILES["1080p30"]) {
   const source = new Track();
   const failed = vi.fn();
   const producer = new BrowserEncodingProducer(source as unknown as MediaStreamTrack,
-    QUALITY_PROFILES["1080p30"], codec, vi.fn(), failed);
+    profile, codec, vi.fn(), failed);
   producers.push(producer);
   return { producer, source, failed };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  const actual = await vi.importActual<typeof import("../src/client/media/quality")>("../src/client/media/quality");
+  vi.mocked(configureVideoSender).mockReset().mockImplementation(actual.configureVideoSender);
   vi.useFakeTimers();
   Connection.instances = [];
   vi.stubGlobal("RTCPeerConnection", Connection);
@@ -88,10 +87,37 @@ afterEach(async () => {
 });
 
 describe("Browser encoding producer startup", () => {
+  it("rejects an ignored effective budget and retries the same request without changing source intent", async () => {
+    const { producer } = createProducer();
+    await producer.start();
+    for (const connection of Connection.instances) connection.state("connected");
+    const send = Connection.instances[0];
+    send.sender.setParameters.mockImplementationOnce(async () => {});
+    await expect(producer.update(QUALITY_PROFILES["1080p30"], 2_000_000)).rejects.toThrow("capture_quality_unsupported");
+    expect(send.sender.getParameters().encodings[0].maxBitrate).toBe(5_000_000);
+    await producer.update(QUALITY_PROFILES["1080p30"], 2_000_000);
+    expect(send.sender.getParameters().encodings[0].maxBitrate).toBe(2_000_000);
+    expect(applyVideoCaptureProfile).toHaveBeenCalledOnce();
+    expect(send.close).not.toHaveBeenCalled();
+  });
+
+  it("settles a pending parameter update when its producer retires", async () => {
+    const { producer, failed } = createProducer();
+    await producer.start();
+    for (const connection of Connection.instances) connection.state("connected");
+    const send = Connection.instances[0];
+    send.sender.setParameters.mockImplementationOnce(() => new Promise(() => {}));
+    const updating = producer.update(QUALITY_PROFILES["1080p30"], 2_000_000);
+    const rejected = expect(updating).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(0);
+    producer.dispose();
+    await rejected;
+    expect(failed).not.toHaveBeenCalled();
+  });
+
   const localAnswer = (codec: string, fmtp = "") => ({ type: "answer" as const, sdp: [
     "v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0",
     "m=video 9 UDP/TLS/RTP/SAVPF 96", "c=IN IP4 0.0.0.0", "a=recvonly",
-    "a=extmap:3 urn:3gpp:video-orientation", "a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid",
     `a=rtpmap:96 ${codec}/90000`, ...(fmtp ? [`a=fmtp:96 ${fmtp}`] : []), "",
   ].join("\r\n") });
 
@@ -103,11 +129,8 @@ describe("Browser encoding producer startup", () => {
     vi.spyOn(Connection.prototype, "createAnswer").mockResolvedValue(localAnswer(name, fmtp));
     const { producer } = createProducer(codec);
     await producer.start(3_333_999);
-    expect(cloneSenderVideoTrack).toHaveBeenCalledWith(expect.anything(), expect.any(Function), { normalizeOrientation: true });
     const [send, receive] = Connection.instances;
     const answer = receive.localDescription!;
-    expect(answer.sdp).not.toContain("urn:3gpp:video-orientation");
-    expect(answer.sdp).toContain("a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid");
     expect(answer.sdp).toContain("x-google-start-bitrate=3333");
     if (fmtp) expect(answer.sdp).toContain(fmtp);
     expect(send.remoteDescription).toBe(answer);
@@ -126,13 +149,12 @@ describe("Browser encoding producer startup", () => {
     expect(Connection.prototype.createAnswer).toHaveBeenCalledOnce();
   });
 
-  it.each([0, 999, Number.NaN])("does not invent a starting rate for budget %s", async (budget) => {
+  it.each([0, 999])("does not invent a starting rate for budget %s", async (budget) => {
     const answer = localAnswer("VP8");
     vi.spyOn(Connection.prototype, "createAnswer").mockResolvedValue(answer);
     const { producer } = createProducer();
     await producer.start(budget);
-    expect(Connection.instances[1].localDescription!.sdp).not.toContain("x-google-start-bitrate");
-    expect(Connection.instances[1].localDescription!.sdp).not.toContain("urn:3gpp:video-orientation");
+    expect(Connection.instances[1].localDescription).toBe(answer);
   });
 
   it("bounds the start hint by the Host ceiling without duplicating an existing hint", async () => {
@@ -144,12 +166,15 @@ describe("Browser encoding producer startup", () => {
     expect(sdp.match(/x-google-start-bitrate=/g)).toHaveLength(1);
   });
 
-  it("protects first publication instead of spending the startup frames on local warmup", async () => {
-    const { producer } = createProducer();
+  it.each([QUALITY_PROFILES["1080p30"], screenVideoCeiling(QUALITY_PROFILES["1080p30"])])(
+    "protects first publication and restores its video profile %j", async (profile) => {
+    const actual = await vi.importActual<typeof import("../src/client/media/quality")>("../src/client/media/quality");
+    vi.mocked(configureVideoSender).mockImplementation(actual.configureVideoSender);
+    const { producer } = createProducer(undefined, profile);
     await producer.start();
     for (const connection of Connection.instances) connection.state("connected");
     const send = Connection.instances[0];
-    const preference = () => vi.mocked(configureVideoSender).mock.lastCall![1].degradationPreference;
+    const preference = () => send.sender.getParameters().degradationPreference;
     const report = async () => { await producer.report(); await vi.advanceTimersByTimeAsync(0); };
 
     for (let i = 0; i < 10; i++) await send.frame();
@@ -169,10 +194,30 @@ describe("Browser encoding producer startup", () => {
     producer.beginOutput();
     await send.frame();
     await report();
-    expect(preference()).toBe("balanced");
+    expect(preference()).toBe("degradationPreference" in profile ? profile.degradationPreference : undefined);
     producer.beginOutput();
     await report();
-    expect(preference()).toBe("balanced");
+    expect(preference()).toBe("degradationPreference" in profile ? profile.degradationPreference : undefined);
+    expect(send.sender.getParameters().encodings[0]).toMatchObject({ maxFramerate: profile.maxFramerate, maxBitrate: profile.maxBitrate });
+  });
+
+  it.each([
+    ["maintain-resolution", "detail"], ["balanced", "motion"], ["maintain-framerate", "motion"],
+  ] as const)("clones a display with the hint of %s and keeps it through start-up", async (degradationPreference, hint) => {
+    const getSettings = () => ({ displaySurface: "monitor" });
+    const source = Object.assign(new Track(), { getSettings, clone: () => Object.assign(new Track(), { getSettings }) });
+    // Let the producer's own sender configuration reach the cloned track.
+    vi.spyOn(Connection.prototype, "addTransceiver").mockImplementation(function (this: Connection, ...args: unknown[]) {
+      return { sender: Object.assign(this.sender, { track: args[0] }), setCodecPreferences() {} };
+    });
+    const producer = new BrowserEncodingProducer(source as unknown as MediaStreamTrack,
+      { ...QUALITY_PROFILES["1080p30"], degradationPreference, displaySource: true }, { mimeType: "video/VP8", clockRate: 90000 }, vi.fn(), vi.fn());
+    producers.push(producer);
+    await producer.start();
+    expect(producer.track!.contentHint).toBe(hint);
+    // Start-up protection holds resolution on the sender, never on the hint.
+    expect(Connection.instances[0].sender.getParameters().degradationPreference).toBe("maintain-resolution");
+    expect(source.contentHint).toBe("motion");
   });
 
   it.each(["queued", "active"])("keeps the producer after a %s candidate rejection", async (phase) => {
@@ -192,6 +237,14 @@ describe("Browser encoding producer startup", () => {
     expect(failed).not.toHaveBeenCalled();
     expect(Connection.instances.every(connection => connection.close.mock.calls.length === 0)).toBe(true);
     expect(producer.track?.readyState).toBe("live");
+    producer.dispose();
+    const report = JSON.parse(await exportBrowserDebug());
+    const ice = report.events.find((record: { event: string; details: { producerId?: string; role?: string } }) =>
+      record.event === "ice-progress" && record.details.producerId === producer.id && record.details.role === "pool-local-receiver");
+    expect(ice?.details).toMatchObject({ lifecycle: "retired", progress: {
+      remoteDescription: { received: { descriptions: 1 }, submitted: { descriptions: 1 }, resolved: { descriptions: 1 } },
+      remoteTrickle: { ordinary: { received: 2, submitted: 2, resolved: 1, rejected: 1 } },
+    } });
   });
 
   it.each([false, true])("retires a stuck local transport once (one side connected: %s)", async (oneSide) => {
@@ -249,29 +302,33 @@ describe("Browser encoding producer startup", () => {
   it("keeps the pool sampling after retiring a producer with pending stats", async () => {
     vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8", clockRate: 90_000 }] }) });
     const pool = new BrowserEncodingPool();
-    const addMember = () => {
-      const source = Object.assign(new Track(), { kind: "video" });
+    const addMember = (source: Track) => {
       const getStats = vi.fn(async () => new Map([
         ["video", { type: "outbound-rtp", kind: "video", codecId: "codec", targetBitrate: 2_000_000 }],
         ["codec", { type: "codec", mimeType: "video/VP8", clockRate: 90_000 }],
       ]) as unknown as RTCStatsReport);
-      const output = { snapshot: () => ({ frames: 0 }), select: vi.fn(), passthrough: vi.fn() } as unknown as BrowserEncodingOutput;
+      const output = { snapshot: () => ({ frames: 0 }), select: vi.fn(), cancelSelection: vi.fn(() => true), passthrough: vi.fn() } as unknown as BrowserEncodingOutput;
       const fatal = vi.fn();
-      const handle = pool.create(source as unknown as MediaStreamTrack, { getStats } as unknown as RTCRtpSender,
+      const handle = pool.create(source as unknown as MediaStreamTrack, { getStats, getParameters: () => ({ encodings: [{}] }) } as unknown as RTCRtpSender,
         { connectionState: "connected", getStats } as unknown as RTCPeerConnection, QUALITY_PROFILES["1080p30"],
         output, async () => true, async () => undefined, fatal)!;
       return { handle, getStats, fatal };
     };
     try {
-      const retired = addMember(), healthy = addMember();
+      const retiringSource = Object.assign(new Track(), { kind: "video" });
+      const healthySource = Object.assign(new Track(), { kind: "video" });
+      const retiredA = addMember(retiringSource), retiredB = addMember(retiringSource);
+      const healthy = addMember(healthySource), healthyPeer = addMember(healthySource);
       await vi.advanceTimersByTimeAsync(500);
       Connection.instances[0].getStats.mockReturnValueOnce(new Promise(() => {}));
       await vi.advanceTimersByTimeAsync(500);
       expect(Connection.instances[0].getStats).toHaveBeenCalledOnce();
-      retired.handle.dispose();
+      retiredA.handle.dispose();
+      retiredB.handle.dispose();
       await vi.advanceTimersByTimeAsync(500);
       expect(healthy.getStats).toHaveBeenCalledTimes(3);
       expect(healthy.fatal).not.toHaveBeenCalled();
+      expect(healthyPeer.fatal).not.toHaveBeenCalled();
       expect(Connection.instances[0].close).toHaveBeenCalledOnce();
       expect(Connection.instances[2].close).not.toHaveBeenCalled();
     } finally { pool.dispose(); }

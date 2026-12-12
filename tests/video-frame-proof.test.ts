@@ -5,26 +5,59 @@ import { observeCompositedVideoFrame } from "../src/client/media/video-frame-pro
 interface FakeVideo extends EventTarget {
   srcObject: MediaStream | null;
   readyState: number;
-  currentTime: number;
-  decodedFrames: number;
-  getVideoPlaybackQuality?: () => { totalVideoFrames: number };
   requestVideoFrameCallback?: (callback: () => void) => number;
   cancelVideoFrameCallback?: (handle: number) => void;
 }
 
-function fakeVideo(stream: MediaStream): FakeVideo {
+function fakeVideo(stream: MediaStream | null): FakeVideo {
   const video = new EventTarget() as FakeVideo;
   video.srcObject = stream;
   video.readyState = 0;
-  video.currentTime = 0;
-  video.decodedFrames = 0;
-  video.getVideoPlaybackQuality = () => ({
-    totalVideoFrames: video.decodedFrames,
-  });
+  video.cancelVideoFrameCallback = vi.fn();
   return video;
 }
 
 describe("composited video frame proof", () => {
+  it("retains the final composited frame while a paused seek finishes without another frame", () => {
+    const video = fakeVideo(null), callbacks: Array<() => void> = [];
+    video.requestVideoFrameCallback = callback => { callbacks.push(callback); return callbacks.length; };
+    const shown = vi.fn(), stop = observeCompositedVideoFrame(video as unknown as HTMLVideoElement, null, shown);
+    video.readyState = 1;
+    callbacks[0]!();
+    expect(shown).not.toHaveBeenCalled();
+    video.readyState = 4;
+    video.dispatchEvent(new Event("seeked"));
+    video.dispatchEvent(new Event("loadeddata"));
+    expect(shown).toHaveBeenCalledOnce();
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(2);
+    callbacks[1]!(); stop();
+    expect(shown).toHaveBeenCalledOnce();
+  });
+
+  it.each(["cancel", "replace"])("does not reuse a retained frame after %s", action => {
+    const stream = {} as MediaStream, video = fakeVideo(stream);
+    let callback!: () => void;
+    video.requestVideoFrameCallback = next => { callback = next; return 1; };
+    const shown = vi.fn(), stop = observeCompositedVideoFrame(video as unknown as HTMLVideoElement, stream, shown);
+    video.readyState = 1; callback();
+    if (action === "cancel") stop();
+    else video.srcObject = {} as MediaStream;
+    video.readyState = 4; video.dispatchEvent(new Event("loadeddata"));
+    expect(shown).not.toHaveBeenCalled(); stop();
+  });
+
+  it("observes a URL player's first composed frame and cancellation retires the observation", () => {
+    const video = fakeVideo(null);
+    let frame!: () => void;
+    video.requestVideoFrameCallback = callback => { frame = callback; return 9; };
+    const shown = vi.fn(), stop = observeCompositedVideoFrame(video as unknown as HTMLVideoElement, null, shown);
+    video.readyState = 2; video.dispatchEvent(new Event("loadeddata"));
+    expect(shown).not.toHaveBeenCalled();
+    frame(); expect(shown).toHaveBeenCalledOnce(); stop();
+    const pending = observeCompositedVideoFrame(video as unknown as HTMLVideoElement, null, shown);
+    pending(); frame();
+    expect(shown).toHaveBeenCalledOnce(); expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(9);
+  });
   it("binds requestVideoFrameCallback proof to the expected srcObject", () => {
     const stream = {} as MediaStream;
     const replacement = {} as MediaStream;
@@ -34,7 +67,6 @@ describe("composited video frame proof", () => {
       callback = next;
       return 7;
     };
-    video.cancelVideoFrameCallback = vi.fn();
     const onFrame = vi.fn();
     const cancel = observeCompositedVideoFrame(
       video as unknown as HTMLVideoElement,
@@ -76,62 +108,4 @@ describe("composited video frame proof", () => {
     cancel();
   });
 
-  it("uses decoded progress plus readiness in the event fallback", () => {
-    const stream = {} as MediaStream;
-    const video = fakeVideo(stream);
-    const onFrame = vi.fn();
-    const cancel = observeCompositedVideoFrame(
-      video as unknown as HTMLVideoElement,
-      stream,
-      onFrame,
-    );
-
-    video.readyState = 2;
-    video.dispatchEvent(new Event("playing"));
-    expect(onFrame).not.toHaveBeenCalled();
-
-    video.decodedFrames = 1;
-    video.dispatchEvent(new Event("timeupdate"));
-    expect(onFrame).toHaveBeenCalledOnce();
-
-    video.decodedFrames = 2;
-    video.dispatchEvent(new Event("timeupdate"));
-    expect(onFrame).toHaveBeenCalledOnce();
-    cancel();
-  });
-
-  it("does not substitute media time for an available decoded-frame count", () => {
-    const stream = {} as MediaStream;
-    const video = fakeVideo(stream);
-    const onFrame = vi.fn();
-    const cancel = observeCompositedVideoFrame(
-      video as unknown as HTMLVideoElement,
-      stream,
-      onFrame,
-    );
-
-    video.readyState = 2;
-    video.currentTime = 1;
-    video.dispatchEvent(new Event("timeupdate"));
-    expect(onFrame).not.toHaveBeenCalled();
-    cancel();
-  });
-
-  it("uses media time only when decoded-frame count is unavailable", () => {
-    const stream = {} as MediaStream;
-    const video = fakeVideo(stream);
-    delete video.getVideoPlaybackQuality;
-    const onFrame = vi.fn();
-    const cancel = observeCompositedVideoFrame(
-      video as unknown as HTMLVideoElement,
-      stream,
-      onFrame,
-    );
-
-    video.readyState = 2;
-    video.currentTime = 1;
-    video.dispatchEvent(new Event("timeupdate"));
-    expect(onFrame).toHaveBeenCalledOnce();
-    cancel();
-  });
 });

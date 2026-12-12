@@ -1,5 +1,4 @@
-// A pencil study, shared by the source thumbnail and the film. Construction
-// lines stay visible; the film traces the darker contours with its own clock.
+// A pencil study for the source thumbnail. Construction lines stay visible.
 const strokes = [
   'M177 245Q160 203 195 195L414 171Q455 164 467 206L492 406Q500 445 463 451L231 477Q190 482 187 444Z',
   'M189 246Q179 214 211 211L414 187Q444 184 450 213L476 405Q480 432 453 438L231 461Q207 465 204 439Z',
@@ -33,33 +32,4 @@ export function sketchMarkup(prefix) {
     </g>
     <path d="M44 54h66m-66 10h37M491 645h69m-35-8v16" stroke="#a3a699" stroke-width="2"/>
   `;
-}
-
-export function createSketch(svg, prefix) {
-  const paths = strokes.map((_,i)=>svg.querySelector(`#${prefix}-stroke-${i}`));
-  let distance = 0, previous = paths[0].getPointAtLength(0);
-  const segments = paths.map(path => {
-    const length = path.getTotalLength(), start = path.getPointAtLength(0);
-    const travel = Math.hypot(start.x-previous.x,start.y-previous.y);
-    const segment = { path, length, start, previous, at: distance, travel };
-    distance += travel + length;
-    previous = path.getPointAtLength(length);
-    return segment;
-  });
-  return progress => {
-    const p = Math.min(1,Math.max(0,progress))*distance;
-    let tip = segments[0].start;
-    for (const segment of segments) {
-      const {path,length,start,previous,at,travel} = segment;
-      const drawn = Math.min(length,Math.max(0,p-at-travel));
-      path.style.strokeDashoffset = String(1-drawn/length);
-      if (p < at) continue;
-      // Lift and travel between disconnected strokes instead of teleporting.
-      const move = travel ? Math.min(1,(p-at)/travel) : 1;
-      tip = move < 1
-        ? {x:previous.x+(start.x-previous.x)*move,y:previous.y+(start.y-previous.y)*move}
-        : path.getPointAtLength(drawn);
-    }
-    return tip;
-  };
 }

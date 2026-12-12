@@ -46,11 +46,26 @@ function platform() {
   vi.stubGlobal("MediaStreamTrackGenerator", Generator);
   return { cancel, write, processor, frames: () => frames, Generator };
 }
-function clone(source: Track, onEnded = vi.fn()) {
-  const track = cloneSenderVideoTrack(asTrack(source), onEnded);owned.push(track);return track;
+function clone(source: Track, onEnded = vi.fn(), hint = "motion") {
+  const track = cloneSenderVideoTrack(asTrack(source), hint, onEnded);owned.push(track);return track;
 }
 
 describe("sender display-frame ownership", () => {
+  it("cancels the processor when a sender retires during initial capture constraints", async () => {
+    const p = platform(), source = new Track(), input = new Track(), ended = vi.fn();
+    let finish!: () => void;
+    input.applyConstraints.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    source.clone.mockReturnValue(input);
+    const track = clone(source, ended);
+    try {
+      stopSenderVideoTrack(track);
+      await flush();
+      expect(p.cancel).toHaveBeenCalledOnce();
+      expect(source.readyState).toBe("live");
+    } finally { finish(); await flush(); }
+    expect(p.write).not.toHaveBeenCalled();
+    expect(ended).not.toHaveBeenCalled();
+  });
   it("cancels a quiet input on retirement without stopping the shared source", async () => {
     const p = platform(), source = new Track();
     source.enabled = false;
@@ -105,41 +120,22 @@ describe("sender display-frame ownership", () => {
     expect(ended).toHaveBeenCalledExactlyOnceWith(track);
   });
 
+  it("gives the supplied hint to the clone and its forwarded frames", () => {
+    platform();
+    const source = new Track(), track = clone(source, vi.fn(), "detail");
+    expect(source.clone.mock.results[0]!.value.contentHint).toBe("detail");
+    expect(track.contentHint).toBe("detail");
+    expect(source.contentHint).toBe("motion");
+    vi.stubGlobal("MediaStreamTrackProcessor", undefined);
+    const empty = new Track();
+    empty.contentHint = "";
+    expect(clone(empty, vi.fn(), "detail").contentHint).toBe("detail");
+  });
+
   it("keeps camera and received tracks on the ordinary clone path", () => {
     const p = platform(), source = new Track();source.settings = { width: 640, height: 480 };
     expect(clone(source)).toBe(source.clone.mock.results[0]!.value);
     expect(p.processor).not.toHaveBeenCalled();
-  });
-
-  it("normalizes only oriented shared frames and releases their snapshots", async () => {
-    const p = platform(), source = new Track();source.settings = { width: 640, height: 480 };
-    class Frame {
-      readonly close = vi.fn();
-      get rotation() { return 0; }
-      get flip() { return false; }
-      constructor(readonly bitmap: ImageBitmap, readonly init: VideoFrameInit) {}
-    }
-    const bitmap = { close: vi.fn() } as unknown as ImageBitmap;
-    const snapshot = vi.fn(async () => bitmap);
-    vi.stubGlobal("VideoFrame", Frame);
-    vi.stubGlobal("createImageBitmap", snapshot);
-    const track = cloneSenderVideoTrack(asTrack(source), vi.fn(), { normalizeOrientation: true });owned.push(track);
-    const input = source.clone.mock.results[0]!.value;
-    expect(input.applyConstraints).toHaveBeenCalledWith(source.getConstraints());
-    const plain = { rotation: 0, flip: false, close: vi.fn() } as unknown as VideoFrame;
-    const oriented = { rotation: 90, flip: true, displayWidth: 480, displayHeight: 640, timestamp: 123, duration: 456, close: vi.fn() } as unknown as VideoFrame;
-    p.frames().enqueue(plain);p.frames().enqueue(oriented);
-    await flush();
-    expect(p.write.mock.calls[0]![0]).toBe(plain);
-    expect(snapshot).toHaveBeenCalledExactlyOnceWith(oriented, { resizeWidth: 480, resizeHeight: 640 });
-    expect(p.write.mock.calls[1]![0]).toMatchObject({ bitmap, init: { timestamp: 123, duration: 456 } });
-    expect(plain.close).toHaveBeenCalledOnce();
-    expect(oriented.close).toHaveBeenCalledOnce();
-    expect(bitmap.close).toHaveBeenCalledOnce();
-    expect((p.write.mock.calls[1]![0] as VideoFrame).close).toHaveBeenCalledOnce();
-    stopSenderVideoTrack(track);await flush();
-    expect(p.cancel).toHaveBeenCalledOnce();
-    expect(source.stop).not.toHaveBeenCalled();
   });
 
   it("retires both ends if idle-refresh configuration fails before piping", async () => {

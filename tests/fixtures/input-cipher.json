@@ -1,0 +1,9 @@
+{
+    "packet":  "AAAAAAAAAAEgISIjJCUmJygpKiupGNIJHP04NDgPO6CiOol+MAJ012RUZOuDGCEWCIGW",
+    "reply":  "AAAAAAAAAAEOsCyXfyNd0rGAA3xGFvNKMkMtmMlc3xc/yShAT4vT8fQZHkUWXDqmlN0tpY4/SVyfMR357YR2X/INLu/ObL1v/1G9DQBjGR+BS+p4WWwH",
+    "state":  {
+                  "platform":  "windows",
+                  "mode":  "ask",
+                  "state":  "ready"
+              }
+}

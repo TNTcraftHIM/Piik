@@ -1,4 +1,5 @@
 import { browserCameras, cameraCaptureConstraints, type CaptureDevice } from "./capture-devices";
+import { acquireUserMedia } from "./capture-stream";
 
 export type CameraPreview = CaptureDevice & { preview: string | null };
 
@@ -8,9 +9,7 @@ function frame(video: HTMLVideoElement): string | null {
   const scale = Math.min(320 / video.videoWidth, 320 / video.videoHeight);
   canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-  const context = canvas.getContext("2d");
-  if (!context) return null;
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", .75);
 }
 
@@ -42,15 +41,13 @@ async function snapshot(stream: MediaStream, signal: AbortSignal): Promise<strin
 
 /** Picker-only snapshots. Never open another camera while a camera is shared. */
 export async function loadCameraPreviews(signal: AbortSignal,
-  publish: (sources: CameraPreview[]) => void, activeVideo?: HTMLVideoElement | null): Promise<void> {
+  publish: (sources: CameraPreview[]) => void, active?: HTMLVideoElement | MediaStream | null): Promise<void> {
   let owned: MediaStream | null = null;
   const release = () => { owned?.getTracks().forEach(track => track.stop()); owned = null; };
   const open = async (id: string) => {
+    owned = await acquireUserMedia({ audio: false,
+      video: cameraCaptureConstraints({ width: 320, height: 180 }, { ideal: 15 }, id) }, signal);
     signal.throwIfAborted();
-    owned = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: cameraCaptureConstraints({ width: 320, height: 180 }, 15, id) });
-    // A permission promise can settle after the picker has closed.
-    if (signal.aborted) { release(); signal.throwIfAborted(); }
     return owned;
   };
   signal.addEventListener("abort", release, { once: true });
@@ -58,17 +55,25 @@ export async function loadCameraPreviews(signal: AbortSignal,
     signal.throwIfAborted();
     let devices = await browserCameras();
     signal.throwIfAborted();
-    if (activeVideo) {
-      const stream = activeVideo.srcObject as MediaStream | null;
+    if (active) {
+      const stream = "getVideoTracks" in active ? active : active.srcObject as MediaStream | null;
       const id = stream?.getVideoTracks()[0]?.getSettings().deviceId;
-      publish(devices.map(device => ({ ...device, preview: device.id === id ? frame(activeVideo) : null })));
+      const preview = "getVideoTracks" in active ? await snapshot(active, signal) : frame(active);
+      signal.throwIfAborted();
+      publish(devices.map(device => ({ ...device, preview: device.id === id ? preview : null })));
       return;
     }
     // Permission exposes device identities. Keep that first frame before retiring
     // the temporary input, then visit remaining cameras one at a time.
     let first: MediaStream | null = null;
     if (!devices.some(device => device.label)) {
-      first = await open("");
+      try {
+        first = await open("");
+      } catch (error) {
+        if (signal.aborted || !(error instanceof DOMException) || error.name !== "NotFoundError") throw error;
+        publish([]);
+        return;
+      }
       devices = await browserCameras();
       signal.throwIfAborted();
       const track = first.getVideoTracks()[0];

@@ -1,111 +1,59 @@
-interface OptionalVideoFrameCallbacks {
-  requestVideoFrameCallback?: (
-    callback: (now: DOMHighResTimeStamp) => void,
-  ) => number;
-  cancelVideoFrameCallback?: (handle: number) => void;
+import { BrowserUpdateRequired } from "../lib/abort-signal";
+
+export function supportsVideoFrameCallbacks(video: HTMLVideoElement): boolean {
+  return typeof video.requestVideoFrameCallback === "function" && typeof video.cancelVideoFrameCallback === "function";
 }
 
-type VideoWithFrameCallback = HTMLVideoElement & {
-  webkitDecodedFrameCount?: number;
-};
+export function requireVideoFrameCallbacks(video: HTMLVideoElement): HTMLVideoElement {
+  if (!supportsVideoFrameCallbacks(video)) throw new BrowserUpdateRequired();
+  return video;
+}
 
 export function observeCompositedVideoFrame(
   video: HTMLVideoElement,
-  expectedStream: MediaStream,
+  expectedStream: MediaStream | null,
   onFrame: () => void,
 ): () => void {
-  const target = video as VideoWithFrameCallback;
-  const frameCallbacks = video as unknown as OptionalVideoFrameCallbacks;
-  const requestVideoFrameCallback =
-    frameCallbacks.requestVideoFrameCallback?.bind(video);
   let active = true;
+  let compositedFrameObserved = false;
   let frameCallbackHandle: number | null = null;
-  const fallbackEvents = ["loadeddata", "timeupdate", "playing"] as const;
-  const removeFallbackListeners = (): void => {
-    for (const event of fallbackEvents) {
-      video.removeEventListener(event, checkFallback);
-    }
-  };
-  const baselineDecodedFrames = decodedFrameCount(target);
-  const baselineCurrentTime = video.currentTime;
+  const readyEvents = ["loadeddata", "seeked", "timeupdate", "playing"] as const;
 
-  function checkFallback(): void {
-    if (
-      !active ||
-      video.srcObject !== expectedStream ||
-      video.readyState < 2
-    ) {
-      return;
-    }
-    const currentDecodedFrames = decodedFrameCount(target);
-    const decodedFrameAdvanced =
-      baselineDecodedFrames !== null && currentDecodedFrames !== null
-        ? currentDecodedFrames > baselineDecodedFrames
-        : null;
-    if (decodedFrameAdvanced ?? (video.currentTime > baselineCurrentTime)) {
-      finish();
+  function stop(): void {
+    active = false;
+    for (const event of readyEvents) video.removeEventListener(event, checkReady);
+    if (frameCallbackHandle !== null) {
+      video.cancelVideoFrameCallback(frameCallbackHandle);
+      frameCallbackHandle = null;
     }
   }
 
+  function checkReady(): void {
+    if (compositedFrameObserved && video.srcObject === expectedStream) finish();
+  }
+
   function finish(): boolean {
-    if (!active) {
-      return true;
-    }
+    if (!active) return true;
     if (video.srcObject !== expectedStream) {
-      active = false;
-      removeFallbackListeners();
+      stop();
       return true;
     }
-    if (video.readyState < 2) {
-      return false;
-    }
-    active = false;
-    removeFallbackListeners();
+    if (video.readyState < 2) return false;
+    stop();
     onFrame();
     return true;
   }
 
   function requestNextFrame(): void {
-    frameCallbackHandle =
-      requestVideoFrameCallback?.(() => {
-        frameCallbackHandle = null;
-        if (!finish()) {
-          requestNextFrame();
-        }
-      }) ?? null;
+    frameCallbackHandle = video.requestVideoFrameCallback(() => {
+      frameCallbackHandle = null;
+      // A paused seek can finish readiness after its final composited frame.
+      compositedFrameObserved = true;
+      if (!finish()) requestNextFrame();
+    });
   }
 
-  if (requestVideoFrameCallback) {
-    requestNextFrame();
-    return () => {
-      active = false;
-      if (frameCallbackHandle !== null) {
-        frameCallbacks.cancelVideoFrameCallback?.call(
-          video,
-          frameCallbackHandle,
-        );
-      }
-    };
-  }
-
-  for (const event of fallbackEvents) {
-    video.addEventListener(event, checkFallback);
-  }
-  checkFallback();
-
-  return () => {
-    active = false;
-    removeFallbackListeners();
-  };
-}
-
-function decodedFrameCount(video: VideoWithFrameCallback): number | null {
-  if (typeof video.getVideoPlaybackQuality === "function") {
-    const count = video.getVideoPlaybackQuality().totalVideoFrames;
-    return Number.isFinite(count) ? count : null;
-  }
-  return typeof video.webkitDecodedFrameCount === "number" &&
-    Number.isFinite(video.webkitDecodedFrameCount)
-    ? video.webkitDecodedFrameCount
-    : null;
+  for (const event of readyEvents) video.addEventListener(event, checkReady);
+  requestNextFrame();
+  return stop;
 }

@@ -3,15 +3,12 @@ package tv.piik.android;
 import android.graphics.Insets;
 import android.os.Build;
 import android.view.View;
-import android.view.Window;
 import android.view.WindowInsets;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 
-// Native consent and runtime status content stays within system and keyboard space.
+// Native consent and runtime status content stays within system space.
 final class WindowContent {
-  static View wrap(Window window, View content) {
-    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  static View wrap(View content) {
     FrameLayout frame = new FrameLayout(content.getContext());
     frame.addView(content, new FrameLayout.LayoutParams(-1, -1));
     frame.setOnApplyWindowInsetsListener(
@@ -20,8 +17,7 @@ final class WindowContent {
             Insets safe =
                 insets.getInsets(
                     WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.displayCutout()
-                        | WindowInsets.Type.ime());
+                        | WindowInsets.Type.displayCutout());
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             return WindowInsets.CONSUMED;
           }

@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import semver from "semver";
+import developmentVersion from "../crates/core/development-version.json" with { type: "json" };
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 export const isReleaseVersion = (value) => typeof value === "string" &&
@@ -13,11 +15,13 @@ export function stableTags(root, ...filter) {
 
 // Known standalone surfaces do not change the shipped App/Server. Everything
 // else stays eligible, including shared UI, public assets, licenses and build
-// inputs. In particular, check-go.mjs builds the bundled capture runtime.
+// inputs, including Rust runtime checks and native capture packaging.
+const exclude = (path) => `:(top,glob,exclude)${path}`;
+const documentationPaths = ["site/**", "docs/**"].map(exclude);
 const nonProductPaths = [
-  "site/**", "docs/**", "tests/**", "**/*_test.go", ".agents/**", ".codex/**", ".githooks/**",
+  "tests/**", ".agents/**", ".codex/**", ".githooks/**",
   "*.md", ".gitignore", ".env.example", "vitest.config.ts",
-  "cmd/**/*.md", "internal/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
+  "cmd/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
   ".github/workflows/website.yml", ".github/workflows/atomgit-mirror.yml",
   // Retired workflow deletions remain outside historical product diffs.
@@ -28,11 +32,20 @@ const nonProductPaths = [
   "scripts/required-project-paths.txt", "scripts/tsconfig.json",
   "scripts/release-*.mjs", "scripts/publish-release.mjs", "scripts/publish-container.mjs", "scripts/mirror-release.mjs",
   "scripts/*-gate.*", "scripts/*-probe.*", "scripts/browser-*", "scripts/encoded-*",
-  "scripts/*-gate-endpoint.ts", "scripts/embedded-sfu-page.ts", "scripts/peer-assisted-benchmark.ts",
-  "scripts/network-lab.ts", "scripts/network-lab/**",
+  "scripts/network-lab.ts", "scripts/network-lab/**", "scripts/media-gate-geometry.ts",
   "deploy/release-server.sh",
-  "cmd/piik-peer-gate/**",
-].map((path) => `:(top,glob,exclude)${path}`);
+].map(exclude).concat(documentationPaths);
+
+function documentationOnlyPush(root, before, head) {
+  if (!/^[a-f0-9]{40}$/.test(before ?? "")) return false;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", before, head], { cwd: root, stdio: "ignore" });
+    const diff = ["diff", "--name-only", "--no-renames", before, head, "--", "."];
+    return git(root, ...diff) !== "" && git(root, ...diff, ...documentationPaths) === "";
+  } catch {
+    return false;
+  }
+}
 
 export function hasProductChanges(root, base, head) {
   if (![base, head].every(value => /^[a-f0-9]{40}$/.test(value))) {
@@ -54,11 +67,26 @@ export function releaseCommits(root, revision, previous) {
   return commits;
 }
 
-// One input for packagers: a planned CI version, an exact public tag, or a dev build.
+export function productVersion(version = "development") {
+  if (version === "development") return developmentVersion;
+  const parsed = semver.parse(version);
+  if (!parsed || version !== `v${parsed.version}`)
+    throw new Error("Build version must be vMAJOR.MINOR.PATCH with an optional prerelease suffix, or development");
+  const { major, minor } = parsed;
+  if (major > 0xffffffff || minor > 0xffffffff) throw new Error("Product major/minor exceeds u32");
+  return { major, minor };
+}
+
+export const productVersionDefine = (version = "development") => ({
+  "import.meta.env.VITE_PIIK_VERSION": JSON.stringify(version),
+  __PIIK_PRODUCT_VERSION__: JSON.stringify(productVersion(version)),
+});
+
+// Prerelease candidates are explicit build inputs, never inferred stable releases.
 export function buildVersion(root, revision, requested = process.env.PIIK_BUILD_VERSION) {
   const version = requested || stableTags(root, "--points-at", revision)[0] || "development";
   if (version === "development") return version;
-  if (!isReleaseVersion(version)) throw new Error("Build version must be vMAJOR.MINOR.PATCH or development");
+  productVersion(version);
   if (git(root, "tag", "--list", version) &&
       git(root, "rev-parse", `${version}^{commit}`) !== revision) {
     throw new Error("A release version cannot identify two source revisions");
@@ -71,7 +99,7 @@ export function planRelease(root) {
   const previous = stableTags(root, "--merged", "HEAD")[0];
   if (previous && git(root, "rev-parse", `${previous}^{commit}`) === revision) {
     // A tag may predate its Release. Draft creation itself does not create a tag.
-    return { version: previous, revision, publish: true };
+    return publication(previous);
   }
   let version = "v1.0.0";
   if (previous) {
@@ -85,7 +113,14 @@ export function planRelease(root) {
     const feature = subjects.some((subject) => /^feat(?:\([^\r\n)]+\))?: /i.test(subject));
     version = `v${semver.inc(previous, breaking ? "major" : feature ? "minor" : "patch")}`;
   }
-  return { version: buildVersion(root, revision, version), revision, publish: true };
+  return publication(buildVersion(root, revision, version));
+
+  function publication(version) {
+    const identity = JSON.parse(readFileSync(join(root, "crates/core/development-version.json"), "utf8"));
+    if (semver.major(version) < identity.major)
+      throw new Error(`Planned release ${version} is below source major ${identity.major}; check the breaking-change declaration.`);
+    return { version, revision, publish: true };
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -97,8 +132,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     : { version: buildVersion(root, revision), revision, publish: false };
   if (process.argv.includes("--github-output")) {
     if (!process.env.GITHUB_OUTPUT) throw new Error("GITHUB_OUTPUT is missing");
+    const fullValidation = identity.publish || !documentationOnlyPush(root, process.env.PIIK_PUSH_BEFORE_SHA, revision);
     appendFileSync(process.env.GITHUB_OUTPUT,
-      Object.entries(identity).map(([key, value]) => `${key}=${value}\n`).join(""));
+      Object.entries({ ...identity, full_validation: fullValidation }).map(([key, value]) => `${key}=${value}\n`).join(""));
   }
   process.stdout.write(`${JSON.stringify(identity)}\n`);
 }

@@ -10,12 +10,12 @@ import { createPoolShaper } from './browser-pool-shaper.mjs';
 import { parseVideoGateSize } from './media-gate-geometry';
 
 const mode = process.argv[2] || 'carrier', args = process.argv.slice(3);
-const flags = new Set(['--product', '--1080', '--h264', '--single', '--av', '--late', '--background',
+const flags = new Set(['--product', '--1080', '--h264', '--av1', '--single', '--av', '--late', '--background',
     '--native-source', '--lifecycle', '--network', '--auto', '--relay', '--debug', '--short-pulse', '--repeated-pulses', '--textured', '--display', '--quiet-start']);
 if (!['ordinary', 'carrier'].includes(mode)) throw Error('Expected ordinary|carrier');
 for (const arg of args) if (!flags.has(arg) && !arg.startsWith('--rate=') && !arg.startsWith('--preference=') && !arg.startsWith('--audio-bitrate=') && !arg.startsWith('--size='))
     throw Error('Unsupported option: ' + arg);
-const codec = args.includes('--h264') ? 'H264' : 'VP8', network = args.includes('--network');
+const codec = args.includes('--av1') ? 'AV1' : args.includes('--h264') ? 'H264' : 'VP8', network = args.includes('--network');
 const automatic = args.includes('--auto'), high = args.includes('--1080'), av = args.includes('--av');
 const sizeArgument = args.find(arg => arg.startsWith('--size='));
 const size = sizeArgument ? parseVideoGateSize(sizeArgument.slice('--size='.length)) : undefined;
@@ -98,7 +98,6 @@ try {
     chrome.stdout.resume(); chrome.stderr.resume();
     const version = await waitForVersion(debugPort, chrome);
     cdp = await CdpConnection.connect(version.webSocketDebuggerUrl, Date.now() + 5000);
-    page = await createPage(cdp, 'about:blank');
     const query = new URLSearchParams({ mode, codec, rate: String(rate), preference, audioBitrate: String(audioBitrate) });
     if (size) {
         query.set('width', String(size.width)); query.set('height', String(size.height));
@@ -106,7 +105,7 @@ try {
     if (process.argv.includes('--debug')) query.set('debug', '1');
     for (const [key, value] of Object.entries({ network, automatic, high, av, single, late, background, nativeSource, displaySource, quietStart, lifecycle, relay, shortPulse, repeatedPulses, textured }))
         query.set(key, value ? '1' : '0');
-    await cdp.call('Page.navigate', { url: 'http://127.0.0.1:' + port + '/?' + query }, page.sessionId, Date.now() + 5000);
+    page = await createPage(cdp, 'http://127.0.0.1:' + port + '/?' + query);
     if (displaySource) {
         await waitForSample(() => evaluate<boolean>(cdp!, page!, '!!window.acquireDisplay', Date.now() + 1000), Boolean, 5000);
         await cdp.call('Runtime.evaluate', { expression: 'void window.acquireDisplay()', userGesture: true }, page.sessionId, Date.now() + 3000);
@@ -118,7 +117,7 @@ try {
     result.error = String(error);
     if (cdp && page) result.partial = await evaluate(cdp, page, 'window.probeResult || window.probeProgress?.()', Date.now() + 3000).catch(() => null);
 } finally {
-    const clean = await cleanupRun({ cdp, native: null, chrome,
+    const clean = await cleanupRun({ cdp, chrome,
         server: { close: () => new Promise<void>((resolve, reject) => {
             if (!server.listening) { resolve(); return; }
             server.close(e => e ? reject(e) : resolve());

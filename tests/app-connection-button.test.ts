@@ -1,576 +1,557 @@
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
-import { createElement } from "react";
+import { act, createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppConnectionButton } from "../src/client/components/living/AppConnectionButton";
+import { AppReleaseNotice } from "../src/client/components/living/AppReleaseNotice";
 import { CaptureSourcePicker } from "../src/client/components/living/CaptureSourcePicker";
+import { ChannelShareControl, ChannelShareListDisclosure } from "../src/client/channel/components/ChannelShareControl";
+import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
+import type { ChannelController } from "../src/client/channel/types";
+import { setCopy, t } from "../src/client/ui/copy";
+import { mountReactDOM } from "./fixtures/react-dom";
 
-describe("shared App connection entry", () => {
+const idleStart = { run() {}, clearError() {} };
+const adding = { kind: "add", id: "pending" } as const;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+describe("App connection entry", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  async function mount(props: ComponentProps<typeof AppConnectionButton>) {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const events = new EventTarget();
+    const popup = { closed: false, close: vi.fn(() => { popup.closed = true; }) };
+    const open = vi.fn(() => popup);
+    Object.assign(window, { location: new URL("https://site.example"), open, setTimeout, clearTimeout,
+      addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+      dispatchEvent: events.dispatchEvent.bind(events) });
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.spyOn(document, "createElement").mockImplementation(tag => Object.assign(create(tag), {
+      showPopover() {}, hidePopover() {},
+    }));
+    const render = (next: typeof props) => act(async () => { root.render(createElement(AppConnectionButton, next)); });
+    const button = () => container.getElementsByTagName("button")[0]!;
+    const click = (element: unknown) => act(async () => { dispatch("click", element); });
+    await render(props);
+    return { render, container, button, click, popup, open, close: () => act(async () => root.unmount()) };
+  }
+
+  it("rechecks an already approved App on return after its first control handshake fails", async () => {
+    const url = "http://127.0.0.1:39721/app";
+    const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const onConnected = vi.fn().mockRejectedValueOnce(new Error("app_disconnected")).mockResolvedValue(undefined);
+    const page = await mount({ connected: false, onConnected, discovery });
+    try {
+      expect(onConnected).toHaveBeenCalledOnce();
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.unavailable"));
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(discovery.health).toHaveBeenCalledTimes(2);
+      expect(page.open).not.toHaveBeenCalled();
+    } finally { await page.close(); }
+  });
+  it("requires site admission, then verifies approval from the opened App before the owner reports ready", async () => {
+    const site = "https://site.example", url = "http://127.0.0.1:39721/app";
+    const health = vi.fn<() => Promise<{ managementURL: string } | null>>().mockResolvedValue(null);
+    const discovery = { health, connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const handshake = deferred<void>();
+    const onConnected = vi.fn(() => handshake.promise);
+    const props = { available: false, connected: false, discovery, onConnected };
+    const page = await mount(props);
+    try {
+      expect(page.button().hasAttribute("disabled")).toBe(true);
+      expect(discovery.connect).not.toHaveBeenCalled();
+      await page.render({ ...props, available: true });
+      expect(page.open).not.toHaveBeenCalled();
+      expect(page.button().getAttribute("class")).toContain("is-primary");
+      expect(page.button().textContent).toBe(t("en", "client.connect.action"));
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.reviewAccess"));
+      await page.click(page.button());
+      expect(page.open).toHaveBeenCalledWith(url, "_blank");
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.approving"));
+      await page.render(props);
+      expect(page.popup.closed).toBe(false);
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.approving"));
+      await page.render({ ...props, available: true });
+      expect(discovery.connect).toHaveBeenCalledOnce();
+      const message = (origin: string, source: unknown) => window.dispatchEvent(Object.assign(new Event("message"), {
+        origin, source, data: { type: "piik-app-approved", site },
+      }));
+      health.mockResolvedValue({ managementURL: url });
+      await act(async () => { message("https://other.example", page.popup); message(new URL(url).origin, {}); });
+      expect(onConnected).not.toHaveBeenCalled();
+      await act(async () => { message(new URL(url).origin, page.popup); });
+      expect(onConnected).toHaveBeenCalledOnce();
+      expect(page.button().getAttribute("aria-busy")).toBe("true");
+      await act(async () => { handshake.resolve(); });
+      await page.render({ ...props, available: true, connected: true });
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.sites.title"));
+      expect(new URL(bookmark!.getAttribute("href")!).searchParams.get("bookmarks")).toBe("1");
+      await page.render({ ...props, connected: true });
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+    } finally { await page.close(); }
+  });
+
+  it("keeps an automatic miss quiet and offers approval after permission is requested", async () => {
+    const url = "http://127.0.0.1:39721/app";
+    const connect = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(url);
+    const discovery = { health: vi.fn(async () => null), connect, compatibilityIssue: () => null };
+    const page = await mount({ connected: false, discovery });
+    try {
+      expect(page.button().textContent).toBe(t("en", "client.connect.action"));
+      expect(page.button().hasAttribute("aria-description")).toBe(false);
+      expect(page.button().hasAttribute("popoverTarget")).toBe(false);
+      await page.click(page.button());
+      expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ waitForPermission: true }));
+      expect(page.open).not.toHaveBeenCalled();
+      const approve = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "client.connect.open"));
+      expect(approve).toBeDefined();
+      await page.click(approve);
+      expect(page.open).toHaveBeenCalledExactlyOnceWith(url, "_blank");
+    } finally { await page.close(); }
+  });
+
+  it("wakes the Android App in the original tab and verifies approval on focus without a popup message", async () => {
+    const url = "http://127.0.0.1:39721/app", wakeURL = "intent://app#Intent;scheme=piik;package=tv.piik.android;end";
+    const connect = vi.fn().mockResolvedValue(null);
+    const health = vi.fn().mockResolvedValue(null), onConnected = vi.fn().mockResolvedValue(undefined);
+    const page = await mount({ connected: false, wakeURL, onConnected, discovery: { connect, health, compatibilityIssue: () => null } });
+    try {
+      await page.click(page.button());
+      const wake = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("href") === wakeURL);
+      expect(wake).toBeDefined();
+      const assign = vi.fn();
+      Object.assign(window.location, { assign });
+      connect.mockClear().mockResolvedValue(url);
+      await page.click(wake);
+      expect(assign).toHaveBeenCalledWith(wakeURL);
+      expect(connect).not.toHaveBeenCalled();
+      expect(page.open).not.toHaveBeenCalled();
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(connect).toHaveBeenCalledOnce();
+      const approve = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "client.connect.open"));
+      expect(approve).toBeDefined();
+      await page.click(approve);
+      expect(page.open).toHaveBeenCalledWith(url, "_blank");
+      expect(onConnected).not.toHaveBeenCalled();
+      health.mockResolvedValue({ managementURL: url });
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(onConnected).toHaveBeenCalledOnce();
+    } finally { await page.close(); }
+  });
+
+  it("a failed automatic control handshake offers a retry without claiming an App connection", async () => {
+    const url = "http://127.0.0.1:39721/app";
+    const health = { managementURL: url };
+    const discovery = { health: vi.fn(async () => health), connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const first = deferred<void>();
+    const onConnected = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(undefined);
+    const page = await mount({ connected: false, onConnected, discovery });
+    try {
+      expect(page.button().getAttribute("aria-busy")).toBe("true");
+      await act(async () => { first.reject(new Error("control disconnected")); });
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.unavailable"));
+      const retry = Array.from(page.container.getElementsByTagName("button")).find(el => el.textContent === t("en", "common.retry"));
+      expect(retry).toBeDefined();
+      await page.click(retry);
+      expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(page.open).not.toHaveBeenCalled();
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.action"));
+    } finally { await page.close(); }
+  });
+
+  it("shows a version mismatch found during automatic discovery", async () => {
+    const mismatch = new Error("incompatible App");
+    const connect = vi.fn().mockRejectedValue(mismatch);
+    const discovery = { connect, health: vi.fn(async () => null),
+      compatibilityIssue: (error: unknown) => error === mismatch ? "app-update" as const : null };
+    const page = await mount({ connected: false, discovery });
+    try {
+      expect(page.button().getAttribute("aria-description")).toBe(t("en", "client.connect.appUpdateRequired"));
+      expect(page.button().hasAttribute("popoverTarget")).toBe(true);
+      expect(page.open).not.toHaveBeenCalled();
+    } finally { await page.close(); }
+  });
+
+  it("recovers a remembered App on return after a transient automatic handshake failure", async () => {
+    const url = "http://127.0.0.1:39721/app";
+    const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
+    const onConnected = vi.fn().mockImplementationOnce(async () => {
+      Object.assign(window, { localStorage: { getItem: () => "1", setItem() {} } });
+      throw new Error("app_disconnected");
+    }).mockResolvedValue(undefined);
+    const page = await mount({ connected: false, onConnected, discovery });
+    try {
+      expect(onConnected).toHaveBeenCalledOnce();
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(page.open).not.toHaveBeenCalled();
+      await page.render({ connected: true, onConnected, discovery });
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+    } finally { await page.close(); }
+  });
+
+  it("a primary click takes over passive discovery and unmount cancels the outstanding permission request", async () => {
+    const pending = deferred<string | null>();
+    const connect = vi.fn((_options?: { signal?: AbortSignal; waitForPermission?: boolean }) => pending.promise);
+    const page = await mount({ connected: false, discovery: { connect, health: vi.fn(async () => null), compatibilityIssue: () => null } });
+    try {
+      const first = connect.mock.calls[0][0]!;
+      expect(first.waitForPermission).toBe(false);
+      await page.click(page.button());
+      expect(first.signal?.aborted).toBe(true);
+      expect(connect.mock.calls.at(-1)?.[0]?.waitForPermission).toBe(true);
+      expect(page.open).not.toHaveBeenCalled();
+    } finally { await page.close(); }
+    expect(connect.mock.calls.at(-1)?.[0]?.signal?.aborted).toBe(true);
+    pending.resolve("http://127.0.0.1:39721/app");
+    await pending.promise;
+    expect(page.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("sharing and release controls", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("opens the release download and offers a mirror", () => {
+    setCopy({ lang: "en" });
+    const html = renderToStaticMarkup(createElement(AppReleaseNotice, {
+      update: { kind: "update-available", version: "v3.1.0", revision: "b".repeat(40),
+        url: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0",
+        releaseURL: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0" },
+    }));
+    expect(html).toContain('href="https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0"');
+    expect(html).toContain("https://atomgit.com/TNTcraftHIM/Piik/releases");
+  });
+
+  it("loads release notes asynchronously inside the dialog while keeping the release link", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const body = document.createElement("body");
+    container.appendChild(body);
+    Object.assign(document, { body });
+    const releaseURL = "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.1.0";
+    try {
+      await act(() => root.render(createElement(AppReleaseNotice, {
+        update: { kind: "update-available", version: "v3.1.0", revision: "b".repeat(40),
+          url: releaseURL, releaseURL, body: "## Highlights\n\n- **Faster** sharing" },
+      })));
+      const notesButton = Array.from(container.getElementsByTagName("button"))
+        .find(button => button.textContent?.includes(t("en", "client.update.notes")))!;
+      await act(async () => {
+        dispatch("click", notesButton);
+        await import("../src/client/lib/release-notes");
+        await Promise.resolve();
+      });
+      const article = Array.from(body.getElementsByTagName("article")).find(node => node.getAttribute("class") === "lr-release-notes")!;
+      expect(article).toBeDefined();
+      expect((article as unknown as { innerHTML?: string }).innerHTML).toContain("Highlights");
+      expect((article as unknown as { innerHTML?: string }).innerHTML).toContain("<strong>Faster</strong>");
+      const link = Array.from(body.getElementsByTagName("a")).find(node => node.getAttribute("href") === releaseURL);
+      expect(link).toBeDefined();
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
+  it("preserves the selected SharingSettings tab across popover dismiss and reopen", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    const toggles = new Map<Element, EventListener>();
+    vi.mocked(document.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      return Object.assign(node, { hidePopover() {},
+        querySelector(selector: string) {
+          const match = selector.match(/^input\[name="([^"]+)"\]$/);
+          return match ? Array.from(node.getElementsByTagName("input")).find(input =>
+            (input.getAttribute("name") || (input as unknown as { name?: string }).name) === match[1]) ?? null : null;
+        },
+        addEventListener(type: string, listener: EventListener) { if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener); },
+      });
+    });
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(),
+      browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
+      nativeCaptureSelection: () => undefined, externalInput: () => undefined, sourceSelectionCommitting: () => false,
+    } as unknown as ChannelController;
+    const toggleSettings = (newState: "open" | "closed") => {
+      const [panel, toggle] = [...toggles].find(([node]) => node.getAttribute("class")?.includes("c3-quality-picker"))!;
+      return act(async () => toggle({ type: "toggle", target: panel, newState } as unknown as Event));
+    };
+    const tab = (label: string) => Array.from(container.getElementsByTagName("button"))
+      .find(button => button.getAttribute("role") === "tab" && button.getAttribute("aria-label") === label);
+    try {
+      await act(() => root.render(createElement(ChannelShareControl, {
+        startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false,
+      })));
+      expect(tab(t("en", "host.settings.sound"))).toBeUndefined();
+      await toggleSettings("open");
+      expect(tab(t("en", "host.settings.picture"))?.getAttribute("aria-selected")).toBe("true");
+      expect(tab(t("en", "host.settings.sound"))?.getAttribute("aria-selected")).toBe("false");
+      await act(() => dispatch("click", tab(t("en", "host.settings.sound"))!));
+      expect(tab(t("en", "host.settings.sound"))?.getAttribute("aria-selected")).toBe("true");
+      await toggleSettings("closed");
+      expect(tab(t("en", "host.settings.sound"))).toBeUndefined();
+      await toggleSettings("open");
+      expect(tab(t("en", "host.settings.sound"))?.getAttribute("aria-selected")).toBe("true");
+      expect(tab(t("en", "host.settings.picture"))?.getAttribute("aria-selected")).toBe("false");
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it.each([
-    ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", "iPhone", 5],
-    ["iPad", "Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X)", "iPad", 5],
-    ["desktop-mode iPad", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", "MacIntel", 5],
-    ["Android phone", "Mozilla/5.0 (Linux; Android 16) Mobile", "Linux armv8l", 5],
-    ["Android tablet", "Mozilla/5.0 (Linux; Android 16)", "Linux armv8l", 5],
-    ["touch Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 10],
-    ["Mac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", "MacIntel", 0],
-    ["Linux", "Mozilla/5.0 (X11; Linux x86_64)", "Linux x86_64", 0],
-    ["unknown", "", "", 0],
-  ])("offers the same connection entry on %s without hiding Browser capture", (_, userAgent, platform, maxTouchPoints) => {
-    vi.stubGlobal("navigator", { userAgent, platform, maxTouchPoints });
-    expect(renderToStaticMarkup(createElement(AppConnectionButton))).toContain("lr-app-connect");
+    { camera: true, display: false },
+    { camera: true, display: true },
+    { camera: false, display: true },
+    { camera: false, display: false },
+  ])("keeps watch together available while camera/display sources follow their capabilities ($camera/$display)", entry => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("navigator", { mediaDevices: {
+      ...(entry.camera ? { getUserMedia: vi.fn() } : {}),
+      ...(entry.display ? { getDisplayMedia: vi.fn() } : {}),
+    } });
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined } as unknown as ChannelController;
+    const html = renderToStaticMarkup(createElement(ChannelShareControl, { startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }));
+    const button = html.match(/<button\b[^>]*>/)![0];
+    expect(button.includes("disabled")).toBe(false);
+    expect(button.toLowerCase().includes("popovertarget=")).toBe(true);
+    expect(html.match(/<button\b/g)).toHaveLength(3);
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toMatch(/aria-label="(?:Share settings|分享设置)"/);
+    const picker = renderToStaticMarkup(createElement(CaptureSourcePicker, {
+      nativeSources: { kind: "browser" }, initialTab: "browser", browserSupported: entry.display, cameraSupported: entry.camera,
+      onBrowser: vi.fn(), onWatch: vi.fn(), onCamera: vi.fn(), onNative: vi.fn(), onPreview: async () => null,
+      onRefresh: vi.fn(), onCancel: vi.fn(),
+    }));
+    expect(picker).toContain('data-source-tab="browser"');
+    expect(picker.includes('data-source-tab="camera"')).toBe(entry.camera);
+    const capture = picker.match(/<button\b[^>]*aria-label="Share a screen"[^>]*>/)![0];
+    expect(capture.includes("disabled")).toBe(!entry.display);
+    const watch = picker.match(/<button\b[^>]*aria-label="Watch together"[^>]*>/)![0];
+    expect(watch.includes("disabled")).toBe(false);
+  });
+  it("keeps a focused source switch cancellable while another share can start", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { hidePopover() {} }));
+    const target = { kind: "screen", id: "mine" } as const;
+    let preparing = true;
+    const cancelScreenSelection = vi.fn(async () => { preparing = false; render(); });
+    const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, ownedScreens: new Set(["mine"]), streams: new Map(),
+      state: { channel: { rooms: [] }, publications: [{ ...target, roomId: "room" }], voice: [] },
+      screenQuality: vi.fn(), screenCodec: vi.fn(), screenEncodingExecution: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(),
+      nativeCaptureSelection: vi.fn(), externalInput: vi.fn(), nativeCaptureRequest: vi.fn(), sourceSelectionCommitting: vi.fn(),
+      browserCapturePreparation: (room: string, source: typeof target) => room === "room" && source.id === target.id && preparing ? "preparing" : undefined,
+      cancelScreenSelection,
+    } as unknown as ChannelController;
+    const props = { channel, roomId: "room", disabled: false, startAction: idleStart, onWatch() {} };
+    const render = () => root.render(createElement("section", null,
+      createElement(ChannelShareControl, { ...props, target, compact: true }),
+      createElement(ChannelShareControl, { ...props, variant: "split" })));
+    try {
+      await act(render);
+      const buttons = Array.from(container.getElementsByTagName("button"));
+      const cancel = buttons.find(button => button.getAttribute("aria-label") === t("en", "host.capture.cancelPreparation"));
+      expect(cancel).toBeDefined();
+      expect(container.textContent).toContain(t("en", "host.capture.preparingPicture"));
+      expect(buttons.find(button => button.getAttribute("id") === "c3-start-sharing")?.hasAttribute("disabled")).toBe(false);
+      const trigger = Array.from(container.getElementsByTagName("span")).find(node =>
+        node.getAttribute("class") === "c3-share-control" && Array.from(node.getElementsByTagName("button")).includes(cancel!))!;
+      const source = trigger.getElementsByTagName("button")[0];
+      const focus = vi.fn();
+      Object.assign(source, { checkVisibility: () => true, focus });
+      Object.assign(trigger, { querySelector: () => source });
+      Object.assign(document, { defaultView: { HTMLIFrameElement: window.HTMLIFrameElement, requestAnimationFrame: (callback: () => void) => callback() } });
+      await act(() => dispatch("click", cancel));
+      expect(cancelScreenSelection).toHaveBeenCalledWith("room", target);
+      expect(focus).toHaveBeenCalledOnce();
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
+  it("binds live controls to their owned publication without retargeting a retired source", () => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn() } });
+    const ownedScreens = new Set(["mine", "voice"]);
+    const screenQuality = vi.fn(() => ({ applied: DEFAULT_QUALITY_SETTINGS, requested: DEFAULT_QUALITY_SETTINGS }));
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, setQuality: vi.fn(), appConnected: false, pending: new Set(), browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined, sourceSelectionCommitting: () => false,
+      screenQuality, screenCodec: () => undefined, screenEncodingExecution: () => undefined,
+      sourceAudio: () => undefined, sourceMicrophone: () => undefined,
+      ownedScreens, streams: new Map(), state: { channel: { rooms: [{ id: "room", name: "Friday" }] }, publications: [
+        { id: "other-endpoint", roomId: "room", kind: "screen", userId: "self" },
+        { id: "voice", roomId: "room", kind: "voice", userId: "self" },
+        { id: "mine", roomId: "room", kind: "screen", userId: "self" },
+      ], voice: [], watchActivities: [], watchSubscriptions: [] },
+    } as unknown as ChannelController;
+    const row = (roomId: string, id: string) => renderToStaticMarkup(createElement(ChannelShareControl, {
+      startAction: idleStart, onWatch() {}, channel, roomId, target: { kind: "screen", id }, compact: true, disabled: false,
+    }));
+    const html = row("room", "mine");
+    expect(html).toMatch(/aria-label="(?:Switch source in Friday|切换Friday的分享源)"/);
+    expect(html.match(/<button\b/g)).toHaveLength(3);
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toMatch(/aria-label="(?:Share settings in Friday|Friday的分享设置)"/);
+    const start = () => renderToStaticMarkup(createElement(ChannelShareControl, { startAction: idleStart, onWatch() {}, channel, roomId: "room", disabled: false }));
+    expect(start()).toContain('aria-label="Start sharing"');
+    expect(screenQuality.mock.calls).toEqual([["mine"]]);
+    expect(row("room", "retired")).toBe("");
+    expect(row("other", "mine")).toBe("");
+    ownedScreens.clear();
+    expect(row("room", "mine")).toBe("");
+    expect(start()).toContain(`aria-label="${t("en", "host.start")}"`);
+  });
+});
+
+describe("Native sharing capabilities", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the native cursor default on replacement after disabling it in a new picker", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    const toggles = new Map<Element, EventListener>();
+    vi.mocked(document.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      return Object.assign(node, { hidePopover() {}, scrollTo() {}, focus() {},
+        addEventListener(type: string, listener: EventListener) { if (type === "toggle" && !toggles.has(node)) toggles.set(node, listener); },
+      });
+    });
+    const source = { kind: "window", sourceId: "1", title: "Movie" } as const;
+    const existing = { kind: "screen", id: "existing" } as const;
+    const captureOptions = {};
+    const startNativeScreen = vi.fn();
+    const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, appConnected: true, videoCodecMode: "auto",
+      nativeSources: async () => ({ sources: [source], codecs: ["h264"], softwareEncodingCodecs: [], captureCursorControl: true }),
+      nativeCaptureSelection: (_room: string, target: typeof existing) => target.id === existing.id ? { target: source, current: true } : undefined,
+      captureOptions, setCaptureOptions: (change: object) => Object.assign(captureOptions, change),
+      state: { channel: { rooms: [] }, publications: [{ ...existing, roomId: "room" }], voice: [] },
+      ownedScreens: new Set([existing.id]), streams: new Map(), screenQuality: vi.fn(), screenCodec: vi.fn(),
+      screenEncodingExecution: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(), screenEncodingExecutionEditable: vi.fn(), startNativeScreen,
+      nativeCaptureRequest: vi.fn(), externalInput: vi.fn(), sourceSelectionCommitting: vi.fn(), browserCapturePreparation: vi.fn(),
+    } as unknown as ChannelController;
+    const buttons = () => Array.from(container.getElementsByTagName("button"));
+    async function open(target?: typeof existing) {
+      await act(() => root.render(createElement(ChannelShareControl, { key: target?.id ?? "add", target, channel, roomId: "room",
+        disabled: false, onWatch() {}, startAction: { ...idleStart, run: (_target, operation) => { void operation(); } } })));
+      await act(() => dispatch("click", buttons()[0]));
+      const [panel, toggle] = [...toggles].find(([node]) => node.getAttribute("class")?.includes("c3-share-picker") && node.parentNode === container)!;
+      await act(async () => toggle({ type: "toggle", target: panel, newState: "open" } as unknown as Event));
+    }
+    const cursor = () => buttons().find(button => button.getAttribute("aria-label") === t("en", "host.sourcePicker.showCursor"))!;
+    try {
+      await open();
+      await act(() => dispatch("click", cursor()));
+      expect(captureOptions).toEqual({ showCursor: false });
+      await open(existing);
+      await act(() => dispatch("click", buttons().find(button => button.getAttribute("class") === "lr-source-option")));
+      expect(startNativeScreen).toHaveBeenCalledWith("room", existing, expect.objectContaining({ showCursor: undefined }));
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
+  it("names the share carrying computer sound and offers no second switch", () => {
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "browser" },
-      onBrowser: () => {}, onNative: () => {}, onCamera: () => {},
-      onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
+      nativeSources: { kind: "ready", systemAudio: true, processAudio: true,
+        sources: [{ kind: "display", sourceId: "1", title: "Display" }] },
+      initialTab: "display", onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      soundCarrier: () => "Evening film",
     }));
-    expect(html).toContain('data-source-tab="browser"');
-    expect(html).toContain('data-source-tab="camera"');
-    expect(html).not.toContain("lr-source-app-connection");
-    expect(html).not.toContain("lr-app-connect");
+    expect(html).toContain("Evening film is sharing device audio.");
+    expect(html).not.toContain('aria-label="Share device audio"');
+    expect(html).toContain(`aria-label="${t("en", "host.sourcePicker.display", { title: "Display" })}"`);
   });
+
+  it("shows failed OBS input while the settings dialog is closed", () => {
+    setCopy({ lang: "en" });
+    let input = { state: "error", error: "external_video_format_unsupported" };
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(), appConnected: true,
+      browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
+      nativeCaptureSelection: () => undefined, externalInput: () => input, sourceSelectionCommitting: () => false,
+    } as unknown as ChannelController;
+    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, { onExternal() {},
+      startAction: idleStart, channel, roomId: "room", target: adding, row: true, disabled: false, onWatch() {} }));
+    expect(render()).toContain('aria-label="OBS input failed"');
+    expect(render()).not.toContain('aria-label="Waiting for OBS"');
+    input = { state: "waiting", error: "" };
+    expect(render()).toContain('aria-label="Waiting for OBS"');
+    expect(render()).not.toContain('aria-label="OBS input failed"');
+  });
+
+  it("counts published shares in the compact sharing controls", () => {
+    setCopy({ lang: "en" });
+    const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 3, publishedCount: 2, compact: true, children: null,
+    }));
+    expect(html).toContain('aria-label="Sharing controls · 2 shares"');
+    expect(html).not.toContain("3 shares");
+    const single = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 1, publishedCount: 1, compact: true, children: "Current share",
+    }));
+    expect(single).toContain('popover="auto"');
+    expect(single).toContain('class="c3-share-list-trigger"');
+  });
+
+  it("names and announces a folded failed start outside the closed share list", () => {
+    setCopy({ lang: "en" });
+    const failure = t("en", "host.shareStartFailed");
+    const message = t("en", "channel.error.captureFailed");
+    const idle = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 0, publishedCount: 0, compact: true, children: null,
+    }));
+    expect(idle).toContain('aria-live="polite"');
+    const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
+      rowCount: 1, publishedCount: 0, failures: [{ id: "camera", code: "capture_failed" }],
+      compact: true, children: message,
+    }));
+    const [outside, inside] = html.split(' popover="auto"');
+    expect(inside).toContain(message);
+    expect(outside).toContain(`aria-label="${t("en", "host.shareControls")} · ${failure}"`);
+    const announcement = outside.match(/aria-live="polite"[^>]*>(?:<[^>]+>)*([^<]+)/)?.[1];
+    expect(announcement).toBe(`${failure} ${message}`);
+  });
+
+  it("shows a failed start in the share control's wait slot until the next preparation", () => {
+    setCopy({ lang: "en" });
+    const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(), appConnected: false,
+      browserCapturePreparation: (): "picker" | undefined => undefined, sourceSelectionCommitting: () => false,
+      nativeCaptureRequest: () => undefined, nativeCaptureSelection: () => undefined, externalInput: () => undefined,
+    };
+    const startAction = { ...idleStart, error: "capture_failed" };
+    const render = (failed: boolean) => renderToStaticMarkup(createElement(ChannelShareControl, { target: adding, row: true, failed, startAction, channel: channel as unknown as ChannelController, roomId: "room", disabled: false, onWatch() {} }));
+    const failed = render(true);
+    expect(failed.split('class="c3-share-wait c3-share-failure"')[1]).toContain(t("en", "channel.error.captureFailed"));
+    expect(failed).toContain(`aria-label="${t("en", "notice.dismiss")}"`);
+    channel.browserCapturePreparation = () => "picker";
+    const preparing = render(false);
+    expect(preparing).not.toContain(t("en", "host.capture.chooseInSystem"));
+    expect(preparing).not.toContain(t("en", "channel.error.captureFailed"));
+  });
+
 });
 
-// Exercise the button's actual operation and unmount effect without a Browser.
-// Discovery has separate transport tests; this covers who may activate a page.
-const source = ts.createSourceFile("AppConnectionButton.tsx", readFileSync(
-  new URL("../src/client/components/living/AppConnectionButton.tsx", import.meta.url), "utf8",
-), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let connect: string | undefined;
-let rememberBuild: string | undefined;
-const effects: string[] = [];
-function collect(node: ts.Node): void {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === "connect") connect = node.getText(source);
-  if (ts.isFunctionDeclaration(node) && node.name?.text === "rememberBuild") rememberBuild = node.getText(source);
-  if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect") {
-    effects.push(node.arguments[0]!.getText(source));
-  }
-  ts.forEachChild(node, collect);
-}
-collect(source);
-if (!connect || !effects.length) throw new Error("Missing App connection operation or cleanup");
-const executable = ts.transpileModule(`${rememberBuild}\n${connect}\nconst cleanups = [${effects.map(effect => effect.includes("connect(false, true)") ? `(automatic ? (${effect})() : undefined)` : `(${effect})()`).join(",")}];
-  ({ connect, cleanup: () => { cleanups.reverse().forEach(fn => fn?.()); pending.current?.controller.abort(); pending.current?.popup?.close(); } });`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
-const settle = () => new Promise<void>(resolve => setImmediate(resolve));
-const site = "https://site.example";
-const approval = `http://127.0.0.1:39721/client?site=${encodeURIComponent(site)}`;
-const controlPort = 39722;
-const selectedApp = { url: new URL(approval), port: controlPort };
-
-function mount(activated = false, state: "idle" | "ready" = "idle", android = false, automatic = false) {
-  const popup = { closed: false, close: vi.fn(() => { popup.closed = true; }) };
-  const window = Object.assign(new EventTarget(), { open: vi.fn((): typeof popup | null => popup), location: { origin: site, assign: vi.fn() } });
-  const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
-  const native = {
-    discoverNativeConnect: vi.fn(async (_options: { signal: AbortSignal; waitForPermission?: boolean }): Promise<{ url: URL; port: number } | null> =>
-      selectedApp),
-    discoverNativeHealth: vi.fn(async (options: { signal: AbortSignal; waitForPermission?: boolean; port?: number }): Promise<object | null> =>
-      options.waitForPermission === false && !activated ? null : { port: controlPort }),
-    NativeCompatibilityError: class extends Error {},
-  };
-  const pending = { current: null as { controller: AbortController; cancel?: () => void } | null };
-  const healthCheck = { current: null as AbortController | null };
-  const help = { current: { hidePopover: vi.fn(), matches: vi.fn(() => false) } };
-  const showHelp = vi.fn();
-  const setState = vi.fn();
-  const setBuild = vi.fn();
-  const activateClient = vi.fn();
-  const onConnected = vi.fn();
-  const operation = runInNewContext(executable, {
-    automatic, automaticSuppressed: { current: false }, window, document, pending, healthCheck, help, showHelp, setState, setAutomaticHint: vi.fn(), setBuild, activateClient, onConnected, AbortController, URL,
-    wakeURL: android ? "intent://app#Intent;scheme=piik;package=tv.piik.android;end" : null,
-    state, isClientActivated: () => activated,
-    watchClientActivation: (changed: () => void) => {
-      window.addEventListener("activation", changed);
-      return () => window.removeEventListener("activation", changed);
-    },
-    require: (path: string) => {
-      if (path !== "../../native/client") throw new Error(`Unexpected dependency: ${path}`);
-      return native;
-    },
-  }) as { connect: (wake?: boolean) => Promise<void>; cleanup: () => void };
-  function message(overrides: Record<string, unknown> = {}) {
-    window.dispatchEvent(Object.assign(new Event("message"), {
-      source: popup, origin: new URL(approval).origin, data: { type: "piik-app-approved", site }, ...overrides,
+it("keeps source enumeration failures distinct from access denial and App recovery", () => {
+  setCopy({ lang: "en" });
+  const render = (nativeSources: Parameters<typeof CaptureSourcePicker>[0]["nativeSources"]) =>
+    renderToStaticMarkup(createElement(CaptureSourcePicker, {
+      nativeSources, initialTab: "window", browserSupported: true,
+      onBrowser: vi.fn(), onNative: vi.fn(), onCamera: vi.fn(), onPreview: async () => null,
+      onRefresh: vi.fn(), onCancel: vi.fn(),
     }));
-  }
-  const activateElsewhere = () => { activated = true; window.dispatchEvent(new Event("activation")); };
-  const openApproval = async () => { await operation.connect(); await operation.connect(); };
-  return { ...operation, openApproval, popup, window, document, native, pending, help, showHelp, setState, setBuild, activateClient, activateElsewhere, onConnected, message };
-}
+  expect(render({ kind: "failed", error: "portal_failed" })).toContain(t("en", "host.sourcePicker.failed"));
+  expect(render({ kind: "failed", error: "permission_denied" })).toContain(t("en", "channel.error.deviceAccessDenied"));
+  expect(render({ kind: "failed", error: "permission_denied" })).toContain("#app-windows-or-screens-are-missing");
+  const outdated = render({ kind: "failed", error: "app-update" });
+  expect(outdated).toContain(t("en", "client.connect.appUpdateRequired"));
+  expect(outdated).toContain("#app-and-page-versions-are-incompatible");
+  const failed = render({ kind: "failed", error: "capture_targets_failed" });
+  expect(failed).toContain(t("en", "host.sourcePicker.failed"));
+  expect(failed).toContain("#app-windows-or-screens-are-missing");
+  expect(failed).toMatch(new RegExp(`aria-label="${t("en", "host.sourcePicker.refresh")}"(?![^>]*disabled)`));
+  const unavailable = render({ kind: "unavailable" });
 
-describe("App connection approval", () => {
-  it("rechecks remembered App health on focus after transient discovery failure", async () => {
-    const page = mount(true);
-    try {
-      page.native.discoverNativeConnect.mockResolvedValueOnce(null);
-      await page.connect();
-      page.native.discoverNativeHealth.mockClear().mockResolvedValue({ port: controlPort });
-      page.window.dispatchEvent(new Event("focus"));
-      await settle();
-      expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-      expect(page.native.discoverNativeHealth.mock.calls[0]?.[0]?.waitForPermission).toBe(false);
-      expect(page.setState).toHaveBeenLastCalledWith("ready");
-      expect(page.window.open).not.toHaveBeenCalled();
-    } finally { page.cleanup(); }
-  });
-  it("uses the approved App's build and drops credentials from the update input", async () => {
-    const page = mount(true);
-    const build = { version: "v2.5.1", revision: "a".repeat(40), packageTarget: "android-universal" };
-    page.native.discoverNativeHealth.mockResolvedValue({ ...build, token: "local-secret" });
-    page.window.dispatchEvent(new Event("focus"));
-    await settle();
-    expect(page.setBuild).toHaveBeenLastCalledWith(build);
-    expect(page.setBuild.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ token: expect.anything() }));
-    page.cleanup();
-  });
-  it("uses fresh authorized health instead of offering approval again", async () => {
-    const page = mount();
-    page.native.discoverNativeHealth.mockResolvedValue({});
-    await page.connect();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.setState).not.toHaveBeenCalledWith("approval");
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.activateClient).toHaveBeenCalledOnce();
-    expect(page.onConnected).toHaveBeenCalledOnce();
-    expect(page.pending.current).toBeNull();
-    page.cleanup();
-  });
-
-  it("wakes Android in the original tab, then resumes discovery and explicit approval on return", async () => {
-    const page = mount(false, "idle", true);
-    await page.connect(true);
-    expect(page.window.location.assign).toHaveBeenCalledWith("intent://app#Intent;scheme=piik;package=tv.piik.android;end");
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.native.discoverNativeConnect).not.toHaveBeenCalled();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    page.window.dispatchEvent(new Event("focus"));
-    page.document.dispatchEvent(new Event("visibilitychange"));
-    await settle();
-    expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
-    expect(page.setState).toHaveBeenLastCalledWith("approval");
-    expect(page.window.open).not.toHaveBeenCalled();
-    await page.connect();
-    expect(page.window.open).toHaveBeenCalledWith(approval, "_blank");
-    page.message();
-    await settle();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledTimes(2);
-    expect(page.activateClient).toHaveBeenCalledOnce();
-    page.cleanup();
-  });
-
-  it("cancels a cold wake without reviving discovery after a late App return", async () => {
-    const page = mount(false, "idle", true);
-    await page.connect(true);
-    page.pending.current!.cancel!();
-    page.window.dispatchEvent(new Event("focus"));
-    page.document.dispatchEvent(new Event("visibilitychange"));
-    await settle();
-    expect(page.native.discoverNativeConnect).not.toHaveBeenCalled();
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    expect(page.pending.current).toBeNull();
-    page.cleanup();
-  });
-
-  it("keeps permission discovery in the original tab and opens only on a later click", async () => {
-    const page = mount();
-    let complete!: (selection: typeof selectedApp) => void;
-    page.native.discoverNativeConnect.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
-    const connecting = page.connect();
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("busy");
-    expect(page.showHelp).toHaveBeenCalledOnce();
-    expect(page.window.open).not.toHaveBeenCalled();
-    complete(selectedApp);
-    await connecting;
-    expect(page.setState).toHaveBeenLastCalledWith("approval");
-    expect(page.window.open).not.toHaveBeenCalled();
-    page.message({ source: null });
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-    await page.connect();
-    expect(page.window.open).toHaveBeenCalledWith(approval, "_blank");
-    expect(page.setState).toHaveBeenLastCalledWith("approving");
-    page.cleanup();
-  });
-
-  it("cancels dismissed discovery and ignores its late result before a retry", async () => {
-    const page = mount();
-    let complete!: (selection: typeof selectedApp) => void;
-    page.native.discoverNativeConnect.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
-    const connecting = page.connect();
-    await settle();
-    const first = page.pending.current!;
-    first.cancel!();
-    expect(first.controller.signal.aborted).toBe(true);
-    expect(page.pending.current).toBeNull();
-    expect(page.setState).toHaveBeenLastCalledWith("idle");
-    await page.connect();
-    complete(selectedApp);
-    await connecting;
-    expect(page.setState).toHaveBeenLastCalledWith("approval");
-    expect(page.pending.current).not.toBe(first);
-    expect(page.window.open).not.toHaveBeenCalled();
-    await page.connect();
-    expect(page.window.open).toHaveBeenCalledOnce();
-    page.cleanup();
-  });
-
-  it("opens the launcher for an already connected Site without changing approval", async () => {
-    const page = mount(true, "ready");
-    await page.connect();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.setState).not.toHaveBeenCalledWith("approval");
-    await page.connect();
-    expect(page.window.open).toHaveBeenCalledWith("http://127.0.0.1:39721/client", "_blank");
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.pending.current).toBeNull();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    expect(page.onConnected).not.toHaveBeenCalled();
-    page.cleanup();
-    expect(page.popup.closed).toBe(false);
-  });
-
-  it("rechecks the managed App on return without interrupting approval or retaining a disconnected build", async () => {
-    const page = mount(true, "ready");
-    await page.connect();
-    const build = { version: "v2.5.2", revision: "b".repeat(40), packageTarget: "windows-amd64" };
-    page.native.discoverNativeHealth.mockResolvedValue(build);
-    page.window.dispatchEvent(new Event("focus"));
-    await settle();
-    expect(page.native.discoverNativeHealth).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), waitForPermission: false, port: controlPort });
-    expect(page.setBuild).toHaveBeenLastCalledWith(build);
-    expect(page.pending.current).not.toBeNull();
-    expect(page.onConnected).not.toHaveBeenCalled();
-    page.native.discoverNativeHealth.mockResolvedValue(null);
-    page.window.dispatchEvent(new Event("focus"));
-    await settle();
-    expect(page.setBuild).toHaveBeenLastCalledWith(undefined);
-    expect(page.setState).toHaveBeenLastCalledWith("idle");
-    expect(page.pending.current).toBeNull();
-    expect(page.window.open).not.toHaveBeenCalled();
-    page.cleanup();
-  });
-
-  it("offers recovery without activation or a stranded popup when no App is found", async () => {
-    const page = mount();
-    page.native.discoverNativeConnect.mockResolvedValue(null);
-    await page.connect();
-    expect(page.setState).toHaveBeenLastCalledWith("unavailable");
-    expect(page.showHelp).toHaveBeenCalledTimes(2);
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.pending.current).toBeNull();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    page.cleanup();
-  });
-
-  it("offers recovery when the browser blocks the approval window", async () => {
-    const page = mount();
-    page.window.open.mockReturnValue(null);
-    await page.openApproval();
-    expect(page.setState).toHaveBeenLastCalledWith("unavailable");
-    expect(page.showHelp).toHaveBeenCalledTimes(2);
-    expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    page.cleanup();
-  });
-
-  it("requires the exact window, origin and site, then verifies App health once", async () => {
-    const page = mount();
-    await page.openApproval();
-    page.native.discoverNativeHealth.mockClear();
-    let complete!: (health: object) => void;
-    page.native.discoverNativeHealth.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
-    await page.connect();
-    expect(page.window.open).toHaveBeenCalledOnce();
-    expect(page.window.open).toHaveBeenCalledWith(approval, "_blank");
-    for (const invalid of [
-      { source: {} }, { origin: "http://127.0.0.1:39722" },
-      { data: { type: "piik-app-approved", site: "https://another.example" } },
-      { data: { type: "other", site } }, { data: null },
-    ]) page.message(invalid);
-    expect(page.native.discoverNativeHealth).not.toHaveBeenCalled();
-    page.message();
-    page.message();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    complete({});
-    await settle();
-    expect(page.activateClient).toHaveBeenCalledOnce();
-    expect(page.onConnected).toHaveBeenCalledOnce();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.popup.closed).toBe(true);
-    expect(page.pending.current).toBeNull();
-    expect(page.native.discoverNativeConnect.mock.calls[0]![0].signal.aborted).toBe(true);
-    page.message();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-  });
-
-  it.each(["absent", "failed", "incompatible"])("does not activate from an approval message when health is %s", async result => {
-    const page = mount();
-    await page.openApproval();
-    if (result === "absent") page.native.discoverNativeHealth.mockResolvedValue(null);
-    else if (result === "incompatible") page.native.discoverNativeHealth.mockRejectedValue(new page.native.NativeCompatibilityError("incompatible"));
-    else page.native.discoverNativeHealth.mockRejectedValue(new Error("network unavailable"));
-    page.message();
-    await settle();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    expect(page.onConnected).not.toHaveBeenCalled();
-    expect(page.setState).toHaveBeenLastCalledWith(result === "incompatible" ? "incompatible" : "unavailable");
-    expect(page.popup.closed).toBe(true);
-    expect(page.pending.current).toBeNull();
-    page.native.discoverNativeHealth.mockResolvedValue(null);
-    await page.openApproval();
-    expect(page.window.open).toHaveBeenCalledTimes(2);
-    page.cleanup();
-  });
-
-  it("ignores a late healthy response after unmount and closes the popup", async () => {
-    const page = mount();
-    await page.openApproval();
-    page.native.discoverNativeHealth.mockClear();
-    let complete!: (health: object) => void;
-    page.native.discoverNativeHealth.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
-    page.message();
-    page.cleanup();
-    complete({});
-    await settle();
-    page.message();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    expect(page.onConnected).not.toHaveBeenCalled();
-    expect(page.popup.closed).toBe(true);
-    expect(page.native.discoverNativeHealth.mock.calls[0]![0].signal.aborted).toBe(true);
-    expect(page.setState).toHaveBeenLastCalledWith("approving");
-  });
-
-  it("never opens an approval page when discovery completes after unmount", async () => {
-    const page = mount();
-    let complete!: (selection: typeof selectedApp) => void;
-    page.native.discoverNativeConnect.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
-    const connecting = page.connect();
-    await settle();
-    page.cleanup();
-    complete(selectedApp);
-    await connecting;
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.activateClient).not.toHaveBeenCalled();
-  });
-
-  it("verifies authorization on return even when the approval message is unavailable", async () => {
-    const page = mount();
-    await page.openApproval();
-    page.native.discoverNativeHealth.mockClear();
-    page.window.dispatchEvent(new Event("focus"));
-    await settle();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.activateClient).toHaveBeenCalledOnce();
-    expect(page.onConnected).toHaveBeenCalledOnce();
-    expect(page.pending.current).toBeNull();
-    page.cleanup();
-  });
-
-  it("releases an unapproved closed window on focus and permits retry", async () => {
-    const page = mount();
-    await page.openApproval();
-    page.native.discoverNativeHealth.mockResolvedValue(null);
-    page.popup.closed = true;
-    page.window.dispatchEvent(new Event("focus"));
-    await settle();
-    expect(page.pending.current).toBeNull();
-    expect(page.setState).toHaveBeenLastCalledWith("idle");
-    page.message();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledTimes(2);
-    await page.openApproval();
-    expect(page.window.open).toHaveBeenCalledTimes(2);
-    page.cleanup();
-  });
-
-  it("verifies remembered activation without prompting and refreshes it on return", async () => {
-    const page = mount(true);
-    await settle();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledWith(expect.objectContaining({ waitForPermission: false }));
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.activateClient).not.toHaveBeenCalled();
-    page.native.discoverNativeHealth.mockResolvedValue(null);
-    page.window.dispatchEvent(new Event("focus"));
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("idle");
-    page.cleanup();
-  });
-
-  it("reflects another App entry's activation without needing a focus change", async () => {
-    const page = mount();
-    await settle();
-    expect(page.native.discoverNativeHealth).not.toHaveBeenCalled();
-    page.activateElsewhere();
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    expect(page.window.open).not.toHaveBeenCalled();
-    page.cleanup();
-    page.activateElsewhere();
-    await settle();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-  });
-
-  it("does not let an earlier health check overwrite a newer approval", async () => {
-    const page = mount(true);
-    let complete!: (health: object | null) => void;
-    page.native.discoverNativeHealth.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
-    await settle();
-    await page.openApproval();
-    expect(page.native.discoverNativeHealth.mock.calls[0]![0].signal.aborted).toBe(true);
-    page.message();
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    complete(null);
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("ready");
-    page.cleanup();
-  });
-});
-
-
-describe("initial App discovery", () => {
-  it("replaces a pending passive discovery with the explicit permission request", async () => {
-    const page = mount(false, "idle", false, true);
-    let finishPassive!: (value: null) => void;
-    page.native.discoverNativeConnect.mockImplementationOnce(() => new Promise(resolve => { finishPassive = resolve; }));
-    try {
-      await settle();
-      const passive = page.native.discoverNativeConnect.mock.calls[0]![0];
-      await page.connect();
-      expect(passive.signal.aborted).toBe(true);
-      expect(page.native.discoverNativeConnect.mock.calls.map(([options]) => options.waitForPermission)).toEqual([false, true]);
-      finishPassive(null);
-      await settle();
-      expect(page.setState).toHaveBeenLastCalledWith("approval");
-    } finally { page.cleanup(); }
-  });
-
-  it("checks and activates the discovered control port across launcher approval", async () => {
-    const page = mount();
-    page.native.discoverNativeHealth.mockImplementation(async options => {
-      if (options.port !== controlPort) return { port: 39723 };
-      return options.waitForPermission === false ? null : { port: controlPort };
-    });
-    try {
-      await page.openApproval();
-      expect(page.window.open).toHaveBeenCalledWith(approval, "_blank");
-      expect(page.onConnected).not.toHaveBeenCalled();
-      page.message();
-      await settle();
-      expect(page.native.discoverNativeHealth.mock.calls.map(([options]) => options.port)).toEqual([controlPort, controlPort]);
-      expect(page.activateClient).toHaveBeenCalledWith(controlPort);
-      expect(page.onConnected).toHaveBeenCalledOnce();
-    } finally { page.cleanup(); }
-  });
-
-  it("keeps automatic permission passive and waits only for an explicit connection", async () => {
-    const page = mount(false, "idle", false, true);
-    page.native.discoverNativeConnect.mockResolvedValue(null);
-    try {
-      await settle();
-      expect(page.native.discoverNativeConnect).toHaveBeenLastCalledWith(expect.objectContaining({ waitForPermission: false }));
-      await page.connect();
-      expect(page.native.discoverNativeConnect).toHaveBeenLastCalledWith(expect.objectContaining({ waitForPermission: true }));
-    } finally { page.cleanup(); }
-  });
-
-  it("keeps passive focus incompatibility idle while explicit connection shows recovery", async () => {
-    const page = mount(true);
-    const incompatible = new page.native.NativeCompatibilityError("incompatible");
-    page.native.discoverNativeHealth.mockRejectedValue(incompatible);
-    page.native.discoverNativeConnect.mockRejectedValue(incompatible);
-    try {
-      await settle();
-      page.window.dispatchEvent(new Event("focus"));
-      await settle();
-      expect(page.setState).toHaveBeenLastCalledWith("idle");
-      expect(page.showHelp).not.toHaveBeenCalled();
-      await page.connect();
-      expect(page.setState).toHaveBeenLastCalledWith("incompatible");
-      expect(page.showHelp).toHaveBeenCalled();
-    } finally { page.cleanup(); }
-  });
-
-  it("automatically verifies an approved App without opening another page", async () => {
-    const page = mount(true, "idle", false, true);
-    await settle();
-    expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
-    expect(page.onConnected).toHaveBeenCalledOnce();
-    expect(page.window.open).not.toHaveBeenCalled();
-    expect(page.showHelp).not.toHaveBeenCalled();
-    page.cleanup();
-  });
-
-  it("keeps unapproved discovery pending for the real approval click", async () => {
-    const page = mount(false, "idle", false, true);
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("approval");
-    expect(page.onConnected).not.toHaveBeenCalled();
-    expect(page.window.open).not.toHaveBeenCalled();
-    await page.connect();
-    expect(page.window.open).toHaveBeenCalledOnce();
-    page.cleanup();
-  });
-
-  it("uses a passive health check on return after failed remembered discovery and aborts a manual retry on unmount", async () => {
-    const page = mount(true, "idle", false, true);
-    page.native.discoverNativeConnect.mockResolvedValue(null);
-    await settle();
-    expect(page.setState).toHaveBeenLastCalledWith("idle");
-    page.window.dispatchEvent(new Event("focus"));
-    page.activateElsewhere();
-    await settle();
-    expect(page.native.discoverNativeConnect).toHaveBeenCalledOnce();
-    expect(page.native.discoverNativeHealth).toHaveBeenCalledOnce();
-    expect(page.native.discoverNativeHealth.mock.calls[0]?.[0]?.waitForPermission).toBe(false);
-    let signal: AbortSignal | undefined;
-    page.native.discoverNativeConnect.mockImplementationOnce(value => {
-      signal = value.signal;
-      return new Promise(() => {});
-    });
-    void page.connect();
-    await settle();
-    expect(page.native.discoverNativeConnect).toHaveBeenCalledTimes(2);
-    page.cleanup();
-    expect(signal?.aborted).toBe(true);
-  });
-
-  it.each([false, true])("automatic discovery stays idle; explicit failure keeps recovery guidance (incompatible: %s)", async incompatible => {
-    const page = mount(false, "idle", false, true);
-    page.native.discoverNativeConnect.mockImplementation(async () => {
-      if (incompatible) throw new page.native.NativeCompatibilityError("incompatible");
-      return null;
-    });
-    try {
-      await settle();
-      expect(page.setState).toHaveBeenLastCalledWith("idle");
-      expect(page.showHelp).not.toHaveBeenCalled();
-      await page.connect();
-      expect(page.setState).toHaveBeenLastCalledWith(incompatible ? "incompatible" : "unavailable");
-      expect(page.showHelp).toHaveBeenCalled();
-    } finally { page.cleanup(); }
-  });
-
-  it("an explicit approval click takes over the automatic attempt's failure feedback", async () => {
-    const page = mount(false, "idle", false, true);
-    try {
-      await settle();
-      expect(page.setState).toHaveBeenLastCalledWith("approval");
-      page.window.open.mockReturnValue(null);
-      await page.connect();
-      expect(page.setState).toHaveBeenLastCalledWith("unavailable");
-      expect(page.showHelp).toHaveBeenCalled();
-    } finally { page.cleanup(); }
-  });
+  expect(unavailable).not.toContain(t("en", "host.sourcePicker.failed"));
 });

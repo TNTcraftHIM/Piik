@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 const firstPaint = readFileSync(new URL("../index.html", import.meta.url), "utf8")
   .match(/<script>([\s\S]*?)<\/script>/)![1]!;
-const keys = ["piik:ui-lang", "piik:ui-mode", "piik:ui-theme"];
+const keys = ["piik:ui-lang", "piik:ui-theme"];
 
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
@@ -38,6 +38,25 @@ function browser(saved: string[] = [], blocked = false) {
 }
 
 describe("App presentation handoff authority", () => {
+  it("marks ordinary bookmark invitations as App launches and preserves their invitation", async () => {
+    const env = browser(["zh", "light"]);
+    const { clientLaunchURL, takeClientLaunchBootstrap, clientRuntimePort } = await import("../src/client/lib/app-launch");
+    env.page.location = new URL(clientLaunchURL("https://site.example/r?existing=1#room=owned-fixture&invite=fixture-key", {
+      lang: "en", theme: "dark", explicit: ["copy", "theme"],
+    }, 19481));
+    runInNewContext(firstPaint, { ...env.page, document: env.document, URLSearchParams, matchMedia: env.page.matchMedia });
+    expect(env.document.documentElement.dataset.theme).toBe("dark");
+    const presentation = takeClientLaunchBootstrap()!;
+    const themes = await import("../src/client/ui/theme");
+    const copy = await import("../src/client/ui/copy");
+    themes.initTheme(presentation.theme, presentation.explicit!.includes("theme"));
+    copy.applyLaunchCopy(presentation, presentation.explicit!.includes("copy"));
+    expect(env.saved()).toEqual(["en", "dark"]);
+    expect(clientRuntimePort()).toBe(19481);
+    expect(env.page.location.search).toBe("?existing=1");
+    expect(env.page.location.hash).toBe("#room=owned-fixture&invite=fixture-key");
+  });
+
   it.each([false, true])("activates the current page after approval, including blocked storage: %s", async (blocked) => {
     const env = browser([], blocked);
     const events = new EventTarget();
@@ -46,7 +65,7 @@ describe("App presentation handoff authority", () => {
       removeEventListener: events.removeEventListener.bind(events),
       dispatchEvent: events.dispatchEvent.bind(events),
     });
-    const { isClientActivated, activateClient, watchClientActivation } = await import("../src/client/lib/session");
+    const { isClientActivated, activateClient, watchClientActivation } = await import("../src/client/lib/app-launch");
     const changed = vi.fn();
     const release = watchClientActivation(changed);
     expect(isClientActivated()).toBe(false);
@@ -54,30 +73,30 @@ describe("App presentation handoff authority", () => {
     expect(isClientActivated()).toBe(true);
     expect(changed).toHaveBeenCalledOnce();
     expect(env.page.location.href).toBe("https://site.example/");
-    expect(env.values.get("piik:client-launch:v1")).toBe(blocked ? undefined : "1");
+    expect(env.values.get("piik:app-launch:v1")).toBe(blocked ? undefined : "1");
     release();
     activateClient();
     expect(changed).toHaveBeenCalledOnce();
   });
 
   it.each([
-    { name: "old launcher preserves saved choices", saved: ["zh", "vis", "dark"], fields: "", selection: "zh:true", theme: "dark", result: ["zh", "vis", "dark"] },
-    { name: "old launcher supplies only temporary first-use defaults", saved: [], fields: "", selection: "en:false", theme: "light", result: [null, null, null] },
-    { name: "explicit language keeps the destination theme", saved: ["zh", "vis", "dark"], fields: "copy", selection: "en:false", theme: "dark", result: ["en", "text", "dark"] },
-    { name: "explicit theme keeps the destination language and visual mode", saved: ["zh", "vis", "dark"], fields: "theme", selection: "zh:true", theme: "light", result: ["zh", "vis", "light"] },
-    { name: "both explicit domains replace saved choices", saved: ["zh", "vis", "dark"], fields: "copy,theme", selection: "en:false", theme: "light", result: ["en", "text", "light"] },
+    { name: "default handoff preserves saved choices", saved: ["zh", "dark"], fields: "", selection: "zh", theme: "dark", result: ["zh", "dark"] },
+    { name: "default handoff supplies only temporary first-use defaults", saved: [], fields: "", selection: "en", theme: "light", result: [null, null] },
+    { name: "explicit language keeps the destination theme", saved: ["zh", "dark"], fields: "copy", selection: "en", theme: "dark", result: ["en", "dark"] },
+    { name: "explicit theme keeps the destination language", saved: ["zh", "dark"], fields: "theme", selection: "zh", theme: "light", result: ["zh", "light"] },
+    { name: "both explicit domains replace saved choices", saved: ["zh", "dark"], fields: "copy,theme", selection: "en", theme: "light", result: ["en", "light"] },
   ])("$name", async ({ saved, fields, selection, theme, result }) => {
     const env = browser(saved);
-    env.page.location = new URL(`https://site.example/${fields ? `?piik-preferences=${fields}` : ""}#piik-client=1&piik-lang=en&piik-mode=text&piik-theme=light`);
+    env.page.location = new URL(`https://site.example/${fields ? `?piik-preferences=${fields}` : ""}#piik-app=1&piik-lang=en&piik-theme=light`);
     runInNewContext(firstPaint, { ...env.page, document: env.document, URLSearchParams, matchMedia: env.page.matchMedia });
     expect(env.document.documentElement.dataset.theme).toBe(theme);
     const copy = await import("../src/client/ui/copy");
     const themes = await import("../src/client/ui/theme");
-    const { takeClientLaunchBootstrap } = await import("../src/client/lib/session");
-    const presentation = takeClientLaunchBootstrap().presentation!;
+    const { takeClientLaunchBootstrap } = await import("../src/client/lib/app-launch");
+    const presentation = takeClientLaunchBootstrap()!;
     themes.initTheme(presentation.theme, presentation.explicit!.includes("theme"));
     copy.applyLaunchCopy(presentation, presentation.explicit!.includes("copy"));
-    function Selection() { const { lang, vis } = copy.useCopy(); return `${lang}:${vis}`; }
+    function Selection() { const { lang } = copy.useCopy(); return lang; }
     expect(renderToStaticMarkup(createElement(Selection))).toBe(selection);
     expect(env.document.documentElement.dataset.theme).toBe(theme);
     expect(env.saved()).toEqual(result);
@@ -85,11 +104,11 @@ describe("App presentation handoff authority", () => {
     expect(env.page.location.hash).toBe("");
   });
 
-  it("does not clear a saved dark theme on an old system-theme handoff", async () => {
-    const env = browser(["zh", "vis", "dark"]);
+  it("does not clear a saved dark theme on a default system-theme handoff", async () => {
+    const env = browser(["zh", "dark"]);
     const theme = await import("../src/client/ui/theme");
     theme.initTheme(null, false);
-    expect(env.saved()).toEqual(["zh", "vis", "dark"]);
+    expect(env.saved()).toEqual(["zh", "dark"]);
     expect(env.document.documentElement.dataset.theme).toBe("dark");
   });
 
@@ -98,59 +117,70 @@ describe("App presentation handoff authority", () => {
     const copy = await import("../src/client/ui/copy");
     const theme = await import("../src/client/ui/theme");
     theme.initTheme();
-    copy.setCopy({ lang: "zh", vis: true });
+    copy.setCopy({ lang: "zh" });
     theme.applyTheme("dark");
-    copy.applyLaunchCopy({ lang: "en", vis: false }, false);
+    copy.applyLaunchCopy({ lang: "en" }, false);
     theme.initTheme(null, false);
-    function Selection() { const { lang, vis } = copy.useCopy(); return `${lang}:${vis}`; }
-    expect(renderToStaticMarkup(createElement(Selection))).toBe("zh:true");
+    function Selection() { const { lang } = copy.useCopy(); return lang; }
+    expect(renderToStaticMarkup(createElement(Selection))).toBe("zh");
     expect(copy.hasCopyPreference()).toBe(true);
     expect(theme.currentThemePreference()).toBe("dark");
     expect(env.document.documentElement.dataset.theme).toBe("dark");
-    expect(env.saved()).toEqual([null, null, null]);
+    expect(env.saved()).toEqual([null, null]);
   });
 
-  it("keeps the old complete tuple and exact invitation fragment usable on old Sites", async () => {
+  it.each([undefined, "full", "minimal"] as const)("leaves the site's layout choice (%s) with the site", async saved => {
     const env = browser();
-    const { clientLaunchURL, takeClientLaunchBootstrap, readViewerRoute } = await import("../src/client/lib/session");
-    const grant = `${"a".repeat(21)}A`;
-    const target = new URL(clientLaunchURL(`https://site.example/r/9527?debug=1#piik-client=1&v=${grant}`, {
-      lang: "zh", vis: true, theme: "dark", explicit: ["copy", "theme"],
-    }, undefined, 39730));
-    const oldFragment = new URLSearchParams(target.hash.slice(1));
-    expect(oldFragment.get("piik-lang")).toBe("zh");
-    expect(oldFragment.get("piik-mode")).toBe("vis");
-    expect(oldFragment.get("piik-theme")).toBe("dark");
-    expect(target.searchParams.get("piik-client-port")).toBe("39730");
-    // The released reader removes only these keys before its exact #v= parser.
-    for (const key of ["piik-client", "client-access", "piik-lang", "piik-mode", "piik-theme"]) oldFragment.delete(key);
-    expect(oldFragment.toString()).toBe(`v=${grant}`);
+    const { readRoomPreferences, saveRoomPreferences } = await import("../src/client/lib/room-preferences");
+    if (saved) saveRoomPreferences({ roomLayout: saved });
+    const { clientLaunchURL } = await import("../src/client/lib/app-launch");
+    env.page.location = new URL(clientLaunchURL("https://site.example/#room=living", {
+      lang: "en", theme: null,
+    }));
+    expect(env.page.location.searchParams.has("piik-preferences")).toBe(false);
+    await import("../src/client/channel/bootstrap");
+    expect(readRoomPreferences("roomLayout")).toBe(saved);
+    expect(env.page.location.href).toBe("https://site.example/#room=living");
+  });
+
+  it("consumes presentation and runtime port while preserving the destination fragment", async () => {
+    const env = browser();
+    const { clientLaunchURL, takeClientLaunchBootstrap } = await import("../src/client/lib/app-launch");
+    const target = new URL(clientLaunchURL("https://site.example/?debug=1#piik-app=1&owner=room-owner", {
+      lang: "zh", theme: "dark", explicit: ["copy", "theme"],
+    }, 39730));
+    const fragment = new URLSearchParams(target.hash.slice(1));
+    expect(fragment.get("piik-lang")).toBe("zh");
+    expect(fragment.has("piik-mode")).toBe(false);
+    expect(fragment.get("piik-theme")).toBe("dark");
+    expect(target.searchParams.get("piik-app-port")).toBe("39730");
     env.page.location = target;
-    expect(takeClientLaunchBootstrap().presentation?.explicit).toEqual(["copy", "theme"]);
+    expect(takeClientLaunchBootstrap()?.explicit).toEqual(["copy", "theme"]);
     expect(env.page.location.search).toBe("?debug=1");
-    expect(readViewerRoute()).toEqual({ roomId: "9527", viewerGrant: grant });
+    expect(env.page.location.hash).toBe("#owner=room-owner");
   });
 
-  it.each(["39720", "39731", "NaN", "39721.5"])("ignores out-of-contract runtime ports: %s", async port => {
+  it.each(["0", "65536", "NaN", "39721.5"])("ignores invalid runtime ports: %s", async port => {
     const env = browser();
-    env.page.location = new URL(`https://site.example/?piik-client-port=${port}#piik-client=1`);
-    const { takeClientLaunchBootstrap, clientRuntimePort } = await import("../src/client/lib/session");
-    expect(takeClientLaunchBootstrap().launchedByClient).toBe(true);
+    env.page.location = new URL(`https://site.example/?piik-app-port=${port}#piik-app=1`);
+    const { takeClientLaunchBootstrap, clientRuntimePort, isClientActivated } = await import("../src/client/lib/app-launch");
+    expect(takeClientLaunchBootstrap()).toBeNull();
+    expect(isClientActivated()).toBe(true);
     expect(clientRuntimePort()).toBeNull();
     expect(env.page.location.href).toBe("https://site.example/");
-    expect(env.values.get("piik:client-launch:v1")).toBe("1");
+    expect(env.values.get("piik:app-launch:v1")).toBe("1");
   });
 
-  it("keeps an inline App selection when browser storage is unavailable", async () => {
+  it("keeps an explicit App port outside discovery range when storage is unavailable", async () => {
     const env = browser([], true);
     Object.assign(env.page, { sessionStorage: {
       getItem: () => { throw new Error("blocked"); },
       setItem: () => { throw new Error("blocked"); },
     } });
-    env.page.location = new URL("https://site.example/?piik-client-port=39730#piik-client=1");
-    const { takeClientLaunchBootstrap, clientRuntimePort, isClientActivated } = await import("../src/client/lib/session");
+    env.page.location = new URL("https://site.example/?piik-app-port=49152#piik-app=1");
+    const { takeClientLaunchBootstrap, clientRuntimePort, isClientActivated } = await import("../src/client/lib/app-launch");
     takeClientLaunchBootstrap();
-    expect(clientRuntimePort()).toBe(39730);
+    expect(clientRuntimePort()).toBe(49152);
     expect(isClientActivated()).toBe(true);
     expect(env.page.location.href).toBe("https://site.example/");
   });

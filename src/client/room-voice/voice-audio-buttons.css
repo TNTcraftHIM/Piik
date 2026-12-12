@@ -1,0 +1,2 @@
+/* The slashed glyph of a closed microphone or paused listening is red, as calling software draws it; the face stays neutral. */
+.lr-btn.is-voice-closed > .lr-glyph { color: var(--danger-ink); }

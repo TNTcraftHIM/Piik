@@ -69,7 +69,7 @@ function outboundReport(
 }
 
 describe("audio stats selection", () => {
-  it("uses the same fresh RTCP loss for voice and screen sound without inheriting replaced tracks", () => {
+  it("uses the receiver's last RTCP loss for voice and screen sound without inheriting replaced tracks", () => {
     const voicePrevious = createStatsAccumulator(), screenPrevious = createStatsAccumulator();
     const sample = (timestamp: number, feedbackTimestamp: number, track = "audio-a", fractionLost = 0.125) => {
       const report = outboundReport(timestamp, timestamp * 10, timestamp * 20);
@@ -87,7 +87,7 @@ describe("audio stats selection", () => {
     };
     expect(sample(1000, 900)).toBeNull();
     expect(sample(2000, 1900)).toBe(12.5);
-    expect(sample(3000, 1900)).toBeNull(); // Local polling is not a new RTCP report.
+    expect(sample(3000, 1900)).toBe(12.5); // What the receiver last reported stands until its next report.
     expect(sample(4000, 3900, "audio-b")).toBeNull(); // Reused feedback ID, different track.
     expect(sample(5000, 4900, "audio-b", 0.25)).toBe(25);
     expect(sample(6000, 5900, "audio-b", 0)).toBe(0);
@@ -150,28 +150,22 @@ describe("audio stats selection", () => {
 
     expect(sample(1_000, 10_000, 100_000, "audio-a")).toMatchObject({
       audioBitrateKbps: null,
-      audioCodecParameters: "stereo=1",
     });
     expect(sample(3_000, 50_000, 300_000, "audio-a")).toMatchObject({
       audioBitrateKbps: 160,
-      audioCodecParameters: "stereo=1",
     });
     expect(sample(5_000, 90_000, 340_000, "audio-b")).toMatchObject({
       audioBitrateKbps: null,
-      audioCodecParameters: "stereo=0",
     });
     expect(sample(7_000, 130_000, 380_000, "audio-b")).toMatchObject({
       audioBitrateKbps: 160,
-      audioCodecParameters: "stereo=0",
     });
     expect(sample(9_000, 170_000, 420_000, null)).toMatchObject({
       audioBitrateKbps: null,
       audioCodec: null,
-      audioCodecParameters: null,
     });
     expect(sample(11_000, 210_000, 460_000, "audio-b")).toMatchObject({
       audioBitrateKbps: null,
-      audioCodecParameters: "stereo=0",
     });
   });
 });

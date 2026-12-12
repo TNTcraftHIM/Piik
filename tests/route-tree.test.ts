@@ -1,512 +1,331 @@
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RouteTree } from "../src/client/components/living/RouteTree.tsx";
-import { Couch } from "../src/client/components/living/Couch.tsx";
+import { RouteGraph } from "../src/client/components/living/RouteGraph.tsx";
 import { participantColor } from "../src/client/components/living/participant-color.ts";
-import { topologyLayoutForWidth } from "../src/client/components/living/route-tree-layout.ts";
-import { labelParticipantSnapshot } from "../src/client/lib/viewer-presence.ts";
-import { setCopy } from "../src/client/ui/copy.ts";
-import { deriveParticipantStatus } from "../src/client/ui/media-status";
+import { routeGraphLayout, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
+import * as routeDrawing from "../src/client/components/living/route-graph-drawing.ts";
+import { routeGraphDrawing } from "../src/client/components/living/route-graph-drawing.ts";
+import { say, setCopy } from "../src/client/ui/copy.ts";
+import { mountReactDOM } from "./fixtures/react-dom.ts";
 
-afterEach(() => setCopy({ lang: "zh", vis: false }));
+afterEach(() => setCopy({ lang: "zh" }));
 
-it("keeps participant identity and actual Viewer readiness in their descriptions", () => {
-  setCopy({ lang: "en", vis: true });
-  const render = (view: "host" | "viewer") => renderToStaticMarkup(createElement(Couch, {
-    view,
-    host: { key: "host", name: "Host name", you: view === "host" },
-    entries: [{
-      key: "viewer", name: "Viewer name",
-      status: deriveParticipantStatus({ mediaReady: false, upstream: { kind: "none" } }, true), you: view === "viewer",
-    }],
-  }));
-  const hostView = render("host");
-  expect(hostView).toContain('aria-label="Host name, Host, you"');
-  expect(hostView).toContain('class="lr-pawn-led" data-tone="busy"');
-  const viewerView = render("viewer");
-  expect(viewerView).toContain('aria-label="Host name, Host"');
-  expect(viewerView).toContain('aria-label="Viewer name, you, Routing"');
-  expect(viewerView).not.toContain('class="lr-pawn-led"');
-  expect(viewerView).toContain('is-waiting');
-  setCopy({ vis: false });
-  const textMode = render("viewer");
-  expect(textMode).toContain('aria-label="Host name, Host"');
-  expect(textMode).toContain('aria-label="Viewer name, you, Routing"');
+function accessibleRoutes(html: string): string[] {
+  const list = html.split('</summary><ul>')[1].split("</ul>")[0];
+  return Array.from(list.matchAll(/<li>(.*?)<\/li>/gs), ([, item]) => item.replace(/<[^>]+>/g, ""));
+}
+
+/** How many of a drawing's lines pass through the inside of a card, each stretch walked a pixel at a time. */
+function linesThroughCards(drawing: ReturnType<typeof routeGraphDrawing>): number {
+  const areas = drawing.cards.flatMap(({ box, label }) => [box, label]);
+  return drawing.lines.filter(points => points.slice(1).some((to, index) => {
+    const from = points[index];
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y)));
+    return Array.from({ length: steps + 1 }, (_, step) => ({
+      x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps,
+    })).some(point => areas.some(box => point.x > box.left + .5 && point.x < box.right - .5
+      && point.y > box.top + .5 && point.y < box.bottom - .5));
+  })).length;
+}
+
+const endpoint = (person: string, number: number): RouteGraphNode => ({
+  id: `${person}-${number}`, label: person, identity: person, kind: "person", endpointLabel: `Connection ${number}`,
 });
+const joined = (from: string, to: string, more: Partial<RouteGraphEdge> = {}): RouteGraphEdge => ({ from, to, selected: true, ready: true, ...more });
 
-it.each([
-  ["zh", "房主", "你"],
-  ["en", "Host", "you"],
-] as const)("does not repeat the default Host name or invent presence in %s", (lang, name, self) => {
-  setCopy({ lang, vis: false });
-  const html = renderToStaticMarkup(createElement(Couch, {
-    view: "host", host: { key: "host", name, you: true }, entries: [],
-  }));
-  const comma = lang === "zh" ? "，" : ", ";
-  expect(html).toContain(`aria-label="${name}${comma}${self}"`);
-  expect(html).not.toContain(`${name}${comma}${name}`);
-  expect(html).not.toMatch(/Offline|离线|has-comic|tabindex="0"/);
-});
-
-describe("RouteTree", () => {
-  it("sorts every Viewer by stable peer identity", () => {
-    const { viewers } = labelParticipantSnapshot([
-      {
-        role: "viewer",
-        peerId: "viewer-z",
-        displayName: "Z",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer-a",
-        displayName: "A",
-        upstream: { kind: "none" },
-      },
-    ]);
-
-    expect(viewers.map((viewer) => viewer.peerId)).toEqual([
-      "viewer-a",
-      "viewer-z",
-    ]);
-  });
-
-  it("uses real-size narrow coordinates without compressing deep trees", () => {
-    const narrow = topologyLayoutForWidth(260);
-    const desktop = topologyLayoutForWidth(640);
-
-    expect(narrow).toEqual({
-      baseWidth: 260,
-      hostX: 65,
-      columnGap: 130,
-      rightLabelReserve: 65,
-      maxVisibleLabelCodePoints: 10,
-    });
-    expect(
-      narrow.hostX + narrow.columnGap + narrow.rightLabelReserve,
-    ).toBeLessThanOrEqual(narrow.baseWidth);
-    expect(
-      narrow.hostX + narrow.columnGap * 3 + narrow.rightLabelReserve,
-    ).toBeGreaterThan(narrow.baseWidth);
-    expect(desktop.baseWidth).toBe(640);
-    expect(desktop.hostX).toBe(210);
-    expect(desktop.columnGap).toBe(220);
-    expect(desktop.rightLabelReserve).toBe(210);
-  });
-
-  it("derives symmetric topology insets at every responsive width", () => {
-    for (const width of [260, 390, 520, 640]) {
-      const layout = topologyLayoutForWidth(width);
-      expect(layout.hostX).toBe(layout.rightLabelReserve);
-      expect(
-        layout.hostX * 2 + layout.columnGap,
-      ).toBe(layout.baseWidth);
-    }
-  });
-
-  it("keeps topology geometry continuous across the former viewport breakpoint", () => {
-    const atBreakpoint = topologyLayoutForWidth(640);
-    const afterBreakpoint = topologyLayoutForWidth(641);
-
-    expect(afterBreakpoint).toEqual(atBreakpoint);
-    expect(topologyLayoutForWidth(390).baseWidth).toBe(390);
-  });
-
-  it("disambiguates names without exposing complete peer IDs", () => {
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: "host_private_123456",
-        displayName: "Same",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_private_root_654321",
-        displayName: "Same",
-        upstream: { kind: "peer", peerId: "host_private_123456" },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_private_child_456789",
-        displayName: "Friend A",
-        upstream: { kind: "peer", peerId: "viewer_private_root_654321" },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_private_sfu_789012",
-        displayName: "Friend B",
-        upstream: { kind: "sfu" },
-        mediaReady: true,
-      },
-    ]);
-
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-      }),
-    );
-
-    expect(html).toContain("Same (123456)");
-    expect(html).toContain("Same (654321)");
-    expect(html).toContain("Friend A");
-    expect(html).toContain("Friend B");
-    expect(html).not.toContain("host_private_123456");
-    expect(html).not.toContain("viewer_private_root_654321");
-    expect(html).not.toContain("viewer_private_child_456789");
-    expect(html).not.toContain("viewer_private_sfu_789012");
-  });
-
-  it("compacts long visible labels while preserving duplicate suffixes", () => {
-    const longChinese = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯";
-    const longEnglish = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: "host_private_111111",
-        displayName: longChinese,
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_private_123456",
-        displayName: longEnglish,
-        upstream: { kind: "peer", peerId: "host_private_111111" },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_private_654321",
-        displayName: longEnglish,
-        upstream: { kind: "peer", peerId: "host_private_111111" },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_private_999999",
-        displayName: `${longChinese}尾`,
-        upstream: { kind: "peer", peerId: "host_private_111111" },
-        mediaReady: true,
-      },
-    ]);
-
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-      }),
-    );
-    const visibleLabels = [...html.matchAll(/<span class="lr-route-label[^>]*>([^<]*)<\/span>/g)].map(
-      (match) => match[1]!,
-    );
-    const firstDuplicate = visibleLabels.find((label) =>
-      label.endsWith(" (123456)"),
-    );
-    const secondDuplicate = visibleLabels.find((label) =>
-      label.endsWith(" (654321)"),
-    );
-
-    expect(firstDuplicate).toBeDefined();
-    expect(secondDuplicate).toBeDefined();
-    expect(Array.from(firstDuplicate!).length).toBeLessThanOrEqual(16);
-    expect(Array.from(secondDuplicate!).length).toBeLessThanOrEqual(16);
-    expect(visibleLabels.some((label) => label.endsWith("…"))).toBe(true);
-    expect(html).toContain(`${longEnglish} (123456)`);
-    expect(html).toContain(`${longEnglish} (654321)`);
-    expect(html).toContain(`${longChinese}尾`);
-    expect(html).not.toContain("viewer_private_123456");
-    expect(html).not.toContain("viewer_private_654321");
-  });
-
-  it("keeps participant data labels visible in visual mode", () => {
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: "host_abc12345",
-        displayName: "Alice",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_def67890",
-        displayName: "Bob",
-        upstream: { kind: "peer", peerId: "host_abc12345" },
-        mediaReady: true,
-      },
-    ]);
-    setCopy({ lang: "en", vis: true });
-
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-      }),
-    );
-
-    expect(html).toContain(">Alice</span>");
-    expect(html).toContain(">Bob</span>");
-    expect(html).not.toContain("<title");
-  });
-
-  it("preserves emoji nicknames that resemble a default role label", () => {
-    const hostPeerId = "host-abc123";
-    const viewerPeerId = "viewer-def456";
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: hostPeerId,
-        displayName: "🎮 (abc123)",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: viewerPeerId,
-        displayName: "👤 (def456)",
-        upstream: { kind: "peer", peerId: hostPeerId },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "viewer-custom789",
-        displayName: "👤-custom",
-        upstream: { kind: "peer", peerId: hostPeerId },
-        mediaReady: true,
-      },
-    ]);
-
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-      }),
-    );
-
-    expect(html).toContain(">🎮 (abc123)</span>");
-    expect(html).toContain(">👤 (def456)</span>");
-    expect(html).toContain(">👤-custom</span>");
-    expect(html).not.toContain(">abc123</span>");
-    expect(html).not.toContain(">def456</span>");
-    expect(html).toContain("scale(0.82)");
-  });
-
-  it("uses the Host identity color in the topology", () => {
-    const hostPeerId = "host-color-identity";
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId,
-        hostLabel: "Host",
-        viewers: [],
-      }),
-    );
-
-    expect(html).toContain(participantColor(hostPeerId));
-    expect(html).not.toContain('fill="var(--couch)"');
-  });
-
-  it("fits a one-Viewer topology inside a narrow container", () => {
-    const hostName = "这是一个合法的二十四字中文分享者显示名称甲乙丙丁";
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: "host_mobile",
-        displayName: hostName,
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer_mobile",
-        displayName: "Mobile Viewer",
-        upstream: { kind: "peer", peerId: "host_mobile" },
-        mediaReady: true,
-      },
-    ]);
-
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-      }),
-    );
-    const visibleLabels = [...html.matchAll(/<span class="lr-route-label[^>]*>([^<]*)<\/span>/g)].map(
-      (match) => match[1]!,
-    );
-
-    expect(html).toContain('viewBox="0 0 640 ');
-    expect(html).toContain('style="width:100%;max-width:880px"');
-    expect(html).not.toContain("min-width:640px");
-    expect(html).toContain('tabindex="0"');
-    expect(visibleLabels).toContain("这是一个合法的二十四字中文分享…");
-    expect(html).toContain(hostName);
-  });
-
-  it("distinguishes ready, pending, and selected viewers", () => {
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: "host",
-        displayName: "Host",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "ready",
-        displayName: "Ready",
-        upstream: { kind: "peer", peerId: "host" },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "awaiting-media",
-        displayName: "Awaiting media",
-        upstream: { kind: "peer", peerId: "host" },
-      },
-      {
-        role: "viewer",
-        peerId: "pending",
-        displayName: "Pending",
-        upstream: { kind: "none" },
-      },
-    ]);
-
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-        selectedPeerId: "awaiting-media",
-      }),
-    );
-
-    expect(html).toContain('class="lr-route-edge is-p2p"');
-    expect(html).toContain('class="lr-route-edge is-p2p is-pending"');
-    expect(html).toContain('class="lr-route-edge is-pending"');
-    expect(html).toContain(
-      'class="lr-route-node is-pending is-selected"',
-    );
-    expect(html).toContain(
-      'class="lr-route-selection" x="1" y="2" width="38" height="46" rx="8"',
-    );
-    expect(html).toContain("Awaiting media");
-    expect(html).toContain("← Host");
-  });
-
-  it("exposes only authorized topology nodes as detail controls", () => {
-    const { host, viewers } = labelParticipantSnapshot([
-      {
-        role: "host",
-        peerId: "host",
-        displayName: "Host",
-        upstream: { kind: "none" },
-      },
-      {
-        role: "viewer",
-        peerId: "viewer-a",
-        displayName: "Alice",
-        upstream: { kind: "peer", peerId: "host" },
-        mediaReady: true,
-      },
-      {
-        role: "viewer",
-        peerId: "viewer-b",
-        displayName: "Bob",
-        upstream: { kind: "peer", peerId: "host" },
-        mediaReady: true,
-      },
-    ]);
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-        selectablePeerIds: ["viewer-b"],
-        onSelectPeer: () => undefined,
-      }),
-    );
-
-    expect(html.match(/class="lr-route-hit"/g)).toHaveLength(1);
-    expect(html).toContain('<button class="lr-route-hit" type="button"');
-    expect(html).toContain('aria-label="Bob · 连接详情"');
-    expect(html).not.toContain('aria-label="Alice · 连接详情"');
-  });
-
-  it("keeps truncated Host, unselectable and pending names in visible tooltip targets", () => {
-    const name = "这是一个需要完整查看而不是只能读省略号的参与者名字";
-    const html = renderToStaticMarkup(createElement(RouteTree, { pictureActive: true,
-      hostPeerId: "host", hostLabel: `${name}房主`,
-      viewers: labelParticipantSnapshot([
-        { role: "viewer", peerId: "ready", displayName: `${name}观众`, upstream: { kind: "peer", peerId: "host" }, mediaReady: true },
-        { role: "viewer", peerId: "pending", displayName: `${name}等待`, upstream: { kind: "none" } },
-      ]).viewers,
-      selectablePeerIds: ["pending"], onSelectPeer: () => undefined,
-    }));
-    const targets = [...html.matchAll(/<foreignObject[^>]*>(.*?)<\/foreignObject>/g)].map(match => match[1]!);
-    expect(targets).toHaveLength(3);
-    for (const [index, suffix] of ["房主", "观众", "等待"].entries()) {
-      // The hidden topology list retains every full identity before client
-      // layout measures clipping; generic static spans must not be named.
-      expect(html).toContain(`${name}${suffix}`);
-      if (index === 2) expect(targets[index]).toContain(`aria-label="${name}${suffix} · 连接详情"`);
-      else expect(targets[index]).not.toContain("aria-label=");
-      expect(targets[index]).toMatch(/class="lr-route-label lr-route-name[^>]*>[^<]*…<\/span>/);
-      expect(targets[index]).toContain('popover="manual"');
-      expect(targets[index]).not.toContain("data-comic-motion");
-    }
-    expect(targets[0]).not.toContain("<button");
-    expect(targets[1]).not.toContain("<button");
-    expect(targets[2]).toContain('<button class="lr-route-hit"');
-    expect(targets[2]).toContain('class="lr-route-label lr-route-name is-pending"');
-  });
-
-  it("keeps every person and parent edge in a full-room relay chain within the panel", () => {
-    const participants = [
-      {
-        role: "host" as const,
-        peerId: "host",
-        displayName: "Host",
-        upstream: { kind: "none" as const },
-      },
-      ...Array.from({ length: 20 }, (_, index) => ({
-        role: "viewer" as const,
-        peerId: `viewer-${index}`,
-        displayName: `Viewer ${index}`,
-        upstream: {
-          kind: "peer" as const,
-          peerId: index === 0 ? "host" : `viewer-${index - 1}`,
-        },
-        mediaReady: true as const,
-      })),
+describe("RouteGraph", () => {
+  it.each([260, 390, 640, 1500])("draws no line through any card at %i wide, whatever it joins", width => {
+    const person = (id: string): RouteGraphNode => ({ id, label: id });
+    const rooms: [string, RouteGraphNode[], string | null, RouteGraphEdge[]][] = [
+      ["a room's connections", ["ada", "bo", "cy", "dee", "eli", "fay"].map(person), null, []],
+      ["a picture's paths", ["host", "nori", "kiki", "rin", "sol"].map(person), "host", [
+        joined("host", "nori"), joined("nori", "kiki"), joined("kiki", "rin"), joined("host", "sol"),
+        joined("rin", "host"), joined("host", "rin", { selected: false, ready: false }),
+        joined("sol", "nori", { selected: false, ready: false })]],
     ];
-    const { host, viewers } = labelParticipantSnapshot(participants);
-    const html = renderToStaticMarkup(
-      createElement(RouteTree, { pictureActive: true,
-        hostPeerId: host?.peerId ?? null,
-        hostLabel: host?.label ?? "Host",
-        viewers,
-      }),
-    );
-    const width = Number(html.match(/viewBox="0 0 (\d+) /)?.[1]);
+    for (const [name, nodes, root, given] of rooms) {
+      const edges = given.length ? given : nodes.flatMap((node, index) => [1, 2].map(step =>
+        joined(node.id, nodes[(index + step) % nodes.length].id, { ready: step === 1 })));
+      const drawing = routeGraphDrawing(nodes, root, edges, width);
+      expect(drawing.lines, name).toHaveLength(edges.length);
+      expect(linesThroughCards(drawing), `${name}: lines through a card`).toBe(0);
+      // Every line ends on the edge of the card it joins, not inside it and not short of it.
+      for (const [index, points] of drawing.lines.entries()) {
+        for (const [end, id] of [[points[0], edges[index].from], [points[points.length - 1], edges[index].to]] as const) {
+          const { box } = drawing.cards.find(card => card.person.id === id)!;
+          const onEdge = Math.min(Math.abs(end.x - box.left), Math.abs(end.x - box.right), Math.abs(end.y - box.top), Math.abs(end.y - box.bottom));
+          expect(onEdge, `${name}: ${edges[index].from} to ${edges[index].to}`).toBeLessThan(.01);
+        }
+      }
+      expect(Math.max(...drawing.lines.flat().map(point => point.x))).toBeLessThanOrEqual(drawing.width);
+      expect(Math.min(...drawing.lines.flat().flatMap(point => [point.x, point.y]))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...drawing.lines.flat().map(point => point.y))).toBeLessThanOrEqual(drawing.height);
+    }
+  });
 
-    expect(width).toBe(640);
-    expect(html).toContain('class="lr-route is-outline"');
-    expect(html).not.toContain("max-width:none");
-    expect(html.match(/class="lr-route-edge is-p2p"/g)).toHaveLength(20);
-    expect(html.match(/class="lr-person"/g)).toHaveLength(21);
-    const points = [...html.matchAll(/class="lr-route-node[^\"]*" transform="translate\(([\d.]+), ([\d.]+)\)/g)]
-      .map((match) => ({ x: Number(match[1]), y: Number(match[2]) }));
-    expect(new Set(points.map((point) => point.y)).size).toBe(21);
-    expect(points.every((point) => point.x >= 0 && point.x + 40 < width)).toBe(true);
-    for (let index = 0; index < 20; index++) {
-      expect(html).toContain(`Viewer ${index} ← ${index === 0 ? "Host" : `Viewer ${index - 1}`}`);
+  it("draws no line through any card in rooms of every size, and prepares nothing for a room without lines", () => {
+    const person = (id: string): RouteGraphNode => ({ id, label: id });
+    for (const width of [260, 390, 640, 1500]) {
+      for (const count of [2, 5, 13, 34]) {
+        const nodes = Array.from({ length: count }, (_, index) => person(`p${index}`));
+        for (const steps of [[1, 2], [1, 3, 7]]) {
+          const edges = nodes.flatMap((node, index) => steps.map(step => joined(node.id, nodes[(index + step) % nodes.length].id)))
+            .filter(edge => edge.from !== edge.to);
+          const drawing = routeGraphDrawing(nodes, null, edges, width);
+          expect(linesThroughCards(drawing), `${width} wide, ${count} people, steps ${steps}`).toBe(0);
+        }
+      }
+    }
+    // A hundred and twenty-eight people and no line: the cards are placed and no line's work is done.
+    const crowd = routeGraphDrawing(Array.from({ length: 128 }, (_, index) => person(`p${index}`)), null, [], 390);
+    expect([crowd.cards.length, crowd.lines.length]).toEqual([128, 0]);
+  });
+
+  it("lays out the selected parent while retaining both real candidate edges", () => {
+    const nodes = [
+      { id: "source", label: "Source" }, { id: "relay", label: "Relay" },
+      { id: "viewer", label: "Viewer" }, { id: "helper", label: "Other relay" },
+    ];
+    const edges = [
+      { from: "helper", to: "viewer", selected: false, ready: true },
+      { from: "source", to: "helper", selected: false, ready: false },
+      { from: "source", to: "relay", selected: true, ready: true },
+      { from: "relay", to: "viewer", selected: true, ready: true },
+    ];
+    const layout = routeGraphLayout(nodes, "source", edges, 640);
+    expect(layout.points.get("viewer")!.x).toBeGreaterThan(layout.points.get("relay")!.x);
+    expect(layout.points.get("helper")!.x).toBe(layout.points.get("relay")!.x);
+    const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges }));
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(4);
+    expect(html.match(/class="lr-route-edge is-p2p is-pending"/g)).toHaveLength(2);
+    expect(html.match(/class="lr-route-edge is-p2p"/g)).toHaveLength(2);
+    const viewerRoutes = accessibleRoutes(html).find(item => item.startsWith("Viewer ←"));
+    expect(viewerRoutes).toContain("← Relay ·");
+    expect(viewerRoutes).toContain("← Other relay ·");
+    expect(html).not.toContain("SFU");
+  });
+
+  it("keeps distinct connection labels under one participant identity and color", () => {
+    const nodes = [{ id: "source", label: "Source", owner: true },
+      { id: "desk", label: "Friend", identity: "friend-user", kind: "person" as const, endpointLabel: "Connection 1" },
+      { id: "phone", label: "Friend", identity: "friend-user", kind: "person" as const, endpointLabel: "Connection 2", you: true }];
+    const edges = [{ from: "source", to: "desk", selected: true, ready: true },
+      { from: "desk", to: "phone", selected: true, ready: true }];
+    const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges }));
+    expect(html.match(/class="c3-route-card"/g)).toHaveLength(2);
+    expect(html.split(participantColor("friend-user"))).toHaveLength(2);
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(1);
+    expect(html).toContain("Connection 2");
+    expect(html).toContain('tabindex="0"');
+  });
+
+  it("keeps opposite directions and requires each selected picture hop in one direction to be ready", () => {
+    const nodes = [endpoint("ada", 1), endpoint("ada", 2), endpoint("bo", 1)];
+    const edges = [
+      joined("ada-1", "bo-1"),
+      joined("ada-2", "bo-1", { ready: false }),
+      joined("bo-1", "ada-1"),
+    ];
+    const [outbound, inbound] = routeGraphDrawing([nodes[0], nodes[2]], "ada-1", [edges[0], edges[2]], 640).lines;
+    expect(outbound[0]).not.toEqual(inbound.at(-1));
+    expect(outbound.at(-1)).not.toEqual(inbound[0]);
+    for (const ordered of [edges, [...edges].reverse()]) {
+      const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "ada-1", edges: ordered }));
+      expect(html.match(/class="lr-route-edge /g)).toHaveLength(2);
+      expect(html.match(/class="lr-route-edge is-p2p is-pending"/g)).toHaveLength(1);
+    }
+  });
+  it("keeps a deep graph and its pending alternative inside the narrow outline", () => {
+    const nodes: RouteGraphNode[] = Array.from({ length: 21 }, (_, index) => ({ id: `${index}`, label: `Person ${index}` }));
+    const edges: RouteGraphEdge[] = nodes.slice(1).map((node, index) => ({ from: `${index}`, to: node.id, selected: true, ready: true }));
+    nodes.push({ id: "helper", label: "New App" });
+    edges.push({ from: "0", to: "helper", selected: false, ready: false },
+      { from: "helper", to: "20", selected: false, ready: false });
+    const layout = routeGraphLayout(nodes, "0", edges, 260);
+    expect(layout.outline).toBe(true);
+    expect(layout.width).toBe(260);
+    expect(new Set([...layout.points.values()].map(point => point.y)).size).toBe(nodes.length);
+    expect([...layout.points.values()].every(point => point.x >= 0 && point.x + 40 < layout.width)).toBe(true);
+    const html = renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "0", edges }));
+    expect(html.match(/class="lr-route-edge /g)).toHaveLength(edges.length);
+    expect(html).not.toMatch(/NaN|undefined/);
+  });
+
+  it("keeps the forwarding service's actual edges and their readiness without widening the panel", () => {
+    const nodes = [{ id: "host", label: "Host", owner: true }, { id: "sfu", label: "SFU", kind: "sfu" as const },
+      { id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" }];
+    const edges: RouteGraphEdge[] = [{ from: "host", to: "sfu", selected: true, ready: true, route: "sfu" },
+      ...["a", "b", "c"].map(to => ({ from: "sfu", to, selected: true, ready: false, route: "sfu" as const }))];
+    const render = () => renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "host", edges }));
+    const pending = render();
+    expect(pending.match(/class="lr-route-edge is-sfu"/g)).toHaveLength(1);
+    expect(pending.match(/class="lr-route-edge is-sfu is-pending"/g)).toHaveLength(3);
+    edges[1].ready = edges[2].ready = true;
+    const html = render();
+    expect(html).toContain('viewBox="0 0 640 ');
+    expect(html.match(/data-service="true"/g)).toHaveLength(1);
+    expect(html.match(/class="lr-route-edge is-sfu"/g)).toHaveLength(3);
+    expect(html.match(/class="lr-route-edge is-sfu is-pending"/g)).toHaveLength(1);
+  });
+
+  it("keeps people and names clear of links and uses direct paths where possible across desktop and mobile", () => {
+    const assertDisjoint = (label: string, drawing: ReturnType<typeof routeGraphDrawing>) => {
+      const areas = drawing.cards.flatMap(({ box, label }) => [box, label]);
+      for (const [i, a] of areas.entries()) {
+        expect(a.left >= 0 && a.right <= drawing.width && a.top >= 0 && a.bottom <= drawing.height, label).toBe(true);
+        const overlaps = areas.slice(i + 1).some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+        expect(overlaps, label + ": overlapping names or people").toBe(false);
+      }
+      for (const [edgeIndex, points] of drawing.lines.entries()) {
+        expect(points.length, `${label}: edge ${edgeIndex} points`).toBeGreaterThanOrEqual(2);
+      }
+      expect(linesThroughCards(drawing), `${label}: lines through cards`).toBe(0);
+    };
+
+    const roomNodes: RouteGraphNode[] = ["self", "friend", "guest", "host"].map(id => ({ id, label: id }));
+    const roomEdges: RouteGraphEdge[] = [joined("self", "host"), joined("friend", "host"), joined("friend", "self")];
+    for (const width of [337, 640]) {
+      const drawing = routeGraphDrawing(roomNodes, null, roomEdges, width);
+      assertDisjoint(`room-${width}`, drawing);
+      expect(drawing.lines.map(line => line.length)).toEqual([2, 2, 2]);
+      expect(drawing.lines[0][0]).not.toEqual(drawing.lines[2][drawing.lines[2].length - 1]);
+    }
+
+    const fanNodes: RouteGraphNode[] = [
+      { id: "host", label: "Host", owner: true },
+      { id: "sfu", label: "SFU", kind: "sfu" },
+      { id: "a", label: "A" }, { id: "b", label: "B" }, { id: "c", label: "C" },
+    ];
+    const fanEdges: RouteGraphEdge[] = [
+      joined("host", "sfu", { route: "sfu" }),
+      joined("sfu", "a", { route: "sfu" }),
+      joined("sfu", "b", { route: "sfu" }),
+      joined("sfu", "c", { route: "sfu" }),
+    ];
+    const fanDesktop = routeGraphDrawing(fanNodes, "host", fanEdges, 640);
+    assertDisjoint("fan-desktop", fanDesktop);
+    const byId = new Map(fanDesktop.cards.map(card => [card.person.id, card]));
+    expect(byId.get("host")!.box.top).toBe(byId.get("sfu")!.box.top);
+    expect(byId.get("sfu")!.box.top).toBe(byId.get("b")!.box.top);
+    expect(fanDesktop.lines[0]).toHaveLength(2);
+    expect(fanDesktop.lines[1]).toHaveLength(2);
+    for (const width of [260, 337, 640]) {
+      const fan = routeGraphDrawing(fanNodes, "host", fanEdges, width);
+      assertDisjoint(`fan-${width}`, fan);
+      expect(new Set(fan.lines.slice(1).map(([start]) => start.y)).size).toBe(3);
+    }
+
+    const chainNodes: RouteGraphNode[] = [
+      { id: "host", label: "Momo", owner: true },
+      { id: "sfu", label: "SFU", kind: "sfu" },
+      { id: "self", label: "Nori", you: true },
+      { id: "friend", label: "Kiki" },
+    ];
+    const chainEdges: RouteGraphEdge[] = [
+      joined("host", "sfu", { route: "sfu" }),
+      joined("sfu", "self", { route: "sfu" }),
+      joined("self", "friend"),
+    ];
+    assertDisjoint("chain-mobile", routeGraphDrawing(chainNodes, "host", chainEdges, 337));
+    assertDisjoint("chain-desktop", routeGraphDrawing(chainNodes, "host", chainEdges, 640));
+
+    const denseNodes = Array.from({ length: 34 }, (_, i) => ({ id: `p${i}`, label: `P${i}` }));
+    const denseEdges = denseNodes.flatMap((node, i) => [1, 3, 7].map(step => joined(node.id, denseNodes[(i + step) % denseNodes.length].id)));
+    for (const width of [260, 390, 640, 1500]) {
+      assertDisjoint(`dense-${width}`, routeGraphDrawing(denseNodes, null, denseEdges, width));
+    }
+
+    // Single layout owner: routeGraphDrawing card centers come directly from routeGraphLayout.
+    const layout = routeGraphLayout(fanNodes, "host", fanEdges, 640);
+    for (const card of fanDesktop.cards) {
+      const point = layout.points.get(card.person.id)!;
+      expect(card.x).toBe(point.x);
+      expect((card.box.top + card.box.bottom) / 2).toBeCloseTo(point.y, 1);
+    }
+
+    // Mixed connected/pending SFU fan-out paints pending branches before confirmed branches.
+    const mixedEdges: RouteGraphEdge[] = [
+      joined("host", "sfu", { route: "sfu" }),
+      joined("sfu", "a", { route: "sfu", ready: true }),
+      joined("sfu", "b", { route: "sfu", ready: false }),
+      joined("sfu", "c", { route: "sfu", ready: true }),
+    ];
+    const mixedHtml = renderToStaticMarkup(createElement(RouteGraph, { nodes: fanNodes, rootId: "host", edges: mixedEdges }));
+    const pendingPos = mixedHtml.indexOf('class="lr-route-edge is-sfu is-pending"');
+    const confirmedPos = mixedHtml.indexOf('class="lr-route-edge is-sfu"');
+    expect(pendingPos).toBeGreaterThan(-1);
+    expect(confirmedPos).toBeGreaterThan(pendingPos);
+  });
+
+  it("decouples transient hover and keyboard focus emphasis from layout and announces keyboard selection", async () => {
+    const nodes: RouteGraphNode[] = [
+      { id: "host", label: "Momo", owner: true },
+      { id: "self", label: "Nori", you: true },
+      { id: "friend", label: "Kiki" },
+    ];
+    const edges: RouteGraphEdge[] = [joined("host", "self"), joined("self", "friend")];
+    const drawSpy = vi.spyOn(routeDrawing, "routeGraphDrawing");
+    const { root, container, dispatch } = mountReactDOM();
+    const dispatchRoot = (type: string, target: unknown, relatedTarget: unknown = null) => {
+      const listener = vi.mocked(container.addEventListener).mock.calls
+        .find(([name, , capture]) => name === type && !capture)![1] as (event: object) => void;
+      listener({ type, target, relatedTarget, button: 0 });
+    };
+    try {
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges })));
+      const initialCalls = drawSpy.mock.calls.length;
+      const route = container.getElementsByTagName("div")[0];
+      const svg = container.getElementsByTagName("svg")[0];
+      const status = Array.from(container.getElementsByTagName("span"))
+        .find(span => span.getAttribute("role") === "status")!;
+      const nodeGroups = Array.from(container.getElementsByTagName("g"))
+        .filter(group => group.getAttribute("class") === "c3-route-node");
+      expect(status).toBeDefined();
+      expect(status.getAttribute("aria-live")).toBe("polite");
+      expect(status.getAttribute("aria-atomic")).toBe("true");
+      expect(status.textContent).toBe("");
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
+
+      await act(() => dispatch("keydown", route, "ArrowRight"));
+      const firstAnnouncement = status.textContent;
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(firstAnnouncement).toBe(`Momo · ${say("channel.user.roomOwner")} → Nori · ${say("state.route.p2p")}`);
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      await act(() => dispatch("keydown", route, "ArrowRight"));
+      const secondAnnouncement = status.textContent;
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(secondAnnouncement).toBe(`Nori · ${say("channel.user.you")} ← Momo · ${say("state.route.p2p")}, → Kiki · ${say("state.route.p2p")}`);
+      expect(secondAnnouncement).not.toBe(firstAnnouncement);
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      // Stray pointer leave off the SVG must not clobber active keyboard emphasis.
+      await act(() => dispatchRoot("mouseout", svg, null));
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(status.textContent).toBe(secondAnnouncement);
+
+      await act(() => dispatch("keydown", route, "Escape"));
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
+      expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      // Pointer hover highlights visually while keeping the live status silent.
+      await act(() => dispatchRoot("mouseover", nodeGroups[0], null));
+      expect(svg.getAttribute("data-focus-active")).toBe("true");
+      expect(nodeGroups[0].getAttribute("data-active")).toBe("true");
+      expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      await act(() => dispatchRoot("mouseout", nodeGroups[0], null));
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
+      expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+    } finally {
+      await act(() => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
     }
   });
 });

@@ -1,7 +1,9 @@
 import type { BrowserCaptureSource } from "./quality";
 import { audioInputConstraints } from "./audio-capture";
 import { MicrophoneInput } from "./microphone-input";
-import { acquireMediaStream } from "./capture-stream";
+import { acquireUserMedia } from "./capture-stream";
+import { waitForConnectionOperation } from "../webrtc/connection-operation";
+import { debugOperation } from "../lib/debug";
 
 export interface CommentaryInput { deviceId: string; volume: number; voiceProcessing: boolean }
 
@@ -26,39 +28,42 @@ export class HostAudio {
   get sourceKind(): BrowserCaptureSource { return this.kind; }
   get sourceAudioAvailable(): boolean { return this.source.getAudioTracks().some(track => track.readyState === "live"); }
   get audioAvailable(): boolean { return this.sourceAudioAvailable || this.microphone !== null; }
-  get commentaryAvailable(): boolean { return this.context !== null && this.destination !== null; }
-  private output(): MediaStream {
-    return this.destination ? new MediaStream([...this.source.getVideoTracks(), ...this.destination.stream.getAudioTracks()]) : this.source;
+  get outputGainAvailable(): boolean { return this.context !== null && this.destination !== null; }
+  get microphoneEnabled(): boolean { return this.microphone !== null; }
+  output(volume = this.volume): MediaStream {
+    if (volume !== this.volume) {
+      this.volume = volume;
+      if (this.gain) this.gain.gain.value = volume;
+    }
+    if (this.destination) return new MediaStream([...this.source.getVideoTracks(), ...this.destination.stream.getAudioTracks()]);
+    // An unavailable mixer can pass through unity gain. Keep other levels off the raw transport.
+    return volume === 1 || !this.sourceAudioAvailable ? this.source : new MediaStream(this.source.getVideoTracks());
   }
-  // Install one audio track before publishing, even when the selected picture
-  // has no sound. Input changes never replace the transport's output track.
-  async start(signal?: AbortSignal): Promise<MediaStream> {
-    signal?.throwIfAborted();
-    let abort: (() => void) | undefined;
+  // Use the source-selection gesture while the system picker is opening.
+  static activate(): AudioContext | null {
     try {
-      const context = this.context = new AudioContext();
+      const context = new AudioContext();
+      void context.resume().catch(() => {});
+      return context;
+    } catch { return null; }
+  }
+  // A running graph keeps the same output track as inputs change.
+  start(context: AudioContext | null = HostAudio.activate()): MediaStream {
+    const complete = debugOperation("capture", "audio-prepare", { source: this.kind, sourceAudio: this.sourceAudioAvailable });
+    this.context = context;
+    try {
+      if (context?.state !== "running") throw new Error("Shared audio context is unavailable");
       this.destination = context.createMediaStreamDestination();
       this.destination.stream.getAudioTracks()[0]!.contentHint = "music";
       this.gain = context.createGain();
       this.gain.gain.value = this.volume;
       this.gain.connect(this.destination);
       this.connectSource();
-      const resumed = context.resume();
-      if (signal) await Promise.race([resumed, new Promise<never>((_, reject) => {
-        abort = () => reject(signal.reason);
-        signal.addEventListener("abort", abort, { once: true });
-        if (signal.aborted) abort();
-      })]);
-      else await resumed;
-    } catch {
-      // Commentary is optional. A failed graph must not retire a valid picture
-      // or source sound; this share continues with its original audio track.
+      complete("resumed", { state: context.state });
+    } catch (error) {
+      complete("fallback", { state: context?.state ?? null }, error);
       this.closeGraph();
-      signal?.throwIfAborted();
-    } finally {
-      if (abort) signal?.removeEventListener("abort", abort);
     }
-    if (this.closed) throw new Error("Shared audio has stopped");
     return this.output();
   }
   private closeGraph(): void {
@@ -84,13 +89,13 @@ export class HostAudio {
     let stream: MediaStream | undefined, input: MicrophoneInput | undefined;
     try {
       const resumed = Promise.all([context.resume(), this.context.resume()]).then(() => true, () => false);
-      stream = await acquireMediaStream(() => navigator.mediaDevices.getUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
-        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }), request.signal);
-      if (!await resumed) throw new Error("Microphone audio could not start");
+      stream = await acquireUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
+        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }, request.signal);
+      if (!await waitForConnectionOperation(request.signal, () => resumed)) throw new Error("Microphone audio could not start");
       request.signal.throwIfAborted();
       if (!stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("No live microphone");
       input = new MicrophoneInput(stream, context, settings.volume, () => {
-        if (this.microphone === input) { this.microphoneRequest?.abort(); this.clearMicrophone(); }
+        if (this.microphone === input) this.clearMicrophone();
       });
       const node = this.context.createMediaStreamSource(input.stream);
       node.connect(this.gain!);

@@ -1,0 +1,2350 @@
+use crate::{
+    history::HISTORY_WINDOW,
+    host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
+    identity::{Admission, Admitted, Identity, StoredUser},
+    remote::{local_helper_pair, Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
+    transport::{pair, Flow, TransportBook},
+    wire::*,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+mod discovery;
+mod media_proof;
+mod shared_forwarding;
+mod shared_screen;
+use discovery::Repairs;
+
+/// Domain admission, hosted-room directory and shared transport leases.
+/// Browsing selects a presentation; it never owns another room's activities.
+#[derive(Clone)]
+pub struct Channel {
+    pub identity: Identity,
+    id: Uuid,
+    name: String,
+    icon: IdentityIcon,
+    pub(crate) hosting_mode: HostingMode,
+    pub(crate) room_writer: Option<crate::host::ServiceEndpoint>,
+    room_creation_policy: RoomCreationPolicy,
+    ask_unnamed_member_name: bool,
+    restorable_rooms: BTreeMap<String, Uuid>,
+    pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
+    pub(crate) remote: BTreeMap<String, RemoteRoom>,
+    transports: TransportBook,
+    repairs: Repairs,
+    shared_forwarding: shared_forwarding::Groups,
+    screen_refusals: Vec<(Uuid, Event)>,
+    input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
+    input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
+    ice_servers: Vec<Value>,
+    directory_version: u64,
+    pub(crate) transit_policy: crate::host::TransitPolicy,
+    pub(crate) service_transit: Option<crate::host::ServiceEndpoint>,
+}
+
+pub(crate) enum ConversationDelivery {
+    ToWriter,
+    ToReader,
+    AdvancedHistory,
+}
+
+#[derive(Default)]
+pub(crate) struct HostAcceptance {
+    pub summary_changed: bool,
+    pub projection_applied: bool,
+    pub state_changed: bool,
+    pub repair_input: Option<(Uuid, Event)>,
+    pub replies: Vec<RoomReply>,
+    pub deletion: Option<(Uuid, RoomReply)>,
+}
+
+pub struct Outcome {
+    pub checkpoint: Option<crate::Checkpoint>,
+    pub events: Vec<(Uuid, Event)>,
+    pub replies: Vec<RetiredRoomReply>,
+    pub broadcast: bool,
+    pub leave: bool,
+}
+
+struct ByteBranch<'a> {
+    source: Option<Uuid>,
+    upstream: Option<Uuid>,
+    downstream: &'a [Uuid],
+    receiving: bool,
+}
+
+fn valid_byte_tree(
+    branches: &BTreeMap<Uuid, ByteBranch<'_>>,
+    path: crate::routes::ActivityPath,
+    helpers: &BTreeMap<Uuid, Uuid>,
+    admitted: impl Fn(Uuid, Uuid) -> bool,
+) -> bool {
+    let source = branches.values().next().and_then(|branch| branch.source);
+    let receivers = branches.iter().filter_map(|(&id, branch)| branch.receiving.then_some(id)).collect();
+    let scope = crate::routes::ActivityScope::new(helpers, &receivers);
+    // Every assigned parent is reachable from the source through reciprocal child grants.
+    let mut stack: Vec<_> = source.into_iter().collect();
+    let mut reached = BTreeSet::new();
+    while let Some(parent) = stack.pop() {
+        let Some(branch) = branches.get(&parent) else {
+            continue;
+        };
+        if !reached.insert(parent) {
+            return false;
+        }
+        for &child in branch.downstream {
+            if !branches
+                .get(&child)
+                .is_some_and(|b| b.upstream == Some(parent))
+                || !source.is_some_and(|root| path.permits(root, parent, child, scope))
+                || !admitted(parent, child)
+            {
+                return false;
+            }
+            stack.push(child);
+        }
+    }
+    branches.iter().all(|(&session, branch)| {
+        branch.source == source
+            && if Some(session) == source {
+                branch.upstream.is_none()
+            } else if branch.upstream.is_some() {
+                reached.contains(&session) && (branch.receiving || !branch.downstream.is_empty())
+            } else {
+                branch.receiving && branch.downstream.is_empty()
+            }
+    })
+}
+
+#[test]
+fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
+    let [source, relay, viewer, waiting] = [1, 2, 3, 4].map(Uuid::from_u128);
+    let first = [relay];
+    let next = [viewer];
+    let branch = |upstream, downstream, receiving| ByteBranch {
+        source: Some(source),
+        upstream,
+        downstream,
+        receiving,
+    };
+    let mut tree = BTreeMap::from([
+        (source, branch(None, &first[..], false)),
+        (relay, branch(Some(source), &next[..], false)),
+        (viewer, branch(Some(relay), &[][..], true)),
+        (waiting, branch(None, &[][..], true)),
+    ]);
+    let confirmed = |parent, child| [(source, relay), (relay, viewer)].contains(&(parent, child));
+    assert!(valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), confirmed));
+    assert!(valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(relay)), &BTreeMap::new(), confirmed));
+    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(Some(waiting)), &BTreeMap::new(), confirmed));
+    assert!(!valid_byte_tree(&tree, crate::routes::ActivityPath::ViaService(None), &BTreeMap::new(), confirmed));
+    assert!(!valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), |p, c| (p, c) == (source, relay)));
+    tree.get_mut(&relay).unwrap().downstream = &[];
+    assert!(!valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), confirmed));
+    tree.get_mut(&source).unwrap().downstream = &[];
+    tree.get_mut(&relay).unwrap().upstream = Some(viewer);
+    tree.get_mut(&relay).unwrap().downstream = &next;
+    tree.get_mut(&viewer).unwrap().downstream = &first;
+    assert!(!valid_byte_tree(&tree, Default::default(), &BTreeMap::new(), confirmed));
+}
+
+impl crate::host::RoomProjection {
+    pub(crate) fn byte_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+        self.views.iter().flat_map(|(&session, view)| {
+            view.files
+                .iter()
+                .filter_map(|file| file.upstream)
+                .chain(view.watch_bytes.iter().filter_map(|plan| plan.upstream))
+                .map(move |parent| pair(parent, session))
+        })
+    }
+
+    fn room_data_grants(&self) -> impl Iterator<Item = ((Uuid, Uuid), String)> + '_ {
+        self.byte_pairs()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|pair| (pair, self.summary.id.clone()))
+    }
+}
+
+impl Channel {
+    fn udp_preparation(&self, pair_id: Uuid, first: Uuid, second: Uuid) -> Option<crate::wire::UdpPreparation> {
+        use sha2::{Digest, Sha256};
+
+        let endpoints = crate::transport::pair(first, second);
+        let edge = crate::transport::DiscoveryEdge::current(endpoints, &self.identity)?;
+        if ![first, second].into_iter().all(|id| self.identity.sessions[&id].capabilities.can_prepare_udp) {
+            return None;
+        }
+        let urls = self.ice_servers.iter().filter_map(|server| server.get("urls"))
+            .flat_map(|urls| match urls {
+                Value::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            })
+            .filter_map(Value::as_str);
+        crate::udp::stun_servers(urls)?;
+        let mut hash = Sha256::new();
+        hash.update(b"piik-udp-preparation");
+        hash.update(pair_id.as_bytes());
+        hash.update(edge.sockets.0.as_bytes());
+        hash.update(edge.sockets.1.as_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash.finalize()[..16]);
+        Some(crate::wire::UdpPreparation(uuid::Builder::from_custom_bytes(bytes).into_uuid()))
+    }
+
+    pub(crate) fn identity(&self) -> (Uuid, Uuid) {
+        (self.id, self.identity.owner_id)
+    }
+
+    pub(crate) fn assigned_writer(&self, session: Uuid, connection: Uuid) -> bool {
+        self.room_writer == Some(crate::host::ServiceEndpoint { session_id: session, connection_id: connection })
+    }
+
+    pub fn new(owner_key: String, ice_servers: Vec<Value>) -> Self {
+        let identity = Identity::new(owner_key);
+        Self {
+            identity,
+            id: Uuid::new_v4(),
+            name: "Piik friends".into(),
+            icon: IdentityIcon::default(),
+            hosting_mode: HostingMode::default(),
+            room_writer: None,
+            room_creation_policy: RoomCreationPolicy::default(),
+            ask_unnamed_member_name: false,
+            restorable_rooms: BTreeMap::new(),
+            pending_room_deletions: BTreeMap::new(),
+            remote: BTreeMap::new(),
+            transports: TransportBook::default(),
+            repairs: BTreeMap::new(),
+            shared_forwarding: Default::default(),
+            screen_refusals: Vec::new(),
+            input_registrations: BTreeMap::new(),
+            input_presence: BTreeMap::new(),
+            ice_servers,
+            directory_version: 0,
+            transit_policy: Default::default(),
+            service_transit: None,
+        }
+    }
+
+    pub fn join(
+        &mut self,
+        input: Admission<'_>,
+        connection: Uuid,
+        now: u64,
+    ) -> Result<Admitted, &'static str> {
+        let witnessed = self.transports.witnessed_sessions(&self.identity);
+        let admitted = self.identity.admit(&witnessed, input, connection, now)?;
+        self.reconcile(now);
+        Ok(admitted)
+    }
+
+    pub fn handle(
+        &mut self,
+        context: &RequestContext,
+        command: Command,
+        prior: &crate::Effects,
+    ) -> Result<Outcome, &'static str> {
+        let session_id = context.session_id;
+        let now = context.now;
+        let rollback = |channel: &Channel| crate::Rollback::new(
+            channel, prior, context.connection, context.request_id.clone(), None,
+        );
+        let user_id = self.identity.sessions[&session_id].user_id;
+        let mut events = Vec::new();
+        let mut broadcast = false;
+        let mut checkpoint = None;
+        let mut confirmed_peer = None;
+        let mut observed_peer = None;
+        let mut leave = false;
+        let mut replies = Vec::new();
+        match command {
+            Command::Join { .. } => return Err("already_joined"),
+            Command::SetHelper { helper_session_id } => {
+                if let Some(helper) = helper_session_id {
+                    let endpoints = self.identity.endpoints();
+                    if helper == session_id { return Err("invalid_subscription"); }
+                    let endpoint = endpoints.get(&helper).ok_or("helper_unavailable")?;
+                    if endpoints[&session_id].member != endpoint.member {
+                        return Err("forbidden");
+                    }
+                    if !endpoint.online_peer() || !endpoints[&session_id].online_peer() {
+                        return Err("helper_unavailable");
+                    }
+                }
+                let current = self.identity.sessions.get_mut(&session_id).unwrap();
+                let previous = current.helper_session_id;
+                if previous != helper_session_id {
+                    current.helper_session_id = helper_session_id;
+                    events.extend(self.sync_hosts(previous.is_some(), now));
+                    broadcast = true;
+                }
+            }
+            Command::ScreenCopyChecked { check_id, answer } => {
+                if let Some(decision) = self.shared_forwarding.answer_screen(session_id, check_id, answer) {
+                    broadcast = true;
+                    if let shared_screen::Decision::Reject(lease) = decision {
+                        self.reject_screen_copy(lease, now);
+                    }
+                }
+            }
+            Command::SetAppForwardingLimit { limit, seq } => {
+                let owner = self.identity.sessions.get_mut(&session_id).unwrap();
+                let current = owner.app_forwarding_limit.as_mut().ok_or("not_app_session")?;
+                if seq >= owner.app_forwarding_seq && (*current != limit || owner.app_forwarding_seq < seq) {
+                    *current = limit;
+                    owner.app_forwarding_seq = seq;
+                    events.extend(self.sync_hosts(false, now));
+                    broadcast = true;
+                }
+            }
+            Command::SetProfile { name, avatar } => {
+                if self.identity.users[&user_id].changes_profile(name.as_deref(), avatar.as_ref()) {
+                    checkpoint = Some(crate::Checkpoint::User(user_id, rollback(self)));
+                }
+                broadcast = self.identity
+                    .users
+                    .get_mut(&user_id)
+                    .unwrap()
+                    .set_profile(name, avatar)?;
+            }
+            Command::HideOfflineMember { user_id: target_id } => {
+                if !self.manages_site(user_id) || target_id == self.identity.owner_id {
+                    return Err("forbidden");
+                }
+                let Some(target) = self.identity.users.get(&target_id) else {
+                    return Err("unknown_user");
+                };
+                if self.identity.sessions.values().any(|session| session.user_id == target_id) {
+                    return Err("user_online");
+                }
+                if !target.unlisted {
+                    checkpoint = Some(crate::Checkpoint::User(target_id, rollback(self)));
+                    self.identity.users.get_mut(&target_id).unwrap().unlisted = true;
+                    self.directory_version = self.directory_version.saturating_add(1);
+                    broadcast = true;
+                }
+            }
+            Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
+                if !self.manages_site(user_id) {
+                    return Err("forbidden");
+                }
+                let name = name.map(|name| title(&name).ok_or("invalid_domain_name")).transpose()?;
+                if name.as_ref().is_some_and(|name| name != &self.name)
+                    || icon.as_ref().is_some_and(|icon| icon != &self.icon)
+                    || ask_unnamed_member_name.is_some_and(|ask| ask != self.ask_unnamed_member_name)
+                {
+                    checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
+                }
+                if let Some(name) = name {
+                    self.name = name;
+                }
+                if let Some(icon) = icon {
+                    self.icon = icon;
+                }
+                if let Some(ask) = ask_unnamed_member_name {
+                    self.ask_unnamed_member_name = ask;
+                }
+                broadcast = true;
+            }
+            Command::SetRoomCreationPolicy { policy } => {
+                if !self.manages_site(user_id) {
+                    return Err("forbidden");
+                }
+                if self.room_creation_policy != policy {
+                    checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
+                }
+                replies = self.set_room_creation_policy(policy);
+                broadcast = true;
+            }
+            Command::HostRegister { .. }
+            | Command::Conversation { .. }
+            | Command::CancelRoomCreation { .. }
+            | Command::CreateRoom { .. }
+            | Command::AdmitRoom { .. }
+            | Command::AcceptRoomInstallation { .. }
+            | Command::DeleteRoom { .. }
+            | Command::HostOutput { .. }
+            | Command::HostStop { .. } => return Err("invalid_request"),
+            Command::Signal {
+                pair_id,
+                mut payload,
+            } => {
+                if !payload.valid() {
+                    return Err("invalid_signal");
+                }
+                let peer = self.peer(session_id, pair_id).unwrap();
+                if let Some(udp) = &payload.udp {
+                    if self.udp_preparation(pair_id, session_id, peer).map(|grant| grant.0) != payload.exchange_id
+                        || !match udp {
+                            UdpSignal::Offer { .. } => session_id < peer,
+                            UdpSignal::Answer { .. } => session_id > peer,
+                            UdpSignal::Begin {}
+                            | UdpSignal::Ready {}
+                            | UdpSignal::Unavailable {}
+                            | UdpSignal::Complete
+                            | UdpSignal::Unknown => true,
+                        }
+                    {
+                        return Err("invalid_signal");
+                    }
+                    if udp.unsupported() {
+                        payload.udp = Some(UdpSignal::Unavailable {});
+                    }
+                }
+                if let Some(picture) = &payload.picture {
+                    let authorized = self.transports.flow(pair_id, picture.flow_id).is_some_and(|flow| {
+                        flow.selected && match picture.state {
+                            crate::wire::PictureState::Offered => flow.sender == session_id,
+                            _ => flow.receiver == session_id,
+                        }
+                    });
+                    if !authorized {
+                        if payload.description.is_none() { return Ok(Outcome { events, broadcast, checkpoint, leave:false, replies:Vec::new() }); }
+                        payload.picture = None;
+                    }
+                }
+                if let Some(tracks) = &mut payload.tracks {
+                    // Retired media cannot bind a stream, but must not discard
+                    // an in-flight SDP exchange for this still-admitted pair.
+                    tracks.retain(|track| {
+                        self.transports
+                            .flow(pair_id, track.flow_id)
+                            .is_some_and(|flow| flow.sender == session_id)
+                    });
+                }
+                events.push((
+                    peer,
+                    Event::Signal {
+                        pair_id,
+                        payload,
+                    },
+                ));
+            }
+            Command::InputRegister {
+                publication_id,
+                flow_id,
+                secret,
+            } => {
+                let source = self
+                    .input_source(session_id, publication_id, flow_id)
+                    .ok_or("unassigned_input_route")?;
+                let registrations = self.input_registrations.entry(source).or_default();
+                registrations.retain(|r| {
+                    r.publication_id != publication_id || r.controller_session_id != session_id
+                });
+                registrations.push(crate::input::InputRegistration {
+                    publication_id,
+                    controller_session_id: session_id,
+                    flow_id,
+                    secret,
+                });
+                events.extend(self.input_states());
+            }
+            Command::InputPresence { publication_id, mut controllers } => {
+                let publication = self.remote.values().filter_map(|room| room.projection())
+                    .flat_map(|projection| &projection.publications)
+                    .find(|publication| publication.id == publication_id && publication.kind == Kind::Screen)
+                    .ok_or("publication_unavailable")?;
+                if publication.session_id != session_id { return Err("forbidden"); }
+                if publication.paused { controllers.clear(); }
+                controllers.retain(|controller| self.input_registrations.get(&session_id).is_some_and(|registrations| {
+                    registrations.iter().any(|registration| registration.publication_id == publication_id
+                        && registration.controller_session_id == controller.controller_session_id
+                        && registration.flow_id == controller.flow_id)
+                }));
+                controllers.sort_by_key(|controller| (controller.controller_session_id, controller.flow_id));
+                controllers.dedup();
+                if self.input_presence.get(&publication_id).map_or(!controllers.is_empty(), |previous| *previous != controllers) {
+                    if controllers.is_empty() { self.input_presence.remove(&publication_id); }
+                    else { self.input_presence.insert(publication_id, controllers); }
+                    broadcast = true;
+                }
+            }
+            Command::LinkState { pair_id, state } => {
+                let peer = self.peer(session_id, pair_id).unwrap();
+                if matches!(state, LinkState::Disconnected) {
+                    broadcast = self
+                        .transports
+                        .observe_disconnected(session_id, context.connection, pair_id, true);
+                    if broadcast {
+                        observed_peer = Some(peer);
+                    }
+                } else if matches!(state, LinkState::Connected) {
+                    let connection = context.connection;
+                    if self
+                        .transports
+                        .observe_disconnected(session_id, connection, pair_id, false)
+                    {
+                        broadcast = true;
+                        observed_peer = Some(peer);
+                    }
+                    let peer_connection =
+                        self.identity.sessions.get(&peer).and_then(|s| s.connection);
+                    if self
+                        .transports
+                        .connected(session_id, connection, peer_connection, pair_id)
+                    {
+                        confirmed_peer = Some(peer);
+                    }
+                } else if matches!(state, LinkState::Failed) {
+                    self.transports.retire(pair_id, &self.identity, now);
+                    let affected: Vec<_> = self
+                        .remote
+                        .iter_mut()
+                        .filter_map(|(id, room)| {
+                            room.failed_pair(session_id, peer).then(|| id.clone())
+                        })
+                        .collect();
+                    events.extend(self.sync_rooms(affected, now));
+                    broadcast = true;
+                }
+            }
+            Command::Unpublish { .. } | Command::Subscribe { enabled: false, .. } => {}
+            Command::Subscribe { .. }
+            | Command::SetScreenDirectLimit { .. }
+            | Command::SetTitle { .. }
+            | Command::SetPaused { .. }
+            | Command::TransferSource { .. }
+            | Command::FlowState { .. } => return Err("publication_unavailable"),
+            Command::Leave => {
+                replies = self.retire_session(session_id);
+                broadcast = true;
+                leave = true;
+            }
+            _ => return Err("room_unavailable"),
+        }
+        let mut changed_peers = BTreeSet::new();
+        if broadcast {
+            self.reconcile(now);
+        } else if confirmed_peer.is_some() {
+            // A fresh physical proof may change other leases, but grants and room
+            // views remain with the writer until its output arrives.
+            for (a, b) in self.reconcile_transports(&self.identity.endpoints(), now) {
+                changed_peers.extend([a, b]);
+            }
+        }
+        if let Some(peer) = confirmed_peer.or(observed_peer) {
+            let rooms: Vec<_> = self
+                .remote
+                .iter()
+                .filter(|(_, room)| {
+                    let scope = room.planning_sessions(self.service_transit, None);
+                    scope.contains(&session_id)
+                        && scope.contains(&peer)
+                        && (confirmed_peer.is_some()
+                            || room.projection().is_some_and(|p| {
+                                p.flows.iter().any(|f| {
+                                    (f.receiver == session_id && f.sender == peer)
+                                        || (!f.selected
+                                            && f.sender == session_id
+                                            && f.receiver == peer)
+                                })
+                            }))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            events.extend(self.sync_rooms(rooms, now));
+        }
+        for id in changed_peers {
+            if self.identity.sessions.get(&id).is_some_and(|session|
+                session.connection.is_some() && matches!(session.snapshot_form, SnapshotForm::Full)) {
+                events.push((id, Event::State { state: self.snapshot(id) }));
+            }
+        }
+        Ok(Outcome {
+            checkpoint,
+            events,
+            replies,
+            broadcast,
+            leave,
+        })
+    }
+
+    pub(crate) fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
+        self.identity.sessions.remove(&session_id);
+        for session in self.identity.sessions.values_mut() {
+            if session.helper_session_id == Some(session_id) { session.helper_session_id = None; }
+        }
+        self.remote
+            .retain(|_, room| !room.reserved_by(session_id));
+        let mut replies = Vec::new();
+        for remote in self.remote.values_mut() {
+            replies.extend(remote.retire_session(session_id));
+        }
+        replies
+    }
+
+    pub(crate) fn retry_due_connections(&mut self, now: u64) -> bool {
+        if self.transports.take_due_retry(now) {
+            self.reconcile(now);
+            return true;
+        }
+        false
+    }
+
+    pub fn expire_sessions(&mut self, now: u64) -> (bool, Vec<RetiredRoomReply>) {
+        let witnessed = self.transports.witnessed_sessions(&self.identity);
+        let expired = self.identity.expired(now, &witnessed);
+        if expired.is_empty() {
+            return (false, Vec::new());
+        }
+        let mut replies = Vec::new();
+        for session_id in expired {
+            replies.extend(self.retire_session(session_id));
+        }
+        self.reconcile(now);
+        (true, replies)
+    }
+
+    pub(crate) fn reconcile(&mut self, now: u64) {
+        let endpoints = self.identity.endpoints();
+        self.service_transit = self.service_transit.filter(|service| {
+            self.identity
+                .sessions
+                .get(&service.session_id)
+                .is_some_and(|session| session.connection == Some(service.connection_id))
+        });
+        let transports = &self.transports;
+        for room in self.remote.values_mut() {
+            room.prune_projection(&endpoints, self.service_transit, self.transit_policy, |pair| transports.has_pair(pair));
+        }
+        self.reconcile_transports(&endpoints, now);
+        let rejected = self.shared_forwarding.reconcile(&self.identity, self.remote.values(), &self.transports);
+        for lease in rejected {
+            self.reject_screen_copy(lease, now);
+        }
+    }
+
+    fn reject_screen_copy(&mut self, lease: shared_screen::CopyLease, now: u64) {
+        let Some(room_id) = self.publication_room_id(lease.demand.publication) else { return; };
+        let current_binding = self.remote[&room_id].binding().map(Binding::id);
+        let Some(connection) = self.identity.sessions.get(&lease.sender).and_then(|session| session.connection) else { return; };
+        if current_binding != Some(lease.demand.binding) { return; }
+
+        let context = RequestContext { connection, session_id: lease.sender, request_id: None, now };
+        if let Ok(event) = self.host_input(&room_id, HostAction::FlowState {
+            context, flow_id: lease.flow, sender: lease.sender, receiver: lease.demand.receiver,
+            state: FlowState::CapacityUnavailable,
+        }, now) {
+            self.screen_refusals.push(event);
+        }
+    }
+
+    pub(crate) fn take_screen_refusals(&mut self) -> Vec<(Uuid, Event)> {
+        std::mem::take(&mut self.screen_refusals)
+    }
+
+    pub fn export_state(&self) -> DurableState {
+        DurableState {
+            version: DurableState::VERSION,
+            users: self.identity.export_users(),
+            header: self.export_header(),
+        }
+    }
+
+    pub(crate) fn export_header(&self) -> DomainStateHeader {
+        DomainStateHeader {
+            hosting_mode: self.hosting_mode,
+            room_creation_policy: self.room_creation_policy,
+            ask_unnamed_member_name: self.ask_unnamed_member_name,
+            restorable_rooms: self.restorable_rooms.clone(),
+            pending_room_deletions: self.pending_room_deletions.clone(),
+            id: self.id,
+            name: self.name.clone(),
+            icon: self.icon.clone(),
+            owner_id: self.identity.owner_id,
+            hosted_rooms: self
+                .remote
+                .iter()
+                .filter(|(_, room)| !room.is_reserved())
+                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
+                .collect(),
+        }
+    }
+
+    fn input_source(&self, controller: Uuid, publication: Uuid, flow: Uuid) -> Option<Uuid> {
+        self.remote
+            .values()
+            .filter(|room| room.is_bound())
+            .find_map(|room| {
+                let projection = room.projection()?;
+                let view = projection.views.get(&controller)?;
+                if !view.reads() || !view.subscriptions.contains(&publication) {
+                    return None;
+                }
+                let source = projection
+                    .publications
+                    .iter()
+                    .find(|p| p.id == publication && p.kind == Kind::Screen)?
+                    .session_id;
+                projection
+                    .flows
+                    .iter()
+                    .any(|f| {
+                        f.id == flow
+                            && f.publication_id == publication
+                            && f.receiver == controller
+                            && f.selected
+                    })
+                    .then_some(source)
+            })
+    }
+
+    // Secrets have only this private source-directed event, never room-host work,
+    // public snapshots or the durable directory.
+    pub(crate) fn input_states(&mut self) -> Vec<(Uuid, Event)> {
+        let mut events = Vec::new();
+        for (source, mut registrations) in std::mem::take(&mut self.input_registrations) {
+            registrations.retain(|r| {
+                self.input_source(r.controller_session_id, r.publication_id, r.flow_id)
+                    == Some(source)
+            });
+            events.push((
+                source,
+                Event::InputState {
+                    registrations: registrations.clone(),
+                },
+            ));
+            if !registrations.is_empty() {
+                self.input_registrations.insert(source, registrations);
+            }
+        }
+        let paused: BTreeSet<_> = self.remote.values().filter_map(|room| room.projection())
+            .flat_map(|projection| &projection.publications).filter(|publication| publication.paused)
+            .map(|publication| publication.id).collect();
+        self.input_presence.retain(|publication, controllers| {
+            if paused.contains(publication) { return false; }
+            controllers.retain(|controller| self.input_registrations.values().flatten().any(|registration| {
+                registration.publication_id == *publication
+                    && registration.controller_session_id == controller.controller_session_id
+                    && registration.flow_id == controller.flow_id
+            }));
+            !controllers.is_empty()
+        });
+        events
+    }
+
+    pub fn import_state(&mut self, state: DurableState) -> Result<(), &'static str> {
+        if state.version != DurableState::VERSION {
+            return Err("invalid_state");
+        }
+        state.header.validate()?;
+        let mut identity = Identity::new(self.identity.owner_key.clone());
+        identity.restore_users(state.header.owner_id, state.users)?;
+        if state
+            .header
+            .hosted_rooms
+            .values()
+            .any(|room| !identity.users.contains_key(&room.summary.creator_id))
+            || state
+                .header
+                .restorable_rooms
+                .values()
+                .chain(state.header.pending_room_deletions.values())
+                .any(|creator| !identity.users.contains_key(creator))
+        {
+            return Err("invalid_state");
+        }
+        let name = title(&state.header.name).ok_or("invalid_state")?;
+        self.identity = identity;
+        self.shared_forwarding = Default::default();
+        self.id = state.header.id;
+        self.name = name;
+        self.icon = state.header.icon;
+        self.hosting_mode = state.header.hosting_mode;
+        self.room_writer = None;
+        self.room_creation_policy = state.header.room_creation_policy;
+        self.ask_unnamed_member_name = state.header.ask_unnamed_member_name;
+        self.directory_version = self.directory_version.saturating_add(1);
+        self.restorable_rooms = state.header.restorable_rooms;
+        self.pending_room_deletions = state.header.pending_room_deletions;
+        self.remote = state
+            .header
+            .hosted_rooms
+            .into_iter()
+            .map(|(id, stored)| {
+                let mut room = RemoteRoom::restored(stored.summary);
+                room.installation = stored.installation;
+                (id, room)
+            })
+            .collect();
+        self.transports = TransportBook::default();
+        self.input_registrations.clear();
+        self.input_presence.clear();
+        Ok(())
+    }
+
+    pub fn peer(&self, endpoint: Uuid, pair_id: Uuid) -> Option<Uuid> {
+        self.transports.peer(endpoint, pair_id)
+    }
+
+    pub(crate) fn command_room(&self, session: Uuid, command: &Command) -> Option<String> {
+        match command {
+            Command::StartWatch { room_id, .. }
+            | Command::SetWatchByteSource { room_id, .. }
+            | Command::UpdateWatch { room_id, .. }
+            | Command::ReportWatchViewing { room_id, .. }
+            | Command::JoinWatch { room_id, .. }
+            | Command::StopWatch { room_id, .. }
+            | Command::Browse { room_id, .. }
+            | Command::RoomDataState { room_id, .. }
+            | Command::FileOffer { room_id, .. }
+            | Command::ByteBranchRefused { room_id, .. }
+            | Command::ForwardingAvailable { room_id, .. }
+            | Command::FileReceive { room_id, .. }
+            | Command::ObserveFiles { room_id, .. }
+            | Command::UpdateRoom { room_id, .. }
+            | Command::EnterRoom { room_id, .. }
+            | Command::RoomInvite { room_id }
+            | Command::GetRoomInvite { room_id }
+            | Command::RevokeRoomAccess { room_id, .. }
+            | Command::Voice { room_id, .. } => Some(room_id.clone()),
+            Command::RelayCapacity { room_id, .. } => Some(room_id.clone()),
+            Command::Publish { publication } => Some(publication.room_id.clone()),
+            Command::Subscribe { publication_id, enabled: false, .. } => {
+                self.publication_room_id(*publication_id).or_else(|| {
+                    let old = crate::wire::ViewSource::Screen(*publication_id);
+                    self.remote.iter().find_map(|(id, room)| {
+                        let view = room.projection()?.views.get(&session)?;
+                        (view.reads() && view.handoffs.iter().any(|p| p.predecessor == old))
+                            .then(|| id.clone())
+                    })
+                })
+            }
+            Command::Unpublish { publication_id, .. }
+            | Command::SetScreenDirectLimit { publication_id, .. }
+            | Command::SetTitle { publication_id, .. }
+            | Command::SetPaused { publication_id, .. }
+            | Command::TransferSource { publication_id, .. }
+            | Command::Subscribe { publication_id, .. } => {
+                self.publication_room_id(*publication_id)
+            }
+            Command::FlowState {
+                flow_id, pair_id, ..
+            } => self
+                .transports
+                .flow(*pair_id, *flow_id)
+                .and_then(|flow| self.publication_room_id(flow.publication_id)),
+            _ => None,
+        }
+    }
+
+    fn publication_room_id(&self, publication_id: Uuid) -> Option<String> {
+        self.remote.iter().find_map(|(id, room)| {
+            room.projection()
+                .is_some_and(|projection| {
+                    projection
+                        .publications
+                        .iter()
+                        .any(|publication| publication.id == publication_id)
+                })
+                .then(|| id.clone())
+        })
+    }
+
+    pub(crate) fn register_host(
+        &mut self,
+        session: Uuid,
+        connection: Uuid,
+        summary: RoomSummary,
+        installation: Uuid,
+        resume: Option<Uuid>,
+        now: u64,
+    ) -> Result<(Vec<(Uuid, Event)>, Vec<RetiredRoomReply>), &'static str> {
+        let member = self
+            .identity
+            .member(self.identity.sessions[&session].user_id)?;
+        let assigned = match self.hosting_mode {
+            HostingMode::Lightweight => summary.creator_id == member.user_id,
+            HostingMode::Hosted => self.assigned_writer(session, connection),
+        };
+        if !assigned {
+            return Err("forbidden");
+        }
+        self.check_room_policy(&summary)?;
+        let room_id = summary.id.clone();
+        let remote = self.remote.get_mut(&room_id).ok_or("room_not_in_domain")?;
+        if remote.summary().creator_id != summary.creator_id {
+            return Err("forbidden");
+        }
+        // First registration completes the active creation reservation. Reopening any
+        // admitted or imported entry only compares its previously accepted identity.
+        let creating = remote.is_reserved();
+        if installation.is_nil() || !(remote.installation == Some(installation) || (creating && remote.installation.is_none())) {
+            return Err("room_installation_mismatch");
+        }
+        // A live owner in another page is not displaced by opening its local data.
+        if remote.binding().is_some_and(|binding| {
+            binding.session() != session
+                && self
+                    .identity
+                    .sessions
+                    .get(&binding.session())
+                    .is_some_and(|s| s.connection.is_some())
+        }) {
+            return Err("room_already_hosted");
+        }
+        if creating { remote.installation = Some(installation); }
+        let (id, replies) = remote.bind(session, connection, summary, resume);
+        let mut events = vec![(
+            session,
+            Event::HostBound {
+                room_id: room_id.clone(),
+                binding_id: id,
+            },
+        )];
+        events.push(self.host_input(&room_id, HostAction::Sync, now)?);
+        self.remote
+            .get_mut(&room_id)
+            .unwrap()
+            .binding_mut()
+            .unwrap()
+            .invalidate_scope_and_read_policy();
+        self.reconcile(now);
+        Ok((events, replies))
+    }
+
+    pub(crate) fn create_room(
+        &mut self,
+        session: Uuid,
+        room: crate::host::RoomCreationSettings,
+        has_password: bool,
+    ) -> Result<RoomSummary, &'static str> {
+        let creation = self.prepare_creation(session, room, has_password)?;
+        self.reserve_creation(&creation)?;
+        Ok(creation.summary)
+    }
+
+    fn manages_site(&self, user: Uuid) -> bool {
+        user == self.identity.owner_id
+    }
+
+    /// What the site lets this person ask of it, by the checks its commands make.
+    fn permissions(&self, user: Uuid) -> Vec<Permission> {
+        Permission::held([
+            (Permission::CreateRoom, self.check_room_creator(user).is_ok()),
+            (Permission::ManageSite, self.manages_site(user)),
+        ])
+    }
+
+    /// What a room's writer may say of one recipient. A name this build knows
+    /// must hold by the facts the site has, and the site's own names are never
+    /// a writer's to give. A name it does not know is not passed on.
+    fn writer_may_say(&self, view: &crate::RoomRecipient, user: Uuid, creator: Uuid) -> bool {
+        view.can.iter().all(|permission| match permission {
+            Permission::Read | Permission::Other(_) => true,
+            Permission::Manage => view.reads() && user == creator,
+            Permission::Moderate => view.reads() && (user == creator || self.manages_site(user)),
+            Permission::Remove | Permission::CreateRoom | Permission::ManageSite => false,
+        })
+    }
+
+    pub(crate) fn check_room_creator(&self, user: Uuid) -> Result<(), &'static str> {
+        if self.room_creation_policy.permits_request(user == self.identity.owner_id, None) {
+            Ok(())
+        } else {
+            Err("room_creation_restricted")
+        }
+    }
+
+    pub(crate) fn prepare_creation(
+        &self,
+        session: Uuid,
+        room: crate::host::RoomCreationSettings,
+        has_password: bool,
+    ) -> Result<crate::RoomCreation, &'static str> {
+        let endpoint = self
+            .identity
+            .sessions
+            .get(&session)
+            .ok_or("disconnected")?;
+        let connection = endpoint.connection.ok_or("disconnected")?;
+        let creator = self.identity.member(endpoint.user_id)?.user_id;
+        Ok(crate::RoomCreation {
+            summary: room.assigned(Uuid::new_v4().to_string(), creator, has_password),
+            session,
+            connection,
+        })
+    }
+
+    pub(crate) fn reserve_creation(
+        &mut self,
+        creation: &crate::RoomCreation,
+    ) -> Result<(), &'static str> {
+        self.check_room_policy(&creation.summary)?;
+        self.insert_validated_room(creation.summary.clone())?;
+        self.remote.get_mut(&creation.summary.id).unwrap().reserve_for(creation.session);
+        Ok(())
+    }
+
+    pub(crate) fn admit_room(
+        &mut self,
+        session: Uuid,
+        room: RoomSummary,
+    ) -> Result<(), &'static str> {
+        let member = self
+            .identity
+            .member(self.identity.sessions[&session].user_id)?;
+        if room.creator_id != member.user_id {
+            return Err("forbidden");
+        }
+        if !valid_id(&room.id) {
+            return Err("invalid_room_id");
+        }
+        self.check_room_policy(&room)?;
+        if let Some(current) = self.remote.get(&room.id) {
+            return if current.summary().creator_id == room.creator_id {
+                Ok(())
+            } else {
+                Err("forbidden")
+            };
+        }
+        if member.user_id != self.identity.owner_id
+            && self.restorable_rooms.get(&room.id) != Some(&member.user_id)
+        {
+            return Err("room_not_in_domain");
+        }
+        self.insert_validated_room(room)
+    }
+
+    pub(crate) fn accept_room_installation(
+        &mut self, creator: Uuid, id: &str, installation: Uuid,
+    ) -> Result<Vec<RetiredRoomReply>, &'static str> {
+        let room = self.remote.get(id).ok_or("room_not_in_domain")?;
+        if room.summary().creator_id != creator { return Err("forbidden"); }
+        // The directory can still describe the replaced copy. Admission and
+        // registration check the incoming settings against the current policy.
+        self.check_room_creator(creator)?;
+        if installation.is_nil() { return Err("invalid_room_installation"); }
+        let room = self.remote.get_mut(id).unwrap();
+        if room.installation == Some(installation) { return Ok(Vec::new()); }
+        let replies = room.pause_and_drop_projection();
+        room.known_installation_changed(installation);
+        Ok(replies)
+    }
+
+    fn insert_validated_room(&mut self, room: RoomSummary) -> Result<(), &'static str> {
+        if self.pending_room_deletions.contains_key(&room.id) {
+            return Err("room_not_in_domain");
+        }
+        self.restorable_rooms.remove(&room.id);
+        self.remote
+            .insert(room.id.clone(), RemoteRoom::restored(room));
+        Ok(())
+    }
+
+    pub(crate) fn set_room_creation_policy(
+        &mut self,
+        policy: RoomCreationPolicy,
+    ) -> Vec<RetiredRoomReply> {
+        self.room_creation_policy = policy;
+        let mut replies = Vec::new();
+        self.remote.retain(|_, room| {
+            !room.is_reserved() || policy.permits(Some(self.identity.owner_id), room.summary())
+        });
+        for room in self.remote.values_mut() {
+            if !policy.permits(Some(self.identity.owner_id), room.summary()) {
+                replies.extend(room.pause_and_drop_projection());
+            }
+        }
+        replies
+    }
+
+    pub(crate) fn check_room_policy(&self, summary: &RoomSummary) -> Result<(), &'static str> {
+        if self
+            .room_creation_policy
+            .permits(Some(self.identity.owner_id), summary)
+        {
+            Ok(())
+        } else {
+            Err("room_creation_restricted")
+        }
+    }
+
+    pub(crate) fn has_saved_room(&self, id: &str) -> bool {
+        self.remote.get(id).is_some_and(|room| !room.is_reserved())
+            || self.restorable_rooms.contains_key(id)
+    }
+
+    pub(crate) fn can_remove_room(&self, session: Uuid, id: &str) -> Result<(), &'static str> {
+        let member = self
+            .identity
+            .member(self.identity.sessions[&session].user_id)?;
+        let creator = self
+            .remote
+            .get(id)
+            .map(|room| room.summary().creator_id)
+            .or_else(|| self.pending_room_deletions.get(id).copied());
+        let owner = member.user_id == self.identity.owner_id;
+        if creator.is_none() && !(owner && self.restorable_rooms.contains_key(id)) {
+            return Err("room_not_in_domain");
+        }
+        if creator == Some(member.user_id) || owner {
+            Ok(())
+        } else {
+            Err("forbidden")
+        }
+    }
+
+    pub(crate) fn room_online(&self, id: &str) -> bool {
+        self.remote
+            .get(id)
+            .is_some_and(|room| Self::host_online(&self.identity, room))
+    }
+
+    pub(crate) fn relay_conversation(
+        &mut self,
+        session: Uuid,
+        packet: crate::conversation::ConversationPacket,
+    ) -> Result<Option<(Uuid, Event, ConversationDelivery)>, &'static str> {
+        if packet.address.sender != session {
+            return Err("invalid_conversation_sender");
+        }
+        let address = packet.address.clone();
+        let room = self
+            .remote
+            .get(&address.room_id)
+            .ok_or("room_unavailable")?;
+        if !Self::host_online(&self.identity, room) {
+            return Err("room_host_offline");
+        }
+        let binding = room.binding().ok_or("room_host_offline")?;
+        if address.binding_id != binding.id() || !valid_id(&address.request_id) {
+            return Err("invalid_conversation_scope");
+        }
+        let participant = if address.sender == binding.session() {
+            address.recipient
+        } else if address.recipient == binding.session() {
+            address.sender
+        } else {
+            return Err("invalid_conversation_scope");
+        };
+        let recipient = self
+            .identity
+            .sessions
+            .get(&address.recipient)
+            .ok_or("session_expired")?;
+        let connection = recipient.connection.ok_or("disconnected")?;
+        let endpoint = self
+            .identity
+            .sessions
+            .get(&participant)
+            .ok_or("session_expired")?;
+        let member = self.identity.member(endpoint.user_id)?;
+        use crate::conversation::{ConversationRecord, ConversationRole, ConversationBody};
+        let body = ConversationBody::read(&packet, &address, binding.session())?;
+        let authorized = room.online_read_access(member, participant).ok_or("room_access_required")?;
+        let mut changed = false;
+        let denial = if !authorized {
+            Some("room_access_required")
+        } else if !binding.read_policy_current() {
+            Some("room_busy")
+        } else if body.role == ConversationRole::Record && body.kind == "confirmed" {
+            // The reader waits for this record: a confirmation the Domain cannot take is refused to it.
+            match serde::Deserialize::deserialize(body.raw) {
+                Ok(ConversationRecord::Confirmed { message, .. })
+                    if (1..=crate::history::MAX_HISTORY_SEQ).contains(&message.message.seq) =>
+                {
+                    changed = self.remote.get_mut(&address.room_id)
+                        .is_some_and(|room| room.advance_history(message.message.seq));
+                    None
+                }
+                Ok(ConversationRecord::Confirmed { .. }) => Some("invalid_message"),
+                _ => Some("invalid_conversation"),
+            }
+        } else {
+            None
+        };
+        if let Some(code) = denial {
+            if body.role == ConversationRole::Record {
+                let error = Event::Reply {
+                    room_id: Some(address.room_id),
+                    request_id: address.request_id,
+                    result: crate::wire::ReplyResult::Error { code: code.into() },
+                };
+                return Ok(Some((
+                    connection,
+                    error,
+                    ConversationDelivery::ToReader,
+                )));
+            }
+            if body.role == ConversationRole::Notice {
+                return Ok(None);
+            }
+            return Err(code);
+        }
+        let delivery = if changed {
+            ConversationDelivery::AdvancedHistory
+        } else if body.role == ConversationRole::Command {
+            ConversationDelivery::ToWriter
+        } else {
+            ConversationDelivery::ToReader
+        };
+        Ok(Some((
+            connection,
+            Event::Conversation { packet },
+            delivery,
+        )))
+    }
+
+    pub(crate) fn remove_room(&mut self, id: &str, actor: Uuid, now: u64) -> Vec<RetiredRoomReply> {
+        self.restorable_rooms.remove(id);
+        let replies = self.remote.remove(id).map_or_else(Vec::new, |mut room| {
+            if self.hosting_mode == HostingMode::Lightweight
+                && !room.is_reserved()
+                && actor == room.summary().creator_id
+                && actor != self.identity.owner_id
+            {
+                self.restorable_rooms.insert(id.to_owned(), actor);
+            }
+            room.drain_replies()
+        });
+        self.reconcile(now);
+        replies
+    }
+
+    pub(crate) fn host_input(
+        &mut self,
+        id: &str,
+        action: HostAction,
+        now: u64,
+    ) -> Result<(Uuid, Event), &'static str> {
+        let mut endpoints = self.identity.endpoints();
+        for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
+            endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
+        }
+        let remote = self.remote.get_mut(id).ok_or("room_unavailable")?;
+        if !Self::host_online(&self.identity, remote) {
+            return Err("room_host_offline");
+        }
+        let (session, input) = remote.input(
+            self.hosting_mode,
+            self.identity.owner_id,
+            endpoints,
+            self.service_transit,
+            self.transit_policy,
+            self.transports.confirmed_pairs(&self.identity),
+            self.transports.disconnected_pairs(&self.identity),
+            action,
+            now,
+        )?;
+        Ok((
+            session,
+            Event::HostInput {
+                room_id: id.into(),
+                input,
+            },
+        ))
+    }
+
+    pub(crate) fn forward_room(
+        &mut self,
+        id: &str,
+        context: RequestContext,
+        command: Command,
+    ) -> Result<(Uuid, Event), &'static str> {
+        let now = context.now;
+        if let Command::UpdateRoom {
+            access,
+            hidden,
+            password,
+            ..
+        } = &command
+        {
+            let mut proposed = self
+                .remote
+                .get(id)
+                .ok_or("room_unavailable")?
+                .summary()
+                .clone();
+            proposed.access = access.unwrap_or(proposed.access);
+            proposed.hidden = hidden.unwrap_or(proposed.hidden);
+            if let Some(password) = password {
+                proposed.has_password = password.is_some();
+            }
+            self.check_room_policy(&proposed)?;
+        }
+        let action = match command {
+            Command::DeleteRoom {
+                delete_data: true, ..
+            } if self.hosting_mode == HostingMode::Hosted => {
+                HostAction::RemoveHostedRoom { context }
+            }
+            Command::RoomDataState {
+                pair_id,
+                ready,
+                ..
+            } => {
+                let peer = self.peer(context.session_id, pair_id).unwrap();
+                HostAction::RoomDataState {
+                    context,
+                    peer,
+                    ready,
+                }
+            }
+            Command::RevokeRoomAccess { user_id, .. } => HostAction::Revoke {
+                context,
+                // A restored directory may predate the grant. Only the actor
+                // needs a current account to remove a grant from room storage.
+                target: crate::identity::Member { user_id },
+            },
+            Command::FlowState {
+                flow_id,
+                pair_id,
+                state,
+            } => {
+                let flow = self
+                    .flow_direction(context.session_id, pair_id, flow_id, state)
+                    .unwrap();
+                HostAction::FlowState {
+                    context,
+                    flow_id,
+                    sender: flow.sender,
+                    receiver: flow.receiver,
+                    state,
+                }
+            }
+            command => HostAction::Command { context, command },
+        };
+        self.host_input(id, action, now)
+    }
+
+    fn flow_direction(
+        &self,
+        reporter: Uuid,
+        pair: Uuid,
+        flow_id: Uuid,
+        state: FlowState,
+    ) -> Option<Flow> {
+        let flow = self.transports.flow(pair, flow_id)?;
+        state.permits_report(reporter, flow.sender, flow.receiver)
+            .then_some(flow)
+    }
+
+    pub(crate) fn current_report(&self, session: Uuid, command: &Command) -> bool {
+        match command {
+            Command::InputPresence { publication_id, .. } => self.publication_room_id(*publication_id).is_some(),
+            Command::RoomDataState {
+                room_id, pair_id, ..
+            } => {
+                self.peer(session, *pair_id).is_some()
+                    && self.transports.serves_room(*pair_id, room_id)
+            }
+            Command::FlowState {
+                flow_id,
+                pair_id,
+                state,
+            } => self
+                .flow_direction(session, *pair_id, *flow_id, *state)
+                .is_some(),
+            Command::Signal { pair_id, .. } | Command::LinkState { pair_id, .. } => {
+                self.peer(session, *pair_id).is_some()
+            }
+            _ => true,
+        }
+    }
+
+    pub(crate) fn wake_hosts(&mut self, now: u64) -> Vec<(Uuid, Event)> {
+        let due: Vec<_> = self
+            .remote
+            .iter()
+            .filter_map(|(id, room)| {
+                room.projection()
+                    .and_then(|p| p.next_route_deadline)
+                    .filter(|deadline| *deadline <= now)
+                    .map(|_| id.clone())
+            })
+            .collect();
+        let mut events = Vec::new();
+        for id in due {
+            if self.remote[&id].binding().is_some_and(Binding::route_wake_pending) {
+                continue;
+            }
+            if let Ok(event) = self.host_input(&id, HostAction::RouteWake, now) {
+                let room = self.remote.get_mut(&id).unwrap();
+                room.consume_route_deadline();
+                self.shared_forwarding.retry_screen_room(room.binding().expect("route wake has a binding").id());
+                events.push(event);
+            }
+        }
+        events
+    }
+
+    /// Asks the writer of each of these rooms to plan again. A room that cannot
+    /// take the input now is passed over.
+    fn sync_rooms(&mut self, ids: Vec<String>, now: u64) -> Vec<(Uuid, Event)> {
+        ids.iter()
+            .filter_map(|id| self.host_input(id, HostAction::Sync, now).ok())
+            .collect()
+    }
+
+    pub(crate) fn sync_hosts(&mut self, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
+        let ids: Vec<_> = self.remote.keys().cloned().collect();
+        ids.into_iter()
+            .filter_map(|id| {
+                let event = self.host_input(&id, HostAction::Sync, now).ok()?;
+                if invalidate_projection {
+                    let binding = self.remote.get_mut(&id).unwrap().binding_mut().unwrap();
+                    binding.invalidate_scope();
+                }
+                Some(event)
+            })
+            .collect()
+    }
+
+    pub(crate) fn stop_host(
+        &mut self,
+        id: &str,
+        session: Uuid,
+        binding: Uuid,
+        now: u64,
+    ) -> Result<Vec<RetiredRoomReply>, &'static str> {
+        let room = self.remote.get_mut(id).ok_or("room_unavailable")?;
+        if !room
+            .binding()
+            .is_some_and(|b| b.identified_by(binding, session))
+        {
+            return Err("stale_room_host");
+        }
+        let replies = room.pause();
+        self.reconcile(now);
+        Ok(replies)
+    }
+
+    fn host_binding(&self, id: &str, session: Uuid, connection: Uuid, binding_id: Uuid, revision: u64) -> Result<&crate::remote::Binding, &'static str> {
+        let room = self.remote.get(id).ok_or("room_unavailable")?;
+        let binding = room.binding().ok_or("stale_room_host")?;
+        if !binding.identified_by(binding_id, session) || binding.connection() != connection {
+            return Err("stale_room_host");
+        }
+        if !binding.issued(revision) { return Err("invalid_room_revision"); }
+        Ok(binding)
+    }
+
+    pub(crate) fn unsupported_host_input(
+        &mut self, id: &str, session: Uuid, connection: Uuid, binding_id: Uuid, revision: u64,
+        now: u64,
+    ) -> Result<HostAcceptance, &'static str> {
+        let binding = self.host_binding(id, session, connection, binding_id, revision)?;
+        let reply = match binding.reply(revision) {
+            Some(ReplyOwner::Request { context, completion: None, .. }) => Some(RoomReply {
+                context: context.clone(),
+                result: RoomResult::Error { code: "unsupported".into() },
+            }),
+            Some(ReplyOwner::RouteWake) => None,
+            _ => return Ok(HostAcceptance::default()),
+        };
+        let needs_read_policy = binding.needs_read_policy(revision);
+        let mut accepted = self.finish_host_output(id, revision, reply, false);
+        if needs_read_policy {
+            accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);
+        }
+        Ok(accepted)
+    }
+
+    pub(crate) fn accept_host(
+        &mut self,
+        id: &str,
+        session: Uuid,
+        connection: Uuid,
+        output: HostOutput,
+        now: u64,
+    ) -> Result<HostAcceptance, &'static str> {
+        let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
+        binding.validate_reply(output.revision, output.reply.as_ref())?;
+        if let Some(RoomReply { result: result @ RoomResult::Deleted { .. }, .. }) = output.reply {
+            let Some(ReplyOwner::Request { member, context, .. }) = self
+                .remote
+                .get_mut(id)
+                .unwrap()
+                .binding_mut()
+                .unwrap()
+                .take_reply(output.revision)
+            else {
+                unreachable!()
+            };
+            return Ok(HostAcceptance {
+                deletion: Some((member.user_id, RoomReply { context, result })),
+                ..HostAcceptance::default()
+            });
+        }
+        let projection_applied = binding.routes_covered_by(output.revision);
+        let room = &self.remote[id];
+        if !projection_applied {
+            return Ok(self.finish_host_output(id, output.revision, output.reply, false));
+        }
+        let projection = &output.projection;
+        self.check_room_policy(&projection.summary)?;
+        if room.installation != Some(projection.history_lineage)
+            || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ
+            || projection.summary.id != id
+            || projection.summary.creator_id != room.summary().creator_id
+        {
+            return Err("invalid_room_projection");
+        }
+        // Check its transport leases at the domain boundary, never trust a host to name another room's flows.
+        let endpoints = self.identity.endpoints();
+        let sessions = endpoints.len();
+        let max_tree_edges = sessions.saturating_sub(1);
+        // Public Read does not make the Server socket a participant in another writer's room.
+        let service_only = self.room_writer
+            .map(|writer| writer.session_id)
+            .filter(|session| *session != binding.session());
+        let participant = |session: &Uuid| {
+            Some(*session) != service_only
+                && projection.views.get(session).is_some_and(|view| view.reads())
+        };
+        if projection.views.len() > sessions
+            || projection.voice.len() > sessions
+            || projection.participant_session_ids.len() > sessions
+            || projection
+                .participant_session_ids
+                .iter()
+                .any(|session| !participant(session))
+            || projection.voice.iter().any(|voice| {
+                voice.room_id != id || !participant(&voice.session_id)
+            })
+        {
+            return Err("invalid_room_projection");
+        }
+        // The room nominates relays inside its existing participant and service grants.
+        let service_endpoint = self.service_transit;
+        let policy = self.transit_policy;
+        let relay_scope = RemoteRoom::projected_sessions(binding, projection, service_endpoint, None);
+        let service = service_endpoint
+            .filter(|_| projection.allow_service_relay)
+            .map(|service| service.session_id);
+        let linked_limits = shared_forwarding::Groups::endpoint_limits(&self.identity);
+        if projection.relay_session_ids.len() > sessions
+            || !projection.relay_session_ids.is_subset(&relay_scope)
+            || projection.relay_session_ids.iter().any(|id| {
+                !endpoints.get(id).is_some_and(|e| e.can_use_peer_transport)
+                    || linked_limits.get(id).map(|group| group.limit).unwrap_or_else(|| {
+                        projection.views.get(id).and_then(|view| view.relay_override)
+                    }) == Some(0)
+                    || Some(*id) != service && (Some(*id) == service_only
+                        || self.hosting_mode == HostingMode::Hosted && *id == binding.session())
+            })
+        {
+            return Err("invalid_room_projection");
+        }
+        let mut watch_ids = BTreeSet::new();
+        for activity in &projection.watch_activities {
+            let viewers: BTreeSet<_> = activity.viewers.iter().map(|viewer| viewer.session_id).collect();
+            let subscribed: BTreeSet<_> = projection
+                .views
+                .iter()
+                .filter_map(|(session, view)| {
+                    (view.reads()
+                        && view
+                            .watch_subscriptions
+                            .iter()
+                            .any(|subscription| subscription.id == activity.id))
+                    .then_some(*session)
+                })
+                .collect();
+            if !watch_ids.insert(activity.id)
+                || activity.room_id != id
+                || activity.playback.validate_clock().is_err()
+                || activity.source.validate_urls().is_err()
+                || activity.viewers.len() > sessions
+                || viewers.len() != activity.viewers.len()
+                || viewers.contains(&activity.session_id)
+                || viewers != subscribed
+                || !participant(&activity.session_id)
+                || !endpoints
+                    .get(&activity.session_id)
+                    .is_some_and(|e| e.member.user_id == activity.user_id)
+            {
+                return Err("invalid_room_projection");
+            }
+            if let Some(source) = &activity.byte_source {
+                // Recovery retains an admitted source, never an offline replacement.
+                let retained = room.projection().is_some_and(|previous| {
+                    previous.watch_activities.iter().any(|previous| {
+                        previous.id == activity.id
+                            && previous.session_id == activity.session_id
+                            && previous.byte_source.as_ref() == Some(source)
+                    })
+                });
+                if !endpoints.get(&source.session_id).is_some_and(|endpoint| {
+                    endpoint.can_use_peer_transport && endpoint.member.user_id == activity.user_id && (endpoint.connected || retained)
+                }) || !participant(&source.session_id) {
+                    return Err("invalid_room_projection");
+                }
+            }
+        }
+        let confirmed: BTreeSet<_> = self.transports.confirmed_pairs(&self.identity).collect();
+        let mut watch_trees: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        let mut file_trees = BTreeMap::new();
+        for (recipient, view) in &projection.views {
+            let ordinary = participant(recipient);
+            if view.file_availability.is_some() && !(ordinary && view.reading)
+                || view.transit_endpoint.is_some_and(|endpoint| {
+                    !projection.allow_service_relay
+                        || Some(endpoint) != service_endpoint
+                        || view.transits_bytes() && policy.files == crate::host::TransitMode::Off
+                })
+            {
+                return Err("invalid_room_projection");
+            }
+            if !endpoints.contains_key(recipient)
+                || view.transit_endpoint.is_some()
+                    && (Some(*recipient) != service_endpoint.map(|service| service.session_id)
+                        || !(projection.flows.iter().any(|flow| {
+                                flow.sender == *recipient || flow.receiver == *recipient
+                            })
+                            || view.transits_bytes()))
+                || !self.writer_may_say(view, endpoints[recipient].member.user_id, projection.summary.creator_id)
+                || view.members.is_some() && !view.manages()
+                || view.handoffs.iter().any(|p| !ordinary || match p.target {
+                    crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
+                    crate::wire::ViewSource::Watch(id) => !watch_ids.contains(&id),
+                })
+                || view
+                    .watch_subscriptions
+                    .iter()
+                    .map(|s| s.id)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != view.watch_subscriptions.len()
+                || view
+                    .watch_subscriptions
+                    .iter()
+                    .any(|subscription| !watch_ids.contains(&subscription.id))
+                || view.helper_session_id.is_some_and(|helper| {
+                    !ordinary || endpoints[recipient].helper_session_id != Some(helper)
+                        || !local_helper_pair(*recipient, helper, &endpoints) || !participant(&helper)
+                })
+                || (!ordinary
+                    && (view.reading
+                        || !view.watch_subscriptions.is_empty()
+                        || view.transit_endpoint.is_none() && !view.watch_bytes.is_empty()
+                        || !view.subscriptions.is_empty()
+                        || view.transit_endpoint.is_none() && !view.files.is_empty()))
+            {
+                return Err("invalid_room_projection");
+            }
+            if view.transits_bytes()
+                && !(view.reading
+                    || binding.session() == *recipient
+                    || view.transit_endpoint.is_some()
+                    || projection.participant_session_ids.contains(recipient)
+                    || view.helper_session_id.is_some()
+                    || projection.views.values().any(|view| view.helper_session_id == Some(*recipient))
+                    || view.receives_or_supplies_bytes(*recipient))
+            {
+                return Err("invalid_room_projection");
+            }
+            for plan in &view.watch_bytes {
+                if !ordinary
+                    && (plan.receiving
+                        || plan.source.session_id == *recipient
+                        || plan.upstream.is_none()
+                        || plan.downstream.is_empty())
+                    || plan.room_id != id
+                    || !projection.watch_activities.iter().any(|a| {
+                        a.id == plan.activity_id && a.byte_source.as_ref() == Some(&plan.source)
+                    })
+                    || plan.receiving
+                        != view.watch_subscriptions.iter().any(|s| {
+                            s.id == plan.activity_id && s.mode == crate::wire::WatchMode::Peer
+                        })
+                    || plan.downstream.len() > max_tree_edges
+                {
+                    return Err("invalid_room_projection");
+                }
+                if watch_trees
+                    .entry(plan.activity_id)
+                    .or_default()
+                    .insert(
+                        *recipient,
+                        ByteBranch {
+                            source: Some(plan.source.session_id),
+                            upstream: plan.upstream,
+                            downstream: &plan.downstream,
+                            receiving: plan.receiving,
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err("invalid_room_projection");
+                }
+            }
+            for file in &view.files {
+                if file.room_id != id
+                    || !ordinary
+                        && (file.receiving
+                            || file.source_id == Some(*recipient)
+                            || file.upstream.is_none()
+                            || file.downstream.is_empty())
+                    || file.message_seq == 0
+                    || file.attachment.validate_byte_descriptor().is_err()
+                    || file.downstream.len() > max_tree_edges
+                    || file.source_id.is_some_and(|source| {
+                        !endpoints.get(&source).is_some_and(|endpoint| endpoint.member.user_id == file.author_id)
+                            || !projection
+                            .views
+                            .get(&source)
+                            .is_some_and(|view| view.reads())
+                    })
+                {
+                    return Err("invalid_room_projection");
+                }
+                let key = (file.message_seq, file.attachment.id);
+                let descriptor = (file.author_id, &file.attachment);
+                let (identity, tree) = file_trees
+                    .entry(key)
+                    .or_insert_with(|| (descriptor, BTreeMap::new()));
+                if *identity != descriptor
+                    || tree
+                        .insert(
+                            *recipient,
+                            ByteBranch {
+                                source: file.source_id,
+                                upstream: file.upstream,
+                                downstream: &file.downstream,
+                                receiving: file.receiving,
+                            },
+                        )
+                        .is_some()
+                {
+                    return Err("invalid_room_projection");
+                }
+            }
+        }
+        // A room may finish planning a confirmed path after another room reports its loss.
+        // Validate its lineage and grants, then retire it before publishing the projection.
+        let retired: BTreeSet<_> = self
+            .transports
+            .failures()
+            .filter(|edge| {
+                crate::transport::DiscoveryEdge::current(edge.endpoints, &self.identity).as_ref()
+                    == Some(edge)
+                    && !self.transports.has_pair(edge.endpoints)
+                    && !binding.pair_failed(edge.endpoints)
+            })
+            .map(|edge| edge.endpoints)
+            .collect();
+        // Signaling can reconnect while the same admitted transport continues delivering.
+        let current_pair = |parent: Uuid, child: Uuid| {
+            let pair = pair(parent, child);
+            (confirmed.contains(&pair) || retired.contains(&pair), self.transports.has_pair(pair))
+        };
+        let local_helpers = projection.local_helpers();
+        let previous_view =
+            |child: Uuid| room.projection().and_then(|p| p.views.get(&child));
+        for ((seq, _), ((author, attachment), tree)) in &file_trees {
+            if !valid_byte_tree(tree, policy.files.path(service), &local_helpers, |parent, child| {
+                let (confirmed_or_retired, admitted) = current_pair(parent, child);
+                confirmed_or_retired
+                    || admitted
+                        && previous_view(child).is_some_and(|v| {
+                            v.files.iter().any(|old| {
+                                old.message_seq == *seq
+                                    && old.author_id == *author
+                                    && &old.attachment == *attachment
+                                    && old.source_id == tree[&child].source
+                                    && old.upstream == Some(parent)
+                            })
+                        })
+            }) {
+                return Err("invalid_room_projection");
+            }
+        }
+        for (activity, tree) in &watch_trees {
+            if !valid_byte_tree(tree, policy.files.path(service), &local_helpers, |parent, child| {
+                let (confirmed_or_retired, admitted) = current_pair(parent, child);
+                confirmed_or_retired
+                    || admitted
+                        && previous_view(child).is_some_and(|v| {
+                            v.watch_bytes.iter().any(|old| {
+                                old.activity_id == *activity
+                                    && old.upstream == Some(parent)
+                                    && projection.watch_activities.iter().any(|a| {
+                                        a.id == *activity
+                                            && a.byte_source.as_ref() == Some(&old.source)
+                                    })
+                            })
+                        })
+            }) {
+                return Err("invalid_room_projection");
+            }
+        }
+        let mut publications = BTreeMap::new();
+        for publication in &projection.publications {
+            if publications.insert(publication.id, publication).is_some()
+                || validate_video_settings(publication.kind, publication.video_settings).is_err()
+                || (publication.kind == Kind::Screen) != publication.screen.is_some()
+                || publication.room_id != id
+                || publication.audience.len() > sessions
+                || (publication.kind != Kind::Screen && !publication.audience.is_empty())
+                || publication
+                    .audience
+                    .iter()
+                    .map(|viewer| viewer.session_id)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != publication.audience.len()
+                || publication.audience.iter().any(|viewer| {
+                    viewer.controlling || viewer.session_id == publication.session_id
+                        || !projection
+                            .views
+                            .get(&viewer.session_id)
+                            .is_some_and(|view| {
+                                view.reads() && view.subscriptions.contains(&publication.id)
+                            })
+                })
+                || !endpoints
+                    .get(&publication.session_id)
+                    .is_some_and(|e| e.member.user_id == publication.user_id)
+                || !participant(&publication.session_id)
+                || self.remote.iter().any(|(other_id, other)| {
+                    other_id != id
+                        && other
+                            .projection()
+                            .is_some_and(|p| p.publications.iter().any(|p| p.id == publication.id))
+                })
+            {
+                return Err("invalid_room_projection");
+            }
+        }
+        let flow_ids: BTreeSet<_> = self
+            .remote
+            .iter()
+            .filter(|(other, _)| other.as_str() != id)
+            .filter_map(|(_, room)| room.projection())
+            .flat_map(|projection| projection.flows.iter().map(|flow| flow.id))
+            .collect();
+        let previous: BTreeMap<_, _> = room
+            .projection()
+            .into_iter()
+            .flat_map(|projection| &projection.flows)
+            .map(|flow| (flow.id, flow))
+            .collect();
+        let consumers: BTreeMap<_, BTreeSet<_>> = publications.keys().map(|id| (*id,
+            projection.views.iter().filter_map(|(&session, view)|
+                (view.reads() && view.subscriptions.contains(id)).then_some(session)).collect()
+        )).collect();
+        let transit = |id| projection.views.get(&id).is_some_and(|v| v.transit_endpoint.is_some());
+        media_proof::validate(&projection.flows, &publications, &previous, flow_ids, |flow, retained| {
+            let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
+            (confirmed_or_retired || admitted && retained)
+                && publications.get(&flow.publication_id).is_some_and(|p| {
+                    let scope = crate::routes::ActivityScope::new(&local_helpers, &consumers[&p.id]);
+                    policy.media(p.kind).path(service).permits(p.session_id, flow.sender, flow.receiver, scope)
+                })
+                && flow.sender != flow.receiver
+                && endpoints.contains_key(&flow.sender)
+                && endpoints.contains_key(&flow.receiver)
+                && (participant(&flow.sender) || transit(flow.sender))
+                && (participant(&flow.receiver) || transit(flow.receiver))
+                && (!(transit(flow.sender) || transit(flow.receiver))
+                    || publications.get(&flow.publication_id)
+                        .is_some_and(|publication| policy.media(publication.kind) != crate::host::TransitMode::Off))
+        })?;
+        if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
+            return Err("invalid_room_projection");
+        }
+        let room = self.remote.get_mut(id).unwrap();
+        let previous_scope = room.planning_sessions(service_endpoint, None);
+        let summary_changed = room.summary() != &output.projection.summary;
+        let unchanged_projection = room.apply_output(output.revision, output.projection);
+        // A room can project a lease after another activity exhausted this edge.
+        let mut invalidated = false;
+        for (first, second) in retired {
+            invalidated |= room.failed_pair(first, second);
+        }
+        // Even an unchanged writer projection must reconcile: other room views
+        // and the shared connection plan may still advance in this turn.
+        let unchanged = (unchanged_projection && !invalidated).then(|| (
+            self.transports.clone(),
+            self.shared_forwarding.clone(),
+            self.remote.values().map(|room| room.projection().cloned()).collect::<Vec<_>>(),
+        ));
+        self.reconcile(now);
+        let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
+        accepted.summary_changed = summary_changed;
+        accepted.state_changed = unchanged.as_ref().is_none_or(|(transports, groups, projections)| {
+            transports != &self.transports
+                || groups != &self.shared_forwarding
+                || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
+        });
+        // A room output can grant access to an already confirmed pair in another room.
+        // A suspended planning scope likewise becomes visible on its covering output.
+        let current_scope = self.remote[id]
+            .planning_sessions(self.service_transit, None);
+        let previous_pairs = confirmed.iter().copied()
+            .filter(|(a, b)| previous_scope.contains(a) && previous_scope.contains(b));
+        let current_pairs = self.transports.confirmed_pairs(&self.identity)
+            .filter(|(a, b)| current_scope.contains(a) && current_scope.contains(b));
+        let graph_changed = previous_pairs.ne(current_pairs);
+        if invalidated || graph_changed {
+            // This synchronous turn preserves the live binding; Sync needs no reply slot.
+            accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)
+                .expect("the accepted host output retains its live binding"));
+        }
+        Ok(accepted)
+    }
+
+    fn finish_host_output(
+        &mut self,
+        id: &str,
+        revision: u64,
+        reply: Option<RoomReply>,
+        projection_applied: bool,
+    ) -> HostAcceptance {
+        let identity = &self.identity;
+        let binding = self.remote.get_mut(id).unwrap().binding_mut().unwrap();
+        let replies = binding.settle_reply(revision, reply, |context, member| {
+            identity.session_for_connection(context.connection) == Some(context.session_id)
+                && identity.member(member.user_id).ok().as_ref() == Some(member)
+        });
+        HostAcceptance {
+            summary_changed: false,
+            deletion: None,
+            projection_applied,
+            state_changed: projection_applied,
+            repair_input: None,
+            replies,
+        }
+    }
+
+    fn host_online(identity: &Identity, room: &RemoteRoom) -> bool {
+        room.binding().is_some_and(|b| {
+            identity
+                .sessions
+                .get(&b.session())
+                .is_some_and(|s| s.connection == Some(b.connection()))
+        })
+    }
+
+    fn service_relay(&self, room: &crate::host::RoomProjection, session: Uuid) -> Option<ServiceRelay> {
+        let viewer = room.views.get(&session)?;
+        let required = self.transit_policy.required_payloads();
+        (viewer.manages() || !required.is_empty()).then_some(ServiceRelay {
+            required,
+            enabled: room.allow_service_relay,
+            available: self.service_transit.is_some(),
+        })
+    }
+
+    pub(crate) fn room_topology(
+        &self,
+        id: &str,
+        session: Uuid,
+        publication_id: Option<Uuid>,
+    ) -> Result<crate::topology::RoomTopology, &'static str> {
+        use crate::topology::{RoomPair, RoomTopology, ScreenEdge, ScreenTopology};
+        let member = self.identity.member(
+            self.identity
+                .sessions
+                .get(&session)
+                .ok_or("session_expired")?
+                .user_id,
+        )?;
+        let room = self.remote.get(id).ok_or("room_unavailable")?;
+        if !Self::host_online(&self.identity, room) {
+            return Err("room_unavailable");
+        }
+        let binding = room.binding().ok_or("room_unavailable")?;
+        // Screen diagnostics can show the writer’s last applied graph during a route wake.
+        if !binding.read_policy_current() || (publication_id.is_none() && !binding.routes_current()) {
+            return Err("room_unavailable");
+        }
+        let view = room
+            .snapshot(member, session, true)
+            .ok_or("room_unavailable")?;
+        if !view.room.reads() {
+            return Err("room_access_required");
+        }
+        let projection = room.projection().ok_or("room_unavailable")?;
+        let screen = publication_id
+            .map(|publication_id| {
+                let publication = view
+                    .publications
+                    .iter()
+                    .find(|publication| {
+                        publication.id == publication_id && publication.kind == Kind::Screen
+                    })
+                    .ok_or("publication_unavailable")?;
+                Ok::<_, &'static str>(ScreenTopology {
+                    publication_id,
+                    source_session_id: publication.session_id,
+                    edges: projection
+                        .flows
+                        .iter()
+                        .filter(|flow| flow.publication_id == publication_id)
+                        .map(|flow| ScreenEdge {
+                            sender: flow.sender,
+                            receiver: flow.receiver,
+                            selected: flow.selected,
+                            proof: flow.proof,
+                            presentation: flow.presentation,
+                        })
+                        .collect(),
+                })
+            })
+            .transpose()?;
+        let mut scope = room.planning_sessions(self.service_transit, None);
+        // A confirmed physical pair can outlive either current signaling socket.
+        let confirmed: BTreeSet<_> = self
+            .transports
+            .confirmed_pairs(&self.identity)
+            .chain(self.transports.recovering_pairs(&self.identity))
+            .filter(|(first, second)| scope.contains(first) && scope.contains(second))
+            .collect();
+        let connected_by_pair: BTreeSet<_> = confirmed
+            .iter()
+            .flat_map(|&(first, second)| [first, second])
+            .collect();
+        scope.retain(|id| {
+            connected_by_pair.contains(id)
+                || self
+                    .identity
+                    .sessions
+                    .get(id)
+                    .is_some_and(|s| s.connection.is_some())
+        });
+        let pairs = self
+            .transports
+            .admitted_pairs()
+            .filter(|(first, second)| scope.contains(first) && scope.contains(second))
+            .map(|(first, second)| RoomPair {
+                first,
+                second,
+                confirmed: confirmed.contains(&(first, second)),
+            })
+            .collect();
+        Ok(RoomTopology {
+            binding_id: binding.id(),
+            transit_session: projection
+                .views
+                .iter()
+                .find_map(|(session, view)| view.transit_endpoint.is_some().then_some(*session)),
+            session_ids: scope.into_iter().collect(),
+            pairs,
+            screen,
+        })
+    }
+
+    fn snapshot_member(&self, session_id: Uuid) -> Option<crate::identity::Member> {
+        let session = self.identity.sessions.get(&session_id)?;
+        self.identity.member(session.user_id).ok()
+    }
+
+    fn directory_rooms(&self, member: crate::identity::Member) -> impl Iterator<Item = &RemoteRoom> {
+        self.remote.values().filter(move |room| {
+            member.user_id == room.summary().creator_id
+                || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary())
+        })
+    }
+
+    /// The site's own name on a row, by the removal command's check.
+    fn removal(&self, session: Uuid, id: &str) -> Option<Permission> {
+        self.can_remove_room(session, id).is_ok().then_some(Permission::Remove)
+    }
+
+    /// Every binding the removal command would accept from this viewer and no row
+    /// shows them: its identifier, and the name and icon where the site holds a summary.
+    fn removable_rooms(&self, session: Uuid, rows: &[Room]) -> Vec<RemovableRoom> {
+        let summarized = self.remote.iter().map(|(id, room)| (id, Some(room.listed_summary())));
+        let identified = self
+            .restorable_rooms
+            .keys()
+            .chain(self.pending_room_deletions.keys())
+            .map(|id| (id, None));
+        summarized
+            .chain(identified)
+            .filter(|(id, _)| !rows.iter().any(|row| &row.id == *id) && self.can_remove_room(session, id).is_ok())
+            .map(|(id, summary)| RemovableRoom {
+                id: id.clone(),
+                name: summary.map(|summary| summary.name.clone()),
+                icon: summary.map(|summary| summary.icon.clone()),
+            })
+            .collect()
+    }
+
+    pub(crate) fn conversation_snapshot(&self, session_id: Uuid) -> ConversationSnapshot {
+        let rooms = self.snapshot_member(session_id).into_iter().flat_map(|member| {
+            self.directory_rooms(member).filter_map(move |room| {
+                let mut row = room.conversation_snapshot(member, session_id, Self::host_online(&self.identity, room))?;
+                row.can.extend(self.removal(session_id, &row.id));
+                Some(row)
+            })
+        }).collect();
+        ConversationSnapshot {
+            channel: ConversationChannelInfo { hosting_mode: self.hosting_mode, rooms },
+            sessions: self.identity.sessions.values().map(|session| ConversationSession {
+                id: session.id,
+                version: session.version,
+            }).collect(),
+        }
+    }
+
+    pub fn snapshot(&self, session_id: Uuid) -> Snapshot {
+        let member = self.snapshot_member(session_id);
+        let mut rooms = Vec::new();
+        let mut publications = Vec::new();
+        let mut watch_activities = Vec::new();
+        let mut watch_bytes = Vec::new();
+        let mut watch_subscriptions = BTreeSet::new();
+        let mut voice = Vec::new();
+        let mut files = Vec::new();
+        let mut linked_outputs = crate::wire::LinkedOutputs::default();
+        let mut subscriptions = BTreeSet::new();
+        if let Some(member) = member {
+            for room in self.directory_rooms(member) {
+                if let Some(projection) =
+                    room.projection().filter(|_| room.is_bound())
+                {
+                    projection.collect_linked_outputs(session_id, &mut linked_outputs);
+                    if let Some(view) = projection
+                        .views
+                        .get(&session_id)
+                        .filter(|view| view.transit_endpoint.is_some() && !view.reads())
+                    {
+                        publications.extend(
+                            projection
+                                .publications
+                                .iter()
+                                .filter(|publication| {
+                                    projection.flows.iter().any(|flow| {
+                                        flow.publication_id == publication.id
+                                            && (flow.sender == session_id
+                                                || flow.receiver == session_id)
+                                    })
+                                })
+                                .cloned()
+                                .map(|mut publication| {
+                                    publication.audience.clear();
+                                    if let Some(screen) = &mut publication.screen {
+                                        screen.title = None;
+                                        screen.source.name = None;
+                                    }
+                                    publication
+                                }),
+                        );
+                        files.extend(view.files.clone());
+                        watch_bytes.extend(view.watch_bytes.clone());
+                    }
+                }
+                if let Some(mut snapshot) =
+                    room.snapshot(member, session_id, Self::host_online(&self.identity, room))
+                {
+                    snapshot.room.can.extend(self.removal(session_id, &snapshot.room.id));
+                    if let Some((binding, projection)) =
+                        room.projected_binding().filter(|_| snapshot.room.reads())
+                    {
+                        snapshot.room.delivery = Some(binding.delivery());
+                        if snapshot.room.available && binding.routes_current() {
+                            snapshot.room.service_relay = self.service_relay(projection, session_id);
+                        }
+                    }
+                    rooms.push(snapshot.room);
+                    publications.extend(snapshot.publications);
+                    watch_activities.extend(snapshot.watch_activities);
+                    watch_bytes.extend(snapshot.watch_bytes);
+                    watch_subscriptions.extend(snapshot.watch_subscriptions);
+                    voice.extend(snapshot.voice);
+                    files.extend(snapshot.files);
+                    subscriptions.extend(snapshot.subscriptions);
+                }
+            }
+        }
+        for publication in &mut publications {
+            for person in &mut publication.audience {
+                person.controlling = !publication.paused && self.input_presence.get(&publication.id).is_some_and(|controllers| {
+                    controllers.iter().any(|controller| controller.controller_session_id == person.session_id
+                        && self.input_source(controller.controller_session_id, publication.id, controller.flow_id) == Some(publication.session_id))
+                });
+            }
+        }
+        let user_ids: BTreeSet<_> = self
+            .identity
+            .sessions
+            .values()
+            .map(|session| session.user_id)
+            .chain(rooms.iter().map(|room| room.creator_id))
+            .chain(std::iter::once(self.identity.owner_id))
+            .collect();
+        let pairs = self.transports.snapshot(
+                session_id,
+                |pair_id, peer| self.udp_preparation(pair_id, session_id, peer),
+                |peer| {
+                    self.identity
+                        .sessions
+                        .get(&peer)
+                        .map(|session| session.capabilities)
+                        .unwrap_or_default()
+                },
+            );
+        Snapshot {
+            linked_forwarding: self.shared_forwarding.snapshot(session_id),
+            recipient_owners: self.shared_forwarding.recipient_owners(
+                pairs.iter().filter(|pair| !pair.outgoing.is_empty()).map(|pair| pair.peer_id)
+                    .chain(files.iter().flat_map(|plan| plan.downstream.iter().copied()))
+                    .chain(watch_bytes.iter().flat_map(|plan| plan.downstream.iter().copied()))
+                    // A refused branch disappears before the receiver can link or unlink.
+                    // Keep the quota identity of already visible business participants too.
+                    .chain(rooms.iter().flat_map(|r| r.participant_session_ids.iter().copied()))
+                    .chain(rooms.iter().flat_map(|r| r.file_activity.iter().filter(|a| a.receiving).map(|a| a.session_id)))
+                    .chain(watch_activities.iter().flat_map(|a| a.viewers.iter().map(|v| v.session_id)))),
+            linked_outputs,
+            watch_activities,
+            watch_bytes,
+            watch_subscriptions: watch_subscriptions.into_iter().collect(),
+            files,
+            channel: ChannelInfo {
+                hosting_mode: self.hosting_mode,
+                room_creation_policy: self.room_creation_policy,
+                ask_unnamed_member_name: self.ask_unnamed_member_name,
+                can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
+                removable_rooms: member.map_or_else(Vec::new, |_| self.removable_rooms(session_id, &rooms)),
+                managed_room_ids: if member.is_some_and(|member| self.manages_site(member.user_id)) {
+                    self.remote
+                        .keys()
+                        .chain(self.restorable_rooms.keys())
+                        .chain(self.pending_room_deletions.keys())
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                user_count: self.identity.listed_user_count(),
+                directory_version: self.directory_version,
+                history_window: HISTORY_WINDOW,
+                id: self.id,
+                name: self.name.clone(),
+                icon: self.icon.clone().into(),
+                owner_id: Some(self.identity.owner_id),
+                rooms,
+            },
+            users: user_ids
+                .iter()
+                .filter_map(|id| self.identity.users.get(id))
+                .map(crate::identity::User::summary)
+                .collect(),
+            sessions: self
+                .identity
+                .sessions
+                .values()
+                .map(|session| SessionInfo {
+                    id: session.id,
+                    user_id: session.user_id,
+                    online: session.connection.is_some(),
+                    helper_session_id: session.helper_session_id,
+                    version: session.version,
+                })
+                .collect(),
+            publications,
+            voice,
+            subscriptions: subscriptions.into_iter().collect(),
+            pairs,
+            ice_servers: self.ice_servers.clone(),
+            invitation_origin: None,
+            invitation_status: None,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DurableState {
+    pub(crate) version: u32,
+    #[serde(flatten)]
+    pub(crate) header: DomainStateHeader,
+    pub(crate) users: Vec<StoredUser>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainStateHeader {
+    pub(crate) hosting_mode: HostingMode,
+    pub(crate) room_creation_policy: RoomCreationPolicy,
+    pub(crate) ask_unnamed_member_name: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) restorable_rooms: BTreeMap<String, Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) icon: IdentityIcon,
+    pub(crate) owner_id: Uuid,
+    #[serde(deserialize_with = "crate::backup::reject_ignored")]
+    pub(crate) hosted_rooms: BTreeMap<String, DirectoryRoom>,
+}
+
+/// The Domain's directory row. A room admitted before its first registration has no accepted
+/// installation yet. The installation is the copy's history lineage, which the room's readers
+/// receive: it names the copy the Domain accepted and authorizes nothing by being known.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectoryRoom {
+    pub(crate) summary: RoomSummary,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    installation: Option<Uuid>,
+}
+
+impl DurableState {
+    pub(crate) const VERSION: u32 = 7;
+
+    pub fn hosting_mode(&self) -> HostingMode {
+        self.header.hosting_mode
+    }
+}
+
+impl RoomCreationPolicy {
+    pub fn permits(self, owner_id: Option<Uuid>, room: &RoomSummary) -> bool {
+        self.permits_request(Some(room.creator_id) == owner_id, Some(room))
+    }
+
+    // Before an upload is read, only the requesting user's role is available.
+    fn permits_request(self, is_owner: bool, settings: Option<&RoomSummary>) -> bool {
+        is_owner || match self {
+            Self::Ordinary => true,
+            Self::InviteOnly => settings.is_none_or(|room| {
+                room.access == RoomAccess::Private && room.hidden && !room.has_password
+            }),
+            Self::OwnerOnly => false,
+        }
+    }
+}
+
+impl DomainStateHeader {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.id.is_nil()
+            || self.owner_id.is_nil()
+            || title(&self.name).is_none()
+            || self.pending_room_deletions.iter().any(|(id, creator)| {
+                self.hosting_mode != HostingMode::Hosted
+                    || !valid_id(id)
+                    || creator.is_nil()
+                    || self.hosted_rooms.contains_key(id)
+                    || self.restorable_rooms.contains_key(id)
+            })
+            || self.restorable_rooms.iter().any(|(id, creator)| {
+                self.hosting_mode != HostingMode::Lightweight
+                    || !valid_id(id)
+                    || creator.is_nil()
+                    || *creator == self.owner_id
+                    || self.hosted_rooms.contains_key(id)
+            })
+            || self
+                .hosted_rooms
+                .iter()
+                .any(|(id, room)| id != &room.summary.id || !valid_id(id) || room.summary.creator_id.is_nil() || room.installation.is_some_and(|id| id.is_nil()))
+        {
+            return Err("invalid_state");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "channel_tests.rs"]
+mod tests;

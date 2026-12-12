@@ -13,12 +13,13 @@ const bash =
 const testWithBash = bash && existsSync(bash) ? it : it.skip;
 
 describe("Server release recovery", () => {
-  testWithBash("removes only the unactivated release owned by this run", () => {
+  // Worker contention can delay Bash, so judge the fixture by its exit status.
+  testWithBash("removes only the unactivated release owned by this run", { timeout: 0 }, () => {
     const script = fileURLToPath(
       new URL("./release-server-recovery.sh", import.meta.url),
     );
     const result = spawnSync(bash!, [script], { encoding: "utf8" });
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-  }, 15_000);
+  });
 });

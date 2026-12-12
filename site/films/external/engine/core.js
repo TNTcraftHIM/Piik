@@ -2,49 +2,25 @@
 // Every frame is a pure function of time t (seconds): no CSS transitions, no wall-clock animation.
 // That makes frames reproducible, renderable out of order (parallel workers) and frame-locked to the audio.
 
-export const W = 1920, H = 1080;
-
 // ---------------------------------------------------------------- math
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const lerp = (a, b, t) => a + (b - a) * t;
 /** Normalised progress of x through [a, b], clamped to 0..1. */
 export const prog = (a, b, x) => (b === a ? (x >= b ? 1 : 0) : clamp((x - a) / (b - a)));
-export const fract = x => x - Math.floor(x);
 export const TAU = Math.PI * 2;
-export const deg = r => (r * 180) / Math.PI;
 export const rad = d => (d * Math.PI) / 180;
 
 // ---------------------------------------------------------------- easing
-const c1 = 1.70158, c2 = c1 * 1.525, c3 = c1 + 1, c4 = TAU / 3;
-function bounceOut(x) {
-  const n1 = 7.5625, d1 = 2.75;
-  if (x < 1 / d1) return n1 * x * x;
-  if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75;
-  if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375;
-  return n1 * (x -= 2.625 / d1) * x + 0.984375;
-}
+const c1 = 1.70158, c3 = c1 + 1;
 export const E = {
   lin: x => x,
   in2: x => x * x, out2: x => 1 - (1 - x) ** 2, io2: x => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2),
   in3: x => x ** 3, out3: x => 1 - (1 - x) ** 3, io3: x => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2),
   in4: x => x ** 4, out4: x => 1 - (1 - x) ** 4, io4: x => (x < 0.5 ? 8 * x ** 4 : 1 - (-2 * x + 2) ** 4 / 2),
-  in5: x => x ** 5, out5: x => 1 - (1 - x) ** 5, io5: x => (x < 0.5 ? 16 * x ** 5 : 1 - (-2 * x + 2) ** 5 / 2),
   inExpo: x => (x === 0 ? 0 : 2 ** (10 * x - 10)),
   outExpo: x => (x === 1 ? 1 : 1 - 2 ** (-10 * x)),
-  ioExpo: x => (x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? 2 ** (20 * x - 10) / 2 : (2 - 2 ** (-20 * x + 10)) / 2),
-  inCirc: x => 1 - Math.sqrt(1 - x * x), outCirc: x => Math.sqrt(1 - (x - 1) ** 2),
-  inBack: x => c3 * x ** 3 - c1 * x * x,
   outBack: x => 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2,
-  ioBack: x => (x < 0.5 ? ((2 * x) ** 2 * ((c2 + 1) * 2 * x - c2)) / 2 : ((2 * x - 2) ** 2 * ((c2 + 1) * (x * 2 - 2) + c2) + 2) / 2),
-  outElastic: x => (x === 0 ? 0 : x === 1 ? 1 : 2 ** (-10 * x) * Math.sin((x * 10 - 0.75) * c4) + 1),
-  outBounce: bounceOut,
-  hold: x => (x < 1 ? 0 : 1),
 };
-/** outBack with adjustable overshoot. */
-export const backOut = (s = c1) => x => 1 + (s + 1) * (x - 1) ** 3 + s * (x - 1) ** 2;
-/** Spring-like settle: overshoots and decays (k = oscillations, d = damping). */
-export const spring = (k = 2.2, d = 5) => x => (x >= 1 ? 1 : 1 - Math.exp(-d * x) * Math.cos(TAU * k * x) * (1 - x));
-export const stepped = (n, f = E.lin) => x => Math.floor(f(x) * n) / n;
 const easeOf = e => (typeof e === 'function' ? e : E[e] || E.lin);
 
 /**
@@ -138,12 +114,6 @@ export function s(tag, attrs, parent) {
   if (parent) parent.appendChild(el);
   return el;
 }
-/** Parse an SVG/HTML string into a node. */
-export function frag(markup) {
-  const t = document.createElement('template');
-  t.innerHTML = markup.trim();
-  return t.content.firstElementChild;
-}
 
 /**
  * Set CSS transform/opacity on an HTML element. p: {x,y,s,sx,sy,r,skx,sky,o,ox,oy}.
@@ -184,13 +154,13 @@ export const O = (el, o) => { el.style.opacity = clamp(o).toFixed(3); show(el, o
 // ---------------------------------------------------------------- film / scenes
 export class Film {
   /**
-   * @param {object} o {width, height, duration, fps, background}
+   * @param {object} o {width, height, duration, background}
    */
   constructor(o) {
-    this.W = o.width || W; this.H = o.height || H;
-    this.duration = o.duration; this.fps = o.fps || 60;
-    this.lang = o.lang || 'zh';
-    this.stage = o.stage || document.getElementById('stage');
+    this.W = o.width; this.H = o.height;
+    this.duration = o.duration;
+    this.lang = o.lang;
+    this.stage = o.stage;
     this.stage.style.width = this.W + 'px';
     this.stage.style.height = this.H + 'px';
     if (o.background) this.stage.style.background = o.background;
@@ -214,16 +184,13 @@ export class Film {
     this.layers.push({ name, root, update });
     return root;
   }
-  /** Render time t. Returns a Promise only if some scene/layer update returned one (e.g. a real-UI iframe catching up). */
+  /** Render time t. */
   render(t) {
-    let wait = null;
-    const take = r => { if (r && typeof r.then === 'function') (wait ||= []).push(r); };
     for (const sc of this.scenes) {
       const on = t >= sc.t0 && t < sc.t1;
       if (on !== sc.on) { sc.root.style.display = on ? '' : 'none'; sc.on = on; }
-      if (on) take(sc.update(t - sc.t0, t));
+      if (on) sc.update(t - sc.t0, t);
     }
-    for (const l of this.layers) take(l.update(t));
-    return wait ? Promise.all(wait) : undefined;
+    for (const l of this.layers) l.update(t);
   }
 }

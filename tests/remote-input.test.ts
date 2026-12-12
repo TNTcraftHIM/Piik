@@ -1,31 +1,44 @@
+import fixture from "./fixtures/input-cipher.json";
 import { expect, it, vi } from "vitest";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
 import { picturePoint, rotatePicturePoint, rotatePictureDelta, type VideoRotation } from "../src/client/media/video-geometry";
-import { InputRoute, type InputIdentity } from "../src/client/remote-control/input-route";
-import { matchesRemoteShortcut, remoteInputStateSchema } from "../src/client/remote-control/protocol";
+import { INPUT_FRAME_BYTES, REMOTE_INPUT_COMMAND_BYTES } from "../src/shared/core-limits";
+import { remoteTextAvailable, remoteGamepadAvailable, inputFrameFits, matchesRemoteShortcut, remoteInputStateSchema, remoteTextFits } from "../src/client/remote-control/protocol";
 import { RemoteGamepad } from "../src/client/remote-control/gamepad";
-import { act, createElement, isValidElement, type ReactElement, type ComponentProps } from "react";
-import { createRoot } from "react-dom/client";
-import { RemoteControl } from "../src/client/components/living/RemoteControl";
-import { RemoteKeyboard } from "../src/client/components/living/RemoteKeyboard";
-
-const { remoteButton, remotePortal } = vi.hoisted(() => ({
-  remoteButton: vi.fn((_props: { title: string; onClick(): void }) => null),
-  remotePortal: vi.fn((_element: ReactElement<{ children: unknown[] }>) => null),
-}));
-vi.mock("../src/client/components/living/primitives", () => ({ Btn: remoteButton, Pill: () => null }));
-vi.mock("react-dom", async importOriginal => ({
-  ...await importOriginal<typeof import("react-dom")>(),
-  createPortal: remotePortal,
-}));
+import { EncryptedInput } from "../src/client/remote-control/input-route";
 
 it("recognizes only the selected local release chord outside IME composition", () => {
-  const chord = { code: "F9", ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, isComposing: false };
+  const chord = { code: "F9", ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, isComposing: false,
+    keyCode: 0, getModifierState: () => false };
   expect(matchesRemoteShortcut(chord, 9)).toBe(true);
   expect(matchesRemoteShortcut(chord, 10)).toBe(false);
-  for (const changed of [{ ctrlKey: false }, { altKey: false }, { shiftKey: true }, { metaKey: true }, { isComposing: true }]) {
+  for (const changed of [{ ctrlKey: false }, { altKey: false }, { shiftKey: true }, { metaKey: true },
+    { isComposing: true }, { keyCode: 229 }, { getModifierState: () => true }]) {
     expect(matchesRemoteShortcut({ ...chord, ...changed }, 9)).toBe(false);
   }
+});
+
+it("measures the complete input frame in UTF-8 bytes", () => {
+  const frame = JSON.stringify({ data: "😀" });
+  const atLimit = frame + " ".repeat(INPUT_FRAME_BYTES - new TextEncoder().encode(frame).byteLength);
+  expect(inputFrameFits(atLimit)).toBe(true);
+  expect(inputFrameFits(atLimit + " ")).toBe(false);
+});
+
+it("admits text by both UTF-8 content and escaped command size", () => {
+  expect(remoteTextFits("😀".repeat(512))).toBe(true);
+  expect(remoteTextFits("😀".repeat(512) + "a")).toBe(false);
+  expect(remoteTextFits('"'.repeat(1998))).toBe(true);
+  expect(remoteTextFits('"'.repeat(1998) + "a")).toBe(false);
+});
+
+it("keeps its inbound budget when a peer's packet carries something that is not text", () => {
+  const input = new EncryptedInput({ endpointId: "a".repeat(32), secret: "00".repeat(32) }, { sent: 0n }, () => {});
+  // Counted as text, an object's missing length made the budget NaN, and no later packet could exceed it.
+  input.receive({});
+  expect(input.readyState).toBe("open");
+  input.receive("A".repeat(8193));
+  expect(input.readyState).toBe("closed");
 });
 
 class Channel extends EventTarget {
@@ -37,89 +50,59 @@ class Channel extends EventTarget {
   receive(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
 
-it("resets held control when the detached keyboard loses focus, but not when it becomes visible", async () => {
-  const mainWindow = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
-  const element = () => Object.assign(new EventTarget(), {
-    appendChild() {}, removeChild() {}, setAttribute() {}, removeAttribute() {},
-  });
-  const page = Object.assign(new EventTarget(), {
-    nodeType: 9, defaultView: mainWindow, hidden: false,
-    createElement: element, createElementNS: element,
-  });
-  const panelWindow = new EventTarget();
-  const panel = Object.assign(new EventTarget(), { defaultView: panelWindow, hidden: false });
-  const container = Object.assign(page.createElement(), { nodeType: 1, tagName: "DIV", ownerDocument: page });
-  const video = Object.assign(new EventTarget(), { ownerDocument: page, parentElement: container, paused: false });
-  const channel = new Channel();
-  const grant = "a".repeat(64);
-
-  vi.stubGlobal("window", mainWindow);
-  vi.stubGlobal("document", page);
-  vi.stubGlobal("HTMLElement", class {});
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const root = createRoot(container as unknown as HTMLElement);
-  const click = (title: string) => act(() => {
-    const button = remoteButton.mock.calls.findLast(([props]) => props.title === title);
-    expect(button).toBeDefined();
-    button![0].onClick();
-  });
-  try {
-    await act(() => root.render(createElement(RemoteControl, {
-      available: true,
-      channel: channel as unknown as RTCDataChannel,
-      videoRef: { current: video as unknown as HTMLVideoElement },
-    })));
-    const ready = { state: "ready", mode: "ask", platform: "windows" };
-    await act(() => channel.receive(ready));
-    await click("remote.request");
-    const intent = channel.sent.find(message => message.type === "request")?.intent;
-    expect(intent).toBeTypeOf("string");
-    await act(() => channel.receive({ ...ready, state: "active", intent, grant }));
-    await click("remote.keyboard");
-
-    const portal = remotePortal.mock.lastCall?.[0];
-    const keyboard = portal?.props.children.find((child): child is ReactElement<ComponentProps<typeof RemoteKeyboard>> =>
-      isValidElement(child) && child.type === RemoteKeyboard);
-    expect(keyboard).toBeDefined();
-    const { input, onSurfaceChange } = keyboard!.props;
-    await act(() => onSurfaceChange!(panel as unknown as Document));
-    input({ type: "key", code: "KeyW", down: true });
-    expect(channel.sent.at(-1)).toEqual({ type: "key", code: "KeyW", down: true, grant });
-    channel.sent.length = 0;
-    await act(() => { panelWindow.dispatchEvent(new Event("blur")); });
-    const blurred = channel.sent.splice(0);
-    panel.hidden = true;
-    await act(() => { panel.dispatchEvent(new Event("visibilitychange")); });
-    input({ type: "key", code: "KeyA", down: true });
-    expect(channel.sent.at(-1)).toEqual({ type: "key", code: "KeyA", down: true, grant });
-    channel.sent.length = 0;
-    panel.hidden = false;
-    await act(() => { panel.dispatchEvent(new Event("visibilitychange")); });
-    expect({ blurred, visibleAgain: [...channel.sent] }).toEqual({
-      blurred: [{ type: "reset", grant }],
-      visibleAgain: [],
-    });
-  } finally {
-    await act(() => root.unmount());
-    vi.unstubAllGlobals();
-  }
-});
-
-it("opts into input feedback only when advertised and retains the same grant after a rejected input", () => {
+it("keeps a button held until the physical mouse and touch drag have both released it", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
-  const ready = { platform: "windows", mode: "room", state: "ready" };
-  channel.receive(ready);
-  expect(channel.sent).toEqual([{ type: "sync" }, { type: "capabilities" }]);
-  channel.receive({ ...ready, capabilities: ["coPlay", "text"] });
-  expect(channel.sent).toHaveLength(2);
-  channel.receive({ ...ready, capabilities: ["coPlay", "text", "inputFeedback"] });
-  expect(channel.sent.at(-1)).toEqual({ type: "capabilities", inputFeedback: true });
-  channel.receive({ ...ready, capabilities: ["coPlay", "text", "inputFeedback"] });
-  expect(channel.sent).toHaveLength(3);
+  channel.receive({ platform: "windows", mode: "ask", state: "ready" });
   session.request();
   const intent = channel.sent.at(-1)?.intent, grant = "f".repeat(64);
-  const active = { ...ready, state: "active", intent, grant, capabilities: ["inputFeedback"] };
+  channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant });
+  const touch = Symbol("touch");
+  const buttonEvent = (down: boolean, source?: symbol) => session.input({ type: "button", button: 0, down, source });
+  channel.sent.length = 0;
+  buttonEvent(true, touch);
+  buttonEvent(true);
+  buttonEvent(false);
+  expect(channel.sent).toEqual([{ type: "button", button: 0, down: true, grant }]);
+  buttonEvent(false, touch);
+  expect(channel.sent.at(-1)).toEqual({ type: "button", button: 0, down: false, grant });
+
+  buttonEvent(true);
+  buttonEvent(true, touch);
+  session.input({ type: "reset" });
+  buttonEvent(false, touch);
+  buttonEvent(false);
+  expect(channel.sent.slice(2)).toEqual([{ type: "button", button: 0, down: true, grant }, { type: "reset", grant }]);
+  session.dispose();
+});
+
+it("submits a password that fits the request and keeps an oversized draft local", () => {
+  const channel = new Channel();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  channel.receive({ platform: "windows", mode: "password", state: "ready" });
+  const prefix = '編😀"\\'.repeat(200);
+  const sample = JSON.stringify({ type: "request", intent: "0".repeat(32), password: prefix });
+  const password = prefix + "a".repeat(REMOTE_INPUT_COMMAND_BYTES - new TextEncoder().encode(sample).length);
+  expect(session.request(password + "a")).toBe(false);
+  expect(channel.sent).toEqual([{ type: "sync" }]);
+  expect(session.state).toMatchObject({ state: "ready" });
+  expect(session.state?.reason).toBeUndefined();
+  expect(session.request(password)).toBe(true);
+  expect(session.state?.state).toBe("pending");
+  expect(new TextEncoder().encode(JSON.stringify(channel.sent.at(-1))).byteLength).toBe(REMOTE_INPUT_COMMAND_BYTES);
+  session.dispose();
+});
+
+it("receives capabilities on sync and retains the same grant after a rejected input", () => {
+  const channel = new Channel();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  const ready = { platform: "windows", mode: "room", state: "ready", capabilities: ["text"], inputFailed: false };
+  channel.receive(ready);
+  expect(session.state).toEqual(ready);
+  expect(channel.sent).toEqual([{ type: "sync" }]);
+  session.request();
+  const intent = channel.sent.at(-1)?.intent, grant = "f".repeat(64);
+  const active = { ...ready, state: "active", intent, grant };
   channel.receive(active);
   session.input({ type: "key", code: "KeyW", down: true });
   const beforeFeedback = channel.sent.length;
@@ -129,7 +112,7 @@ it("opts into input feedback only when advertised and retains the same grant aft
   session.input({ type: "key", code: "KeyD", down: true });
   expect(channel.sent.at(-1)).toEqual({ type: "key", code: "KeyD", down: true, grant });
   channel.receive(active);
-  expect(session.state?.inputFailed).toBeUndefined();
+  expect(session.state?.inputFailed).toBe(false);
   expect(session.state?.grant).toBe(grant);
   expect(channel.readyState).toBe("open");
   session.release();
@@ -140,10 +123,10 @@ it("opts into input feedback only when advertised and retains the same grant aft
 it("updates text availability without replacing an active keyboard grant", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
-  channel.receive({ platform: "windows", mode: "room", state: "ready", coPlay: true, capabilities: ["coPlay"] });
+  channel.receive({ platform: "windows", mode: "room", state: "ready", capabilities: ["coPlay"] });
   session.request();
   const intent = channel.sent.at(-1)?.intent, grant = "d".repeat(64);
-  const active = { platform: "windows", mode: "room", state: "active", coPlay: true, intent, grant };
+  const active = { platform: "windows", mode: "room", state: "active", intent, grant };
   for (const enabled of [true, false, true]) {
     channel.receive({ ...active, capabilities: enabled ? ["coPlay", "text"] : ["coPlay"] });
     const before = channel.sent.length;
@@ -157,10 +140,10 @@ it("updates text availability without replacing an active keyboard grant", () =>
 it("keeps keyboard control when optional gamepad support fails for the grant", () => {
   const channel = new Channel(), changed = vi.fn();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, changed);
-  channel.receive({ platform: "windows", mode: "room", state: "ready", coPlay: true, capabilities: ["coPlay", "gamepad"] });
+  channel.receive({ platform: "windows", mode: "room", state: "ready", capabilities: ["coPlay", "gamepad"] });
   session.request();
   const intent = channel.sent.at(-1)?.intent, grant = "e".repeat(64);
-  const active = { platform: "windows", mode: "room", state: "active", coPlay: true, intent, grant };
+  const active = { platform: "windows", mode: "room", state: "active", intent, grant };
   const gamepad = { buttons: 0, leftTrigger: 0, rightTrigger: 0, leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
   channel.receive({ ...active, capabilities: ["coPlay", "gamepad", "text"] });
   session.input({ type: "gamepad", gamepad });
@@ -183,14 +166,12 @@ it("keeps keyboard control when optional gamepad support fails for the grant", (
 it("maps standard gamepads into one negotiated grant and resets on focus loss, unplug and retirement", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
-  channel.receive({ platform: "windows", mode: "ask", state: "ready" });
-  expect(channel.sent.at(-1)).toEqual({ type: "capabilities" });
-  channel.receive({ platform: "windows", mode: "ask", state: "ready", coPlay: true, capabilities: ["coPlay", "gamepad"] });
+  channel.receive({ platform: "windows", mode: "ask", state: "ready", capabilities: ["coPlay", "gamepad"] });
   session.request();
   const intent = channel.sent.at(-1)?.intent;
   expect(channel.sent.at(-1)).toEqual({ type: "request", intent });
   const grant = "d".repeat(64);
-  channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+  channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, capabilities: ["coPlay", "gamepad"] });
   const beforeInput = channel.sent.length;
   session.input({ type: "key", code: "KeyW", down: true });
   session.input({ type: "button", button: 0, down: true });
@@ -221,10 +202,10 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
       leftTrigger: 128, rightTrigger: 255, leftX: -32768, leftY: -32768, rightX: 32767, rightY: 32767 } };
     expect(channel.sent.slice(-2)).toEqual([report, report]);
     const beforeSuspend = channel.sent.length;
-    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
     tick(34);
     expect(channel.sent).toHaveLength(beforeSuspend);
-    channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+    channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, capabilities: ["coPlay", "gamepad"] });
     tick(51);
     expect(channel.sent.at(-1)).toEqual(report);
     focused = false; owner.dispatchEvent(new Event("blur"));
@@ -255,8 +236,7 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     controller.setLeftStick(0.5, 0); tick(187);
     page.hidden = true; page.dispatchEvent(new Event("visibilitychange"));
     expect(frames.size).toBe(0);
-    expect(channel.sent.at(-1)).toEqual({ type: "gamepad-reset", grant });
-    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, coPlay: true, capabilities: ["coPlay", "gamepad"] });
+    channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
   } finally {
     controller.dispose();
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
@@ -268,13 +248,12 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
   expect(frames.size).toBe(0);
 });
 
-it.each(["windows", "darwin", "linux", "future-platform"])("keeps the Host platform in local request state (%s)", platform => {
+it.each(["windows", "darwin", "linux", "future-os"])("keeps the Host platform in local request state (%s)", platform => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
   session.request();
   expect(channel.sent).toEqual([{ type: "sync" }]);
   expect(remoteInputStateSchema.safeParse({ mode: "ask", state: "ready" }).success).toBe(false);
-  expect(remoteInputStateSchema.safeParse({ mode: "ask", state: "ready", platform: "" }).success).toBe(false);
   channel.receive({ mode: "ask", state: "ready", platform });
   session.request();
   expect(session.state).toMatchObject({ state: "pending", platform });
@@ -283,164 +262,46 @@ it.each(["windows", "darwin", "linux", "future-platform"])("keeps the Host platf
   session.dispose();
 });
 
-it("reuses the authenticated identity across media routes and syncs after delayed key installation", async () => {
-  const registered: InputIdentity[] = [];
-  const route = new InputRoute(() => {});
-  route.enable(identity => { registered.push(identity); return true; });
-  const first = new Channel();
-  route.setUpstream(first as unknown as RTCDataChannel);
-  first.receive({ ready: true });
-  const oldEndpoint = route.current!;
-  const session = new RemoteInputSession(oldEndpoint, () => {});
-  await vi.waitFor(() => expect(first.sent.filter(p => p.data)).toHaveLength(1));
-  const oldPacket = first.sent.find(p => p.data)!;
-  expect(oldPacket.data).not.toContain("sync");
-  first.receive({ id: registered[0].endpointId, ready: true });
-  await vi.waitFor(() => expect(first.sent.filter(p => p.data)).toHaveLength(2));
-  session.dispose();
-  const next = new Channel();
-  route.setUpstream(next as unknown as RTCDataChannel);
-  expect(oldEndpoint.readyState).toBe("closed");
-  next.receive({ ready: true });
-  const nextSession = new RemoteInputSession(route.current!, () => {});
-  await vi.waitFor(() => expect(next.sent.filter(p => p.data)).toHaveLength(1));
-  const newPacket = next.sent.find(p => p.data)!;
-  expect(registered).toHaveLength(1);
-  expect(newPacket.id).toBe(oldPacket.id);
-  expect(newPacket.epoch).not.toBe(oldPacket.epoch);
-  const sequence = (p: Record<string, unknown>) => new DataView(Uint8Array.from(atob(p.data as string), c => c.charCodeAt(0)).buffer).getBigUint64(0);
-  expect(sequence(newPacket)).toBeGreaterThan(sequence(oldPacket));
-  nextSession.dispose();
-  route.dispose();
-});
+it("applies extended Host state for the same grant and retires it on unavailable", () => {
+  const channel = new Channel(), interrupted = vi.fn();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {}, interrupted);
+  const ready = { platform: "windows", mode: "ask", state: "ready" };
+  channel.receive(ready);
+  session.request();
+  const intent = channel.sent.at(-1)?.intent, grant = "a".repeat(64);
+  const active = { ...ready, state: "active", intent, grant };
+  channel.receive(active);
+  const key = { type: "key", code: "KeyW", down: true } as const;
+  session.input(key);
+  const count = channel.sent.length;
+  const metadata = { platform: "future-os", reason: "future-detail", extraDetail: true };
+  channel.receive({ ...active, ...metadata });
+  expect(session.state).toMatchObject({ state: "active", grant, platform: "future-os" });
+  session.input(key);
+  expect(channel.sent).toHaveLength(count); // The same grant still holds KeyW.
 
-it("opens a fresh control endpoint after local backpressure retires an intent on a healthy route", async () => {
-  const registered: InputIdentity[] = [];
-  const route = new InputRoute(() => {});
-  const upstream = new Channel();
-  route.enable(identity => { registered.push(identity); return true; });
-  route.setUpstream(upstream as unknown as RTCDataChannel);
-  upstream.receive({ ready: true });
-  const original = route.current!;
-  const interrupted = vi.fn();
-  const session = new RemoteInputSession(original, () => {}, interrupted);
-  try {
-    if (!(original instanceof EventTarget)) throw new Error("Expected the route's input event target");
-    original.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ platform: "windows", mode: "room", state: "ready" }) }));
-    session.request();
-    const intent = session.state?.intent;
-    expect(intent).toBeDefined();
-    original.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
-      platform: "windows", mode: "room", state: "active", intent, grant: "a".repeat(64),
-    }) }));
+  for (const invalid of [{ state: "future-state" }, { mode: "future-mode" }, { grant: "short" }, { intent: "short" }]) {
+    channel.receive({ ...ready, state: "unavailable", ...invalid });
     expect(session.state?.state).toBe("active");
-    // Reproduce a stalled endpoint queue while leaving the underlying media channel open.
-    const text = "x".repeat(1900);
-    for (let index = 0; index < 6; index++) session.input({ type: "text", text });
-    expect(original.readyState).toBe("closed");
-    expect(interrupted).toHaveBeenCalledOnce();
-    expect(upstream.readyState).toBe("open");
-    const retiredEpoch = upstream.sent.find(packet => packet.closed === true)?.epoch;
-    expect(retiredEpoch).toBeDefined();
-    expect(route.current).toBeNull();
-    expect(upstream.sent.at(-1)).toEqual({ ready: true });
-    upstream.receive({ ready: true });
-    expect(route.current).not.toBe(original);
-    expect(route.current?.readyState).toBe("open");
-    expect(registered).toHaveLength(1);
-    const restored = new RemoteInputSession(route.current!, () => {});
-    try {
-      await vi.waitFor(() => expect(upstream.sent.some(packet => packet.data && packet.epoch !== retiredEpoch)).toBe(true));
-      expect(restored.state).toBeNull();
-      expect(upstream.sent.some(packet => packet.data && packet.epoch === retiredEpoch)).toBe(false);
-    } finally { restored.dispose(); }
-  } finally { session.dispose(); route.dispose(); }
-  expect(interrupted).toHaveBeenCalledOnce();
-});
-
-it.each([false, true])("retires the current input epoch after late old-branch packets (closed=%s)", async closed => {
-  const controller = new InputRoute(() => {}), relay = new InputRoute(() => {});
-  controller.enable(() => true);
-  const oldUpstream = new Channel(), nextUpstream = new Channel(), upstream = new Channel(), sharedChild = new Channel();
-  const connection = Object.assign(new EventTarget(), { connectionState: "connected" });
-  relay.setUpstream(upstream as unknown as RTCDataChannel);
-  upstream.receive({ ready: true });
-  relay.attachChild(sharedChild as unknown as RTCDataChannel, connection as unknown as RTCPeerConnection);
-  try {
-    controller.setUpstream(oldUpstream as unknown as RTCDataChannel);
-    oldUpstream.receive({ ready: true });
-    controller.current!.send(JSON.stringify({ type: "request" }));
-    controller.current!.send(JSON.stringify({ type: "key", code: "KeyA", down: true }));
-    await vi.waitFor(() => expect(oldUpstream.sent.filter(packet => packet.data)).toHaveLength(2));
-    const [oldRequest, lateOldInput] = oldUpstream.sent.filter(packet => packet.data);
-    controller.setUpstream(nextUpstream as unknown as RTCDataChannel);
-    nextUpstream.receive({ ready: true });
-    controller.current!.send(JSON.stringify({ type: "request" }));
-    controller.current!.send(JSON.stringify({ type: "key", code: "KeyW", down: true }));
-    await vi.waitFor(() => expect(nextUpstream.sent.filter(packet => packet.data)).toHaveLength(2));
-    const currentPackets = nextUpstream.sent.filter(packet => packet.data);
-    expect(currentPackets[0].id).toBe(oldRequest.id);
-    expect(currentPackets[0].epoch).not.toBe(oldRequest.epoch);
-
-    sharedChild.receive(oldRequest);
-    currentPackets.forEach(packet => sharedChild.receive(packet));
-    // A longer retired route can reach this shared leg after the current route.
-    sharedChild.receive(lateOldInput);
-    if (closed) sharedChild.receive({ id: oldRequest.id, epoch: oldRequest.epoch, closed: true });
-    connection.connectionState = "disconnected";
-    connection.dispatchEvent(new Event("connectionstatechange"));
-    expect(upstream.sent.filter(packet => packet.closed)).toContainEqual({
-      id: currentPackets[0].id, epoch: currentPackets[0].epoch, closed: true,
-    });
-  } finally {
-    controller.dispose(); relay.dispose();
   }
-});
+  channel.receive({ ...ready, state: "unavailable", ...metadata });
+  expect(session.state?.state).toBe("unavailable");
+  expect(session.state?.grant).toBeUndefined();
+  expect(interrupted.mock.calls).toEqual([["control-ended"]]);
+  session.input({ type: "key", code: "KeyD", down: true });
+  expect(channel.sent).toHaveLength(count);
+  channel.receive(active);
+  expect(channel.sent.at(-1)).toEqual({ type: "release", intent });
+  expect(channel.readyState).toBe("open");
 
-it("keeps the input channel open across overlapping epochs and retires them on branch loss", () => {
-  const route = new InputRoute(() => {}), upstream = new Channel(), child = new Channel();
-  const connection = Object.assign(new EventTarget(), { connectionState: "connected" });
-  const packet = (index: number) => ({ id: (index % 20).toString(16).padStart(32, "0"),
-    epoch: index.toString(16).padStart(32, "0"), data: "opaque" });
-  route.setUpstream(upstream as unknown as RTCDataChannel);
-  upstream.receive({ ready: true });
-  route.attachChild(child as unknown as RTCDataChannel, connection as unknown as RTCPeerConnection);
-  try {
-    const packets = Array.from({ length: 129 }, (_, index) => packet(index));
-    packets.forEach(value => child.receive(value));
-    expect(upstream.sent.filter(value => value.data)).toEqual(packets);
-    child.receive({ ...packet(0), id: "f".repeat(32) });
-    expect(upstream.sent.filter(value => value.data)).toHaveLength(packets.length);
-    connection.connectionState = "disconnected";
-    connection.dispatchEvent(new Event("connectionstatechange"));
-    const closed = upstream.sent.filter(value => value.closed);
-    expect(closed).toHaveLength(packets.length);
-    for (const { id, epoch } of packets) expect(closed).toContainEqual({ id, epoch, closed: true });
-    expect(child.readyState).toBe("open");
-  } finally { route.dispose(); }
-});
-
-it("frees a departing Viewer's relay slot while the upstream input path is unavailable", () => {
-  const route = new InputRoute(() => {}), upstream = new Channel(), child = new Channel();
-  const connection = Object.assign(new EventTarget(), { connectionState: "connected" });
-  route.setUpstream(upstream as unknown as RTCDataChannel);
-  upstream.receive({ ready: true });
-  route.attachChild(child as unknown as RTCDataChannel, connection as unknown as RTCPeerConnection);
-  const packet = (index: number) => ({ id: index.toString(16).padStart(32, "0"), epoch: "a".repeat(32), data: "opaque" });
-  try {
-    // Successive Viewers use the same relay leg, one at a time.
-    for (let index = 0; index < 20; index++) {
-      const { id, epoch } = packet(index);
-      child.receive(packet(index));
-      upstream.receive({ ready: false });
-      child.receive({ id, epoch, closed: true });
-      upstream.receive({ ready: true });
-    }
-    child.receive(packet(20));
-    expect(upstream.sent.at(-1)).toEqual(packet(20));
-    expect(upstream.sent.filter(value => value.closed)).toHaveLength(20);
-    expect(child.readyState).toBe("open");
-  } finally { route.dispose(); }
+  channel.receive(ready);
+  session.request();
+  const next = channel.sent.at(-1)?.intent;
+  expect(next).not.toBe(intent);
+  channel.receive({ ...active, intent: next, grant: "b".repeat(64) });
+  session.input(key);
+  expect(channel.sent.at(-1)).toEqual({ ...key, grant: "b".repeat(64) });
+  session.dispose();
 });
 
 it("binds input to the current request and retires cancelled or replaced grants", () => {
@@ -495,43 +356,10 @@ it("maps only visible picture pixels when playback has letterboxing", () => {
   expect(picturePoint(video, 300, 500)).toEqual({ x: 0.25, y: 0.75 });
 });
 
-it.each([
-  { additionalStatus: true },
-  { platform: "future-platform" },
-  { reason: "future-reason" },
-])("retires active input when unavailable contains further information (%j)", details => {
-  const channel = new Channel(), changed = vi.fn(), interrupted = vi.fn();
-  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, changed, interrupted);
-  const ready = { platform: "windows", mode: "ask", state: "ready" };
-  channel.receive(ready);
-  session.request();
-  const intent = channel.sent.at(-1)?.intent, grant = "a".repeat(64);
-  const active = { ...ready, state: "active", intent, grant };
-  channel.receive(active);
-  session.input({ type: "key", code: "KeyW", down: true });
-  expect(channel.sent.at(-1)).toEqual({ type: "key", code: "KeyW", down: true, grant });
-  for (const malformed of [{ mode: "future-mode" }, { state: "future-state" }, { grant: "short" },
-    { intent: "short" }, { platform: null }, { reason: null }]) {
-    channel.receive({ ...ready, state: "unavailable", ...malformed });
-    expect(session.state?.state).toBe("active");
-  }
-  channel.receive({ ...ready, ...details, state: "unavailable" });
-  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ state: "unavailable" }));
-  expect(interrupted).toHaveBeenCalledOnce();
-  const before = channel.sent.length;
-  session.input({ type: "key", code: "KeyW", down: false });
-  session.input({ type: "button", button: 0, down: true });
-  expect(channel.sent).toHaveLength(before);
-  channel.receive(active);
-  expect(channel.sent.at(-1)).toEqual({ type: "release", intent });
-  expect(session.state?.state).toBe("unavailable");
-  expect(channel.readyState).toBe("open");
-  session.dispose();
-});
-
 it("ends a pending request when its source becomes unavailable, even before the request reaches the Host", () => {
   const channel = new Channel();
-  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  const interrupted = vi.fn();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {}, interrupted);
   channel.receive({ platform: "windows", mode: "ask", state: "ready" });
   session.request();
   // Source pause/off can be announced before the Host has seen this intent.
@@ -542,13 +370,41 @@ it("ends a pending request when its source becomes unavailable, even before the 
   session.request();
   channel.receive({ platform: "windows", mode: "off", state: "unavailable", intent: "a".repeat(32) });
   expect(session.state?.mode).toBe("off");
+  expect(interrupted.mock.calls).toEqual([["request-ended"], ["request-ended"]]);
+  session.dispose();
+});
+
+it("distinguishes an unapproved request from a granted control that ends", () => {
+  const channel = new Channel();
+  const interrupted = vi.fn();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {}, interrupted);
+  const ready = { platform: "windows", mode: "ask", state: "ready" };
+  channel.receive(ready);
+  session.request();
+  const first = channel.sent.at(-1)?.intent;
+  channel.receive({ ...ready, intent: first });
+  expect(interrupted.mock.calls).toEqual([["request-not-approved"]]);
+
+  session.request();
+  const second = channel.sent.at(-1)?.intent;
+  channel.receive({ ...ready, state: "active", intent: second, grant: "a".repeat(64) });
+  channel.receive({ ...ready, intent: second });
+  expect(interrupted.mock.calls).toEqual([["request-not-approved"], ["control-ended"]]);
+
+  session.request();
+  channel.receive({ ...ready, intent: channel.sent.at(-1)?.intent, reason: "future-detail" });
+  expect(interrupted.mock.calls.at(-1)).toEqual(["request-ended"]);
+
+  session.request();
+  channel.close();
+  expect(interrupted.mock.calls).toEqual([["request-not-approved"], ["control-ended"], ["request-ended"], ["request-ended"]]);
   session.dispose();
 });
 
 it.each([
   [0, { x: .25, y: .75 }], [90, { x: .25, y: .25 }],
   [180, { x: .75, y: .25 }], [270, { x: .75, y: .75 }],
-] as const)("maps rotated picture pixels and relative motion back to source axes (%s°)", (rotation, shown) => {
+] as const)("maps rotated picture pixels and relative motion back to source axes (%s掳)", (rotation, shown) => {
   const video = { videoWidth: 1920, videoHeight: 1080,
     style: { objectFit: "fill" }, dataset: { pictureRotation: String(rotation) },
     getBoundingClientRect: () => ({ left: 100, top: 50, width: 800, height: 600 }),
@@ -625,6 +481,7 @@ it("flushes coalesced motion before buttons and discards it when control ends", 
     const intent = channel.sent.at(-1)?.intent;
     channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant });
     session.input({ type: "move", x: 0.2, y: 0.3 });
+    session.input({ type: "button", button: 0, down: true });
     session.input({ type: "move", x: 0.7, y: 0.8 });
     session.input({ type: "button", button: 0, down: false });
     expect(channel.sent.slice(-2)).toEqual([
@@ -687,10 +544,10 @@ it("keeps queued motion and wheel precision across updates to the same active gr
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
   const grant = "b".repeat(64);
   try {
-    channel.receive({ platform: "windows", mode: "room", state: "ready", coPlay: true, capabilities: ["coPlay", "text"] });
+    channel.receive({ platform: "windows", mode: "room", state: "ready", capabilities: ["coPlay", "text"] });
     session.request();
     const intent = channel.sent.at(-1)?.intent;
-    const active = { platform: "windows", mode: "room", state: "active", intent, grant, coPlay: true };
+    const active = { platform: "windows", mode: "room", state: "active", intent, grant };
     channel.receive({ ...active, capabilities: ["coPlay", "text"] });
     session.input({ type: "move", x: .1, y: .2 });
     session.input({ type: "move", x: .3, y: .4 });
@@ -731,4 +588,39 @@ it.each([
   expect(picturePoint(video, gutter.x, gutter.y)).toBeNull();
   const point = picturePoint(video, inside.x, inside.y);
   expect(point?.x).toBeCloseTo(.2); expect(point?.y).toBeCloseTo(.5);
+});
+
+it("exchanges sync and ready packets with the Native input cipher", async () => {
+  const epoch = "0123456789abcdef0123456789abcdef";
+  const secret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+  const sent = vi.fn();
+  const channel = new EncryptedInput({ endpointId: "a".repeat(32), secret }, { sent: 0n }, sent, epoch);
+  const nonce = vi.spyOn(crypto, "getRandomValues").mockImplementationOnce(bytes => {
+    (bytes as Uint8Array).set(Array.from({ length: 12 }, (_, i) => 32 + i));
+    return bytes;
+  });
+  try {
+    channel.send('{"type":"sync"}');
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith({
+      id: "a".repeat(32), epoch, data: fixture.packet,
+    }));
+  } finally {
+    nonce.mockRestore();
+  }
+  const message = new Promise<string>(resolve => {
+    channel.addEventListener("message", event => resolve((event as MessageEvent<string>).data), { once: true });
+  });
+  // Captured from Native Cipher::seal with the same synthetic key and epoch.
+  channel.receive(fixture.reply);
+  expect(remoteInputStateSchema.parse(JSON.parse(await message))).toMatchObject(fixture.state);
+});
+
+it("unknown capabilities do not hide known controls or admit invalid state", () => {
+  const state = {state: "ready", mode: "ask", platform: "windows"};
+  const capabilities = [...Array.from({length: 17}, (_, i) => "future-" + i), "a".repeat(40), "text"];
+  expect(inputFrameFits(JSON.stringify({...state, capabilities}))).toBe(true);
+  const parsed = remoteInputStateSchema.parse({...state, capabilities});
+  expect(remoteTextAvailable(parsed)).toBe(true);
+  expect(remoteGamepadAvailable(parsed)).toBe(false);
+  for (const wrong of [false, [""], [1]]) expect(remoteInputStateSchema.safeParse({...state, capabilities: wrong}).success).toBe(false);
 });

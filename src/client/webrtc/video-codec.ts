@@ -1,28 +1,59 @@
-import { parse } from "sdp-transform";
 
 export type BrowserVideoCodec = "h264" | "vp8";
-export type BrowserVideoCodecMode = "vp8" | "auto" | "h264";
+/** The sharer's format: Auto, a floor family, or a better picture tried for each viewer that can show it. */
+export type BrowserVideoCodecMode = "auto" | BrowserVideoCodec | BetterVideoCodec;
+
+/**
+ * The better pictures a floor's viewer may be offered, in the order they are tried. A Browser lists H265 for sending
+ * where it has an encoder for it, which in Chromium is the hardware's, and its AV1 encoder is software: the
+ * cheaper one to send comes first.
+ */
+export const BETTER_VIDEO_CODECS = ["h265", "av1"] as const;
+export type BetterVideoCodec = typeof BETTER_VIDEO_CODECS[number];
+
+/** What a sender can be asked to encode: a floor family, or a better picture a viewer has to prove first. */
+export type SenderVideoCodec = BrowserVideoCodec | BetterVideoCodec;
 
 export interface BrowserVideoCodecPreference {
   primary: BrowserVideoCodec;
   vp8Fallback: boolean;
+  /** The better pictures a viewer that shows the floor may be offered, in the order they are tried. */
+  better: readonly BetterVideoCodec[];
 }
 
 export const VP8_ONLY_VIDEO_CODEC: BrowserVideoCodecPreference = {
   primary: "vp8",
   vp8Fallback: false,
+  better: [],
 };
 
+/** The floor the page picked, with any chosen advanced format tried beside it: Auto keeps the compatible floor only. */
 export function automaticVideoCodecPreference(
   codec: BrowserVideoCodec,
+  mode: "auto" | BetterVideoCodec = "auto",
 ): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: codec === "h264" };
+  return { primary: codec, vp8Fallback: codec === "h264", better: mode === "auto" ? [] : [mode] };
 }
 
 export function manualVideoCodecPreference(
   codec: BrowserVideoCodec,
 ): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: false };
+  return { primary: codec, vp8Fallback: false, better: [] };
+}
+
+export function isBetterVideoCodec(mode: string): mode is BetterVideoCodec {
+  return (BETTER_VIDEO_CODECS as readonly string[]).includes(mode);
+}
+
+/** H264 and VP8 name the floor; Auto and a better format leave the floor to the page. */
+export function pagePicksFloor(mode: BrowserVideoCodecMode): mode is "auto" | BetterVideoCodec {
+  return mode === "auto" || isBetterVideoCodec(mode);
+}
+
+/** The better formats this Browser can send, in the order they are tried. */
+export function sendableBetterVideoCodecs(): BetterVideoCodec[] {
+  const all = videoCapabilities();
+  return BETTER_VIDEO_CODECS.filter(family => all.some(codec => matchesVideoCodec(codec, family)));
 }
 
 const REPAIR_CODEC_MIME_TYPES = new Set([
@@ -32,8 +63,45 @@ const REPAIR_CODEC_MIME_TYPES = new Set([
   "video/flexfec-03",
 ]);
 
+export function matchesVideoCodec(codec: RTCRtpCodec, family: SenderVideoCodec): boolean {
+  return codec.mimeType.toLowerCase() === "video/" + family
+    && (family !== "h264" || /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? ""));
+}
+
+/** A floor's families in the order its sender prefers them: the chosen one, then the other. */
+export function floorVideoCodecs(primary: BrowserVideoCodec): [BrowserVideoCodec, BrowserVideoCodec] {
+  return [primary, primary === "h264" ? "vp8" : "h264"];
+}
+
+export function switchableCodecPreferences(primary: BrowserVideoCodec) {
+  const all = videoCapabilities();
+  const [first, second] = floorVideoCodecs(primary).map(family => all.filter(codec => matchesVideoCodec(codec, family)));
+  if (!first.length) return;
+  return [...first, ...second, ...repairCodecs(all)];
+}
+
+/** A better picture's own sender: its family first, then what a floor negotiates, so the sender can return to a floor family in place. */
+export function betterCodecPreferences(floor: BrowserVideoCodec, family: BetterVideoCodec) {
+  const better = videoCapabilities().filter(codec => matchesVideoCodec(codec, family));
+  const floors = switchableCodecPreferences(floor);
+  return better.length && floors ? [...better, ...floors] : undefined;
+}
+
+/** A supply's own section: its family alone, fixed for as long as it is declared. */
+export function supplyCodecPreferences(family: BetterVideoCodec) {
+  const all = videoCapabilities();
+  const better = all.filter(codec => matchesVideoCodec(codec, family));
+  return better.length ? [...better, ...repairCodecs(all)] : undefined;
+}
+
+/** The formats among these that carry a better picture, of whichever family. */
+export function betterVideoFormats<Format extends RTCRtpCodec>(codecs: readonly Format[]): Format[] {
+  return codecs.filter(codec => BETTER_VIDEO_CODECS.some(family => matchesVideoCodec(codec, family)));
+}
+
+// The settings render where WebRTC is unavailable too, and list nothing to send there.
 function videoCapabilities(): RTCRtpCodec[] {
-  return RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
+  return typeof RTCRtpSender === "undefined" ? [] : RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
 }
 
 function vp8Codecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
@@ -84,9 +152,6 @@ export function applyVideoCodecPreference(
   transceiver: RTCRtpTransceiver,
   preference: BrowserVideoCodecPreference,
 ): boolean {
-  if (typeof RTCRtpSender === "undefined") {
-    return false;
-  }
   const codecs = videoCapabilities();
   const vp8 = vp8Codecs(codecs);
   if (
@@ -107,22 +172,9 @@ export function applyVideoCodecPreference(
   ]);
 }
 
-export function applyH264ProbeCodec(
-  transceiver: RTCRtpTransceiver,
-): boolean {
-  if (typeof RTCRtpSender === "undefined") {
-    return false;
-  }
-  const codecs = videoCapabilities();
-  const h264 = h264ModeOneCodecs(codecs);
-  return h264.length > 0 &&
-    applyCodecs(transceiver, [...h264, ...repairCodecs(codecs)]);
-}
-
-/** Remove only attributes of codecs excluded from a locally generated offer.
- * Firefox can retain them after setCodecPreferences (Mozilla bug 1909443),
- * making the whole offer unparseable in Chromium. Do not rewrite codec choices,
- * valid feedback, unknown attributes or answers with asymmetric payload types.
+/** Drop feedback for codecs excluded from the offer.
+ * Firefox can retain it after setCodecPreferences (Mozilla bug 1909443),
+ * making the offer unparseable in Chromium.
  */
 export function normalizeVideoOfferSdp(sdp: string): string {
   let payloads: Set<number> | null = null;
@@ -143,24 +195,7 @@ export function normalizeVideoOfferSdp(sdp: string): string {
   return changed ? lines.join(sdp.includes("\r\n") ? "\r\n" : "\n") : sdp;
 }
 
-export class VideoReceiveRejectedError extends Error {
-  constructor() { super("Browser rejected the offered video"); }
-}
-
-// JSEP rejects a media section with port zero. Let the Browser negotiate codecs;
-// reject only an answer that explicitly declines every offered sending video.
-export function requireReceivingVideo(
-  offer: RTCSessionDescriptionInit,
-  answer: RTCSessionDescriptionInit,
-): void {
-  if (offer.type !== "offer" || answer.type !== "answer" || !offer.sdp || !answer.sdp) return;
-  const remote = parse(offer.sdp), local = parse(answer.sdp);
-  const sendingVideo = remote.media.flatMap((media, index) => {
-    const direction = media.direction ?? remote.direction;
-    return media.type === "video" && (media.port !== 0 || media.bundleOnly !== undefined) &&
-      direction !== "inactive" && direction !== "recvonly" ? [index] : [];
-  });
-  if (sendingVideo.length > 0 && sendingVideo.every(index =>
-    local.media[index]?.type === "video" && local.media[index]?.port === 0,
-  )) throw new VideoReceiveRejectedError();
+// Pooled outputs replace the carrier payload without copying RTP orientation.
+export function withoutVideoOrientation(sdp: string): string {
+  return sdp.replace(/^a=extmap:[^\s]+[ \t]+(?:urn:ietf:params:rtp-hdrext:encrypt[ \t]+)?urn:3gpp:video-orientation(?:[ \t][^\r\n]*)?\r?(?:\n|$)/gm, "");
 }

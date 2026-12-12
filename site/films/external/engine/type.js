@@ -1,5 +1,5 @@
-// Piik film engine — kinetic typography helpers (ransom-note letters, split text, decode/typewriter).
-import { h, rng, pick, range, clamp, prog, E, T } from './core.js';
+// Piik film engine — kinetic typography helpers (ransom-note letters).
+import { h, rng, pick, range, prog, E, T } from './core.js';
 import { C } from './art.js';
 
 const CJK = /[㐀-鿿＀-￯　-〿]/;
@@ -21,7 +21,6 @@ export const FONTS_LATIN = [
 // tile palettes: [background, foreground]
 export const TILES = {
   collage: [[C.ink, C.cream], [C.cream, C.ink], [C.yellow, C.ink], [C.red, C.cream], [C.ink, C.yellow], [C.paper, C.red]],
-  card: [[C.ink, C.cream], [C.cream, C.ink], [C.yellow, C.ink], [C.red, C.cream], [C.paper, C.ink]],
 };
 
 /**
@@ -80,29 +79,3 @@ export function ransomPop(chars, t, times, { dur = 0.16, from = 2.2, spin = 30, 
     c.el.style.opacity = o;
   });
 }
-
-/** Split text into per-character spans (for staggered reveals). */
-export function split(parent, text, style = {}) {
-  const el = h('div', {}, parent);
-  Object.assign(el.style, { whiteSpace: 'pre', display: 'inline-block' }, style);
-  const chars = [...text].map(ch => { const c = h('span', { text: ch }, el); c.style.display = 'inline-block'; return c; });
-  return { el, chars };
-}
-
-const GLYPHS = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&@$*+=/<>';
-/** Industrial decode: random glyphs resolve left-to-right into the target text. */
-export function decode(text, t, t0, dur = 0.5, seed = 1) {
-  if (t < t0) return '';
-  const p = clamp((t - t0) / dur), n = text.length, shown = Math.floor(p * n * 1.25);
-  let out = '';
-  const fr = Math.floor(t * 30);
-  for (let i = 0; i < n; i++) {
-    const ch = text[i];
-    if (i < shown - 3 || p >= 1 || ch === ' ') out += ch;
-    else if (i < shown) out += GLYPHS[Math.floor(rng(seed * 997 + i * 31 + fr)() * GLYPHS.length)];
-    else break;
-  }
-  return out;
-}
-/** Typewriter substring by characters-per-second. */
-export const typed = (text, t, t0, cps = 18) => (t < t0 ? '' : [...text].slice(0, Math.floor((t - t0) * cps) + 1).join(''));

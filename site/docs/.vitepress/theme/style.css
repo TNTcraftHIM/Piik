@@ -1,27 +1,53 @@
+@import "../../../../src/client/ui/typography.css";
 @import "../../../../src/client/ui/palette.css";
 
 :root {
-  --vp-font-family-base: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --vp-font-family-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --vp-font-family-base: var(--font);
+  --vp-font-family-mono: var(--mono);
   --vp-c-brand-1: var(--action-text);
-  --vp-c-brand-2: var(--action);
-  --vp-c-brand-3: var(--action-deep);
-  --vp-c-brand-soft: color-mix(in srgb, var(--action) 10%, transparent);
+  --vp-c-brand-2: var(--primary);
+  --vp-c-brand-3: var(--primary);
+  --vp-c-brand-soft: color-mix(in srgb, var(--action-text) 12%, transparent);
   --vp-c-bg: var(--paper);
   --vp-c-bg-alt: var(--wall);
   --vp-c-bg-soft: var(--wall);
+  --vp-c-bg-elv: var(--paper);
   --vp-c-text-1: var(--ink);
   --vp-c-text-2: var(--muted);
+  --vp-c-text-3: var(--muted);
   --vp-c-divider: var(--line);
+  --vp-c-gutter: var(--line);
+  --vp-c-border: var(--control-edge);
   --vp-code-block-bg: var(--wall);
 }
+html.dark {
+  --vp-c-bg: var(--wall);
+  --vp-c-bg-alt: var(--surface-frame);
+  --vp-c-bg-soft: var(--wall-2);
+  --vp-c-bg-elv: var(--paper);
+  --vp-c-brand-2: #a9caff;
+  --vp-c-brand-3: var(--primary);
+  --vp-c-default-soft: color-mix(in srgb, var(--ink) 10%, transparent);
+  --vp-code-block-bg: var(--surface-frame);
+}
+/* Keep language and appearance toggles directly reachable from 768px up instead of buried in overflow. */
+@media (min-width: 768px) {
+  .VPNavBarTranslations,
+  .VPNavBarAppearance { display: flex !important; }
+  .VPNavBarExtra { display: none !important; }
+}
+.VPNav :is(a, button):focus-visible,
+.VPSidebar :is(a, button):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 8px; }
+.VPLocalSearchBox .shell { border-radius: 16px !important; border: 1px solid var(--line); }
+.VPLocalSearchBox .result.selected { background: var(--control-hover) !important; border-radius: 10px; }
 .VPNavBarTitle .identity { gap: 8px; font-size: 24px; letter-spacing: -.045em; }
 .VPNavBarTitle .mascot { width: 30px; height: 30px; }
 .vp-doc h1 { letter-spacing: -.035em; }
 .vp-doc p, .vp-doc li { line-height: 1.85; }
 .vp-doc summary { cursor: pointer; font-weight: 600; }
 .vp-doc a { text-underline-offset: 3px; }
-.vp-doc :is(p, a) { overflow-wrap: anywhere; }
+.vp-doc p { overflow-wrap: break-word; }
+.vp-doc :is(a, code) { overflow-wrap: anywhere; }
 .vp-doc td { overflow-wrap: break-word; }
 .vp-doc .guide-task-index > ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0; }
 .vp-doc .guide-task-index > ul > li { margin: 0; padding: 14px 18px; list-style: none; border: 1px solid var(--line); border-radius: 12px; }
@@ -34,13 +60,15 @@ html:not(.dark) .vp-doc img[src$="#gh-dark-mode-only"],
 html.dark .vp-doc img[src$="#gh-light-mode-only"] { display: none; }
 html { color-scheme: light; }
 html.dark { color-scheme: dark; }
+.vp-doc img {
+  max-width: 100%; height: auto; margin-inline: auto; border-radius: 12px;
+}
 .vp-doc details { margin-block: 20px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; }
 .vp-doc details > :last-child { margin-bottom: 0; }
 .docs-license { margin-top: 24px; color: var(--vp-c-text-2); font-size: 12px; }
 .docs-license a { text-decoration: underline; text-underline-offset: 3px; }
-html[data-reduced-motion] .identity * { animation: none !important; }
+html[data-reduced-motion] *, html[data-reduced-motion] *::before, html[data-reduced-motion] *::after { animation: none !important; transition: none !important; }
 
-.help-home .VPNavBarSearch #local-search { display: none; }
 .help-home .VPPage { max-width: 1180px; padding: clamp(16px, 3vw, 40px) clamp(16px, 4vw, 52px) 48px; margin: auto; }
 .help-hero {
   position: relative; isolation: isolate; overflow: hidden;
@@ -49,22 +77,33 @@ html[data-reduced-motion] .identity * { animation: none !important; }
   background: var(--wall);
   background: color-mix(in srgb, var(--primary) 7%, var(--wall));
 }
+html.dark .help-hero {
+  background: var(--wall-2);
+  background: color-mix(in srgb, var(--primary) 14%, var(--wall-2));
+}
+html.dark .help-hero::after { filter: brightness(.9) contrast(1.04); }
 .help-hero::after {
   content: ""; position: absolute; z-index: -1; inset: 8% 3% 5% 59%;
   background: url("../../../assets/living-room.svg") center / contain no-repeat;
 }
+html[data-reduced-motion] .help-hero::after { background-image: url("../../../assets/living-room.svg#still"); }
 @media (prefers-reduced-motion: reduce) {
   .help-hero::after { background-image: url("../../../assets/living-room.svg#still"); }
 }
 .help-hero h1 { max-width: 60%; font-size: clamp(34px, 4.6vw, 62px); line-height: 1.08; font-weight: 740; letter-spacing: -.045em; text-wrap: balance; }
+html:lang(zh-CN) .help-hero h1 { line-height: 1.24; letter-spacing: -.03em; }
 .help-hero p { max-width: 55%; margin: 10px 0 20px; color: var(--muted); line-height: 1.6; }
 .help-search {
   display: flex; align-items: center; gap: 12px; width: min(55%, 420px); min-height: 50px;
   padding: 0 18px; border: 1px solid var(--control-edge); border-radius: 14px;
-  background: var(--paper); color: var(--ink); font-weight: 600; text-align: start;
+  background: var(--paper); color: var(--muted); font-weight: 500; text-align: start;
+  transition: border-color var(--motion-feedback) ease, color var(--motion-feedback) ease;
 }
-.help-search:hover { border-color: var(--action-text); }
-.help-search kbd { margin-left: auto; color: var(--muted); }
+.help-search:hover { border-color: var(--action-text); color: var(--ink); }
+.help-search kbd { margin-left: auto; padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--wall); color: var(--muted); font: 600 11px/1.3 var(--vp-font-family-mono); }
+/* The same keys as VitePress's own search button, which sets .mac before first paint. */
+.help-search kbd::after { content: "Ctrl K"; }
+.mac .help-search kbd::after { content: "⌘ K"; }
 @media (pointer: coarse) {
   .help-search kbd { display: none; }
 }
@@ -81,7 +120,7 @@ html[data-reduced-motion] .identity * { animation: none !important; }
 .help-sections li:has(a:focus-visible), .help-sections a:focus-visible, .help-search:focus-visible { outline: 3px solid var(--action); outline-offset: 3px; }
 .help-sections li a:focus-visible { outline: none; }
 .help-actions li::after { content: "→"; position: absolute; inset-inline-end: 14px; top: 18px; pointer-events: none; color: var(--action-text); }
-.help-issues li, .help-resources li { padding: 11px 4px; border-bottom: 1px solid var(--line); line-height: 1.5; }
+.help-issues li, .help-resources li { padding: 11px 10px; border-radius: 8px; border-bottom: 1px solid var(--line); line-height: 1.5; transition: background-color var(--motion-feedback) ease; }
 .help-home .header-anchor { display: none; }
 .vp-doc h1 { font-size: clamp(32px, 4vw, 46px); line-height: 1.13; }
 .vp-doc h1 + p { color: var(--muted); font-size: 1.1em; }

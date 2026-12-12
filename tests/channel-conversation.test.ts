@@ -1,0 +1,232 @@
+import { PRODUCT_VERSION } from "../src/client/channel/product-version";
+import { afterEach, expect, test, vi } from "vitest";
+import { ChannelConversation } from "../src/client/channel/conversation";
+import * as hosting from "../src/client/channel/hosting";
+import type { HostedRoom, PeerDelivery } from "../crates/browser/src/hosting-contract";
+import type { ChannelSnapshot, ConversationReply, ConversationPacket } from "../src/client/channel/protocol";
+import { readFile } from "node:fs/promises";
+
+afterEach(() => vi.restoreAllMocks());
+
+function conversationState(host: string, sender: string, binding: string, domain: string): ChannelSnapshot {
+  return { channel: { id: domain, name: "Friends", icon: "couch", ownerId: host, roomCreationPolicy: "ordinary", askUnnamedMemberName: false, hostingMode: "lightweight", can: [], managedRoomIds: [], removableRooms: [], historyWindow: 100, userCount: 2,
+    rooms: [{
+      id: "room", name: "Room", icon: "couch", creatorId: host, access: "public", hidden: false, hasPassword: false,
+      voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, can: ["read", "manage", "moderate", "remove"], available: true,
+      reading: true, participantSessionIds: [host, sender], lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
+      delivery: { hostSessionId: host, bindingId: binding },
+    }] }, sessions: [], users: [], files: [], publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], iceServers: [], pairs: [],
+  };
+}
+
+test("the Browser room host fans out Core-selected reactions and suppresses an acknowledged nonce retry", async () => {
+  const state = conversationState("host", "source", "binding", "domain");
+  const sent: ConversationPacket[] = [];
+  const event = { id: "event", occurredAt: 1000, senderUserId: "user", reaction: "heart", target: { type: "message" as const, messageSeq: 1, messageId: "message" } };
+  const snapshot = { type: "message" as const, messageId: "message", messageSeq: 1, revision: 1, counts: { heart: 1 } };
+  let record: ConversationReply["record"] = { type: "interaction_ready", serverTime: 1000, reactionIds: ["heart"], sourceReactions: [] };
+  let broadcast: ConversationReply["record"] | null = null;
+  const host = { broadcastRecipients: vi.fn(async () => ["second", "third"]),
+    dispatchPeer: vi.fn(async (packet: ConversationPacket) => {
+      const { command: _command, ...request } = packet;
+      const reply = { ...request, sender: "host", recipient: "source", record };
+      return { replies: [reply], broadcast: broadcast && { ...request, sender: "host", recipient: "source", notice: broadcast } };
+    }),
+  } as unknown as HostedRoom;
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => {},
+    verify_conversation: (json: string) => JSON.stringify({ ...JSON.parse(json), role: "command" }),
+    encode_control: (json: string) => new TextEncoder().encode(json), decode_control: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({ context: () => ({ sessionId: "host", state, connected: true }), host: () => host,
+    send: packet => { sent.push(packet); }, reply: vi.fn() });
+  await conversation.initialize();
+  const receive = async (command: object) => conversation.receive({
+    roomId: "room", bindingId: "binding", sender: "source", recipient: "host", requestId: "original-id", command,
+  });
+  try {
+    await receive({ type: "interaction_ready" });
+    expect(sent.map(packet => packet.recipient)).toEqual(["source"]);
+    expect(host.broadcastRecipients).not.toHaveBeenCalled();
+    sent.length = 0;
+    record = broadcast = { type: "reaction", nonce: 1, event, snapshot };
+    const click = { type: "react", nonce: 1, target: event.target, reaction: "heart" };
+    vi.mocked(host.broadcastRecipients).mockImplementationOnce(async () => {
+      expect(sent.map(packet => packet.recipient)).toEqual(["source"]);
+      return ["second", "third"];
+    });
+    await receive(click);
+    const replies = sent.map(packet => packet as ConversationReply);
+    expect(replies.map(reply => reply.recipient).sort()).toEqual(["second", "source", "third"]);
+    for (const reply of replies) expect(reply).toMatchObject({ requestId: "original-id", sender: "host", [reply.recipient === "source" ? "record" : "notice"]: record });
+    expect(sent.every(packet => packet.sender === "host")).toBe(true);
+
+    sent.length = 0;
+    // Core owns replay suppression; the carrier forwards only its current reply.
+    record = { type: "reaction", nonce: 1, event: null, snapshot: null };
+    broadcast = null;
+    await receive(click);
+    expect(sent.map(packet => packet.record)).toEqual([record]);
+    expect(host.broadcastRecipients).toHaveBeenCalledExactlyOnceWith("source");
+
+    record = broadcast = { type: "reaction", nonce: 2, event, snapshot };
+    sent.length = 0;
+    vi.mocked(host.broadcastRecipients).mockRejectedValueOnce(new Error("readers unavailable"));
+    await expect(receive({ ...click, nonce: 2 })).rejects.toThrow("readers unavailable");
+    expect(sent).toEqual([
+      expect.objectContaining({ recipient: "source", requestId: "original-id", record }),
+    ]);
+  } finally { conversation.close(); }
+});
+
+test("conversation uses Domain delivery without peers and checks sender, recipient and binding", async () => {
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...rust,
+    initializeRuntime: async () => {},
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const [host, sender, binding, domain] = [1, 2, 3, 4].map(value => `00000000-0000-0000-0000-${String(value).padStart(12, "0")}`);
+  let state = conversationState(host, sender, binding, domain);
+  const requests: ConversationPacket[] = [], replies: ConversationPacket[] = [], received = vi.fn();
+  const dispatchPeer = vi.fn(async (packet: ConversationPacket) => {
+    const { command: _command, ...address } = packet;
+    return { replies: [{ ...address, sender: host, recipient: sender, record: { type: "history_page", messages: [], hasMore: false, oldestSeq: null, before: null } }], broadcast: null };
+  });
+  const roomHost = { dispatchPeer } as unknown as HostedRoom;
+  const reader = new ChannelConversation({ context: () => ({ sessionId: sender, state, connected: true }),
+    host: () => undefined, reply: received, send: packet => { requests.push(packet); } });
+  const owner = new ChannelConversation({ context: () => ({ sessionId: host, state, connected: true }),
+    host: () => roomHost, reply: vi.fn(), send: packet => { replies.push(packet); } });
+  await Promise.all([owner.initialize(), reader.initialize()]);
+  state.sessions = [{ id: host, userId: host, online: true, ...PRODUCT_VERSION },
+    { id: sender, userId: sender, online: true, ...PRODUCT_VERSION }];
+  try {
+    await reader.send({ type: "history", roomId: "room" }, "request");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).not.toHaveProperty("remainingHops");
+    await owner.receive(requests[0]);
+    expect(dispatchPeer).toHaveBeenCalledOnce();
+    await reader.receive(replies[0]);
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({ roomId: "room", bindingId: binding, sender: host,
+      recipient: sender, requestId: "request", record: { type: "history_page", messages: [], hasMore: false, oldestSeq: null, before: null } }));
+    await expect(reader.receive(requests[0])).rejects.toBe("invalid_conversation_scope");
+    await expect(owner.receive({ ...requests[0], sender: crypto.randomUUID() })).rejects.toBe("session_expired");
+    state = { ...state, channel: { ...state.channel, rooms: state.channel.rooms.map(room => ({ ...room,
+      delivery: { ...room.delivery!, bindingId: domain },
+    })) } };
+    await expect(owner.receive(requests[0])).rejects.toBe("invalid_conversation_scope");
+    expect(dispatchPeer).toHaveBeenCalledOnce();
+    expect(state.pairs).toEqual([]);
+  } finally { owner.close(); reader.close(); }
+});
+
+test("Web sends distinguish access, reachability and a cancelled reader", async () => {
+  const state = conversationState("host", "reader", "binding", "domain");
+  const [room] = state.channel.rooms;
+  const pending = vi.fn(() => true), send = vi.fn();
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => {},
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({ context: () => ({ sessionId: "reader", state, connected: true }),
+    host: () => undefined, pending, send, reply: vi.fn() });
+  const history = { type: "history", roomId: room.id } as const;
+
+  try {
+    await conversation.initialize();
+
+    state.channel.rooms = [{ ...room, reading: false }];
+    pending.mockReturnValueOnce(false);
+    await expect(conversation.send(history, "left-room", room.delivery!.bindingId)).rejects.toMatchObject({ name: "AbortError" });
+
+    state.channel.rooms = [{ ...room, access: "private", can: [], delivery: undefined }];
+    await expect(conversation.send(history, "revoked")).rejects.toThrow(/^room_access_required$/);
+
+    state.channel.rooms = [{ ...room, available: false }];
+    await expect(conversation.send(history, "offline")).rejects.toThrow(/^room_host_offline$/);
+
+    state.channel.rooms = [room];
+    await expect(conversation.send(history, "rebound", "previous-binding")).rejects.toThrow(/^room_unavailable$/);
+
+    state.channel.rooms = [{ ...room, delivery: undefined }];
+    await expect(conversation.send(history, "no-delivery")).rejects.toThrow(/^room_unavailable$/);
+
+    state.channel.rooms = [];
+    await expect(conversation.send(history, "hidden")).rejects.toThrow(/^room_unavailable$/);
+    await expect(conversation.send({ ...history, roomId: "unknown" }, "unknown")).rejects.toThrow(/^room_unavailable$/);
+
+    expect(send).not.toHaveBeenCalled();
+  } finally { conversation.close(); }
+});
+
+test("retiring a room during a conversation commit does not read or broadcast from its released host", async () => {
+  const state = conversationState("host", "source", "binding", "domain");
+  const record: ConversationReply["record"] = { type: "reaction", nonce: 1,
+    event: { id: "event", occurredAt: 1000, senderUserId: "user", reaction: "heart", target: { type: "message", messageSeq: 1, messageId: "message" } }, snapshot: null };
+  let finish!: (delivery: PeerDelivery) => void;
+  const committed = new Promise<PeerDelivery>(resolve => { finish = resolve; });
+  let began!: () => void;
+  const committing = new Promise<void>(resolve => { began = resolve; });
+  const broadcastRecipients = vi.fn(() => { throw new Error("released room"); });
+  const host = { dispatchPeer: vi.fn(() => { began(); return committed; }), broadcastRecipients } as unknown as HostedRoom;
+  let hosted: HostedRoom | undefined = host;
+  const send = vi.fn();
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => {},
+    verify_conversation: (json: string) => JSON.stringify({ ...JSON.parse(json), role: "command" }),
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({ context: () => ({ sessionId: "host", state, connected: true }),
+    host: () => hosted, send, reply: vi.fn() });
+  const address = { roomId: "room", bindingId: "binding", sender: "source", recipient: "host", requestId: "request" };
+  try {
+    await conversation.initialize();
+    const received = conversation.receive({ ...address,
+      command: { type: "react", nonce: 1, target: record.event!.target, reaction: "heart" } });
+    await committing;
+    hosted = undefined;
+    const reply = { ...address, sender: "host", recipient: "source", record };
+    finish({ replies: [reply], broadcast: { ...address, sender: "host", recipient: "source", notice: record } });
+    await expect(received).resolves.toBeUndefined();
+    expect(broadcastRecipients).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  } finally { conversation.close(); }
+});
+
+test("transient runtime initialization failures do not poison subsequent retries", async () => {
+  const state = conversationState("host", "reader", "binding", "domain");
+  const send = vi.fn();
+  const initializeRuntime = vi.fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error("wasm_init_failed"))
+    .mockResolvedValueOnce(undefined);
+  const load = vi.spyOn(hosting, "loadRoomHosting")
+    .mockRejectedValueOnce(new Error("room_runtime_unavailable"))
+    .mockResolvedValue({
+      initializeRuntime,
+    } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({
+    context: () => ({ sessionId: "reader", state, connected: true }),
+    host: () => undefined,
+    send,
+    reply: vi.fn(),
+  });
+  try {
+    // Concurrent callers sharing the first rejected load both fail, and clear the poisoned slot.
+    const first = conversation.initialize();
+    const joined = conversation.initialize();
+    await expect(first).rejects.toThrow("room_runtime_unavailable");
+    await expect(joined).rejects.toThrow("room_runtime_unavailable");
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // A failure during WASM runtime init also clears the slot so the next attempt can retry.
+    await expect(conversation.initialize()).rejects.toThrow("wasm_init_failed");
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(initializeRuntime).toHaveBeenCalledTimes(1);
+
+    // Subsequent initialize retries cleanly and enables conversation sends.
+    await expect(conversation.initialize()).resolves.toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(initializeRuntime).toHaveBeenCalledTimes(2);
+
+    await conversation.send({ type: "history", roomId: "room" }, "request-1");
+    expect(send).toHaveBeenCalledOnce();
+  } finally { conversation.close(); }
+});

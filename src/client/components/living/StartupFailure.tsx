@@ -1,20 +1,28 @@
 import { useCopy } from "../../ui/copy";
-import { Comic } from "./Comic";
-import { Btn } from "./primitives";
+import { PageStatus } from "./PageStatus";
+import { Btn, Cap } from "./primitives";
 
-export function StartupFailure() {
-  const { t, vis } = useCopy();
+export type StartupRequirement = "updateBrowser" | "allowWebAssembly" | "secureAddress";
+
+export function StartupFailure({ requirement }: { requirement?: StartupRequirement }) {
+  return <FailurePanel missing={false} requirement={requirement} />;
+}
+
+export function PageNotFound() {
+  return <FailurePanel missing />;
+}
+
+function FailurePanel({ missing, requirement }: { missing: boolean; requirement?: StartupRequirement }) {
+  const { t } = useCopy();
+  const detail = missing ? t("navigation.askInvitation") : t(`startup.${requirement ?? "retry"}`);
   return <div className="lr-app">
     <main className="lr-join">
-      <div className="lr-join-panel">
-        <Comic kind="warning" theme="paper" tone="bad" />
-        <div className={vis ? "visually-hidden" : "lr-access-text"} role="alert">
-          <h1>{t("startup.failed")}</h1>
-          <p>{t("startup.retry")}</p>
-        </div>
-        <Btn icon="refresh" title="common.refresh" cap="common.refresh"
-          onClick={() => window.location.reload()} />
-      </div>
+      <PageStatus title={t(missing ? "navigation.linkUnavailable" : "startup.failed")}>
+        <p role="alert">{detail}</p>
+        {missing ? <a className="lr-btn is-primary" href="/"><Cap k="client.connect.openSite" /></a>
+          : !requirement && <Btn tone="primary" icon="refresh" title="common.refresh" cap="common.refresh"
+          onClick={() => window.location.reload()} />}
+      </PageStatus>
     </main>
   </div>;
 }

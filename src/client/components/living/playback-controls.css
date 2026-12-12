@@ -1,29 +1,4 @@
-.lr-playback {
-  position: absolute;
-  inset: auto 0 0;
-  justify-self: center;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition: opacity 180ms ease, transform 220ms var(--spring);
-}
-.lr-playback.lr-media-controls { flex-wrap: nowrap; }
-.lr-playback.lr-media-toolbar { background: var(--surface-glaze) var(--paper-translucent); }
-.lr-playback-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-.lr-playback.is-hidden { opacity: 0; transform: translateY(6px); pointer-events: none; }
-.lr-playback:has([popover]:is(:popover-open, .\:popover-open)) { opacity: 1; transform: none; pointer-events: auto; }
-/* The picture spans the toolbar row; tools use the row below it. Remote input
-   uses the same geometry, so a grant never resizes the picture or moves the bar. */
-.lr-tv-screen:has(> .lr-playback) { display: grid; width: 100%; aspect-ratio: auto; grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr); }
-/* Keep the primary status readable above compact controls. */
-.lr-tv-screen:has(> .lr-playback):has(> .lr-tv-overlay) { min-height: 168px; }
-.lr-tv-screen:has(> .lr-playback) > video { grid-area: 1 / 1 / 3 / 2; min-height: 0; aspect-ratio: 16 / 9; height: auto; transform: var(--picture-transform, none); }
-.lr-tv-screen:has(> .lr-playback) > video:is([data-picture-rotation="90"], [data-picture-rotation="270"]) { aspect-ratio: 9 / 16; }
-.lr-room.is-theater .lr-tv-screen:has(> .lr-playback) > video,
-.lr-tv-screen:fullscreen:has(> .lr-playback) > video { aspect-ratio: auto; height: 100%; }
 .lr-tv-screen > .lr-remote-input-surface { grid-area: 1 / 1 / 3 / 2; }
-.lr-tv-screen > .lr-playback { position: relative; inset: auto; grid-area: 2 / 1; max-width: calc(100% - 16px); margin-bottom: 8px; }
 /* Only active remote input takes over the picture's usual reveal gestures. */
 .lr-playback-reveal {
   display: none;
@@ -31,9 +6,11 @@
   inset: auto auto 0 50%;
   translate: -50% 0;
   z-index: 4;
-  width: 44px;
-  height: 24px;
-  padding: 0;
+  width: var(--control-compact-size);
+  height: var(--control-compact-size);
+  padding: 0 0 6px;
+  align-items: end;
+  justify-items: center;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -50,100 +27,53 @@
 }
 .lr-playback-reveal:is(:hover, :focus-visible)::after { background: currentColor; }
 .lr-playback-reveal:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-.lr-tv-chin > .lr-playback-reveal { inset: auto 18px 1px auto; translate: none; }
-.lr-tv:has(> .lr-tv-screen > .lr-remote-input-surface:not(.is-suspended)):has(> .lr-tv-screen > .lr-playback.is-hidden) > .lr-tv-chin > .lr-playback-reveal,
-.lr-tv-screen:has(> .lr-remote-input-surface:not(.is-suspended)):has(> .lr-playback.is-hidden) > .lr-playback-reveal { display: grid; place-items: center; }
-.lr-tv:has(.lr-remote-password, .lr-playback :is([popover]:popover-open, [popover].\:popover-open)) .lr-playback-reveal { visibility: hidden; }
-.lr-tv-screen:has(> .lr-remote-password) > .lr-playback { opacity: 1; transform: none; pointer-events: auto; }
-.lr-tv-screen:has(> .lr-playback) > .lr-tv-overlay { grid-area: 1 / 1 / 2 / 2; }
-/* Dim the whole picture, including behind the bar; only the message reserves it. */
-.lr-tv-screen:has(> .lr-playback)::after { grid-area: 1 / 1 / 3 / 2; }
-.lr-tv-screen:has(> .lr-playback.is-hidden) > video { cursor: none; }
-/* The video's own focus outline is clipped by the screen; mark its container. */
-.lr-tv-screen:has(> .lr-playback):has(> video:focus-visible) { outline: 3px solid var(--action); outline-offset: 2px; }
-.lr-playback .lr-btn {
-  display: grid; place-items: center; flex: none;
-  min-width: 0; width: var(--control-compact-size); padding: 0;
-}
-.lr-playback-watch { display: flex; align-items: center; flex: 1; gap: 8px; min-width: 0; }
-.lr-playback-volume { flex: 0 1 144px; min-width: 24px; }
-.lr-playback-volume input { width: 100%; min-width: 0; height: var(--control-compact-size); padding: 0; margin: 0; accent-color: var(--action); cursor: pointer; }
-.lr-playback-level { flex: none; width: 4ch; text-align: right; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.lr-playback-level.is-boosted { color: var(--action-text); }
-.lr-playback :is(.lr-remote-controls, .lr-playback-view), .lr-playback-window { display: inline-flex; align-items: center; flex: none; gap: 4px; }
-.lr-playback :is(.lr-remote-controls, .lr-playback-view)::before, .lr-playback-window::before { content: ""; flex: none; width: 1px; height: 20px; margin-right: 4px; background: var(--control-edge); }
-.lr-playback-picture-actions { display: inline-flex; align-items: center; gap: 4px; }
+.lr-playback-window { display: inline-flex; align-items: center; flex: none; gap: inherit; }
+.lr-menu.lr-window-actions { width: fit-content; }
+.lr-window-actions .lr-btn { justify-content: start; width: 100%; padding: 8px 12px; height: auto; min-height: var(--control-compact-size); }
+.lr-window-actions .lr-cap { white-space: normal; text-align: start; overflow-wrap: anywhere; }
 .lr-playback-more { display: inline-flex; }
-.lr-playback-more.is-compact-only, .lr-playback .lr-playback-compact-picture { display: none; }
 .lr-playback-picture-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .lr-playback-picture-options .lr-btn { width: 100%; padding: 0 8px; }
-.lr-playback-menu { --playback-menu-padding: 8px; position: fixed; inset: auto; margin: 0; padding: var(--playback-menu-padding); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
-.lr-playback-menu:is(:popover-open, .\:popover-open) { display: grid; gap: 6px; animation: lr-language-open 180ms var(--spring); }
-.lr-playback-settings { --playback-menu-padding: 16px; width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
+.lr-playback-menu { position: fixed; inset: auto; margin: 0; padding: var(--floating-inset); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
+.lr-playback-menu:popover-open { display: grid; gap: 6px; animation: lr-menu-open var(--motion-surface) var(--spring); }
+.lr-playback-settings { width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
 .lr-playback-settings:has(> .lr-viewer-settings.is-single) { width: min(360px, calc(100vw - 16px)); }
-.lr-viewer-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; width: 100%; }
-.lr-viewer-settings.is-single { grid-template-columns: minmax(0, 1fr); }
-.lr-viewer-settings section { min-width: 0; }
+/* Sections differ in height, so they fill two columns in reading order. */
+.lr-viewer-settings { --viewer-settings-gap: 18px; columns: 2; column-gap: var(--viewer-settings-gap); width: 100%; }
+.lr-viewer-settings.is-single { columns: auto; }
+.lr-viewer-settings section { min-width: 0; break-inside: avoid; }
+.lr-viewer-settings section:not(:last-child) { margin-bottom: var(--viewer-settings-gap); }
+.lr-playback-settings .lr-viewer-settings section + section:not(:has(.lr-chat-overlay-settings)) { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
+.lr-playback-settings .lr-chat-setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(64px, 42%); align-items: center; gap: 4px 10px; }
+.lr-playback-settings .lr-chat-setting > label { flex-wrap: wrap; gap: 4px 8px; }
+.lr-playback-settings .lr-chat-setting > p { grid-column: 1 / -1; }
+.lr-playback-settings .lr-chat-overlay-settings { gap: 6px; }
+.lr-playback-settings .lr-playback-picture-options .lr-btn { background: var(--control-hover); min-height: var(--control-compact-size); height: auto; }
+.lr-playback-settings .lr-playback-picture-options .lr-cap { white-space: normal; overflow-wrap: anywhere; }
+.lr-playback-settings .lr-playback-picture-options .lr-btn:hover { background: var(--control-edge); }
 .lr-viewer-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-dense-size); margin-bottom: 12px; }
 .lr-viewer-settings h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; font-weight: 650; }
 .lr-viewer-settings-heading .lr-btn { width: auto; }
-.lr-playback-settings-heading {
-  position: sticky;
-  top: calc(-1 * var(--playback-menu-padding));
-  z-index: 1;
-  margin: calc(-1 * var(--playback-menu-padding)) calc(-1 * var(--playback-menu-padding)) 6px;
-  padding: 8px var(--playback-menu-padding);
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
-}
+.lr-playback-settings-heading { position: sticky; top: calc(-1 * var(--floating-inset)); z-index: 1; margin: calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)) 6px; padding: 8px var(--floating-inset); background: var(--surface-floating); border-bottom: 1px solid var(--line); }
 .lr-playback-settings-heading h3 { margin: 0; font-size: 14px; font-weight: 650; }
+/* The way to the wider settings stays in sight while the groups scroll. */
+.lr-playback-settings-more { position: sticky; bottom: calc(-1 * var(--floating-inset)); z-index: 1; margin: 0 calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)); padding: 8px var(--floating-inset); background: var(--surface-floating); border-top: 1px solid var(--line); }
+.lr-playback-settings-more .lr-btn { width: auto; }
 .lr-viewer-settings .lr-row-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lr-viewer-settings .lr-row-group > * { min-width: 0; }
 .lr-viewer-settings .lr-row-group:has(.lr-switch-item) { display: flex; align-items: center; }
 .lr-viewer-settings .lr-switch-item .lr-cap { white-space: normal; line-height: 1.4; }
-.lr-viewer-relay-setting { margin-top: 14px; }
-.lr-viewer-settings .lr-chip { display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 40px; padding: 6px; font-size: 12px; white-space: nowrap; }
 .lr-viewer-settings p { color: var(--muted); font-size: 11px; line-height: 1.6; margin: 10px 0 0; }
-.lr-viewer-settings p.is-error { color: var(--danger-ink); }
 .lr-playback-menu .lr-comic-tip-wrap { display: block; }
-.lr-tv-screen:fullscreen { width: 100%; height: 100%; border: 0; border-radius: 0; }
-.lr-tv-screen:has(> .lr-playback) { container: media-stage / inline-size; }
-@container media-stage (max-width: 820px) {
-  .lr-playback-level { display: none; }
-}
-@container media-stage (max-width: 640px) {
-  /* Keep playback, sound and window actions on one row. Picture adjustments
-     use the same controls in the attached settings while space is limited. */
-  .lr-tv-screen > .lr-playback.lr-media-controls { gap: 4px; width: min(560px, calc(100% - 16px)); padding: 4px; border-radius: 16px; }
-  .lr-playback-main { gap: 4px; }
-  .lr-playback .lr-btn { width: clamp(24px, 8.5cqw, var(--control-compact-size)); }
-  .lr-playback-menu .lr-btn { width: auto; }
-  .lr-playback > .lr-playback-main > .lr-playback-view > .lr-playback-picture-actions { display: none; }
-  .lr-playback .lr-playback-compact-picture { display: block; }
-  .lr-playback-more.is-compact-only { display: inline-flex; }
-  .lr-playback-watch { gap: 4px; }
-  .lr-playback-volume { flex: 1 1 80px; }
-  .lr-playback .lr-playback-view::before, .lr-playback-window::before { display: none; }
-}
 @container media-stage (max-width: 440px) {
   .lr-tv-screen > .lr-tv-overlay.has-comic { gap: 4px; padding: 6px; }
   .lr-tv-overlay > .lr-waiting-caption { min-height: 1.4em; }
   .lr-tv-overlay > .lr-waiting-caption > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .lr-tv-screen > .lr-playback.lr-media-controls { gap: 2px; }
-  .lr-playback-main { gap: 2px; }
-  .lr-playback-watch { gap: 2px; }
-  .lr-playback :is(.lr-remote-controls, .lr-playback-view, .lr-playback-window) { gap: 2px; }
-  .lr-playback :is(.lr-remote-controls, .lr-playback-view)::before { display: none; }
-}
-@container media-stage (max-width: 320px) {
-  .lr-tv-screen > .lr-playback.lr-media-controls { width: calc(100% - 8px); max-width: calc(100% - 8px); gap: 0; padding: 2px; }
-  .lr-playback-main, .lr-playback-watch, .lr-playback :is(.lr-remote-controls, .lr-playback-view, .lr-playback-window) { gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lr-playback, .lr-playback .lr-btn { transition: none; }
-  .lr-playback-menu:is(:popover-open, .\:popover-open), .lr-playback-settings { animation: none; }
+  .lr-playback-menu:popover-open, .lr-playback-settings { animation: none; }
 }
 
 @container playback-settings (max-width: 480px) {
-  .lr-viewer-settings { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .lr-viewer-settings { --viewer-settings-gap: 16px; columns: auto; }
 }

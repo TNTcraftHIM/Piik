@@ -1,6 +1,6 @@
 // Light/dark theme with system default, persistence, and no-flash startup.
 // index.html applies the stored/system theme before first paint. Until the user
-// chooses explicitly, this module continues following system changes.
+// chooses a theme, and again once they choose the system's, this module follows system changes.
 export type Theme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "piik:ui-theme";
@@ -36,38 +36,45 @@ const state: { theme: Theme; explicit: boolean; initialized: boolean } = {
   initialized: false,
 };
 const listeners = new Set<() => void>();
+let followsWindowTheme = false;
 
+// Readers of the preference are notified too, so an unchanged theme still notifies.
 function commitTheme(theme: Theme): void {
-  if (state.theme === theme) return;
   state.theme = theme;
   document.documentElement.dataset.theme = theme;
   listeners.forEach((listener) => listener());
 }
 
-export function applyTheme(theme: Theme): void {
-  state.explicit = true;
+/** A native utility window follows the main window without saving a site preference. */
+export function applyWindowTheme(theme: Theme): void {
+  followsWindowTheme = true;
   commitTheme(theme);
+}
+
+function storePreference(preference: Theme | null): void {
   try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    if (preference === null) window.localStorage.removeItem(THEME_STORAGE_KEY);
+    else window.localStorage.setItem(THEME_STORAGE_KEY, preference);
   } catch {
-    // Restricted storage only disables persistence.
+    // Restricted storage only disables persistence; the choice still applies.
   }
 }
 
+/** A person's choice: a theme, or null to follow the system's again. */
+export function applyTheme(preference: Theme | null): void {
+  followsWindowTheme = false;
+  state.explicit = preference !== null;
+  storePreference(preference);
+  commitTheme(preference ?? detectTheme());
+}
+
 export function currentThemePreference(): Theme | null {
-  return state.explicit ? state.theme : null;
+  return state.explicit && !followsWindowTheme ? state.theme : null;
 }
 
 export function initTheme(preference?: Theme | null, explicitChoice = true): void {
   const committed = explicitChoice && preference !== undefined;
-  if (committed) {
-    try {
-      if (preference === null) window.localStorage.removeItem(THEME_STORAGE_KEY);
-      else window.localStorage.setItem(THEME_STORAGE_KEY, preference);
-    } catch {
-      // The launch choice still applies when persistence is unavailable.
-    }
-  }
+  if (committed) storePreference(preference);
   const stored = committed ? preference
     : state.explicit ? state.theme : storedTheme();
   state.explicit = stored !== null;
@@ -76,7 +83,7 @@ export function initTheme(preference?: Theme | null, explicitChoice = true): voi
   if (!state.initialized && typeof window.matchMedia === "function") {
     state.initialized = true;
     window.matchMedia(DARK_THEME_QUERY).addEventListener("change", (event) => {
-      if (!state.explicit) commitTheme(event.matches ? "dark" : "light");
+      if (!state.explicit && !followsWindowTheme) commitTheme(event.matches ? "dark" : "light");
     });
   }
 }

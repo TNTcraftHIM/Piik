@@ -1,5 +1,5 @@
 // Connection metrics as living-room meter cells: glyph + value, plus the
-// label in text modes. Secondary metrics expand behind a chevron.
+// localized label. Secondary metrics expand behind a chevron.
 import { useId } from "react";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -7,7 +7,7 @@ import { Tooltip } from "./Tooltip";
 import { Pill } from "./primitives";
 import type { ConnectionMetrics } from "../../types";
 import { formatPacketLossPercent, summarizeConnectionMetrics, type ConnectionMetricSample } from "../connection-details";
-import { METRIC_PRESENTATION, metricHintText, type MetricLabel } from "./metric-presentation";
+import { METRIC_PRESENTATION, metricDescriptionKey, metricHintText, type MetricLabel } from "./metric-presentation";
 import type { ComicKind, HintKind } from "../../ui/visual-kinds";
 import type { ComicTone } from "./comic-presentation";
 
@@ -16,52 +16,42 @@ interface MetricValue {
   label: MetricLabel;
   value: string;
   hint?: ComicKind | HintKind;
-  description?: CopyKey;
+  note?: string;
   tone?: ComicTone;
-  /** Visual mode shows the glyph alone; the value stays in the a11y name. */
-  glyphOnly?: boolean;
 }
 
-interface MetricGroup { label: CopyKey; values: MetricValue[] }
+interface MetricGroup { label: CopyKey; values: MetricValue[]; note?: string }
 
-// One display for each observed sender reason. Unknown reasons remain explicit;
+// One value for each observed sender reason. Unknown reasons remain explicit;
 // none describes this field, not a verdict about the whole connection.
 const QUALITY_REASONS = {
-  none: { valueKey: "stats.quality.normal", icon: "check", hint: "hint-metric-quality", tone: "off" },
+  none: { valueKey: "stats.quality.normal", icon: "check", tone: "off" },
   bandwidth: { valueKey: "stats.quality.bandwidth", icon: "gauge", hint: "bandwidth-limited", tone: "warn" },
   cpu: { valueKey: "stats.quality.cpu", icon: "cpu", hint: "encoder-limited", tone: "warn" },
-  other: { valueKey: "stats.quality.other", icon: "alert", hint: "hint-metric-quality", tone: "warn" },
-  unclassified: { valueKey: "stats.quality.unclassified", icon: "alert", hint: "hint-metric-quality", tone: "warn" },
-} satisfies Record<string, { valueKey: CopyKey; icon: GlyphName; hint: ComicKind | HintKind; tone: ComicTone }>;
+  other: { valueKey: "stats.quality.other", icon: "alert", tone: "warn" },
+  unclassified: { valueKey: "stats.quality.unclassified", icon: "alert", tone: "warn" },
+} satisfies Record<string, { valueKey: CopyKey; icon: GlyphName; hint?: ComicKind | HintKind; tone: ComicTone }>;
 
-export function codecContractWarnings(
+function audioCodecWarnings(
   metrics: ConnectionMetrics,
   t: (key: CopyKey, vars?: Record<string, string>) => string,
-  media: "video" | "audio" = "video",
 ): string[] {
-  const warnings: string[] = [];
-  const codecName = (codec: string) => codec.split("/").at(-1) ?? codec;
-  if (
-    media === "video" && metrics.codec &&
-    !["video/h264", "video/vp8"].includes(metrics.codec.toLowerCase())
-  ) {
-    warnings.push(t("stats.warn.codec", { codec: codecName(metrics.codec) }));
-  }
-  if (metrics.audioCodec && metrics.audioCodec.toLowerCase() !== "audio/opus") {
-    warnings.push(t("stats.warn.audioCodec", { codec: codecName(metrics.audioCodec) }));
-  }
-  return warnings;
+  const codec = metrics.audioCodec;
+  if (!codec || codec.toLowerCase() === "audio/opus") return [];
+  return [t("stats.warn.audioCodec", { codec: codec.split("/").at(-1)! })];
 }
 
-function secondaryMetrics(
+export function secondaryMetrics(
   metrics: ConnectionMetrics,
   direction: "send" | "receive",
   t: (key: CopyKey, vars?: Record<string, string>) => string,
   media: "video" | "audio",
+  presentation?: { metrics: ConnectionMetrics; note?: string },
 ): MetricGroup[] {
   const groups: MetricGroup[] = [];
   let values: MetricValue[] = [];
-  const group = (label: CopyKey) => { values = []; groups.push({ label, values }); };
+  const sampleCaption = (sample: ConnectionMetrics, source?: string) => [source, sample.sampleWindowMs === null ? undefined : t("connection.sampleWindow", { ms: String(Math.round(sample.sampleWindowMs)) })].filter(Boolean).join(" · ");
+  const group = (label: CopyKey, note?: string) => { values = []; groups.push({ label, values, note }); };
   const readable = (value: number | null, digits = 0): string =>
     value === null || !Number.isFinite(value) ? t("stats.unknown") : value.toFixed(digits);
   const addNumber = (
@@ -86,7 +76,7 @@ function secondaryMetrics(
     }
     return groups.filter(group => group.values.length);
   }
-  group("stats.group.network");
+  group("stats.group.network", presentation ? sampleCaption(metrics) : undefined);
   addNumber("stats.rtt", metrics.rttMs, "ms");
   if (direction === "send") addNumber("stats.outgoing", metrics.availableOutgoingKbps, "kbps");
   else addNumber("stats.jitter", metrics.jitterMs, "ms", 1);
@@ -94,7 +84,7 @@ function secondaryMetrics(
   if (metrics.codec) {
     values.push({
       label: "stats.codec",
-      value: metrics.codec.split("/").at(-1) ?? metrics.codec,
+      value: metrics.codec.split("/").at(-1)!,
     });
   }
 
@@ -107,9 +97,6 @@ function secondaryMetrics(
         ...presentation,
         label: "stats.qualityState",
         value: t(valueKey),
-        // A limitation reason is a sentence, not a measured value: visual
-        // mode states it with the glyph and keeps the words for AT.
-        glyphOnly: true,
       });
     }
     const captureParts: string[] = [];
@@ -133,26 +120,24 @@ function secondaryMetrics(
       values.push({ label: "stats.capture", value: captureParts.join(" · ") });
     }
     addNumber("stats.inputFps", metrics.mediaSourceFramesPerSecond, "fps", 1);
-    if (metrics.encoderImplementation) {
+    const execution = metrics.encoderExecution === "hardware" || metrics.encoderExecution === "software"
+      ? t(`stats.encoder.${metrics.encoderExecution}`) : null;
+    if (metrics.encoderImplementation || execution) {
+      const efficiency = metrics.powerEfficientEncoder === true ? "✓" : metrics.powerEfficientEncoder === false ? "✗" : null;
       values.push({
         label: "stats.encoder",
-        value: `${metrics.encoderImplementation}${
-          metrics.powerEfficientEncoder === true
-            ? " · ✓"
-            : metrics.powerEfficientEncoder === false
-              ? " · ✗"
-              : ""
-        }`,
+        value: [metrics.encoderImplementation, execution, efficiency].filter(Boolean).join(" · "),
       });
     }
     addNumber("stats.encodeMs", metrics.intervalEncodeMs, "ms", 1);
   } else {
-    group("stats.group.playback");
-    addNumber("stats.dropped", metrics.intervalFramesDropped, "", 0);
-    addNumber("stats.decodeMs", metrics.intervalDecodeMs, "ms", 1);
-    addNumber("stats.freezeCount", metrics.intervalFreezeCount, "", 0);
-    addNumber("stats.freezeDuration", metrics.intervalFreezeDurationMs, "ms", 1);
-    addNumber("stats.videoBuffer", metrics.videoJitterBufferDelayMs, "ms", 1);
+    const playback = presentation?.metrics ?? metrics;
+    group("stats.group.playback", presentation && sampleCaption(playback, presentation.note ?? t("connection.localDisplaySample")));
+    addNumber("stats.dropped", playback.intervalFramesDropped, "", 0);
+    addNumber("stats.decodeMs", playback.intervalDecodeMs, "ms", 1);
+    addNumber("stats.freezeCount", playback.intervalFreezeCount, "", 0);
+    addNumber("stats.freezeDuration", playback.intervalFreezeDurationMs, "ms", 1);
+    addNumber("stats.videoBuffer", playback.videoJitterBufferDelayMs, "ms", 1);
   }
 
   group("stats.group.sourceAudio");
@@ -166,61 +151,61 @@ function secondaryMetrics(
   addNumber("stats.audioJitter", metrics.audioJitterMs, "ms", 1);
 
   if (direction === "receive") {
-    addNumber("stats.playoutDelta", metrics.audioVideoPlayoutDeltaMs, "ms", 1);
-    addNumber("stats.audioBuffer", metrics.audioJitterBufferDelayMs, "ms", 1);
-    if (metrics.audioConcealedSamplesPercent !== null) {
+    const playback = presentation?.metrics ?? metrics;
+    if (presentation) group("stats.group.localAudioPlayback", sampleCaption(playback, presentation.note ?? t("connection.localDisplaySample")));
+    addNumber("stats.playoutDelta", playback.audioVideoPlayoutDeltaMs, "ms", 1);
+    addNumber("stats.audioBuffer", playback.audioJitterBufferDelayMs, "ms", 1);
+    if (playback.audioConcealedSamplesPercent !== null) {
       values.push({
         label: "stats.audioConcealedRate",
-        value: formatPacketLossPercent(metrics.audioConcealedSamplesPercent, t("stats.unknown")),
+        value: formatPacketLossPercent(playback.audioConcealedSamplesPercent, t("stats.unknown")),
       });
     }
-    addNumber("stats.audioConcealed", metrics.intervalAudioConcealmentEvents, "", 0);
+    addNumber("stats.audioConcealed", playback.intervalAudioConcealmentEvents, "", 0);
   }
 
   return groups.filter(group => group.values.length);
 }
 
-export function hasDetailedMetrics(metrics: ConnectionMetrics, direction: "send" | "receive", media: "video" | "audio" = "video") {
-  return secondaryMetrics(metrics, direction, key => key, media).length > 0;
-}
-
-export function CaptureMetricCells({ resolution, frameRate, codec, hasSourceAudio }: {
-  resolution: string | null; frameRate: number | null; codec: string | null; hasSourceAudio: boolean;
-}) {
+export function MetricGroups({ groups, id }: { groups: readonly MetricGroup[]; id?: string }) {
   const { t } = useCopy();
-  return <div className="lr-meter" role="group" aria-label={t("host.captureAria")}>
-    <MetricCell label="stats.resolution" value={resolution ?? t("stats.unknown")} />
-    <MetricCell label="stats.fps" value={frameRate ? `${frameRate.toFixed(0)} fps` : t("stats.unknown")} />
-    <MetricCell label="stats.codec" value={codec?.toUpperCase() ?? t("stats.unknown")} />
-    <MetricCell label="stats.group.sourceAudio" value={t(hasSourceAudio ? "stats.audioPresent" : "stats.audioAbsent")}
-      icon={hasSourceAudio ? "speaker" : "speakerOff"} hint={hasSourceAudio ? "hint-source-audio" : "no-audio"} glyphOnly />
+  if (!groups.length) return null;
+  return <div id={id} className="lr-metric-groups" role="group" aria-label={t("stats.more")}>
+    {groups.map(group => <section className="lr-metric-group" key={group.label} aria-label={t(group.label)}>
+      <h4 className="lr-metric-group-label">{t(group.label)}{group.note && <small> · {group.note}</small>}</h4>
+      <div className="lr-meter">{group.values.map(value => <MetricCell key={value.label} {...value} />)}</div>
+    </section>)}
   </div>;
 }
 
-export function MetricCell({ icon, label, value, glyphOnly, hint, description, tone = "off" }: MetricValue) {
-  const { t, vis } = useCopy();
+export function MetricCell({ icon, label, value, hint, note, tone = "off" }: MetricValue) {
+  const { t } = useCopy();
   const presentation = METRIC_PRESENTATION[label];
-  const display = vis && value === t("stats.unknown") ? "—" : value;
+  const resolvedKind = hint ?? ("hint" in presentation ? presentation.hint : undefined);
+  const descriptionKey = metricDescriptionKey(label);
+  const description = descriptionKey ? t(descriptionKey) : undefined;
+  const resolvedIcon = icon ?? presentation.icon;
+  const guidance = resolvedKind ? { kind: resolvedKind, text: metricHintText(label, t, value, note) } : {
+    content: <span className="lr-tip-metric">
+      <span className="lr-tip-metric-head">
+        <Glyph name={resolvedIcon} size={14} />
+        <strong>{t(label)}</strong>
+        <span className="lr-tip-metric-val">{value}</span>
+      </span>
+      {description && <span className="lr-tip-metric-desc">{description}</span>}
+      {note && <span className="lr-tip-metric-note">{note}</span>}
+    </span>,
+  };
   return (
-    <Tooltip toggleOnClick kind={hint ?? presentation.hint} tone={tone} motion={tone === "warn" ? "still" : "demo"}
-      text={vis ? undefined : metricHintText(label, t, display, description)}>
+    <Tooltip toggleOnClick {...guidance} tone={tone} motion={tone === "warn" ? "still" : "demo"}>
     <button type="button" className="lr-meter-cell" data-metric={label}
-      data-wrap-value={"wrap" in presentation && presentation.wrap ? "" : undefined} aria-label={`${t(label)} · ${display}`}
+      data-wrap-value={"wrap" in presentation && presentation.wrap ? "" : undefined} aria-label={`${t(label)} · ${value}`}
       style={{ border: 0, color: "inherit", font: "inherit", textAlign: "start" }}>
-      <Glyph name={icon ?? presentation.icon} size={16} />
-      {vis ? (
-        <>
-          {glyphOnly ? null : <b>{display}</b>}
-          <span className="visually-hidden">
-            {glyphOnly ? [t(label), display].join(" · ") : t(label)}
-          </span>
-        </>
-      ) : (
-        <span className="lr-meter-text">
-          <b>{display}</b>
-          <small>{t(label)}</small>
-        </span>
-      )}
+      <Glyph name={resolvedIcon} size={16} />
+      <span className="lr-meter-text">
+        <b>{value}</b>
+        <small>{t(label)}</small>
+      </span>
     </button>
     </Tooltip>
   );
@@ -229,29 +214,30 @@ export function MetricCell({ icon, label, value, glyphOnly, hint, description, t
 export function MetricDetailsToggle({ expanded, onToggle, controls }: {
   expanded: boolean; onToggle: (expanded: boolean) => void; controls: string;
 }) {
-  const { t, vis } = useCopy();
+  const { t } = useCopy();
   const moreTitle = t(expanded ? "stats.less" : "stats.more");
-  return <Tooltip kind={expanded ? "hint-collapse" : "hint-more-metrics"} text={vis ? undefined : moreTitle} align="start">
+  return (
     <button
       type="button"
       className={`lr-btn lr-metrics-more${expanded ? " is-open" : ""}`}
       aria-label={moreTitle}
       aria-expanded={expanded}
       aria-controls={controls}
-      onClick={(event) => {
-        // Pointer activation must not pin the hint open; keyboard keeps focus.
-        if (event.detail !== 0) event.currentTarget.blur();
-        onToggle(!expanded);
-      }}
+      onClick={() => onToggle(!expanded)}
     >
       <Glyph name="chevron" size={15} />
-      {vis ? null : <span className="lr-cap">{t("stats.more")}</span>}
+      <span className="lr-cap">{t("stats.more")}</span>
     </button>
-  </Tooltip>;
+  );
+}
+
+function connectionFpsLabel(direction: "send" | "receive", range = false): MetricLabel {
+  if (direction === "receive") return range ? "stats.decodeFpsRange" : "stats.decodeFps";
+  return range ? "stats.outputFpsRange" : "stats.outputFps";
 }
 
 export function MetricCells({
-  metrics,
+  metrics, presentation,
   direction,
   expanded,
   onToggle,
@@ -259,26 +245,27 @@ export function MetricCells({
   primary = true,
 }: {
   metrics: ConnectionMetrics;
+  presentation?: { metrics: ConnectionMetrics; note?: string };
   direction: "send" | "receive";
   expanded: boolean;
   onToggle?: (expanded: boolean) => void;
   media?: "video" | "audio";
   primary?: boolean;
 }) {
-  const { t, vis } = useCopy();
+  const { t } = useCopy();
+  const picture = presentation?.metrics ?? metrics;
   const primaryValues: MetricValue[] = media === "audio" ? [
     { label: "stats.audio", value: metrics.bitrateKbps === null ? t("stats.unknown") : `${metrics.bitrateKbps.toFixed(0)} kbps` },
     { label: "stats.rtt", value: metrics.rttMs === null ? t("stats.unknown") : `${metrics.rttMs.toFixed(0)} ms` },
     { label: "stats.audioLoss", value: formatPacketLossPercent(metrics.packetLossPercent, t("stats.unknown")) },
     { label: "stats.audioJitter", value: metrics.jitterMs === null ? t("stats.unknown") : `${metrics.jitterMs.toFixed(1)} ms` },
   ] : [
-    { label: "stats.resolution", value: metrics.resolution ?? t("stats.unknown") },
+    { label: "stats.resolution", value: picture.resolution ?? t("stats.unknown") },
     {
-      label: "stats.fps",
-      description: direction === "receive" ? "stats.receiveFpsHint" : undefined,
-      value: metrics.framesPerSecond === null || !Number.isFinite(metrics.framesPerSecond)
+      label: connectionFpsLabel(direction),
+      value: picture.framesPerSecond === null || !Number.isFinite(picture.framesPerSecond)
         ? t("stats.unknown")
-        : `${metrics.framesPerSecond.toFixed(1)} fps`,
+        : `${picture.framesPerSecond.toFixed(1)} fps`,
     },
     {
       label: "stats.bitrate",
@@ -288,8 +275,8 @@ export function MetricCells({
     },
     { label: "stats.loss", value: formatPacketLossPercent(metrics.packetLossPercent, t("stats.unknown")) },
   ];
-  const secondary = secondaryMetrics(metrics, direction, t, media);
-  const warnings = codecContractWarnings(metrics, t, media);
+  const secondary = secondaryMetrics(metrics, direction, t, media, presentation);
+  const warnings = audioCodecWarnings(metrics, t);
   const secondaryId = useId();
 
   return (
@@ -297,19 +284,8 @@ export function MetricCells({
       {primary && <div className="lr-meter" role="group" aria-label={t("stats.title")}>
         {primaryValues.map((value) => <MetricCell key={value.label} {...value} />)}
       </div>}
-      {secondary.length > 0 ? (
-        <>
-          {onToggle && <MetricDetailsToggle expanded={expanded} onToggle={onToggle} controls={secondaryId} />}
-          {expanded ? (
-            <div id={secondaryId} className="lr-metric-groups" role="group" aria-label={t("stats.more")}>
-              {secondary.map(group => <section className="lr-metric-group" key={group.label} aria-label={t(group.label)}>
-                <h4 className={vis ? "visually-hidden" : "lr-metric-group-label"}>{t(group.label)}</h4>
-                <div className="lr-meter">{group.values.map(value => <MetricCell key={value.label} {...value} />)}</div>
-              </section>)}
-            </div>
-          ) : null}
-        </>
-      ) : null}
+      {secondary.length > 0 && onToggle && <MetricDetailsToggle expanded={expanded} onToggle={onToggle} controls={secondaryId} />}
+      {expanded && <MetricGroups groups={secondary} id={secondaryId} />}
       {primary && warnings.map((warning) => (
         <Pill icon="alert" label={warning} comic="warning" key={warning} />
       ))}
@@ -322,17 +298,21 @@ export function ConnectionSummaryCells({ samples, direction, media }: {
 }) {
   const { t } = useCopy();
   const summary = summarizeConnectionMetrics(samples, direction);
-  const warnings = [...new Set(samples.flatMap(sample => codecContractWarnings(sample.metrics, t, media)))];
+  const warnings = [...new Set(samples.flatMap(sample => audioCodecWarnings(sample.metrics, t)))];
   const number = (value: number | null, unit: string, digits = 0) => value === null ? t("stats.unknown") : `${value.toFixed(digits)} ${unit}`;
   const resolutionRange = summary.resolution && summary.resolution[0] !== summary.resolution[1];
   const fpsRange = summary.framesPerSecond && summary.framesPerSecond[0] !== summary.framesPerSecond[1];
+  const coverageNote = (count: number) => count > 0 && count < samples.length
+    ? t("stats.measuredStreams", { count: String(count), total: String(samples.length) }) : undefined;
   const values: MetricValue[] = media === "video" ? [
-    { label: resolutionRange ? "stats.resolutionRange" : "stats.resolution", value: summary.resolution
+    { label: resolutionRange ? "stats.resolutionRange" : "stats.resolution", note: coverageNote(summary.resolutionCount), value: summary.resolution
       ? resolutionRange ? summary.resolution.join(" – ") : summary.resolution[0] : t("stats.unknown") },
-    { label: fpsRange ? "stats.fpsRange" : "stats.fps", description: direction === "receive" ? "stats.receiveFpsHint" : undefined, value: summary.framesPerSecond
+    { label: connectionFpsLabel(direction, !!fpsRange), note: coverageNote(summary.fpsCount), value: summary.framesPerSecond
       ? `${fpsRange ? summary.framesPerSecond.map(value => value.toFixed(1)).join("–") : summary.framesPerSecond[0].toFixed(1)} fps` : t("stats.unknown") },
   ] : [{ label: "stats.avgRtt", value: number(summary.rttMs, "ms") }];
-  values.splice(media === "video" ? 2 : 0, 0, { label: "stats.totalBitrate", value: number(summary.bitrateKbps, "kbps") });
+  values.splice(media === "video" ? 2 : 0, 0, {
+    label: media === "video" ? "stats.totalVideoBitrate" : "stats.totalVoiceBitrate", value: number(summary.bitrateKbps, "kbps"),
+  });
   values.push({ label: direction === "send" ? "stats.avgLoss" : "stats.loss", value: formatPacketLossPercent(summary.packetLossPercent, t("stats.unknown")) });
   if (media === "audio") values.push({ label: "stats.avgJitter", value: number(summary.jitterMs, "ms", 1) });
   return <><div className="lr-meter" role="group" aria-label={t("stats.title")}>

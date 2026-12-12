@@ -9,11 +9,11 @@ export function useReleaseUpdate(identity?: AppReleaseIdentity) {
   const [check, setCheck] = useState(0);
   useEffect(() => {
     if (!version || !revision) return;
-    let current = true;
-    void checkReleaseUpdate({ version, revision }, { packageTarget }).then(notice => {
-      if (current) setResult({ key, notice });
+    const controller = new AbortController();
+    void checkReleaseUpdate({ version, revision }, { packageTarget, signal: controller.signal }).then(notice => {
+      if (!controller.signal.aborted) setResult({ key, notice });
     }).catch(() => undefined);
-    return () => { current = false; };
+    return () => controller.abort();
   }, [version, revision, packageTarget, key, check]);
   return { update: result?.key === key ? result.notice : null,
     refresh: () => setCheck(value => value + 1) };

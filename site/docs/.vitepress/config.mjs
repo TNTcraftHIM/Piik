@@ -1,9 +1,9 @@
 import { defineConfig } from 'vitepress';
-import { pages, documentLink, documentImage, repository } from '../pages.mjs';
+import { pages, documentLink, documentImage, repository, documentationBranch } from '../pages.mjs';
 import { githubSlug } from '../../../scripts/markdown-slug.mjs';
 import { THEME_STORAGE_KEY } from '../../../src/client/ui/theme.ts';
 
-const editPattern = ({ frontmatter }) => `https://github.com/TNTcraftHIM/Piik/edit/main/${frontmatter.source}`;
+const editPattern = ({ frontmatter }) => frontmatter.editUrl;
 const base = process.env.PIIK_DOCS_BASE || '/docs/';
 
 const sidebar = chinese => {
@@ -12,11 +12,7 @@ const sidebar = chinese => {
     if (!groups.has(page.group)) groups.set(page.group, []);
     groups.get(page.group).push({ text: page.text, link: `/${page.path.replace(/\.md$/, '.html')}` });
   }
-  groups.get(chinese ? '自部署' : 'Self-hosting').push({
-    text: chinese ? '完整配置参考（英文）' : 'Configuration reference',
-    link: `${repository}/blob/main/docs/standards/configuration.md`,
-  });
-  return Array.from(groups, ([text, items]) => ({ text, items, collapsed: true }));
+  return Array.from(groups, ([text, items]) => ({ text, items }));
 };
 
 export default defineConfig({
@@ -27,9 +23,7 @@ export default defineConfig({
   tempDir: '../../build/docs-temp',
   title: 'Piik',
   head: [
-    ['link', { rel: 'icon', href: `${base}../favicon.ico` }],
-    ['link', { rel: 'icon', type: 'image/png', sizes: '96x96', href: `${base}../assets/favicon.png` }],
-    ['link', { rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: `${base}../assets/favicon.svg` }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
   ],
   description: 'Piik guides, troubleshooting and self-hosting.',
   cleanUrls: false,
@@ -53,19 +47,19 @@ export default defineConfig({
       label: '简体中文', lang: 'zh-CN', description: 'Piik 使用教程、问题排查与自部署指南。',
       themeConfig: {
         sidebar: sidebar(true),
-        nav: [{ text: 'Piik 官网', link: 'https://piik.tv/?lang=zh-CN' }, { text: '打开在线版', link: 'https://demo.piik.tv' }],
+        nav: [{ text: '官网', link: 'https://piik.tv/?lang=zh-CN' }],
         outline: { level: [2, 3], label: '本页内容' },
         docFooter: { prev: '上一页', next: '下一页' },
         editLink: { pattern: editPattern, text: '在 GitHub 上改进此页' },
-        sidebarMenuLabel: '文档目录', returnToTopLabel: '回到顶部', darkModeSwitchLabel: '外观',
-        lightModeSwitchTitle: '切换浅色', darkModeSwitchTitle: '切换深色', langMenuLabel: '切换语言',
+        sidebarMenuLabel: '目录', returnToTopLabel: '回到顶部', darkModeSwitchLabel: '外观',
+        lightModeSwitchTitle: '切换浅色', darkModeSwitchTitle: '切换深色', langMenuLabel: '语言',
         skipToContentLabel: '跳到正文',
       },
     },
   },
   themeConfig: {
     siteTitle: false,
-    nav: [{ text: 'Piik website', link: 'https://piik.tv/?lang=en' }, { text: 'Open Piik online', link: 'https://demo.piik.tv' }],
+    nav: [{ text: 'Website', link: 'https://piik.tv/?lang=en' }],
     socialLinks: [{ icon: 'github', link: repository }],
     outline: [2, 3],
     editLink: {
@@ -123,20 +117,22 @@ export default defineConfig({
           const legacy = heading.attrGet('id');
           const id = page.anchors.get(legacy);
           if (!id) throw new Error('Missing public section anchor in ' + page.source + ': ' + legacy);
-          if (id === legacy) continue;
           heading.attrSet('id', id);
           const children = state.tokens[index + 1].children;
           const permalink = children.find(token => token.type === 'link_open' && token.attrGet('class') === 'header-anchor');
           permalink.attrSet('href', '#' + id);
-          const alias = new state.Token('html_inline', '', 0);
-          alias.content = `<span id="${md.utils.escapeHtml(legacy)}" aria-hidden="true"></span>`;
-          children.unshift(alias);
+          for (const [fragment, target] of page.anchors) {
+            if (target !== id || fragment === id) continue;
+            const alias = new state.Token('html_inline', '', 0);
+            alias.content = `<span id="${md.utils.escapeHtml(fragment)}" aria-hidden="true"></span>`;
+            children.unshift(alias);
+          }
         }
       });
     },
   },
   transformPageData(data) {
     const page = pages.find(page => page.path === data.relativePath);
-    if (page) data.frontmatter.source = page.source;
+    if (page) data.frontmatter.editUrl = `${repository}/edit/${documentationBranch}/${page.source}`;
   },
 });

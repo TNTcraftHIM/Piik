@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLOUDFLARED_VERSION, goBuildEnvironment } from "./app-package-targets.mjs";
+import { CLOUDFLARED_VERSION } from "./app-package-targets.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pinned = JSON.parse(readFileSync(join(root, "licenses", "upstream.json"), "utf8"));
@@ -14,7 +14,7 @@ const section = (label, body) => `\n===== ${label} =====\n\n${body.trim()}\n`;
 // The packages the Vite bundle ships to the Browser. Nothing installs
 // node_modules at runtime any more, so this list is the notice contract rather
 // than package.json's dependencies field.
-const WEB_BUNDLE_PACKAGES = ["@oddbird/popover-polyfill", "react", "react-dom", "qrcode.react", "sdp-transform", "semver", "zod"];
+const WEB_BUNDLE_PACKAGES = ["@zip.js/zip.js", "hls.js", "markdown-it", "mp4box", "react", "react-dom", "qrcode.react", "sdp-transform", "semver", "shaka-player", "zod"];
 
 // Both binaries embed the Web bundle, which serves its own notice file.
 const WEB_NOTICE_LINE = "Web dependencies: served at /third-party-licenses.txt\n";
@@ -35,7 +35,7 @@ function noticesIn(directory) {
     .map((file) => file.name).sort();
 }
 
-export function writeWebLicenseNotices(repositoryRoot, outputFile, packages = WEB_BUNDLE_PACKAGES) {
+export function writeWebLicenseNotices(repositoryRoot, outputFile, packages = WEB_BUNDLE_PACKAGES, transitive = true) {
   const packagePath = join(repositoryRoot, "package.json");
   const lock = JSON.parse(readFileSync(join(repositoryRoot, "package-lock.json"), "utf8"));
   const queue = packages.map((name) => [name, packagePath]);
@@ -59,10 +59,10 @@ export function writeWebLicenseNotices(repositoryRoot, outputFile, packages = WE
     let body = files.length
       ? files.map((file) => section(file, readFileSync(join(directory, file), "utf8"))).join("")
       : pinnedNotice(key);
-    // The bundled QR encoder MIT notice is absent from the npm archive.
+    // qrcode.react bundles this encoder, but its npm archive omits the MIT text.
     if (dependency.name === "qrcode.react") body += section("Bundled QR Code generator (MIT)", pinnedNotice(`qrcodegen/qrcode.react@${dependency.version}`));
     entries.set(key, section(`${key} (${dependency.license ?? "see license text"})`, body));
-    for (const child of Object.keys(dependency.dependencies ?? {})) queue.push([child, path]);
+    if (transitive) for (const child of Object.keys(dependency.dependencies ?? {})) queue.push([child, path]);
   }
   mkdirSync(dirname(outputFile), { recursive: true });
   writeFileSync(outputFile, "Third-party software notices\n" +
@@ -70,111 +70,106 @@ export function writeWebLicenseNotices(repositoryRoot, outputFile, packages = WE
     [...entries].sort(([a], [b]) => a.localeCompare(b)).map(([, body]) => body).join(""));
 }
 
-// goNotices enumerates the Go toolchain notice and every license file that
-// belongs to a module actually compiled into `command` for `target`. A module
-// without a recognised license filename fails closed.
-function goNotices(repositoryRoot, goCommand, target, command) {
-  const options = { cwd: repositoryRoot, encoding: "utf8", windowsHide: true,
-    env: goBuildEnvironment(target) };
-  const runGo = (args) => execFileSync(goCommand, args, options).trim();
-  const goroot = runGo(["env", "GOROOT"]);
-  const template = '{{if .Module}}{{if not .Module.Main}}[{{printf "%q" .Module.Path}},{{printf "%q" .Module.Version}},{{printf "%q" .Module.Dir}},{{printf "%q" .Dir}}]{{end}}{{end}}';
-  const packages = runGo(["list", "-deps", "-f", template, command])
-    .split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
-  const entries = new Map();
-  for (const [name, version, directory, packageDirectory] of packages) {
-    const key = `${name}@${version}`;
-    const files = entries.get(key) ?? new Map();
-    if (!noticesIn(directory).length) throw new Error(`Missing Go module license: ${key}`);
-    for (let current = packageDirectory; ; current = dirname(current)) {
-      for (const file of noticesIn(current)) {
-        const fullPath = join(current, file);
-        files.set(relative(directory, fullPath).replaceAll("\\", "/"), readFileSync(fullPath, "utf8"));
-      }
-      if (current === directory) break;
-      if (current === dirname(current)) throw new Error(`Go package leaves module: ${key}`);
-    }
-    entries.set(key, files);
-  }
-  const toolchain = section(runGo(["version"]), readFileSync(join(goroot, "LICENSE"), "utf8"));
-  return { toolchain, modules: entries };
+// The pure resolver ships inside Rust, independently of the Browser bundle.
+// These are the packages retained by its esbuild output, not the npm lock closure.
+export function writeMpdLicenseNotices(repositoryRoot, outputFile) {
+  writeWebLicenseNotices(repositoryRoot, outputFile,
+    ["mpd-parser", "@xmldom/xmldom", "@videojs/vhs-utils", "global"], false);
+  // The npm package carries Brightcove's notice but only links the full license.
+  appendFileSync(outputFile, section("Apache License 2.0", pinnedNotice("mpd-parser/Apache-2.0")));
 }
 
-function moduleSections(modules) {
-  let text = "";
-  for (const [name, files] of [...modules].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const [file, body] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
-      text += section(`${name}/${file}`, body);
-    }
-  }
-  return text;
+function mpdEngineNotices(repositoryRoot) {
+  return section("Bundled MPD resolver JavaScript", readFileSync(join(repositoryRoot,
+    "crates", "mpd", "THIRD-PARTY-NOTICES.txt"), "utf8")) +
+    // rquickjs-core's crate omits its workspace license; cargo-about uses a template.
+    section("rquickjs and rquickjs-core 0.15.0 (MIT)", pinnedNotice("rquickjs@0.15.0"));
 }
 
-// writeServerLicenseNotices produces the Server release notice file,
-// which ships beside the single piik-server binary.
-export function writeServerLicenseNotices(repositoryRoot, outputFile, goCommand, target) {
-  const notices = goNotices(repositoryRoot, goCommand, target, "./cmd/piik-server");
+export function writeServerLicenseNotices(repositoryRoot, outputFile, target) {
+  const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget]);
   writeFileSync(outputFile, "Piik Server third-party software notices\n" +
-    WEB_NOTICE_LINE + notices.toolchain + moduleSections(notices.modules));
+    WEB_NOTICE_LINE + notices + mpdEngineNotices(repositoryRoot) +
+    (target.rustTarget.endsWith("-musl") ? section("Statically linked musl libc", pinnedNotice("musl@1.2.3")) : ""));
 }
 
-export function writeAndroidLicenseNotices(repositoryRoot, outputFile, goCommand) {
-  const mobileRoot = join(repositoryRoot, "mobile");
-  const target = { goos: "android", goarch: "arm64", cgo: false };
-  const notices = goNotices(mobileRoot, goCommand, target, "./bridge");
-  // gomobile adds the JNI binding runtime when generating the AAR. It is not
-  // imported by the bridge package before generation, and has its own notice.
-  const runtime = JSON.parse(execFileSync(goCommand, ["list", "-m", "-json", "golang.org/x/mobile"], {
-    cwd: mobileRoot, encoding: "utf8", windowsHide: true,
-  }));
-  const files = new Map(noticesIn(runtime.Dir).map((file) => [file, readFileSync(join(runtime.Dir, file), "utf8")]));
-  if (!files.size) throw new Error("Missing Go mobile runtime license");
-  notices.modules.set(`${runtime.Path}@${runtime.Version}`, files);
+function rustNotices(repositoryRoot, manifest, targets, features = []) {
+  const command = process.env.CARGO_ABOUT ?? "cargo-about";
+  const options = { cwd: repositoryRoot, encoding: "utf8", windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024, env: { ...process.env, RUSTUP_TOOLCHAIN: "1.91.0" } };
+  if (execFileSync(command, ["--version"], options).trim() !== "cargo-about 0.9.3")
+    throw new Error("Rust notices require cargo-about 0.9.3.");
+  const output = join(repositoryRoot, "build", "licenses",
+    [manifest.split("/").at(-2), ...features, ...targets].join("-") + ".txt");
+  mkdirSync(dirname(output), { recursive: true });
+  execFileSync(command, ["generate", "--locked", "--fail", "--output-file", output,
+    "--manifest-path", join(repositoryRoot, manifest),
+    ...targets.flatMap(target => ["--target", target]),
+    ...(features.length ? ["--features", features.join(" ")] : []),
+    "--config", join(repositoryRoot, "licenses", "rust-about.toml"),
+    join(repositoryRoot, "licenses", "rust-about.hbs")], options);
+  return readFileSync(output, "utf8");
+}
+
+export function writeChannelWebLicenseNotices(repositoryRoot, outputFile, packages) {
+  writeWebLicenseNotices(repositoryRoot, outputFile, packages);
+  appendFileSync(outputFile, section("Browser Rust/WASM adapter",
+    rustNotices(repositoryRoot, "crates/browser/Cargo.toml", ["wasm32-unknown-unknown"])));
+}
+
+function webrtcMediaNotices(repositoryRoot) {
+  return [["FrameDropper", "webrtc-frame-dropper", ["LICENSE", "PATENTS"]],
+    ["quality adaptation", "webrtc-adaptation", ["LICENSE", "PATENTS", "AUTHORS"]],
+    ["VP8 QP parser", "webrtc-vp8-qp", ["LICENSE", "PATENTS", "AUTHORS"]]]
+    .map(([name, directory, files]) => section(`WebRTC ${name} (BSD-3-Clause)`,
+      files.map(file => readFileSync(join(repositoryRoot,
+        "native", "third_party", directory, file), "utf8")).join("\n"))).join("");
+}
+
+export function writeAndroidLicenseNotices(repositoryRoot, outputFile) {
+  const runtime = rustNotices(repositoryRoot, "crates/android/Cargo.toml",
+    ["aarch64-linux-android", "x86_64-linux-android"]);
   mkdirSync(dirname(outputFile), { recursive: true });
   writeFileSync(outputFile, "Piik Android third-party software notices\n" +
     section("Piik (MIT)", readFileSync(join(repositoryRoot, "LICENSE"), "utf8")) +
-    WEB_NOTICE_LINE + notices.toolchain + moduleSections(notices.modules) +
-    section("WebRTC FrameDropper (BSD-3-Clause)",
-      ["LICENSE", "PATENTS"].map(file => readFileSync(join(repositoryRoot,
-        "native", "third_party", "webrtc-frame-dropper", file), "utf8")).join("\n")) +
-    section("Android NDK libc++ (Apache-2.0 WITH LLVM-exception)", pinnedNotice("libc++@ndk-30.0.16248370")) +
+    WEB_NOTICE_LINE + section("Rust runtime and paired Android platform verifier", runtime) + mpdEngineNotices(repositoryRoot) +
+    section("Kotlin standard library (Apache-2.0)", pinnedNotice("kotlin-stdlib@2.2.10")) +
+    section("JetBrains annotations (Apache-2.0)", pinnedNotice("jetbrains-annotations@13.0")) +
+    webrtcMediaNotices(repositoryRoot) +
     section(`cloudflared@${CLOUDFLARED_VERSION}`, pinnedNotice(`cloudflared@${CLOUDFLARED_VERSION}`)) +
     section("Piik Android cloudflared changes (MIT)",
       "Android system DNS adapter and exhausted-QUIC-dial fallback. Source and provenance: mobile/cloudflared/."));
 }
 
-export function writeAppLicenseNotices(repositoryRoot, packageRoot, goCommand, target, tunnelVersion) {
+export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunnelVersion) {
   copyFileSync(join(repositoryRoot, "LICENSE"), join(packageRoot, "LICENSE"));
   if (tunnelVersion) {
     writeFileSync(join(packageRoot, "runtime", "tunnel", "THIRD-PARTY-NOTICES.txt"),
       pinnedNotice(`cloudflared@${tunnelVersion}`));
   }
-  const notices = goNotices(repositoryRoot, goCommand, target, "./cmd/piik-app");
+  const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget], ["capture"]);
   let text = "Piik App third-party software notices\n" +
     WEB_NOTICE_LINE +
     (tunnelVersion ? "Cloudflared: runtime/tunnel/THIRD-PARTY-NOTICES.txt\n" : "") +
-    notices.toolchain;
-  const linuxCapture = target.goos === "linux" && target.captureName &&
-    existsSync(join(packageRoot, "runtime", "native", target.captureName));
-  if (linuxCapture) {
+    notices + webrtcMediaNotices(repositoryRoot) + mpdEngineNotices(repositoryRoot);
+  if (target.goos === "linux") {
     text += section("Linux system dependencies (not bundled)",
       readFileSync(join(repositoryRoot, "licenses", "linux-system-dependencies.txt"), "utf8"));
-    text += section("LGPL-3.0-only (libportal)",
-      readFileSync(join(repositoryRoot, "licenses", "LGPL-3.0.txt"), "utf8"));
-    text += section("GPL-3.0 (libportal terms)",
-      readFileSync(join(repositoryRoot, "licenses", "GPL-3.0.txt"), "utf8"));
   }
-  if (target.goos === "windows" &&
-      existsSync(join(packageRoot, "runtime", "native", target.captureName))) {
-    const dependencies = JSON.parse(readFileSync(join(repositoryRoot, "native", "capture",
-      "windows", "webrtc-dependencies.json"), "utf8"));
-    const name = `webrtc@${dependencies.webrtc.version}`;
-    text += section(name, pinnedNotice(name));
+  if (target.goos === "windows" || target.goos === "darwin") {
+    text += section("libaom 3.15.3 and bundled notices", pinnedNotice("libaom@3.15.3"));
   }
-  writeFileSync(join(packageRoot, "THIRD-PARTY-NOTICES.txt"), text + moduleSections(notices.modules));
+  if (target.goos === "windows") {
+    text += section("libvpx 1.16.0 (BSD-3-Clause, ISC and patent grant)", pinnedNotice("libvpx@1.16.0"));
+    // These crates omit their workspace LICENSE from their published archives.
+    text += section("webview2-com 0.39.1, webview2-com-sys 0.39.1 and webview2-com-macros 0.8.1 (MIT)",
+      pinnedNotice("webview2-rs@0.39.1"));
+    text += section("Microsoft WebView2 SDK static loader", pinnedNotice("Microsoft.Web.WebView2@1.0.3800.47"));
+  }
+  writeFileSync(join(packageRoot, "THIRD-PARTY-NOTICES.txt"), text);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length !== 3) throw new Error("Usage: node scripts/package-licenses.mjs <web-notices-output>");
-  writeWebLicenseNotices(root, resolve(process.argv[2]));
+  writeChannelWebLicenseNotices(root, resolve(process.argv[2]));
 }

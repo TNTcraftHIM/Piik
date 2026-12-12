@@ -2,8 +2,7 @@ import { mountBrands } from './assets/brand.js';
 import { initialLanguage, rememberLanguage } from './assets/language.js';
 import { createTextCycle } from '../src/client/ui/text-rotation.ts';
 import { applyTheme, currentTheme, currentThemePreference, initTheme, subscribeTheme } from '../src/client/ui/theme.ts';
-import { DEFAULT_RELEASE_API_URL, parseReleaseMetadata, readReleaseMetadata } from '../src/client/lib/release-update.ts';
-import { splitReleaseHeadline } from '../scripts/release-headline.mjs';
+import { mountReleaseHistory } from './assets/release-history.js';
 mountBrands();
 const architecturePickers = document.querySelectorAll('.download-architecture');
 function syncDownloadLinks(picker) {
@@ -19,36 +18,7 @@ for (const picker of architecturePickers) {
   syncDownloadLinks(picker);
   picker.addEventListener('change', () => syncDownloadLinks(picker));
 }
-// Content and download links remain usable without scripts or release metadata.
-const releaseLabel = document.getElementById('download-release');
-if (releaseLabel) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  void fetch(DEFAULT_RELEASE_API_URL, {
-    credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-    signal: controller.signal, headers: { Accept: 'application/vnd.github+json' },
-  }).then(readReleaseMetadata)
-    .then(metadata => {
-      const release = parseReleaseMetadata(metadata);
-      if (!release?.publishedAt) return;
-      releaseLabel.querySelector('b').textContent = release.version;
-      const date = releaseLabel.querySelector('time');
-      date.dateTime = release.publishedAt;
-      date.textContent = release.publishedAt.slice(0, 10);
-      releaseLabel.hidden = false;
-      const { headline } = splitReleaseHeadline(metadata.body);
-      if (headline) {
-        const label = document.getElementById('download-headline');
-        for (const text of label.querySelectorAll('[lang]')) {
-          text.querySelector('strong').textContent = headline[text.lang].title;
-          const description = text.querySelector('span');
-          description.textContent = headline[text.lang].description;
-          description.hidden = !headline[text.lang].description;
-        }
-        label.hidden = false;
-      }
-    }).catch(() => {}).finally(() => clearTimeout(timeout));
-}
+mountReleaseHistory();
 const root = document.documentElement;
 const language = document.getElementById('language');
 const theme = document.getElementById('theme');
@@ -84,7 +54,12 @@ function syncFilmPreferences() {
   const preference = currentThemePreference() ?? 'system';
   target.searchParams.set('theme', preference);
   filmLink.href = target.href;
-  if (film.open) filmFrame.contentWindow?.postMessage({type:'piik-film-preferences',lang:root.lang,theme:preference}, location.origin);
+  if (film.open) filmFrame.contentWindow?.postMessage({
+    type: 'piik-film-preferences',
+    lang: root.lang,
+    theme: preference,
+    reducedMotion: reducedMotion(),
+  }, location.origin);
 }
 const copy = {
   en: {
@@ -93,8 +68,8 @@ const copy = {
     image: roomIllustration.alt,
   },
   'zh-CN': {
-    title: 'Piik — 免费开源的屏幕共享',
-    description: 'Piik 是免费开源的私密屏幕共享工具，适合游戏直播、一起看电影、展示绘画和照片。支持自部署站点，邀请最多 20 位朋友通过浏览器观看。',
+    title: 'Piik — 属于你的线上客厅 · 免费开源屏幕共享与房间语音',
+    description: '属于你的线上客厅，免费开源，支持自托管。屏幕共享、房间语音、同步观影与多人同乐，朋友用浏览器打开链接就能加入。',
     image: '戴着小金冠的房主分享 RPG 游戏、绘画、旅行照片和动画电影，三位朋友坐在沙发上观看。',
   },
 };
@@ -154,14 +129,19 @@ const requestedTheme = preferences.get('theme');
 initTheme(requestedTheme === 'system' ? null : ['light', 'dark'].includes(requestedTheme) ? requestedTheme : undefined);
 setLanguage(initialLanguage());
 document.querySelector('.preferences').hidden = false;
+filmFrame.addEventListener('load', syncFilmPreferences);
+window.addEventListener('message', event => {
+  if (!film.open || event.source !== filmFrame.contentWindow || event.origin !== location.origin ||
+      event.data?.type !== 'piik-film-language' || !['en', 'zh-CN'].includes(event.data.lang)) return;
+  setLanguage(event.data.lang);
+  rememberLanguage(root.lang);
+});
 filmLink.setAttribute('aria-controls', 'film-preview');
 filmLink.setAttribute('aria-expanded', 'false');
 filmLink.addEventListener('click', (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  const target = new URL(event.currentTarget.href);
-  target.searchParams.set('embedded', '1');
-  if (!film.open) filmFrame.src = target.href;
+  if (!film.open) filmFrame.src = event.currentTarget.href;
   film.hidden = false;
   film.open = true;
   filmLink.setAttribute('aria-expanded', 'true');
@@ -177,24 +157,24 @@ film.addEventListener('toggle', () => {
   filmLink.focus({preventScroll:true});
 });
 
-// Open a linked disclosure even when its answer was previously collapsed.
-function revealSection(hash) {
+// Native disclosures remain usable without scripts; section links also reveal them.
+function revealGuide(hash) {
   const target = document.getElementById(hash.slice(1));
-  if (target instanceof HTMLDetailsElement) target.open = true;
+  if (target?.matches('details')) target.open = true;
 }
 document.querySelectorAll('a[href^="#"]').forEach((link) => {
-  link.addEventListener('click', () => revealSection(link.hash));
+  link.addEventListener('click', () => revealGuide(link.hash));
 });
-window.addEventListener('hashchange', () => revealSection(location.hash));
-revealSection(location.hash);
+window.addEventListener('hashchange', () => revealGuide(location.hash));
+revealGuide(location.hash);
 
 const illustrations = document.querySelectorAll('.step-art');
-document.querySelectorAll('.step-art').forEach((control) => {
+illustrations.forEach((control) => {
   const replayScene = () =>
     control.getAnimations({ subtree: true }).forEach((animation) => {
       if (animation instanceof CSSAnimation) animation.currentTime = 0;
     });
-  (control.closest('li') ?? control).addEventListener('pointerenter', replayScene);
+  control.closest('li').addEventListener('pointerenter', replayScene);
   control.addEventListener('focus', replayScene);
   control.addEventListener('click', () => {
     control.focus({ preventScroll: true });
@@ -212,6 +192,7 @@ function syncMotionPreference() {
     button.disabled = still;
   });
   roomIllustration.src = './assets/living-room.svg' + (still ? '#still' : '');
+  syncFilmPreferences();
 }
 motionControl.addEventListener('change', () => {
   preferStill = motionControl.checked;

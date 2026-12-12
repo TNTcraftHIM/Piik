@@ -3,9 +3,12 @@ import { RemoteDirectionPad } from "./RemoteDirectionPad";
 import { REMOTE_TOUCH_HOLD_MS, type RemoteTouchpad } from "../../remote-control/touchpad";
 import type { PicturePoint } from "../../media/video-geometry";
 import type { RoomPreferences } from "../../lib/room-preferences";
+import { onDocumentInactive } from "../../ui/document-active";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
+import { useLayer } from "../../ui/layer-history";
+import { isDismissKey } from "../../ui/shortcut-key";
 import { PLAYER_CONTROLS_IDLE_MS } from "../../ui/control-timing";
 
 export function placeRemotePointer(layer: HTMLDivElement, x: number, y: number): void {
@@ -120,18 +123,14 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
     if (mode === "mini") park();
     return clearIdle;
   }, [mode, owner, park, clearIdle]);
-  const onInactive = useEffectEvent(() => {
-    release();
-    if (mode === "mini") park();
-  });
+  // Leaving the window drops held input like a blur does, and a mini mouse docks again after the idle time.
+  // An effect event reads the current mode without resubscribing, since resubscribing releases a drag in progress.
+  const retireInactive = useEffectEvent(() => { release(); if (mode === "mini") park(); });
   useEffect(() => {
     if (!owner) return;
-    const hidden = () => { if (owner.hidden) onInactive(); };
-    owner.defaultView?.addEventListener("blur", onInactive);
-    owner.addEventListener("visibilitychange", hidden);
+    const stopListening = onDocumentInactive(owner, retireInactive);
     return () => {
-      owner.defaultView?.removeEventListener("blur", onInactive);
-      owner.removeEventListener("visibilitychange", hidden);
+      stopListening();
       release();
     };
   }, [release, owner]);
@@ -150,6 +149,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
     }
     release(); pointer.setMode(touchMode); focusTarget.current = "mini"; setMode("mini");
   };
+  useLayer(expanded, minimize);
   const finish = (id: number, cancelled = false) => {
     const current = contacts.current.get(id);
     if (current) {
@@ -218,8 +218,8 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
     onAuxClick={event => { event.preventDefault(); event.stopPropagation(); }}
     onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
     onKeyDown={event => {
-      event.stopPropagation();
-      if (event.key === "Escape" && expanded) {
+      if (event.key !== "Escape" || expanded) event.stopPropagation();
+      if (expanded && isDismissKey(event.nativeEvent)) {
         event.preventDefault(); minimize();
       }
     }} onKeyUp={event => event.stopPropagation()}

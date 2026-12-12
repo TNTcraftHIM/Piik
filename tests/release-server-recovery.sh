@@ -4,24 +4,6 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 release_script="$repo_root/deploy/release-server.sh"
 
-# Run the updater's argument parsing before it accesses the deployment filesystem.
-for mode in nginx caddy; do
-  (
-    export PIIK_PUBLIC_ORIGIN=https://release.example
-    if [ "$mode" = caddy ]; then
-      set -- --demo-caddy /descriptor
-      expected_origin=http://127.0.0.1:8787
-    else
-      set -- /descriptor
-      expected_origin=$PIIK_PUBLIC_ORIGIN
-    fi
-    source <(sed '/^upload_root=/,$d' "$release_script")
-    test "$1" = /descriptor
-    test "$proxy_service" = "$mode"
-    test "$old_asset_origin" = "$expected_origin"
-  )
-done
-
 extract_function() {
   awk -v name="$1" '
     $0 == name "() {" { capture = 1 }
@@ -36,18 +18,37 @@ if grep -q '^cleanup_release() {' "$release_script"; then
 fi
 eval "$(extract_function wait_for_health)"
 eval "$(extract_function recover)"
+eval "$(extract_function validate_version)"
 eval "$(extract_function validate_artifact_names)"
+eval "$(extract_function validate_manifest_paths)"
+
+# The Demo and readiness probes follow the same local Server port.
+for port in '' 18787; do
+  (
+    export PIIK_PORT="$port"
+    set -- --demo-caddy fixture
+    source <(sed -n '/^local_port=/,/^if \[ "\$#" -ne 1 \]; then$/p' "$release_script" | sed '$d')
+    expected_origin="http://127.0.0.1:${port:-8787}"
+    test "$proxy_service" = caddy
+    test "$old_asset_origin" = "$expected_origin"
+    curl() {
+      [ "${!#}" = "$expected_origin/healthz" ] || return 1
+      printf 'piik-channel'
+    }
+    sleep() { :; }
+    wait_for_health
+  )
+done
 
 # Reject the other architecture before any deployment state is touched.
 (
-  release_id='abcdef0'
   uname() { printf '%s\n' "$architecture"; }
   for architecture in x86_64 aarch64 arm64; do
-    for suffix in '' '-linux-arm64'; do
-      artifact_name="piik-${release_id}${suffix}-runtime.tar.gz"
-      manifest_name="piik-${release_id}${suffix}.manifest.tsv"
-      if { [ "$architecture" = x86_64 ] && [ -z "$suffix" ]; } ||
-          { [ "$architecture" != x86_64 ] && [ -n "$suffix" ]; }; then
+    for target in linux-amd64 linux-arm64; do
+      artifact_name="piik-server-${target}.tar.gz"
+      manifest_name="piik-server-${target}.manifest.tsv"
+      if { [ "$architecture" = x86_64 ] && [ "$target" = linux-amd64 ]; } ||
+          { [ "$architecture" != x86_64 ] && [ "$target" = linux-arm64 ]; }; then
         validate_artifact_names
       elif validate_artifact_names; then
         printf 'accepted the wrong Server architecture\n' >&2; exit 1
@@ -56,6 +57,61 @@ eval "$(extract_function validate_artifact_names)"
   done
   architecture='riscv64'
   if validate_artifact_names; then exit 1; fi
+)
+
+# Accept development, stable and semver prerelease tags; reject malformed versions.
+(
+  for version in development v3.0.0 v3.0.0-rc.0 v3.0.0-rc.1 v3.0.0-beta.4 v3.0.0-alpha-1.2; do
+    if ! validate_version; then
+      printf 'rejected valid version: %s\n' "$version" >&2; exit 1
+    fi
+  done
+  for version in '' 3.0.0 v03.0.0 v3.0.0- v3.0.0-.rc1 v3.0.0-rc.1. v3.0.0-rc..1 v3.0.0-rc.01 v3.0.0-rc.1+build; do
+    if validate_version; then
+      printf 'accepted invalid version: %s\n' "$version" >&2; exit 1
+    fi
+  done
+)
+
+# Allow VitePress local-search chunks containing '@', while still rejecting traversal and invalid paths.
+(
+  manifest_root="$(mktemp -d)"
+  trap 'command rm -rf -- "$manifest_root"' EXIT
+  manifest="$manifest_root/manifest.tsv"
+  digest='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  {
+    printf '%s\t10\tLICENSE\n' "$digest"
+    printf '%s\t41\tREVISION\n' "$digest"
+    printf '%s\t100\tTHIRD-PARTY-NOTICES.txt\n' "$digest"
+    printf '%s\t2048\tpiik-server\n' "$digest"
+    printf '%s\t512\tweb/index.html\n' "$digest"
+    printf '%s\t1024\tweb/docs/assets/chunks/@localSearchIndexroot.abc123.js\n' "$digest"
+    printf '%s\t512\tweb/docs/assets/chunks/@localSearchIndexzh.abc123.js.br\n' "$digest"
+  } > "$manifest"
+  validate_manifest_paths
+  for bad_path in \
+    'web/../escape.js' \
+    'web/docs/../../escape.js' \
+    'web/./index.html' \
+    'web/assets//index.js' \
+    'web/assets/' \
+    'web/..' \
+    'web/.' \
+    'web/' \
+    'web/bad name.js' \
+    'web/bad;cmd.js' \
+    'other/file.txt' \
+    '/etc/passwd'; do
+    printf '%s\t10\t%s\n' "$digest" "$bad_path" > "$manifest"
+    set +e
+    validate_manifest_paths 2>/dev/null
+    code=$?
+    set -e
+    if [ "$code" -ne 63 ]; then
+      printf 'expected exit 63 for invalid manifest path %s, got %s\n' "$bad_path" "$code" >&2
+      exit 1
+    fi
+  done
 )
 
 test_root="$(mktemp -d)"
@@ -138,7 +194,7 @@ reset_release() {
   mkdir -p "$release"
   set_current "$old_release"
   stage=''
-  cutover_started=0
+  cutover_phase=staging
   systemctl_start_fails=0
 }
 
@@ -172,7 +228,7 @@ rm_release_fails=0
 
 reset_release
 release_owned=1
-cutover_started=1
+cutover_phase=switching
 set_current "$release"
 run_recover 37
 test "$(readlink -f -- "$current")" = "$old_release"
@@ -180,76 +236,53 @@ test ! -e "$release"
 
 reset_release
 release_owned=1
-cutover_started=1
+cutover_phase=switching
 systemctl_start_fails=1
 set_current "$release"
 run_recover 90
 test -d "$release"
+
+# A start attempt may write durable data even when systemctl reports failure.
+for failure in start digest; do
+  reset_release
+  set_current "$release"
+  cutover_phase=switching
+  release_owned=1
+  : > "$test_root/starts"
+  set +e
+  (
+    set -e
+    trap 'code=$?; if [ "$code" -ne 0 ]; then recover "$code"; fi' EXIT
+    systemctl() {
+      if [ "$1" = start ]; then
+        readlink -f -- "$current" >> "$test_root/starts"
+        printf '%s\n' "$(readlink -f -- "$current")" > "$test_root/room-data"
+        test "$failure" != start
+      fi
+    }
+    source <(sed -n '/^test "$(readlink -f -- "$current")" = "$release"$/,/^wait_for_health$/p' "$release_script" | sed '/^wait_for_health$/q')
+    main_asset='assets/index-test.js'
+    public_origin=http://fixture.invalid
+    manifest="$test_root/manifest"
+    printf '%064d\t5\tweb/%s\n' 0 "$main_asset" > "$manifest"
+    curl() { printf 'wrong'; }
+    if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256; }; fi
+    source <(sed -n '/^asset_sha="$(curl /,/^fi$/p' "$release_script")
+  ) > "$test_root/result" 2>&1
+  code=$?
+  set -e
+  test "$code" -eq 1
+  test "$(cat "$test_root/starts")" = "$release"
+  test "$(cat "$test_root/room-data")" = "$release"
+  test "$(readlink -f -- "$current")" = "$release"
+  test -d "$release"
+  if [ "$failure" = digest ]; then
+    grep -Fq "asset_mismatch=assets/index-test.js" "$test_root/result"
+  fi
+done
 
 reset_release
 release_owned=0
 stage="$old_release"
 run_recover 90
 test -d "$stage"
-
-
-# The runtime manifest inventories the archive. The verified binary owns the
-# embedded Web bytes, so a same-named response from the proxy must match it.
-manifest="$test_root/runtime.manifest.tsv"
-main_asset='assets/index-test.js'
-public_origin='https://release.example'
-revision='abcdef0123456789abcdef0123456789abcdef01'
-artifact_sha='test-archive'
-manifest_sha='test-manifest'
-health_ready=200
-cutover_start=100
-firewall_before='test-firewall'
-cutover_since='test-time'
-printf 'only package files are inventoried\n' > "$manifest"
-
-curl() {
-  case "$*" in
-    *"http://127.0.0.1:8787/$main_asset") printf 'verified embedded script\n' ;;
-    *"$public_origin/$main_asset") printf '%s\n' "$public_asset" ;;
-    *) return 22 ;;
-  esac
-}
-
-journalctl() { return 0; }
-
-run_asset_postflight() {
-  local code=0 log="$test_root/postflight.log"
-  set +e
-  (
-    set -Eeuo pipefail
-    source <(sed -n '/^trap .*recover/,/^$/p' "$release_script")
-    source <(sed -n '/^test -z.*journalctl/,$p' "$release_script")
-  ) > "$log" 2>&1
-  code=$?
-  set -e
-  cat "$log"
-  return "$code"
-}
-
-reset_release
-release_owned=1
-cutover_started=1
-set_current "$release"
-public_asset='verified embedded script'
-run_asset_postflight
-test "$(readlink -f -- "$current")" = "$release"
-test -d "$release"
-
-reset_release
-release_owned=1
-cutover_started=1
-set_current "$release"
-public_asset='stale public script with the same name'
-set +e
-(run_asset_postflight)
-postflight_status=$?
-set -e
-test "$postflight_status" -eq 1
-test "$(readlink -f -- "$current")" = "$old_release"
-test ! -e "$release"
-printf 'Embedded Web postflight success and rollback verified\n'

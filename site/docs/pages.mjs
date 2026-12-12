@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { sectionAnchors } from './section-anchors.mjs';
 
+export const hostingGroups = { en: 'Self-hosting', zh: '自部署' };
+
 // Explicit publication list: adding a repository document never publishes it automatically.
 export const pages = [
   ['docs/guide/README.md', 'index.md', 'Start here'],
@@ -11,12 +13,9 @@ export const pages = [
   ['docs/guide/remote-control.md', 'remote-control.md', 'Using Piik'],
   ['cmd/piik-app/README.md', 'app.md', 'Using Piik'],
   ['docs/guide/troubleshooting.md', 'troubleshooting.md', 'Get help'],
-  ['docs/guide/no-media-route.md', 'no-media-route.md', 'Get help'],
-  ['docs/guide/sound-help.md', 'sound-help.md', 'Get help'],
   ['docs/guide/network.md', 'network.md', 'Networking'],
   ['docs/guide/frp.md', 'frp.md', 'Networking'],
-  ['docs/operations/self-hosting.md', 'self-hosting.md', 'Self-hosting'],
-  ['docs/operations/service-management.md', 'service-management.md', 'Self-hosting'],
+  ['docs/deployment.md', 'deployment.md', hostingGroups.en],
   ['docs/guide/translating.md', 'translating.md', 'Contribute'],
   ['docs/guide/README.zh-CN.md', 'zh/index.md', '开始使用'],
   ['docs/guide/getting-started.zh-CN.md', 'zh/getting-started.md', '开始使用'],
@@ -25,12 +24,9 @@ export const pages = [
   ['docs/guide/remote-control.zh-CN.md', 'zh/remote-control.md', '使用 Piik'],
   ['cmd/piik-app/README.zh-CN.md', 'zh/app.md', '使用 Piik'],
   ['docs/guide/troubleshooting.zh-CN.md', 'zh/troubleshooting.md', '遇到问题'],
-  ['docs/guide/no-media-route.zh-CN.md', 'zh/no-media-route.md', '遇到问题'],
-  ['docs/guide/sound-help.zh-CN.md', 'zh/sound-help.md', '遇到问题'],
   ['docs/guide/network.zh-CN.md', 'zh/network.md', '网络连接'],
   ['docs/guide/frp.zh-CN.md', 'zh/frp.md', '网络连接'],
-  ['docs/operations/self-hosting.zh-CN.md', 'zh/self-hosting.md', '自部署'],
-  ['docs/operations/service-management.zh-CN.md', 'zh/service-management.md', '自部署'],
+  ['docs/deployment.zh-CN.md', 'zh/deployment.md', hostingGroups.zh],
   ['docs/guide/translating.zh-CN.md', 'zh/translating.md', '参与项目'],
 ].map(([source, path, group]) => {
   const markdown = readFileSync(new URL('../../' + source, import.meta.url), 'utf8');
@@ -38,10 +34,12 @@ export const pages = [
   if (!text) throw new Error('Missing help page title in ' + source);
   const chinese = path.startsWith('zh/');
   const anchors = new Map();
-  for (const [id, zh] of sectionAnchors[path.replace(/^zh\//, '')]) {
+  for (const [id, zh, repositorySlugs] of sectionAnchors[path.replace(/^zh\//, '')]) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('Invalid public anchor in ' + source + ': ' + id);
+    if (chinese && !zh) continue;
     const legacy = chinese ? zh : id;
-    for (const key of new Set([id, legacy])) {
+    const repositorySlug = repositorySlugs?.[chinese ? 1 : 0] ?? legacy;
+    for (const key of new Set([id, legacy, repositorySlug])) {
       if (anchors.has(key)) throw new Error('Duplicate anchor in ' + source + ': ' + key);
       anchors.set(key, id);
     }
@@ -50,6 +48,7 @@ export const pages = [
 });
 
 export const repository = 'https://github.com/TNTcraftHIM/Piik';
+export const documentationBranch = 'main';
 
 // Repository readers switch translations below the title. On the website the header owns this control.
 export function documentBody(markdown, source) {
@@ -92,7 +91,7 @@ export function documentLink(href, source) {
     const relative = posix.relative(posix.dirname(current.path), page.path).replace(/\.md$/, '.html');
     return `./${relative}${rewriteFragment(suffix, page)}`;
   }
-  return `${repository}/blob/main/${target}${suffix}`;
+  return `${repository}/blob/${documentationBranch}/${target}${suffix}`;
 }
 
 // Keep images local to the documentation build so Vite can hash and bundle them.

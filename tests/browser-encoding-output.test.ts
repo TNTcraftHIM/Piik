@@ -7,7 +7,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function frame(width: number, height: number, type: RTCEncodedVideoFrame["type"] = "key", payloadType = 96): RTCEncodedVideoFrame {
+function frame(width: number | undefined, height: number | undefined, type: RTCEncodedVideoFrame["type"] = "key", payloadType = 96): RTCEncodedVideoFrame {
   return { type, timestamp: 123, data: new ArrayBuffer(1), getMetadata: () => ({ width, height, payloadType }) } as RTCEncodedVideoFrame;
 }
 
@@ -88,6 +88,27 @@ it("rejects a regressed recovery frame before writing or replacing the healthy o
   expect(accept).toHaveBeenCalledOnce();
   expect(write.mock.calls.map(([value]) => value.getMetadata().height)).toEqual([720, 720, 720]);
   expect(failure).not.toHaveBeenCalled();
+});
+
+it("keeps writing ordinary frames until the warm selection supplies a usable key", async () => {
+  const { output, write, receive } = liveOutput();
+  const requestKey = vi.fn(async () => undefined), committed = vi.fn();
+  output.passthrough(async () => undefined);
+  await receive(frame(1920, 1080));
+  output.select("warm", requestKey, committed, metadata => metadata.width === 1920 ? true : "wait", vi.fn());
+  output.push("warm", frame(undefined, undefined));
+  output.push("warm", frame(1920, 1080, "delta"));
+  const ordinary = frame(1920, 1080, "delta");
+  await receive(ordinary);
+  output.push("warm", frame(1920, 1080, "delta"));
+  await receive(ordinary);
+  expect(write.mock.calls.slice(1).map(([value]) => value)).toEqual([ordinary, ordinary]);
+  expect(committed).not.toHaveBeenCalled();
+  output.push("warm", frame(1920, 1080));
+  await receive(ordinary);
+  expect(output.snapshot().lastProducerId).toBe("warm");
+  expect(committed).toHaveBeenCalledOnce();
+  expect(requestKey).toHaveBeenCalledOnce();
 });
 
 it.each([false, true])("preserves the ordinary stream's recovery boundary after rejection (started=%s)", async (started) => {
@@ -221,5 +242,87 @@ it.each([false, true])("cancels only a selection whose key has not started writi
   expect(cancelled).toBe(!writing);
   expect(selected).toHaveBeenCalledTimes(writing ? 1 : 0);
   expect(output.snapshot().lastProducerId).toBe(writing ? "candidate" : "current");
+  expect(failure).not.toHaveBeenCalled();
+});
+
+it("coalesced canvas requests do not strand an encoded frame after completion", async () => {
+  const { output, write, receive } = liveOutput();
+  const selected = vi.fn(), recovery = vi.fn(async () => {});
+  output.select("input", recovery, selected, () => true, () => {});
+  output.push("input", frame(640, 360));
+  await receive(frame(16, 16));
+  expect(selected).toHaveBeenCalledOnce();
+  const clock = vi.mocked(output.track.requestFrame);
+  clock.mockClear(); write.mockClear(); recovery.mockClear();
+  output.push("input", frame(640, 360, "delta"));
+  output.push("input", frame(640, 360, "delta"));
+  expect(clock).toHaveBeenCalledTimes(2);
+  // captureStream's requested flag coalesces both calls into one painted frame.
+  await receive(frame(16, 16, "delta"));
+  expect(write).toHaveBeenCalledOnce();
+  expect(recovery).not.toHaveBeenCalled();
+  expect(clock).toHaveBeenCalledTimes(3);
+  await receive({ ...frame(16, 16, "delta"), timestamp: 456 });
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write.mock.lastCall![0].timestamp).toBe(456);
+});
+
+it("absorbs only the single 16x16 resize keyframe on ordinary-to-carrier adoption while keeping real PLIs active", async () => {
+  const { output, write, receive, failure } = liveOutput();
+  const requestKey = vi.fn(async () => undefined), selected = vi.fn();
+  output.passthrough(vi.fn(async () => undefined));
+  await receive(frame(1904, 1048, "key"));
+  output.select("shared", requestKey, selected, () => true, () => undefined);
+  output.push("shared", frame(1904, 1048, "key"));
+  await receive(frame(1904, 1048, "delta"));
+  expect(selected).toHaveBeenCalledOnce();
+  expect(requestKey).toHaveBeenCalledOnce();
+  requestKey.mockClear();
+  write.mockClear();
+
+  // Track swap armed: a pre-swap full-size keyframe is a real PLI and MUST trigger recovery without disarming the resize wait.
+  output.beginCarrierSwitch();
+  output.push("shared", frame(1904, 1048, "delta"));
+  await receive(frame(1904, 1048, "key"));
+  expect(requestKey).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+
+  // Producer recovers onto the pending carrier clock; a dimensionless (unknown width) keyframe also keeps normal
+  // recovery active and MUST NOT disarm the 16x16 resize-key latch.
+  requestKey.mockClear();
+  output.push("shared", frame(1904, 1048, "key"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(write).toHaveBeenCalledOnce();
+  output.push("shared", frame(1904, 1048, "delta"));
+  await receive(frame(undefined, undefined, "key"));
+  expect(requestKey).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledOnce();
+
+  // Producer recovers again; the subsequent known 16x16 carrier resize keyframe IS absorbed without invoking requestKey.
+  requestKey.mockClear();
+  output.push("shared", frame(1904, 1048, "key"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(write).toHaveBeenCalledTimes(2);
+  output.push("shared", frame(1904, 1048, "delta"));
+  await receive(frame(16, 16, "key"));
+  expect(requestKey).not.toHaveBeenCalled();
+  expect(write).toHaveBeenCalledTimes(3);
+  expect(write.mock.lastCall?.[0].type).toBe("delta");
+
+  // A subsequent 16x16 keyframe on the carrier track is a real remote PLI and MUST invoke requestKey immediately.
+  output.push("shared", frame(1904, 1048, "delta"));
+  await receive(frame(16, 16, "key"));
+  expect(requestKey).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledTimes(3);
+
+  // Cancelling a rolled-back carrier switch also leaves real 16x16 PLIs active.
+  requestKey.mockClear();
+  output.push("shared", frame(1904, 1048, "key"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  output.beginCarrierSwitch();
+  output.cancelCarrierSwitch();
+  output.push("shared", frame(1904, 1048, "delta"));
+  await receive(frame(16, 16, "key"));
+  expect(requestKey).toHaveBeenCalledOnce();
   expect(failure).not.toHaveBeenCalled();
 });

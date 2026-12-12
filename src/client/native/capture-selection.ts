@@ -1,27 +1,12 @@
-import type { NativeAdapter, NativeCaptureTarget, NativeVideoCodec } from "./wire";
+import type { NativeCaptureTarget } from "./wire";
 
-export interface NativeCapturePath {
-  adapterIndex: number;
-  encoderIndex: number;
-}
-
-export function defaultNativeCapturePath(
-  adapters: NativeAdapter[],
-  codec: NativeVideoCodec | "auto" = "auto",
-  softwareVP8 = false,
-): NativeCapturePath | null {
-  if (codec !== "vp8") {
-    for (const adapter of adapters) {
-      const encoder = adapter.hardwareH264[0];
-      if (encoder) {
-        return { adapterIndex: adapter.index, encoderIndex: encoder.index };
-      }
-    }
-  }
-  const adapter = adapters[0];
-  return codec !== "h264" && softwareVP8 && adapter
-    ? { adapterIndex: adapter.index, encoderIndex: 0 }
-    : null;
+export interface NativeCaptureSelection {
+  target: NativeCaptureTarget;
+  audio: boolean;
+  showCaptureBorder: boolean;
+  showCursor?: boolean;
+  excludeAudio?: NativeCaptureTarget;
+  renderEndpointId?: string;
 }
 
 export function nativeCaptureTargetKey(target: NativeCaptureTarget): string {
@@ -31,7 +16,7 @@ export function nativeCaptureTargetKey(target: NativeCaptureTarget): string {
 }
 
 export function audioApplicationKey(target: NativeCaptureTarget): string {
-  return target.kind === "window" ? `${target.pid}:${target.creationTime}` : "";
+  return target.kind === "window" ? target.audioGroup ?? `${target.pid}:${target.creationTime}` : "";
 }
 
 export function audioApplications(sources: NativeCaptureTarget[]): NativeCaptureTarget[] {

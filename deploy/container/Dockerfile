@@ -3,7 +3,7 @@ ARG PIIK_VERSION=development
 ARG PIIK_REVISION
 ARG PIIK_SERVER_SHA256
 LABEL org.opencontainers.image.title="Piik Server" \
-      org.opencontainers.image.description="Private screen sharing with Web, signaling, STUN and optional media fallback." \
+      org.opencontainers.image.description="Private rooms with the shared Web UI and Rust media forwarding." \
       org.opencontainers.image.source="https://github.com/TNTcraftHIM/Piik" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version=$PIIK_VERSION \
@@ -12,7 +12,8 @@ LABEL org.opencontainers.image.title="Piik Server" \
 WORKDIR /app
 COPY --chmod=0555 piik-server /app/
 COPY --chmod=0444 LICENSE THIRD-PARTY-NOTICES.txt REVISION /app/
-ENV LISTEN_HOST=0.0.0.0 PIIK_LOG_DIR=/home/nonroot/logs ROOM_DATABASE_PATH=/home/nonroot/rooms.sqlite
+COPY web/ /app/web/
+ENV PIIK_BIND_ADDRESS=0.0.0.0 PIIK_PORT=8787 PIIK_DATA_DIR=/home/nonroot
 USER 65532:65532
-EXPOSE 8787/tcp 3478/udp 3479/udp 3480/udp 7882/udp
+EXPOSE 8787/tcp 8787/udp
 ENTRYPOINT ["/app/piik-server"]

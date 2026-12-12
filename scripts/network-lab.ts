@@ -1,363 +1,155 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { once } from "node:events";
-import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+// Linux-only kernel controls. Run --list anywhere; the controls need root,
+// iproute2/nftables/conntrack/tcpdump and the normal Server example + Browser WASM.
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { cleanupRun, waitForSample, withDeadline } from "./browser-gate-harness";
-import { endpointWorker } from "./network-lab/endpoint";
-import { Endpoint } from "./network-lab/endpoint-client";
-import { command, LabNetwork, SITE_IP, SITE_IPV6, SITE_ORIGIN } from "./network-lab/network";
-import { checkAppPath, checkCalibration, checkContinuity, checkFaultHit, checkMapping, checkQualityRecovery, hasPicture, selectScenarios, summarizeTrials, type Scenario, type TrialSummary } from "./network-lab/scenarios";
-import { echoWorker, type ProbeResult } from "./network-lab/udp";
-import type { MediaSample } from "./network-lab/page";
-import { checkMediaFeedback, checkMediaPath, readPacketFlows, type PacketFlow } from "./network-lab/packets";
-import { verifyLaboratory } from "./network-lab/verify";
+import { LabNetwork, command, type NatMode } from "./network-lab/network";
+import { echoWorker, udpProbe, filteringProbe } from "./network-lab/udp";
+import { checkCalibration, checkMapping, connectedNativePair } from "./network-lab/scenarios";
+import { readPacketFlows } from "./network-lab/packets";
+import { LabProcess } from "./network-lab/process";
+import { media } from "./network-lab/browser";
 
-const ROOT = resolve(import.meta.dirname, ".."), ENTRY = resolve(import.meta.filename);
-const { values } = parseArgs({ options: { worker: { type: "string" }, suite: { type: "string", default: "smoke" },
-  cases: { type: "string" }, repeat: { type: "string", default: "1" }, seed: { type: "string", default: "1" },
-  prediction: { type: "string", default: "on" },
-  ipv6: { type: "boolean" }, list: { type: "boolean" }, verify: { type: "boolean" }, negative: { type: "string" } } });
-
-function labEnvironment(): NodeJS.ProcessEnv {
-  return { PATH: process.env.PATH, CHROME_PATH: process.env.CHROME_PATH, LANG: "C.UTF-8", TMPDIR: process.env.TMPDIR };
+const cases = {
+  ordinary: "preserve NAT: Browser → real Native room → Browser; history/file/audio/decoded video",
+  prepared: "sequential NAT: authorized preparation on the connected Native room-host pair",
+  recovery: "active Native transit: 50s UDP loss + remap → new physical pair and decoded media within 30s",
+  media: "calibrated prepared Native transit: decoded media, 50s UDP loss and recovery through Native root → Native probe",
+  "browser-relay": "Browser source → Native room → Browser relay → decoded viewer; 50s UDP loss and recovery",
+};
+const { values } = parseArgs({ options: {
+  list: { type: "boolean" }, case: { type: "string" }, output: { type: "string" },
+  mapping: { type: "string", default: "sequential" },
+  executable: { type: "string" }, worker: { type: "string" },
+} });
+if (values.list) console.log(Object.entries(cases).map(([name, text]) => `${name}: ${text}`).join("\n"));
+else if (values.worker) {
+  if (values.worker === "echo") await echoWorker();
+  else if (values.worker === "probe") console.log(JSON.stringify(await udpProbe()));
+  else if (values.worker === "filter") console.log(JSON.stringify(await filteringProbe()));
+  else throw Error("Unknown LAB worker");
+} else {
+  assert(values.case && Object.hasOwn(cases, values.case), "Choose --case ordinary|prepared|recovery|media|browser-relay (or --list)");
+  assert(["sequential", "descending"].includes(values.mapping!), "Choose --mapping sequential|descending");
+  assert.equal(process.platform, "linux", "Kernel controls run only on Linux");
+  assert.equal(process.getuid?.(), 0, "Kernel controls need root for owned namespaces");
+  await run(values.case as keyof typeof cases);
 }
 
-async function runCase(scenario: Scenario, seed: number, prediction: boolean, output: string, signal: AbortSignal): Promise<TrialSummary & Record<string, unknown>> {
-  const network = new LabNetwork(), samples: Array<{ elapsedMs: number; host: MediaSample; viewer: MediaSample; sibling?: MediaSample }> = [];
-  const started = performance.now(), endpoints: Endpoint[] = [];
-  let server: ChildProcessWithoutNullStreams | null = null, echo: ChildProcessWithoutNullStreams | null = null;
-  let stun: ChildProcessWithoutNullStreams | null = null;
-  let capture: ChildProcessWithoutNullStreams | null = null;
-  let serverLog = "", captureLog = "";
-  const mediaWindows: Array<{ name: string; startMs: number; endMs: number; addresses: string[] }> = [];
-  const pcapPath = join(output, "wan.pcap");
-  const result: TrialSummary & Record<string, unknown> = { scenario, seed, prediction, passed: false, stage: "setup", samples };
-  const stage = (name: string) => {
-    result.stage = name; process.stdout.write(JSON.stringify({ case: scenario.id, stage: name }) + "\n");
+async function run(name: keyof typeof cases): Promise<void> {
+  const source = resolve(import.meta.dirname, "..");
+  const output = resolve(values.output ?? `build/network-lab/${name}-${Date.now()}`);
+  const executable = resolve(values.executable ?? (process.env.CARGO_TARGET_DIR
+    ? join(process.env.CARGO_TARGET_DIR, "debug/examples/network_lab")
+    : "crates/server/target/debug/examples/network_lab"));
+  await mkdir(dirname(output), { recursive: true });
+  await mkdir(output); // A failed observation is retained; never reuse its output.
+  const network = new LabNetwork(), processes: LabProcess[] = [];
+  const stopped = new AbortController();
+  const cancel = () => stopped.abort();
+  process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
+  const signal = stopped.signal;
+  const start = (label: string, ns: string, program: string, args: string[], env?: NodeJS.ProcessEnv) => {
+    const child = new LabProcess(label, ns, program, args, env); processes.push(child); return child;
   };
-  const faultIndex = scenario.faultEndpoint ?? 0;
-  const setFault = (fault: Scenario["fault"]) => network.setFault(faultIndex, values.negative === "missing-fault" ? "none" : fault, seed, scenario.direction);
-  const counters = () => network.counters(faultIndex);
-  const sampleAll = async () => {
-    const [host, viewer, sibling] = await Promise.all(endpoints.map(endpoint => endpoint.call<MediaSample>("sample")));
-    const sample = { elapsedMs: performance.now() - started, host: host!, viewer: viewer!, sibling };
-    samples.push(sample); return sample;
-  };
-  const proveVoice = async () => {
-    type VoiceSample = { energy: number; samples: number; playing: number; publications: number };
-    const baseline = await Promise.all(endpoints.slice(0, 2).map(endpoint => endpoint.call<VoiceSample>("voice-sample")));
-    let voice: VoiceSample[] = [];
-    await waitForSample(async () => voice = await Promise.all(endpoints.slice(0, 2).map(endpoint => endpoint.call<VoiceSample>("voice-sample"))),
-      states => states.every((state, index) => state.playing > 0 && state.energy > 0 && state.samples > baseline[index]!.samples && state.publications === 2), 40_000);
-    result.voice = { baseline, received: voice };
-  };
-  const addresses = () => endpoints.map((_, index) => scenario.ipv6 ? network.ipv6(index) : network.publicIP(index));
-  const observeQuality = async (name: string, durationMs: number, baseline?: MediaSample) => {
-    stage(name);
-    const startMs = Date.now(), observed: MediaSample[] = [];
-    while (Date.now() - startMs < durationMs) {
-      await delay(1000, undefined, { signal });
-      observed.push((await sampleAll()).viewer);
-    }
-    const last = observed.at(-1)!;
-    checkQualityRecovery(baseline ?? last, observed.filter(sample => last.at - sample.at <= 12_000));
-    mediaWindows.push({ name, startMs, endMs: Date.now(), addresses: addresses() });
-    return last;
-  };
-  const checkAppPaths = () => {
-    const current = samples.at(-1)!;
-    if (scenario.host === "app") checkAppPath(current.host, "prepare-edge", network.localAddresses(0));
-    if (scenario.viewer === "app") checkAppPath(current.viewer, "receive-offer", network.localAddresses(1));
-  };
-  const proveMedia = (flows: PacketFlow[], peers = addresses()) => {
-    if (scenario.sfu) { checkMediaFeedback(flows, peers[0]!, SITE_IP); checkMediaFeedback(flows, SITE_IP, peers[1]!); }
-    else checkMediaPath(flows, peers[0]!, peers[1]!, scenario.sibling ? [peers[2]!] : []);
-    if (scenario.sibling) checkMediaPath(flows, peers[0]!, peers[2]!, [peers[1]!]);
-  };
+  // Reuse this entry's worker with the same TypeScript loader (or bundled JS).
+  const worker = (label: string, ns: string, task: string) => start(label, ns, process.execPath,
+    [...process.execArgv, process.argv[1]!, "--worker", task]);
+  const browserCase = name !== "prepared";
+  const nativeTransit = name === "media" || name === "recovery";
+  const mapping = values.mapping as "sequential" | "descending";
+  const modes: NatMode[] = name === "media" ? [mapping, mapping, "preserve", "preserve"]
+    : name === "browser-relay" || name === "recovery" ? ["preserve", "preserve", "preserve", "preserve"]
+    : name === "ordinary" ? ["preserve", "preserve", "preserve"]
+    : [mapping, mapping];
+  const result: any = { case: name, scope: cases[name], endpointMappings: modes, passed: false,
+    sourceHead: process.env.SOURCE_HEAD ?? command("git", ["-C", source, "rev-parse", "HEAD"]), kernel: command("uname", ["-sr"]), node: process.version };
+  let capture: LabProcess | undefined;
   try {
-    signal.throwIfAborted();
-    network.setup([...scenario.nat, ...(scenario.sibling ? ["preserve" as const] : [])], scenario.ipv6, values.negative === "partial-setup");
-    echo = spawn("ip", ["netns", "exec", network.wan, process.execPath, "--import", "tsx", ENTRY, "--worker", "echo", ...(scenario.ipv6 ? ["--ipv6"] : [])],
-      { cwd: ROOT, env: labEnvironment(), stdio: "pipe" });
-    echo.stderr.on("data", data => process.stderr.write(data));
-    echo.stdin.on("error", () => {});
-    await withDeadline(() => once(echo!.stdout, "data"), Date.now() + 10_000);
-    // Keep ordinary discovery identical in on/off trials. When the Site does
-    // not supply prediction, the lab STUN service supplies its two extra URLs.
-    const stunAddresses = [...(!prediction ? [`${SITE_IP}:3479`, `${SITE_IP}:3480`] : []),
-      ...(scenario.ipv6 ? [`[${SITE_IPV6}]:3478`] : [])];
-    if (stunAddresses.length) {
-      stun = spawn("ip", ["netns", "exec", network.wan, resolve("build/network-lab/bin/stun"), ...stunAddresses],
-        { env: labEnvironment(), stdio: "pipe" });
-      stun.stderr.on("data", data => { serverLog = (serverLog + data).slice(-32_000); });
-      stun.stdin.on("error", () => {});
-      await withDeadline(() => once(stun!.stdout, "data"), Date.now() + 5000);
-    }
-    for (let i = 0; i < (scenario.sibling ? 3 : 2); i++) endpoints.push(new Endpoint(network.endpoint(i),
-      await mkdtemp(join(tmpdir(), "piik-client-media-")), signal, labEnvironment()));
-    stage("calibration");
-    const baselines = await Promise.all(endpoints.map(endpoint => endpoint.call<ProbeResult>("probe")));
-    result.mappingCalibration = baselines;
-    baselines.forEach((probe, index) => checkMapping(probe, scenario.nat[index] ?? "preserve"));
-    const filtering = await Promise.all(endpoints.map(endpoint => endpoint.call<{ sameEndpoint: boolean; changedPort: boolean; changedAddress: boolean }>("filter-probe")));
-    result.filteringCalibration = filtering;
-    if (filtering.some(probe => !probe.sameEndpoint || probe.changedPort || probe.changedAddress)) throw new Error("Observed NAT filtering differs from the configured endpoint-dependent filter");
-    const before = baselines[faultIndex]!;
-    const pair = endpoints.slice(0, 2);
-    const mappings = await Promise.all(pair.map(endpoint => endpoint.call<{ address: string; port: number }>("peer-prepare")));
-    const reachability = await Promise.all(pair.map((endpoint, index) => endpoint.call<{ replies: number }>("peer-probe", { peer: mappings[1 - index] })));
-    result.peerCalibration = { mappings, reachability };
-    if (scenario.nat.every(mode => mode === "preserve") && reachability.some(probe => probe.replies < 5)) throw new Error("Baseline UDP rendezvous failed independently of Piik");
-    if (scenario.ipv6) {
-      const probes = await Promise.all(endpoints.map(endpoint => endpoint.call<ProbeResult>("probe", { ipv6: true })));
-      if (probes.some(probe => probe.received !== probe.sent || !probe.mappings[0]?.address.startsWith("2001:db8:72:"))) throw new Error("IPv6 calibration failed");
-      result.ipv6Calibration = probes;
-    }
-    setFault(scenario.fault);
-    const after = await endpoints[faultIndex]!.call<ProbeResult>("probe", { load: ["rate", "loss"].includes(scenario.fault) });
-    result.calibration = { before, after }; result.initialCounters = counters();
-    checkCalibration(before, after, scenario.fault);
-    // Load probes are calibration traffic, never competing with measured media.
-    if (scenario.duringShare) setFault("none");
-    stage("startup");
-    server = spawn("ip", ["netns", "exec", network.wan, resolve("build/network-lab/bin/piik-server")], {
-      cwd: output, stdio: "pipe", env: { ...labEnvironment(), PIIK_ENV: "development", ROOM_DATABASE_PATH: ":memory:",
-        LISTEN_HOST: SITE_IP, PORT: "9000", PUBLIC_BASE_URL: SITE_ORIGIN, ALLOWED_ORIGINS: SITE_ORIGIN,
-        STUN_URLS: `stun:${SITE_IP}:3478,stun:${SITE_IP}:3479,stun:${SITE_IP}:3480${scenario.ipv6 ? `,stun:[${SITE_IPV6}]:3478` : ""}`, STUN_LISTEN_HOST: SITE_IP,
-        NAT_PREDICTION_ENABLED: String(prediction), ...(scenario.sfu ? { SFU_UDP_PORT: "7882", SFU_LISTEN_HOST: SITE_IP, SFU_PUBLIC_IP: SITE_IP, SFU_ONLY: String(!!scenario.sfuOnly) } : {}) },
-    });
-    server.stdout.on("data", data => { serverLog = (serverLog + data).slice(-32_000); });
-    server.stderr.on("data", data => { serverLog = (serverLog + data).slice(-32_000); });
-    await once(server, "spawn");
-    result.versions = await Promise.all(endpoints.map((endpoint, index) => endpoint.call("start", {
-      origin: SITE_ORIGIN, app: index < 2 && (index === 0 ? scenario.host : scenario.viewer) === "app",
-    })));
-    capture = spawn("ip", ["netns", "exec", network.wan, "tcpdump", "-i", "internet", "-n", "-s", "96", "-U",
-      "-w", pcapPath, "-c", scenario.qualityRecovery ? "500000" : "100000", "udp"], { stdio: "pipe" });
-    capture.stderr.on("data", data => { captureLog = (captureLog + data).slice(-4000); });
-    await withDeadline(async () => { while (!captureLog.includes("listening on")) {
-      if (capture!.exitCode !== null) throw new Error(`Packet capture failed: ${captureLog}`);
-      await delay(50, undefined, { signal });
-    } }, Date.now() + 5000);
-    stage("share");
-    await endpoints[0]!.call("navigate", { url: SITE_ORIGIN + (scenario.host === "app" ? "/#piik-client=1" : "/") });
-    const invitation = await endpoints[0]!.call<string>("share", { prediction, sfuOnly: scenario.sfuOnly === true });
-    const joinedAt = performance.now();
-    await endpoints[1]!.call("navigate", { url: invitation + (scenario.viewer === "app" ? "&piik-client=1" : "") });
-    if (scenario.sibling) await endpoints[2]!.call("navigate", { url: invitation });
-    stage("first-picture");
-    let connected = false, exhausted = false;
-    while (performance.now() - joinedAt < 110_000) {
-      signal.throwIfAborted();
-      const { viewer, sibling } = await sampleAll();
-      connected = hasPicture(viewer) && (!scenario.sibling || !!sibling && hasPicture(sibling));
-      exhausted = viewer.events.some(event => event.reason === "route-exhausted");
-      if (connected || exhausted) break;
-      await delay(500, undefined, { signal });
-    }
-    result.firstPictureMs = connected ? performance.now() - joinedAt : null;
-    result.outcome = connected ? "media" : exhausted ? "unavailable" : "timeout";
-    const expected = prediction ? scenario.enhancedExpected ?? scenario.expected : scenario.expected;
-    if (result.outcome === "timeout" || (expected !== "observed" && result.outcome !== expected)) throw new Error(`Expected ${expected}, observed ${result.outcome}; ${serverLog.slice(-1000)}`);
-    if (connected) {
-      stage("continuity");
-      const first = samples.at(-1)!.viewer;
-      const steadyStart = Date.now();
+    network.setup(modes);
+    const fullConeNodes = nativeTransit ? [2, 3] : name === "browser-relay" ? [1, 2, 3] : [];
+    for (const index of fullConeNodes) network.exec(network.router(index), "nft", [
+      "add chain ip lab_nat prerouting { type nat hook prerouting priority dstnat; policy accept; }\n"
+      + `add rule ip lab_nat prerouting iifname \"wan0\" ip daddr ${network.publicIP(index)} meta l4proto udp dnat to 10.71.${index + 1}.2\n`
+      + "add rule inet lab_filter forward iifname \"wan0\" meta l4proto udp counter accept",
+    ]);
+    const echo = worker("echo", network.wan, "echo");
+    await echo.wait(() => echo.records.some(row => row.ready), signal);
+    result.calibration = await Promise.all(modes.map(async (mode, index) => {
+      const probe = worker(`mapping-${index}`, network.endpoint(index), "probe");
+      assert.equal((await probe.done).code, 0);
+      checkMapping(probe.records[0], mode); checkCalibration(probe.records[0]);
+      const filter = worker(`filter-${index}`, network.endpoint(index), "filter");
+      assert.equal((await filter.done).code, 0);
+      const value = filter.records[0], fullCone = fullConeNodes.includes(index);
+      assert(value.sameEndpoint && value.changedPort === fullCone && value.changedAddress === fullCone, "NAT filtering calibration");
+      return { mapping: probe.records[0], filtering: value };
+    }));
+    await echo.close();
+    // Install the transit topology before joining so connection attempts and
+    // route selection see the same reachable peers as the media checks.
+    const blocked = name === "ordinary" ? [[1, 2], [2, 1]] : nativeTransit
+      ? [[0, 3], [3, 0], [1, 2], [2, 1], [2, 3], [3, 2]] : name === "browser-relay"
+      ? [[1, 2], [2, 1], [1, 3], [3, 1], [0, 3], [3, 0]] : [];
+    for (const [index, peer] of blocked) network.exec(network.router(index!), "nft", [
+      `add rule inet lab_filter faults ip daddr ${network.publicIP(peer!)} meta l4proto udp counter drop`,
+    ]);
+    result.blockedShortcuts = blocked;
+    capture = start("capture", network.wan, "tcpdump", ["-i", "internet", "-n", "-s", "96", "-U", "-w", join(output, "wan.pcap"), "-c", "20000", "udp"]);
+    await capture.wait(() => capture!.stderr.includes("listening on"), signal);
+    const domain = start("domain", network.wan, executable, ["domain", join(output, "domain")],
+      { ...process.env, PIIK_PORT: browserCase ? "9001" : "9000" });
+    await domain.wait(() => domain.records.some(row => row.event?.type === "domain-ready"), signal);
+    if (browserCase) await media({ source, output, executable, network, start, signal, result }, name);
+    else {
+      start("native-host", network.endpoint(0), executable, ["host", join(output, "host")]);
+      const reader = start("native-reader", network.endpoint(1), executable, ["participant"]);
+      let initial: ReturnType<typeof connectedNativePair>;
+      await reader.wait(() => Boolean(initial = connectedNativePair(reader.records, { prepared: true })), signal, 90_000);
+      assert(initial);
+      result.nativePair = initial;
+      const { peerId } = initial;
+      result.plans = reader.records.filter(row => row.event?.type === "plan")
+        .flatMap(row => row.event.pairs.filter((pair: { peerId: string }) => pair.peerId === peerId));
       await delay(3000, undefined, { signal });
-      const { viewer: next, sibling: healthy } = await sampleAll();
-      checkContinuity(first, next);
-      checkAppPaths();
-      if (scenario.voice) {
-        stage("room-voice");
-        await endpoints[0]!.call("voice-open"); await endpoints[1]!.call("voice-join");
-        await proveVoice();
-      }
-      mediaWindows.push({ name: "baseline", startMs: steadyStart, endMs: Date.now(), addresses: addresses() });
-      if (values.negative === "frozen-picture") {
-        stage("negative-control");
-        await endpoints[0]!.call("freeze-picture");
-        // Drain already encoded frames before measuring the deliberately static source.
-        await delay(2000, undefined, { signal });
-        const frozen = await endpoints[1]!.call<MediaSample>("sample");
-        await delay(3000, undefined, { signal });
-        checkContinuity(frozen, (await sampleAll()).viewer);
-        throw new Error("Frozen synthetic picture incorrectly passed");
-      }
-      if (scenario.sfu && next.route !== "sfu") throw new Error("Expected SFU route, but media used another path");
-      const qualityBaseline = scenario.qualityRecovery ? await observeQuality("quality-baseline", 45_000) : undefined;
-      if (scenario.duringShare) {
-        stage("impairment");
-        setFault(scenario.fault);
-        const impairedAt = performance.now();
-        let healthyWindow = healthy, healthyAt = impairedAt;
-        if (scenario.fault === "signaling" && await endpoints[0]!.call("signal-probe")) throw new Error("Signaling remained reachable during blackhole");
-        while (performance.now() - impairedAt < (scenario.qualityRecovery ? 30_000 : 8000)) {
-          signal.throwIfAborted();
-          await sampleAll();
-          if (healthyWindow && performance.now() - healthyAt >= 2000) {
-            const current = samples.at(-1)!.sibling!;
-            checkContinuity(healthyWindow, current);
-            if (current.height < healthy!.height) throw new Error("Weak Viewer reduced its healthy sibling's resolution");
-            healthyWindow = current; healthyAt = performance.now();
-          }
-          await delay(500, undefined, { signal });
-        }
-        result.impairedCounters = counters();
-        checkFaultHit(scenario.fault, counters().faultDrops);
-        if (scenario.fault === "signaling") checkContinuity(next, samples.at(-1)!.viewer);
-        if (healthy) {
-          checkContinuity(healthy, samples.at(-1)!.sibling!);
-          if (samples.at(-1)!.sibling!.height < healthy.height) throw new Error("Weak Viewer reduced its healthy sibling's resolution");
-        }
-        if (scenario.remap) {
-          result.addressChange = network.remapUDP(faultIndex);
-          if (!await endpoints[0]!.call("signal-probe")) throw new Error("UDP address change interrupted TCP signaling");
-        }
-        const restoredAt = performance.now();
-        if (values.negative === "frozen-recovery") await endpoints[0]!.call("freeze-picture");
-        setFault("none");
-        result.restoredCounters = counters();
-        const restoredProbe = await endpoints[faultIndex]!.call<ProbeResult>("probe");
-        result.restoredCalibration = restoredProbe;
-        checkCalibration(before, restoredProbe, "none");
-        if (scenario.remap && restoredProbe.mappings.some(mapping => mapping.address !== network.publicIP(faultIndex))) throw new Error("UDP mappings retained the old public address");
-        stage("recovery");
-        let recovered = false;
-        let recoveryError = "Media did not resume";
-        let recoveryFirst: MediaSample | undefined, recoveryStart = 0;
-        while (performance.now() - restoredAt < 60_000) {
-          signal.throwIfAborted();
-          const previous = samples.at(-1)!.viewer;
-          await delay(1000, undefined, { signal });
-          const { viewer } = await sampleAll();
-          if (!recoveryFirst) {
-            if (hasPicture(viewer) && viewer.frames > previous.frames) {
-              recoveryFirst = viewer; recoveryStart = Date.now();
-            }
-            continue;
-          }
-          if (Date.now() - recoveryStart < 3000) continue;
-          try {
-            if (!hasPicture(viewer)) throw new Error("No decoded picture after restoration");
-            checkContinuity(recoveryFirst, viewer);
-            checkAppPaths();
-            recovered = true;
-            break;
-          } catch (error) {
-            recoveryError = error instanceof Error ? error.message : String(error);
-            // A buffered burst is not recovery. Keep the original deadline and
-            // require a complete media window, including Native path ownership.
-            recoveryFirst = undefined;
-          }
-        }
-        result.recoveryMs = recovered ? performance.now() - restoredAt : null;
-        if (!recovered) throw new Error(`Recovery observation expired: ${recoveryError}`);
-        mediaWindows.push({ name: "recovered", startMs: recoveryStart, endMs: Date.now(), addresses: addresses() });
-        if (scenario.fault === "signaling" && !await endpoints[0]!.call("signal-probe")) throw new Error("Signaling roundtrip did not recover");
-        if (qualityBaseline) await observeQuality("quality-restored", 90_000, qualityBaseline);
-      }
     }
-    if (scenario.voice && connected) { stage("voice-continuity"); await proveVoice(); }
-    await endpoints[1]!.call("screenshot", { output: join(output, "viewer.png") });
-    result.finalCounters = counters();
-    if (!scenario.duringShare) checkFaultHit(scenario.fault, counters().faultDrops);
-    await endpoints[0]!.call("stop");
-    if (scenario.voice && connected) { stage("voice-without-picture"); await proveVoice(); }
-    signal.throwIfAborted();
-    result.passed = true; stage("done");
-  } catch (error) { result.error = error instanceof Error ? error.message : String(error); }
+    result.passed = true;
+  } catch (error) { result.error = String(error instanceof Error ? error.stack : error); }
   finally {
-    try {
-      result.logs = await Promise.all(endpoints.map(endpoint => endpoint.call("logs", {}, 5000).catch(String)));
-      if (!result.passed) await Promise.all(endpoints.map((endpoint, index) =>
-        endpoint.call("screenshot", { output: join(output, `failure-${index}.png`) }, 5000).catch(() => {})));
-      result.endpointCleanup = await Promise.all(endpoints.map(endpoint => endpoint.call("close", {}, 30_000).catch(error => ({ error: String(error) }))));
-      echo?.stdin.end();
-      stun?.stdin.end();
-      if (capture && capture.exitCode !== null) { result.captureError = "Capture ended before observation completed"; result.passed = false; }
-      result.serviceCleanup = await Promise.all([echo, stun, server, capture].map(child => cleanupRun({
-        chrome: null, native: null, cdp: null, server: child, profile: null, ports: [],
-      }).catch(error => ({ error: String(error) }))));
-      result.cleanup = await network.close().catch(error => ({ error: String(error) }));
-      // If a worker died, the parent still owns its profile and removes it only
-      // after namespace processes have stopped, using the same guarded cleanup.
-      result.profileCleanup = await Promise.all(endpoints.map(async endpoint => {
-        const exists = await access(endpoint.profile).then(() => true, error => {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-          throw error;
-        });
-        if (!exists) return true;
-        if (!(result.cleanup as { namespacesRemoved?: boolean }).namespacesRemoved) return false;
-        return (await cleanupRun({ chrome: null, native: null, cdp: null, server: null,
-          profile: endpoint.profile, ports: [] })).profileRemoved;
-      }));
-      if (![...(result.endpointCleanup as object[]), ...(result.serviceCleanup as object[]), result.cleanup as object]
-        .every(value => Object.values(value).every(flag => flag === true)) ||
-        !(result.profileCleanup as boolean[]).every(Boolean)) result.passed = false;
-    } catch (error) { result.cleanupError = String(error); result.passed = false; }
-    // Parsing or assertion failures must never skip process/network cleanup.
-    if (capture) try {
-      const flows = await readPacketFlows(pcapPath); result.packetFlows = flows;
-      if (!captureLog.includes("0 packets dropped by kernel")) throw new Error(`Capture loss prevents a complete observation: ${captureLog}`);
-      if (result.outcome === "media" && !signal.aborted) proveMedia(flows);
-      result.mediaWindows = [];
-      for (const window of mediaWindows) {
-        const selected = await readPacketFlows(pcapPath, window);
-        proveMedia(selected, window.addresses);
-        (result.mediaWindows as unknown[]).push({ ...window, flows: selected });
-      }
-    } catch (error) { result.captureError = String(error); result.passed = false; }
-    if (signal.aborted) { result.cancelled = true; result.passed = false; }
-    await writeFile(join(output, "server.log"), serverLog);
-    await writeFile(join(output, "capture.log"), captureLog);
-    result.durationMs = performance.now() - started;
-    await writeFile(join(output, "result.json"), JSON.stringify(result, null, 2) + "\n");
-  }
-  return result;
-}
-
-async function main(): Promise<void> {
-  const selected = selectScenarios(values.suite!, values.cases);
-  if (values.list) { process.stdout.write(JSON.stringify(selected, null, 2) + "\n"); return; }
-  if (process.platform !== "linux" || process.getuid?.() !== 0) throw new Error("Network lab requires an isolated Linux runner and root for owned namespaces");
-  if (!process.env.CHROME_PATH) throw new Error("CHROME_PATH is required");
-  if (values.negative && !["missing-fault", "frozen-picture", "frozen-recovery", "partial-setup"].includes(values.negative)) throw new Error("Unknown negative control");
-  const repeat = Number(values.repeat), seed = Number(values.seed);
-  if (!Number.isInteger(repeat) || repeat < 1 || repeat > 20 || !Number.isInteger(seed) || seed < 1 || seed + repeat - 1 > 0xffff_ffff) throw new Error("Invalid repeat (1..20) or seed (uint32)");
-  if (!["on", "off", "compare"].includes(values.prediction!)) throw new Error("Prediction must be on, off or compare");
-  for (const tool of ["ip", "tc", "nft", "sysctl", "tcpdump", ...(selected.some(scenario => scenario.remap) ? ["conntrack"] : [])]) command("which", [tool]);
-  const output = resolve("build/network-lab/results", new Date().toISOString().replaceAll(/[:.]/g, "-"));
-  await mkdir(output, { recursive: true });
-  process.stdout.write(JSON.stringify({ report: output }) + "\n");
-  const identity = { revision: command("git", ["rev-parse", "HEAD"]), kernel: command("uname", ["-a"]),
-    node: process.version, iproute: command("ip", ["-Version"]), tc: command("tc", ["-Version"]), nftables: command("nft", ["--version"]), selected, repeat, seed, prediction: values.prediction };
-  await writeFile(join(output, "environment.json"), JSON.stringify(identity, null, 2) + "\n");
-  const results: Array<TrialSummary & Record<string, unknown>> = [];
-  const controller = new AbortController();
-  const interrupted = () => controller.abort(new Error("Laboratory run cancelled"));
-  process.once("SIGINT", interrupted); process.once("SIGTERM", interrupted);
-  for (let iteration = 0; iteration < repeat; iteration++) for (const scenario of selected) {
-    const variants = scenario.sfuOnly ? [false] : values.prediction === "compare"
-      ? (iteration % 2 === 0 ? [false, true] : [true, false]) : [values.prediction === "on"];
-    for (const prediction of variants) {
-      if (controller.signal.aborted) break;
-      const directory = join(output, `${scenario.id}-${iteration + 1}-${prediction ? "on" : "off"}`); await mkdir(directory);
-      process.stdout.write(JSON.stringify({ starting: scenario.id, iteration: iteration + 1, prediction }) + "\n");
-      const result = await runCase(scenario, seed + iteration, prediction, directory, controller.signal); results.push(result);
-      process.stdout.write(JSON.stringify({ case: scenario.id, passed: result.passed, stage: result.stage, error: result.error, prediction }) + "\n");
+    for (const child of [...processes].reverse()) {
+      try { await child.close(child.name === "echo" ? undefined : "SIGINT"); }
+      catch (error) { (result.cleanupErrors ??= []).push(String(error)); }
+      await child.save(output);
     }
+    try {
+      if (capture) {
+        result.packetFlows = await readPacketFlows(join(output, "wan.pcap"));
+        result.counters = modes.map((_, index) => network.counters(index));
+        if (result.passed) {
+          const flows = name === "recovery" ? result.recoveryPacketFlows : result.packetFlows;
+          const edges = result.mediaEdges ?? (name === "ordinary" ? [[0, 1], [0, 2]] : nativeTransit ? [[0, 2], [0, 1], [1, 3]] : [[0, 1]]);
+          for (const [a, b] of edges) for (const [from, to] of [[a!, b!], [b!, a!]]) assert(flows.some((flow: any) =>
+            flow.source === network.publicIP(from) && flow.destination === network.publicIP(to) && (browserCase ? flow.kind === "rtp" : flow.kind === "other")), "Actual peer wire traffic must cross every selected edge");
+          if (nativeTransit) {
+            const nativeMedia = flows.filter((flow: any) => flow.kind === "rtp"
+              && flow.source === network.publicIP(0) && flow.destination === network.publicIP(1));
+            assert(nativeMedia.some((media: any) => flows.some((feedback: any) => feedback.kind === "rtcp"
+              && feedback.source === media.destination && feedback.destination === media.source
+              && feedback.sourcePort === media.destinationPort && feedback.destinationPort === media.sourcePort)),
+            "Native media tuple must carry reverse RTCP");
+          }
+        }
+      }
+      result.remainingNamespacePids = Object.fromEntries(network.namespaces.map(ns => [ns, command("ip", ["netns", "pids", ns])]));
+      assert(Object.values(result.remainingNamespacePids).every(value => !value), "All owned children must retire");
+    } catch (error) { (result.cleanupErrors ??= []).push(String(error)); }
+    result.cleanup = await network.close();
+    if (result.cleanupErrors?.length || Object.values(result.cleanup).some(value => !value)) result.passed = false;
+    process.removeListener("SIGINT", cancel); process.removeListener("SIGTERM", cancel);
+    await writeFile(join(output, "result.json"), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ output, passed: result.passed, error: result.error, cleanup: result.cleanup }));
+    if (!result.passed) process.exitCode = 1;
   }
-  process.off("SIGINT", interrupted); process.off("SIGTERM", interrupted);
-  await writeFile(join(output, "summary.json"), JSON.stringify(results.map(({ samples: _samples, ...result }) => result), null, 2) + "\n");
-  await writeFile(join(output, "distributions.json"), JSON.stringify(summarizeTrials(results), null, 2) + "\n");
-  if (controller.signal.aborted || results.some(result => result.passed !== true)) process.exitCode = 1;
 }
-
-if (values.worker === "endpoint") await endpointWorker();
-else if (values.worker === "echo") await echoWorker(values.ipv6);
-else if (values.worker) throw new Error("Unknown network lab worker");
-else if (values.verify) await verifyLaboratory(ENTRY);
-else await main();

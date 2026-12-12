@@ -1,3 +1,4 @@
+import { isDocumentActive } from "../ui/document-active";
 import type { RemoteInputEvent } from "./input-session";
 import type { RemoteGamepadReport } from "./protocol";
 
@@ -30,16 +31,32 @@ export class RemoteGamepad {
   private touchReport: RemoteGamepadReport | null = null;
   private touchAxes = [0, 0, 0, 0];
   private disposed = false;
+  private suspended = false;
 
   constructor(private readonly input: (event: RemoteInputEvent) => void,
     private readonly changed: (connected: boolean) => void,
     private readonly owner: Window = window,
-    private readonly page: Document = document) {
+    private readonly page: Document = document,
+    private physicalInput = true) {
+    owner.addEventListener("piik-window-activity", this.visibility);
     owner.addEventListener("blur", this.pause);
     owner.addEventListener("focus", this.resume);
     owner.addEventListener("gamepaddisconnected", this.disconnected);
     page.addEventListener("visibilitychange", this.visibility);
     this.resume();
+  }
+
+  // A suspended grant retains the native player slot and still observes unplug.
+  setCapture(active: boolean, physicalInput: boolean): void {
+    this.suspended = !active;
+    if (!active) this.pause();
+    if (!physicalInput && this.index !== null) {
+      this.index = null;
+      this.input({ type: "gamepad-stop" });
+      this.setConnected(false);
+    }
+    this.physicalInput = physicalInput;
+    if (active) this.resume();
   }
 
   setLeftStick(x: number, y: number): void {
@@ -50,8 +67,13 @@ export class RemoteGamepad {
     this.setStick(2, x, y);
   }
 
+  clearVirtualSticks(): void {
+    this.touchReport = null;
+    this.touchAxes.fill(0);
+  }
+
   private setStick(index: 0 | 2, x: number, y: number): void {
-    if (this.disposed || this.connected || this.page.hidden || !this.page.hasFocus()) return;
+    if (this.disposed || this.suspended || this.connected || !isDocumentActive(this.page)) return;
     this.touchAxes[index] = x;
     this.touchAxes[index + 1] = y;
     if (this.touchAxes.every(axis => axis === 0)) {
@@ -67,15 +89,15 @@ export class RemoteGamepad {
   }
   private readonly pause = (): void => {
     if (this.frame !== null) this.owner.cancelAnimationFrame(this.frame);
-    this.frame = null; this.nextReport = 0; this.touchReport = null;
-    this.touchAxes.fill(0);
+    this.frame = null; this.nextReport = 0;
+    this.clearVirtualSticks();
     this.input({ type: "gamepad-reset" }); this.setConnected(false);
   };
   private readonly resume = (): void => {
-    if (!this.disposed && !this.page.hidden && this.page.hasFocus() && this.frame === null)
+    if (!this.disposed && !this.suspended && isDocumentActive(this.page) && this.frame === null)
       this.frame = this.owner.requestAnimationFrame(this.poll);
   };
-  private readonly visibility = (): void => { if (this.page.hidden) this.pause(); else this.resume(); };
+  private readonly visibility = (): void => { if (!isDocumentActive(this.page)) this.pause(); else this.resume(); };
   private readonly disconnected = (event: GamepadEvent): void => {
     if (event.gamepad.index === this.index) {
       this.pause(); this.input({ type: "gamepad-stop" }); this.index = null; this.resume();
@@ -83,22 +105,26 @@ export class RemoteGamepad {
   };
   private readonly poll = (time: number): void => {
     this.frame = null;
-    if (this.disposed || this.page.hidden || !this.page.hasFocus()) { this.pause(); return; }
+    if (this.disposed || !isDocumentActive(this.page)) { this.pause(); return; }
     let pad: Gamepad | undefined;
-    try { pad = Array.from(this.owner.navigator.getGamepads?.() ?? []).find(value => value?.connected && value.mapping === "standard") ?? undefined; }
-    catch { /* Browser permissions can deny controller access. Keep the grant neutral. */ }
+    if (this.physicalInput) {
+      try {
+        pad = Array.from(this.owner.navigator.getGamepads?.() ?? [])
+          .find(value => value?.connected && value.mapping === "standard") ?? undefined;
+      } catch { /* Browser permissions can deny controller access. */ }
+    }
     if (this.index !== null && this.index !== pad?.index) this.input({ type: "gamepad-stop" });
     this.index = pad?.index ?? null; this.setConnected(Boolean(pad));
-    if (pad && this.touchReport) {
-      this.touchReport = null;
-      this.touchAxes.fill(0);
-    }
-    if ((pad || this.touchReport) && time >= this.nextReport) {
-      const interval = 1000 / 60;
-      this.nextReport = time + interval - ((time - this.nextReport) % interval);
-      // Repeat the complete current report so the native driver can enumerate
-      // a newly attached virtual device even when the player holds still.
-      this.input({ type: "gamepad", gamepad: pad ? gamepadReport(pad) : this.touchReport! });
+    if (pad && this.touchReport) this.clearVirtualSticks();
+    if (time >= this.nextReport) {
+      const report = pad ? gamepadReport(pad) : this.touchReport;
+      if (report) {
+        const interval = 1000 / 60;
+        this.nextReport = time + interval - ((time - this.nextReport) % interval);
+        // Repeat the complete current report so the native driver can enumerate
+        // a newly attached virtual device even when the player holds still.
+        this.input({ type: "gamepad", gamepad: report });
+      }
     }
     this.resume();
   };
@@ -106,6 +132,7 @@ export class RemoteGamepad {
   dispose(): void {
     this.disposed = true; this.pause();
     this.input({ type: "gamepad-stop" }); this.index = null;
+    this.owner.removeEventListener("piik-window-activity", this.visibility);
     this.owner.removeEventListener("blur", this.pause);
     this.owner.removeEventListener("focus", this.resume);
     this.owner.removeEventListener("gamepaddisconnected", this.disconnected);

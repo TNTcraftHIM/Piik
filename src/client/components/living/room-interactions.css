@@ -1,102 +1,24 @@
-.lr-room-interactions { position: relative; width: min(960px, 100%); margin: 0 auto; }
-.lr-interaction-navigation { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.lr-interaction-tabs { flex: 1; min-width: 0; }
-.lr-interaction-navigation > .lr-comic-tip-wrap { flex: none; }
-.lr-interaction-page { display: flex; flex: 1; flex-direction: column; min-height: min-content; }
-.lr-interaction-page[hidden] { display: none; }
-.lr-voice-history { position: relative; flex: 1; }
-.lr-interaction-voice-controls { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--control-edge); }
-.lr-interaction-couch { position: relative; }
-/* Keep one usable history row and the composer's intrinsic size. The panel body
-   scrolls when the on-screen keyboard leaves less room. */
-.lr-interaction-conversation { position: relative; display: flex; flex: 1; flex-direction: column; min-height: calc(var(--control-compact-size) + 32px); contain: size; }
-.lr-interaction-conversation[hidden] { display: none; }
-.lr-interaction-conversation .lr-reaction-flight { overflow: hidden; }
-.lr-interaction-back { flex: none; padding: 8px 0 0; }
-.lr-interaction-activity { position: absolute; z-index: 2; right: 4px; bottom: 8px; max-width: calc(100% - 8px); padding-top: 68px; pointer-events: none; --gift-arc: 30px; --gift-lift: 30px; }
-.lr-interaction-activity-people, .lr-interaction-activity-people > span { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.lr-interaction-activity-people { padding: 8px 12px; border: 1px solid var(--control-edge); border-radius: 18px; background: color-mix(in srgb, var(--paper) 96%, transparent); box-shadow: var(--control-shadow); }
-.lr-interaction-activity-people > span > svg { flex: none; color: var(--muted); }
-.lr-interaction-activity-person { display: grid; justify-items: center; gap: 4px; min-width: 0; width: 76px; }
-.lr-interaction-activity-person .lr-person { width: 28px; height: 34px; }
-.lr-interaction-activity-person > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
-.lr-couch-footer.has-action { gap: 4px; width: fit-content; margin: 0 auto; padding: 3px; background: var(--paper); border: 1px solid var(--control-edge); border-radius: 18px; color: var(--ink); }
-.lr-couch-footer.has-action .lr-couch-count { padding: 0 12px 0 9px; border: 0; border-right: 1px solid var(--control-edge); border-radius: 0; background: transparent; color: var(--muted); }
-.lr-interaction-chat-toggle { display: flex; position: relative; }
-.lr-interaction-unread { align-self: flex-start; margin: -4px 0 0 -8px; z-index: 1; min-width: 22px; padding: 2px 6px; border-radius: 20px; color: var(--action-ink); background: var(--action-deep); font: 700 11px var(--mono); text-align: center; }
-.lr-chat-compose { flex-shrink: 0; }
-.lr-chat-history { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.lr-chat-log { height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; padding: 16px 2px; }
-.lr-chat-latest { position: absolute; z-index: 6; bottom: 8px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px; min-height: 36px; max-width: calc(100% - 16px); padding: 6px 12px; border: 1px solid var(--control-edge); border-radius: 18px; background: var(--paper); color: var(--ink); box-shadow: var(--control-shadow); font-size: 12px; white-space: nowrap; }
-.lr-chat-latest:is(:hover, :focus-visible) { background: var(--control-hover); }
-.lr-chat-empty { display: grid; place-content: center; justify-items: center; gap: 10px; height: 100%; color: var(--muted); font-size: 13px; }
-.lr-chat-empty p { margin: 0; }
-.lr-chat-message { position: relative; display: flex; padding: 0 20px 0 46px; margin: 12px 0 0; }
-.lr-chat-message:first-child { margin-top: 0; }
-.lr-chat-message.is-self { justify-content: flex-end; padding: 0 46px 0 20px; }
-.lr-chat-message.is-continuation { margin-top: 4px; }
-.lr-chat-avatar { position: absolute; top: 1px; left: 0; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: inherit; }
-.lr-chat-avatar .lr-person { width: 28px; height: 34px; }
-.lr-chat-avatar > button { display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; transition: background-color 140ms ease; }
-.lr-chat-avatar > button:is(:hover, :focus-visible) { background: var(--control-hover); }
-.lr-chat-avatar > button:focus-visible { outline-offset: -3px; }
-.lr-chat-message.is-self .lr-chat-avatar { left: auto; right: 0; }
-.lr-chat-bubble { min-width: 0; }
-.lr-chat-author { display: block; margin: 0 4px 5px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.lr-chat-message.is-self .lr-chat-author { text-align: right; }
-.lr-chat-message p { padding: 9px 13px; margin: 0; border-radius: 4px 16px 16px; background: var(--wall); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; line-height: 1.6; }
-.lr-chat-message.is-self p { background: color-mix(in srgb, var(--action) 11%, var(--paper)); border-radius: 16px 4px 16px 16px; }
-.lr-chat-message.is-continuation p { border-radius: 16px; }
-.lr-chat-compose { margin-top: 12px; padding: 6px; border: 1px solid var(--control-edge); border-radius: 20px; background: var(--wall); }
-.lr-chat-compose:has(input:focus-visible) { outline: 3px solid var(--action); outline-offset: 2px; }
-.lr-chat-input-row { display: flex; align-items: center; gap: 6px; }
-.lr-chat-input-row > input { min-width: 0; flex: 1; width: 0; height: 44px; border: 0; outline: none; border-radius: 14px; padding: 0 10px; background: transparent; color: var(--ink); font-size: 16px; }
-.lr-chat-input-row .lr-btn { flex: none; }
-.lr-chat-tools { display: flex; align-items: center; gap: 2px; padding-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.lr-chat-tools .lr-btn { flex: none; }
-.lr-chat-tools .lr-chat-count { padding: 0 4px; }
-.lr-chat-compose[hidden] { display: none; }
-.lr-interaction-settings { flex: 1; padding-block: 4px 0; }
-.lr-chat-export { display: grid; justify-items: start; gap: 8px; }
-.lr-chat-export > p { margin: 0 0 6px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.lr-chat-count { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.lr-interaction-status { display: flex; flex: none; align-items: center; gap: 6px; min-height: 24px; margin-top: 6px; font-size: 11px; line-height: 1.5; color: var(--muted); }
-.lr-interaction-status > svg { flex: none; }
-.lr-person-menu { transform-origin: center bottom; }
-.lr-person-menu-body { flex: 1; padding-block: 12px 6px; }
 .lr-person-menu-target { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.lr-person-menu-name { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
-.lr-person-menu-name > span:last-child { flex: 1; min-width: 0; }
-.lr-person-menu-name .lr-comic-tip-wrap { width: 100%; min-width: 0; }
-.lr-person-menu-name small { display: block; color: var(--muted); font-size: 11px; line-height: 1.6; }
-.lr-person-menu-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
-.lr-person-menu-portrait { display: grid; place-items: center; width: 34px; height: 40px; flex: none; }
-.lr-person-menu-portrait .lr-person { width: 30px; height: 36px; }
-.lr-quick-reactions { position: fixed; inset: auto; width: 264px; max-width: calc(100vw - 16px); margin: 0; padding: 8px; border-radius: 18px; overflow: auto; overscroll-behavior: contain; }
+.lr-quick-reactions { position: fixed; inset: auto; width: 264px; max-width: calc(100vw - 16px); margin: 0; padding: 8px; overflow: auto; overscroll-behavior: contain; }
 .lr-quick-reactions.is-expanded { width: 288px; }
 .lr-quick-reactions-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.lr-quick-reactions-heading > .lr-person-menu-target { flex: 1; min-width: 0; margin: 0; }
+.lr-quick-reactions-heading > .lr-person-menu-target { display: block; flex: 1; min-width: 0; margin: 0; }
 .lr-quick-reactions:not(.is-expanded) .lr-person-menu-target { order: -1; }
 .lr-quick-reactions-heading > .lr-comic-tip-wrap { flex: none; }
-.lr-quick-reactions .lr-person-menu-portrait { width: 24px; height: 30px; }
-.lr-quick-reactions .lr-person-menu-portrait .lr-person { width: 20px; height: 26px; }
-.lr-reaction-grid { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; }
+.lr-reaction-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; justify-items: center; }
 .lr-reaction-grid.is-compact { display: flex; align-items: center; }
-.lr-reaction-grid button { min-width: 0; min-height: var(--control-compact-size); cursor: pointer; touch-action: manipulation; }
+.lr-reaction-grid > .lr-comic-tip-wrap { display: flex; align-items: center; justify-content: center; }
+.lr-reaction-grid.is-compact > .lr-comic-tip-wrap { flex: 1; }
+.lr-reaction-grid button { width: var(--control-compact-size); height: var(--control-compact-size); min-width: 0; cursor: pointer; touch-action: manipulation; }
 .lr-reaction-grid.is-compact button { flex: 1; width: var(--control-compact-size); height: var(--control-compact-size); margin: 0; padding: 0; }
-.lr-reaction-option { grid-column: span 2; padding: 4px 0; font-size: 26px; line-height: 1; }
-.lr-reaction-prop { grid-column: span 7; display: grid; place-items: center; height: auto; margin-top: 6px; padding: 6px 4px; gap: 4px; border-width: 1px; border-radius: 14px; background: var(--wall); font-size: 12px; font-weight: 600; line-height: 1.3; white-space: normal; text-wrap: balance; }
-.lr-reaction-prop > svg { width: 26px; height: 26px; }
+.lr-reaction-option { padding: 4px; font-size: 26px; line-height: 1; }
+.lr-reaction-option > svg { width: 32px; height: 32px; }
+.lr-reaction-option.is-prop { background: var(--wall); }
 .lr-reaction-grid button[aria-disabled="true"] { opacity: .4; cursor: default; }
-.lr-person-menu-details-hint { width: 100%; }
-.lr-person-menu-details { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px; margin-top: 8px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
-.lr-person-menu-details:is(:hover, :focus-visible) { background: var(--control-hover); color: var(--ink); }
-/* Theater keeps the same top-layer chat; the picture never changes size. */
-.lr-room.is-theater .lr-room-interactions { position: absolute; top: 12px; right: 12px; z-index: 5; width: auto; }
-.lr-room.is-theater .lr-room-interactions .lr-couch { display: block; width: auto; margin: 0; }
-.lr-room.is-theater .lr-interaction-couch :is(.lr-couch-seating, .lr-couch-count, .lr-reaction-flight) { display: none; }
 .lr-pawn[aria-expanded="true"] { background: color-mix(in srgb, var(--paper) 72%, transparent); border-radius: 18px; }
 .lr-reaction-flight { position: absolute; inset: 0; pointer-events: none; z-index: 5; overflow: visible; }
+.lr-reaction-flight[popover] { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; }
+.lr-reaction-content { --from-x: 18px; --from-y: -38px; --to-x: 18px; --to-y: 12px; --throw-direction: 1; }
 /* The path positions the center; percentage translation centers any glyph size. */
 .lr-reaction-projectile { position: absolute; left: 0; top: 0; display: flex; width: max-content; translate: -50% -50%; font-size: 30px; line-height: 1; animation: lr-reaction-flight var(--reaction-duration) ease-out both; }
 .lr-reaction-glyph { display: flex; animation: lr-reaction-wiggle var(--reaction-duration) ease-out both; }
@@ -129,10 +51,10 @@
 .lr-reaction-from > svg { flex: none; color: var(--muted); }
 .lr-reaction-body { transform-box: fill-box; transform-origin: center bottom; }
 @keyframes lr-reaction-flight {
-  0% { opacity: 0; transform: translate(var(--from-x), var(--from-y)) scale(.3); }
-  10% { opacity: 1; }
-  22% { transform: translate(calc((var(--from-x) + var(--to-x)) / 2), calc(min(var(--from-y), var(--to-y)) - 48px)) rotate(calc(-15deg * var(--throw-direction))) scale(1); }
-  32% { transform: translate(var(--to-x), var(--to-y)) rotate(calc(8deg * var(--throw-direction))) scale(1.12, .85); }
+  0% { opacity: 0; transform: translate(var(--to-x), var(--to-y)) rotate(calc(-60deg * var(--throw-direction))) scale(.45); }
+  7% { opacity: 1; }
+  18% { transform: translate(var(--to-x), var(--to-y)) rotate(calc(-12deg * var(--throw-direction))) scale(1.05); }
+  32% { transform: translate(var(--to-x), var(--to-y)) rotate(calc(8deg * var(--throw-direction))) scale(1); }
   44% { transform: translate(var(--to-x), calc(var(--to-y) - 31px)) scale(.85); }
   56%, 74% { opacity: 1; transform: translate(var(--to-x), calc(var(--to-y) - 23px)) scale(.75); }
   100% { opacity: 0; transform: translate(var(--to-x), calc(var(--to-y) - 29px)) scale(.65); }
@@ -178,17 +100,17 @@
   90%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) scale(1.1); }
 }
 @keyframes lr-reaction-impact {
-  0%, 31% { opacity: 0; transform: scale(.4); }
+  0%, 32% { opacity: 0; transform: scale(.4); }
   34% { opacity: .55; }
   48%, 100% { opacity: 0; transform: scale(1.6); }
 }
 @keyframes lr-reaction-squash {
-  0%, 28%, 58%, 100% { transform: none; }
+  0%, 32%, 58%, 100% { transform: none; }
   34% { transform: scale(1.35, .65) rotate(-8deg); }
   44% { transform: scale(.9, 1.1) rotate(6deg); }
 }
 @keyframes lr-reaction-plop {
-  0%, 28%, 64%, 100% { transform: none; }
+  0%, 32%, 64%, 100% { transform: none; }
   34% { transform: scale(1.2, .8); }
   43% { transform: rotate(-14deg); }
   53% { transform: rotate(9deg); }
@@ -204,7 +126,7 @@
   95%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) rotate(var(--spark-turn)); }
 }
 @keyframes lr-reaction-spark-impact {
-  0%, 31% { opacity: 0; transform: scale(0); }
+  0%, 32% { opacity: 0; transform: scale(0); }
   38% { opacity: .85; }
   72%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) rotate(var(--spark-turn)) scale(.6); }
 }

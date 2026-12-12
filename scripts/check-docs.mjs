@@ -18,8 +18,6 @@ const markdownFiles = repositoryFiles.filter((file) => file.endsWith(".md"));
 const failures = [];
 const warnings = [];
 const anchorCache = new Map();
-const guideReferences = new Set();
-const guideDirectory = resolve(root, "docs/assets/guide");
 
 const contextBudgetRemediation =
   "Move directory-specific rules to nested or path-scoped context, move " +
@@ -67,13 +65,10 @@ const topLevelContextBudgets = [
 const exactWarningBudgets = new Map([
   ["docs/README.md", [180, 16_000]],
   ["docs/deployment.md", [250, 20_000]],
-  ["docs/project-memory.md", [120, 12_000]],
   ["docs/status.md", [120, 12_000]],
   ["docs/todo.md", [160, 16_000]],
-  ["docs/standards/README.md", [180, 16_000]],
-  ...["rooms-access", "routing-transport", "media-quality", "presentation-lifecycle"]
-    .map((name) => [`docs/standards/${name}.md`, [180, 16_000]]),
-  ...["configuration", "engineering", "naming", "versioning"]
+  ["docs/standards/remote-control.md", [180, 16_000]],
+  ...["engineering", "media-quality", "naming", "versioning"]
     .map((name) => [`docs/standards/${name}.md`, [250, 20_000]]),
 ]);
 const prefixWarningBudgets = [
@@ -105,15 +100,6 @@ checkTopLevelContextBudgets();
 if (warnings.length > 0) {
   process.stderr.write(`${warnings.map((warning) => `warning: ${warning}`).join("\n")}\n`);
 }
-const generated = new Set(execFileSync(process.execPath, [resolve(root, "scripts/update-guide-images.mjs"), "--list"],
-  { encoding: "utf8" }).trim().split(/\r?\n/u).filter(Boolean));
-for (const path of guideReferences) {
-  if (!generated.has(path)) failures.push(`Guide screenshot missing from generator: ${relative(root, path)}`);
-}
-for (const path of generated) {
-  if (!guideReferences.has(path)) failures.push(`Generated screenshot missing from guides: ${relative(root, path)}`);
-}
-
 if (failures.length > 0) {
   process.stderr.write(`${failures.join("\n")}\n`);
   process.exit(1);
@@ -214,9 +200,6 @@ function checkLink(file, sourcePath, raw) {
       ? resolve(root, `.${pathText}`)
       : resolve(dirname(sourcePath), pathText)
     : sourcePath;
-  if (file.startsWith("docs/guide/") && dirname(targetPath) === guideDirectory && extname(targetPath) === ".png") {
-    guideReferences.add(targetPath);
-  }
   const repoRelative = relative(root, targetPath);
   if (repoRelative === ".." || repoRelative.startsWith(`..${sep}`)) {
     failures.push(`${file}: link leaves repository: ${target}`);

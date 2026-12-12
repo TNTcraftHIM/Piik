@@ -1,156 +1,90 @@
-# Your first Piik room
+# Get started with Piik
 
 English · [简体中文](./getting-started.zh-CN.md) · [Documentation](./README.md)
 
-- [Watch a friend’s screen](#join-a-friends-room)
-- [Share from your browser](#share-your-screen-in-a-browser) or [share with Piik App](#share-with-piik-app)
+Open a friend's room in your browser, or share from a room of your own with Piik App. Here's how to get started.
 
 ## Join a friend's room
 
-1. Open the invitation link your friend sent in a browser on your phone or computer. You can watch without installing Piik App or creating an account.
-2. If Piik asks for a **Site passphrase** as soon as you open the link, ask your friend for the passphrase for that site. If the room shows **Enter room password**, select it, enter the password for that room and select **Join**. An invitation with **Skip passwords** takes you straight to the room.
-3. If you see a **Play** button on your friend’s picture, select it. Tap the picture or move your pointer over it for [playback controls](./sharing.md#playback-controls).
+1. Open your friend’s room link in your browser.
+2. If Piik asks for a room password, enter the password your friend gave you.
+3. When someone shares a picture, select **Watch** beside it. If the browser pauses playback, select **Play on this device**.
 
-If you received only a four-digit room code, ask your friend for their Piik site address. Open that address, enter the **Site passphrase** if prompted, then select **Join a room**. Enter the four digits and select the arrow. If the room requires a password, ask your friend for it. For an invitation-only room, ask for the full invitation link.
+If your friend sent a channel address, select a room from **Rooms**.
 
-![Four room-code boxes and the arrow that submits the code.](../assets/guide/join-code.en.png#gh-light-mode-only)
-![Four room-code boxes and the arrow that submits the code.](../assets/guide/join-code.en.dark.png#gh-dark-mode-only)
-
-![The Enter room password control opens a password field and a Join button.](../assets/guide/join-password.en.png#gh-light-mode-only)
-![The Enter room password control opens a password field and a Join button.](../assets/guide/join-password.en.dark.png#gh-dark-mode-only)
-
-[Get help joining or watching](./troubleshooting.md#common-problems).
-
-<a id="use-piik-online"></a>
-
-## Share your screen in a browser
-
-1. Open [demo.piik.tv](https://demo.piik.tv) in your browser. You can share without an account or download.
-2. Select **Start sharing**. Choose **Browser** to share a screen, window, or tab, or **Camera** to share your camera. Pick what you want viewers to see and enable audio if the picker offers it.
-3. When your picture appears, select **Copy** under **Admission** and send the invitation to your friends. If a friend is nearby, open the **QR code** beside the link for them to scan.
-4. Keep the sharing tab open while friends watch. Select **Stop sharing** when you’re done.
-
-For iPhone or iPad, see [screen sharing in Safari](./sharing.md#iphone-and-ipad-screen-sharing). If you can’t start sharing, see [sharing troubleshooting](./troubleshooting.md#starting-a-share).
-
-![Copy appears above the sample invitation, its QR code button and the Skip passwords switch.](../assets/guide/invite-copy.en.png#gh-light-mode-only)
-![Copy appears above the sample invitation, its QR code button and the Skip passwords switch.](../assets/guide/invite-copy.en.dark.png#gh-dark-mode-only)
-
-![The invitation QR code opens in a small panel. Ask your friend to scan the code from your own room.](../assets/guide/invite-qr.en.png#gh-light-mode-only)
-![The invitation QR code opens in a small panel. Ask your friend to scan the code from your own room.](../assets/guide/invite-qr.en.dark.png#gh-dark-mode-only)
+You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
 ## Share with Piik App
 
-On iPhone or iPad, [use Piik in Safari](#share-your-screen-in-a-browser).
+1. Get Piik App from the [Piik homepage](https://piik.tv/#download).
+   - **Windows.** Extract the entire download, then open `piik-app.exe`.
+   - **macOS.** Extract the download, then open `Piik App.app`. If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooting.md#if-macos-blocks-piik-app).
+   - **Linux.** Extract the entire download, then run `./piik-app`.
+   - **Android.** Install the APK, then open Piik App.
+2. In Piik App, select **Start**.
+3. Select **Create your first room**. Piik opens its invitation.
+4. When the link appears, select **Copy room link**, send it to your friends, then close the invitation.
+5. In the room, select **Start sharing**, then choose a window or screen. If the picker offers a sound option, you can include its sound.
 
-1. Download **Piik App** for your platform from
-   [GitHub Releases](https://github.com/TNTcraftHIM/Piik/releases) or the
-   [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases). On Android phones and tablets,
-   install the APK directly. On a computer,
-   extract the whole archive and keep its directory structure intact.
-2. Open `piik-app.exe` on Windows, `Piik App.app` on macOS, or `./piik-app` on Linux.
-   On Android phones and tablets, open Piik after installation. The launcher opens in your system browser.
-3. Choose **Public invite** for friends outside your local network, then select
-   **Open Piik**. Other modes are explained below.
-4. Choose **Start sharing**, then select **Browser**, **Camera**, **Apps / Windows**, or
-   **Screens** as available. Choose what friends should see and turn on sound if you want them to hear it.
-5. Select **Copy** beside the invitation link and send it to your friends. Keep both the App and sharing tab open.
+Friends can select **Watch** when they see your share in the room.
 
-![App source selector with Browser, Camera, Apps / Windows and Screens tabs, window previews and source-audio controls.](../assets/guide/share-source.en.png#gh-light-mode-only)
-![App source selector with Browser, Camera, Apps / Windows and Screens tabs, window previews and source-audio controls.](../assets/guide/share-source.en.dark.png#gh-dark-mode-only)
+**Note:** If your channel is already running, select **Continue**. To invite people to a room you already use, open it and select the invitation button beside the room title.
 
-If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooting.md#macos-blocks-first-launch).
+Keep Piik App open while friends are in the room. Your rooms and chat history are there when you start it again. If friends can’t get in with the old link, send them a fresh room link.
 
-<details>
-<summary>Which download should I choose?</summary>
+## Invite friends
 
-| Filename contains | Platform |
-| --- | --- |
-| `windows-amd64` | Windows x64 |
-| `darwin-arm64` | Apple silicon; native capture requires macOS 13+ |
-| `darwin-amd64` | Intel Mac; native capture requires macOS 13+ |
-| `linux-amd64` | Linux x64 |
-| `linux-arm64` | Linux ARM64 |
-| `android-universal` | Android 10+; ARM64 and x64 in one APK |
+Open the invitation beside the room title. If Piik is preparing a public address, wait for the link to appear.
 
-Linux native capture also needs [system components](../../native/capture/linux/README.md).
-See the [App guide](../../cmd/piik-app/README.md) for package and runtime details.
+- **Send a room link.** Select **Copy room link**, then send it to your friends.
+- **Invite someone next to you.** Ask them to scan the QR code in the invitation.
+- **Invite someone to a private room you own.** If needed, select **Generate password-free invitation**, then select **Copy password-free invitation**.
+- **Ask people to enter the room password.** In a room with a password, select **Password-required link**. Send the password separately.
+- **Make old password-free invitations stop working.** Expand **Reset room invitation**, then select **Confirm invitation reset**. People already admitted keep access.
 
-</details>
+## Other setups
+
+### Share from an existing channel
+
+1. Open your group’s channel in a browser.
+2. Select a room. If you have permission to create one, **Create room** opens its settings. The hosting note tells you where it will run.
+3. Select **Start sharing**.
+4. Under **Browser**, select **Share a screen**.
+5. In the browser’s picker, select the source you want to share.
+
+Browser capture requires HTTPS or localhost. For App sources, connect the channel to your App.
+
+### Use App with an existing channel
+
+1. Open Piik App on this device.
+2. On the channel page, select **Connect App** at the top right. If the browser requests local-network access, allow it to find the App.
+3. If **Open App page** appears, select it.
+4. Check the web address on the approval page. Select **Allow access** if you trust that address to use your App.
+5. Return to the room. **Start sharing** now includes the App sources available on this device.
+
+Access applies to the exact web address. The channel at an approved address can host rooms in App and control its webpage player, including media you sign in to view. To review access, open **My channels** in the launcher and select the channel’s details. Connecting App leaves existing rooms with their current host.
 
 ### Choose an App mode
 
-![The App mode selector: Public invite is selected; Local room is the alternative.](../assets/guide/app-modes.en.png#gh-light-mode-only)
-![The App mode selector: Public invite is selected; Local room is the alternative.](../assets/guide/app-modes.en.dark.png#gh-dark-mode-only)
+On the launcher, select **Change settings** before starting your channel. **Public address** with **Automatic** gives you a temporary address for friends on other networks. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
 
-- **Public invite:** send a temporary web link to friends elsewhere. It needs
-  Internet access and lasts until you close the App.
-- **Local room:** friends are on the same LAN or virtual LAN. Your computer
-  must be reachable from theirs. If needed, expand **Local invitation address**
-  and select the network interface your friends use.
+If a friend sees a certificate warning on the LAN, use **Local connection details** on the launcher to [verify the certificate fingerprint](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning).
 
-For Local room and Public invite, expand **Site passphrase** to set an optional
-access passphrase.
-If your browser shows a warning, check with the host before opening the local invitation. [How to check a local invitation](./troubleshooting.md#local-https-certificate-warning)
+### Use an existing public address
 
-<details>
-<summary>Return to the launcher or change mode</summary>
+Use your own HTTPS address when you already have a domain and reverse proxy. Keep Piik App and the proxy running while friends use the room. See [Use an existing public address](./network.md#use-an-existing-public-address).
 
-Once the room service starts, click the connected **App** button at the top right
-to return to the launcher, manage site access or reopen the room. The App terminal
-also keeps an **App launcher** address. To change between Local room and Public
-invite, close and reopen the App, then choose again. This ends the previous room
-and generates a new public-invitation address.
+## Version compatibility and upgrades
 
-</details>
+If you only use a browser, open your friend's latest invitation. For public releases, **the App and channel must use the same major version**. Compare the first number in each version. Minor updates can happen independently.
 
-### Use App with an existing site
+On the channel page, open **More options** or **Help** to find the **Piik Web** version. On the launcher, open **More options** to find the **Piik App** version. Older Apps show it at the bottom of the launcher.
 
-1. Keep Piik App running and open the Piik site in your browser. Enter its site
-   passphrase if asked; [Piik online](https://demo.piik.tv) needs no site passphrase.
-   No room mode needs to be selected in the App launcher.
-2. Click **App** at the top. Allow local-network access if the browser asks.
-   When App is found, choose **Open App page**.
-3. Check the site address on the local confirmation page, then choose **Allow access**.
-4. Return to the site, choose **Start sharing**, then **Apps / Windows** or **Screens**.
-   Select a source and send the new room invitation to your friends.
+- **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases).
+- **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end shares and calls. Updates within a major version can use the same data directory. For a new major version, keep the old program and data, follow the release notes and test the channel before inviting friends.
 
-You can also choose **Connect Piik App** inside the **Start sharing** source
-selector; its list updates as soon as the connection completes.
-If connection fails, the App button offers **Retry** and **Download App**.
-You can still share and watch in your browser.
+## Want to learn more?
 
-Manage [approved sites and the startup favorite](../../cmd/piik-app/README.md#approved-site)
-in the App launcher. If video cannot connect, use the [network guide](./network.md).
-
-### Upgrading
-
-App and site must use the same major version; **2.x and 1.x cannot be used together**.
-To replace App or update a group's site, follow the [upgrade steps](../../cmd/piik-app/README.md#upgrading).
-
-## Share from an existing site
-
-Use an HTTPS Piik site provided by your group or administrator.
-To run your own site, follow [self-hosting](../operations/self-hosting.md).
-
-1. Open your group's Piik site. Enter its site passphrase if asked.
-2. Choose **Start sharing**, then **Browser** to select a screen, window or tab,
-   or **Camera** where your computer or phone browser supports it.
-   Enable source audio if the picker offers it.
-3. When the preview shows your picture, select **Copy** under **Admission** and send the invitation to your friends.
-4. Keep the sharing tab open. Use **Pause sharing**, **Switch source**, or
-   **Stop sharing** when you need them.
-
-Screen capture requires an HTTPS site or `localhost`. The sources and audio
-offered by the picker depend on your browser and operating system.
-Invitation links grant access to that room; share them with the people you want there.
-
-To use App capture on that same site, follow [Use App with an existing site](#use-app-with-an-existing-site).
-The site manages rooms and invitations; the App supplies native capture.
-If the site can relay video for viewers who cannot connect directly, turn off **Privacy mode** before
-sharing to allow that option.
-
-## Next steps
-
-- [Sharing and playback](./sharing.md): picture settings, camera inputs and source sound.
-- [Chat, voice and remote control](./room-tools.md): talk, react or let a friend take control.
-- [Troubleshooting](./troubleshooting.md): start from the symptom you see.
+- [Share a window and include its sound](./sharing.md)
+- [Chat, share files and join voice](./room-tools.md)
+- [Troubleshoot a picture that does not appear](./troubleshooting.md#if-you-cant-watch-a-shared-picture)

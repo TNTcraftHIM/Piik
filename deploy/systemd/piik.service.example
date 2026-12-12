@@ -1,5 +1,5 @@
 [Unit]
-Description=Piik web, signaling, STUN and SFU application
+Description=Piik rooms, Web interface and media forwarding
 After=network-online.target
 Wants=network-online.target
 
@@ -7,18 +7,18 @@ Wants=network-online.target
 Type=simple
 User=piik
 Group=piik
-WorkingDirectory=/opt/piik/current
-Environment=PIIK_ENV=production
-Environment=ROOM_DATABASE_PATH=/var/lib/piik/rooms.sqlite
-EnvironmentFile=/etc/piik/piik.env
-ExecStart=/opt/piik/current/piik-server
+WorkingDirectory=/opt/piik3/current
+Environment=PIIK_PORT=8787
+Environment=PIIK_DATA_DIR=/var/lib/piik3
+EnvironmentFile=/etc/piik3/piik.env
+ExecStart=/opt/piik3/current/piik-server
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=20s
 UMask=0077
-StateDirectory=piik
+StateDirectory=piik3
 StateDirectoryMode=0700
-LogsDirectory=piik
+LogsDirectory=piik3
 LogsDirectoryMode=0700
 
 NoNewPrivileges=true
@@ -32,7 +32,7 @@ ProtectKernelLogs=true
 ProtectControlGroups=true
 ProtectClock=true
 ProtectHostname=true
-# Pion uses Go's net.Interfaces, which queries Linux through NETLINK_ROUTE.
+# Native interface discovery queries Linux through NETLINK_ROUTE.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=true
 RestrictRealtime=true

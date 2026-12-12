@@ -1,6 +1,6 @@
+import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { createServer, type Server } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
-import { NATIVE_CLIENT_PROTOCOL } from "../src/client/native/wire";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "../src/client/native/discovery-ports";
 
 const servers: Server[] = [];
@@ -13,18 +13,15 @@ afterEach(async () => {
   vi.resetModules();
 });
 
-async function runtime(delay: number) {
-  const requests: string[] = [];
+async function runtime(capabilities: { pagePlayer?: boolean; externalScreenInputAvailable?: boolean }, respondAfter?: Promise<void>) {
   for (let port = NATIVE_CLIENT_PORT_END; port >= NATIVE_CLIENT_PORT_START; port--) {
-    const server = createServer((request, response) => {
-      requests.push(request.url!);
-      setTimeout(() => {
-        response.setHeader("Content-Type", "application/json");
-        response.end(JSON.stringify({ protocol: NATIVE_CLIENT_PROTOCOL, service: "piik-client",
-          port, instanceToken: "a".repeat(43), nativeMedia: { video: true },
-          ...(request.url === "/connect-discovery" ? { connectURL: `http://127.0.0.1:${port}/client` } : {}),
-        }));
-      }, delay);
+    const server = createServer(async (request, response) => {
+      await respondAfter;
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ ...PRODUCT_VERSION, service: "piik-app",
+        port, token: "fixture-token", ...(request.url === "/health" ? capabilities : {}),
+        ...(request.url === "/connect-discovery" ? { connectURL: `http://127.0.0.1:${port}/app` } : {}),
+      }));
     });
     try {
       await new Promise<void>((resolve, reject) => {
@@ -32,7 +29,7 @@ async function runtime(delay: number) {
         server.listen(port, "127.0.0.1", resolve);
       });
       servers.push(server);
-      return { server, port, requests };
+      return { server, port };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
     }
@@ -41,19 +38,23 @@ async function runtime(delay: number) {
 }
 
 it("selects the launched runtime over a faster resident App and never substitutes it after exit", async () => {
-  const old = await runtime(0);
-  const selected = await runtime(30);
+  let allowSelectedResponse!: () => void;
+  const selectedResponse = new Promise<void>(resolve => { allowSelectedResponse = resolve; });
+  const old = await runtime({ externalScreenInputAvailable: false });
+  const selected = await runtime({ pagePlayer: false, externalScreenInputAvailable: true }, selectedResponse);
   const fetchHTTP = globalThis.fetch;
+  const requestedPorts: number[] = [];
   // Keep the real HTTP fixtures independent of Apps already running locally.
   vi.stubGlobal("fetch", ((input, init) => {
     const port = Number(new URL(String(input)).port);
+    requestedPorts.push(port);
     return port === old.port || port === selected.port
       ? fetchHTTP(input, init)
       : Promise.reject(new TypeError("Not this test's runtime"));
   }) as typeof fetch);
   const saved = new Map<string, string>();
   const tabSaved = new Map<string, string>();
-  const page = Object.assign(new EventTarget(), {
+  const page = {
     location: new URL("http://127.0.0.1:8787/"), setTimeout, clearTimeout,
     localStorage: { getItem: (key: string) => saved.get(key) ?? null,
       setItem: (key: string, value: string) => { saved.set(key, value); } },
@@ -63,56 +64,51 @@ it("selects the launched runtime over a faster resident App and never substitute
     history: { state: null, replaceState: (_state: unknown, _unused: string, value: string) => {
       page.location = new URL(value, page.location);
     } },
-  });
+  };
   vi.stubGlobal("window", page);
-  const { discoverNativeHealth, discoverNativeConnect } = await import("../src/client/native/client");
-  const { activateClient, takeClientLaunchBootstrap, clientRuntimePort } = await import("../src/client/lib/session");
-  // Both actual HTTP stubs are discoverable; the older one responds first.
-  await expect(discoverNativeHealth()).resolves.toMatchObject({ port: old.port });
-  old.requests.length = 0;
-  await expect(discoverNativeHealth({ port: selected.port })).resolves.toMatchObject({ port: selected.port });
-  expect(old.requests).toEqual([]);
-  activateClient(selected.port);
-  await expect(discoverNativeHealth()).resolves.toMatchObject({ port: selected.port });
-  expect(old.requests).toEqual([]);
-  expect([...tabSaved.values()]).toEqual([String(selected.port)]);
-  page.location.search = `?piik-client-port=${selected.port}`;
-  page.location.hash = "piik-client=1";
+  const { discoverChannelAppHealth, channelAppDiscovery } = await import("../src/client/channel/app-link");
+  const { takeClientLaunchBootstrap, clientRuntimePort } = await import("../src/client/lib/app-launch");
+  // Let the resident App answer the unbound scan before releasing the launched App.
+  const residentHealth = await discoverChannelAppHealth().finally(allowSelectedResponse);
+  expect(residentHealth).toMatchObject({ port: old.port });
+  expect(requestedPorts).toContain(selected.port);
+  page.location.search = `?piik-app-port=${selected.port}`;
+  page.location.hash = "piik-app=1";
   takeClientLaunchBootstrap();
-  old.requests.length = 0;
-  await expect(discoverNativeHealth()).resolves.toMatchObject({ port: selected.port });
-  await expect(discoverNativeConnect()).resolves.toEqual({ port: selected.port,
-    url: new URL(`http://127.0.0.1:${selected.port}/client?site=http%3A%2F%2F127.0.0.1%3A8787`),
-  });
-  expect(old.requests).toEqual([]);
+  requestedPorts.length = 0;
+  // Another local client can probe the same listening port during this assertion.
+  await (await fetchHTTP(`http://127.0.0.1:${old.port}/connect-discovery`)).text();
+  await expect(discoverChannelAppHealth()).resolves.toMatchObject({ port: selected.port, pagePlayer: false, externalScreenInputAvailable: true });
+  await expect(channelAppDiscovery.connect()).resolves.toContain(`127.0.0.1:${selected.port}/app?`);
+  expect(requestedPorts).not.toContain(old.port);
   expect(page.location.href).toBe("http://127.0.0.1:8787/");
-  expect([...saved.keys()]).toEqual(["piik:client-launch:v1"]);
+  expect([...saved.keys()]).toEqual(["piik:app-launch:v1"]);
   expect([...tabSaved.values()]).toEqual([String(selected.port)]);
   takeClientLaunchBootstrap(); // Consuming an already-clean URL keeps this page's affinity.
   expect(clientRuntimePort()).toBe(selected.port);
   await new Promise<void>(resolve => { selected.server.close(() => resolve()); selected.server.closeAllConnections(); });
-  await expect(discoverNativeHealth()).resolves.toBeNull();
-  await expect(discoverNativeConnect()).resolves.toBeNull();
-  expect(old.requests).toEqual([]);
+  await expect(discoverChannelAppHealth()).resolves.toBeNull();
+  await expect(channelAppDiscovery.connect()).resolves.toBeNull();
+  expect(requestedPorts).not.toContain(old.port);
   vi.resetModules();
-  const reloaded = await import("../src/client/lib/session");
+  const reloaded = await import("../src/client/lib/app-launch");
   reloaded.takeClientLaunchBootstrap();
   expect(reloaded.clientRuntimePort()).toBe(selected.port);
   expect(reloaded.isClientActivated()).toBe(true);
-  const reloadedDiscovery = await import("../src/client/native/client");
-  await expect(reloadedDiscovery.discoverNativeHealth()).resolves.toBeNull();
-  expect(old.requests).toEqual([]);
+  const reloadedDiscovery = await import("../src/client/channel/app-link");
+  await expect(reloadedDiscovery.discoverChannelAppHealth()).resolves.toBeNull();
+  expect(requestedPorts).not.toContain(old.port);
   // A new explicit launch replaces this tab's previous selection.
-  page.location.search = `?piik-client-port=${old.port}`;
-  page.location.hash = "piik-client=1";
+  page.location.search = `?piik-app-port=${old.port}`;
+  page.location.hash = "piik-app=1";
   reloaded.takeClientLaunchBootstrap();
   expect(reloaded.clientRuntimePort()).toBe(old.port);
   expect([...tabSaved.values()]).toEqual([String(old.port)]);
   // A fresh tab shares activation preference, but has its own session storage.
   vi.stubGlobal("window", { ...page, sessionStorage: { getItem: () => null } });
   vi.resetModules();
-  const freshTab = await import("../src/client/lib/session");
+  const freshTab = await import("../src/client/lib/app-launch");
   expect(freshTab.clientRuntimePort()).toBeNull();
-  const freshDiscovery = await import("../src/client/native/client");
-  await expect(freshDiscovery.discoverNativeHealth()).resolves.toMatchObject({ port: old.port });
+  const freshDiscovery = await import("../src/client/channel/app-link");
+  await expect(freshDiscovery.discoverChannelAppHealth()).resolves.toMatchObject({ port: old.port });
 });

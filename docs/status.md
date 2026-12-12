@@ -1,113 +1,84 @@
 # Current Status
 
-Last updated: 2026-11-06
+Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
+[verification status](./verification-status.md).
 
-This is the compact execution/deployment index. Product modules own behavior,
-[verification status](./verification-status.md) summarizes material evidence limits,
-and Git/PRs own completed history.
+## 3.0
+
+Server, Native and Browser/WASM share one Rust core and one Web UI.
+[Architecture](./adr/0016-shared-rust-core.md)
+
+The channel owns identity and room discovery.
+[Naming](./standards/naming.md) The room writer runs on the creator's
+device in a lightweight channel, which an App starts, or on the Server for a
+hosted channel. The public Demo profile admits guest-created rooms by
+invitation. [Hosting and moderation](./research/server-hosting-plan.md)
+
+Conversation reaches the room writer through the channel's signaling WebSocket. Each screen,
+voice source, attachment source and forwarded webpage source uses its own delivery
+paths on authorized connections. Server forwarding uses the Server's Native
+endpoint for eligible traffic in rooms that allow it. A channel can require it
+for screen, voice and byte delivery between participants.
+[Network model](./research/channel-network-design.md) ·
+[Forwarding](./research/channel-forwarding-plan.md)
+
+An attachment's uploader supplies its original under their own identity;
+currently the uploader's browser page holds and serves the original, while an
+approved linked Native helper relays live transfers without originating a
+readable file yet ([TODO](./todo.md)). Recipients keep their own downloaded
+copies for local use; they do not supply those copies to other members. Live
+relay remains separate from original-file ownership.
+[Attachments](./research/channel-storage-and-identity.md)
+
+Automatic screen admission uses current RTC estimates across the participant's
+rooms. Approved linked runtimes share startup copies and one additional-copy
+check, using an active member's reference when the sender has none.
+The shared connection pool grows after activity and repair
+requests and retains confirmed pairs for reuse. A playing branch can compare
+an admitted nearer parent and move after receiver proof. Sustained sender-side
+limitation can also open a comparison with another participant. Browser and
+Native encoder observations follow their actual encoding lifetimes. A controlled
+intermediate-relay bottleneck improved after such a move. A shared-uplink control
+retired the duplicate source copy while both viewers continued presenting;
+difficult-network acceptance remains open.
+[Topology decision](./adr/0018-quiet-topology-improvement.md)
+
+Browser rooms are stored in IndexedDB through WASM and Native rooms in SQLite.
+A person can have separate Browser and App endpoints. App hosting follows the
+Native process and Browser hosting follows its page: connecting an App leaves
+existing Browser rooms in their pages.
+[Data model](./research/channel-storage-and-identity.md) ·
+[App link](../crates/server/README.md#local-app-link)
+
+The Windows and Android Apps use the shared interface in a system WebView and
+also support a Browser entry. [Desktop runtime](./research/cross-platform-client-runtime.md#30-system-webview-client-evaluation)
+The [Server/App reference](../crates/server/README.md),
+[Native reference](../crates/native/README.md) and
+[Android runtime](../mobile/README.md) cover platform setup and use.
 
 ## Accepted Release Contract
 
-- The 2.0 release boundary uses Browser/server v24, Native control v10 and
-  capture v7. App and Site must upgrade together; 1.x cannot participate in a
-  2.0 session. SQLite schema 2 is unchanged.
-  [Versioning](./standards/versioning.md#public-compatibility-promise) owns
-  compatibility between published Web/App/Server versions.
-- Hosted Server defaults to SQLite schema 2. Room authority has no inactivity
-  expiry by default; replacement/deletion or grant rotation/revocation ends the
-  corresponding authority. Explicit memory mode and App Local end rooms at
-  process exit. Site access retains its separate 24-hour idle lifetime within
-  one service run; service restart requires site-password entry again.
-- Camera sharing and room voice are accepted product features. Source audio
-  follows the picture; room voice owns conversation microphones under the
-  same route controller. Optional Host commentary belongs to the share's audio
-  and has separate activation.
-  Device selection and sharing settings keep their owners. The
-  [capture assessment](./research/camera-and-microphone.md) owns platform behavior
-  and platform limits.
+Published 2.x compatibility is owned by the
+[maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/status.md#accepted-release-contract)
+and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
+The [3.0 versioning standard](./standards/versioning.md) defines the product-version
+handshake and compatibility baseline. [GitHub Releases](https://github.com/TNTcraftHIM/Piik/releases)
+lists published versions and packages.
 
 ## Accepted Interaction Phase
 
-Text chat, reactions, room voice and attended remote control are accepted product
-features. They use existing room authority and the shared route controller;
-picture, voice and input grants retain their separate lifetimes. The
-[room-interaction design](./research/room-interactions.md) records the design;
-[product standards](./standards/README.md) own current behavior.
-Release artifacts and operator records own delivery completion.
-
-## Current Work
-
-Room and personal relay limits preserve published compatibility and the existing
-routing owner;
-the [capacity contract](./standards/routing-transport.md#endpoint-and-server-capacity)
-defines the two setting scopes. Release artifacts and deployment records own
-delivery status.
-New release feedback has reopened Windows capture termination and
-Browser motion-sharing cadence investigations. Device-loss recovery now retains
-the active media session; the original termination triggers remain under
-investigation. Isolated 3.0 work
-proceeds from the accepted semantic model rather than a mechanical translation
-of the current implementation.
-[TODO](./todo.md) is the only unfinished-work ledger; Git and PRs own
-completed fixes. [Verification status](./verification-status.md) owns material
-acceptance and platform boundaries.
-
-The Android system-browser App shares the desktop Web UI and Go core,
-including Local/public-link rooms, Site approval, native screen capture and room
-voice. Its universal APK covers ARM64 and x64 through the shared release pipeline;
-[device evidence](./verification-status.md#device-evidence-boundary) and
-[remaining work](./todo.md) retain their existing owners. iOS remains separate.
-
-Room voice, shared keyboard/mouse and optional Windows virtual gamepads use the
-normal App/Web interfaces. App packages contain no optional input SDK or driver.
-Linux uinput has an isolated kernel check; desktop permission and game-recognition
-coverage is pending. macOS virtual HID needs an Apple entitlement and physical
-build/runtime checks. The [input assessment](./research/room-interactions.md#remote-co-play)
-owns platform details.
-
-App Local invitations use HTTPS on the selected LAN address, with a loopback
-entry for the Host. Hosted Server supports direct HTTPS with temporary or
-operator-supplied certificates. The [HTTPS runbook](./operations/self-hosting.md)
-owns setup. Virtual LANs and frp use the existing room and UDP media paths.
-The website uses the selected bilingual film A, loaded on demand with shared
-product playback controls and a persistent final card.
-
-Optional coordinated Native UDP preparation augments the existing retry owner.
-The [network laboratory](./research/network-lab.md) covers all Browser/App
-pairings, recovery, SFU policies and successful two-App preparation through
-sequential kernel NAT. These results do not establish a public success rate.
-Magicsock integration is not planned; its [controlled comparison](./research/nat-traversal.md#integration-cost-and-recovery-controls)
-records the technical basis.
-
-The [media assessment](./research/native-client-media.md#media-capability-extension-assessment)
-owns bounded output and live-control evidence. Additional codecs, surround
-delivery and end-to-end HDR remain outside the published phase.
+The 3.0 shared UI brings conversations, files, screen sharing, selective
+watching, room voice and attended input into the same room. Full and Minimal
+share one room layout and activity lifecycle. Full is the default.
+[Interaction design](./research/room-interactions.md#workspace-hierarchy)
 
 ## Deployment
 
-The immutable release descriptor, runtime `REVISION` and operator deployment
-record own exact identity and postflight results.
+The [Server/App reference](../crates/server/README.md) covers runtime setup.
+[Deployment](./deployment.md) covers packaging and rollout.
 
-The private deployment uses one Go process for Web, room authority/signaling,
-STUN and optional SFU, with nginx for HTTPS. The
-[self-hosting runbook](./operations/self-hosting.md) owns listeners and network
-configuration.
+## 3.0 Internal Beta
 
-The separate US [public demo](https://demo.piik.tv) is deployed with open site
-entry, persistent room authority and P2P-only media. Cloudflare fronts HTTP/WSS
-and caches static bundles; STUN uses a separate DNS-only hostname. Caddy owns
-origin HTTPS, and the standard systemd service runs the published Server package.
-Demo expires rooms after one hour without authenticated participants; the private
-deployment retains the default of no expiry. The operator record owns exact
-identity and postflight evidence. `piik.tv` runs on GitHub Pages behind
-Cloudflare; website delivery includes a bilingual documentation center built
-from repository guides.
-
-GitHub owns original Server and App packages; AtomGit mirrors them without
-rebuilding and verifies anonymous downloads against their checksums. Server
-packages cover Linux x64/ARM64 and Windows x64; Docker images are Linux-only.
-App packages cover Windows x64 and macOS/Linux x64/ARM64.
-Accepted product changes publish through the release workflow; standalone
-website/documentation changes deploy the site without creating App/Server
-versions. [Versioning](./standards/versioning.md) owns release identity, notes,
-compatibility and mirror publication.
+Windows x64 upgrade checks used beta.154 at `8bcf15adc`. The matched
+Windows x64 App, Linux x64 Server and Android checks used beta.150 at
+`36e42e875`. See [verification status](./verification-status.md) for coverage.

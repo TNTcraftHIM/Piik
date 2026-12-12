@@ -1,6 +1,6 @@
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import type { BrowserEncodingOutput } from "./browser-encoding-output";
-import type { QualityProfile } from "./quality";
+import type { VideoSenderProfile } from "./quality";
 
 export type Observation = { width: number; height: number; fps: number; bitrate: number; reason: string | null };
 type Output = ReturnType<BrowserEncodingOutput["snapshot"]>;
@@ -8,18 +8,26 @@ type Output = ReturnType<BrowserEncodingOutput["snapshot"]>;
 const normalizeFmtp = (value = "") => value.split(";").map((part) => part.trim().toLowerCase()).filter(Boolean).sort().join(";");
 export const codecIdentity = (codec: RTCRtpCodec) => `${codec.mimeType.toLowerCase()}/${codec.clockRate}/${normalizeFmtp(codec.sdpFmtpLine)}`;
 
-export function videoOutbound(report: RTCStatsReport): RTCOutboundRtpStreamStats | undefined {
+export function videoOutbound(report: RTCStatsReport, activeOnly = true): RTCOutboundRtpStreamStats | undefined {
   const videos: RTCOutboundRtpStreamStats[] = [];
   report.forEach((row) => {
-    if (row.type === "outbound-rtp" && row.kind === "video" && row.active !== false) videos.push(row);
+    if (row.type === "outbound-rtp" && row.kind === "video" && (!activeOnly || row.active !== false)) videos.push(row);
   });
   return videos.length === 1 ? videos[0] : undefined;
 }
 
+export function supportsPoolCodec(codec: RTCRtpCodec | undefined): boolean {
+  const mime = codec?.mimeType?.toLowerCase();
+  return mime === "video/vp8" || mime === "video/av1"
+    || (mime === "video/h264" && normalizeFmtp(codec?.sdpFmtpLine).split(";").includes("packetization-mode=1"));
+}
+
 export function negotiatedCodec(report: RTCStatsReport): RTCRtpCodec | undefined {
-  const outbound = videoOutbound(report), codec = outbound?.codecId ? report.get(outbound.codecId) : undefined;
-  if (!codec || !["video/vp8", "video/h264"].includes(codec.mimeType?.toLowerCase())) return;
-  if (codec.mimeType.toLowerCase() === "video/h264" && !normalizeFmtp(codec.sdpFmtpLine).split(";").includes("packetization-mode=1")) return;
+  // A paused sender retains its codec. Prefer its active stream, or the only
+  // reported stream; multiple inactive histories cannot identify that codec.
+  const outbound = videoOutbound(report) ?? videoOutbound(report, false);
+  const codec = outbound?.codecId ? report.get(outbound.codecId) : undefined;
+  if (!codec || !supportsPoolCodec(codec)) return;
   return RTCRtpSender.getCapabilities("video")?.codecs.find((candidate) => codecIdentity(candidate) === codecIdentity(codec));
 }
 
@@ -46,7 +54,7 @@ export function fits(output: Observation | undefined, budget: number | undefined
 }
 
 export function noRegression(output: Observation, width: number | null, height: number | null,
-  fps: number | null, profile: QualityProfile): boolean {
+  fps: number | null, profile: VideoSenderProfile): boolean {
   return width !== null && height !== null && fps !== null && output.width >= width && output.height >= height &&
     Math.round(output.fps) >= Math.round(Math.min(fps, profile.maxFramerate));
 }
@@ -64,10 +72,10 @@ export function projectEncodingMetrics(transport: ConnectionMetrics, encoder: Co
     captureFramesPerSecond: encoder.captureFramesPerSecond, mediaSourceFramesPerSecond: encoder.mediaSourceFramesPerSecond,
     frameWidth: width, frameHeight: height, resolution: width && height ? `${width}x${height}` : null,
     framesPerSecond: frames !== null && window ? frames * 1_000 / window : null,
-    rtpStatsId: quality.rtpStatsId, rtpSsrc: quality.rtpSsrc, rtpMid: quality.rtpMid, rtpRid: quality.rtpRid,
+    rtpStatsId: quality.rtpStatsId, rtpSsrc: quality.rtpSsrc,
     trackIdentifier: quality.trackIdentifier, scalabilityMode: encoder.scalabilityMode,
     encoderImplementation: encoder.encoderImplementation, powerEfficientEncoder: encoder.powerEfficientEncoder,
-    intervalFramesEncoded: null, intervalEncodeTimeMs: null, intervalFramesSent: frames,
+    intervalFramesEncoded: null, intervalFramesSent: frames,
     intervalEncodeMs: encoder.intervalEncodeMs, qualityLimitationReason: quality.qualityLimitationReason,
     nativeEdgeQualityState: quality.nativeEdgeQualityState,
   };

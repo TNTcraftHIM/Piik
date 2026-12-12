@@ -1,41 +1,50 @@
-import { expect, it, vi } from "vitest";
-import { normalizeVideoOfferSdp, requireReceivingVideo, supportsH264Receive, VideoReceiveRejectedError } from "../src/client/webrtc/video-codec";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  automaticVideoCodecPreference,
+  manualVideoCodecPreference,
+  normalizeVideoOfferSdp,
+  withoutVideoOrientation,
+} from "../src/client/webrtc/video-codec";
+import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
 
-it("checks H264 receive capability independently of sender support", () => {
-  const h264 = { mimeType: "video/H264", clockRate: 90_000, sdpFmtpLine: "packetization-mode=1" };
-  const receive = vi.fn(() => ({ codecs: [h264] }));
-  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [h264] }) });
-  vi.stubGlobal("RTCRtpReceiver", { getCapabilities: receive });
-  try {
-    expect(supportsH264Receive()).toBe(true);
-    expect(receive).toHaveBeenCalledWith("video");
-    receive.mockReturnValue({ codecs: [{ ...h264, sdpFmtpLine: "packetization-mode=0" }] });
-    expect(supportsH264Receive()).toBe(false);
-    receive.mockReturnValue({ codecs: [] });
-    expect(supportsH264Receive()).toBe(false);
-    vi.stubGlobal("RTCRtpReceiver", undefined);
-    expect(supportsH264Receive()).toBe(false);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it.each(["deadline", "cancel"] as const)("releases the probe clone and both PCs when setup never completes (%s)", async reason => {
+  vi.useFakeTimers();
+  const connections: { close: ReturnType<typeof vi.fn> }[] = [];
+  const stop = vi.fn();
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", sdpFmtpLine: "packetization-mode=1" }] }) });
+  vi.stubGlobal("RTCPeerConnection", class {
+    close = vi.fn();
+    constructor() { connections.push(this); }
+    addTransceiver() { return { setCodecPreferences() {}, sender: {} }; }
+    createOffer() { return new Promise<RTCSessionDescriptionInit>(() => {}); }
+  });
+  const track = { kind: "video", readyState: "live", clone: () => ({ stop }) } as unknown as MediaStreamTrack;
+  const abort = new AbortController();
+  const selecting = preferredVideoCodecForTrack(track, abort.signal);
+  const outcome = reason === "cancel" ? expect(selecting).rejects.toMatchObject({ name: "AbortError" }) : expect(selecting).resolves.toBe("vp8");
+  if (reason === "cancel") abort.abort();
+  else await vi.advanceTimersByTimeAsync(4000);
+  await outcome;
+  expect(connections).toHaveLength(2);
+  for (const pc of connections) expect(pc.close).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(track.readyState).toBe("live");
+  expect(vi.getTimerCount()).toBe(0);
 });
 
-it("recognizes a Browser-rejected video answer without inferring codec support", () => {
-  const offer = (sdp: string): RTCSessionDescriptionInit => ({ type: "offer", sdp });
-  const answer = (sdp: string): RTCSessionDescriptionInit => ({ type: "answer", sdp });
-  const video = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=rtpmap:96 H264/90000\r\n";
-  const rejected = "m=video 0 UDP/TLS/RTP/SAVPF 120\r\n";
-  expect(() => requireReceivingVideo(offer(video), answer(rejected))).toThrow(VideoReceiveRejectedError);
-  for (const [offered, accepted] of [
-    [video, video.replace("sendonly", "recvonly")],
-    [video + video, rejected + video.replace("sendonly", "recvonly")],
-    [video.replace("9 UDP", "0 UDP"), rejected],
-    [video.replace("sendonly", "inactive"), rejected],
-    [video.replace("sendonly", "recvonly"), rejected],
-    ["m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", "m=audio 0 UDP/TLS/RTP/SAVPF 111\r\n"],
-  ]) expect(() => requireReceivingVideo(offer(offered!), answer(accepted!))).not.toThrow();
-  expect(() => requireReceivingVideo(offer(video.replace("9 UDP", "0 UDP") + "a=bundle-only\r\n"),
-    answer(rejected))).toThrow(VideoReceiveRejectedError);
+it("encodes the probe clone with the share's hint and leaves the source's alone", async () => {
+  const clone = { contentHint: "", stop: vi.fn() };
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [] }) });
+  vi.stubGlobal("RTCPeerConnection", class {
+    close() {}
+    addTransceiver() { return { setCodecPreferences() {}, sender: {} }; }
+  });
+  const track = { kind: "video", readyState: "live", contentHint: "", clone: () => clone } as unknown as MediaStreamTrack;
+  await expect(preferredVideoCodecForTrack(track, new AbortController().signal, "detail")).resolves.toBe("vp8");
+  expect(clone.contentHint).toBe("detail");
+  expect(track.contentHint).toBe("");
 });
 
 it.each(["\r\n", "\n"])("removes orphan codec attributes within each offered video section (%j)", newline => {
@@ -63,4 +72,22 @@ it("preserves valid codec parameters, feedback and opaque data without reseriali
     "a=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\na=rtcp-fb:96 nack\r\n" +
     "a=rtcp-fb:* transport-cc\r\na=unknown:exact spacing  and values\r\n";
   expect(normalizeVideoOfferSdp(sdp)).toBe(sdp);
+});
+
+it("declines CVO while retaining the other negotiated header extensions", () => {
+  const section = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n";
+  const cvo = "a=extmap:13/sendrecv urn:3gpp:video-orientation\r\n";
+  expect(normalizeVideoOfferSdp(section + cvo)).toBe(section + cvo);
+  expect(withoutVideoOrientation(section + cvo)).toBe(section);
+});
+
+it("keeps Auto compatible-only while manual AV1 and HEVC keep bounded advanced candidates", () => {
+  expect(automaticVideoCodecPreference("h264")).toEqual({ primary: "h264", vp8Fallback: true, better: [] });
+  expect(automaticVideoCodecPreference("h264", "auto")).toEqual({ primary: "h264", vp8Fallback: true, better: [] });
+  expect(automaticVideoCodecPreference("vp8")).toEqual({ primary: "vp8", vp8Fallback: false, better: [] });
+  expect(automaticVideoCodecPreference("h264", "av1")).toEqual({ primary: "h264", vp8Fallback: true, better: ["av1"] });
+  expect(automaticVideoCodecPreference("h264", "h265")).toEqual({ primary: "h264", vp8Fallback: true, better: ["h265"] });
+  expect(automaticVideoCodecPreference("vp8", "av1")).toEqual({ primary: "vp8", vp8Fallback: false, better: ["av1"] });
+  expect(manualVideoCodecPreference("h264")).toEqual({ primary: "h264", vp8Fallback: false, better: [] });
+  expect(manualVideoCodecPreference("vp8")).toEqual({ primary: "vp8", vp8Fallback: false, better: [] });
 });

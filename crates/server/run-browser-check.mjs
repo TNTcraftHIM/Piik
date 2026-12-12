@@ -1,0 +1,78 @@
+// Finite acceptance owns its loopback services and shuts them down on exit.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { acceptanceServerExecutable } from "./acceptance-server-executable.mjs";
+import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
+
+const corePort = await freePort(), uiPort = await freePort();
+const origin = `http://127.0.0.1:${uiPort}`;
+const args = process.argv.slice(2);
+const protocolOnly = args.includes("--protocol");
+const directory = await mkdtemp(join(tmpdir(), "piik-room-host-check-"));
+const env = { ...process.env, PIIK_PORT: String(corePort), PIIK_CHANNEL_UI_PORT: String(uiPort),
+  PIIK_WEB_DIR: resolve(process.env.PIIK_WEB_DIR ?? "build/channel-web"),
+  PIIK_CHANNEL_VITE_CACHE_DIR: join(directory, "vite-cache"),
+  PIIK_ICE_SERVERS: "[]",
+  PIIK_HOSTING_MODE: "lightweight",
+  PIIK_ROOM_CREATION_POLICY: "ordinary",
+  PIIK_WEB_ORIGIN: origin, CHANNEL_UI_ORIGIN: origin, PIIK_DATA_DIR: directory,
+  CHANNEL_WS_URL: `ws://127.0.0.1:${corePort}/channel`,
+  CHANNEL_DATA_FILE: join(directory, "channel.sqlite"),
+  PIIK_OWNER_KEY: randomUUID() };
+const children = [];
+const services = [];
+function redact(value) {
+  return value.replaceAll(env.PIIK_OWNER_KEY, "[owner key]");
+}
+function start(command, args, own = {}) {
+  const child = spawn(command, args, { env: { ...env, ...own }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  const append = chunk => { output = (output + chunk).slice(-65536); };
+  child.stdout.on("data", append);
+  child.stderr.on("data", append);
+  child.on("error", error => { append(String(error)); });
+  children.push(child);
+  const service = { child, output: () => redact(output) };
+  services.push(service);
+  return service;
+}
+async function ready(process, url) {
+  const signal = AbortSignal.timeout(10_000);
+  while (!signal.aborted) {
+    if (process.child.exitCode !== null || process.child.signalCode !== null) throw new Error(process.output());
+    if (await fetch(url, { signal }).then(response => response.ok).catch(() => false)) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(`Acceptance service did not become ready: ${process.output()}`);
+}
+try {
+  env.CHANNEL_EXECUTABLE = await acceptanceServerExecutable(directory, args.includes("--built-server"));
+  const core = start(env.CHANNEL_EXECUTABLE, [],
+    { PIIK_UDP_PORT: String(await freeUdpPort()) });
+  await ready(core, `http://127.0.0.1:${corePort}/healthz`);
+  if (!protocolOnly) {
+    const web = start(process.execPath, ["node_modules/vite/bin/vite.js", "--config", "crates/server/vite.config.ts"]);
+    await ready(web, origin);
+  }
+  const check = spawn(process.execPath, protocolOnly ? ["--import", "tsx", "--test", "crates/server/check.mjs"]
+    : ["crates/server/browser-acceptance.mjs", ...args.filter(arg => arg !== "--built-server")], {
+    env, windowsHide: true, stdio: "inherit", timeout: 300_000,
+  });
+  children.push(check);
+  const [code] = await once(check, "exit");
+  if (code !== 0) {
+    process.exitCode = 1;
+    for (const service of services) console.error(`Acceptance service exit=${service.child.exitCode} signal=${service.child.signalCode}\n${service.output()}`);
+  }
+} finally {
+  for (const child of children.reverse()) if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  }
+  await rm(directory, { recursive: true, force: true });
+}

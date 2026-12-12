@@ -29,17 +29,15 @@ research and work ledgers remain separate from that reader navigation.
 Homepage FAQ answers questions before first use: installation, supported
 platforms, audience size, sound and sharing across networks. Order them along
 the visitor's decisions: device and installation requirements, joining friends,
-shared media, then advanced hosting. Keep related questions together and place
-material limitations beside their answers. Specific errors and recovery procedures
-belong in the troubleshooting and network guides, linked from the header,
-FAQ and footer in the selected language. App references link to the relevant
-guide rather than maintaining a second copy.
-Do not duplicate troubleshooting steps on the homepage.
+shared media, then advanced hosting. Keep related questions together. Specific
+errors and recovery procedures belong in the troubleshooting and network guides,
+linked from the header, FAQ and footer in the selected language, not on the
+homepage. App references link to the relevant guide rather than maintaining a
+second copy.
 
 Search titles, descriptions and repository topics describe the actual product:
 private screen sharing, watching together and optional self-hosting. Use natural
-Chinese and English phrases in the relevant introduction; preserve the brand
-line in the visible headline. Follow [Google's title guidance](https://developers.google.com/search/docs/appearance/title-link):
+Chinese and English phrases in the relevant introduction. Follow [Google's title guidance](https://developers.google.com/search/docs/appearance/title-link):
 avoid keyword lists, unrelated product names and unsupported performance claims.
 
 ## Reader guidance
@@ -78,23 +76,24 @@ Use one public-page brand component for the homepage and film. The mascot's
 curved wink and gold sparkle are recognizable features; a prop or a pictured
 game does not replace its face with another expression. Original RPG scenery
 can suggest exploration through terrain, ruins and small discoveries without
-borrowing another product's characters, named places, logos or artwork.
+borrowing another product's characters, named places, logos or artwork, which
+belong to their owners.
 
 Homepage sections follow the visitor's decisions: understand Piik and find the
 primary download action, see the sharing steps, choose a short tutorial, resolve
 questions, then find platform downloads, detailed documentation and source.
 The primary download link lets returning visitors skip the tutorials. Guide
-choices run from the online site to App to an existing Piik site, with only the
-online entry expanded initially. The existing-site guide explains connecting the
+choices run from the online site to App to an existing Piik site; only the
+online entry starts expanded. The existing-site guide explains connecting the
 App to a site run by the reader or their group, and direct browser use. The App
-tutorial's mode descriptions link to that guide. When using the public site as an example,
-keep its P2P-only limitation beside the explanation of optional SFU fallback.
-Watching requires no installation. Self-hosting belongs in the bottom
-documentation section: mark it as advanced, name its server/domain requirements
-and link its complete guide. The existing-site guide links there for visitors
-who want to run their own site. Explain what App and site each provide; optional SFU
-fallback requires the site to enable it and is not a connectivity guarantee.
-Keep architecture choices beside each platform's download buttons, with one
+tutorial's mode descriptions link to that guide. Watching requires no
+installation. Explain what App and site each provide. Optional SFU fallback
+requires the site to enable it and is not a connectivity guarantee; when the
+public site serves as an example, its P2P-only limitation stands beside that
+explanation. Self-hosting belongs in the bottom documentation section: mark it
+as advanced, name its server/domain requirements and link its complete guide.
+The existing-site guide links there for visitors who want to run their own site.
+Architecture choices sit beside each platform's download buttons, with one
 centered repository link below the cards. Tutorials remain in their own
 sections. Keep section navigation available on phones rather than hiding the
 only route to documentation.
@@ -104,10 +103,9 @@ It can use bolder composition, but must show real operations and concrete
 benefits before its closing action. The [copy guide](./naming.md#voice-and-terminology)
 owns technical disclosure; a dramatic heading does not exempt copy from it.
 
-Review whole Chinese phrases, English meaning and adjacent number labels in
-finished frames, not just the source string. Recheck the smallest viewport and
-both languages when changing a title or its timing. Keep enough still time to
-read it; do not solve overflow by shrinking an important caption beyond legibility.
+Film titles follow the [copy guide](./naming.md#voice-and-terminology) on
+headings and rendered headlines. Keep enough still time to read a title; do not
+solve overflow by shrinking an important caption beyond legibility.
 
 Use the [shared visual language](./visual-language.md) for cast, objects,
 accessible interaction and motion. This document owns the website's editorial
@@ -117,23 +115,22 @@ Each section needs one reader question, evidence that answers it and a clear
 next action. A scene should demonstrate one action or benefit before changing
 the topic. Keep decorative words and transitions away from control labels and
 the primary action; sound and motion must not carry essential instructions alone.
-Gameplay reactions follow a visible result: establish the action, show its
-success, then celebrate. Keep enough of the play visible to make the reaction
-understandable; a genre label or a score burst does not replace the action.
+A gameplay reaction comes after the action and its success, and keeps enough of
+the play visible to be understood; a genre label or a score burst does not
+replace the action.
 
 Use the shared theme's wall colours, clear control edges, a warm orange/yellow
 sofa and the curious TV mascot. The site is a welcoming room, not a monitoring
 dashboard. Keep one
-primary action, native navigation and short instructions. Language and theme
-follow the system unless explicitly changed; unsupported languages use English.
-Respect reduced motion and retain useful content without JavaScript.
+primary action, native navigation and short instructions. Theme follows the
+system unless explicitly changed; language follows the rule under
+[small implementation](#small-implementation). Respect reduced motion and
+retain useful content without JavaScript.
 
 The room illustration cycles through four distinct uses: an RPG, drawing,
 travel photos and a movie. Treat coding and design as creative work rather than
 proliferating overlapping examples. The host holds a gamepad during the game;
 the role badge identifies the host independently of the activity.
-Keep participant drawings consistent across the site, READMEs,
-interface captures and tooltip/status comics.
 
 Present Piik as an open-source project: plain explanations, room for tinkering,
 and an invitation to contribute. Keep the friendly illustration and avoid
@@ -142,10 +139,9 @@ The short comics illustrate choosing, inviting and joining, following the
 shared motion grammar and whole-control replay rule. The optional film starts
 only after an explicit action and has native buttons and a seek slider. Open it
 within the homepage, loading its single player on demand; closing it unloads
-playback. Keep one homepage playback entry. Fullscreen watching keeps touch
-controls available.
-Both READMEs share the friendly opening and room illustration. Their feature,
-limitation and setup sections use the factual register in the copy guide.
+playback. Fullscreen watching keeps touch controls available.
+Both READMEs share the friendly opening and room illustration; their other
+sections use the README register of the [copy guide](./naming.md#voice-and-terminology).
 
 Use a consistent README structure:
 a distinct brand opening, bold headings and key phrases, regular explanatory
@@ -155,14 +151,11 @@ availability in readable text, and distinguish generated demo content from a
 real captured workload. GitHub-native Markdown/HTML must remain useful on mobile
 and in both themes without custom CSS.
 
-The product UI remains mascot-only. On the website, keep the header's TV
-mascot before the Piik name. The wordmark and mascot do not transform
-into one another. Match the product's
-playful style through the mascot's wink and short comic interactions. An
-original room illustration is shared by the site and READMEs. Interface previews
-use generated scenes and sample participants. Keep private invitations,
-user identities and personal media out of published assets; no external fonts
-or tracking are needed.
+The product UI uses the mascot alone; on the website, the header's TV mascot
+stands before the Piik name. Match the product's playful style through the
+mascot's wink and short comic interactions. An original room illustration is
+shared by the site and READMEs. Interface previews use generated scenes and
+sample participants. Published pages load no external fonts and no tracking.
 
 ## Small implementation
 
@@ -177,10 +170,7 @@ uses VitePress's standard navigation and search with Piik's colours and mascot.
 It compiles existing Markdown; [website operations](../operations/website.md#documentation-build)
 owns its publication list and build boundary. The selected public film A uses
 authored artwork; its pictured interfaces require deliberate updates when the
-product changes. The separate `/film/ui/` README fixture bundles existing React
-product components and styles with staged inputs. It cannot run capture or
-contact the room service. Rebuilding that fixture picks up component/style/copy
-changes; workflow changes still require reviewing its sequence and framing.
+product changes.
 Use real components for current product screenshots; distinguish authored film
 artwork and frozen review snapshots from automatically rebuilt product UI.
 The existing App/Web
@@ -189,21 +179,18 @@ second room authority. Public copies of advanced product/research documents
 are not automatically included in the website artifact.
 
 The [website operations guide](../operations/website.md) owns Pages publication,
-public destinations and the separate P2P-only demo. The primary action leads
-to the platform download section. The website operations guide owns each
-platform's latest download routes and provider labels. The download entry may
-show the current Release's [editorial title and factual explanation](./versioning.md#release-notes),
-read from the same metadata request as its version and date. Keep the full
-release-note link and verify destinations as part of publication. Without that
-metadata, the ordinary download links remain usable.
-Online, App and self-hosting walkthroughs
-use real action names and explain the first sharing and viewing steps. Keep
-platform requirements and connection limitations beside the relevant steps.
+public destinations, the separate P2P-only demo and each platform's latest
+download routes and provider labels. The primary action leads to the platform
+download section. The download entry may show the current Release's
+[editorial title and factual explanation](./versioning.md#release-notes), read
+from the same metadata request as its version and date. Keep the full
+release-note link and verify destinations as part of publication. Online, App
+and self-hosting walkthroughs explain the first sharing and viewing steps.
 
 ## Review boundary
 
-Review desktop/mobile, English/Chinese, light/dark, keyboard navigation,
-reduced motion, no JavaScript and a nested project URL. Check links, accurate
-platform/connection claims and a single copy of each responsibility. Remove
-decorative controls or code that do not improve understanding. This is a public
-introduction overhaul, not an excuse to change configuration or media policy.
+The site supports desktop and mobile, English and Chinese, light and dark,
+keyboard navigation, reduced motion, no JavaScript and a nested project URL;
+review a change in those of these conditions it can affect. Check links and
+platform/connection claims. Remove decorative controls or code that do not
+improve understanding.

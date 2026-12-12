@@ -15,7 +15,7 @@ const F = (family, file, weight) => ({ family, file, ...(weight ? { weight } : {
 export const meta = {
   id: 'A',
   title: { zh: '预告状', en: 'The Calling Card' },
-  size: [1920, 1080], duration: 64, fps: 60, poster: 10.6, langs: ['zh', 'en'],
+  size: [1920, 1080], duration: 64, poster: 10.6,
   holdEnd: true,
   css: [u('../../engine/film.css'), u('../../engine/brand-mark.css'), u('./style.css')],
   fonts: [
@@ -41,9 +41,8 @@ export const meta = {
 export async function build(stage, { lang = 'zh', signal } = {}) {
   const cues = await (await fetch(u('./cues.json'), { signal })).json();
   const K = clock(cues.bpm, cues.beatsPerBar);
-  const film = new Film({ stage, width: 1920, height: 1080, duration: meta.duration, fps: meta.fps, background: '#0d141b', lang });
-  film.clock = K;
-  film.S = STRINGS[lang] || STRINGS.zh;
+  const film = new Film({ stage, width: 1920, height: 1080, duration: meta.duration, background: '#0d141b', lang });
+  film.S = STRINGS[lang];
   const S = film.S;
   for (const act of [act1, act2, act3, act4, act5]) act.build(film, K);
 

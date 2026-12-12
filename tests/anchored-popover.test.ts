@@ -4,6 +4,7 @@ import { useAnchoredPopover } from "../src/client/components/living/use-anchored
 const hooks = vi.hoisted(() => ({ effects: [] as (() => void)[] }));
 vi.mock("react", async importOriginal => ({
   ...await importOriginal<typeof import("react")>(),
+  useCallback: (callback: unknown) => callback,
   useRef: (current: unknown) => ({ current }),
   useLayoutEffect: (effect: () => (() => void) | undefined) => {
     const cleanup = effect();
@@ -14,30 +15,25 @@ vi.mock("../src/client/ui/panel-window", () => ({ useSurfaceDocument: () => unde
 
 afterEach(() => {
   for (const cleanup of hooks.effects.splice(0).reverse()) cleanup();
+  vi.unstubAllGlobals();
 });
 
-function surface(closeWhenAnchorClipped = false) {
+function surface({ native = false, anchorTop = 600, startsOpen = true, centered = false, phoneSheet = false } = {}) {
   const frame = new Map<number, FrameRequestCallback>();
-  let sequence = 0, visible = true, open = true;
-  let intersect: ((isIntersecting: boolean) => void) | undefined;
+  let sequence = 0, visible = true, open = startsOpen;
   const field = {};
+  const opener = { checkVisibility: () => true, focus: vi.fn() };
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetLeft: 0, offsetTop: 0 });
   const view = Object.assign(new EventTarget(), {
     visualViewport: viewport, innerWidth: 390, innerHeight: 844,
-    requestAnimationFrame: (callback: FrameRequestCallback) => { frame.set(++sequence, callback); return sequence; },
-    cancelAnimationFrame: (id: number) => { frame.delete(id); },
     ResizeObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class {
-      constructor(callback: IntersectionObserverCallback) {
-        intersect = isIntersecting => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
-      }
-      observe() {}
-      disconnect() {}
-    },
+    getComputedStyle: () => ({ getPropertyValue: () => "58px" }),
+    requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => { frame.set(++sequence, callback); return sequence; }),
+    cancelAnimationFrame: (id: number) => { frame.delete(id); },
   });
-  const owner = { defaultView: view, activeElement: null as unknown };
+  const owner = { defaultView: view, body: {}, documentElement: { dataset: { piikNativeWindow: native ? "integrated" : undefined } }, activeElement: null as unknown };
   const anchor = {
-    getBoundingClientRect: () => ({ left: 40, right: 350, top: 600, bottom: 650, width: 310, height: 50 }),
+    getBoundingClientRect: () => ({ left: 40, right: 350, top: anchorTop, bottom: anchorTop + 50, width: 310, height: 50 }),
     getClientRects: () => visible ? [{}] : [],
     closest: () => null,
   };
@@ -49,16 +45,95 @@ function surface(closeWhenAnchorClipped = false) {
     matches: () => open, hidePopover,
   });
   Object.defineProperty(menu, "offsetHeight", { get: () => Math.min(700, parseFloat(style.maxHeight) || 700) });
-  useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, { closeWhenAnchorClipped });
+  useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
+    phoneSheet,
+    ...(centered ? { side: "viewport" as const, maxHeight: 560 } : {}),
+    returnFocus: () => opener as unknown as HTMLElement,
+  });
+  const show = () => {
+    menu.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "open" }));
+    open = true;
+    menu.dispatchEvent(new Event("toggle"));
+  };
+  const close = (destination: unknown) => {
+    menu.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "closed" }));
+    hidePopover();
+    owner.activeElement = destination;
+    menu.dispatchEvent(new Event("toggle"));
+  };
   const resize = (height: number) => {
     viewport.height = height;
     viewport.dispatchEvent(new Event("resize"));
     for (const [id, callback] of [...frame]) { frame.delete(id); callback(0); }
   };
-  return { owner, field, menu, style, hidePopover, resize, intersect, removeAnchor: () => { visible = false; } };
+  return { owner, field, menu, style, hidePopover, resize, show, close, opener, frame, removeAnchor: () => { visible = false; } };
 }
 
 describe("Anchored popover input ownership", () => {
+  it("keeps a phone sheet across the bottom of the visible viewport when the keyboard opens", () => {
+    const current = surface({ centered: true, phoneSheet: true });
+    expect(current.style).toMatchObject({ width: "390px", left: "0px", top: "284px" });
+    current.resize(400);
+    expect(current.style).toMatchObject({ maxHeight: "400px", top: "0px" });
+  });
+
+  it("centers a selection surface in the available viewport below the native caption", () => {
+    const current = surface({ native: true, anchorTop: 5, centered: true });
+    expect(current.style).toMatchObject({ left: "45px", top: "171px", maxHeight: "560px" });
+    current.resize(400);
+    expect(current.style).toMatchObject({ left: "45px", top: "66px", maxHeight: "326px" });
+  });
+
+  it("tracks viewport movement only while open and cancels pending placement on close", () => {
+    const current = surface({ startsOpen: false });
+    const view = current.owner.defaultView;
+    const move = () => {
+      for (const target of [view, view.visualViewport]) {
+        target.dispatchEvent(new Event("resize"));
+        target.dispatchEvent(new Event("scroll"));
+      }
+    };
+    move();
+    expect(view.requestAnimationFrame).not.toHaveBeenCalled();
+
+    current.show();
+    view.requestAnimationFrame.mockClear();
+    move();
+    expect(view.requestAnimationFrame).toHaveBeenCalled();
+    expect(current.frame.size).toBe(1);
+
+    current.close(current.owner.body);
+    expect(current.frame.size).toBe(0);
+    view.requestAnimationFrame.mockClear();
+    move();
+    expect(view.requestAnimationFrame).not.toHaveBeenCalled();
+
+    current.show();
+    current.resize(800);
+    expect(current.style.maxHeight).toBe("784px");
+  });
+
+  it("returns a nested menu to its actual opener when native close leaves focus on the body", () => {
+    const current = surface();
+    current.owner.activeElement = current.field;
+    current.close(current.owner.body);
+    expect(current.opener.focus).toHaveBeenCalledOnce();
+    const other = surface();
+    other.owner.activeElement = other.field;
+    other.close({});
+    expect(other.opener.focus).not.toHaveBeenCalled();
+  });
+
+  it("keeps a native caption anchor visible while placing its menu below the caption", () => {
+    const current = surface({ native: true, anchorTop: 5 });
+    expect(current.hidePopover).not.toHaveBeenCalled();
+    expect(parseFloat(current.style.top!)).toBe(66);
+
+    current.owner.defaultView.visualViewport.offsetTop = 60;
+    current.resize(784);
+    expect(current.hidePopover).toHaveBeenCalledOnce();
+  });
+
   it("keeps an active editor open and inside the keyboard viewport", () => {
     const current = surface();
     current.owner.activeElement = current.field;
@@ -76,15 +151,6 @@ describe("Anchored popover input ownership", () => {
   it("still dismisses an inactive menu whose anchor leaves view", () => {
     const current = surface();
     current.resize(320);
-    expect(current.hidePopover).toHaveBeenCalledOnce();
-  });
-
-  it("dismisses an opted-in menu when scrolling clips its anchor while the menu owns focus", () => {
-    const current = surface(true);
-    current.owner.activeElement = current.field;
-    current.intersect!(true);
-    expect(current.hidePopover).not.toHaveBeenCalled();
-    current.intersect!(false);
     expect(current.hidePopover).toHaveBeenCalledOnce();
   });
 });

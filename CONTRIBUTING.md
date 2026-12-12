@@ -51,78 +51,71 @@ do not maintain a separate thanks list or manufacture empty credit commits.
 This is the default for an ordinary scoped implementation or bug fix.
 
 1. Start a new phase from clean, current canonical `main`; continue scoped work in that phase's existing worktree. Preserve unrelated user work.
-2. Inspect the affected code, current owner, and reachable evidence. Use the
-   repository's existing tools, commands and workflow; introduce another only
-   when the requested result needs it. Research primary sources when the issue
-   is non-trivial or component behavior is uncertain.
-3. Make the smallest coherent change under the repo-tracked [`ponytail` skill](./.agents/skills/ponytail/SKILL.md).
-4. Run the focused tests or checks that exercise the changed behavior, inspect the pending diff, stage requested files, and report the result and evidence.
+   Before a checkout or an edit in a temporary source copy, verify the intended
+   directory and its Git root, and stop if that fails: after a failed directory
+   change the next command runs in the caller's checkout.
+2. Run the focused tests or checks that exercise the changed behavior, inspect the pending diff, stage requested files, and report the result and evidence.
 
-Do not automatically create a truth checkpoint, edit status/memory, run `npm run check`, request independent reviews, open or merge a pull request, deploy, or clean branches/worktrees for every small change. Do not record ordinary UI details, self-evident implementation, one-off fixes, routine test output, or completed history in long-lived truth documents.
+A small change does not by itself call for a status edit, `npm run check`, an
+independent review, a pull request, a deployment or a cleanup of branches and
+worktrees. Ordinary UI details, self-evident implementation, one-off fixes and
+routine test output are not recorded in long-lived documents.
 
 ## Full Integration And Release Workflow
 
 Use this path only when the owner explicitly requests it or when closing a major phase or changing a public contract, route/security model, infrastructure, persistent/irreversible state, or release boundary.
 
-`main` is intentionally low-frequency. It is not a staging branch: all
-intermediate implementation, experiments, evidence collection, release notes,
-and cleanup stay in branches/worktrees. One complete, user-accepted phase lands
-through one squash PR after its related checks and acceptance are finished;
-leave `main` alone until the next material phase. Accepted external contributions
-and user-authorized P0/P1 emergencies use separate focused PRs. Each must contain
-one complete, reviewed change; a contribution merge does not authorize publication.
+A squash merge to `main` runs CI and can
+[publish a release](./docs/standards/versioning.md#automatic-publication), so
+`main` is not a staging branch: intermediate implementation, experiments,
+evidence collection, release notes and cleanup stay in branches and worktrees.
+One complete, user-accepted phase lands through one squash PR after its related
+checks and acceptance are finished. Accepted external contributions and
+user-authorized emergencies use separate focused PRs, each with one complete,
+reviewed change. `main` changes through pull requests only
+([branch protection](./docs/operations/github.md#main-and-pull-requests)).
 
-1. Create one short-lived branch/worktree from exact canonical `main`, following the [branch naming convention](#commit-pr-and-branch-names).
-2. Update only the single durable owner for changed semantics and any materially changed current snapshot. If semantics remain disputed, record a hold and stop dependent work.
-3. Before release approval, review official security and patch releases for direct runtime/build dependencies and whether upstream now covers retained patches. Update for concrete fixes and verify the affected consumers; a newer version alone is not a release blocker. Run repository hygiene, dependency advisory checks, `npm run check`, and the relevant browser/network gates in proportion to the whole acceptance boundary. CI checks advisories before the full Go build and package matrix.
-4. Keep accepted truth checkpoints and dependent candidates on branches until the phase is complete. Rebase or rebuild a retained candidate from exact `main` only when starting a new phase, preserving main's owning truth on conflicts and transplanting only approved scoped code, tests, and new facts.
-5. Open one pull request for the complete phase, resolve required review/checks, meet the [release approval boundary](./docs/standards/versioning.md#automatic-publication) before a publishing merge, squash-merge it once, deploy that merged revision when authorized, perform scoped postflight, then audit references and reparse safety before cleanup.
+1. Create one branch or worktree from the phase's starting point in the [lean workflow](#lean-workflow).
+2. Update the documents the change affects under [Updating a rule](./docs/standards/documentation.md#updating-a-rule).
+3. Implement and run repository hygiene, `npm run check`, the relevant browser/network gates, and review in proportion to the whole acceptance boundary. Before publishing, resolve published security advisories that reach the shipped manifests and locks, and keep unrelated upgrades separate.
+4. Open one pull request for the complete phase, resolve required review/checks, meet the [release approval boundary](./docs/standards/versioning.md#automatic-publication) before a publishing merge, squash-merge it once, deploy that merged revision when authorized, and perform its scoped postflight.
 
-One coherent phase should leave one meaningful squash commit on `main`. Include
-its source, tests, owned semantic documentation, and materially changed status
-snapshot in that boundary. Do not open a follow-up pull request whose only
-purpose is to copy the deployed revision, asset name, or artifact hashes into
-the repository. Exact deployment identity belongs to the immutable release
-descriptor, runtime `REVISION`, and deployment record. Preserve separate commits
-only when they carry independently useful history.
+One coherent phase leaves one squash commit on `main`, with its source, tests
+and changed documents. Do not open a follow-up pull request whose only purpose
+is to copy the deployed revision, asset name, or artifact hashes into the
+repository: exact deployment identity belongs to the immutable release
+descriptor, runtime `REVISION`, and deployment record.
 
-Update `main` through PRs only; branch checkpoints and generated release metadata
-do not bypass that boundary. Never force-push shared branches or rewrite shared
-history without explicit approval.
+The [versioning policy](./docs/standards/versioning.md) classifies release
+changes. [Deployment](./docs/deployment.md#release-boundary) owns what a routine
+release changes and the recovery to define before touching anything else.
 
-For deployment work, a routine application-only release verifies a new immutable artifact, switches to it atomically, and guarantees the pre-cutover application release only through bounded health and postflight checks; it has no retention contract afterward and is not a maintained backup. Define recovery only for the infrastructure, configuration, secrets, persistent state, or irreversible surfaces the task actually touches, before changing them.
+Clean up a worktree or branch after its work is merged, its tree is clean and
+no open reference points to it. When policy rejects a cleanup, leave its
+targets in place and do not retry it as a move: the move takes them from their
+path just as the refused deletion would.
 
-Use the [version/compatibility policy](./docs/standards/versioning.md) to classify
-release changes. An incompatible signaling cutover forces old pages to reload
-and ends Browser capture; follow the public compatibility promise and include
-that interruption in the accepted cutover. Compatible UI/internal work does not
-require a wire bump.
+## Coordinating Reviews
 
-Clean up worktrees and branches only after semantic review and integration are complete and the normal merged-head, open-reference, clean-tree, and non-following link checks pass. Never merge an old branch wholesale after a newer truth checkpoint.
-
-For owner-managed manual deletion, collect permitted retired artifacts in
-`Desktop/Piik-cleanup` with their original paths. Keep worktrees under Git's cleanup
-workflow. Targets of a policy-rejected cleanup stay in place and go in that path
-index; do not substitute a move for the rejected deletion.
+Implementers and reviewers keep independent checkouts and write only their
+own branches. Identify the revision, scope and question under review. Check
+findings against the cited revision and current code. Describe the trigger,
+impact and evidence, including what was verified at runtime. Keep private
+evidence and working correspondence outside the repository. Record deferred
+work in [TODO](./docs/todo.md).
 
 ## Research Standard
 
-The [engineering reference](./docs/standards/engineering.md) owns module and
-interface discipline, including the post-change ablation pass.
-
 External citations in repository files must use publicly published, verifiable
 sources, such as documentation, open-source repositories, articles and websites.
-Interoperability guides and compatibility notes may name the relevant tools;
-retain required attribution and licenses.
-
-Follow the [naming convention](./docs/standards/naming.md) for product copy,
-commands, packages and code ownership. Keep display names separate from stable
-protocol identifiers; use normal language-specific identifier conventions.
+Interoperability guides and compatibility notes may name the relevant tools
+without implying affiliation or endorsement; retain required attribution and
+licenses.
 
 - Prefer specifications, official product documentation, primary source code, maintainers' design notes, and original papers.
 - Use current community issues and operational reports to identify real compatibility failures, but label anecdotal evidence as such.
 - Include a date and direct URLs. Separate verified facts, measurements, assumptions, and recommendations.
-- Review licenses before copying implementation code. A useful reference is not automatically a compatible dependency.
+- Review licenses before copying implementation code. A useful reference is not automatically a compatible dependency, and a reference or thank-you does not replace permission or required attribution.
 - Piik-owned code is [MIT-licensed](./LICENSE); third-party components retain
   their own licenses and notices. GPL/AGPL implementation sources remain
   study-only unless a separate distribution decision accepts their obligations.
@@ -133,16 +126,19 @@ Distinguish an upstream defect from a missing capability or a Piik integration
 error. Reproduce defects through the dependency's public API without Piik;
 requiring a new API demonstrates a capability gap, not a broken existing contract.
 For capability additions, prefer a Piik adapter through existing public extension
-points. Where those are insufficient, expose a narrow reusable hook and keep
-application policy outside the dependency. Compare total ownership: moving or
+points or a suitable mature dependency; do not maintain an upstream feature fork
+to supply missing APIs or Piik-specific mechanisms. A general API proposal may
+proceed upstream independently, but Piik should consume its released interface.
+Keep application policy in the adapter. Compare total ownership: moving or
 duplicating private internals into an adapter does not remove maintenance cost.
-Evaluate larger feature additions as dependency choices, rather than treating
-them as small fixes.
+When public APIs are insufficient, reconsider the integration or dependency
+choice instead of classifying the gap as an upstream defect.
 
-The [dependency provenance](./internal/thirdparty/README.md) owns official
-baselines, retained patches and removal criteria. Review upstream when changing
-a patched dependency and before phase acceptance. Do not create a second patch
-inventory or edit shared package caches.
+The [Native provenance](./crates/native/README.md#rtc-dependency) and
+[independent Cloudflared owner](./mobile/cloudflared/README.md) record official
+baselines, retained patches and removal criteria. Review upstream when
+changing a patched dependency. Do not create a second patch inventory or edit
+shared package caches.
 
 Prepare an update from the recorded base and patch head in a new directory:
 
@@ -163,72 +159,53 @@ it does not publish changes or approve a dependency update.
 
 ## Verification Entrypoints
 
+For user activation, focus and history checks, including Back, operate the
+visible control of the tested browser or device with real pointer, touch or
+keyboard input, following its
+[history navigation behavior](https://chromium.googlesource.com/chromium/src/+/main/docs/history_manipulation_intervention.md).
+
 Every retained test must be collected by a documented verification entry point.
 Confirm runner inclusion when adding or moving a test; a file's presence alone
 does not establish coverage.
 
-Use local incremental builds and scoped checks during iteration. Batch GitHub
-Actions at review and acceptance boundaries; reuse passing results for unchanged
-code instead of repeatedly running the full platform matrix for one candidate.
+Use local incremental builds and scoped checks during iteration, and dispatch
+GitHub Actions at review and acceptance boundaries.
 
-- `npm run check` owns deterministic Web type-check, unit, and build acceptance.
-- `npm audit --audit-level=high` checks the locked Web/build dependencies for known high or critical advisories. It complements upstream release review; a clean database scan does not establish that no unpublished or newly disclosed fix exists.
-- `npm run check:go` owns Go formatting, unit tests, vet, Windows/Linux
-  builds, Darwin builds on macOS, and the current platform's capture compile/probe.
-  The server core is Go, so its acceptance runs here. It builds the Web UI first when
-  that output is missing, because both binaries embed it. CI invokes these same
-  package commands rather than rebuilding their steps in YAML.
-- `npm run check:go-core` runs the Go formatting, tests, vet and build stages
-  without platform capture/probing. Windows desktop input and global hotkey
-  acceptance are opt-in: set `PIIK_INPUT_GATE=1` when running
-  `go test ./internal/app/remoteinput` in an isolated desktop session.
-- `npm run check:go-race` checks port mapping, media forwarding, media-edge and native-control
-  ownership, loopback delivery, service storage shutdown and scoped NAT dependencies with Go's race detector. It
-  requires a supported cgo toolchain; CI runs it on Linux.
-- `npm run check:go-vuln` checks the App and Server entry points and their
-  dependencies against the Go vulnerability database. CI uses the Go version
-  declared in `go.mod`; update that owner for required toolchain security fixes.
-- `npm run check:native` runs only the current platform's capture compile/probe
-  and deterministic native regressions. The Linux App packaging job includes
-  its headless GStreamer output-profile and retirement test; this does not
-  establish physical screen/audio capture on that runner.
-  The macOS frame self-test additionally needs an available hardware H.264
-  encoder. A runner without one reports that check as skipped and still checks
-  compilation, capability/source responses and the packaged App's startup.
+- `npm run check` runs the shared Rust/WASM checks, Web type-check and unit tests.
+  CI uses this same command. Install the tools listed in
+  [Run from source](./docs/README.md#run-from-source) first.
+- `npm run check:rust` owns the shared runtime, frontend build and protocol checks
+  described by the [Rust verification owner](./crates/server/README.md#checks).
+  It uses `CARGO_TARGET_DIR`, defaulting to `build/rust-check`, and supplies its
+  built executables to the integration tests.
+  To test a packaged Web build, set `PIIK_WEB_DIR` to its verified Web
+  directory and `PIIK_BUILD_VERSION` to its version in a clean checkout of the
+  matching commit. The check verifies the build receipt and tests those files.
+  Capture is disabled here; desktop SDK compilation and physical capture/input
+  acceptance belong to the platform checks.
+- `npm run typecheck` generates WASM before checking the shared UI, tooling/tests
+  and Browser adapter. `npm test` runs the unit tests. `npm run build:web` uses the
+  [shared frontend builder](./crates/browser/README.md) consumed by App
+  and Server packaging.
 - `npm run check:container -- <local-image> <full-SHA>` checks the Compose recipe
-  against a packaged native Linux image (amd64 or arm64): embedded Web, P2P/STUN, optional SFU
-  startup, room persistence across recreation, diagnostics and clean shutdown.
+  against a packaged Linux image (amd64 or arm64): shared Web identity,
+  authenticated Native-hosted rooms, persistence across recreation and clean shutdown.
   It requires Docker Compose v2 and available recipe ports on an isolated runner;
   its temporary project and volumes are removed after the check.
-- `gate:*` commands are explicit physical or network acceptance. They must use
-  isolated profiles, bounded deadlines, shared cleanup helpers, and a structured
-  result. A manual diagnostic may locate a failure, but is not retained as pass
-  evidence. Existing `PIIK_CLIENT_*` gate environment names retain their current
-  contract; renaming the tools does not change those overrides.
-- `gate:room-voice` exercises normal Host/Viewer pages against a local production
-  server with real fake-device capture. Set `PIIK_ROOM_VOICE_GATE=true`,
-  `CHROME_PATH` and `PIIK_SERVER_EXE`; repeat with `PIIK_ROOM_VOICE_SFU=true`
-  for embedded SFU. Requires `agent-browser` (or `AGENT_BROWSER_PATH`). Reports
-  and screenshots stay under ignored `build/voice-integration`.
-- `gate:network-lab` runs the opt-in [controlled network laboratory](./docs/research/network-lab.md).
-  It requires a disposable Linux runner with namespace administration. Its own
-  routers contain all firewall and traffic-shaping changes; do not run it on a
-  production service or treat its model results as a public success rate.
-- `gate:media-lifecycle` reuses that laboratory's real Browser/App endpoints on
-  loopback for restart, replacement and P2P/SFU continuity. It needs Chrome and
-  current App/Server binaries, without namespace or firewall changes. Synthetic
-  capture keeps it separate from physical-device and real-NAT acceptance.
-- On Windows, execute App/Server and Go test binaries only from stable
-  project build paths. Go's temporary compiler/cache files are not firewall
-  identities; do not run network tests with a changing temporary executable
-  path. Keep browser profiles isolated and consider the active firewall when
-  diagnosing connection failures rather than changing global firewall rules.
-- CI, versioning and release automation belong to complete, accepted squash
-  merges into `main`; ordinary branch pushes stay quiet. PRs run only the
-  lightweight public release-note check before merge. The
-  [versioning policy](./docs/standards/versioning.md) owns version selection,
-  publication and activation state. Package the merged SHA without writing
-  version-record commits back to `main`.
+- Browser/media acceptance uses the finite [Browser runner](./crates/server/README.md#checks)
+  and [Native checks](./crates/native/README.md#checks).
+  Synthetic capture does not establish physical-device or real-NAT acceptance.
+- Run Cargo from the source root so its checked-in configuration applies. A
+  Cargo target directory handed between source copies that preserve timestamps
+  can keep a stale local package: invalidate the affected packages with
+  `cargo clean -p` and retain the dependency caches.
+- Before packaging, compare the checkout with the intended full revision: the
+  packaging scripts take the revision from the current `HEAD`, so a clean
+  checkout of another revision yields a correctly labelled package of the
+  wrong source.
+- The [versioning policy](./docs/standards/versioning.md#automatic-publication)
+  owns what CI runs on branches, pull requests and `main`, and version
+  selection, publication and activation state.
 
 ## Commit, PR And Branch Names
 
@@ -244,38 +221,17 @@ commits should follow the same form where useful; no history rewrite is needed
 just to rename commits that will be squashed. Add `!` before the colon for a
 breaking change, such as `feat(protocol)!: replace the join handshake`, and
 explain its effect in the body. The final squash title and body supply release
-intent; the [versioning policy](./docs/standards/versioning.md) owns version
-selection and publication behavior.
+intent; the [versioning policy](./docs/standards/versioning.md#automatic-publication)
+selects the version from them.
 
-Name branches `<type>/<short-kebab-case-description>`, using the same types;
-reserve `spike/` for experiments. No issue number is required. 中文说明：PR 标题
-与最终 squash 提交使用上述格式；分支用英文短名，破坏性变更标记 `!` 并说明影响。
+中文说明：PR 标题与最终 squash 提交使用上述格式；破坏性变更标记 `!` 并说明影响。
 
 ## Pull Request Scope
 
-A pull request should explain the problem, the chosen design, verification performed, user-visible or operational effects, and remaining risks.
-
-Before a product-changing integration PR is accepted, fill its exact `## Release notes` section
-with concise public copy in English followed by Chinese: user-visible changes,
-fixes and required upgrade actions. Use `###` for subsections. Review this text as product
-copy; it is published automatically from the squash commit, without PR discussion
-or verification logs. The [release-note policy](./docs/standards/versioning.md#release-notes)
-owns the optional editorial headline, aggregation and preview. Review the
-generated whole release and its website excerpt together before publication;
-keep at most one bilingual theme and make this update's actual changes easy to find.
-Do not add a changelog file or release-note archive.
-Standalone website, documentation and maintenance phases do not need product
-release notes; their public description stays in the PR.
-
-For internal candidate review, name the previous release and the exact revisions
-of the packages and guides being tried. Group changes by the task a person can
-try. Give each distinct user-visible change an action, its expected result and
-the evidence available at that entry. A screenshot can show a new control. A
-short recording can show its motion. For a backend fix, give the triggering
-condition and observed outcome, including the platform or simulation used.
-Mark field checks that remain open. Keep this checklist with the candidate.
-
-Durable semantic or current-snapshot changes must update their single owner in the same integration boundary. Ordinary implementation and bug fixes may be complete with code plus focused evidence.
+Fill the [pull request template](./.github/pull_request_template.md): the
+problem and outcome, verification and impact. The
+[release-note policy](./docs/standards/versioning.md#release-notes) owns its
+`## Release notes` section and says which pull requests need one.
 
 ## Local Hooks
 
@@ -291,4 +247,10 @@ On native PowerShell, this equivalent is available:
 ./scripts/install-hooks.ps1
 ```
 
-The pre-commit hook runs the POSIX repository hygiene check. The PowerShell entry implements the same checks for native Windows use, and CI runs the POSIX entry. Both read the tracked path manifest in `scripts/required-project-paths.txt`; changes to checker behavior must update and verify both in the same pull request.
+The pre-commit hook runs the POSIX repository hygiene entry (`scripts/check-project-state.sh`),
+and CI runs the same entry. Both `scripts/check-project-state.sh` and the
+PowerShell wrapper (`scripts/check-project-state.ps1`) delegate to the shared
+Node implementation in `scripts/check-project-state.mjs`, which reads the
+tracked path manifest in `scripts/required-project-paths.txt`. Changes to
+checker behavior belong in `scripts/check-project-state.mjs` and must verify
+both wrappers when their invocation interface changes.

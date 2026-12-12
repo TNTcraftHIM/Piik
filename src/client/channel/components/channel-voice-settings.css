@@ -1,0 +1,30 @@
+.c3-audio-settings { display: flex; flex-direction: column; gap: 16px; }
+.c3-audio-settings > section, .c3-audio-settings > .lr-audio-settings { flex: none; }
+.c3-audio-settings > section:not(.c3-voice-shortcuts) { display: grid; gap: 8px; }
+.c3-audio-settings > section + section { border-top: 1px solid var(--line); padding-top: 12px; }
+.c3-audio-settings .lr-switch-item .lr-cap { white-space: normal; }
+.c3-voice-shortcuts-body > header { display: flex; align-items: center; justify-content: space-between; }
+.c3-voice-shortcuts p { margin: 4px 0 6px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-voice-shortcuts .c3-voice-shortcut-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; row-gap: 2px; padding: 0; }
+.c3-voice-shortcut-row + .c3-voice-shortcut-row { margin-block-start: 10px; }
+.c3-voice-shortcut-row > span { white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-voice-shortcut-row .lr-capture-device-controls { display: grid; grid-template-columns: minmax(0, auto) auto auto; }
+.c3-voice-shortcut-row kbd { padding: 2px 5px; border: 1px solid var(--control-edge); border-radius: 4px; font: 11px var(--mono); }
+.c3-voice-shortcut-row > p { flex-basis: 100%; margin: 0; }
+.c3-voice-shortcut-row > p:empty { position: absolute; }
+.c3-voice-mode { display: grid; gap: 8px; }
+/* Three longer names take the row's width; a wider surface gives them its controls' column. */
+.c3-voice-mode > .c3-setting-row { grid-template-columns: minmax(0, 1fr); padding-block: 0; }
+.c3-voice-mode .c3-setting-row > .lr-toggle { inline-size: 100%; --selection-item-min-width: 100%; }
+.c3-voice-mode .lr-toggle > label > span { justify-content: flex-start; }
+@media (min-width: 460px) {
+  .c3-voice-mode .c3-setting-row > .lr-toggle { --selection-item-min-width: 30%; }
+  .c3-voice-mode .lr-toggle > label > span { justify-content: center; text-align: center; }
+}
+/* The meter shares the slider's scale; the inset keeps it under the thumb's travel. */
+/* The meter spans the thumb's travel, so a level lines up with the threshold it is compared with. */
+.c3-voice-activation-meter { display: block; height: 6px; margin-inline: calc(var(--range-thumb-size) / 2); border-radius: 999px; background: var(--wall-2); overflow: hidden; }
+.c3-voice-activation-meter > span { display: block; height: 100%; background: var(--muted); }
+.c3-voice-activation-meter[data-passing] > span { background: var(--live); }
+:where(html:not([data-reduced-motion])) .c3-voice-activation-meter > span { transition: width 140ms linear; }
+@media (prefers-reduced-motion: reduce) { .c3-voice-activation-meter > span { transition: none; } }

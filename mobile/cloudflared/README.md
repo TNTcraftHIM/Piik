@@ -4,7 +4,9 @@
 `scripts/app-package-targets.mjs` and `licenses/upstream.json`. Its archive is
 SHA256 checked. Original extracted source remains unchanged in the ignored build
 cache; Go overlays add the Piik MIT-licensed Android adapter and apply the small
-supervisor patch. Neither module graph nor Go toolchain is patched.
+supervisor patch. Neither module graph nor Go toolchain is patched. The build uses the Go
+version in [`.go-version`](../../.go-version); Android CI installs it solely for
+this independent upstream module, with `GOWORK=off`.
 
 `android_dns.go` sends stock Go Resolver DNS messages through Android API 29
 `android_res_nsend/nresult/cancel`. It keeps Android's default network, VPN and
@@ -19,6 +21,9 @@ retry limits and explicit protocol selection remain upstream-owned. The focused
 test is overlaid into the upstream package; it does not ship in the helper.
 The patch applies only to the Android source build. Desktop packages still ship
 the official prebuilt cloudflared executable and do not include this correction.
+Remove the supervisor overlay and its focused test when the pinned official
+source provides equivalent fallback; the Android resolver adapter keeps its
+separate platform responsibility.
 
 Both the full Android builder and `node scripts/build-android.mjs --tunnel-only`
 compile the focused fallback test to `build/android-cloudflared/fallback.test`

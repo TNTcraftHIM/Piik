@@ -1,0 +1,61 @@
+import { useState } from "react";
+import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
+import { channelErrorCopy } from "../../ui/error-presentation";
+import { Glyph } from "../../ui/icons";
+import { useCopy } from "../../ui/copy";
+import type { ChannelRoom } from "../protocol";
+import type { ChannelController } from "../types";
+import { ChannelAction } from "./ChannelAction";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { useSettingsAction } from "../../ui/use-settings-action";
+import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
+import "./channel-room-controls.css";
+
+function RoomPasswordForm({ channel, roomId, available, hidden = false }: {
+  channel: ChannelController; roomId: string; available: boolean; hidden?: boolean;
+}) {
+  const { t } = useCopy();
+  const [password, setPassword] = useState("");
+  const pending = channel.pending.has(`enter:${roomId}`);
+  const { error, run } = useSettingsAction();
+  const restoreField = useRoomFormFocus(!available || pending);
+  const canEnter = available && !pending && !!password;
+  return <form hidden={hidden} onKeyDownCapture={protectRoomComposition} onSubmit={event => {
+    event.preventDefault();
+    if (!canEnter) return;
+    const restore = restoreField(event.currentTarget);
+    void run(() => channel.enterRoom(roomId, password), () => setPassword("")).then(restore);
+  }}><input className="c3-input" type="password" maxLength={MAX_ROOM_PASSWORD_UNITS} value={password} autoComplete="current-password"
+    aria-label={t("room.entry.password")} placeholder={t("room.entry.password")} disabled={!available || pending} onChange={event => setPassword(event.target.value)} />
+    <ChannelAction icon="door" type="submit" primary label={t("room.entry.enter")}
+      busy={pending} disabled={!canEnter} />
+    <ChannelSettingsError error={error === "room_access_required"
+      ? { ...channelErrorCopy(error)!, message: "room.entry.passwordRejected" } : error} />
+  </form>;
+}
+
+export function ChannelRoomEntry({ channel, room }: { channel: ChannelController; room: ChannelRoom }) {
+  const { t } = useCopy();
+  return <section className="c3-locked-room"><Glyph name="lock" size={46} />
+    <h3>{t("room.entry.privateTitle")}</h3>
+    <p>{!room.available ? t("room.offline.empty") : channel.refusedInvitation === room.id ? t("room.entry.invitationRejected") : room.hasPassword ? t("room.entry.passwordNote")
+      : t("room.entry.invitationNote")}</p>
+    {room.hasPassword && <RoomPasswordForm channel={channel} roomId={room.id} available={channel.connection === "connected" && room.available}
+      hidden={!room.available} />}
+  </section>;
+}
+
+/** An unlisted target discloses no room metadata before Core grants access. */
+export function ChannelUnlistedRoomEntry({ channel, roomId, onBack }: {
+  channel: ChannelController; roomId: string; onBack(): void;
+}) {
+  const { t } = useCopy();
+  const pending = channel.pending.has(`enter:${roomId}`);
+  return <section className="c3-locked-room"><Glyph name="lock" size={46} />
+    <h3>{t("room.entry.open")}</h3>
+    {pending ? <p role="status">{t("room.entry.opening")}</p>
+      : <p>{t(channel.refusedInvitation === roomId ? "room.entry.invitationRejected" : "room.entry.unlistedNote")}</p>}
+    <RoomPasswordForm channel={channel} roomId={roomId} available={channel.connection === "connected"} hidden={pending} />
+    <ChannelAction icon="arrowLeft" quiet label={t("room.entry.back")} onClick={onBack} />
+  </section>;
+}

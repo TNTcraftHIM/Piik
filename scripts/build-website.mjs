@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { extname, relative, resolve } from "node:path";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { writeWebLicenseNotices } from "./package-licenses.mjs";
 import { meta as filmMeta } from "../site/films/external/films/A/film.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -29,7 +28,7 @@ await cp(source, output, {
 });
 await cp(new URL("../LICENSE", import.meta.url), new URL("LICENSE", output));
 // App, website and reader guides share the same brand artwork and raster exports.
-for (const name of ["favicon.svg", "favicon.png", "favicon.ico"]) {
+for (const name of ["favicon.svg", "favicon.png", "favicon.ico", "apple-touch-icon.png"]) {
   await cp(new URL(`../public/${name}`, import.meta.url),
     new URL(name.endsWith(".ico") ? name : `assets/${name}`, output));
 }
@@ -47,8 +46,6 @@ const homepage = (await readFile(new URL("index.html", source), "utf8"))
   .replace(/<span class="film-length">.*?<\/span>/, `<span class="film-length">${Math.round(filmMeta.duration)}s</span>`)
   .replace(/<p id="welcome-line">.*?<\/p>/, `<p id="welcome-line">${welcomePools.map(pool => pool[0] ?? "").join("")}</p>`)
   // Reuse the product's icon and copy owners without a React runtime on the homepage.
-  .replace(/<template data-faq-glyph="(book|help)"><\/template>/g, (_, name) =>
-    renderToStaticMarkup(createElement(Glyph, { name, size: 24 })))
   .replace(/<template id="theme-(light|dark)"><\/template>/g, (_, target) =>
     `<template id="theme-${target}">` +
     renderToStaticMarkup(createElement(Glyph, { name: target === "light" ? "sun" : "moon", size: 16, draw: "theme-toggle" })) +
@@ -95,13 +92,6 @@ for (const [file, bytes] of contents) {
   await mkdir(new URL('./', location), { recursive: true });
   await writeFile(location, bytes);
 }
-const sharedBuild = {
-  outdir: fileURLToPath(output),
-  entryNames: "[dir]/[name]-[hash]",
-  bundle: true,
-  minify: true,
-  metafile: true,
-};
 const pageEntries = {
   main: fileURLToPath(new URL("main.js", source)),
   styles: fileURLToPath(new URL("styles.css", source)),
@@ -110,35 +100,29 @@ const pageEntries = {
   "film/film": fileURLToPath(new URL("film/film.css", source)),
 };
 const pageAssets = await build({
-  ...sharedBuild,
   entryPoints: pageEntries,
+  outdir: fileURLToPath(output),
+  entryNames: "[dir]/[name]-[hash]",
+  bundle: true,
+  minify: true,
+  metafile: true,
   format: "esm",
   plugins: [{ name: "selected-film", setup(builder) {
     builder.onResolve({ filter: /^\.\.\/films\/external\/engine\/player\.js$/ }, () => ({ path: `./${runtime}/engine/player.js`, external: true }));
   } }],
 });
-// This inert fixture is still the README screenshot source; the homepage never loads it.
-const demoEntries = { 'film/ui/ui': fileURLToPath(new URL('film/ui/main.tsx', source)) };
-const demoAssets = await build({
-  ...sharedBuild, entryPoints: demoEntries, format: 'iife', jsx: 'automatic', legalComments: 'linked',
-  define: { 'import.meta': 'piikFilmBuild', 'process.env.NODE_ENV': '"production"' },
-  banner: { js: 'const piikFilmBuild = { url: document.currentScript.src, env: { DEV: false } };' },
-});
-writeWebLicenseNotices(fileURLToPath(new URL('../', import.meta.url)), fileURLToPath(new URL('film/ui/third-party-licenses.txt', output)));
 // HTML and its scripts/styles must share a content identity across CDN caches.
 // Bundle imports too, so a fresh entry cannot load a stale fixed-name dependency.
 const assets = new Map();
-const entries = new Map(Object.entries({ ...pageEntries, ...demoEntries }).map(([name, path]) => [path, name]));
+const entries = new Map(Object.entries(pageEntries).map(([name, path]) => [path, name]));
 const outputPath = path => relative(fileURLToPath(output), resolve(path)).replaceAll("\\", "/");
-for (const [path, metadata] of Object.entries({ ...pageAssets.metafile.outputs, ...demoAssets.metafile.outputs })) {
+for (const [path, metadata] of Object.entries(pageAssets.metafile.outputs)) {
   if (!metadata.entryPoint) continue;
   const name = entries.get(resolve(metadata.entryPoint));
-  if (!name) throw new Error(`Unknown website entry: ${metadata.entryPoint}`);
   assets.set(name + extname(path), outputPath(path));
-  if (metadata.cssBundle) assets.set(name + ".css", outputPath(metadata.cssBundle));
 }
 for (const [page, base] of [
-  ["index.html", ""], ["film/index.html", "film/"], ["film/ui/index.html", "film/ui/"],
+  ["index.html", ""], ["film/index.html", "film/"],
 ]) {
   const location = new URL(page, output);
   const html = (await readFile(location, "utf8")).replace(
@@ -153,6 +137,4 @@ for (const [page, base] of [
   await writeFile(location, html);
 }
 await buildDocumentation();
-console.log(
-  "Website built in build/site (selected film A and the isolated README fixture).",
-);
+console.log("Website built in build/site (selected film A).");

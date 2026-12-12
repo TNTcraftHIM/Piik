@@ -1,33 +1,33 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import { App } from "./App";
-import { StartupFailure } from "./components/living/StartupFailure";
-import "./styles.css";
+import type { ComponentType } from "react";
+import { mountApp } from "./mount";
+import { PageNotFound, type StartupRequirement } from "./components/living/StartupFailure";
+import { linkedDiagnosticParameter } from "./lib/linked-diagnostic";
+import "./channel/bootstrap";
 
-async function main() {
-  let app = <App />;
-  // Room controls share the Popover API; install it before any component mounts.
-  if (!("popover" in HTMLElement.prototype)) {
-    try {
-      await import("./ui/popover-polyfill");
-    } catch (error) {
-      console.error("Could not initialize page controls", error);
-      app = <StartupFailure />;
+async function loadPage(): Promise<ComponentType | StartupRequirement> {
+  const notFound = document.querySelector('meta[name="piik-page"][content="not-found"]');
+  if (!notFound && (typeof HTMLElement.prototype.showPopover !== "function"
+    || typeof HTMLElement.prototype.hidePopover !== "function")) return "updateBrowser";
+  if (window.piikNativeWindow) await import("./ui/native-window");
+  if (notFound) return PageNotFound;
+
+  if (import.meta.env.DEV) {
+    switch (location.pathname) {
+      case "/__tooltip-preview": return (await import("./pages/TooltipPreviewPage")).TooltipPreviewPage;
+      case "/__status-preview": return (await import("./pages/StatusPreviewPage")).StatusPreviewPage;
     }
   }
-
-  const root = document.getElementById("root");
-  if (!root) {
-    throw new Error("Application root was not found");
+  if (location.pathname === "/app" || location.pathname === "/app/") {
+    if (new URLSearchParams(location.hash.slice(1)).has(linkedDiagnosticParameter)) {
+      return (await import("./pages/AppDiagnosticPage")).AppDiagnosticPage;
+    }
+    return (await import("./pages/AppLauncherPage")).AppLauncherPage;
   }
-
-  createRoot(root).render(
-    <StrictMode>
-      {app}
-    </StrictMode>,
-  );
+  if (typeof WebAssembly === "undefined") return "allowWebAssembly";
+  if (typeof globalThis.crypto?.randomUUID !== "function") {
+    return globalThis.isSecureContext ? "updateBrowser" : "secureAddress";
+  }
+  return (await import("./pages/ChannelPage")).ChannelPage;
 }
 
-void main().catch((error: unknown) => {
-  console.error("Could not start Piik", error);
-});
+void mountApp(loadPage);

@@ -1,0 +1,94 @@
+.c3-diagnosis-result, .c3-diagnosis-help {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: center;
+}
+
+.c3-diagnosis-result > svg {
+  display: block;
+  width: min(220px, 100%) !important;
+  height: auto;
+}
+
+.c3-diagnosis-result > .c3-diagnosis-verdict {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.c3-diagnosis-app, .lr-app-connect-help .lr-app-connect-install {
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+.c3-diagnosis-app button, .lr-app-connect-install a {
+  border: 0;
+  background: none;
+  color: var(--action);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.c3-diagnosis-app button { min-height: 24px; padding: 0 2px; }
+
+.c3-diagnosis-help {
+  margin-block-start: 2px;
+  width: 100%;
+  font-size: 13px;
+}
+
+.c3-guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  /* No wider than its words, so a column that stretches its rows leaves it on their edge. */
+  width: fit-content;
+  color: var(--action);
+  font-size: 13px;
+}
+
+.c3-diagnosis-actions,
+.c3-diagnosis-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.c3-device-recovery,
+.lr-source-picker-recovery {
+  display: grid;
+  gap: 8px;
+}
+
+.lr-source-picker-recovery {
+  justify-items: center;
+}
+
+.c3-device-recovery-actions,
+.lr-source-picker-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lr-source-picker-recovery-actions {
+  justify-content: center;
+}
+
+.c3-diagnosis-help details {
+  width: min(290px, 100%);
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wall);
+  text-align: start;
+}
+
+.c3-diagnosis-help ul {
+  margin: 0 0 10px;
+  padding-inline-start: 1.3em;
+}

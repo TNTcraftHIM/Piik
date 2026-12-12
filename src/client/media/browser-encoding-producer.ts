@@ -1,14 +1,13 @@
 import { parse, write } from "sdp-transform";
-import { createOpaqueId } from "../lib/opaque-id";
 import { debugError, debugEvent } from "../lib/debug";
-import { debugRtcFailure, debugRtcStats, debugTrack, observeDebugConnection } from "../lib/debug-webrtc";
-import { addRemoteIceCandidate } from "../webrtc/nat-prediction";
-import { normalizeVideoOfferSdp } from "../webrtc/video-codec";
+import { debugRemoteTrickle, debugRtcFailure, debugRtcStats, debugTrack, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
+import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
+import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../webrtc/video-codec";
 import { encodedStreams } from "./browser-encoding-output";
 import {
-  applyVideoCaptureProfile, configureVideoSender,
-  needsStartupVideoProfile, startupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES,
-  videoQualitySettingsEqual, type QualityProfile,
+  applyVideoCaptureProfile, configureVideoSender, needsStartupVideoProfile,
+  screenContentHint, STARTUP_VIDEO_ENCODED_FRAMES,
+  videoQualitySettingsEqual, type VideoSenderProfile,
 } from "./quality";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "./sender-video-track";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
@@ -18,7 +17,7 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 const LOCAL_CONNECTION_TIMEOUT_MS = 8_000;
 
 export class BrowserEncodingProducer {
-  readonly id = createOpaqueId();
+  readonly id = crypto.randomUUID();
   private send: RTCPeerConnection | null = null;
   private receive: RTCPeerConnection | null = null;
   private readonly releaseDebug: Array<() => void> = [];
@@ -34,11 +33,11 @@ export class BrowserEncodingProducer {
   private startupPending: boolean;
   private startupFrames: number | undefined;
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
-  private applied: { capture: QualityProfile; sender: QualityProfile } | null = null;
+  private applied: { capture: VideoSenderProfile; sender: VideoSenderProfile; startup: boolean } | null = null;
 
   constructor(
     readonly source: MediaStreamTrack,
-    private desiredProfile: QualityProfile,
+    private desiredProfile: VideoSenderProfile,
     private readonly codec: RTCRtpCodec,
     private readonly onFrame: (frame: RTCEncodedVideoFrame) => void,
     private readonly onFailure: () => void,
@@ -50,15 +49,14 @@ export class BrowserEncodingProducer {
   }
 
   get track(): MediaStreamTrack | null { return this.input; }
-  get sender(): RTCRtpSender | null { return this.videoSender; }
 
   async start(initialBudget = this.desiredProfile.maxBitrate): Promise<void> {
     this.checkAlive();
-    if (this.send) throw new Error("Browser encoding producer already started");
     this.budget = initialBudget;
     try {
       if (this.source.readyState !== "live") throw new Error("Browser encoding source ended");
-      const track = this.input = cloneSenderVideoTrack(this.source, () => this.fail(), { normalizeOrientation: true });
+      const hint = screenContentHint(this.desiredProfile.degradationPreference, this.desiredProfile.displaySource);
+      const track = this.input = cloneSenderVideoTrack(this.source, hint, () => this.fail());
       track.enabled = !this.paused;
       this.source.addEventListener("ended", this.fail);
       track.addEventListener("ended", this.fail);
@@ -99,17 +97,18 @@ export class BrowserEncodingProducer {
           }
         };
       }
+      const signal = this.streamAbort.signal;
       const forward = (from: RTCPeerConnection, to: RTCPeerConnection) => {
         const pending: RTCIceCandidate[] = [];
         from.onicecandidate = ({ candidate }) => {
           if (!candidate || this.disposed) return;
+          debugRemoteTrickle(to, candidate, undefined, "received");
           if (!to.remoteDescription) pending.push(candidate);
           else void addRemoteIceCandidate(to, candidate).catch(this.fail);
         };
         return async () => {
           for (const candidate of pending.splice(0)) {
-            this.checkAlive();
-            await addRemoteIceCandidate(to, candidate);
+            await waitForConnectionOperation(signal, () => addRemoteIceCandidate(to, candidate));
           }
         };
       };
@@ -118,14 +117,15 @@ export class BrowserEncodingProducer {
         this.fail(new DOMException("Local encoding connection timed out", "TimeoutError"));
       }, LOCAL_CONNECTION_TIMEOUT_MS);
       await this.serialize(() => this.applyCurrent());
-      await send.setLocalDescription(await send.createOffer());
-      this.checkAlive();
-      await receive.setRemoteDescription({ type: "offer", sdp: normalizeVideoOfferSdp(send.localDescription!.sdp) });
+      const offer = await waitForConnectionOperation(signal, () => send.createOffer());
+      await waitForConnectionOperation(signal, () => send.setLocalDescription(offer));
+      await waitForConnectionOperation(signal, () => receiveRemoteDescription(receive, {
+        type: "offer", sdp: withoutVideoOrientation(normalizeVideoOfferSdp(send.localDescription!.sdp)),
+      })());
       await flushReceive();
-      this.checkAlive();
-      await receive.setLocalDescription(this.prepareLocalAnswer(await receive.createAnswer()));
-      this.checkAlive();
-      await send.setRemoteDescription(receive.localDescription!);
+      const answer = await waitForConnectionOperation(signal, () => receive.createAnswer());
+      await waitForConnectionOperation(signal, () => receive.setLocalDescription(this.seedLocalAnswer(answer)));
+      await waitForConnectionOperation(signal, () => receiveRemoteDescription(send, receive.localDescription!)());
       await flushSend();
       this.checkAlive();
     } catch (error) {
@@ -136,7 +136,7 @@ export class BrowserEncodingProducer {
     }
   }
 
-  update(profile: QualityProfile, budget: number): Promise<void> {
+  update(profile: VideoSenderProfile, budget: number): Promise<void> {
     this.desiredProfile = { ...profile };
     this.budget = budget;
     if (!needsStartupVideoProfile(profile)) this.startupPending = false;
@@ -171,8 +171,8 @@ export class BrowserEncodingProducer {
     });
     if (this.disposed) return report;
     debugRtcStats(connection, report);
-    debugTrack(this.source, { producerId: this.id, role: "source", senderTrackId: input.id });
-    debugTrack(senderCaptureTrack(input), { producerId: this.id, role: "sender-input", senderTrackId: input.id });
+    debugTrackSample(this.source, { producerId: this.id, role: "source", senderTrackId: input.id });
+    debugTrackSample(senderCaptureTrack(input), { producerId: this.id, role: "sender-input", senderTrackId: input.id });
     if (this.startupPending &&
       (this.startupFrames ?? 0) >= STARTUP_VIDEO_ENCODED_FRAMES) {
       this.startupPending = false;
@@ -226,22 +226,16 @@ export class BrowserEncodingProducer {
 
   private requireSender(): RTCRtpSender {
     this.checkAlive();
-    if (!this.videoSender) throw new Error("Browser encoding producer has not started");
-    return this.videoSender;
+    return this.videoSender!;
   }
 
-  private prepareLocalAnswer(answer: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  private seedLocalAnswer(answer: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
     const kbps = Math.floor(Math.min(this.budget, this.desiredProfile.maxBitrate) / 1_000);
-    if (!answer.sdp) return answer;
+    if (!Number.isFinite(kbps) || kbps <= 0 || !answer.sdp) return answer;
     const session = parse(answer.sdp);
     const media = session.media.find((section) => section.type === "video" && section.port !== 0);
-    if (!media) return answer;
-    // Shared frames already have normalized pixels and also feed peers without
-    // CVO; do not leave orientation in a local-only RTP extension.
-    const cvo = media.ext?.some(extension => extension.uri === "urn:3gpp:video-orientation");
-    if (cvo) media.ext = media.ext?.filter(extension => extension.uri !== "urn:3gpp:video-orientation");
-    const codec = media.rtp.find((entry) => `video/${entry.codec}`.toLowerCase() === this.codec.mimeType.toLowerCase());
-    if (!Number.isFinite(kbps) || kbps <= 0 || !codec) return cvo ? { ...answer, sdp: write(session) } : answer;
+    const codec = media?.rtp.find((entry) => `video/${entry.codec}`.toLowerCase() === this.codec.mimeType.toLowerCase());
+    if (!media || !codec) return answer;
     const format = media.fmtp.find((entry) => entry.payload === codec.payload);
     const parameters = (format?.config ?? "").split(";").map((part) => part.trim())
       .filter((part) => part && !/^x-google-start-bitrate\s*=/i.test(part));
@@ -258,24 +252,24 @@ export class BrowserEncodingProducer {
     const sender = this.requireSender(), track = this.input!;
     const profile = this.desiredProfile;
     const previous = this.applied;
-    const effective = this.startupPending ? startupVideoProfile(profile) : profile;
-    const parameters = { ...effective, maxBitrate: Math.min(profile.maxBitrate, this.budget) };
+    const startup = this.startupPending;
+    const parameters = { ...profile, maxBitrate: Math.min(profile.maxBitrate, this.budget) };
     const captureChanged = !previous || !videoQualitySettingsEqual(previous.capture, profile);
-    const senderChanged = !previous || !videoQualitySettingsEqual(previous.sender, parameters);
+    const senderChanged = !previous || previous.startup !== startup || !videoQualitySettingsEqual(previous.sender, parameters);
     if (!captureChanged && !senderChanged) return;
     try {
       if (captureChanged) await applyVideoCaptureProfile(track, profile);
       this.checkAlive();
-      if (senderChanged) await configureVideoSender(sender, parameters);
+      if (senderChanged) {
+        const applied = await configureVideoSender(sender, parameters, undefined, startup);
+        if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
+      }
       this.checkAlive();
-      this.applied = { capture: profile, sender: parameters };
-      debugEvent("encoding-pool", "producer-configured", { producerId: this.id, profile, parameters });
+      this.applied = { capture: profile, sender: parameters, startup };
+      debugEvent("encoding-pool", "producer-configured", { producerId: this.id, profile, parameters, startup });
       if (captureChanged) debugTrack(track, { producerId: this.id });
     } catch (error) {
-      debugError("encoding-pool", "producer-settings-failed", error, { producerId: this.id, requested: profile, parameters });
-      if (captureChanged && previous && !this.disposed) {
-        await applyVideoCaptureProfile(track, previous.capture).catch(this.fail);
-      }
+      debugError("encoding-pool", "producer-settings-failed", error, { producerId: this.id, requested: profile, parameters, startup });
       throw error;
     }
   }
@@ -283,7 +277,7 @@ export class BrowserEncodingProducer {
   private serialize(operation: () => Promise<unknown>): Promise<void> {
     return this.parameterTail = this.parameterTail.catch(() => undefined).then(async () => {
       this.checkAlive();
-      await operation();
+      await waitForConnectionOperation(this.streamAbort.signal, operation);
       this.checkAlive();
     });
   }

@@ -2,18 +2,21 @@ import { useState } from "react";
 import { PawnSvg, type PawnState } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
 import { SwitchItem } from "../components/living/primitives";
+import { ChannelIdentityImageInput } from "../channel/components/ChannelIdentity";
 import { useCopy } from "../ui/copy";
 import "./pawn-appearance-preview.css";
 
 const SAMPLES: { label: [string, string]; state: PawnState }[] = [
   { label: ["未参与控制", "Not controlling"], state: {} },
   { label: ["协作中", "Collaborating"], state: { collaboration: true } },
+  { label: ["分享与观看", "Sharing and watching"], state: { activity: "cast", additionalActivity: "plus" } },
+  { label: ["观看中，另一路画面不可用", "Watching, another picture unavailable"], state: { activity: "eye", additionalActivity: "alert" } },
   { label: ["仅语音", "Voice only"], state: { voice: { microphone: true } } },
   { label: ["语音与协作", "Voice and control"], state: { voice: { microphone: true }, collaboration: true } },
   { label: ["闭麦，协作中", "Muted, collaborating"], state: { voice: { microphone: false }, collaboration: true } },
   { label: ["闭耳机，协作中", "Deafened, collaborating"], state: { voice: { microphone: true, deafened: true }, collaboration: true } },
   { label: ["闭麦闭耳机，协作中", "Muted, deafened, collaborating"], state: { voice: { microphone: false, deafened: true }, collaboration: true } },
-  { label: ["房主，闭麦", "Host, muted"], state: { host: true, voice: { microphone: false } } },
+  { label: ["房主，闭麦", "Room owner, muted"], state: { host: true, voice: { microphone: false } } },
 ];
 const SAMPLE_ID = "779594c8-a92c-48d9-918f-a7d0befa46d1";
 
@@ -27,7 +30,38 @@ export function PawnAppearancePreview({ guides, onGuides }: {
   const [deafened, setDeafened] = useState(false);
   const [collaboration, setCollaboration] = useState(true);
   const [host, setHost] = useState(false);
+  const [avatar, setAvatar] = useState<string | undefined>("/favicon.svg");
+  const [imageBusy, setImageBusy] = useState(false);
   return <div id="pawn-appearance-preview" className="cp-pawn-preview" data-guides={guides || undefined}>
+    <div className="cp-tools">
+      <h3>{en ? "Custom avatar and default Pawn" : "自定义头像与默认小人"}</h3>
+      <SwitchItem checked={!!avatar} onChange={value => setAvatar(value ? "/favicon.svg" : undefined)}
+        label={en ? "Custom avatar" : "自定义头像"} />
+      <ChannelIdentityImageInput round value={avatar ?? null} busy={imageBusy} onBusyChange={setImageBusy}
+        onChange={picture => setAvatar(picture ?? undefined)} />
+    </div>
+    <p>{en ? "Headphones follow the avatar’s frame. Pictures selected here stay in this preview."
+      : "耳机沿头像外框佩戴。所选图片仅用于当前预览。"}</p>
+    <div className="cp-pawn-avatar-surfaces">
+      <section className="cp-pawn-avatar-couch">
+        <h4>{en ? "Couch · 42 × 50" : "沙发 · 42 × 50"}</h4>
+        <div>{[undefined, { microphone: true }, { microphone: false }, { microphone: false, deafened: true }].map((voice, index) =>
+          <figure key={index}><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} avatar={avatar} voice={voice} />
+            <figcaption>{[en ? "Idle" : "空闲", en ? "Listening" : "收听中", en ? "Muted" : "闭麦", en ? "Deafened" : "闭耳机"][index]}</figcaption></figure>)}</div>
+      </section>
+      <section className="cp-pawn-avatar-sidebar">
+        <h4>{en ? "Voice list · 24 × 32" : "语音列表 · 24 × 32"}</h4>
+        <div><PawnSvg centered color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} avatar={avatar} voice={{ microphone: true }} />
+          <span>{en ? "Clover" : "小叶"}</span></div>
+        <div><PawnSvg centered color={participantColor("avatar-preview-friend")} identity="avatar-preview-friend" avatar={avatar} voice={{ microphone: false }} collaboration />
+          <span>{en ? "Amu" : "阿沐"}</span></div>
+      </section>
+      <section className="cp-pawn-avatar-chat">
+        <h4>{en ? "Conversation · 29 × 36" : "聊天 · 29 × 36"}</h4>
+        <div><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} avatar={avatar} />
+          <div><strong>{en ? "Clover" : "小叶"}</strong><p>{en ? "Found a picture for my little person." : "给小人换了一张喜欢的头像。"}</p></div></div>
+      </section>
+    </div>
     <div className="cp-tools">
       <h3>{en ? "Participant states" : "人物状态"}</h3>
       <SwitchItem checked={guides} onChange={onGuides} label={en ? "Centre guides" : "中心线对照"} />
@@ -40,33 +74,32 @@ export function PawnAppearancePreview({ guides, onGuides }: {
         <SwitchItem checked={microphone} onChange={setMicrophone} label={en ? "Microphone" : "麦克风"} />
         <SwitchItem checked={deafened} onChange={setDeafened} label={en ? "Deafened" : "闭耳机"} />
         <SwitchItem checked={collaboration} onChange={setCollaboration} label={en ? "Collaborating" : "协作中"} />
-        <SwitchItem checked={host} onChange={setHost} label={en ? "Host" : "房主"} />
+        <SwitchItem checked={host} onChange={setHost} label={en ? "Room owner" : "房主"} />
       </div>
       <div className="cp-pawn-motion-figures">
         {[false, true].map(large => <figure key={String(large)} className={large ? "is-large" : undefined}>
           <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID}
-            host={host} voice={voice ? { microphone, deafened } : undefined} collaboration={collaboration} /></span>
+            avatar={avatar} host={host} voice={voice ? { microphone, deafened } : undefined} collaboration={collaboration} /></span>
           <figcaption>{large ? "2×" : "48px"}</figcaption>
         </figure>)}
       </div>
     </div>
     <div className="cp-pawn-samples">
       {SAMPLES.map(({ label, state }, index) => <figure key={index}>
-        <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} {...state} /></span>
+        <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} avatar={avatar} {...state} /></span>
         <figcaption>{label[en ? 1 : 0].split(en ? ", " : "，").map(part => <span key={part}>{part}</span>)}</figcaption>
       </figure>)}
     </div>
     <h3>{en ? "Headset states" : "耳麦状态对照"}</h3>
-    <p>{en ? "Headphones move from the head to the neck when listening is paused. The microphone and control permission stay independent."
-      : "正常收听时戴在头上，闭耳机时挂在脖子上。麦克风与远控权限仍独立显示。"}</p>
+    <p>{en ? "Pausing listening lowers the headphones. The microphone and control permission stay independent."
+      : "暂停收听时，耳机移到下方。麦克风与远控权限仍独立显示。"}</p>
     <div className="cp-pawn-headphone-comparison">
       {[false, true].flatMap(deafened => [true, false].map(microphone => <figure key={`${deafened}-${microphone}`}>
         <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID}
-          voice={{ microphone, deafened }} collaboration /></span>
+          avatar={avatar} voice={{ microphone, deafened }} collaboration /></span>
         <figcaption><span>{en ? deafened ? "Deafened" : "Listening" : deafened ? "闭耳机" : "收听中"}</span>
           <span>{en ? microphone ? "Mic on" : "Muted" : microphone ? "开麦" : "闭麦"}</span></figcaption>
       </figure>))}
     </div>
-    <a className="cp-pawn-couch-link" href="#pawn-study-couch">{en ? "See the current design on the couch" : "查看下方沙发中的效果"}</a>
   </div>;
 }

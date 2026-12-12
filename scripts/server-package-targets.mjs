@@ -1,14 +1,13 @@
-// Keep the published x64 archive name; additional architectures are explicit.
-// A Windows target ships the same four runtime files with an `.exe` binary and a
-// ZIP container, so `--os windows` selects it without touching the Linux names.
+// Fixed self-describing archive names per target; full source revision stays
+// in REVISION and the schema-2 release descriptor.
 export const SERVER_PACKAGE_TARGETS = [
-  { id: "server", goos: "linux", goarch: "amd64", suffix: "" },
-  { id: "server-linux-arm64", goos: "linux", goarch: "arm64", suffix: "-linux-arm64" },
-  { id: "server-windows-amd64", goos: "windows", goarch: "amd64", suffix: "-windows-amd64" },
+  { id: "server", goos: "linux", goarch: "amd64", rustTarget: "x86_64-unknown-linux-musl" },
+  { id: "server-linux-arm64", goos: "linux", goarch: "arm64", rustTarget: "aarch64-unknown-linux-musl" },
+  { id: "server-windows-amd64", goos: "windows", goarch: "amd64", rustTarget: "x86_64-pc-windows-msvc" },
 ];
 
-export function serverReleaseNames(target, revision) {
-  const stem = `piik-${revision.slice(0, 7)}${target.suffix}`;
+export function serverReleaseNames(target) {
+  const stem = `piik-server-${target.goos}-${target.goarch}`;
   const extension = target.goos === "windows" ? "zip" : "tar.gz";
-  return { artifact: `${stem}-runtime.${extension}`, manifest: `${stem}.manifest.tsv`, descriptor: `${stem}.release.json` };
+  return { artifact: `${stem}.${extension}`, manifest: `${stem}.manifest.tsv`, descriptor: `${stem}.release.json` };
 }

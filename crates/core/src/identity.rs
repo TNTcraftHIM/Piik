@@ -1,0 +1,781 @@
+use crate::{access::digest, wire::SnapshotForm};
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
+use unicode_normalization::UnicodeNormalization;
+use uuid::Uuid;
+
+pub const RECOVERY_MS: u64 = 20_000;
+pub const PROFILE_PAGE_SIZE: usize = 32;
+/// A member name, and so the longest profile query that can match one.
+pub const MEMBER_NAME_UTF16_LIMIT: usize = 40;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: Uuid,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
+    #[serde(skip)]
+    credential: [u8; 32],
+}
+
+impl User {
+    pub(crate) fn stored(&self) -> StoredUser {
+        StoredUser {
+            id: self.id,
+            name: self.name.clone(),
+            avatar: self.avatar.clone(),
+            credential: self.credential,
+            unlisted: self.unlisted,
+        }
+    }
+
+    pub fn summary(&self) -> crate::wire::UserSummary {
+        crate::wire::UserSummary {
+            id: self.id,
+            name: self.name.clone(),
+            version: self.version.clone(),
+            unlisted: self.unlisted,
+        }
+    }
+    pub fn profile(&self) -> crate::wire::UserInfo {
+        crate::wire::UserInfo {
+            id: self.id,
+            name: self.name.clone(),
+            avatar: self.avatar.clone(),
+            version: self.version.clone(),
+        }
+    }
+    pub(crate) fn changes_profile(&self, name: Option<&str>, avatar: Option<&Option<String>>) -> bool {
+        name.is_some_and(|name| name.trim() != self.name)
+            || avatar.is_some_and(|avatar| avatar != &self.avatar)
+    }
+
+    pub fn set_profile(
+        &mut self,
+        name: Option<String>,
+        avatar: Option<Option<String>>,
+    ) -> Result<bool, &'static str> {
+        if !self.changes_profile(name.as_deref(), avatar.as_ref()) {
+            return Ok(false);
+        }
+        if let Some(name) = name {
+            let name = name.trim();
+            if !valid_member_name(name) {
+                return Err("invalid_name");
+            }
+            self.name = name.to_owned();
+        }
+        if let Some(avatar) = avatar {
+            self.avatar = avatar;
+        }
+        self.version = profile_version(&self.name, &self.avatar);
+        Ok(true)
+    }
+}
+
+pub fn valid_member_name(name: &str) -> bool {
+    name == name.trim() && name.encode_utf16().count() <= MEMBER_NAME_UTF16_LIMIT
+}
+
+fn profile_version(name: &str, avatar: &Option<String>) -> String {
+    Sha256::digest(serde_json::to_vec(&(name, avatar)).expect("profile JSON"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PeerCapabilities {
+    pub can_use_peer_transport: bool,
+    pub can_prepare_udp: bool,
+    pub can_receive_video_layers: bool,
+    pub can_receive_large_h264: bool,
+}
+
+#[derive(Clone)]
+pub struct Session {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub connection: Option<Uuid>,
+    pub snapshot_form: SnapshotForm,
+    pub version: crate::ProductVersion,
+    pub disconnected_at: Option<u64>,
+    pub capabilities: PeerCapabilities,
+    pub helper_session_id: Option<Uuid>,
+    pub(crate) app_forwarding_limit: Option<Option<u32>>,
+    pub(crate) app_forwarding_seq: u64,
+}
+
+impl Session {
+    fn expired(&self, now: u64, witnessed: &BTreeSet<Uuid>) -> bool {
+        self.disconnected_at.is_some_and(|at| now.saturating_sub(at) >= RECOVERY_MS)
+            && !witnessed.contains(&self.id)
+    }
+}
+
+#[derive(Clone)]
+pub struct Identity {
+    pub users: BTreeMap<Uuid, User>,
+    pub sessions: BTreeMap<Uuid, Session>,
+    pub owner_key: String,
+    pub owner_id: Uuid,
+}
+
+pub struct Admission<'a> {
+    pub snapshot_form: SnapshotForm,
+    pub version: crate::ProductVersion,
+    pub capabilities: PeerCapabilities,
+    pub credential: Option<&'a str>,
+    pub owner_key: Option<&'a str>,
+    pub resume: Option<&'a str>,
+    pub name: &'a str,
+    pub avatar: Option<&'a str>,
+    pub app_forwarding_limit: Option<Option<u32>>,
+    pub app_forwarding_seq: u64,
+}
+
+#[derive(Clone)]
+pub struct Admitted {
+    pub session_id: Uuid,
+    pub credential: String,
+    pub replaced_connection: Option<Uuid>,
+    pub peer_transport_withdrawn: bool,
+}
+
+/// The authenticated user of an endpoint; room rights follow room ownership.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub user_id: Uuid,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Endpoint {
+    pub member: Member,
+    pub connected: bool,
+    pub can_use_peer_transport: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_session_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_forwarding_limit: Option<LinkedForwardingLimit>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedForwardingLimit {
+    pub owner: Uuid,
+    pub limit: Option<u32>,
+}
+
+impl Endpoint {
+    pub fn online_peer(&self) -> bool {
+        self.connected && self.can_use_peer_transport
+    }
+}
+
+impl Identity {
+    pub fn listed_user_count(&self) -> usize {
+        self.users.values().filter(|user| !user.unlisted).count()
+    }
+
+    pub fn profiles(
+        &self,
+        ids: Option<&[Uuid]>,
+        after: Option<Uuid>,
+        query: Option<&str>,
+    ) -> Result<(Vec<crate::wire::UserInfo>, usize, Option<Uuid>), &'static str> {
+        if let Some(ids) = ids {
+            if ids.len() > PROFILE_PAGE_SIZE || after.is_some() || query.is_some() {
+                return Err("invalid_profile_query");
+            }
+            let profiles: Vec<_> = ids
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|id| self.users.get(id))
+                .map(User::profile)
+                .collect();
+            let total = profiles.len();
+            return Ok((profiles, total, None));
+        }
+        let query: String = query.unwrap_or("").trim().nfc().collect();
+        if query.encode_utf16().count() > MEMBER_NAME_UTF16_LIMIT {
+            return Err("invalid_profile_query");
+        }
+        let query = query.to_lowercase();
+        let matches = |user: &&User| {
+            if query.is_empty() {
+                !user.unlisted
+            } else {
+                user.name
+                    .nfc()
+                    .collect::<String>()
+                    .to_lowercase()
+                    .contains(&query)
+            }
+        };
+        let start = after.map_or(Unbounded, Excluded);
+        let mut page = self
+            .users
+            .range((start, Unbounded))
+            .map(|(_, user)| user)
+            .filter(matches);
+        let profiles: Vec<_> = page
+            .by_ref()
+            .take(PROFILE_PAGE_SIZE)
+            .map(User::profile)
+            .collect();
+        let (has_more, total) = if query.is_empty() {
+            (page.next().is_some(), self.listed_user_count())
+        } else {
+            let remaining = page.count();
+            let earlier = after.map_or(0, |cursor| {
+                self.users
+                    .range(..=cursor)
+                    .map(|(_, user)| user)
+                    .filter(matches)
+                    .count()
+            });
+            (remaining != 0, earlier + profiles.len() + remaining)
+        };
+        let next = profiles.last().filter(|_| has_more).map(|user| user.id);
+        Ok((profiles, total, next))
+    }
+
+    pub fn member(&self, user_id: Uuid) -> Result<Member, &'static str> {
+        self.users.get(&user_id).ok_or("invalid_credential")?;
+        Ok(Member { user_id })
+    }
+
+    pub fn endpoints(&self) -> BTreeMap<Uuid, Endpoint> {
+        self.sessions
+            .values()
+            .map(|session| {
+                (
+                    session.id,
+                    Endpoint {
+                        member: self.member(session.user_id).expect("admitted session"),
+                        connected: session.connection.is_some(),
+                        can_use_peer_transport: session.capabilities.can_use_peer_transport,
+                        helper_session_id: session.helper_session_id,
+                        linked_forwarding_limit: None,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub fn new(owner_key: String) -> Self {
+        Self {
+            users: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            owner_key,
+            owner_id: Uuid::new_v4(),
+        }
+    }
+
+    fn owner_credential(&self) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.owner_key.as_bytes())
+            .expect("HMAC accepts any key length");
+        mac.update(self.owner_id.as_bytes());
+        mac.finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    pub fn admission_changes_user(&self, credential: Option<&str>, owner_key: Option<&str>) -> bool {
+        if let Some(key) = owner_key {
+            return key == self.owner_key
+                && self.users.get(&self.owner_id).is_none_or(|user| {
+                    user.credential != digest(&self.owner_credential()) || user.unlisted
+                });
+        }
+        // A supplied personal credential must already belong to a stored user;
+        // returning while unlisted restores directory visibility and persists.
+        match credential {
+            None => true,
+            Some(value) => self
+                .user_for_credential(value)
+                .and_then(|id| self.users.get(&id))
+                .is_some_and(|user| user.unlisted),
+        }
+    }
+
+    pub fn admit(
+        &mut self,
+        witnessed: &BTreeSet<Uuid>,
+        input: Admission<'_>,
+        connection: Uuid,
+        now: u64,
+    ) -> Result<Admitted, &'static str> {
+        let name = input.name.trim();
+        if !valid_member_name(name) {
+            return Err("invalid_name");
+        }
+        if input
+            .avatar
+            .is_some_and(|value| !crate::wire::valid_identity_image(value))
+        {
+            return Err("invalid_identity_image");
+        }
+        let existing = input
+            .credential
+            .and_then(|value| self.user_for_credential(value));
+        let owner = input.owner_key == Some(self.owner_key.as_str());
+        if input.owner_key.is_some() && !owner {
+            return Err("invalid_owner_key");
+        }
+        if !owner && input.credential.is_some() && existing.is_none() {
+            return Err("invalid_credential");
+        }
+        let user_id = if owner {
+            self.owner_id
+        } else if let Some(user) = existing {
+            user
+        } else {
+            Uuid::new_v4()
+        };
+        let resumed = input
+            .resume
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .and_then(|token| {
+                self.sessions
+                    .get(&token)
+                    .filter(|session| session.user_id == user_id && !session.expired(now, witnessed))
+                    .map(|session| session.id)
+            });
+        let credential = if owner {
+            self.owner_credential()
+        } else if existing.is_some() {
+            input.credential.unwrap().to_owned()
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let user = self.users.entry(user_id).or_insert_with(|| {
+            let avatar = input.avatar.map(str::to_owned);
+            let version = profile_version(name, &avatar);
+            User {
+                id: user_id,
+                name: name.to_owned(),
+                avatar,
+                version,
+                unlisted: false,
+                credential: digest(&credential),
+            }
+        });
+        user.unlisted = false;
+        if owner {
+            user.credential = digest(&credential);
+        }
+        let session_id = resumed.unwrap_or_else(Uuid::new_v4);
+        let session = self.sessions.entry(session_id).or_insert_with(|| Session {
+            id: session_id,
+            user_id,
+            connection: None,
+            snapshot_form: input.snapshot_form,
+            disconnected_at: None,
+            version: input.version,
+            capabilities: input.capabilities,
+            helper_session_id: None,
+            app_forwarding_limit: input.app_forwarding_limit,
+            app_forwarding_seq: input.app_forwarding_seq,
+        });
+
+        session.version = input.version;
+        match input.app_forwarding_limit {
+            Some(limit) => {
+                if session.app_forwarding_limit.is_none() || input.app_forwarding_seq >= session.app_forwarding_seq {
+                    session.app_forwarding_limit = Some(limit);
+                    session.app_forwarding_seq = input.app_forwarding_seq;
+                }
+            }
+            None => {
+                session.app_forwarding_limit = None;
+                session.app_forwarding_seq = 0;
+            }
+        }
+        let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
+            && !input.capabilities.can_use_peer_transport;
+        session.capabilities = input.capabilities;
+        session.snapshot_form = input.snapshot_form;
+        let replaced_connection = session.connection.replace(connection);
+        session.disconnected_at = None;
+        if peer_transport_withdrawn {
+            for current in self.sessions.values_mut() {
+                if current.id == session_id || current.helper_session_id == Some(session_id) {
+                    current.helper_session_id = None;
+                }
+            }
+        }
+        Ok(Admitted {
+            session_id,
+            credential,
+            replaced_connection,
+            peer_transport_withdrawn,
+        })
+    }
+
+    pub fn user_for_credential(&self, credential: &str) -> Option<Uuid> {
+        let hash = digest(credential);
+        self.users
+            .values()
+            .find(|user| user.credential == hash)
+            .map(|user| user.id)
+    }
+
+    pub fn export_users(&self) -> Vec<StoredUser> {
+        self.users
+            .values()
+            .map(User::stored)
+            .collect()
+    }
+
+    pub fn restore_users(
+        &mut self,
+        owner_id: Uuid,
+        users: Vec<StoredUser>,
+    ) -> Result<(), &'static str> {
+        let mut restored = BTreeMap::new();
+        for user in users {
+            user.validate()?;
+            if user.id == owner_id && user.unlisted {
+                return Err("invalid_state");
+            }
+            let user = User {
+                version: profile_version(&user.name, &user.avatar),
+                id: user.id,
+                name: user.name,
+                avatar: user.avatar,
+                unlisted: user.unlisted,
+                credential: user.credential,
+            };
+            if restored.insert(user.id, user).is_some() {
+                return Err("invalid_state");
+            }
+        }
+        self.owner_id = owner_id;
+        self.users = restored;
+        Ok(())
+    }
+
+    pub fn session_for_connection(&self, connection: Uuid) -> Option<Uuid> {
+        self.sessions
+            .values()
+            .find(|session| session.connection == Some(connection))
+            .map(|session| session.id)
+    }
+
+    pub fn disconnect(&mut self, session_id: Uuid, connection: Uuid, now: u64) {
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            if session.connection == Some(connection) {
+                session.connection = None;
+                session.disconnected_at = Some(now);
+            }
+        }
+    }
+
+    pub fn expired(&self, now: u64, witnessed: &BTreeSet<Uuid>) -> Vec<Uuid> {
+        self.sessions
+            .values()
+            .filter(|session| session.expired(now, witnessed))
+            .map(|session| session.id)
+            .collect()
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoredUser {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(deserialize_with = "crate::wire::avatar")]
+    pub avatar: Option<String>,
+    pub credential: [u8; 32],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
+}
+
+impl StoredUser {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.id.is_nil()
+            || !valid_member_name(&self.name)
+            || self
+                .avatar
+                .as_deref()
+                .is_some_and(|image| !crate::wire::identity_image(image))
+        {
+            return Err("invalid_state");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn user(identity: &Identity, admitted: &Admitted) -> Uuid {
+        identity.sessions[&admitted.session_id].user_id
+    }
+    fn input<'a>(
+        key: Option<&'a str>,
+        credential: Option<&'a str>,
+        resume: Option<&'a str>,
+    ) -> Admission<'a> {
+        Admission {
+            app_forwarding_limit: None,
+            app_forwarding_seq: 0,
+            version: crate::PRODUCT_VERSION,
+            snapshot_form: Default::default(),
+            capabilities: PeerCapabilities {
+                can_use_peer_transport: true,
+                ..PeerCapabilities::default()
+            },
+            owner_key: key,
+            credential,
+            resume,
+            name: "Friend",
+            avatar: None,
+        }
+    }
+
+    #[test]
+    fn join_avatar_applies_only_to_new_identities_and_validates_image_data() {
+        let mut identity = Identity::new("owner".into());
+        let valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+        let second_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let mut bad = input(None, None, None);
+        bad.avatar = Some("https://example.invalid/avatar.png");
+        assert_eq!(identity.admit(&BTreeSet::new(), bad, Uuid::new_v4(), 0).err(), Some("invalid_identity_image"));
+
+        let mut fresh = input(None, None, None);
+        fresh.name = "Ada";
+        fresh.avatar = Some(valid_png);
+        let first = identity.admit(&BTreeSet::new(), fresh, Uuid::new_v4(), 0).unwrap();
+        let uid = user(&identity, &first);
+        assert_eq!(identity.users[&uid].name, "Ada");
+        assert_eq!(identity.users[&uid].avatar.as_deref(), Some(valid_png));
+
+        // Returning with the saved credential keeps the saved channel profile intact.
+        let mut returning = input(None, Some(&first.credential), None);
+        returning.name = "Changed";
+        returning.avatar = Some(second_png);
+        let second = identity.admit(&BTreeSet::new(), returning, Uuid::new_v4(), 10).unwrap();
+        assert_eq!(user(&identity, &second), uid);
+        assert_eq!(identity.users[&uid].name, "Ada");
+        assert_eq!(identity.users[&uid].avatar.as_deref(), Some(valid_png));
+    }
+
+    #[test]
+    fn admitted_endpoints_round_trip_through_large_room_frontiers() {
+        use crate::{host::RoomProjection, routes::{Plan, RelayLimits}, RoomRuntime, RoomState};
+
+        let mut identity = Identity::new("owner".into());
+        let mut room = RoomRuntime::new(RoomState::new(
+            "room".into(), "Friends".into(), Default::default(), identity.owner_id,
+            crate::wire::RoomAccess::Public, false, None,
+        ).unwrap());
+        for count in 1..=258 {
+            let admitted = identity.admit(
+                &BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0,
+            ).unwrap();
+            room.browse(Member { user_id: user(&identity, &admitted) }, admitted.session_id, true).unwrap();
+            if count < 257 { continue; }
+
+            let endpoints = identity.endpoints();
+            let ids: Vec<_> = endpoints.keys().copied().collect();
+            let (source, viewer) = (ids[0], *ids.last().unwrap());
+            let mut projection = room.projection(&endpoints, identity.owner_id);
+            Plan::new(source).delivery_frontiers(
+                &[viewer].into(), &[(ids[1], [ids[2]].into())].into(),
+                &ids.iter().copied().collect(), &[(viewer, source)].into(),
+                &RelayLimits::default(), &mut projection.delivery_frontiers,
+            );
+            assert_eq!(identity.users.len(), count);
+            assert_eq!(projection.participant_session_ids, ids);
+            let decoded: RoomProjection = serde_json::from_slice(&serde_json::to_vec(&projection).unwrap()).unwrap();
+            assert!(decoded == projection);
+            let frontier = &decoded.delivery_frontiers[0];
+            assert!(frontier.crossings().any(|edge| edge == (source, viewer, true)));
+        }
+    }
+
+    #[test]
+    fn owner_admission_only_saves_a_new_or_changed_personal_credential() {
+        let mut identity = Identity::new("owner".into());
+        assert!(identity.admission_changes_user(None, Some("owner")));
+        let owner = identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 0).unwrap();
+        assert!(!identity.admission_changes_user(None, Some("owner")));
+
+        let mut restored = identity.export_users();
+        restored[0].credential = digest("former credential");
+        identity.restore_users(identity.owner_id, restored).unwrap();
+        assert!(identity.admission_changes_user(None, Some("owner")));
+        identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap();
+        assert_eq!(identity.user_for_credential(&owner.credential), Some(identity.owner_id));
+        assert!(!identity.admission_changes_user(None, Some("owner")));
+    }
+
+    #[test]
+    fn open_site_creates_distinct_users_but_credentials_and_page_sessions_are_independent() {
+        let mut identity = Identity::new("owner".into());
+        let first = identity
+            .admit(&BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0)
+            .unwrap();
+        let second = identity
+            .admit(&BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0)
+            .unwrap();
+        let page = identity
+            .admit(
+                &BTreeSet::new(),
+                input(None, Some(&first.credential), None),
+                Uuid::new_v4(),
+                0,
+            )
+            .unwrap();
+        assert_ne!(user(&identity, &first), user(&identity, &second));
+        assert_eq!(user(&identity, &first), user(&identity, &page));
+        assert_ne!(first.session_id, page.session_id);
+        let foreign_resume = identity
+            .admit(
+                &BTreeSet::new(),
+                input(
+                    None,
+                    Some(&first.credential),
+                    Some(&second.session_id.to_string()),
+                ),
+                Uuid::new_v4(),
+                0,
+            )
+            .unwrap();
+        assert_ne!(foreign_resume.session_id, second.session_id);
+        let owner = identity
+            .admit(
+                &BTreeSet::new(),
+                input(Some("owner"), Some(&first.credential), None),
+                Uuid::new_v4(),
+                0,
+            )
+            .unwrap();
+        assert_eq!(user(&identity, &owner), identity.owner_id);
+        assert_ne!(user(&identity, &owner), user(&identity, &first));
+        let users = identity.users.len();
+        let sessions = identity.sessions.len();
+        assert_eq!(
+            identity
+                .admit(&BTreeSet::new(), input(None, Some("invalid"), None), Uuid::new_v4(), 0)
+                .err(),
+            Some("invalid_credential")
+        );
+        assert_eq!(identity.users.len(), users);
+        assert_eq!(identity.sessions.len(), sessions);
+        assert_eq!(
+            identity
+                .admit(
+                    &BTreeSet::new(),
+                    input(Some("wrong-owner"), Some(&first.credential), None),
+                    Uuid::new_v4(),
+                    0
+                )
+                .err(),
+            Some("invalid_owner_key")
+        );
+        let recovered_owner = identity
+            .admit(
+                &BTreeSet::new(),
+                input(Some("owner"), Some("invalid"), None),
+                Uuid::new_v4(),
+                0,
+            )
+            .unwrap();
+        assert_eq!(user(&identity, &recovered_owner), identity.owner_id);
+        assert_eq!(identity.users.len(), users);
+    }
+
+    #[test]
+    fn session_replacement_fences_stale_close_and_recovery_cannot_extend_expiry() {
+        let mut identity = Identity::new("owner".into());
+        let first_connection = Uuid::new_v4();
+        let second_connection = Uuid::new_v4();
+        let first = identity
+            .admit(&BTreeSet::new(), input(None, None, None), first_connection, 0)
+            .unwrap();
+        identity.disconnect(first.session_id, first_connection, 1_000);
+        let next = identity
+            .admit(
+                &BTreeSet::new(),
+                input(
+                    None,
+                    Some(&first.credential),
+                    Some(&first.session_id.to_string()),
+                ),
+                second_connection,
+                2_000,
+            )
+            .unwrap();
+        assert_eq!(first.session_id, next.session_id);
+        identity.disconnect(first.session_id, first_connection, 3_000);
+        assert_eq!(
+            identity.session_for_connection(second_connection),
+            Some(first.session_id)
+        );
+        identity.disconnect(first.session_id, second_connection, 4_000);
+        identity.disconnect(first.session_id, second_connection, 15_000);
+        assert_eq!(identity.expired(24_000, &BTreeSet::new()), vec![first.session_id]);
+        let fresh = identity
+            .admit(
+                &BTreeSet::new(),
+                input(
+                    None,
+                    Some(&first.credential),
+                    Some(&first.session_id.to_string()),
+                ),
+                Uuid::new_v4(),
+                25_000,
+            )
+            .unwrap();
+        assert_ne!(first.session_id, fresh.session_id);
+    }
+
+    #[test]
+    fn saved_users_restore_identity_and_credentials_without_roles() {
+        let mut identity = Identity::new("owner".into());
+        let owner = identity
+            .admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 0)
+            .unwrap();
+        let friend = identity
+            .admit(&BTreeSet::new(), input(None, None, None), Uuid::new_v4(), 0)
+            .unwrap();
+        let before = serde_json::to_value(identity.export_users()).unwrap();
+        let mut restored = Identity::new("owner".into());
+        restored
+            .restore_users(
+                user(&identity, &owner),
+                serde_json::from_value(before.clone()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(restored.export_users()).unwrap(),
+            before
+        );
+        assert_eq!(
+            restored.user_for_credential(&owner.credential),
+            Some(user(&identity, &owner))
+        );
+        assert_eq!(
+            restored.user_for_credential(&friend.credential),
+            Some(user(&identity, &friend))
+        );
+        assert_eq!(restored.owner_id, user(&identity, &owner));
+        assert_ne!(restored.owner_id, user(&identity, &friend));
+    }
+}

@@ -1,27 +1,57 @@
 {
+  "libaom@3.15.3": {
+    "file": "libaom-3.15.3.txt",
+    "source": "https://static.crates.io/crates/libaom-sys/libaom-sys-0.18.1+libaom.3.15.3.crate",
+    "sha256": "edf87309dd2c0e751f54a4d9704e52e6347371cb1fa3540fd97c653e973fe0e4"
+  },
+  "webview2-rs@0.39.1": {
+    "file": "webview2-rs-0.39.1.txt",
+    "source": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
+    "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+  },
   "qrcodegen/qrcode.react@4.2.0": {
     "file": "qrcodegen-MIT.txt",
     "source": "https://raw.githubusercontent.com/zpao/qrcode.react/v4.2.0/src/third-party/qrcodegen/LICENSE",
     "sha256": "ba5a977288ff7463c51ea0cc5bf5a34372707985655c1ccc054f2a0caa3d9bff"
   },
-  "libc++@ndk-30.0.16248370": {
-    "file": "libcxx-ndk-30.txt",
-    "source": "https://github.com/llvm/llvm-project/blob/2d287f51eff2a5fbf84458a33f7fb2493cf67965/libcxx/LICENSE.TXT",
-    "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"
-  },
-  "webrtc@m152.7977.0.2": {
-    "file": "webrtc-m152.7977.0.2.txt",
-    "source": "https://github.com/shiguredo-webrtc-build/webrtc-build/releases/tag/m152.7977.0.2",
-    "sha256": "bf8b75cf620f754c60fc5efa8eb20ed543540aca1b91c63e6ac78f86b85844b0"
-  },
-  "@bufbuild/protobuf@1.10.1": {
-    "file": "bufbuild-protobuf-1.10.1.txt",
-    "source": "https://raw.githubusercontent.com/bufbuild/protobuf-es/e31c1b139cf1e7fea2fb914f650af3c28c42ec68/LICENSE",
-    "sha256": "c114d9db3f8aa485b7365a01aa6094c71de47262e89f6090c5fe7950e1dac95a"
+  "libvpx@1.16.0": {
+    "file": "libvpx-1.16.0.txt",
+    "source": "https://github.com/webmproject/libvpx/tree/v1.16.0",
+    "sha256": "d3888db3e8e65d971a6f41c199591ca9d43b2744013e61ea1a8d4653d7b9faf8"
   },
   "cloudflared@2026.12.0": {
     "file": "cloudflared-2026.12.0.txt",
     "source": "https://github.com/cloudflare/cloudflared/tree/735442ba3f83806cb7e9c350d94b1b3904de1638",
     "sha256": "56fd4b13a7b146f0a32228cdc0819c18229d85f4b5389b828634164e69af9093"
+  },
+  "kotlin-stdlib@2.2.10": {
+    "file": "kotlin-stdlib-2.2.10.txt",
+    "source": "https://github.com/JetBrains/kotlin/tree/v2.2.10/license",
+    "sha256": "b89c81530d06246b446c48697e25c3e0d664b48662cbc6d384f75a40e95cfdc2"
+  },
+  "jetbrains-annotations@13.0": {
+    "file": "jetbrains-annotations-13.0.txt",
+    "source": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0-sources.jar",
+    "sha256": "87d9969aec44fb1ae09b0cca9586ceec329ff12a99342de28037cb648f792881"
+  },
+  "rquickjs@0.15.0": {
+    "source": "https://github.com/DelSkayn/rquickjs/blob/65683b3eb73a1818287357ddf2c3fddd23d281d4/LICENSE",
+    "file": "rquickjs-0.15.0.txt",
+    "sha256": "976ad3d07927343ab99b31510625acba89eac8e0e517c712925620ddeda91b70"
+  },
+  "mpd-parser/Apache-2.0": {
+    "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "file": "mpd-parser-Apache-2.0.txt",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "Microsoft.Web.WebView2@1.0.3800.47": {
+    "file": "webview2-sdk-1.0.3800.47.txt",
+    "source": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3800.47/microsoft.web.webview2.1.0.3800.47.nupkg",
+    "sha256": "a42d02ca44a18f66d0021b4170f53befb20d0c638cebdc0bca485c9c68693b59"
+  },
+  "musl@1.2.3": {
+    "file": "musl-1.2.3.txt",
+    "source": "https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.3",
+    "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
   }
 }

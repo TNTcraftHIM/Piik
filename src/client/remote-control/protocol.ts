@@ -1,13 +1,41 @@
 import { z } from "zod";
+import { isComposingOrAltGraph } from "../ui/shortcut-key";
+import { INPUT_FRAME_BYTES, REMOTE_INPUT_COMMAND_BYTES, REMOTE_TEXT_BYTES } from "../../shared/core-limits";
 
-// A text submission still fits one encrypted input packet and the existing queue.
-export const REMOTE_TEXT_BYTES = 2048;
+const encoder = new TextEncoder();
+const exampleIntent = "0".repeat(32);
+
+function inputCommandFits(command: object): boolean {
+  return encoder.encode(JSON.stringify(command)).byteLength <= REMOTE_INPUT_COMMAND_BYTES;
+}
+
+export function controlRequest(intent: string, password?: string) {
+  const command = { type: "request", intent, password };
+  return inputCommandFits(command) ? command : null;
+}
+
+export function controlPasswordFits(password: string): boolean {
+  return controlRequest(exampleIntent, password) !== null;
+}
+
+export function inputFrameFits(frame: string): boolean {
+  return frame.length <= INPUT_FRAME_BYTES && encoder.encode(frame).byteLength <= INPUT_FRAME_BYTES;
+}
+
+// The editor can measure the command before sending. Every grant has the same hex length.
+const exampleGrant = "0".repeat(64);
+export function remoteTextFits(text: string): boolean {
+  return text.length <= REMOTE_TEXT_BYTES && encoder.encode(text).byteLength <= REMOTE_TEXT_BYTES
+    && inputCommandFits({ type: "text", text, grant: exampleGrant });
+}
+
 // F12 is reserved by Windows debuggers, including for global modified chords.
 export const remoteShortcutKeySchema = z.number().int().min(1).max(11);
 export const REMOTE_SHORTCUT_KEYS = Array.from({ length: 11 }, (_, index) => index + 1);
 
-export function matchesRemoteShortcut(event: Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "isComposing">, key: number): boolean {
-  return !event.isComposing && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey && event.code === `F${key}`;
+export function matchesRemoteShortcut(event: Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
+  | "isComposing" | "keyCode" | "getModifierState">, key: number): boolean {
+  return !isComposingOrAltGraph(event) && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey && event.code === `F${key}`;
 }
 
 export const remoteControlModeSchema = z.enum(["off", "ask", "room", "password"]);
@@ -23,18 +51,17 @@ export const remoteInputStateSchema = z.object({
   intent: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   // A future diagnostic has no local copy, but differs from a reply with no reason.
   reason: z.enum(["password", "retry", "busy", "gamepad"]).or(z.string().min(1).transform(() => null)).optional(),
-  capabilities: z.array(z.string().min(1).max(32)).max(16).optional(),
-  coPlay: z.boolean().optional(),
+  capabilities: z.array(z.string().min(1)).optional(),
   inputFailed: z.boolean().optional(),
 });
 export type RemoteInputState = z.infer<typeof remoteInputStateSchema>;
 
 export function remoteTextAvailable(state: RemoteInputState): boolean {
-  return !state.coPlay || state.capabilities?.includes("text") === true;
+  return state.capabilities?.includes("text") === true;
 }
 
 export function remoteGamepadAvailable(state: RemoteInputState): boolean {
-  return state.coPlay === true && state.capabilities?.includes("gamepad") === true;
+  return state.capabilities?.includes("gamepad") === true;
 }
 
 // Button bits follow W3C standard indices; sticks are signed 16-bit, Y down,

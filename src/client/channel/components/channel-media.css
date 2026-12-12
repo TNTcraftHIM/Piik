@@ -1,0 +1,349 @@
+.c3-video.c3-mini-player {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--c3-media-radius) var(--c3-media-radius) 0 0;
+  background: var(--stage, var(--wall-2));
+  isolation: isolate;
+  container: media-stage / inline-size;
+}
+.c3-mini-player > video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; outline-offset: -4px; transform: var(--picture-transform, none); }
+.c3-mini-player > video[data-selected="false"] { opacity: 0; pointer-events: none; }
+/* A held frame's box is the box object-fit gave the live picture, from its inline aspect ratio. */
+.c3-mini-player > video[data-held-fit] { width: auto; height: auto; }
+.c3-mini-player > video[data-held-fit="contain"] { max-width: 100%; max-height: 100%; margin: auto; }
+.c3-mini-player > video[data-held-fit="cover"] { inset: auto; left: 50%; top: 50%; translate: -50% -50%; min-width: 100%; min-height: 100%; }
+.c3-watch-actions, .c3-watch-shared, .c3-watch-local { display: flex; align-items: center; gap: inherit; min-width: 0; }
+.c3-watch-local { flex: none; margin-inline-start: auto; }
+.c3-watch-settings { display: inline-flex; flex: none; }
+.c3-watch-receiving { --playback-menu-padding: 12px; width: min(300px, calc(100vw - 16px)); }
+.c3-watch-receiving p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.c3-watch-rate { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.c3-watch-rate > span { min-width: 0; }
+.c3-watch-rate .lr-select { flex: none; min-width: 76px; width: auto; }
+.c3-watch-audio { display: grid; gap: 6px; }
+.c3-watch-audio .lr-select { width: 100%; min-width: 0; }
+.c3-watch-volume { display: none; padding-block-end: 6px; border-block-end: 1px solid var(--control-edge); }
+.c3-mini-player[data-thumbnail] .c3-watch-volume { display: grid; }
+.c3-watch-inline-volume { display: flex; width: clamp(var(--control-compact-size), 13cqi, calc(2 * var(--control-dense-size))); }
+.c3-watch-inline-volume input { width: 100%; min-width: 0; height: 28px; margin: 0; cursor: pointer; }
+.c3-mini-message .c3-watch-result { flex-direction: column; max-width: min(360px, calc(100% - 24px)); text-align: center; }
+.c3-monitor-tile:not(.is-thumbnail) > .c3-watch-player:is([data-external], [data-failed]) { min-height: 240px; }
+.c3-watch-player:is([data-external], [data-failed]) .c3-mini-message { inset: 88px 12px 64px; }
+.c3-watch-player[data-external]:not([data-native-page], :fullscreen, :has(> .c3-watch-page-thumbnail)) {
+  display: flex;
+  flex-direction: column;
+  > .c3-mini-message { position: relative; inset: auto; flex: 1; min-height: 0; padding: 8px; overflow-y: auto; pointer-events: auto; }
+  > .c3-watch-controls { position: relative; inset: auto; flex: none; align-self: center; margin-block-end: 10px; }
+}
+.c3-shell .c3-watch-player[data-external]:not([data-native-page], :fullscreen) {
+  &:has(> .c3-watch-page-thumbnail) { contain: size; }
+  &:not(:has(> .c3-watch-page-thumbnail)) { min-height: min-content; }
+}
+.c3-video.c3-watch-player[data-diagnosis]:not(:fullscreen) {
+  display: grid;
+  aspect-ratio: auto;
+  grid-template-rows: minmax(160px, auto) auto;
+  > .c3-mini-message {
+    position: relative;
+    inset: auto;
+    grid-area: 1 / 1;
+    padding: 16px 8px;
+    place-items: safe center;
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+  > .c3-mini-controls {
+    position: relative;
+    inset: auto;
+    grid-area: 2 / 1;
+    justify-self: center;
+    margin-block-end: 10px;
+  }
+}
+.c3-video.c3-watch-player:not([data-diagnosis], [data-external], [data-failed]):has(> .c3-mini-message):is(:has(> .c3-watch-controls > .c3-watch-timeline), :has(> .c3-mini-message > .c3-waiting-game)) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  > .c3-mini-message { position: relative; inset: auto; padding: 4px 8px; }
+  > .c3-watch-controls { position: relative; inset: auto; margin-block-end: 10px; }
+}
+/* A player's sliders share one track that reads on the bar's material and on a dialog's paper. */
+:is(.c3-watch-timeline, .c3-watch-inline-volume, .c3-mini-volume, .c3-private-watch-volume) { --range-track: color-mix(in srgb, var(--control-edge) 65%, transparent); }
+.c3-watch-timeline {
+  display: grid;
+  align-items: center;
+  min-height: 24px;
+  padding-inline: 2px;
+}
+.c3-watch-timeline :is(input, progress) { min-width: 0; width: 100%; margin: 0; }
+.c3-watch-timeline input { height: 32px; border-radius: 6px; cursor: pointer; touch-action: pan-y; }
+.c3-watch-timeline input:disabled { cursor: default; }
+.c3-watch-position { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 2px; font-size: 12px; line-height: 1.2; }
+.c3-watch-status { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; font-weight: 650; }
+.c3-watch-time { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.c3-watch-position[data-seeking] .c3-watch-time { color: var(--action); }
+.c3-mini-player[data-thumbnail] .c3-mini-controls > :is(.lr-chat-overlay-toggle, .lr-remote-controls) { display: none; }
+.c3-mini-player[data-thumbnail] > .lr-remote-input-surface,
+/* A thumbnail drops the waiting status but keeps a failure: Retry picture stays reachable there. */
+.c3-mini-player[data-thumbnail]:not(.c3-watch-player) > .c3-mini-message:not([data-source-paused], [data-preview-paused], :has(> .c3-picture-failure)),
+.c3-mini-player[data-thumbnail]:not(.c3-watch-player) > .c3-mini-message:not([data-source-paused], [data-preview-paused]) > .c3-frame-wait { display: none; }
+.c3-watch-player[data-thumbnail] > .c3-mini-message {
+  inset: 6px 8px 42px;
+  text-align: center;
+}
+.c3-watch-player[data-thumbnail] .c3-mini-message .c3-frame-wait {
+  gap: 6px;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+.c3-mini-controls {
+  --mini-controls-inset: 10px;
+  z-index: 4;
+  position: absolute;
+  inset: auto var(--mini-controls-inset) 10px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: clamp(2px, 1cqi, 6px);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--mini-controls-inset));
+  margin-inline: auto;
+  padding: 5px;
+  border-radius: 999px;
+  color: var(--ink);
+  transition: opacity var(--motion-feedback) ease, transform var(--motion-control) ease;
+}
+.c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: var(--control-compact-size); --button-icon-size: var(--control-icon-size); flex: none; min-width: 0; width: var(--button-size); height: var(--button-size); padding: 0; }
+.c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):has(> .lr-cap) { width: auto; padding-inline: 6px; }
+@container (max-width: 520px) {
+  .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(24px, 8cqi, var(--control-dense-size)); }
+  .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):has(> .lr-cap) { width: var(--button-size); padding: 0; }
+  .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) > .lr-cap { display: none; }
+}
+.c3-mini-controls .lr-remote-controls { display: inline-flex; align-items: center; flex: none; gap: inherit; }
+/* Keep interruption notices clear of the playback buttons. */
+.c3-mini-controls > .lr-notice, .c3-mini-controls > .lr-remote-controls > .lr-notice {
+  position: absolute;
+  inset: auto 0 calc(100% + 6px);
+  width: fit-content;
+  margin-inline: auto;
+}
+@container (max-width: 360px) {
+  .c3-mini-controls { --mini-controls-inset: 4px; gap: 2px; padding: 3px; }
+  .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):focus-visible { outline-offset: -3px; }
+}
+@container (max-width: 280px) {
+  .c3-mini-controls { --mini-controls-inset: 2px; width: calc(100% - 2 * var(--mini-controls-inset)); gap: 0; padding: 2px; }
+  .c3-mini-controls .c3-mini-space { display: none; }
+}
+@container media-stage (max-width: 480px) {
+  /* Keep time and direct actions readable before exposing the volume slider. */
+  .c3-watch-inline-volume, .c3-mini-volume { display: none; }
+  .c3-watch-volume { display: grid; }
+}
+.c3-mini-player[data-thumbnail] .c3-mini-controls { width: fit-content; }
+.c3-mini-player[data-thumbnail] .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: var(--control-dense-size); }
+.c3-mini-controls.c3-watch-controls { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 0; border-radius: var(--c3-inset-radius); }
+.c3-watch-controls > .c3-picture-failure { justify-content: space-between; }
+.c3-watch-controls:has(.c3-watch-timeline) {
+  width: calc(100% - 2 * var(--mini-controls-inset));
+  padding: 2px clamp(6px, 1.5cqi, 12px) 5px;
+}
+.c3-watch-actions { gap: clamp(3px, 1cqi, 10px); }
+.c3-watch-time strong { color: var(--ink); font-weight: 650; }
+.c3-watch-position[data-seeking] .c3-watch-time strong { color: var(--action); }
+.c3-watch-controls:has(.c3-watch-timeline) .c3-watch-local { flex: 1 0 auto; }
+.c3-watch-controls:has(.c3-watch-timeline) .c3-watch-settings { margin-inline-start: auto; }
+@container (max-width: 280px) {
+  .c3-watch-controls:has(.c3-watch-timeline) { padding-inline: 4px; }
+  .c3-watch-actions { gap: 2px; }
+}
+.c3-watch-receiving .lr-btn:has(> .lr-cap) { width: fit-content; min-height: var(--control-compact-size); padding-inline: 8px; }
+@media (any-pointer: coarse) {
+  .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(28px, 11.5cqi, var(--control-compact-size)); }
+  .c3-mini-controls:has(> .lr-remote-controls) .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(28px, 10.5cqi, var(--control-compact-size)); }
+  .c3-watch-timeline input, .c3-watch-inline-volume input { height: 36px; }
+}
+.c3-mini-space { flex: 1 1 0; min-width: 4px; }
+.c3-mini-volume {
+  flex: 0 1 88px;
+  width: 88px;
+  min-width: 24px;
+  height: 28px;
+  cursor: pointer;
+}
+.c3-mini-volume:disabled { opacity: .35; cursor: default; }
+.c3-mini-player[data-controls-hidden="true"] .c3-mini-controls {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+}
+.c3-mini-player[data-controls-hidden="true"]:not([data-thumbnail]):has(> .lr-remote-input-surface:not(.is-suspended)) > .lr-playback-reveal {
+  display: grid;
+  place-items: end center;
+}
+/* Shared remote panels occupy the drawer row, below the picture and its tools. */
+.c3-video.c3-mini-player:has(.lr-remote-keyboard, .lr-remote-password) { display: grid; grid-template: minmax(120px, 1fr) auto auto / minmax(0, 1fr); flex: 1 0 auto; }
+.c3-mini-player:has(.lr-remote-keyboard, .lr-remote-password) > :is(video, .lr-remote-input-surface, .c3-mini-message, .lr-playback-reveal) { grid-area: 1 / 1 / 3 / 2; }
+.c3-mini-player:has(.lr-remote-keyboard, .lr-remote-password) > .c3-mini-controls { position: relative; inset: auto; grid-area: 2 / 1; justify-self: center; margin-block-end: 10px; }
+.c3-mini-message {
+  z-index: 1;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.c3-mini-message .lr-btn { pointer-events: auto; }
+.c3-screen-stage-caption { overflow-wrap: anywhere; }
+.c3-screen-stage-caption > small { vertical-align: top; }
+.c3-monitor-wait .c3-screen-stage-caption { display: block; text-align: center; }
+/* A wait whose figure is the game's shows that figure over its words, and the words stand on the stage without their chip. */
+.c3-mini-message:has(> .c3-waiting-game) { align-content: safe center; gap: 12px; }
+.c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { min-block-size: calc(var(--type-label-line) + 2 * var(--type-caption-line)); }
+/* Keep the wait and the live audio controls in separate rows until the first picture. */
+.c3-video[data-screen-wait] {
+  display: grid;
+  grid-template: minmax(min-content, 1fr) auto / minmax(0, 1fr);
+}
+.c3-mini-player[data-screen-wait] > .c3-mini-message {
+  position: relative;
+  grid-area: 1 / 1;
+  align-content: safe center;
+  gap: 4px;
+  padding: 8px var(--room-inset);
+  pointer-events: auto;
+}
+.c3-mini-player[data-screen-wait] > .c3-mini-controls {
+  position: relative;
+  inset: auto;
+  grid-area: 2 / 1;
+}
+.c3-mini-message > .c3-waiting-game ~ .c3-frame-wait { align-items: start; min-height: 2lh; padding: 0; background: none; color: var(--piik-dark-muted); text-align: center; }
+/* A phone's stage is shorter than a wait with its action on a row of its own. A narrow box sets the action beside the words, as the icon they name. */
+@container (max-width: 399px) {
+  .c3-mini-player[data-screen-wait] > .c3-mini-message { grid-template-columns: repeat(2, auto); justify-content: center; }
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-waiting-game { grid-column: 1 / -1; }
+  /* The words' column is sized by the words, so a share of it as their limit would wrap them. */
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; }
+  .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions .lr-cap { display: none; }
+}
+/* A picture box with no picture shows the drawing of its state where it is wide enough to hold one; a smaller box keeps the glyph. */
+.c3-picture-comic { display: none; --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); }
+@container (min-width: 400px) {
+  .c3-picture-comic { display: block; }
+  .c3-picture-comic + :is(svg, .lr-brand-loader) { display: none; }
+  /* The status keeps room for a second line, so nothing moves when the slow line arrives or the state changes. */
+  :is(.c3-picture-comic, .c3-waiting-game:has(.c3-picture-comic)) ~ [role="status"], .c3-picture-comic ~ .c3-screen-stage-caption {
+    min-height: calc(var(--type-label-line) + var(--type-caption-line));
+    color: var(--piik-dark-ink); font-size: var(--type-label-size); font-weight: var(--type-weight-strong); line-height: var(--type-label-line); text-align: center;
+  }
+  :is(.c3-picture-comic, .c3-waiting-game:has(.c3-picture-comic)) ~ * small {
+    display: block; color: var(--piik-dark-muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); line-height: var(--type-caption-line);
+  }
+  .c3-mini-message .c3-frame-wait:has(> .c3-picture-comic) { flex-direction: column; gap: 12px; padding: 0; background: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.c3-screen-stage-caption, .c3-screen-stage-caption > small):not([data-comic-reduced-motion] *) { animation: lr-waiting-line-in var(--motion-surface) ease-out both; }
+}
+/* A picture's failure keeps its message and dismissal on one line, wherever the picture is. */
+.c3-picture-failure { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: 12px; }
+.c3-picture-failure > .c3-settings-error { margin: 0; overflow-wrap: anywhere; }
+.c3-mini-message:has(> .c3-picture-failure),
+.c3-mini-message:has(> .c3-monitor-wait-actions) { align-content: center; gap: 8px; }
+.c3-mini-message > .c3-monitor-wait-actions { pointer-events: auto; }
+.c3-mini-player:not([data-screen-wait]) > .c3-mini-message > .c3-monitor-wait-actions {
+  padding: 4px;
+  border-radius: var(--c3-inset-radius);
+  background: var(--paper);
+}
+.c3-playback-help {
+  display: grid;
+  gap: 6px;
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--line);
+}
+.c3-playback-help-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.c3-playback-help-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.c3-mini-message > .c3-picture-failure { max-width: calc(100% - 24px); padding: 4px 4px 4px 14px; border-radius: var(--c3-inset-radius); background: var(--paper); }
+.c3-mini-message .c3-frame-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 10px 14px;
+  border-radius: var(--c3-inset-radius);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 12px;
+}
+.c3-mini-player:fullscreen, .c3-monitor-tile > .c3-video.c3-mini-player:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .c3-mini-controls { transition: none; }
+}
+
+/* Embedded platform controls stay visible; Piik actions occupy their own row. */
+.c3-monitor-tile > .c3-video.c3-watch-player:is([data-embed], [data-native-page]), .c3-watch-player:is([data-embed], [data-native-page]) {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: auto;
+  min-width: 200px;
+  min-height: 200px;
+  overflow: visible;
+}
+.c3-watch-player:is([data-embed], [data-native-page]) > [data-watch-surface] {
+  order: -1;
+  flex: 1 0 200px;
+  min-width: 200px;
+  min-height: 200px;
+  aspect-ratio: 16 / 9;
+}
+.c3-watch-player:is([data-embed], [data-native-page]) iframe { display: block; width: 100%; height: 100%; min-height: 200px; border: 0; }
+.c3-watch-player:is([data-embed], [data-native-page]) > .c3-mini-message {
+  position: static;
+  inset: auto;
+  padding: 12px;
+  pointer-events: auto;
+}
+.c3-watch-player:is([data-embed], [data-native-page]) > .c3-mini-controls {
+  position: static;
+  inset: auto;
+  flex-wrap: wrap;
+  flex: none;
+  margin: 8px auto;
+}
+
+.c3-watch-embed-preview { min-width: 200px; min-height: 200px; aspect-ratio: 16 / 9; }
+.c3-watch-embed-preview > *, .c3-watch-embed-preview iframe { display: block; width: 100%; height: 100%; min-height: 200px; border: 0; }
+
+.c3-watch-player:has(> .c3-watch-page-thumbnail) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--wall-2);
+  > .c3-watch-controls { position: relative; inset: auto; margin-block-end: 10px; }
+}
+.c3-watch-page-thumbnail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.c3-watch-page-thumbnail > svg { flex: none; }
+
+.c3-watch-native-slot { flex: 1 1 180px; min-width: 0; min-height: 0; aspect-ratio: 16 / 9; }
+.c3-watch-player[data-native-page] > .c3-mini-message { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.c3-watch-player[data-native-page] > .c3-mini-message button { pointer-events: auto; }
+.c3-watch-output .lr-capture-device { width: 100%; padding: 0; pointer-events: auto; }

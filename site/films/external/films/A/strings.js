@@ -9,12 +9,12 @@ const zhChars = s => [...s];
 export const STRINGS = {
   zh: {
     names: NAMES.zh,
-    tags: { tuan: 'AFK MANAGER', yuan: 'KEYS', dian: 'SNACKS', cong: 'BIG BRAIN' },
+    tags: { tuan: 'AFK MANAGER' },
     // cold open
     l_cpu: { main: '……又是跟电脑打。', sub: '…CPU AGAIN.' },
     game: { title: '枕头大乱斗', sub: 'PILLOW BRAWL', cpu: '电脑', wait: '等待中…', p1: 'P1 阿团', p2: 'P2 小圆' },
     alone: '一个人',
-    viewers: '观众 VIEWERS', viewersShort: '观众',
+    viewers: '观众 VIEWERS',
     places: { yuan: ['被窝里', 'IN BED'], dian: ['地铁上', 'ON THE METRO'], cong: ['加班中', 'WORKING LATE'] },
     metro: '4号线',
     band: ['都在线，', '就是不在身边。', 'EVERYONE’S ONLINE — JUST NOT HERE'],
@@ -80,11 +80,11 @@ export const STRINGS = {
 
   en: {
     names: EN,
-    tags: { tuan: '', yuan: 'KEYS', dian: '', cong: '' },
+    tags: { tuan: '' },
     l_cpu: { main: '...The CPU. Again.', sub: '' },
     game: { title: 'PILLOW BRAWL', sub: '2-PLAYER PARTY BRAWLER', cpu: 'CPU', wait: 'WAITING...', p1: `P1 ${EN.tuan.toUpperCase()}`, p2: `P2 ${EN.yuan.toUpperCase()}` },
     alone: 'ALONE',
-    viewers: 'VIEWERS', viewersShort: 'VIEWERS',
+    viewers: 'VIEWERS',
     places: { yuan: ['IN BED', ''], dian: ['ON THE METRO', ''], cong: ['WORKING LATE', ''] },
     metro: 'LINE 4',
     band: ['EVERYONE\'S ONLINE.', 'NOBODY\'S HERE.', ''],
@@ -142,6 +142,6 @@ export const STRINGS = {
 
 /** Display font per language: zh headlines in Noto Sans SC Black, en headlines in Anton. */
 export const FACE = {
-  zh: { display: (px, w = 900) => `${w} ${px}px/1 "Noto Sans SC"`, bold: (px, w = 900) => `${w} ${px}px/1.1 "Noto Sans SC"` },
-  en: { display: (px) => `400 ${Math.round(px * 1.08)}px/1 Anton`, bold: (px, w = 900) => `${w} ${px}px/1.1 "Noto Sans SC"` },
+  zh: { display: (px) => `900 ${px}px/1 "Noto Sans SC"` },
+  en: { display: (px) => `400 ${Math.round(px * 1.08)}px/1 Anton` },
 };

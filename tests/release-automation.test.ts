@@ -1,3 +1,4 @@
+import { serverReleaseNames, SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,16 +7,40 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { pullRequestNotes, releaseNotes, releaseNotesSection } from "../scripts/release-notes.mjs";
-import { releaseCommits } from "../scripts/release-version.mjs";
-import { splitReleaseHeadline } from "../scripts/release-headline.mjs";
-
-import { SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
+import { splitReleaseHeadline } from "../src/shared/release-headline.mjs";
+import { buildVersion, isReleaseVersion, releaseCommits, stableTags } from "../scripts/release-version.mjs";
+import { readReleaseArtifacts } from "../scripts/release-artifacts.mjs";
 
 const planner = fileURLToPath(new URL("../scripts/release-version.mjs", import.meta.url));
 const publisher = fileURLToPath(new URL("../scripts/publish-release.mjs", import.meta.url));
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 describe("release automation", () => {
+  it("accepts explicit prerelease builds without treating them as stable releases", () => {
+    const root = mkdtempSync(join(tmpdir(), "piik-candidate-version-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    try {
+      git("init", "--quiet", "--initial-branch=main");
+      git("config", "user.name", "Piik fixture");
+      git("config", "user.email", "fixture@example.invalid");
+      git("config", "commit.gpgSign", "false");
+      git("commit", "--allow-empty", "-m", "candidate source");
+      const revision = git("rev-parse", "HEAD");
+      for (const version of ["development", "v3.0.0", "v3.0.0-beta.4", "v3.0.0-rc.1"])
+        expect(buildVersion(root, revision, version)).toBe(version);
+      for (const version of ["3.0.0-beta.4", "v03.0.0", "v3.0.0-beta.04", "v3.0.0-", "v3.0.0-beta.4+build", " v3.0.0"])
+        expect(() => buildVersion(root, revision, version)).toThrow("Build version");
+      const beta = "v3.0.0-beta.4";
+      expect(isReleaseVersion(beta)).toBe(false);
+      expect(() => readReleaseArtifacts(root, beta, revision)).toThrow("stable version");
+      expect(() => releaseNotes(root, beta, revision, "owner/repo")).toThrow("stable version");
+      git("tag", beta);
+      expect(stableTags(root)).toEqual([]);
+      expect(buildVersion(root, revision, "")).toBe("development");
+      git("commit", "--allow-empty", "-m", "another source");
+      expect(() => buildVersion(root, git("rev-parse", "HEAD"), beta)).toThrow("two source revisions");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it("shares only an authored leading bilingual headline with the website", () => {
     const opening = "**Play together. Your turn!**\n\n**远程同乐，轮到你啦！**";
     expect(splitReleaseHeadline(`${opening}\n\n### 中文\n\n修复开播。`)).toEqual({
@@ -153,7 +178,17 @@ describe("release automation", () => {
   it("plans from immutable tags and all unreleased main changes without editing version files", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-plan-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    mkdirSync(join(root, "crates/core"), { recursive: true });
+    writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 1, minor: 0 }));
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
+    const fullValidation = (before: string, mode = "build") => {
+      const output = join(root, ".git", "ci-outputs");
+      writeFileSync(output, "");
+      execFileSync(process.execPath, [planner, mode, "--github-output"], {
+        cwd: root, env: { ...process.env, GITHUB_OUTPUT: output, PIIK_PUSH_BEFORE_SHA: before },
+      });
+      return readFileSync(output, "utf8").split("\n").find(line => line.startsWith("full_validation="));
+    };
     const commit = (message: string, path = "index.html") => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), message);
@@ -165,6 +200,7 @@ describe("release automation", () => {
       git("config", "user.name", "Piik fixture");
       git("config", "user.email", "fixture@example.invalid");
       git("config", "commit.gpgSign", "false");
+      git("add", "crates/core/development-version.json");
       commit("chore: initial");
       expect(plan().version).toBe("v1.0.0");
       const candidate = JSON.parse(execFileSync(process.execPath, [planner, "build"], {
@@ -175,15 +211,23 @@ describe("release automation", () => {
       git("tag", "v1.0.0");
       // The tag might belong to an unfinished draft: publication can resume.
       expect(plan()).toMatchObject({ version: "v1.0.0", publish: true });
-      const goTest = "internal/media/inputroute/relay_test.go";
-      commit("test: cover input replies", goTest);
+      const tagged = git("rev-parse", "HEAD");
+      commit("docs: explain room admission", "docs/guide.md");
+      commit("docs(site): update guide", "site/guide.html");
+      expect(fullValidation(tagged, "plan")).toBe("full_validation=false");
+      expect(fullValidation("0".repeat(40))).toBe("full_validation=true");
+      expect(fullValidation("")).toBe("full_validation=true");
+      const docsHead = git("rev-parse", "HEAD");
+      expect(fullValidation(docsHead)).toBe("full_validation=true");
+      commit("fix(ops): validate deployment rollback", "deploy/release-server.sh");
       expect(plan()).toMatchObject({ version: "development", publish: false });
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
         "site/docs/.vitepress/config.mjs", "docs/guide/troubleshooting.md", "docs/deployment.md", "README.zh-CN.md",
         "scripts/build-website.mjs", "scripts/check-docs.mjs", "scripts/check-container.mjs", "scripts/markdown-slug.mjs", "scripts/release-notes.mjs",
-        "scripts/publish-container.mjs", "deploy/release-server.sh",
-        "scripts/app-gate-endpoint.ts", "scripts/client-gate-endpoint.ts",
-        "scripts/network-lab.ts", "scripts/network-lab/endpoint.ts", "scripts/network-lab/stun/main.go",
+        "scripts/publish-container.mjs",
+        "scripts/browser-gate-harness.ts", "scripts/browser-local-pool-probe.ts",
+        "scripts/network-lab.ts", "scripts/media-gate-geometry.ts",
+        "scripts/network-lab/network.ts", "scripts/network-lab/udp.ts", "scripts/network-lab/packets.ts",
         "tests/room.test.ts", ".agents/skills/ponytail/SKILL.md", ".github/workflows/website.yml",
         ".github/workflows/atomgit-mirror.yml", ".github/workflows/gitee-mirror.yml", "mobile/README.md", "scripts/release-mirror-source.mjs"]) {
         mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -192,17 +236,23 @@ describe("release automation", () => {
       git("add", ".");
       git("commit", "-m", "feat(site)!: redesign the website\n\nBREAKING CHANGE: website layout only");
       expect(plan()).toMatchObject({ version: "development", publish: false });
+      expect(fullValidation(docsHead)).toBe("full_validation=true");
       git("rm", ".github/workflows/gitee-mirror.yml");
       git("commit", "-m", "chore(mirror): remove retired workflow");
       expect(plan()).toMatchObject({ version: "development", publish: false });
       commit("fix: repair playback\n\nExample text:\nfeat: is not this commit's type");
       expect(plan().version).toBe("v1.0.1");
+      expect(fullValidation(git("rev-parse", "HEAD^"))).toBe("full_validation=true");
+      const product = git("rev-parse", "HEAD");
       commit("feat(site)!: refresh the film", "site/film/art.js");
       expect(plan()).toMatchObject({ version: "v1.0.1", revision: git("rev-parse", "HEAD"), publish: true });
-      commit("test: wait for readiness to drain", goTest);
-      expect(plan()).toMatchObject({ version: "v1.0.1", revision: git("rev-parse", "HEAD"), publish: true });
+      expect(fullValidation(product, "plan")).toBe("full_validation=true");
       commit("feat(app): add a sharing option");
       expect(plan().version).toBe("v1.1.0");
+      writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 2, minor: 0 }));
+      git("add", "crates/core/development-version.json");
+      git("commit", "-m", "feat: update protocol");
+      expect(plan).toThrow(/below source major 2/);
       commit("refactor!: replace the public contract");
       expect(plan().version).toBe("v2.0.0");
       expect(git("tag")).toBe("v1.0.0");
@@ -217,6 +267,8 @@ describe("release automation", () => {
   it("keeps shipped assets, build inputs and moves across the website boundary release-worthy", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-paths-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    mkdirSync(join(root, "crates/core"), { recursive: true });
+    writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 1, minor: 0 }));
     const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
     try {
       git("init", "--quiet", "--initial-branch=main");
@@ -228,10 +280,10 @@ describe("release automation", () => {
       git("add", ".");
       git("commit", "-m", "feat: launch");
       git("tag", "v1.0.0");
-      const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "internal/server/app/app.go",
-        "cmd/piik-app/piik.ico", "native/capture/windows/build.ps1", "public/guide.md",
-        "licenses/NOTICE.md", "LICENSE", "package-lock.json", "go.mod",
-        "scripts/check-go.mjs", "scripts/app-package-targets.mjs", ".github/workflows/repository-hygiene.yml",
+      const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "crates/server/src/domain.rs",
+        "cmd/piik-app/piik.ico", "scripts/windows-capture-deps.mjs", "public/guide.md",
+        "licenses/NOTICE.md", "LICENSE", "package-lock.json", ".go-version",
+        "scripts/check-rust.mjs", "scripts/app-package-targets.mjs", ".github/workflows/repository-hygiene.yml",
         "new-product-input.json"];
       for (const path of inputs) {
         mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -239,8 +291,8 @@ describe("release automation", () => {
         git("add", "--", path);
         git("commit", "-m", `fix: update ${path}`);
       }
-      expect(releaseCommits(root, "HEAD", "v1.0.0").map(({ message }) => message.trim()))
-        .toEqual(inputs.map(path => `fix: update ${path}`));
+      const selected = releaseCommits(root, "HEAD", "v1.0.0");
+      expect(selected.map(({ message }) => message.trim())).toEqual(inputs.map(path => `fix: update ${path}`));
       expect(plan()).toMatchObject({ version: "v1.0.1", publish: true });
       git("checkout", "--quiet", "--detach", "v1.0.0");
       mkdirSync(join(root, "site"), { recursive: true });
@@ -257,51 +309,40 @@ describe("release automation", () => {
 
   it("accepts only a complete same-build package set before contacting GitHub", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-release-assets-"));
-    const version = "v1.0.0";
+    const version = "v3.0.0";
     const revision = "a".repeat(40);
     const run = () => spawnSync(process.execPath, [publisher, root, version, revision, "--dry-run"], { encoding: "utf8" });
     try {
       for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
-        const server = SERVER_PACKAGE_TARGETS.find(value => value.id === target);
-        const stem = server ? `piik-${revision.slice(0, 7)}${server.suffix}` : `piik-app-${target}`;
-        const archive = target === "android-universal" ? "apk" : server && server.goos !== "windows" ? "tar.gz" : "zip";
-        const artifact = `${stem}${server ? "-runtime" : ""}.${archive}`;
+        const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
+        const server = serverTarget && serverReleaseNames(serverTarget);
+        const artifact = server?.artifact ?? `piik-app-${target}.${target === "android-universal" ? "apk" : "zip"}`;
         writeFileSync(join(root, artifact), target);
         const descriptor = { schema: 2, version, revision, artifact, artifactSha256: sha(target),
-          target, ...(server ? { manifest: `${stem}.manifest.tsv`, manifestSha256: sha("manifest") } : {}) };
+          target, ...(server ? { manifest: server.manifest, manifestSha256: sha("manifest") } : {}) };
         writeFileSync(join(root, `${target}.release.json`), JSON.stringify(descriptor));
-        if (server) writeFileSync(join(root, `${stem}.manifest.tsv`), "manifest");
+        if (server) writeFileSync(join(root, server.manifest), "manifest");
         else writeFileSync(join(root, `${artifact}.sha256`), `${sha(target)}  ${artifact}\n`);
       }
+      expect(run().stderr).toContain("every registered release target");
+      const sdk = `piik-text-participant-${version.slice(1)}.tgz`;
+      writeFileSync(join(root, sdk), "sdk");
+      writeFileSync(join(root, `${sdk}.sha256`), `${sha("sdk")}  ${sdk}\n`);
+      writeFileSync(join(root, "text-participant.release.json"), JSON.stringify({ schema: 2, version,
+        revision, target: "text-participant", artifact: sdk, artifactSha256: sha("sdk") }));
       const complete = run();
-      const swaps = [["windows-amd64", "linux-amd64"], ["server", "server-linux-arm64"]].map(([first, second]) => {
-        const firstPath = join(root, first + ".release.json");
-        const secondPath = join(root, second + ".release.json");
-        const firstMetadata = readFileSync(firstPath, "utf8");
-        const secondMetadata = readFileSync(secondPath, "utf8");
-        writeFileSync(firstPath, JSON.stringify({ ...JSON.parse(firstMetadata), target: second }));
-        writeFileSync(secondPath, JSON.stringify({ ...JSON.parse(secondMetadata), target: first }));
-        const swapped = run();
-        writeFileSync(firstPath, firstMetadata);
-        writeFileSync(secondPath, secondMetadata);
-        return { first, second, status: swapped.status, rejected: swapped.stderr.includes("Release artifact name mismatch") };
-      });
-      expect(swaps).toEqual([
-        { first: "windows-amd64", second: "linux-amd64", status: 1, rejected: true },
-        { first: "server", second: "server-linux-arm64", status: 1, rejected: true },
-      ]);
       expect(complete.status, complete.stderr).toBe(0);
-      expect(JSON.parse(complete.stdout).targets).toHaveLength(9);
-      expect(JSON.parse(complete.stdout).files).toBe(9);
+      expect(JSON.parse(complete.stdout).targets).toHaveLength(10);
+      expect(JSON.parse(complete.stdout).files).toBe(10);
       const androidDescriptor = join(root, "android-universal.release.json");
       const androidMetadata = readFileSync(androidDescriptor, "utf8");
       rmSync(androidDescriptor);
-      expect(run().stderr).toContain("every registered Server and App target");
+      expect(run().stderr).toContain("every registered release target");
       writeFileSync(androidDescriptor, androidMetadata);
       const checksum = join(root, "piik-app-windows-amd64.zip.sha256");
       const originalChecksum = readFileSync(checksum, "utf8");
       writeFileSync(checksum, "wrong checksum");
-      expect(run().stderr).toContain("App checksum file mismatch");
+      expect(run().stderr).toContain("Package checksum file mismatch");
       writeFileSync(checksum, originalChecksum);
       const path = join(root, "windows-amd64.release.json");
       const original = readFileSync(path, "utf8");

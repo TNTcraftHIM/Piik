@@ -1,31 +1,43 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { launchChrome } from "../scripts/browser-gate-harness";
+import { cleanupRun, launchChrome } from "../scripts/browser-gate-harness";
 import { parseVideoGateSize } from "../scripts/media-gate-geometry";
 
-it("accepts bounded numeric gate sizes and rejects malformed or oversized sources", () => {
+it("accepts numeric gate sizes and rejects malformed sources", () => {
   expect(parseVideoGateSize("3840x2160")).toEqual({ width: 3840, height: 2160 });
   expect(parseVideoGateSize("2160x3840")).toEqual({ width: 2160, height: 3840 });
   expect(parseVideoGateSize("960x600")).toEqual({ width: 960, height: 600 });
-  for (const value of ["", "1920", "1920x1080x2", "4.5x4", "0x1080", "1921x1080", "3840x3840", "8192x8192"]) {
+  expect(parseVideoGateSize("8192x8192")).toEqual({ width: 8192, height: 8192 });
+  for (const value of ["", "1920", "1920x1080x2", "4.5x4", "0x1080", "1921x1080"]) {
     expect(() => parseVideoGateSize(value)).toThrow("30 fps capture limits");
   }
 });
 
 it.each(["Chrome", "shaper"])("cleans local pool startup after %s fails", async phase => {
   const { createServer } = await import("node:http");
+  const { createSocket } = await import("node:dgram");
+  const sockets: ReturnType<typeof createSocket>[] = [];
+  const closed = new Set<ReturnType<typeof createSocket>>();
   const servers: ReturnType<typeof createServer>[] = [];
   const cleanup = vi.fn(async (resources: { server: { close(): Promise<void> } }) => {
     await resources.server.close();
-    return { browserExited: true, nativeExited: true, serverClosed: true, portsClosed: true, profileRemoved: true };
+    return { browserExited: true, serverClosed: true, portsClosed: true, profileRemoved: true };
   });
   vi.doMock("node:http", () => ({ createServer: (...args: Parameters<typeof createServer>) => {
     const server = createServer(...args); servers.push(server); return server;
   } }));
   vi.doMock("node:fs/promises", () => ({ mkdir: vi.fn(), writeFile: vi.fn(), mkdtemp: async () => "fixture-profile" }));
   vi.doMock("esbuild", () => ({ build: async () => ({ outputFiles: [{ contents: Buffer.from("fixture") }] }) }));
-  vi.doMock("../scripts/browser-pool-shaper.mjs", () => ({ createPoolShaper: async () => { throw new Error("shaper startup failed"); } }));
+  vi.doMock("node:dgram", () => ({ createSocket: () => {
+    const socket = createSocket("udp4");
+    if (sockets.length) vi.spyOn(socket, "bind").mockImplementation(() => {
+      queueMicrotask(() => socket.emit("error", new Error("shaper bind failed")));
+      return socket;
+    });
+    sockets.push(socket);
+    socket.once("close", () => closed.add(socket));
+    return socket;
+  } }));
   vi.doMock("../scripts/browser-gate-harness", async () => ({
     ...await vi.importActual<typeof import("../scripts/browser-gate-harness")>("../scripts/browser-gate-harness"),
     cleanupRun: cleanup,
@@ -40,10 +52,15 @@ it.each(["Chrome", "shaper"])("cleans local pool startup after %s fails", async 
     expect(cleanup).toHaveBeenCalledOnce();
     expect(servers.every(server => !server.listening)).toBe(true);
     expect(process.exitCode).toBe(1);
+    if (phase === "shaper") {
+      expect(JSON.parse(output.mock.calls[0][0]).error).toBe("Error: shaper bind failed");
+      expect(closed).toEqual(new Set(sockets));
+    }
   } finally {
+    for (const socket of sockets) if (!closed.has(socket)) socket.close();
     for (const server of servers) if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     process.argv = argv; process.exitCode = exitCode; output.mockRestore();
-    for (const module of ["node:http", "node:fs/promises", "esbuild", "../scripts/browser-gate-harness", "../scripts/browser-pool-shaper.mjs"]) vi.doUnmock(module);
+    for (const module of ["node:http", "node:dgram", "node:fs/promises", "esbuild", "../scripts/browser-gate-harness"]) vi.doUnmock(module);
     vi.resetModules();
   }
 });
@@ -53,23 +70,9 @@ it("reports a missing browser executable through awaited startup", async () => {
     join(import.meta.dirname, "unused-profile"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("accepts repeated retirement of an absent Linux gate profile", async () => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-  const lstat = vi.fn().mockRejectedValue(Object.assign(new Error("absent"), { code: "ENOENT" }));
-  const rm = vi.fn();
-  vi.doMock("node:fs/promises", () => ({ lstat, rm }));
-  try {
-    Object.defineProperty(process, "platform", { value: "linux" });
-    vi.resetModules();
-    const { cleanupRun } = await import("../scripts/browser-gate-harness");
-    const resources = { cdp: null, native: null, chrome: null, server: null,
-      profile: join(tmpdir(), "piik-client-media-AbCd12"), ports: [] };
-    expect((await cleanupRun(resources)).profileRemoved).toBe(true);
-    expect((await cleanupRun(resources)).profileRemoved).toBe(true);
-    expect(rm).not.toHaveBeenCalled();
-  } finally {
-    Object.defineProperty(process, "platform", platform);
-    vi.doUnmock("node:fs/promises");
-    vi.resetModules();
-  }
+it("accepts repeated retirement of an absent gate profile", async () => {
+  const resources = { cdp: null, chrome: null, server: null,
+    profile: join(import.meta.dirname, "absent-gate-profile"), ports: [] };
+  expect((await cleanupRun(resources)).profileRemoved).toBe(true);
+  expect((await cleanupRun(resources)).profileRemoved).toBe(true);
 });
