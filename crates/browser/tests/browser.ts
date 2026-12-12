@@ -1063,10 +1063,13 @@ window.runBrowserRoomCheck = async () => {
     }
     await checkImageHistoryBudget();
     await checkTransferStorage();
+    let invalidations = 0;
+    host.onInvalidated = () => { invalidations++; };
     await new Promise<void>((resolve, reject) => {
       const upgrade = indexedDB.open(database, db.version + 1);
       upgrade.onsuccess = () => { upgrade.result.close(); resolve(); }; upgrade.onerror = () => reject(upgrade.error);
     });
+    check(invalidations === 1, "an upgrade immediately notifies the owner of the invalidated writer");
     for (const nonce of ["closed", "closed-again"]) {
       const replies = (await host.dispatchPeer(peerPacket({ type: "chat", text: "Closed", nonce, attachments: [] }), Date.now())).replies;
       check(replies[0]?.record.type === "error" && replies[0].record.code === "storage_failed", "closed DB aborts shared pending peer operation");

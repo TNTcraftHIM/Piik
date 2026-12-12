@@ -209,6 +209,8 @@ test('a rejected room selection can be retried without exposing or mixing unconf
   const client = new TextParticipant({ url: origin.replace('http:', 'ws:') + '/channel', origin, name: 'Text fixture' });
   const ready: ReturnType<typeof client.summary>[] = [];
   client.on('ready', summary => ready.push(summary));
+  const live: ChannelMessage[] = [];
+  client.on('live', message => live.push(message));
   const credentialOwners: ReturnType<typeof client.summary>[] = [];
   client.on('credential', () => credentialOwners.push(client.summary()));
   const state = (reading: boolean) => ({ channel: { hostingMode: 'hosted',
@@ -220,10 +222,19 @@ test('a rejected room selection can be retried without exposing or mixing unconf
         sessionId, selfProfile: { id: userId }, state: state(false) }));
     } else if (command.type === 'browse' && command.roomId === 'missing') {
       socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'error', code: 'room_unavailable' } }));
+    } else if (command.type === 'browse' && command.roomId === 'other') {
+      const delivery = { hostSessionId: randomUUID(), bindingId: randomUUID() };
+      const room = { id: 'other', can: ['read'], available: true, reading: true, delivery };
+      socket.send(JSON.stringify({ type: 'state', state: { channel: { hostingMode: 'hosted', rooms: [room] },
+        sessions: [{ id: delivery.hostSessionId, ...PRODUCT_VERSION }] } }));
+      socket.send(JSON.stringify({ type: 'reply', roomId: room.id, requestId: command.requestId, result: { type: 'future_result' } }));
+      socket.send(JSON.stringify({ type: 'conversation', packet: { roomId: room.id, bindingId: delivery.bindingId,
+        sender: delivery.hostSessionId, recipient: sessionId, requestId: randomUUID(), notice: { type: 'live_message',
+          message: { id: randomUUID(), seq: 1, userId: randomUUID(), text: 'other room', time: 1, attachments: [] } } } }));
     } else if (command.type === 'browse' && command.roomId === 'valid') {
       socket.send(JSON.stringify({ type: 'state', state: state(true) }));
       socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
-    } else if (command.type === 'leave') {
+    } else if (command.type === 'set_profile' || command.type === 'leave') {
       socket.send(JSON.stringify({ type: 'reply', requestId: command.requestId, result: { type: 'done' } }));
     }
   }));
@@ -231,6 +242,11 @@ test('a rejected room selection can be retried without exposing or mixing unconf
     await client.connect();
     expect(credentialOwners).toMatchObject([{ userId, sessionId }]);
     await expect(client.browse('missing')).rejects.toThrow('room_unavailable');
+    await Promise.all([
+      expect(client.browse('other')).rejects.toThrow('unknown_outcome'),
+      client.setProfile({ name: 'Updated' }),
+    ]);
+    expect(live).toEqual([]);
     expect(client.summary()).toMatchObject({ roomId: undefined, reading: false });
     expect(ready).toEqual([]);
 

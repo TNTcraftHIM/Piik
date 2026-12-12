@@ -362,14 +362,14 @@ export class TextParticipant extends EventEmitter<TextParticipantEvents> {
       return;
     const reply = JSON.parse(verify_conversation(JSON.stringify(event.packet), this.sessionId, JSON.stringify(this.state))) as ReceivedConversation;
     if (reply.role === 'ignored') return;
-    if (reply.roomId !== this.roomId || reply.role === 'command')
-      throw new Error('invalid_conversation_sender');
     if (reply.role === 'notice') {
-      if (this.socket?.readyState !== WebSocket.OPEN) return;
+      if (reply.roomId !== this.roomId || this.socket?.readyState !== WebSocket.OPEN) return;
       if (reply.notice.type === 'live_message') this.emit('live', reply.notice.message);
       if (reply.notice.type === 'message_edited') this.emit('edited', reply.notice);
       return;
     }
+    if (reply.roomId !== this.roomId || reply.role === 'command')
+      throw new Error('invalid_conversation_sender');
     const pending = this.pending.get(reply.requestId);
     if (reply.role === 'unknown_record') {
       if (pending?.roomId === reply.roomId && expectsWriterResult(pending.expects)) this.complete(reply.requestId, undefined, Error('unknown_outcome'));

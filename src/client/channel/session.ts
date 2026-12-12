@@ -253,6 +253,7 @@ export class ChannelSession {
   private feedbackImports = new Map<FeedbackCue, symbol>();
   private reactionNonce = 0;
   private credential = stored(credentialKey) ?? undefined;
+  private rejectedCredential?: string;
   private ownerBootstrap = ownerBootstrapFromLocation();
   private roomId = selectedRoom();
   private requests = new Map<string, {
@@ -607,7 +608,8 @@ export class ChannelSession {
   }
 
   private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
-    if (this.closed) {
+    const firstConnection = this.closed;
+    if (firstConnection) {
       this.closed = false;
       this.releasePreferenceListener = subscribeRoomPreferences(() => this.applyFeedbackSound(readRoomPreferences("feedbackSound")));
       if (typeof window !== "undefined") this.patch({ feedbackSound: readRoomPreferences("feedbackSound") });
@@ -687,9 +689,11 @@ export class ChannelSession {
         await this.conversation.initialize();
         if (this.socket !== socket || this.closed) return;
         let joinName = savedName, joinAvatar: string | undefined;
-        const launchPort = !credential && !this.view.sessionId && !savedName ? clientRuntimePort() : null;
+        // A retry must send Join even if the App outlasted the Domain's first-frame
+        // deadline. An untouched guest can still adopt the profile after Welcome.
+        const launchPort = firstConnection && !credential && !this.view.sessionId && !savedName ? clientRuntimePort() : null;
+        this.retireAppDefaultAdoption(false);
         if (launchPort !== null) {
-          this.retireAppDefaultAdoption(false);
           const lookup = this.appDefaultAdoption = new AbortController();
           try {
             const health = await discoverChannelAppHealth({ port: launchPort, waitForPermission: false, signal: lookup.signal });
@@ -741,6 +745,7 @@ export class ChannelSession {
         if (event.type === "error" && event.code === "invalid_credential" && credential !== undefined
           && this.view.connection !== "connected" && !acceptWelcome) {
           this.close();
+          this.rejectedCredential = credential;
           this.credential = undefined;
           this.ownerBootstrap = undefined;
           this.connect();
@@ -789,9 +794,12 @@ export class ChannelSession {
       if (this.view.sessionId && !resumed) this.releaseSessionResources(readmit);
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) this.releaseApp();
       if (!resumed) this.hosting.release();
-      this.credential = event.credential;
-      const saved = !this.provisionalCreator && stored(credentialKey, event.credential) === event.credential;
       const owner = event.state.sessions.find(session => session.id === event.sessionId)?.userId === event.state.channel.ownerId;
+      const previous = this.credential ?? this.rejectedCredential ?? null;
+      const replace = (bootstrap && owner) || (event.credential !== previous && stored(credentialKey) === previous);
+      this.credential = event.credential;
+      this.rejectedCredential = undefined;
+      const saved = !this.provisionalCreator && replace && stored(credentialKey, event.credential) === event.credential;
       if (bootstrap && owner) {
         this.ownerBootstrap = undefined;
         const parameter = bootstrap.parameter;
@@ -869,7 +877,7 @@ export class ChannelSession {
         if (result.type === "room_created" && this.view.state?.channel.hostingMode === "lightweight") {
           this.write({ type: "cancel_room_creation", roomId: result.room.id });
         }
-        if (result.type === "error") {
+        if (result.type === "error" || result.type === "unknown_outcome") {
           if (roomId !== undefined) this.readings.get(roomId)?.reader.undelivered(requestId);
           else for (const { reader } of this.readings.values()) {
             if (!reader.hasPendingInteraction(requestId)) continue;
@@ -2651,25 +2659,29 @@ export class ChannelSession {
   private async restoreRoomArchive(archive: Blob, roomId: string | undefined, restoreAsCreator: RestoreAsCreator): Promise<RestoredRoom> {
     const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId, true) : undefined;
     initial();
-    if (owner?.native || this.view.state!.channel.hostingMode === "hosted") {
-      const target = { kind: "room" as const, domainId: this.view.state!.channel.id, roomId };
-      const { metadata, contents, archive: history } = await prepareHostedRoomArchive(archive, target, initial);
-      if (metadata.kind !== "room") throw new Error("invalid_backup");
-      const source = { kind: "restore" as const, archive: history, owner };
-      if (owner) return this.installRoomHistory(metadata, contents, source);
-
+    const { hostingMode } = this.view.state!.channel;
+    const restorePortable = async (metadata: RoomBackupMetadata, contents: ReadonlyMap<string, File>, history: Blob, stage?: BrowserRoomStage) => {
       // A new browser may not see the offline room until it rejoins as its creator.
       const creator = await this.archivedCreator(metadata);
       initial();
       const recover = async (receiver: ChannelSession, retainCreator?: () => void) => {
         const channel = receiver.view.state!.channel;
         const room = channel.rooms.find(entry => entry.id === metadata.policy.id);
-        if (channel.hostingMode !== "hosted" || !room) throw new Error("backup_room_not_admitted");
-        if (room.available) throw new Error("room_host_conflict");
-        const writer = await receiver.backupOwner(room.id, true);
-        return receiver.installRoomHistory(metadata, contents, { ...source, owner: writer }, retainCreator);
+        if (channel.hostingMode !== hostingMode || (!room && hostingMode === "hosted")) throw new Error("backup_room_not_admitted");
+        if (room?.available) throw new Error("room_host_conflict");
+        // A lightweight channel can also have rooms stored on its Server.
+        const writer = room && await receiver.backupOwner(room.id, true);
+        return receiver.installRoomHistory(metadata, contents, { kind: "restore", archive: history, stage,
+          owner: writer?.native ? writer : undefined }, retainCreator);
       };
       return creator ? restoreAsCreator(creator, recover) : recover(this);
+    };
+    if (owner?.native || hostingMode === "hosted") {
+      const target = { kind: "room" as const, domainId: this.view.state!.channel.id, roomId };
+      const { metadata, contents, archive: history } = await prepareHostedRoomArchive(archive, target, initial);
+      if (metadata.kind !== "room") throw new Error("invalid_backup");
+      return owner ? this.installRoomHistory(metadata, contents, { kind: "restore", archive: history, owner })
+        : restorePortable(metadata, contents, history);
     }
     let stage: BrowserRoomStage | undefined;
     const contents = new Map<string, File>();
@@ -2686,15 +2698,12 @@ export class ChannelSession {
       });
       initial(); owner?.current();
       if (metadata.kind !== "room") throw new Error("invalid_backup");
-      const source = { kind: "restore" as const, archive, stage, owner: owner?.snapshot ? owner : undefined };
-      if (!owner && this.view.state!.channel.rooms.some(room => room.id === metadata.policy.id && room.available)) throw new Error("room_host_conflict");
-      if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
-      const creator = await this.archivedCreator(metadata);
-      initial();
-      return creator
-        ? await restoreAsCreator(creator, (receiver, retainCreator) =>
-            receiver.installRoomHistory(metadata, contents, { kind: "restore", archive, stage }, retainCreator))
-        : await this.installRoomHistory(metadata, contents, source);
+      if (!owner) {
+        if (this.view.state!.channel.rooms.some(room => room.id === metadata.policy.id && room.available)) throw new Error("room_host_conflict");
+        return await restorePortable(metadata, contents, archive, stage);
+      }
+      if (metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
+      return await this.installRoomHistory(metadata, contents, { kind: "restore", archive, stage, owner: owner.snapshot ? owner : undefined });
     } finally {
       await stage?.close().catch(() => {});
     }

@@ -81,15 +81,18 @@ export class BrowserHosting {
     const hosted = this.rooms.get(roomId), socket = this.session.socket();
     if (!hosted) return;
     hosted.bindingId = bindingId;
+    const stop = (code: string) => {
+      if (this.rooms.get(roomId) !== hosted || hosted.bindingId !== bindingId) return;
+      this.rooms.delete(roomId);
+      if (this.session.socket() === socket) this.session.write({ type: "host_stop", roomId, bindingId });
+      this.retire(hosted.host);
+      this.session.report(code);
+    };
+    hosted.host.onInvalidated = () => stop("room_host_offline");
     // bind and later dispatch share this host's existing serialized storage turn.
     void hosted.host.bind(bindingId).catch(error => {
       debugError("storage", "room-bind-failed", error, { backend: "indexeddb", roomId, bindingId });
-      if (this.rooms.get(roomId) === hosted && hosted.bindingId === bindingId && this.session.socket() === socket) {
-        this.rooms.delete(roomId);
-        this.session.write({ type: "host_stop", roomId, bindingId });
-        this.retire(hosted.host);
-        this.session.report(error instanceof Error ? error.message : "room_host_failed");
-      }
+      if (this.session.socket() === socket) stop(error instanceof Error ? error.message : "room_host_failed");
     });
   }
 

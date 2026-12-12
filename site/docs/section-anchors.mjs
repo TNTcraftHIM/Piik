@@ -1,7 +1,7 @@
 // Public English heading IDs and corresponding Chinese heading slugs.
 export const sectionAnchors = {
   "index.md": [
-    ["piik-30-test-documentation", "piik-30-内测文档", ["piik-documentation", "piik-文档中心"]],
+    ["piik-documentation", "piik-文档中心"],
     ["start-here", "开始使用"],
     ["fix-a-problem", "遇到问题"],
     ["in-the-room", "房间里可以做什么"],
@@ -95,7 +95,7 @@ export const sectionAnchors = {
     ["chat-and-files","聊天与文件"],
     ["chat-or-history-will-not-load","聊天或历史记录加载不出来",["if-chat-or-history-wont-load","如果聊天或历史记录加载不出来"]],
     ["an-attachment-will-not-open-or-download","附件打不开或下载不了",["if-an-attachment-wont-open-or-download","如果附件打不开或下载不了"]],
-    ["the-beta-app-reports-unsupportedstorageversion","内测-app-提示-unsupportedstorageversion",["the-app-reports-unsupported_storage_version","app-提示-unsupported_storage_version"]],
+    ["unsupported-storage-version","app-提示-unsupported_storage_version",["the-app-reports-unsupported_storage_version","app-提示-unsupported_storage_version"]],
     ["starting-a-share","开始分享"],
     ["no-screen-picker","没有屏幕选择弹窗",["if-the-screen-picker-doesnt-open","如果屏幕选择器打不开"]],
     ["app-windows-or-screens-are-missing","app-找不到窗口或屏幕",["if-piik-app-doesnt-list-a-window-or-screen","如果-piik-app-没有列出窗口或屏幕"]],

@@ -1,6 +1,6 @@
 # Help translate Piik
 
-[中文](./translating.zh-CN.md) · [Contributing](../../CONTRIBUTING.md)
+English · [简体中文](./translating.zh-CN.md) · [Contributing](../../CONTRIBUTING.md)
 
 [Interface languages](../standards/naming.md#interface-languages) lists the
 App/Server UI languages and how one is chosen. New and changed copy is written
