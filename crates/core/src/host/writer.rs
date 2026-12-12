@@ -57,7 +57,7 @@ impl RoomHost {
         now: u64,
     ) -> Result<crate::conversation::PreparedConversation, &'static str> {
         use crate::conversation::{
-            ConversationCommand, ConversationRecord,
+            unfamiliar_reaction_target, ConversationCommand, ConversationRecord,
             ConversationBody, ConversationWork, PreparedConversation, ReactionSnapshot,
             ReactionTarget, INTERACTION_REACTIONS,
         };
@@ -80,6 +80,9 @@ impl RoomHost {
         }
         let command = match serde::Deserialize::deserialize(body.raw) {
             Ok(command) => command,
+            Err(_) if body.kind == "react" && unfamiliar_reaction_target(&body.raw["target"]) => {
+                ConversationCommand::Unknown
+            }
             Err(_) => {
                 return Ok(PreparedConversation {
                     address,

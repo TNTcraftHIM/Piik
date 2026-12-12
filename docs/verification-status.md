@@ -216,8 +216,13 @@ Delivery readiness and published 2.x verification have separate records.
   Windows reopened beta.149 data with the same ports and browser profiles.
   The room identifier, creator, password policy, guest authorization and first
   message survived. The returning guest read the old and new messages.
-  This checks a forward upgrade of the current format. It does not test a
-  database downgrade or migration from a different format.
+  The Linux x64 Server archives from beta.149 and beta.150 ran in turn on the
+  same data directory. The channel, owner, three room IDs and creators, and
+  private room policy survived. An admitted guest returned without a password,
+  read the identical first message and committed the second. A revoked guest
+  and a stranger could not browse; a new guest could enter with the password.
+  Both upgrades used the current storage format. Neither checks a database
+  downgrade or migration from a different format.
   The package checks do not extend the focused traversal and SDK controls above
   into independent-network or real OBS field acceptance. Earlier media controls
   retain their stated revisions and scope below.

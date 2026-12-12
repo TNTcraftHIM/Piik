@@ -41,6 +41,7 @@ async function connect(t, join = {}, server = { endpoint, origin }) {
       event = raw;
     }
     if (!event) return;
+    if (join.canPrepareUdp && event.type === "state") event.wirePairs = raw.state.pairs;
     if (["welcome", "state"].includes(raw.type))
       assert(raw.state.users.every(user => !Object.hasOwn(user, "avatar")), "live summaries keep avatars in the profile path");
     recent.push({ type: event.type,
@@ -153,8 +154,9 @@ test("Native preparation Begin stays on its authorized pair and leaves ordinary 
     return client.wait(event => event.type === "state" && event.state.users.some(user => user.name === name), "ordered recipient fence");
   };
   const snapshot = await fence(first);
-  const pair = snapshot.state.pairs.find(pair => pair.peerId === second.welcome.sessionId);
+  const pair = snapshot.wirePairs.find(pair => pair.peerId === second.welcome.sessionId);
   assert(pair, "current pair between the two Native-capable endpoints");
+  assert(pair.udpPreparation, "the Native pair has a current UDP preparation grant");
   const browserPair = (await fence(browser)).state.pairs.find(pair => pair.peerId === first.welcome.sessionId);
   assert(browserPair, "current ordinary Browser pair");
   const signal = (client, pairId, payload) => client.request({ type: "signal", pairId, payload });

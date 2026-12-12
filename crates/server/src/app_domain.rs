@@ -113,6 +113,8 @@ pub(super) enum AddressAction {
     Check,
     Replace,
     Cancel,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone)]
@@ -144,6 +146,7 @@ impl AddressControl {
             }
             AddressAction::Replace => AddressRequest::Replace,
             AddressAction::Cancel => AddressRequest::Cancel,
+            AddressAction::Unknown => return Err(super::invalid_request("unsupported")),
         };
         if self.address.borrow().is_none() {
             return Err(no_temporary_address());

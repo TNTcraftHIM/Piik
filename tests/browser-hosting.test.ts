@@ -47,6 +47,35 @@ test("a room has one host: a host registered over another closes the one it repl
   expect(second.close).not.toHaveBeenCalled();
 });
 
+test("a storage version change withdraws only its current writer and ignores late work", async () => {
+  const writer = (roomId: string) => ({ roomId, summary: () => ({ id: roomId }), bind: vi.fn(async () => {}),
+    onInvalidated: undefined as (() => void) | undefined, close: vi.fn(async () => {}) });
+  const first = writer("first"), sibling = writer("sibling"), replacement = writer(first.roomId);
+  const write = vi.fn(), report = vi.fn(), request = vi.fn(async () => {});
+  const owner = new BrowserHosting({
+    view: () => ({}) as ChannelView, socket: () => null, request, write, report, restoreChanged: vi.fn(), failures: vi.fn(),
+  });
+  for (const host of [first, sibling]) {
+    await owner.register(host.roomId, host as never, () => {});
+    owner.bound(host.roomId, host.roomId);
+  }
+  const invalidated = first.onInvalidated;
+  invalidated?.();
+  expect(owner.host(first.roomId)).toBeUndefined();
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(owner.host(sibling.roomId)).toBe(sibling);
+  expect(sibling.close).not.toHaveBeenCalled();
+  await owner.register(first.roomId, replacement as never, () => {});
+  owner.bound(first.roomId, "replacement");
+  invalidated?.();
+  expect(owner.host(first.roomId)).toBe(replacement);
+  expect(replacement.close).not.toHaveBeenCalled();
+
+  expect(write.mock.calls).toEqual([[{ type: "host_stop", roomId: "first", bindingId: "first" }]]);
+  expect(report).toHaveBeenCalledExactlyOnceWith("room_host_offline");
+  owner.release();
+});
+
 test("committed room media cleanup reports cache failure separately and skips remote bindings", async () => {
   const scope = { historyLineage: "lineage", throughSeq: 7, replies: [] };
   const host = { roomId: "owned", summary: async () => ({}), bind: vi.fn(async () => {}), clearMedia: vi.fn(async () => scope) };

@@ -61,6 +61,7 @@ fn open_url(url: &str) -> io::Result<()> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
+    InputClosed,
     Launcher,
     Site,
     Refresh,
@@ -408,8 +409,8 @@ impl Terminal {
         })
     }
 
-    pub async fn next(&mut self) -> Option<Command> {
-        self.commands.recv().await
+    pub async fn next(&mut self) -> Command {
+        self.commands.recv().await.unwrap_or(Command::InputClosed)
     }
 
     pub fn show(
@@ -476,18 +477,15 @@ impl Terminal {
         ));
     }
 
-    pub fn report_saved(&self, path: &std::path::Path, confirming_quit: bool) {
+    pub fn input_closed(self) {
         let body = format_feedback_literal(
-            Feedback::Success,
-            "App report saved / App 报告已保存",
-            &path.display().to_string(),
+            Feedback::Info,
+            "Terminal input closed. Ctrl+C to quit / 终端输入已关闭，按 Ctrl+C 退出",
+            &format!("http://127.0.0.1:{}/app", self.port),
             current_width(),
             self.color,
         );
-        write_stderr(&format!(
-            "\n{body}\n{}",
-            prompt(confirming_quit, self.color)
-        ));
+        write_stderr(&format!("\n{body}\n"));
     }
 
     pub fn reprompt(&self, confirming_quit: bool) {
@@ -503,6 +501,33 @@ impl Terminal {
         );
         write_stderr(&format!("\n{body}\n"));
     }
+}
+
+pub(super) fn report_finished(
+    terminal: Option<&Terminal>,
+    result: anyhow::Result<std::path::PathBuf>,
+    confirming_quit: bool,
+) {
+    let color = terminal.is_some_and(|view| view.color);
+    let body = match result {
+        Ok(path) => format_feedback_literal(
+            Feedback::Success,
+            "App report saved / App 报告已保存",
+            &path.display().to_string(),
+            current_width(),
+            color,
+        ),
+        Err(error) => format_feedback(
+            Feedback::Error,
+            &format!("Could not export App report / 无法导出 App 报告: {error}"),
+            current_width(),
+            color,
+        ),
+    };
+    let suffix = terminal
+        .map(|view| prompt(confirming_quit, view.color))
+        .unwrap_or_default();
+    write_stderr(&format!("\n{body}\n{suffix}"));
 }
 
 fn write_stderr(text: &str) {

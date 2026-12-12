@@ -1,8 +1,8 @@
 # Piik App
 
-This guide covers Piik App 3.x. For 2.x, see the [2.x App guide](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/cmd/piik-app/README.md).
-
 English · [简体中文](./README.zh-CN.md) · [Getting started](../../docs/guide/getting-started.md)
+
+This guide covers Piik App 3.x. For 2.x, see the [2.x App guide](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/cmd/piik-app/README.md).
 
 Piik App can run your group's channel, host rooms while their pages are closed,
 and provide the picture and sound capture available on your device.
@@ -146,8 +146,7 @@ explains backup scope and restore behavior.
 ## Upgrading
 
 Check [version compatibility and upgrades](../../docs/guide/getting-started.md#version-compatibility-and-upgrades)
-to make sure the new App works with your channel. For internal test builds,
-follow the package instructions. Do not install a public release over a test build.
+to make sure the new App works with your channel.
 
 For public updates within the same major version, [back up your data](#data-and-backups),
 finish transfers and calls, then quit App normally. On desktop, extract the

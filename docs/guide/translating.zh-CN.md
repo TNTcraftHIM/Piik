@@ -1,6 +1,6 @@
 # 参与 Piik 翻译
 
-[English](./translating.md) · [贡献指南](../../CONTRIBUTING.md)
+[English](./translating.md) · 简体中文 · [贡献指南](../../CONTRIBUTING.md)
 
 App/Server 界面语言及其选择方式见[界面语言](../standards/naming.md#interface-languages)。
 新增和调整的文案写入简体中文与英文，文案测试要求这两个词库完整。繁體中文、日文和韩文可以缺少消息，

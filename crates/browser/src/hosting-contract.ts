@@ -31,6 +31,8 @@ export interface HostDispatchOptions { current?: () => boolean; signal?: AbortSi
 export interface HostedRoom {
   readonly installation: string;
   readonly roomId: string;
+  /** The store has withdrawn this writer, even if the room is idle. */
+  onInvalidated?: () => void;
   summary(): RoomSummary | Promise<RoomSummary>;
   bind(bindingId: string): Promise<void>;
   dispatch(input: unknown, options?: HostDispatchOptions): Promise<unknown>;

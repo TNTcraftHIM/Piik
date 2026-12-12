@@ -256,12 +256,14 @@ export async function createRoomPolicy(input: NewRoomPolicy): Promise<string> {
 
 /** One room's serialized authority/storage turn; DOM and network delivery stay with the caller. */
 export class BrowserRoomHost implements HostedRoom {
+  onInvalidated?: () => void;
   private tail: Promise<void> = Promise.resolve();
   private closing = false;
   private bindingId: string | undefined;
   private storedBindingId: string | undefined;
   private readonly releaseDebug: () => void;
   private constructor(private db: IDBDatabase, private room: RoomHost, readonly installation: string) {
+    db.addEventListener("versionchange", () => this.onInvalidated?.(), { once: true });
     this.releaseDebug = registerDebugCollector("browser-room-store", () => {
       debugSample("storage", "room-store", () => this.diagnosticState());
     });
@@ -636,6 +638,7 @@ export class BrowserRoomHost implements HostedRoom {
   async close(): Promise<void> {
     if (this.closing) return this.tail;
     this.closing = true;
+    this.onInvalidated = undefined;
     const complete = debugOperation("storage", "room-store-close", { backend: "indexeddb", roomId: this.roomId });
     try { await this.tail; this.db.close(); this.room.free(); complete("completed"); }
     catch (error) { complete("failed", {}, error); throw error; }

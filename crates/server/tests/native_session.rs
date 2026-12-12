@@ -168,10 +168,16 @@ impl Domain {
     }
 }
 
-async fn initial_preparation(page: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>) {
+async fn control_event(page: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>) -> Value {
     let frame = tokio::time::timeout(Duration::from_secs(5), page.next()).await.unwrap().unwrap().unwrap();
-    let snapshot: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
-    assert_eq!(snapshot["type"], "native_preparation");
+    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+}
+
+async fn initial_control_state(page: &mut WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>) -> Value {
+    assert_eq!(control_event(page).await["type"], "native_preparation");
+    let capacity = control_event(page).await;
+    assert_eq!(capacity["type"], "relay_capacity");
+    capacity
 }
 
 #[cfg(all(feature = "capture", target_os = "windows"))]
@@ -892,8 +898,9 @@ async fn real_session_resumes_bindings_and_restarts_from_committed_room_files() 
     }
     stop.send(()).unwrap();
     domain.events.clear();
-    // The guest never entered the newly bound room after the process restarted.
-    domain.until(|connection, event| connection == guest && matches!(event, Event::State { state } if state.channel.rooms.iter().all(|room| room.id != "one"))).await;
+    // The guest keeps the known room, but not a reader or delivery from its former writer.
+    domain.until(|connection, event| connection == guest && matches!(event, Event::State { state }
+        if state.channel.rooms.iter().any(|room| room.id == "one" && !room.available && !room.reading && room.delivery.is_none()))).await;
     tokio::time::timeout(Duration::from_secs(5), native)
         .await
         .unwrap()
@@ -1010,7 +1017,7 @@ async fn app_diagnostics_are_local_always_recorded_and_survive_service_restart()
                 .post(format!("{local}/api/app-launcher/debug/export"))
                 .header("Origin", &local)
                 .header("Content-Type", "application/json")
-                .body(r#"{"page":{"surface":"launcher","partial":true,"password":"seeded-r895-secret"},"options":{"includeNetworkAddresses":false}}"#)
+                .body(r#"{"source":{"mode":"local"},"page":{"surface":"launcher","partial":true,"password":"seeded-r895-secret"},"options":{"includeNetworkAddresses":false}}"#)
                 .send()
                 .await
                 .unwrap();
@@ -1273,7 +1280,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
     let ready: Value =
         serde_json::from_str(&page.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
     assert!(ready.get("result").is_some());
-    initial_preparation(&mut page).await;
+    initial_control_state(&mut page).await;
     domain.command(browser, json!({
         "type":"create_room", "requestId":"create-app-room", "hasPassword":true,
         "room":{"name":"Saved private","icon":"couch","access":"private","hidden":true}
@@ -1607,7 +1614,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         .unwrap();
     let _: Value =
         serde_json::from_str(&page.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
-    initial_preparation(&mut page).await;
+    initial_control_state(&mut page).await;
     page.send(Message::Text(open.to_string().into()))
         .await
         .unwrap();
@@ -1663,7 +1670,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         }
     }).await.unwrap();
     assert!(ready.get("result").is_some());
-    initial_preparation(&mut page).await;
+    initial_control_state(&mut page).await;
     domain.until(|_, event| matches!(event, Event::State {state} if state.channel.rooms.iter().any(|value| value.id == room && value.available) && state.voice.is_empty() && state.publications.is_empty())).await;
     drop(HostedRoom::open(&refused_path, &refused_room, user).unwrap());
     assert!(
@@ -2781,9 +2788,7 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
     }
     assert_ne!(native, browser_session);
     assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native}}));
-    initial_preparation(&mut page).await;
-    let initial_capacity = reply(&mut domain, &mut page).await;
-    assert_eq!(initial_capacity["type"], "relay_capacity");
+    let initial_capacity = initial_control_state(&mut page).await;
     assert_eq!(initial_capacity["sessionId"], native.to_string());
     assert!(initial_capacity["relayOverride"].is_null());
     assert_eq!(initial_capacity["minValidSeq"], 0);
@@ -2809,9 +2814,7 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
         .await
         .unwrap();
     assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native}}));
-    initial_preparation(&mut page).await;
-    let reconnected_capacity = reply(&mut domain, &mut page).await;
-    assert_eq!(reconnected_capacity["type"], "relay_capacity");
+    let reconnected_capacity = initial_control_state(&mut page).await;
     assert_eq!(reconnected_capacity["sessionId"], native.to_string());
     assert_eq!(reconnected_capacity["relayOverride"], 3);
     assert_eq!(reconnected_capacity["minValidSeq"], 1);

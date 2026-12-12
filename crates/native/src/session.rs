@@ -728,6 +728,8 @@ pub enum RelayCapacityRequest {
         session_id: Uuid,
         capacity: Option<u32>,
     },
+    #[serde(other)]
+    Unknown,
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1667,6 +1669,7 @@ impl Session {
             return Ok(());
         }
         let response = async {
+            anyhow::ensure!(!matches!(request, RelayCapacityRequest::Unknown), "unsupported");
             let live = self
                 .live
                 .as_ref()

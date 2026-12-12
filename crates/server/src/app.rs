@@ -67,7 +67,7 @@ use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::{Arc, Weak
 use tokio::{
     net::TcpListener,
     sync::{mpsc, oneshot, watch, Mutex},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
     time::timeout,
 };
 use tower_http::services::ServeDir;
@@ -800,7 +800,6 @@ pub(crate) async fn serve_owned(
             Err(error) => { eprintln!("Could not open Browser: {error}"); None }
         }
     } else { None };
-    let mut report: Option<BoxFuture<'static, Result<PathBuf>>> = None;
     let shutdown_app = app.clone();
     let shutdown = async move {
         shutdown_app.desktop.revoke();
@@ -815,7 +814,8 @@ pub(crate) async fn serve_owned(
         let mut confirming_quit = false;
         let mut refresh = tokio::time::interval(Duration::from_secs(1));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut refreshing = None;
+        let mut refreshing = JoinSet::new();
+        let mut report = JoinSet::new();
         let mut force_refresh = false;
         loop {
             if *closing.borrow() {
@@ -825,11 +825,11 @@ pub(crate) async fn serve_owned(
                 _ = &mut stop => break,
                 _ = closing.changed() => break,
                 _ = app.desktop.tick_when_needed(&mut desktop_timer) => {}
-                _ = refresh.tick(), if terminal.is_some() && refreshing.is_none() => {
-                    refreshing = Some(Box::pin(terminal_snapshot(&app)));
+                _ = refresh.tick(), if terminal.is_some() && refreshing.is_empty() => {
+                    refreshing.spawn(terminal_snapshot(app.clone()));
                 }
-                (state, activity) = async { refreshing.as_mut().unwrap().await }, if refreshing.is_some() => {
-                    refreshing = None;
+                Some(result) = refreshing.join_next() => {
+                    let (state, activity) = result.unwrap_or_else(|error| (Err(error.into()), None));
                     terminal.as_mut().unwrap().show(
                         state,
                         activity,
@@ -837,10 +837,14 @@ pub(crate) async fn serve_owned(
                         std::mem::take(&mut force_refresh),
                     );
                 }
-                Some(action) = async { match terminal.as_mut() {
+                action = async { match terminal.as_mut() {
                     Some(view) => view.next().await,
                     None => std::future::pending().await,
                 }} => match action {
+                    terminal::Command::InputClosed => {
+                        refreshing.shutdown().await;
+                        terminal.take().unwrap().input_closed();
+                    }
                     terminal::Command::Quit => {
                         let view = terminal.as_ref().unwrap();
                         if confirming_quit {
@@ -921,7 +925,7 @@ pub(crate) async fn serve_owned(
                     terminal::Command::Diagnostics => {
                         confirming_quit = false;
                         let view = terminal.as_ref().unwrap();
-                        if report.is_some() {
+                        if !report.is_empty() {
                             view.feedback(
                                 terminal::Feedback::Info,
                                 "Exporting App report… / 正在导出 App 报告，请稍候…",
@@ -934,12 +938,12 @@ pub(crate) async fn serve_owned(
                             "Exporting App report… / 正在导出 App 报告…",
                             false,
                         );
-                        report = Some(diagnostics::export_runtime(app.clone()).boxed());
+                        report.spawn(diagnostics::export_runtime(app.clone()));
                     }
                     terminal::Command::Refresh => {
                         confirming_quit = false;
                         force_refresh = true;
-                        refreshing.get_or_insert_with(|| Box::pin(terminal_snapshot(&app)));
+                        if refreshing.is_empty() { refresh.reset_immediately(); }
                     }
                     action @ (terminal::Command::Launcher | terminal::Command::Site) => {
                         confirming_quit = false;
@@ -990,20 +994,9 @@ pub(crate) async fn serve_owned(
                         }
                     }
                 },
-                result = async { match report.as_mut() {
-                    Some(report) => report.await,
-                    None => std::future::pending().await,
-                }} => {
-                    report = None;
-                    let view = terminal.as_ref().unwrap();
-                    match result {
-                        Ok(path) => view.report_saved(&path, confirming_quit),
-                        Err(error) => view.feedback(
-                            terminal::Feedback::Error,
-                            &format!("Could not export App report / 无法导出 App 报告: {error}"),
-                            confirming_quit,
-                        ),
-                    }
+                Some(result) = report.join_next() => {
+                    let result = result.unwrap_or_else(|error| Err(error.into()));
+                    terminal::report_finished(terminal.as_ref(), result, confirming_quit);
                 },
                 result = async { match opening.as_mut() {
                     Some(task) => task.await,
@@ -1024,6 +1017,8 @@ pub(crate) async fn serve_owned(
                 }
             }
         }
+        refreshing.shutdown().await;
+        report.shutdown().await;
         terminal.take();
         stop_shutdown.await;
     })
@@ -1321,8 +1316,8 @@ async fn launcher_view(app: &App) -> anyhow::Result<Value> {
     Ok(state)
 }
 
-async fn terminal_snapshot(app: &App) -> (anyhow::Result<Value>, Option<QuitImpact>) {
-    let state = launcher_view(app).await;
+async fn terminal_snapshot(app: Arc<App>) -> (anyhow::Result<Value>, Option<QuitImpact>) {
+    let state = launcher_view(&app).await;
     let activity = timeout(Duration::from_millis(250), app.quit_impact())
         .await
         .ok();
@@ -1991,7 +1986,10 @@ fn control_request(text: &str) -> Result<std::result::Result<Request, Value>> {
     let invalid = || json!({"id":id,"error":"invalid_request"});
     if id.is_none()
         || !value["type"].is_string()
-        || (value["type"] == "page_media_resource" && !value["action"].is_string())
+        || (matches!(
+            value["type"].as_str(),
+            Some("temporary_address" | "relay_capacity" | "page_media_resource")
+        ) && !value["action"].is_string())
     {
         return Ok(Err(invalid()));
     }
@@ -1999,18 +1997,24 @@ fn control_request(text: &str) -> Result<std::result::Result<Request, Value>> {
         Ok(Request { operation: Operation::Unknown, .. }) => {
             serde_json::from_str::<Request<page::Operation>>(text).map(|page| Request {
                 id: page.id,
-                operation: match page.operation {
-                    page::Operation::Unknown
-                    | page::Operation::PageMediaResource(page::ResourceRequest::Unknown) => {
-                        Operation::Unknown
-                    }
-                    operation => Operation::Page(operation),
-                },
+                operation: Operation::Page(page.operation),
             })
         }
         request => request,
     };
-    Ok(request.map_err(|_| invalid()))
+    let Ok(mut request) = request else {
+        return Ok(Err(invalid()));
+    };
+    if matches!(
+        request.operation,
+        Operation::TemporaryAddress { action: hosted::AddressAction::Unknown }
+            | Operation::RelayCapacity(session::RelayCapacityRequest::Unknown)
+            | Operation::Page(page::Operation::Unknown)
+            | Operation::Page(page::Operation::PageMediaResource(page::ResourceRequest::Unknown))
+    ) {
+        request.operation = Operation::Unknown;
+    }
+    Ok(Ok(request))
 }
 
 async fn send_control(
@@ -3541,11 +3545,13 @@ mod lifecycle_tests {
             );
             let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
-            assert_eq!(
-                exchange(&mut socket, json!({"id":"future","type":"future_control"})).await,
-                json!({"id":"future","error":"unsupported"})
-            );
-            for kind in ["input_policy", "page_prepare"] {
+            for kind in ["future_control", "temporary_address", "relay_capacity", "page_media_resource"] {
+                assert_eq!(
+                    exchange(&mut socket, json!({"id":"future","type":kind,"action":"future_action"})).await,
+                    json!({"id":"future","error":"unsupported"})
+                );
+            }
+            for kind in ["input_policy", "page_prepare", "temporary_address", "relay_capacity"] {
                 assert_eq!(
                     exchange(&mut socket, json!({"id":"bad","type":kind})).await,
                     json!({"id":"bad","error":"invalid_request"})
@@ -5925,7 +5931,10 @@ mod page_contract_tests {
         let mut set = json!({"id":"set","type":"relay_capacity","action":"set","sessionId":Uuid::new_v4(),"capacity":null});
         assert!(serde_json::from_value::<Request>(set.clone()).is_ok());
         set.as_object_mut().unwrap().remove("sessionId");
-        assert!(serde_json::from_value::<Request>(set).is_err());
+        assert!(matches!(
+            control_request(&set.to_string()).unwrap(),
+            Err(reply) if reply == json!({"id":"set","error":"invalid_request"})
+        ));
     }
     #[test]
     fn page_commands_share_the_authorized_app_envelope() {
@@ -6032,14 +6041,17 @@ fn actual_browser_mpd_commands_deserialize_at_app_boundary() {
 
 #[cfg(test)]
 #[test]
-fn temporary_address_control_requires_a_known_action() {
-    let command = |action| json!({"id":"address", "type":"temporary_address", "action":action});
-    let request = control_request(&command("replace").to_string()).unwrap().unwrap();
+fn control_actions_require_strings() {
+    let command = json!({"id":"address", "type":"temporary_address", "action":"replace"});
+    let request = control_request(&command.to_string()).unwrap().unwrap();
     assert!(matches!(request.operation, Operation::TemporaryAddress { action: hosted::AddressAction::Replace }));
-    assert!(matches!(
-        control_request(&command("unknown").to_string()).unwrap(),
-        Err(reply) if reply == json!({"id":"address","error":"invalid_request"})
-    ));
+    for kind in ["temporary_address", "relay_capacity"] {
+        let invalid = json!({"id":"bad", "type":kind, "action":0});
+        assert!(matches!(
+            control_request(&invalid.to_string()).unwrap(),
+            Err(reply) if reply == json!({"id":"bad","error":"invalid_request"})
+        ));
+    }
 }
 
 #[cfg(test)]
