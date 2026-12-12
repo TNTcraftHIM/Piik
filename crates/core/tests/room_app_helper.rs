@@ -112,6 +112,112 @@ fn pending_room_reply_survives_a_new_zero_forwarding_limit() {
 }
 
 #[test]
+fn linked_endpoints_update_only_their_private_room_during_entry() {
+    use piik_core::wire::{Request, RoomCreationPolicy};
+
+    let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+    let issue = |net: &mut RoomNetwork, socket: Uuid, value: Value| {
+        let effects = net.authority.handle(socket, request(value), 101);
+        effects.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap()
+    };
+    let invite_key = |net: &mut RoomNetwork, host: Uuid, room: &str| {
+        net.command(host, json!({"type":"room_invite","roomId":room,"requestId":"inv"}))
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::Reply { result: ReplyResult::Invite { key }, .. } => Some(key),
+                _ => None,
+            }).unwrap()
+    };
+    let synced_rooms = |effects: &piik_core::Effects| -> BTreeSet<String> {
+        effects.events.iter().filter_map(|(_, event)| match event {
+            Event::HostInput { room_id, .. } => Some(room_id.clone()),
+            _ => None,
+        }).collect()
+    };
+
+    // Entry and browse can both be in flight before the first grant comes back.
+    for case in ["granted", "limit", "resume", "unlink", "withdraw_peer_transport", "browser_leave", "app_leave"] {
+        let mut net = RoomNetwork::new();
+        net.authority.set_room_scoped_presence(true);
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        let [host, other_host, browser, app] = [(); 4].map(|_| Uuid::new_v4());
+        join(&mut net, host, None);
+        join(&mut net, other_host, None);
+        let (browser_id, credential) = join(&mut net, browser, None);
+        let app_id = net.command(app, json!({"type":"join","name":"App","credential":credential,"appForwardingLimit":1}))
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::Welcome { session_id, .. } => Some(session_id), _ => None,
+            }).unwrap();
+        command(&mut net, browser, json!({"type":"set_helper","helperSessionId":app_id}));
+        let room = net.create(host, RoomAccess::Private, true);
+        net.create(other_host, RoomAccess::Private, true);
+        let key = invite_key(&mut net, host, &room);
+
+        if case == "granted" {
+            command(&mut net, browser, json!({"type":"enter_room","roomId":room,"inviteKey":key}));
+            for peer in [browser, app] {
+                assert!(net.state(peer).channel.rooms.iter().any(|r| r.id == room && r.reads()));
+            }
+            let change = request(json!({"type":"set_app_forwarding_limit","limit":0,"seq":1}));
+            assert_eq!(synced_rooms(&net.authority.handle(app, change, 102)), BTreeSet::from([room]));
+            continue;
+        }
+
+        let (actor, actor_id) = if matches!(case, "unlink" | "browser_leave") { (app, app_id) } else { (browser, browser_id) };
+        let entry_in = issue(&mut net, actor, json!({"type":"enter_room","roomId":room,"inviteKey":key,"requestId":"enter"}));
+        let override_in = matches!(case, "unlink" | "withdraw_peer_transport" | "browser_leave" | "app_leave")
+            .then(|| issue(&mut net, actor, json!({"type":"relay_capacity","roomId":room,"capacity":0,"requestId":"cap"})));
+        let browse_in = issue(&mut net, actor, json!({"type":"browse","roomId":room,"active":true,"requestId":"browse"}));
+
+        let entry_out = net.host_turn(&room, entry_in);
+        let override_out = override_in.map(|input| net.host_turn(&room, input));
+        let browse_out = net.host_turn(&room, browse_in);
+        assert!(browse_out.projection.relay_session_ids.contains(&actor_id), "{case}: actor must be nominated relay");
+
+        let (socket, change) = match case {
+            "limit" => (app, json!({"type":"set_app_forwarding_limit","limit":0,"seq":1})),
+            "resume" => (Uuid::new_v4(), json!({"type":"join","name":"App","credential":credential,
+                "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,
+                "sessionId":app_id,"canUsePeerTransport":true,"appForwardingLimit":0,"appForwardingSeq":1})),
+            "unlink" => (browser, json!({"type":"set_helper","helperSessionId":null})),
+            "browser_leave" => (browser, json!({"type":"leave"})),
+            "app_leave" => (app, json!({"type":"leave"})),
+            _ => (Uuid::new_v4(), json!({"type":"join","name":"App","credential":credential,
+                "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,
+                "sessionId":app_id,"canUsePeerTransport":false,"appForwardingLimit":1,"appForwardingSeq":1})),
+        };
+        let covering = net.authority.handle(socket, request(change), 102);
+        assert_eq!(synced_rooms(&covering), BTreeSet::from([room.clone()]), "{case}: sync only the tracked room");
+        // The linked session affects planning without joining the writer's view.
+        let sync_input = covering.events.iter().find_map(|(_, event)| match event {
+            Event::HostInput { room_id, input } if room_id == &room => Some(input),
+            _ => None,
+        }).unwrap();
+        let partner_id = if actor_id == app_id { browser_id } else { app_id };
+        assert!(!sync_input.endpoints.contains_key(&partner_id), "{case}: scoped sync must not disclose ungranted sibling");
+
+        let mut settled = piik_core::Effects::default();
+        for output in std::iter::once(entry_out).chain(override_out).chain(std::iter::once(browse_out)) {
+            let step = net.command_at(host, json!({"type":"host_output","roomId":room,"output":output}), 103);
+            let errors: Vec<_> = step.events.iter().filter_map(|(_, event)| match event {
+                Event::Error { code, .. } => Some(code.as_str()),
+                _ => None,
+            }).collect();
+            assert!(errors.is_empty(), "{case}: unexpected error on early output: {errors:?}");
+            settled.events.extend(step.events);
+        }
+        settled.events.extend(net.deliver(covering).events);
+        let browse_replies = settled.events.iter().filter(|(to, event)| {
+            *to == actor && matches!(event, Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "browse")
+        }).count();
+        assert_eq!(browse_replies, 1, "{case}: pending browse reply must complete");
+        assert!(net.state(actor).channel.rooms.iter().any(|r| r.id == room && r.reading), "{case}");
+    }
+}
+
+#[test]
 fn room_helper_is_shared_by_screen_and_voice_until_its_owner_retires() {
     let mut net=RoomNetwork::new();
     // Browser A — Native A — Native B — Browser B. A third listener reaches only Native B.

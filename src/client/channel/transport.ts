@@ -1567,8 +1567,8 @@ export class ChannelTransport {
             });
           }
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
-          this.offerChangedTracks(tracks);
-        } else this.offerChangedTracks(offered!.payload.tracks!);
+          this.offerChangedTracks(tracks, senders);
+        } else this.offerChangedTracks(offered!.payload.tracks!, offered!.senders);
         if (!this.closed) this.recordNegotiation(description.type, payload);
         this.reviewPicture();
       } else if (payload.picture) {
@@ -1645,7 +1645,11 @@ export class ChannelTransport {
     });
   }
 
-  private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>): void {
+  private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>, senders: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): void {
+    // Screen audio can join an already negotiated video stream without changing its manifest.
+    for (const output of this.sending.values()) {
+      if (!output.failed && output.senders.some(({ sender }) => !senders.has(sender))) return this.offer();
+    }
     const current = this.outgoingTracks();
     if (current.length !== tracks.length || current.some(track => !tracks.some(previous =>
       previous.flowId === track.flowId && previous.streamId === track.streamId))) this.offer();

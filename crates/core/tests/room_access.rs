@@ -2485,3 +2485,84 @@ fn only_scoped_invite_only_writers_skip_outsider_presence() {
         }
     }
 }
+
+#[test]
+fn a_rebinding_private_room_recovers_its_grants_across_a_policy_change() {
+    use piik_core::wire::{Command, Request, RoomCreationPolicy};
+
+    for next in ["ordinary", "owner_only"] {
+        let mut net = core();
+        net.authority.set_room_scoped_presence(true);
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        let [owner, guest] = [(); 2].map(|_| Uuid::new_v4());
+        let (host, _, _) = admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+        let (reader, _, state_before) = admit(&mut net, guest, json!({"type":"join","name":"Guest"}));
+        let user = state_before.sessions.iter().find(|s| s.id == reader).unwrap().user_id;
+        let id = room(&mut net, owner, "private", true);
+        let other = room(&mut net, owner, "private", true);
+        let key = invite(&mut net, owner, &id);
+        command(&mut net, guest, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+        let binding = net.state(guest).channel.rooms.iter().find(|r| r.id == id).unwrap()
+            .delivery.as_ref().unwrap().binding_id;
+        command(&mut net, owner, json!({"type":"host_stop","roomId":id,"bindingId":binding}));
+
+        let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+        let issue = |net: &mut RoomNetwork, value| {
+            net.authority.handle(owner, request(value), 102).events.into_iter().find_map(|(_, event)| match event {
+                Event::HostInput { input, .. } => Some(input),
+                _ => None,
+            }).unwrap()
+        };
+        let finish = |net: &mut RoomNetwork, output| net.authority.handle(owner, Request {
+            request_id: None, command: Command::HostOutput { room_id: id.clone(), output },
+        }, 104);
+        let register = json!({"type":"host_register","installation":net.installation(&id),
+            "room":piik_core::host::RoomSummary::from_policy(&net.policy(&id))});
+        let first = issue(&mut net, register);
+        assert!(first.endpoints.keys().copied().eq([host]));
+        let output = net.host_turn(&id, first);
+        let change = request(json!({"type":"set_room_creation_policy","policy":next,"requestId":"policy"}));
+        let switch = net.authority.handle(owner, change, 103);
+        assert!(switch.events.iter().any(|(_, e)| matches!(e,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "policy")));
+        assert!(!switch.events.iter().any(|(_, e)| matches!(e, Event::HostInput { room_id, .. } if room_id == &other)));
+        net.deliver(switch);
+        let partial = finish(&mut net, output);
+        let pending = state(net.authority.announce(), guest);
+        let row = pending.channel.rooms.iter().find(|r| r.id == id).expect("known room");
+        assert!(!row.available && row.can.is_empty() && row.delivery.is_none());
+        net.deliver(partial);
+        assert!(net.state(guest).channel.rooms.iter().any(|r| r.id == id && r.available && r.reads()));
+
+        let revoke = issue(&mut net, json!({"type":"revoke_room_access","roomId":id,"userId":user,"requestId":"rev"}));
+        let output = net.host_turn(&id, revoke);
+        let revoked = finish(&mut net, output);
+        assert!(!revoked.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+        assert!(!state(net.authority.announce(), guest).channel.rooms.iter().any(|r| r.id == id));
+    }
+}
+
+#[test]
+fn a_full_writer_view_needs_no_extra_sync_when_a_hidden_room_opens() {
+    use piik_core::wire::{Command, Request};
+    for (hidden, access) in [(false, "private"), (true, "public"), (false, "public")] {
+        let mut net = core();
+        let [owner, outsider] = [(); 2].map(|_| Uuid::new_v4());
+        admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+        admit(&mut net, outsider, json!({"type":"join","name":"Outsider"}));
+        let id = room(&mut net, owner, "private", true);
+        let update = json!({"type":"update_room","roomId":id,"hidden":hidden,"access":access,"requestId":"update"});
+        let effects = net.authority.handle(owner, Request::parse(&update.to_string()).unwrap(), 101);
+        let input = effects.events.into_iter().find_map(|(_, e)| match e {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        let output = net.host_turn(&id, input);
+        let applied = net.authority.handle(owner, Request {
+            request_id: None, command: Command::HostOutput { room_id: id.clone(), output },
+        }, 102);
+        assert!(!applied.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+        net.deliver(applied);
+        assert!(net.state(outsider).channel.rooms.iter().any(|r| r.id == id));
+    }
+}

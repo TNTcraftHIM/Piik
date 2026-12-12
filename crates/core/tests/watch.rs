@@ -672,6 +672,64 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
 }
 
 #[test]
+fn provider_lost_before_first_admission_does_not_strand_room_requests() {
+    use piik_core::wire::Request;
+    for with_start in [false, true] {
+        let (mut net, owner, viewer, room) = setup();
+        let app = Uuid::new_v4();
+        net.command(app, json!({"type":"join","name":"App","ownerKey":"owner"}));
+        let provider = net.authority.session_for_connection(app).unwrap();
+        let activity = Uuid::new_v4();
+        let mut request = start(&room, activity);
+        if !with_start {
+            ready(net.command_at(owner, request, 1000), 1000);
+            ready(net.command_at(viewer, json!({"type":"join_watch","roomId":room,"id":activity,"mode":"peer"}), 1100), 1100);
+            request = json!({"type":"set_watch_byte_source","roomId":room,"id":activity,"requestId":"source"});
+        }
+        request["byteSource"] = json!({"sessionId":provider,"resourceId":Uuid::new_v4(),"format":"file"});
+        let issued = net.authority.handle(owner, Request::parse(&request.to_string()).unwrap(), 2000);
+        let input = issued.events.into_iter().find_map(|(_, e)| match e {
+            Event::HostInput { input, .. } => Some(input), _ => None,
+        }).unwrap();
+        let output = net.host_turn(&room, input);
+        assert!(output.projection.watch_activities[0].byte_source.is_some());
+        let covering = net.authority.disconnect(app, 2001);
+        let early = net.command_at(owner, json!({"type":"host_output","roomId":room,"output":output}), 2002);
+        let settled = net.deliver(covering);
+        let browse = net.command_at(viewer, json!({"type":"browse","roomId":room,"active":true,"requestId":"browse"}), 2003);
+        let events = early.events.iter().chain(&settled.events).chain(&browse.events);
+        assert!(!events.clone().any(|(_, e)| matches!(e, Event::Error { .. })));
+        assert!(net.state(viewer).watch_activities.iter().all(|a| a.byte_source.is_none()));
+        assert!(net.state(viewer).watch_bytes.is_empty());
+        assert_eq!(events.clone().filter(|(target, event)| *target == owner && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Unknown, .. } if request_id == request["requestId"].as_str().unwrap())).count(), 1);
+        assert!(browse.events.iter().any(|(target, event)| *target == viewer && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "browse")));
+        let resumed = Uuid::new_v4();
+        net.command_at(resumed, json!({"type":"join","name":"App","ownerKey":"owner","sessionId":provider}), 2004);
+        assert_eq!(net.authority.current_connection(provider), Some(resumed));
+        assert!(net.state(viewer).watch_activities.iter().all(|a| a.byte_source.is_none()));
+        if with_start {
+            let mut conflict = request.clone();
+            conflict["source"]["url"] = json!("https://example.com/different.mp4");
+            error(net.command(owner, conflict), "watch_identity_conflict");
+            assert!(net.state(viewer).watch_activities[0].byte_source.is_none());
+            // Retrying StartWatch preserves the existing settings, even after the App returns.
+            net.command(owner, request.clone());
+            assert!(net.state(viewer).watch_activities[0].byte_source.is_none());
+            net.command(owner, json!({"type":"stop_watch","roomId":room,"id":activity}));
+            assert!(net.state(viewer).watch_activities.is_empty());
+        } else {
+            assert_eq!(net.state(viewer).watch_subscriptions[0].id, activity);
+            let retry = net.command_at(owner, request.clone(), 2005);
+            assert!(retry.events.iter().any(|(target, event)| *target == owner && matches!(event,
+                Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "source")));
+            assert_eq!(serde_json::to_value(&net.state(viewer).watch_activities[0].byte_source).unwrap(), request["byteSource"]);
+        }
+    }
+}
+
+#[test]
 fn offline_provider_keeps_only_its_previously_admitted_source() {
     let (mut net, owner, viewer, room) = setup();
     let provider = Uuid::new_v4();

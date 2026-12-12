@@ -595,15 +595,19 @@ impl Channel {
     }
 
     pub(crate) fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
-        self.identity.sessions.remove(&session_id);
+        let removed = self.identity.sessions.remove(&session_id).expect("retiring an admitted session");
+        let mut unlinked = removed.helper_session_id.is_some();
         for session in self.identity.sessions.values_mut() {
-            if session.helper_session_id == Some(session_id) { session.helper_session_id = None; }
+            if session.helper_session_id == Some(session_id) {
+                session.helper_session_id = None;
+                unlinked = true;
+            }
         }
         self.remote
             .retain(|_, room| !room.reserved_by(session_id));
         let mut replies = Vec::new();
         for remote in self.remote.values_mut() {
-            replies.extend(remote.retire_session(session_id));
+            replies.extend(remote.retire_session(session_id, unlinked.then_some(removed.user_id)));
         }
         replies
     }
@@ -1435,6 +1439,7 @@ impl Channel {
                 HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) => {
                     let endpoint = &self.identity.sessions[&id];
                     room.writer_tracks(id, endpoint.user_id, self.service_transit)
+                        || room.binding().is_some_and(|b| b.pending_member(endpoint.user_id))
                         || endpoint.helper_session_id.is_some_and(|app|
                             room.writer_tracks(app, endpoint.user_id, self.service_transit))
                 }
@@ -1510,7 +1515,7 @@ impl Channel {
         id: &str,
         session: Uuid,
         connection: Uuid,
-        output: HostOutput,
+        mut output: HostOutput,
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
@@ -1596,6 +1601,7 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         let mut watch_ids = BTreeSet::new();
+        let mut unadmitted = BTreeSet::new();
         for activity in &projection.watch_activities {
             let viewers: BTreeSet<_> = activity.viewers.iter().map(|viewer| viewer.session_id).collect();
             let subscribed: BTreeSet<_> = projection
@@ -1634,10 +1640,20 @@ impl Channel {
                             && previous.byte_source.as_ref() == Some(source)
                     })
                 });
-                if !endpoints.get(&source.session_id).is_some_and(|endpoint| {
-                    endpoint.can_use_peer_transport && endpoint.member.user_id == activity.user_id && (endpoint.connected || retained)
-                }) || !participant(&source.session_id) {
+                let provider = endpoints.get(&source.session_id).ok_or("invalid_room_projection")?;
+                if !provider.can_use_peer_transport || provider.member.user_id != activity.user_id || !participant(&source.session_id) {
                     return Err("invalid_room_projection");
+                }
+                if !retained && (!provider.connected || !binding.unadmitted.is_empty()) {
+                    let key = (activity.session_id, activity.id, source.clone());
+                    let pending = binding.unadmitted.contains(&key);
+                    let selected = binding.selected_source(&output, &key);
+                    if !provider.connected && !selected && !pending {
+                        return Err("invalid_room_projection");
+                    }
+                    if !provider.connected || pending && !selected {
+                        unadmitted.insert(key);
+                    }
                 }
             }
         }
@@ -1913,21 +1929,33 @@ impl Channel {
         if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
             return Err("invalid_room_projection");
         }
-        // A restored writer first sees the creator. Its own grant list tells us
-        // which other online sessions to supply on the next turn.
-        let scoped = self.room_scoped_presence() && room.hidden_private();
-        let refresh_members = scoped && {
+        // The creation policy can change while a creator-only turn is in flight.
+        // Restore missing sessions from the writer's grants, not today's policy.
+        let hidden_private = room.hidden_private();
+        let refresh_members = hidden_private && {
             let grants = projection.views.get(&session).and_then(|v| v.members.as_deref());
-            !projection.summary.hidden || projection.summary.access != RoomAccess::Private
-                || grants != room.writer_grants() && grants.is_some_and(|users|
+            if !projection.summary.hidden || projection.summary.access != RoomAccess::Private {
+                self.identity.sessions.keys().any(|id| !projection.views.contains_key(id))
+            } else {
+                grants != room.writer_grants() && grants.is_some_and(|users|
                     self.identity.sessions.values().any(|s|
                         !projection.views.contains_key(&s.id) && users.contains(&s.user_id)))
+            }
         };
         let restoring_routes = !binding.routes_current();
+        // Keep the rest of the writer's turn, but never project an unadmitted
+        // source or any branch of its byte tree.
+        for (_, activity, _) in &unadmitted {
+            for view in output.projection.views.values_mut() {
+                view.watch_bytes.retain(|plan| plan.activity_id != *activity);
+            }
+            output.projection.watch_activities.iter_mut().find(|a| a.id == *activity).unwrap().byte_source = None;
+        }
         let room = self.remote.get_mut(id).unwrap();
+        room.binding_mut().unwrap().unadmitted = unadmitted;
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        let unchanged_projection = room.apply_output(output.revision, output.projection, scoped.then_some(&self.identity));
+        let unchanged_projection = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {
