@@ -14239,7 +14239,7 @@ test("browse admission gates Domain history and reconnect cancels the old socket
   } finally { session.close(); }
 });
 
-async function setupRoomBackup() {
+async function setupRoomBackup(portable = false) {
   const policy = JSON.stringify({ ...roomDefaults, id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false });
   const row = { ...message(1), nonce: "sent-once" };
   const rows = () => (async function* () { yield row; })();
@@ -14277,6 +14277,8 @@ async function setupRoomBackup() {
   const read = vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => {
     await visitor?.metadata(metadata); await visitor?.row(row); return metadata;
   });
+  if (portable) vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockImplementation(async archive =>
+    ({ metadata, archive, contents: new Map() }));
   return { ...context, host, nextHost, snapshot, stage, row, state, metadata, open, read };
 }
 
@@ -15228,7 +15230,7 @@ test("a late Native ownership description cannot export a replaced room binding"
 });
 
 test("a refused backup room ID keeps existing storage and never allocates a replacement", async () => {
-  const { session, socket, stage, metadata } = await setupRoomBackup();
+  const { session, socket, stage, metadata } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "removed" };
   try {
@@ -15243,7 +15245,7 @@ test("a refused backup room ID keeps existing storage and never allocates a repl
 });
 
 test.each(["close during handshake", "close during admission", "rejected handshake"])("room restore respects the active page after %s", async phase => {
-  const { session, socket, metadata } = await setupRoomBackup();
+  const { session, socket, metadata } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" };
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
@@ -15283,7 +15285,7 @@ test.each(["close during handshake", "close during admission", "rejected handsha
 });
 
 test("portable import validates the full archive before switching accounts and rejects an unrelated Welcome without persisting it", async () => {
-  const { session, socket, stage, metadata, read } = await setupRoomBackup();
+  const { session, socket, stage, metadata } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" };
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
@@ -15291,7 +15293,7 @@ test("portable import validates the full archive before switching accounts and r
   const original = structuredClone(page.current().getSnapshot().state!);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ domainId: "domain", user: { id: "archived-user", name: "Archived", avatar: null, version: profileVersion } }))));
   try {
-    read.mockRejectedValueOnce(new Error("backup_content_mismatch"));
+    vi.mocked(backupArchive.prepareHostedRoomArchive).mockRejectedValueOnce(new Error("backup_content_mismatch"));
     await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("backup_content_mismatch");
     expect(ChannelSocket.current.sent.some(command => command.credential === "archived-credential")).toBe(false);
     expect(socket.sent.some(command => command.type === "admit_room")).toBe(false);
@@ -15344,7 +15346,7 @@ test("an approved App exports only rooms positively matched to its Native sessio
 });
 
 test.each(["registered", "registration-failed", "account-storage-failed", "admission-refused", "hidden-commit", "hidden-rejection", "hidden-unconfirmed"])("portable import saves the identity matching its restore outcome (%s)", async outcome => {
-  const { session, socket, peer, stage, metadata, nextHost, read } = await setupRoomBackup();
+  const { session, socket, peer, stage, metadata, nextHost, read } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   metadata.policy = { ...metadata.policy, id: "imported", creatorId: "archived-user" }; stage.policy = JSON.stringify(metadata.policy);
   Object.assign(metadata, { ownCredential: { userId: "archived-user", credential: "archived-credential" } });
@@ -21131,7 +21133,7 @@ test.each(["installation_mismatch", "future_reason"])("a lightweight Server keep
 });
 
 test.each([409, 503])("an unavailable Server (%i) does not hand a room to the Browser", async status => {
-  const { session, socket, state, stage } = await setupRoomBackup();
+  const { session, socket, state, stage } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
   socket.receive({ type: "state", state });
@@ -21145,7 +21147,7 @@ test.each([409, 503])("an unavailable Server (%i) does not hand a room to the Br
 });
 
 test("an offline room that comes online during admission keeps its new writer", async () => {
-  const { session, socket, state, stage } = await setupRoomBackup();
+  const { session, socket, state, stage } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   const live = state.channel.rooms[0];
   state.channel.rooms[0] = { ...live, available: false, delivery: undefined };
@@ -21167,7 +21169,7 @@ test("an offline room that comes online during admission keeps its new writer", 
 });
 
 test.each(["server", "app"])("a lightweight operator can restore an offline device room on a new browser (%s)", async kind => {
-  const { session, socket, state, stage } = await setupRoomBackup();
+  const { session, socket, state, stage } = await setupRoomBackup(true);
   const page = await mountRestorePage(session);
   state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
   socket.receive({ type: "state", state });
@@ -21199,6 +21201,8 @@ test.each([
   Object.assign(metadata, { ownCredential: { userId: creator.id, credential: "archived-credential" } });
   const archive = new Blob(["verified history"]);
   vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValue({ metadata, archive, contents: new Map() });
+  const runtime = await hosting.loadRoomHosting();
+  vi.mocked(runtime.BrowserRoomHost.stage).mockRejectedValue(new Error("indexeddb_unavailable"));
   vi.spyOn(ChannelConversation.prototype, "send").mockResolvedValue(undefined);
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({ domainId: metadata.domainId, user: { ...creator, avatar: null } }));
@@ -21241,6 +21245,7 @@ test.each([
       expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
     }
     expect(admission.sent.some(command => command.type === "admit_room" || command.type === "accept_room_installation")).toBe(false);
+    expect(runtime.BrowserRoomHost.stage).not.toHaveBeenCalled();
     expect(stage.replace).not.toHaveBeenCalled();
   } finally { await page.close(); }
 });
