@@ -2,7 +2,9 @@
 
 [English](./frp.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 
-用 frp 可以给家里的 Piik App 或内网里的 Piik Server 一个固定网址。只有运行 Piik 的一端需要配置，朋友用浏览器打开房间邀请即可。
+使用 Piik 2.x 时，请看 [2.x frp 配置](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/guide/frp.zh-CN.md#让-piik-生成正确的邀请)。
+
+在 Piik 3.x 中，用 frp 可以给家里的 Piik App 或内网里的 Piik Server 一个固定网址。只有运行 Piik 的一端需要配置，朋友用浏览器打开房间邀请即可。
 
 | 要填到哪里 | 地址从哪里来 |
 | --- | --- |
@@ -11,31 +13,29 @@
 
 ## 取得公网地址
 
-下面用 **SakuraFrp（樱花映射）** 演示。有自己的 frps 或其他服务商时，让它把同一 HTTPS 地址下的网页和 WebSocket 转给 Piik 的本地 HTTP 服务，然后直接做下一节。[自建 frps 配置](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md#可选通过-frp-转发已有服务)
+### SakuraFrp（樱花映射）
 
 1. 在运行 Piik 的电脑上打开樱花映射启动器。登录樱花账号，把管理面板「用户信息」里的访问密钥填进启动器。[启动器图文说明](https://doc.natfrp.com/launcher/usage.html)
 2. 在「隧道列表」创建 **TCP** 隧道，选择允许网页流量的节点。本地 IP 填 `127.0.0.1`，本地端口填 Piik 的网页端口。远程端口留空让平台分配，**自动 HTTPS** 选**自动**。这样朋友用 HTTPS，本机 Piik 仍接收 HTTP。[网页隧道设置](https://doc.natfrp.com/app/http.html) · [自动 HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
 3. 到管理面板的「子域绑定」申请一个 `nyat.app` 子域名，点「新建绑定」并选中刚建的隧道。启动或重启隧道，等日志显示已为该域名加载证书。把日志里的**域名和公网端口一起**复制，加上 `https://`，即为下节要填的地址。[子域绑定与证书图文说明](https://doc.natfrp.com/bestpractice/domain-bind.html)
 
+### 自建 frps
+
+1. 在公网服务器上运行 frps。[frpc 配置示例](../../deploy/frp/frpc.toml.example)假定 frps 监听 TCP 7000 端口，并允许映射远程端口 8787。给两端进程设置相同的非空环境变量 `FRP_TOKEN`，两端的 `auth.token` 都使用这个值。
+2. 在 Piik 所在的电脑上运行 frpc。将 `serverAddr` 换成 frps 的域名，`localPort` 填 Piik 的网页端口。不要对公网开放映射出来的 HTTP 端口。
+3. 将公网域名解析到 frps 服务器。在该服务器上为域名配置受信任的证书，用[反向代理](../../deploy/nginx/piik.conf.example)处理公网 HTTPS 请求，将 HTTP 和 WebSocket 流量转发到 `127.0.0.1:8787`（frps 的远程端口）。单独建立 TCP 隧道不会提供公网 HTTPS。
+
 ## 在 Piik 中设置公网地址
 
 ### 桌面 App
 
-- 使用 **3.0 内测版**时，在启动页选**公网地址 → 使用已有地址**，填入上一步的 HTTPS 地址。将隧道的本地目标与页面显示的**本机转发目标**对齐，点**进入 Piik**。
-- 使用 **2.8 或之后的 2.x 版本**时，在解压后的 App 目录打开 PowerShell，运行下面的命令。把示例 HTTPS 地址替换为隧道日志里的公网地址，把 `8787` 换成 TCP 隧道设置里的本地端口。较早的 2.x App 如需使用固定地址，可按下文配置 Server。
-
-```powershell
-.\piik-app.exe --link --public-origin https://piik.example.nyat.app:21080 --port 8787
-```
+在启动页选**修改设置 → 公网地址 → 使用已有地址**，填入公网 HTTPS 地址。将隧道的本地目标与页面显示的**本机转发目标**对齐，点**进入 Piik**。
 
 ### 已部署的 Server
 
-在现有服务配置中选用对应版本的设置，然后重启 Piik Server。容器部署请把 frp 指向宿主机上发布的 Piik 网页端口。
+将 `PIIK_WEB_ORIGIN` 设为公网 HTTPS 地址，例如 `https://piik.example.nyat.app:21080`。如果已有网页主地址，只想单独设置邀请地址，保留原主地址，将 `PIIK_INVITATION_ORIGIN` 设为隧道的公网地址。
 
-| 版本 | 本地网页端口 | 公网 HTTPS 地址 |
-| --- | --- | --- |
-| 2.x Server | `PORT=8787` | `PUBLIC_BASE_URL=https://piik.example.nyat.app:21080` |
-| 3.0 Server | `PIIK_PORT=8787` | `PIIK_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |
+重启 Server。将 frp 指向 Server 的 HTTP 端口（`PIIK_PORT`，默认为 `8787`）。容器部署时，使用宿主机上发布的网页端口。
 
 公网地址填到端口为止。房间路径和私房邀请码由 Piik 在复制邀请时生成。
 
@@ -51,7 +51,6 @@
 
 另建一条 UDP 隧道，记录服务商分配的公网 IP 和 UDP 端口。网页隧道继续使用原来的地址。
 
-- **2.x Server** 将隧道的本地端口和 `SFU_UDP_PORT` 都设为分配的公网 UDP 端口，`SFU_PUBLIC_IP` 填该节点的公网 IPv4。[2.x 媒体转发配置](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.zh-CN.md#使用托管-frp-服务)
-- **3.0 Server** 将隧道转发到 `PIIK_UDP_PORT`，`PIIK_UDP_PUBLIC_ADDRESS` 填实际的公网 `IP:端口`。然后在 Server 上启用[服务器转发](../../crates/server/README.md#server-forwarding)。
+将隧道转发到 `PIIK_UDP_PORT`，`PIIK_UDP_PUBLIC_ADDRESS` 填实际的公网 `IP:端口`。然后在 Server 上启用[服务器转发](../../crates/server/README.md#server-forwarding)。
 
 </details>

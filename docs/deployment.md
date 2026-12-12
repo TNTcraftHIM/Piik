@@ -9,10 +9,10 @@ is described in [Server startup](../crates/server/README.md#run);
 identity is owned by the immutable release descriptor, runtime `REVISION`, and
 deployment record.
 
-This branch packages the isolated Rust 3.0 runtime. The tracked
+This guide covers the 3.0 Server.
 `release-server.sh` updates an existing Rust deployment with bare-metal nginx or Caddy,
-nftables, and application port 8787. The 2.x-to-3.0 cutover is a separate release
-phase. Another proxy, firewall owner, application port or first installation needs its own scoped
+nftables, and application port 8787. Moving from 2.x needs a [separate installation](#keep-2x-and-30-installations-separate).
+Another proxy, firewall owner, application port or first installation needs its own scoped
 bootstrap/updater; do not call this wrapper generic.
 Its firewall check compares the nftables ruleset without traffic counters; it
 does not depend on a particular table name. Coordinate other firewall writers
@@ -308,14 +308,22 @@ only; they do not install an update, replace files or interrupt a running share.
 
 ## Keep 2.x And 3.0 Installations Separate
 
-For a 2.x installation, keep its currently deployed release and matching
-configuration. If its Compose file or local override uses a floating image,
-pin `PIIK_IMAGE` to that deployed 2.x version's exact image tag before pulling
-again. Keep its existing project, volumes,
-environment file, and data. Back up persistent state before switching the
-public address.
+**Keeping or restoring 2.x.** Some older Compose files use `latest`. Pin the
+installed release before pulling again. If the container keeps restarting
+with `Detected Piik 2.x configuration` or a `rooms.sqlite` warning, the new
+Server stopped before opening the old data. Keep the original project and volumes.
 
-Install 3.0 with fresh data and the matching App and Server packages. The 3.0
+1. In the original project's `.env`, set `PIIK_IMAGE` to the exact image you
+   previously ran. For example, use `ghcr.io/tntcrafthim/piik:v2.9.0` if you
+   ran v2.9.0. A shell variable or a literal `image:` can override the file.
+2. Run `docker compose config --images` in the original directory. Once the
+   expected tag or digest appears, run `docker compose up -d` and check
+   `docker compose logs piik`. Do not remove the volume.
+
+**Starting fresh on 3.0.** Back up the old installation before switching the
+public address. Use the [3.0 Compose file](../deploy/container/compose.yaml)
+and a [new environment file](../deploy/container/.env.example) in a separate
+directory. Deleting a database cannot fix incompatible settings. The 3.0
 Compose project is `piik3` and mounts its own volumes. The systemd example
 installs as `piik3.service`, with environment in `/etc/piik3/piik.env`, releases
 under `/opt/piik3`, and data under `/var/lib/piik3`. Both examples default to

@@ -1,7 +1,7 @@
 # Capture, Audio, And Media Quality
 
 This file owns the 3.0 Browser and App media contract; published 2.x follows
-its [published media standard](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/media-quality.md).
+its [published media standard](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/media-quality.md).
 Detailed measurements and platform limits live in
 [realtime quality research](../research/realtime-quality-adaptation.md) and
 [screen-audio research](../research/browser-screen-audio-quality.md).

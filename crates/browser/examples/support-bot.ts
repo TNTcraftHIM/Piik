@@ -12,7 +12,7 @@ const sharingFaq = [
   '- **No picture.** Ask the sharer to check their preview. Select **Retry picture** if it appears.',
   '- **No sound from a share.** Unmute the picture and ask the sharer to enable source audio if available.',
   '',
-  '[Piik 3.0 test guide](https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/docs/guide/README.md)',
+  '[Piik guide](https://piik.tv/docs/)',
 ].join('\n');
 
 /** One concrete handler; it owns its subscription, not the participant or room. */

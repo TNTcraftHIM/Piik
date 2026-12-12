@@ -87,8 +87,8 @@ describe("reader documentation publication", () => {
     expect(documentLink("/docs/guide/network.zh-CN.md", guide)).toBe("./network.html");
     expect(documentLink("../deployment.md", guide)).toBe("./../deployment.html");
     expect(documentLink("../../crates/server/README.md#run", guide))
-      .toBe("https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/crates/server/README.md#run");
-    expect(documentLink("../todo.md", guide)).toBe("https://github.com/TNTcraftHIM/Piik/blob/feat/channel-prototype/docs/todo.md");
+      .toBe("https://github.com/TNTcraftHIM/Piik/blob/main/crates/server/README.md#run");
+    expect(documentLink("../todo.md", guide)).toBe("https://github.com/TNTcraftHIM/Piik/blob/main/docs/todo.md");
     expect(documentLink("#选择-app-模式", guide)).toBe("#choose-an-app-mode");
     expect(documentLink("./getting-started.zh-CN.md?lang=zh#选择-app-模式", guide)).toBe("./getting-started.html?lang=zh#choose-an-app-mode");
     for (const href of ["?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {

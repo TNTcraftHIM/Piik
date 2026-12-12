@@ -1,8 +1,8 @@
 # Piik 3.0 Channel And Room Runtime
 
-This reference describes the internal Piik 3.0 runtime: a shared Rust authority,
+This guide covers the Piik 3.0 runtime, which uses a shared Rust authority,
 the shared React interface and Browser WebRTC. Published 2.x App and Server
-instructions remain with the [maintenance reference](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/deployment.md).
+instructions remain with the [maintenance reference](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/deployment.md).
 The [network design](../../docs/research/channel-network-design.md)
 owns the accepted routing foundation; this file describes what currently runs.
 The product hierarchy is **Channel → Room → Activity / 频道 → 房间 → 业务**. `Domain` names the channel's
@@ -28,7 +28,7 @@ history. The channel binds the authenticated writer and carries room
 commands through the domain WebSocket. Shared physical pairs serve independent
 room and publication work. File ranges travel over reliable data channels.
 
-For an internal App package, follow the [first-room guide](../../docs/guide/getting-started.md#share-with-piik-app)
+For Piik App, follow the [first-room guide](../../docs/guide/getting-started.md#share-with-piik-app)
 for the launcher, invitations and sharing. The [App data and backups reference](../../cmd/piik-app/README.md#data-and-backups)
 explains saved data and backup scope.
 
@@ -37,7 +37,7 @@ explains saved data and backup scope.
 The Rust Server reads process environment variables; it does not load `.env`
 automatically. Compose and systemd load their environment files for it. The
 [environment template](../../deploy/container/.env.example) owns the deployment
-example. The [published 2.x guide](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/docs/operations/self-hosting.md)
+example. The [published 2.x guide](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/self-hosting.md)
 describes a different runtime and its SFU controls.
 
 ### Packaged Server
@@ -229,8 +229,8 @@ Use the [Compose file](../../deploy/container/compose.yaml) and
 [environment template](../../deploy/container/.env.example) from the same 3.0
 source revision as the runtime. Copy the template to `deploy/container/.env`,
 set your public HTTPS origin and private owner seed, and set `PIIK_IMAGE` to the
-matching 3.0 image tag or digest. Use the packaged Server when that candidate has
-no matching image; do not assume `latest` selects the internal 3.0 build.
+matching 3.0 image tag or digest. Use the packaged Server if the release has
+no matching image. The floating tag `latest` can point to another major version.
 From the repository root, start the configured image with:
 
 ```sh
@@ -995,7 +995,7 @@ participation, including page closure, App loss and saved-room restoration.
 The existing CI workflow can compile Native and App against the macOS SDK:
 
 ```sh
-gh workflow run repository-hygiene.yml --ref feat/channel-prototype -f channel_native=true
+gh workflow run repository-hygiene.yml --ref main -f channel_native=true
 ```
 
 This opt-in job builds and links test programs without running them. It skips

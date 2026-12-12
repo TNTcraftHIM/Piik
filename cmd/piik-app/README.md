@@ -1,7 +1,6 @@
 # Piik App
 
-This reference covers the 3.0 internal test App supplied to testers. Public
-downloads and the online Demo still use 2.x; use the [2.x App reference](https://github.com/TNTcraftHIM/Piik/blob/v2.8.0/cmd/piik-app/README.md) for those versions.
+This guide covers Piik App 3.x. For 2.x, see the [2.x App guide](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/cmd/piik-app/README.md).
 
 English · [简体中文](./README.zh-CN.md) · [Getting started](../../docs/guide/getting-started.md)
 
@@ -10,13 +9,10 @@ and provide the picture and sound capture available on your device.
 
 ## Run A Package
 
-Use the matching platform package supplied for this test:
-
 - **Windows:** extract the whole ZIP, keeping `web/` and `runtime/` beside
   `piik-app.exe`, then open that executable.
-- **Android:** install the supplied APK, then open Piik. Keep App data when
-  updating the same test channel. See [installation steps](../../docs/guide/getting-started.md#share-with-piik-app).
-- **Linux/macOS, when supplied:** keep the complete package. Run `./piik-app`
+- **Android:** install the APK, then open Piik App.
+- **Linux/macOS:** keep the complete package. Run `./piik-app`
   on Linux, or open `Piik App.app` on macOS. Platform requirements and device
   coverage are in the [Native reference](../../crates/native/README.md)
   and [verification status](../../docs/verification-status.md).
@@ -67,11 +63,11 @@ transfer fails, use the [matching connection checks](../../docs/guide/troublesho
 
 ## Join Or Create A Room
 
-To visit someone else's group, open their complete **3.0** invitation in a
+To visit someone else's group, open their complete invitation in a
 browser. Starting your own App channel creates a separate place; it does not
 join or take over theirs.
 
-To make a room, open your own or another **3.0** channel and select
+To make a room, open your own or another channel and select
 **Create room**. Read the form's hosting note:
 
 - **Hosted by App:** the linked App saves the room and keeps it available after
@@ -87,7 +83,7 @@ People admitted to a room can chat, join voice, share and watch. See
 
 ### Approved Channel
 
-To use App with an existing **3.0** channel:
+To use App with an existing channel:
 
 1. Keep App running. On the channel page, select **App → Open App page**.
 2. On the local approval page, check the complete web address, then **Allow access**.
@@ -149,23 +145,18 @@ explains backup scope and restore behavior.
 
 ## Upgrading
 
-Use the next package supplied for this 3.0 test, including its bundled Web UI.
-If prompted to update, follow the [version troubleshooting guide](../../docs/guide/troubleshooting.md#if-the-app-and-page-versions-are-incompatible).
+Check [version compatibility and upgrades](../../docs/guide/getting-started.md#version-compatibility-and-upgrades)
+to make sure the new App works with your channel. For internal test builds,
+follow the package instructions. Do not install a public release over a test build.
 
-1. Save needed backups, finish transfers and stop personal activities.
-2. Stop App normally. Extract the full desktop update into a new directory, so
-   the previous build remains available to open data it saved, or install the
-   matching Android update over the existing test App.
-3. Start with the same application-data directory. Send the current invitation
-   if its address changed.
+For public updates within the same major version, [back up your data](#data-and-backups),
+finish transfers and calls, then quit App normally. On desktop, extract the
+complete update, including its web interface, into a new directory. On Android,
+install the APK from the same distribution channel over the existing App to keep
+its data. After restarting, send a new invitation if the address changed.
 
 If App reports `unsupported_storage_version` or `unsupported_domain_checkpoint`,
-follow the [storage-format checks](../../docs/guide/troubleshooting.md#the-app-reports-unsupported_storage_version)
-and the instructions supplied with that test package.
-
-The launcher checks published releases and links to their notes. During this
-unpublished test, follow the supplied test-update instructions rather than
-switching to a different public channel.
+follow the [storage-format checks](../../docs/guide/troubleshooting.md#the-app-reports-unsupported_storage_version).
 
 ## Troubleshooting
 

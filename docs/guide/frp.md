@@ -2,7 +2,9 @@
 
 English · [简体中文](./frp.zh-CN.md) · [Documentation](./README.md)
 
-Use frp to give a desktop Piik App or a privately hosted Piik Server a fixed public address. Set up the tunnel on the hosting side. Your friends open the room invitation in their browsers.
+For Piik 2.x, follow the [2.x frp instructions](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/guide/frp.md#set-the-invitation-address-in-piik).
+
+On Piik 3.x, use frp to give a desktop Piik App or a privately hosted Piik Server a fixed public address. Set up the tunnel on the hosting side. Your friends open the room invitation in their browsers.
 
 | Where it goes | What to enter |
 | --- | --- |
@@ -11,31 +13,29 @@ Use frp to give a desktop Piik App or a privately hosted Piik Server a fixed pub
 
 ## Get a public address
 
-This example uses **SakuraFrp (樱花映射)**. If you run frps or use another provider, forward the website and WebSocket traffic for the same public HTTPS address to Piik's local HTTP service, then continue to the Piik settings. [Self-hosted frps setup](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md#optional-forward-an-existing-server-with-frp)
+### SakuraFrp (樱花映射)
 
 1. Open the SakuraFrp launcher on the Piik machine. Sign in with the access key on the **用户信息** (User information) page of your SakuraFrp dashboard. [Launcher walkthrough](https://doc.natfrp.com/launcher/usage.html)
 2. In **隧道列表** (Tunnels), create a **TCP** tunnel on a node that permits websites. Use `127.0.0.1` and Piik's local web port. Leave the remote port empty for SakuraFrp to assign it and set **自动 HTTPS** (Automatic HTTPS) to **自动** (Auto). Friends connect over HTTPS and Piik receives HTTP locally. [Web tunnel settings](https://doc.natfrp.com/app/http.html) · [Automatic HTTPS](https://doc.natfrp.com/frpc/auto-https.html)
 3. Under **子域绑定** (Subdomain binding), request a `nyat.app` subdomain. Select **新建绑定** (New binding) and choose your tunnel. Start or restart the tunnel. Once the log confirms it loaded the certificate for your subdomain, copy the **hostname and public port** from the log and prepend `https://`. [Subdomain and certificate walkthrough](https://doc.natfrp.com/bestpractice/domain-bind.html)
 
+### Self-hosted frps
+
+1. Run frps on your public server. The [frpc example](../../deploy/frp/frpc.toml.example) assumes frps accepts connections on TCP 7000 and allows remote port 8787. Set the same nonempty `FRP_TOKEN` in both processes and use it for `auth.token` on both sides.
+2. Run frpc on the Piik machine. Replace `serverAddr` with your frps hostname and set `localPort` to Piik's web port. Keep the remote HTTP port private.
+3. Point your public domain at the frps server. On that server, configure a [reverse proxy](../../deploy/nginx/piik.conf.example) with a trusted certificate for your domain. Terminate HTTPS there and forward HTTP and WebSocket traffic to `127.0.0.1:8787` (the frps remote port). The TCP tunnel alone does not provide public HTTPS.
+
 ## Set the public address in Piik
 
 ### Desktop App
 
-- **3.0 beta.** In the launcher choose **Public address → Existing address** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then enter Piik from the launcher.
-- **2.8 and later 2.x releases.** Open PowerShell in the extracted App directory and run the command below. Replace the example HTTPS address with the public address from the tunnel log and replace the example port with the local port in the TCP tunnel settings. For older 2.x App versions, use the Server setup below for a fixed address.
-
-```powershell
-.\piik-app.exe --link --public-origin https://piik.example.nyat.app:21080 --port 8787
-```
+In the launcher, select **Change settings → Public address → Existing address** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Open Piik**.
 
 ### Existing Server
 
-Apply the settings for your Server version to its existing configuration and restart the service. For a container deployment, point frp at the Piik web port published on the host.
+Set `PIIK_WEB_ORIGIN` to your public HTTPS address, for example `https://piik.example.nyat.app:21080`. If you already have a primary web address and want a separate invitation address, keep the primary address and set `PIIK_INVITATION_ORIGIN` to the tunnel address instead.
 
-| Version | Local web port | Public HTTPS address |
-| --- | --- | --- |
-| 2.x Server | `PORT=8787` | `PUBLIC_BASE_URL=https://piik.example.nyat.app:21080` |
-| 3.0 Server | `PIIK_PORT=8787` | `PIIK_INVITATION_ORIGIN=https://piik.example.nyat.app:21080` |
+Restart the Server. Point frp at the Server's HTTP port (`PIIK_PORT`, default `8787`) or the published host port for a container.
 
 Enter the origin through the port. Piik adds the room path and any private invitation details when you copy the invitation.
 
@@ -51,7 +51,6 @@ Copy the **full invitation** from the room or show its QR code. Ask a friend to 
 
 Create a separate UDP tunnel and note the public IP and UDP port assigned by the provider. Keep the existing address for the web tunnel.
 
-- **2.x Server.** Set both the tunnel's local port and `SFU_UDP_PORT` to its assigned public UDP port. Set `SFU_PUBLIC_IP` to the node's public IPv4 address. [2.x media forwarding settings](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/operations/self-hosting.md#using-a-managed-frp-provider)
-- **3.0 Server.** Forward the tunnel to `PIIK_UDP_PORT` and set `PIIK_UDP_PUBLIC_ADDRESS` to the actual public `IP:port`. Then enable [server forwarding](../../crates/server/README.md#server-forwarding) on the Server.
+Forward the tunnel to `PIIK_UDP_PORT` and set `PIIK_UDP_PUBLIC_ADDRESS` to the actual public `IP:port`. Then enable [server forwarding](../../crates/server/README.md#server-forwarding) on the Server.
 
 </details>
