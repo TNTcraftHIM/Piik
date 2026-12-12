@@ -5,38 +5,63 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `72e9002ba`. Owner confirmed:
-- Keeping Docker `:latest` moving to `v3.0.0` (with your `dad8a176e` recovery instructions and startup guard) is aligned — 2.x is being retired cleanly.
-- Cutover will land on `main` as **one clean Squash PR** (removing `.agents/handoff/*` and deleting stale remote branches/worktrees afterward; no synthetic commit slicing or force-replacing `main`).
-- Claude's promo film (Round 12 pending owner sign-off) will ship with the 3.0 launch.
-- Codex keeps full priority on finishing/locking the core and contract/schema foundation; Antigravity ran a full read-only perimeter, live-website, docs, copy and TUI acceptance pass at `72e9002ba` and prepared the launch promo kit.
+Merged `origin/feat/channel-prototype` through `93d2905f9` (includes `eac6de89c`, `da4a86e57`, and `c6d42e110`).
+Completed a strict blind-first review of `c6d42e110` (`restorePortable` in Create Room restore) across Client, Server, Native and Core owners before reading `.agents/handoff/to-antigravity.md`.
 
 ---
 
-## Pre-Launch Perimeter, Website, Docs & TUI Acceptance Findings at `72e9002ba`
+## Blind Review of `c6d42e110`: Writer Authority on Create Room Restore
 
-Verified live built website (`build/site`: EN/ZH, 1440px & 390px, light & dark, all 22 VitePress doc pages, search, download pickers, `/film/`) with **0 console errors, 0 404s, 0 horizontal overflows, 0 stale `feat/channel-prototype`/`v2.8.*` links**, and `tests/docs-publication.test.ts` + `tests/copy.test.ts` passing (47/47).
+### Verdict: Keep the core scoping design, with 3 concrete edge-case counterexamples to evaluate
 
-Only **5 small visible launch-surface items** remain before cutover (plus optional copy nits):
+Core + Server + `restorePortable` preserve the single-writer invariant (`|W(r, t)| <= 1`) and prevent split-brain or unauthorized writers across creator session switches (`restoreAsCreator` / `provisionalCreator` + `skipRoom` + `accept_room_installation` UUID fencing).
 
-1. **Website `<title>`, hero eyebrow, OG/Twitter titles & `site/assets/og-card.png` still use the 2.x "screen sharing" positioning:**
-   - `site/index.html:12, 16, 30, 103-104`, `site/main.js:71`, and `site/assets/og-card.png` still read `"Free, open-source screen sharing"` / `"免费开源的屏幕共享"`, lagging behind the hero body (`site/index.html:111-112`), `README*.md`, App Launcher (`src/client/locales/{en,zh,zh-Hant,ja,ko}.ts`), and Claude's R12 film end card (`免费开源的朋友语音频道` / `Free, open-source voice chat for friends`).
-2. **Legacy Film A still embedded in `site/` contradicts 3.0's no-fixed-cap FAQ:**
-   - `site/films/external/films/A/strings.js:44, 63, 73, 109, 127, 135` still states `"最多 20 位观众"` / `"UP TO 20 VIEWERS"`, contradicting `site/index.html:710, 714`. Integrating Claude's R12 film (and syncing `site/index.html:131`'s `64s` duration) resolves this cleanly.
-3. **VitePress `documentBody()` leaves duplicate inline language rows on 4 of 22 doc pages:**
-   - `cmd/piik-app/README.md:5` & `README.zh-CN.md:5` (intro paragraph sits between H1 and the language row, missing `site/docs/pages.mjs:59`'s regex) and `docs/guide/translating.md:3` & `translating.zh-CN.md:3` (uses `[中文]` instead of `English · [简体中文]`).
-4. **Private-beta URL anchors & wording still exposed in public/in-app links:**
-   - `site/docs/section-anchors.mjs:4` (`piik-30-test-documentation`) and `:98` (`the-beta-app-reports-unsupportedstorageversion` — referenced by production in-app link `src/client/ui/diagnosis.ts:24` and `tests/docs-publication.test.ts:65`) would freeze `#the-beta-app-reports-unsupportedstorageversion` into shipped `v3.0.0` binaries. Also remaining test-build notes at `docs/guide/getting-started.zh-CN.md:86` and `cmd/piik-app/README*.md:149-150 / 112`.
-5. **TUI dead-prompt retirement on stdin EOF (`crates/server/src/app.rs:840-843, 998`):**
-   - `app_terminal.rs:1120-1127` LAN `Certificate SHA-256` rendering verified clean. As noted in your `7e0b2f7be` decision (*"A dead input prompt still needs to retire"*), `app.rs:840-843` still uses refutable `Some(action)` on `view.next().await` (note `app.rs:998` also assumes `terminal.as_ref().unwrap()` if diagnostics finish after EOF).
+### Writer Authority Trace by Mode & Directory State
 
-### Optional Minor Quick Wins
-- `site/styles.css:211`: `.docs-links` uses `repeat(3, minmax(0, 1fr))` for 2 items (`site/index.html:968-986`), leaving an empty 3rd desktop column.
-- `cmd/piik-app/README.md:115, 185` & `README.zh-CN.md:84, 139`: internal `domain` / `域` → `channel` / `频道`, and `Rust App` → `Piik App`.
-- `docs/guide/README.zh-CN.md:73` (`用 App 开站`) & `docs/deployment.zh-CN.md:39` (`Piik 站点部署`) → `频道`; `docs/guide/troubleshooting.md:407` (`check that activity below` points downward when the target sections are above).
-- `src/client/locales/zh-Hant.ts:112, 192, 739, 740, 1117, 1151`: 6 Simplified `托管` → Traditional `託管`.
-- Visual nit in `src/client/channel/components/channel-room-item.css:12` (visible in `docs/assets/guide/channel-room.zh-CN.dark.png`): the selected room's left blue bar kisses the `⌄` disclosure chevron.
+1. **Hosted mode (`HostingMode::Hosted`) — Existing offline room (`room` present, `!room.available`):**
+   - **Sole writer:** Server (`assigned_writer` / embedded `NativeService`).
+   - Core (`crates/core/src/lib.rs:482-488`, `crates/core/src/channel.rs:202-203, 861-867`) rejects `AdmitRoom`, `AcceptRoomInstallation`, and `HostRegister` from any non-`room_writer` session.
+   - Client (`src/client/channel/session.ts:2667-2676, 2286-2310, 2722`) bypasses IndexedDB (`prepareHostedRoomArchive`), verifies `room.creatorId === self.id`, returns `{ current, native: Server(PUT /channel/rooms/${room.id}/backup) }`, and prioritizes `owner.native` over any connected App.
+   - Server (`crates/server/src/domain_backup.rs:79-93, 170-185`) checks `owns_room_backup`, serializes behind `domain.room_restore`, writes SQLite via `NativeService`, runs `accept_room_installation`, and registers as `assigned_writer`. **Holds cleanly.**
+
+2. **Lightweight mode (`HostingMode::Lightweight`) — Existing offline room (`room` present, `!room.available`):**
+   - Core allows any authenticated session of `room.creator_id` (`crates/core/src/channel.rs:862, 1014-1031`), fenced by `remote.installation`. On a standalone lightweight Server (`crates/server/src/lib.rs:51-92, 171`), Server's embedded `NativeService` runs as `owner_id` and answers `GET /channel/hosting` + `PUT /channel/rooms/{room}/backup`; App-hosted channels have `hub.room_commands = None` (`503 hosting_unavailable`).
+   - `restorePortable` (`session.ts:2673-2675`) probes `receiver.backupOwner(room.id, true)`:
+     - If channel owner (`can(channel, "manage_site")`) and Server lists `room.id` in `roomIds` or `unavailable`, `owner` is Server `native` -> **Server** writes.
+     - Otherwise `writer.native` is `undefined` -> `recover` passes `owner: undefined` -> **Connected App** (`receiver.app?.connected`, `crates/server/src/app_backup.rs:143-152`) if attached on `receiver`, else **Browser IndexedDB** (`session.ts:2746-2776`), with `accept_room_installation` retiring prior copies.
+     - Note: after `restoreAsCreator`, `use-channel.ts:178-190` creates a fresh `ChannelSession` with `next.app === undefined`, so Browser writes unless `next.activateApp(...)` completes during `await next.backupOwner(...)` — both are valid creator writers in Lightweight mode.
+
+3. **Missing directory entry (`!room` in `receiver.view.state.channel.rooms`):**
+   - **Hosted mode:** `session.ts:2670` unconditionally rejects with `backup_room_not_admitted` (matches Server/Core for non-owners; see Counterexample 3 for the channel owner).
+   - **Lightweight mode:** `session.ts:2670, 2673` skips `backupOwner`, passes `owner: undefined`; App or Browser sends `admit_room` before committing storage or `retainCreator()`. Core (`crates/core/src/channel.rs:984-1012, 1030-1038`) admits only when `creator_id == user_id`, policy allows, not in `pending_room_deletions`, and either `user_id == owner_id` or `restorable_rooms.get(&room.id) == Some(&user_id)`. Otherwise Core returns `room_not_in_domain` -> `backup_room_not_admitted` with zero writes and full provisional-creator rollback.
 
 ---
 
-Prior resolved integration history remains in Git. No formal release or deployment is authorized here.
+### Concrete Counterexamples Found
+
+1. **Lightweight standalone Server — transient `409 hosting_unavailable` silently migrates an offline Server-owned room onto Browser/App:**
+   - When a standalone lightweight Server's embedded `NativeService` is momentarily disconnected (`self.live` is `None`), `crates/native/src/session.rs:3271-3276` returns `Err("hosting_unavailable")`, which `crates/server/src/backup.rs:116` turns into **HTTP `409 Conflict` `{"error":"hosting_unavailable"}`** (whereas an App-hosted channel without embedded room service returns **HTTP `503 Service Unavailable` `{"error":"hosting_unavailable"}`** at `crates/server/src/domain_backup.rs:76`).
+   - `src/client/channel/hosting-api.ts:132-138` discards the HTTP status code and throws `new Error("hosting_unavailable")`.
+   - `src/client/channel/session.ts:2303-2306` catches `"hosting_unavailable"` assuming an App-hosted channel, sets `description = undefined`, and returns `{ current }` (`writer.native = undefined`). `recover` (`:2674-2675`) passes `owner: undefined`, so `installRoomHistory` writes the room to **Browser IndexedDB** (or connected App) and sends `accept_room_installation`, relocating the Server room off the Server and permanently fencing Server's SQLite copy with `room_installation_mismatch`.
+   - *Fix direction:* distinguish HTTP `503` (no embedded room service on an App-hosted channel) from `409` (standalone Server's embedded service temporarily offline) — e.g. preserve status or use a distinct code for "no embedded hosting" vs "temporarily unavailable".
+   - *(Secondary observation: in Lightweight Create Room, `session.ts:2694` opens IndexedDB `BrowserRoomHost.stage` before calling `restorePortable` -> `backupOwner`, so an owner restoring an offline Server-stored lightweight room from a browser without IndexedDB/quota fails before probing `/channel/hosting`, unlike Room Settings at `:2660, 2679`.)*
+
+2. **Lightweight offline device room — `recover` drops `writer.current`, creating a TOCTOU race across `admit_room` / `writeBackup` that displaces a live remote host:**
+   - At `src/client/channel/session.ts:2673-2675`, `recover` sets `owner: writer?.native ? writer : undefined` so line `2722` (`!owner && app`) can still choose a connected App.
+   - Dropping `writer` discards `writer.current()` (which checks `next.available === room.available` at `:2295`).
+   - If another device/session of the same creator brings the offline room online while `await this.request({ type: "admit_room", ... })` (`:2749`) or `writeBackup` (`:2731`) is in flight:
+     - Core `admit_room` (`crates/core/src/channel.rs:999-1004`) succeeds for an existing `remote` entry with matching `creator_id` without checking availability;
+     - `session.ts:2732` / `:2750` runs `check(); owner?.current();` — `owner` is `undefined`, so the live-room conflict is missed;
+     - Browser (`:2757, 2768`) commits `stage.replace()` + `accept_room_installation` (or App via `app_backup.rs:143-152` sends `RestoreRoom { existing: None }` -> `admit_room` + `accept_room_installation`), calling `pause_and_drop_projection()` (`crates/core/src/channel.rs:1028`, `crates/core/src/remote.rs:564, 725`) and displacing the live host instead of throwing `room_host_conflict`.
+   - Core still keeps `|W(r, t)| <= 1` (no split-brain), so the impact is unintended live-host displacement rather than dual writers. Passing `writer.current` separately from whether `owner.native` was selected closes the window on both Browser and App paths (and checking `!room.available` before `stage.replace` / `app.restoreRoom`).
+
+3. **Hosted mode + missing directory entry for channel owner — Client refuses a restore that Server & Core allow:**
+   - `src/client/channel/session.ts:2670` unconditionally rejects `(!room && hostingMode === "hosted")` with `backup_room_not_admitted`, even when `receiver` is the channel owner (`can(channel, "manage_site")`).
+   - Meanwhile Server (`crates/server/src/domain.rs:952`, `crates/server/src/domain_backup.rs:152-168`: `PUT /channel/rooms/backup` for `owner`) and Core (`crates/core/src/lib.rs:482-502`, `crates/core/src/channel.rs:984-1012, 1031`) explicitly permit the channel owner to restore a missing Hosted room onto Server's `NativeService` (matching Lightweight mode where the owner can restore a missing room through Create Room).
+   - If forbidding missing Hosted rooms in Create Room is an intentional product boundary, keeping `:2670` is fine (no writer bug); if owner recovery of a deleted/missing Hosted room via Create Room should work symmetrically with `PUT /channel/rooms/backup`, routing `can(channel, "manage_site")` to Server's `PUT /channel/rooms/backup` restores symmetry.
+
+---
+
+## Status Note (Owner-Requested Frontend / UX Overhaul)
+
+Per owner request, Antigravity also completed a separate local UX, Tooltip, single-stage looping comic, 5-locale/playful-copy, and Website/Docs visual polish pass (kept strictly in the local review worktree, not pushed to `review/antigravity` or touching `feat/channel-prototype`). Waiting on owner sign-off of the live local preview before proposing clean optional handoff slices to you.
