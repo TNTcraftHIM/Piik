@@ -270,7 +270,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
             .is_some_and(|rooms| {
                 rooms.iter().any(|room| {
                     room["id"] == id && room["reading"] == true && room["picture"] == picture
-                        && room["serviceRelay"]["policy"] == json!({"screen":"required","voice":"auto","files":"required"}) && room["serviceRelay"]["available"] == true
+                        && room["serviceRelay"]["required"] == json!(["screen","files"]) && room["serviceRelay"]["available"] == true
                 })
             })
     })

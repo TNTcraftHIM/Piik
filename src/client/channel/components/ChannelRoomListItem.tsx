@@ -2,6 +2,7 @@ import { memberName, duplicateMemberNames } from "../member-name";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "../../components/living/Pawn";
+import { Tooltip } from "../../components/living/Tooltip";
 import { participantColor } from "../../components/living/participant-color";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
@@ -58,15 +59,15 @@ export function ChannelRoomListItem({ channel, room, selected, settingsOpen, uno
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
     onDrop={event => { if (ordering?.active) { event.preventDefault(); ordering.onDrop(); setOver(false); } }}>
       <ChannelRoomItem room={room} selected={selected} settingsOpen={settingsOpen}
-        orderHandle={ordering && <button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" draggable aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
+        orderHandle={ordering && <Tooltip text={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}><button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" draggable aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
           aria-label={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}
           onDragStart={event => { event.dataTransfer.setData("text/plain", room.id); event.dataTransfer.effectAllowed = "move"; ordering.onDrag(); }}
           onDragEnd={() => { setOver(false); ordering.onEnd(); }}
-          onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); step(event.key === "ArrowUp" ? -1 : 1, event.currentTarget); } }}><Glyph name="grip" size={16} /></button>}
-        orderSteps={ordering && <><button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === 0} aria-label={t("room.order.up", { name: room.name })}
-          onClick={event => step(-1, event.currentTarget)}><Glyph name="arrowUp" size={16} /></button>
-        <button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === ordering.total - 1} aria-label={t("room.order.down", { name: room.name })}
-          onClick={event => step(1, event.currentTarget)}><Glyph name="arrowDown" size={16} /></button></>}
+          onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); step(event.key === "ArrowUp" ? -1 : 1, event.currentTarget); } }}><Glyph name="grip" size={16} /></button></Tooltip>}
+        orderSteps={ordering && <><Tooltip text={t("room.order.up", { name: room.name })}><button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === 0} aria-label={t("room.order.up", { name: room.name })}
+          onClick={event => step(-1, event.currentTarget)}><Glyph name="arrowUp" size={16} /></button></Tooltip>
+        <Tooltip text={t("room.order.down", { name: room.name })}><button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === ordering.total - 1} aria-label={t("room.order.down", { name: room.name })}
+          onClick={event => step(1, event.currentTarget)}><Glyph name="arrowDown" size={16} /></button></Tooltip></>}
         unread={roomHasUnread(room, channel.readByRoom[room.id])} unopened={unopened}
         compact={compact} participantCount={compact ? present.length : undefined}
         participantDisclosure={showPeople ? { open: peopleOpen, count: present.length, controls: id, onToggle: () => setPeopleOpen(value => !value) } : undefined}

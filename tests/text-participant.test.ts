@@ -1,3 +1,4 @@
+import { transitPolicy } from "./fixtures/room-host-input";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -351,7 +352,7 @@ test('text pagination, replies and mentions use Core commands and host confirmat
     try {
       const command = JSON.parse(raw.toString());
       if (command.type === 'join') {
-        room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: 1,
+        room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", transitPolicy, channelOwnerId: owner, hostSessionId: host, revision: 1,
           endpoints: { [local]: { member: { userId: user }, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
@@ -455,7 +456,7 @@ test('text retries keep one nonce across a lost confirmation and address the cur
       const command = JSON.parse(raw.toString());
       if (command.type === 'join') {
         room?.free(); room = new rust.RoomHost(policy); binding = randomUUID();
-        room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: 1,
+        room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", transitPolicy, channelOwnerId: owner, hostSessionId: host, revision: 1,
           endpoints: { [local]: { member: { userId: user }, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,
@@ -559,7 +560,7 @@ test('text message reactions use Core counted-history nonce semantics', async ()
     try {
       const command = JSON.parse(raw.toString());
       if (command.type === 'join') {
-        room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", channelOwnerId: owner, hostSessionId: host, revision: ++revision,
+        room.dispatch(JSON.stringify({ now: 1, bindingId: binding, hostingMode: "lightweight", transitPolicy, channelOwnerId: owner, hostSessionId: host, revision: ++revision,
           endpoints: { [local]: { member: { userId: user }, connected: true, canUsePeerTransport: false } }, action: { type: 'sync' } }));
         room.finish();
         socket.send(JSON.stringify({ type: 'welcome', ...PRODUCT_VERSION, credential: 'fixture-credential', sessionId: local,

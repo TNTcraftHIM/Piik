@@ -1931,12 +1931,14 @@ impl Channel {
         })
     }
 
-    fn service_relay(&self, enabled: bool) -> crate::wire::ServiceRelay {
-        crate::wire::ServiceRelay {
-            policy: self.transit_policy,
+    fn service_relay(&self, room: &crate::host::RoomProjection, session: Uuid) -> Option<ServiceRelay> {
+        let viewer = room.views.get(&session)?;
+        let required = self.transit_policy.required_payloads();
+        (viewer.manages() || !required.is_empty()).then_some(ServiceRelay {
+            required,
+            enabled: room.allow_service_relay,
             available: self.service_transit.is_some(),
-            enabled,
-        }
+        })
     }
 
     pub(crate) fn room_topology(
@@ -2148,11 +2150,7 @@ impl Channel {
                     {
                         snapshot.room.delivery = Some(binding.delivery());
                         if snapshot.room.available && binding.routes_current() {
-                            snapshot.room.service_relay = projection
-                                .views
-                                .get(&session_id)
-                                .filter(|view| view.manages() || self.transit_policy.has_required())
-                                .map(|_| self.service_relay(projection.allow_service_relay));
+                            snapshot.room.service_relay = self.service_relay(projection, session_id);
                         }
                     }
                     rooms.push(snapshot.room);

@@ -320,7 +320,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
     text={state === "idle" && !inApp ? t("client.connect.hint") : title} disabled={helpOpen}
     autoOpen={automaticHint} place="below" align="end">
-    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : " is-primary"}${helpOpen ? " is-on" : ""}`}
+    <button ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : approval ? " is-primary" : " is-quiet"}${helpOpen ? " is-on" : ""}`}
       aria-label={ready ? title : action} aria-description={!ready && title !== action ? title : undefined}
       aria-busy={busy || undefined} data-update={availableUpdate || undefined}
       popoverTarget={showCard ? helpId : undefined} aria-haspopup={approval ? undefined : "dialog"}

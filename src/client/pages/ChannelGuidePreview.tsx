@@ -49,7 +49,6 @@ const pending = new Set<string>();
 const roomBackupAvailable = async () => false;
 // A UUID, as the linked group's forwarding state names its App.
 export const appSessionId = "00000000-0000-4000-8000-00000000ada0";
-export const previewForwardingOff = { screen: "off", voice: "off", files: "off" } as const;
 const sources: NativeCaptureSources = { ...SOURCES, codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"], videoAdaptation: true,
   sources: SOURCES.sources.filter(source => source.kind === "display" || source.sourceId === "101" || source.sourceId === "102") };
 
@@ -182,7 +181,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     .map(room => ({ creatorId: "sample-ada", access: "private" as const, hidden: false, hasPassword: false,
       can: ["read", "manage", "moderate", "remove"], available: true, reading: true, lastMessageSeq: room.id === "friday" ? sampleMessages.at(-1)?.seq ?? 0 : messagesByRoom[room.id]?.at(-1)?.seq ?? 0,
       delivery: { hostSessionId: appSessionId, bindingId: `sample-binding-${room.id}` },
-      serviceRelay: { enabled: settingsByRoom[room.id]?.allowServiceRelay ?? true, available: false, policy: previewForwardingOff },
+      serviceRelay: { enabled: settingsByRoom[room.id]?.allowServiceRelay ?? true, available: false, required: [] },
       fileActivity: [],
       participantSessionIds: room.id === "studio" ? ["sample-coco-session", ...(voiceByRoom.studio ? ["sample-ada-session"] : [])]
         : ["sample-ada-session", "sample-bo-session", ...(multiRoom ? ["sample-dora-session"] : [])], capabilities: { attachments: true },

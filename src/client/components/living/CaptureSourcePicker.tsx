@@ -207,7 +207,7 @@ export function CaptureSourcePicker({
               icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
               disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
               textTooltip hintPlace="below" hintAlign="end" /> : null}
-            <Btn icon="x" size="compact" quiet className="lr-source-picker-close" title="common.cancel"
+            <Btn icon="x" size="compact" quiet className="lr-source-picker-close" title="common.close"
               onClick={onCancel} autoFocus textTooltip hintPlace="below" hintAlign="end" />
           </div>
         </header>
@@ -374,7 +374,7 @@ export function CaptureSourcePicker({
               role="status"
               aria-label={t(activeTab ? "host.sourcePicker.empty" : "host.capture.noSource")}
             >
-              <HintComic kind="hint-no-sources" size={240} />
+              <HintComic kind="hint-no-sources" size={180} />
               {t(activeTab ? "host.sourcePicker.empty" : "host.capture.noSource")}
             </span>
           ) : null}

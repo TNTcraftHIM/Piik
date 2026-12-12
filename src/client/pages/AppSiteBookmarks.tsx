@@ -5,7 +5,7 @@ import { BrandMark } from "../components/living/BrandMark";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
 import { Btn, DisclosureSummary } from "../components/living/primitives";
-import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
 import { openLauncherSite, SiteCertificateRequired, siteEntryError, siteEntryURL, siteResponseError } from "../lib/site-address";
@@ -266,12 +266,12 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{new URL(pending).origin}</strong>
         {opening ? <p role="status">{t("channel.siteEntry.checkingSite")}</p> : windowNavigation && <p id={promptId}>{t("client.bookmarks.switchHint")}</p>}
         {openError && <p role="alert">{t(openError)}</p>}
-        <div className="lr-site-bookmark-form-actions"><div>
-          <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancelNavigation} />
-          <Btn icon={openError ? "refresh" : "arrowRight"} size="compact" tone="primary" title={openAction}
-            cap={openAction} busy={opening} disabled={busy || opening} onClick={() => void open()} />
-        </div></div>
       </div>
+      <ChannelSettingsActions>
+        <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancelNavigation} />
+        <Btn icon={openError ? "refresh" : "arrowRight"} size="compact" tone="primary" title={openAction}
+          cap={openAction} busy={opening} disabled={busy || opening} onClick={() => void open()} />
+      </ChannelSettingsActions>
     </ChannelSettingsDialog>}
     {certificatePrompt && <ChannelSettingsDialog compact alert describedBy={`${originId} ${promptId}`} title={t("client.bookmarks.certificateTitle")} onClose={() => decideCertificate(false)}>
       <div className="c3-settings-panels lr-site-bookmark-form">
@@ -281,12 +281,12 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
           <DisclosureSummary>{t("client.bookmarks.certificateFingerprint")}</DisclosureSummary>
           <CertificateFingerprint bytes={fingerprintBytes(certificatePrompt.details.fingerprint)} />
         </details>
-        <div className="lr-site-bookmark-form-actions lr-site-bookmark-certificate-actions"><div>
-          <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={() => decideCertificate(false)} />
-          <Btn icon="check" size="compact" tone="primary" title="client.bookmarks.certificateTrust"
-            cap="client.bookmarks.certificateTrust" onClick={() => decideCertificate(true)} />
-        </div></div>
       </div>
+      <ChannelSettingsActions>
+        <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={() => decideCertificate(false)} />
+        <Btn icon="check" size="compact" tone="primary" title="client.bookmarks.certificateTrust"
+          cap="client.bookmarks.certificateTrust" onClick={() => decideCertificate(true)} />
+      </ChannelSettingsActions>
     </ChannelSettingsDialog>}
   </>;
 }

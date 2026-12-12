@@ -884,6 +884,34 @@ mod window_tests {
         }
     }
     #[test]
+    fn an_idr_tail_after_a_gap_cannot_restart_the_reference_chain() -> Result<()> {
+        let mut input = H264::new(Instant::now(), 0, Default::default());
+        let mut send = |seq, at: u32, marker, payload: &[u8]| {
+            input.push(seq, at.into(), packet(seq, at, marker, payload));
+            input.pop()
+        };
+        // Slice header prefixes for I slices using PPS 0, first_mb_in_slice 0 and 1.
+        let start = [0x65, 0xb8, 0x80];
+        let tail = [0x65, 0x4e, 0x80];
+        let delta = [0x41, 0xe0, 0x80]; // P slice using the same PPS 0.
+        assert!(send(1, 0, true, &[0x67, 0x42, 0xc0, 0x1f, 0xd9])?.is_none());
+        assert!(send(2, 3000, true, &[0x68, 0xcb, 0x83, 0xcb, 0x20])?.is_none());
+        assert!(send(3, 6000, true, &start)?.unwrap().keyframe);
+
+        // Packet 4 carried the first slice. Expire its repair window with the next AU.
+        assert!(send(5, 9000, true, &tail)?.is_none());
+        let next = 6000 + MEDIA_WINDOW as u32;
+        assert!(send(6, next, true, &delta)?.is_none(), "published an IDR tail");
+        assert!(send(7, next + 3000, true, &delta)?.is_none());
+
+        // A complete picture can have its later slice arrive before the earlier one.
+        assert!(send(9, next + 6000, true, &tail)?.is_none());
+        assert!(send(8, next + 6000, false, &start)?.unwrap().keyframe);
+        assert!(!send(10, next + 9000, true, &delta)?.expect("resumed P slice").keyframe);
+        Ok(())
+    }
+
+    #[test]
     fn reordered_final_frame_and_padding_keep_the_media_head() -> Result<()> {
         let mut window = AccessUnit::<Vp8Frame>::new();
         // Padding and marker tail arrive before the head, across raw sequence rollover.

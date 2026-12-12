@@ -1263,11 +1263,33 @@ pub struct RemovableRoom {
     pub icon: Option<RoomIcon>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+/// What participants need to know, independent of the writer's route strategy.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ServiceRelay {
-    pub policy: crate::host::TransitPolicy,
+    #[serde(deserialize_with = "required_payloads")]
+    pub required: Vec<String>,
     pub enabled: bool,
     pub available: bool,
+}
+
+fn required_payloads<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Vec<String>, D::Error> {
+    let kinds = Vec::<String>::deserialize(value)?;
+    if !kinds.iter().all(|kind| short_wire_key(kind)) {
+        return Err(serde::de::Error::custom("invalid_relay_payload"));
+    }
+    Ok(kinds)
+}
+
+#[test]
+fn a_new_relay_description_is_not_a_new_routing_instruction() {
+    let state = serde_json::json!({
+        "enabled": false, "available": true, "required": ["screen", "whiteboard"]
+    });
+    let relay: ServiceRelay = serde_json::from_value(state).unwrap();
+    assert!(!relay.enabled && relay.available);
+    assert_eq!(relay.required, ["screen", "whiteboard"]);
+    let instruction = serde_json::json!({"screen": "regional", "voice": "off", "files": "auto"});
+    assert!(serde_json::from_value::<crate::host::TransitPolicy>(instruction).is_err());
 }
 
 /// Send and receive roles in current room file transfers, including forwarding.

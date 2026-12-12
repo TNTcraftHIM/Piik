@@ -34,15 +34,7 @@ export type GeneralHintKind =
   | "hint-app-ready"
   | "hint-client-site";
 
-export type MetricHintKind = `hint-metric-${
-  | "resolution" | "fps" | "bitrate" | "loss" | "rtt" | "outgoing"
-  | "quality" | "capture" | "input-fps" | "encoder" | "encode-time"
-  | "jitter" | "dropped" | "decode-time" | "freezes" | "freeze-time"
-  | "audio-bitrate" | "audio-loss" | "audio-jitter" | "playout"
-  | "video-buffer" | "audio-buffer" | "concealment-rate" | "concealments"
-}`;
-
-export type HintKind = GeneralHintKind | MetricHintKind;
+export type HintKind = GeneralHintKind;
 
 export type ComicTheme = "stage" | "paper";
 export type HintScene = (props: { theme: ComicTheme }) => ReactNode;

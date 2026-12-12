@@ -640,7 +640,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
       <ChannelAction icon="x" quiet label={t("conversation.cancelAttachmentPreparation")} onClick={preparation.cancel} />
     </div>}
     {failedSend && <div>
-      <p className="c3-file-error" role="status">{failedSend.code
+      <p className="c3-file-error" role="alert">{failedSend.code
         ? channelErrorPresentation(failedSend.code, t, failedSend.message).message : t(failedSend.message)}</p>
       <div className="c3-file-retry">
         <span className="c3-failed-summary">{failedSend.draft.text.trim() || failedSend.draft.files[0]?.file.name}</span>
@@ -652,16 +652,16 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
         }} />
       </div>
     </div>}
-    {typeof fileError === "string" && !fileLimitsFailed && <p className="c3-file-error" role="status">{t(fileError)}</p>}
+    {typeof fileError === "string" && !fileLimitsFailed && <p className="c3-file-error" role="alert">{t(fileError)}</p>}
     {fileError && typeof fileError !== "string" && <>
       {fileError.oversized.length > 0 && <AttachmentLimitFeedback names={joinItems(lang, fileError.oversized)}
         reason={t("conversation.attachmentSizeLimit", { limit: fileSize(fileError.maxFileBytes) })} />}
       {fileError.longNames.length > 0 && <AttachmentLimitFeedback names={joinItems(lang, fileError.longNames)}
         reason={t("conversation.attachmentNameLimit", { limit: String(MAX_ATTACHMENT_NAME_CODE_POINTS) })} />}
     </>}
-    {textTooLong && <p id={textErrorId} className="c3-file-error" role="status">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
+    {textTooLong && <p id={textErrorId} className="c3-file-error" role="alert">{t("conversation.textTooLong", { max: String(MAX_MESSAGE_CODE_POINTS), count: String(textLength) })}</p>}
     {hasRoom && fileLimitsFailed && <div className="c3-file-retry">
-      <div role="status">
+      <div role="alert">
         <div>{t("conversation.filesUnavailable")}</div>
       </div>
       <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setLimitsRetry(value => value + 1)} /></div>}
@@ -670,7 +670,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
         <span><strong>{t("conversation.editingMessage")}</strong></span>
         <ChannelAction icon="x" quiet iconOnly textTooltip label={t("common.cancel")} disabled={edit.saving} onClick={cancelEdit} />
       </div>}
-      {edit?.error && <p className="c3-file-error" role="status">{channelErrorPresentation(edit.error, t, "conversation.editFailed").message}</p>}
+      {edit?.error && <p className="c3-file-error" role="alert">{channelErrorPresentation(edit.error, t, "conversation.editFailed").message}</p>}
       {!edit && draftReply && <div className="c3-compose-reply"><span><strong>{t("conversation.replyingTo", { name: draftReply.name })}</strong><small>{draftReply.text}</small></span>
         <Tooltip text={draftReply.notify ? t("conversation.replyNotifyOn")
           : t("conversation.replyNotifyOff")}>
@@ -724,7 +724,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
             } else if (candidates.length) setMentionIndex((activeMention + (event.key === "ArrowDown" ? 1 : -1) + candidates.length) % candidates.length);
             return;
           }
-          if (query && candidates[activeMention] && event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); selectMention(candidates[activeMention], query); return; }
+          if (query && candidates[activeMention] && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey && !event.ctrlKey && !event.metaKey) { event.preventDefault(); selectMention(candidates[activeMention], query); return; }
           if (event.key !== "Enter") return;
           const touchKeyboard = usesTouchInput(event.currentTarget);
           if (event.ctrlKey || event.metaKey || (!event.shiftKey && !touchKeyboard)) {
@@ -733,7 +733,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
         }} />
       {edit ? <ChannelAction icon="check" label={t("conversation.saveEdit")} type="submit" primary iconOnly textTooltip
         disabled={!available || textTooLong || (!hasText && !edit.message.attachments.length)} busy={edit.saving} />
-      : <ChannelAction icon="send" label={t("conversation.send")} type="submit" primary iconOnly
+      : <ChannelAction icon="send" label={failedSend ? t("conversation.retryPrevious") : t("conversation.send")} type="submit" primary iconOnly
         disabled={sendBlocked || !canSend || textTooLong || (!hasText && !files.length)} busy={working} textTooltip />}
       </div>
     </form>}
@@ -743,7 +743,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
 
 function AttachmentLimitFeedback({ reason, names }: { reason: string; names: string }) {
   return <div className="c3-file-error c3-file-limit-error">
-    <span role="status">{reason}</span>
+    <span role="alert">{reason}</span>
     <Tooltip overflow={{ text: names, selector: ".c3-draft-file-name" }}>
       <span className="c3-draft-file-name">{names}</span>
     </Tooltip>
@@ -882,7 +882,7 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
       }} />
       {onEdit && <ChannelAction icon="pencil" iconOnly={!sheet} quiet textTooltip={!sheet} label={t(available ? "conversation.editMessage" : "conversation.editUnavailable")}
         disabled={!available} onClick={() => { close(); onEdit(message); }} />}
-      {onDelete && <ChannelAction icon="trash" iconOnly={!sheet} danger textTooltip={!sheet} label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
+      {onDelete && <ChannelAction icon="trash" iconOnly={!sheet} quiet danger textTooltip={!sheet} label={t(available ? "conversation.deleteMessage" : "conversation.deleteUnavailable")}
         disabled={!available} busy={deleting} hasPopup="dialog" onClick={event => {
           if (!event) return;
           const trigger = close() && row.current ? row.current : event.currentTarget;

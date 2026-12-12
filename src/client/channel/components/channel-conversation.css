@@ -7,7 +7,8 @@
 /* History yields space; the composer and a readable message remain part of the minimum. */
 .c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; scrollbar-width: thin; }
 .c3-message-content { --chat-avatar-width: 38px; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
-.c3-message-content:has(> .c3-room-start.is-entry) { display: flex; flex-direction: column; }
+.c3-message-content:has(> .c3-room-start.is-entry),
+.c3-message-content:has(> .c3-chat-empty:only-child) { display: flex; flex-direction: column; }
 .c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-room-start { display: flex; align-items: center; gap: 15px; margin: 16px 0 24px; }
 .c3-room-start-mark { display: grid; place-items: center; flex: none; width: 62px; height: 62px; border: 1px solid var(--line); border-radius: 20px; background: var(--wall); color: var(--couch-dark); }
@@ -24,7 +25,7 @@
 }
 
 .c3-chat-panel .c3-room-start.is-entry h3 { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
-.c3-chat-empty { margin: 8px 0 16px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-chat-empty { margin: auto; padding: 24px 12px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-align: center; text-wrap: balance; }
 @media (max-width: 700px) {
   .c3-conversation { padding: 16px 14px; gap: 12px; }
 }
@@ -111,7 +112,6 @@
 :is(.c3-message, .c3-message-log):focus:not(:focus-visible) { outline: none; }
 :is(.c3-message, .c3-message-log):focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 .c3-message .c3-message-reaction { box-shadow: none; }
-.c3-message .c3-content-actions .lr-btn:is(:hover, :focus-visible) { border-color: transparent; }
 .c3-message.is-mentioned { background: color-mix(in srgb, var(--action) 8%, transparent); box-shadow: -3px 0 0 var(--action); }
 @media (prefers-reduced-motion: reduce) {
   .c3-message:focus { background: color-mix(in srgb, var(--action) 12%, transparent); }

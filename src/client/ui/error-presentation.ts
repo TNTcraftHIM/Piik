@@ -27,6 +27,7 @@ function unsupportedVideoMessage(t: Translate, format?: UnsupportedVideoFormat):
 // First match wins. Exact codes precede the ordered substring fallbacks.
 const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | ChannelDiagnosis, connectionHelp?: true][] = [
   [["domain_update_required"], { message: "channel.error.domainUpdateRequired", topic: "appVersion" }],
+  [["secure_context_required"], { message: "startup.secureAddress", topic: "permissions" }],
   [["app-update"], { message: "client.connect.appUpdateRequired", topic: "appVersion" }],
   [["site-update"], { message: "client.connect.siteUpdateRequired", topic: "appVersion" }],
   [["app_disconnected", "app_context_changed"], { message: "channel.error.appDisconnected", topic: "appConnection" }],
