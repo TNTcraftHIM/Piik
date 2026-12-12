@@ -1,0 +1,36 @@
+{
+  "bpm": 150.0,
+  "key": "A major",
+  "bar_ms": 1600.0,
+  "proof_scope": "Song Bars 21-36 (Pre-Chorus 1 build -> Chorus 1 -> Verse 2 entry)",
+  "sections": [
+    {
+      "id": "pre_chorus_1_build",
+      "song_bar_start": 21,
+      "bars": 2,
+      "start_ms": 0.0,
+      "end_ms": 3200.0
+    },
+    {
+      "id": "chorus_1",
+      "song_bar_start": 23,
+      "bars": 11,
+      "start_ms": 3200.0,
+      "end_ms": 20800.0
+    },
+    {
+      "id": "post_chorus_interlude",
+      "song_bar_start": 34,
+      "bars": 1,
+      "start_ms": 20800.0,
+      "end_ms": 22400.0
+    },
+    {
+      "id": "verse_2_entry",
+      "song_bar_start": 35,
+      "bars": 2,
+      "start_ms": 22400.0,
+      "end_ms": 25600.0
+    }
+  ]
+}

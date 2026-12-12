@@ -1,0 +1,1043 @@
+{
+  "bpm": 150.0,
+  "singer": "CHiAKi v1.8 (DiffSinger)",
+  "tracks": {
+    "lead": [
+      {
+        "lyric": "ほ",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 100.0,
+        "end_ms": 268.33
+      },
+      {
+        "lyric": "ら",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 280.0,
+        "end_ms": 448.33
+      },
+      {
+        "lyric": "と",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 500.0,
+        "end_ms": 680.0
+      },
+      {
+        "lyric": "な",
+        "midi": 66,
+        "note": "F#4",
+        "start_ms": 700.0,
+        "end_ms": 880.0
+      },
+      {
+        "lyric": "り",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 900.0,
+        "end_ms": 1160.0
+      },
+      {
+        "lyric": "に",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 1200.0,
+        "end_ms": 1380.0
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 1400.0,
+        "end_ms": 1580.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 1600.0,
+        "end_ms": 1800.0
+      },
+      {
+        "lyric": "み",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 1900.0,
+        "end_ms": 2060.0
+      },
+      {
+        "lyric": "た",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 2080.0,
+        "end_ms": 2240.0
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 2260.0,
+        "end_ms": 2500.0
+      },
+      {
+        "lyric": "ね",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 2600.0,
+        "end_ms": 2750.0
+      },
+      {
+        "lyric": "え",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 2750.0,
+        "end_ms": 2900.0
+      },
+      {
+        "lyric": "み",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 2920.0,
+        "end_ms": 3050.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 3060.0,
+        "end_ms": 3190.0
+      },
+      {
+        "lyric": "み",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 3200.0,
+        "end_ms": 3350.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 3350.0,
+        "end_ms": 3540.0
+      },
+      {
+        "lyric": "ね",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 4180.0,
+        "end_ms": 4310.0
+      },
+      {
+        "lyric": "え",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 4310.0,
+        "end_ms": 4430.0
+      },
+      {
+        "lyric": "き",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 4450.0,
+        "end_ms": 4580.0
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 4580.0,
+        "end_ms": 4680.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 4680.0,
+        "end_ms": 4790.0
+      },
+      {
+        "lyric": "き",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 4800.0,
+        "end_ms": 4940.0
+      },
+      {
+        "lyric": "い",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 4940.0,
+        "end_ms": 5050.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 5050.0,
+        "end_ms": 5220.0
+      },
+      {
+        "lyric": "は",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 6000.0,
+        "end_ms": 6180.0
+      },
+      {
+        "lyric": "な",
+        "midi": 66,
+        "note": "F#4",
+        "start_ms": 6200.0,
+        "end_ms": 6380.0
+      },
+      {
+        "lyric": "れ",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 6400.0,
+        "end_ms": 6580.0
+      },
+      {
+        "lyric": "て",
+        "midi": 68,
+        "note": "G#4",
+        "start_ms": 6600.0,
+        "end_ms": 6780.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 6800.0,
+        "end_ms": 6980.0
+      },
+      {
+        "lyric": "も",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 7000.0,
+        "end_ms": 7360.0
+      },
+      {
+        "lyric": "お",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 7600.0,
+        "end_ms": 7780.0
+      },
+      {
+        "lyric": "な",
+        "midi": 66,
+        "note": "F#4",
+        "start_ms": 7800.0,
+        "end_ms": 7980.0
+      },
+      {
+        "lyric": "じ",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 8000.0,
+        "end_ms": 8180.0
+      },
+      {
+        "lyric": "け",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 8200.0,
+        "end_ms": 8380.0
+      },
+      {
+        "lyric": "し",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 8400.0,
+        "end_ms": 8580.0
+      },
+      {
+        "lyric": "き",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 8600.0,
+        "end_ms": 8980.0
+      },
+      {
+        "lyric": "き",
+        "midi": 66,
+        "note": "F#4",
+        "start_ms": 9260.0,
+        "end_ms": 9420.0
+      },
+      {
+        "lyric": "み",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 9430.0,
+        "end_ms": 9590.0
+      },
+      {
+        "lyric": "の",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 9600.0,
+        "end_ms": 9780.0
+      },
+      {
+        "lyric": "ば",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 9800.0,
+        "end_ms": 9980.0
+      },
+      {
+        "lyric": "しょ",
+        "midi": 68,
+        "note": "G#4",
+        "start_ms": 10000.0,
+        "end_ms": 10190.0
+      },
+      {
+        "lyric": "わ",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 10200.0,
+        "end_ms": 10480.0
+      },
+      {
+        "lyric": "こ",
+        "midi": 66,
+        "note": "F#4",
+        "start_ms": 10600.0,
+        "end_ms": 10750.0
+      },
+      {
+        "lyric": "こ",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 10750.0,
+        "end_ms": 10900.0
+      },
+      {
+        "lyric": "に",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 10900.0,
+        "end_ms": 11080.0
+      },
+      {
+        "lyric": "あ",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 11100.0,
+        "end_ms": 11360.0
+      },
+      {
+        "lyric": "る",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 11400.0,
+        "end_ms": 11580.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 11600.0,
+        "end_ms": 11980.0
+      },
+      {
+        "lyric": "ね",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 12200.0,
+        "end_ms": 12350.0
+      },
+      {
+        "lyric": "え",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 12350.0,
+        "end_ms": 12500.0
+      },
+      {
+        "lyric": "み",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 12520.0,
+        "end_ms": 12650.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 12660.0,
+        "end_ms": 12790.0
+      },
+      {
+        "lyric": "み",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 12800.0,
+        "end_ms": 12950.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 12950.0,
+        "end_ms": 13140.0
+      },
+      {
+        "lyric": "も",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 13880.0,
+        "end_ms": 14020.0
+      },
+      {
+        "lyric": "お",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 14020.0,
+        "end_ms": 14160.0
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 14160.0,
+        "end_ms": 14328.33
+      },
+      {
+        "lyric": "か",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 14400.0,
+        "end_ms": 14551.67
+      },
+      {
+        "lyric": "い",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 14560.0,
+        "end_ms": 14760.0
+      },
+      {
+        "lyric": "お",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 15600.0,
+        "end_ms": 15780.0
+      },
+      {
+        "lyric": "わ",
+        "midi": 66,
+        "note": "F#4",
+        "start_ms": 15800.0,
+        "end_ms": 15980.0
+      },
+      {
+        "lyric": "ら",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 16000.0,
+        "end_ms": 16260.0
+      },
+      {
+        "lyric": "な",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 16300.0,
+        "end_ms": 16560.0
+      },
+      {
+        "lyric": "い",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 16600.0,
+        "end_ms": 16880.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 68,
+        "note": "G#4",
+        "start_ms": 17000.0,
+        "end_ms": 17180.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 17200.0,
+        "end_ms": 17380.0
+      },
+      {
+        "lyric": "の",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 17400.0,
+        "end_ms": 17660.0
+      },
+      {
+        "lyric": "つ",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 17700.0,
+        "end_ms": 17880.0
+      },
+      {
+        "lyric": "づ",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 17900.0,
+        "end_ms": 18080.0
+      },
+      {
+        "lyric": "き",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 18100.0,
+        "end_ms": 18360.0
+      },
+      {
+        "lyric": "お",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 18400.0,
+        "end_ms": 18700.0
+      },
+      {
+        "lyric": "い",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 18800.0,
+        "end_ms": 18950.0
+      },
+      {
+        "lyric": "しょ",
+        "midi": 68,
+        "note": "G#4",
+        "start_ms": 19050.0,
+        "end_ms": 19240.0
+      },
+      {
+        "lyric": "に",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 19250.0,
+        "end_ms": 19490.0
+      },
+      {
+        "lyric": "み",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 19600.0,
+        "end_ms": 19880.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 19900.0,
+        "end_ms": 20200.0
+      },
+      {
+        "lyric": "お",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 20200.0,
+        "end_ms": 21100.0
+      },
+      {
+        "lyric": "つ",
+        "midi": 57,
+        "note": "A3",
+        "start_ms": 22160.0,
+        "end_ms": 22280.0
+      },
+      {
+        "lyric": "ま",
+        "midi": 62,
+        "note": "D4",
+        "start_ms": 22280.0,
+        "end_ms": 22400.0
+      },
+      {
+        "lyric": "ず",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 22400.0,
+        "end_ms": 22580.0
+      },
+      {
+        "lyric": "い",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 22600.0,
+        "end_ms": 22860.0
+      },
+      {
+        "lyric": "た",
+        "midi": 64,
+        "note": "E4",
+        "start_ms": 22900.0,
+        "end_ms": 23160.0
+      },
+      {
+        "lyric": "す",
+        "midi": 61,
+        "note": "C#4",
+        "start_ms": 23300.0,
+        "end_ms": 23480.0
+      },
+      {
+        "lyric": "て",
+        "midi": 61,
+        "note": "C#4",
+        "start_ms": 23500.0,
+        "end_ms": 23680.0
+      },
+      {
+        "lyric": "え",
+        "midi": 57,
+        "note": "A3",
+        "start_ms": 23700.0,
+        "end_ms": 23880.0
+      },
+      {
+        "lyric": "じ",
+        "midi": 59,
+        "note": "B3",
+        "start_ms": 23900.0,
+        "end_ms": 24260.0
+      },
+      {
+        "lyric": "か",
+        "midi": 57,
+        "note": "A3",
+        "start_ms": 24400.0,
+        "end_ms": 24580.0
+      },
+      {
+        "lyric": "わ",
+        "midi": 59,
+        "note": "B3",
+        "start_ms": 24600.0,
+        "end_ms": 24780.0
+      },
+      {
+        "lyric": "て",
+        "midi": 61,
+        "note": "C#4",
+        "start_ms": 24851.67,
+        "end_ms": 25031.67
+      },
+      {
+        "lyric": "く",
+        "midi": 57,
+        "note": "A3",
+        "start_ms": 25050.0,
+        "end_ms": 25230.0
+      },
+      {
+        "lyric": "れ",
+        "midi": 57,
+        "note": "A3",
+        "start_ms": 25250.0,
+        "end_ms": 25430.0
+      },
+      {
+        "lyric": "る",
+        "midi": 62,
+        "note": "D4",
+        "start_ms": 25450.0,
+        "end_ms": 25710.0
+      }
+    ],
+    "reply1": [
+      {
+        "lyric": "み",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 3600.0,
+        "end_ms": 3720.0
+      },
+      {
+        "lyric": "て",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 3720.0,
+        "end_ms": 3840.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 3840.0,
+        "end_ms": 3960.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 3960.0,
+        "end_ms": 4140.0
+      },
+      {
+        "lyric": "き",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 5260.0,
+        "end_ms": 5380.0
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 5380.0,
+        "end_ms": 5480.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 5480.0,
+        "end_ms": 5600.0
+      },
+      {
+        "lyric": "る",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 5600.0,
+        "end_ms": 5720.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 5720.0,
+        "end_ms": 5900.0
+      },
+      {
+        "lyric": "み",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 13200.0,
+        "end_ms": 13320.0
+      },
+      {
+        "lyric": "て",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 13320.0,
+        "end_ms": 13440.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 13440.0,
+        "end_ms": 13560.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 13560.0,
+        "end_ms": 13740.0
+      },
+      {
+        "lyric": "も",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 14800.0,
+        "end_ms": 14920.0
+      },
+      {
+        "lyric": "お",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 14920.0,
+        "end_ms": 15031.67
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 15031.67,
+        "end_ms": 15143.33
+      },
+      {
+        "lyric": "か",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 15231.67,
+        "end_ms": 15360.0
+      },
+      {
+        "lyric": "い",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 15368.33,
+        "end_ms": 15560.0
+      }
+    ],
+    "reply2": [
+      {
+        "lyric": "み",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 3600.0,
+        "end_ms": 3720.0
+      },
+      {
+        "lyric": "て",
+        "midi": 74,
+        "note": "D5",
+        "start_ms": 3720.0,
+        "end_ms": 3840.0
+      },
+      {
+        "lyric": "る",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 3840.0,
+        "end_ms": 3960.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 3960.0,
+        "end_ms": 4140.0
+      },
+      {
+        "lyric": "き",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 5260.0,
+        "end_ms": 5380.0
+      },
+      {
+        "lyric": "い",
+        "midi": 74,
+        "note": "D5",
+        "start_ms": 5380.0,
+        "end_ms": 5480.0
+      },
+      {
+        "lyric": "て",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 5480.0,
+        "end_ms": 5600.0
+      },
+      {
+        "lyric": "る",
+        "midi": 74,
+        "note": "D5",
+        "start_ms": 5600.0,
+        "end_ms": 5720.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 5720.0,
+        "end_ms": 5900.0
+      },
+      {
+        "lyric": "み",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 13200.0,
+        "end_ms": 13320.0
+      },
+      {
+        "lyric": "て",
+        "midi": 74,
+        "note": "D5",
+        "start_ms": 13320.0,
+        "end_ms": 13440.0
+      },
+      {
+        "lyric": "る",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 13440.0,
+        "end_ms": 13560.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 13560.0,
+        "end_ms": 13740.0
+      },
+      {
+        "lyric": "も",
+        "midi": 74,
+        "note": "D5",
+        "start_ms": 14800.0,
+        "end_ms": 14920.0
+      },
+      {
+        "lyric": "お",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 14920.0,
+        "end_ms": 15031.67
+      },
+      {
+        "lyric": "い",
+        "midi": 74,
+        "note": "D5",
+        "start_ms": 15031.67,
+        "end_ms": 15143.33
+      },
+      {
+        "lyric": "か",
+        "midi": 76,
+        "note": "E5",
+        "start_ms": 15231.67,
+        "end_ms": 15360.0
+      },
+      {
+        "lyric": "い",
+        "midi": 81,
+        "note": "A5",
+        "start_ms": 15368.33,
+        "end_ms": 15560.0
+      }
+    ],
+    "reply3": [
+      {
+        "lyric": "み",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 3600.0,
+        "end_ms": 3720.0
+      },
+      {
+        "lyric": "て",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 3720.0,
+        "end_ms": 3840.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 3840.0,
+        "end_ms": 3960.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 3960.0,
+        "end_ms": 4140.0
+      },
+      {
+        "lyric": "き",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 5260.0,
+        "end_ms": 5380.0
+      },
+      {
+        "lyric": "い",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 5380.0,
+        "end_ms": 5480.0
+      },
+      {
+        "lyric": "て",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 5480.0,
+        "end_ms": 5600.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 5600.0,
+        "end_ms": 5720.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 5720.0,
+        "end_ms": 5900.0
+      },
+      {
+        "lyric": "み",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 13200.0,
+        "end_ms": 13320.0
+      },
+      {
+        "lyric": "て",
+        "midi": 71,
+        "note": "B4",
+        "start_ms": 13320.0,
+        "end_ms": 13440.0
+      },
+      {
+        "lyric": "る",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 13440.0,
+        "end_ms": 13560.0
+      },
+      {
+        "lyric": "よ",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 13560.0,
+        "end_ms": 13740.0
+      },
+      {
+        "lyric": "も",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 14800.0,
+        "end_ms": 14920.0
+      },
+      {
+        "lyric": "お",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 14920.0,
+        "end_ms": 15031.67
+      },
+      {
+        "lyric": "い",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 15031.67,
+        "end_ms": 15143.33
+      },
+      {
+        "lyric": "か",
+        "midi": 69,
+        "note": "A4",
+        "start_ms": 15231.67,
+        "end_ms": 15360.0
+      },
+      {
+        "lyric": "い",
+        "midi": 73,
+        "note": "C#5",
+        "start_ms": 15368.33,
+        "end_ms": 15560.0
+      }
+    ]
+  }
+}

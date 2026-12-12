@@ -1,0 +1,898 @@
+{
+  "bpm": 150.0,
+  "ppq": 480,
+  "singer": "Chiaki",
+  "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+  "tracks": {
+    "lead": [
+      {
+        "beat": 0.25,
+        "dur": 0.42,
+        "midi": 64,
+        "lyric": "ほ"
+      },
+      {
+        "beat": 0.7,
+        "dur": 0.42,
+        "midi": 64,
+        "lyric": "ら"
+      },
+      {
+        "beat": 1.25,
+        "dur": 0.45,
+        "midi": 64,
+        "lyric": "と"
+      },
+      {
+        "beat": 1.75,
+        "dur": 0.45,
+        "midi": 66,
+        "lyric": "な"
+      },
+      {
+        "beat": 2.25,
+        "dur": 0.65,
+        "midi": 64,
+        "lyric": "り"
+      },
+      {
+        "beat": 3.0,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "に"
+      },
+      {
+        "beat": 3.5,
+        "dur": 0.45,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 4.0,
+        "dur": 0.5,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 4.75,
+        "dur": 0.4,
+        "midi": 69,
+        "lyric": "み"
+      },
+      {
+        "beat": 5.2,
+        "dur": 0.4,
+        "midi": 71,
+        "lyric": "た"
+      },
+      {
+        "beat": 5.65,
+        "dur": 0.6,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 6.5,
+        "dur": 0.375,
+        "midi": 71,
+        "lyric": "ね"
+      },
+      {
+        "beat": 6.875,
+        "dur": 0.375,
+        "midi": 73,
+        "lyric": "え"
+      },
+      {
+        "beat": 7.3,
+        "dur": 0.325,
+        "midi": 71,
+        "lyric": "み"
+      },
+      {
+        "beat": 7.65,
+        "dur": 0.325,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 8.0,
+        "dur": 0.375,
+        "midi": 71,
+        "lyric": "み"
+      },
+      {
+        "beat": 8.375,
+        "dur": 0.475,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 10.45,
+        "dur": 0.325,
+        "midi": 71,
+        "lyric": "ね"
+      },
+      {
+        "beat": 10.775,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "え"
+      },
+      {
+        "beat": 11.125,
+        "dur": 0.325,
+        "midi": 71,
+        "lyric": "き"
+      },
+      {
+        "beat": 11.45,
+        "dur": 0.25,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 11.7,
+        "dur": 0.275,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 12.0,
+        "dur": 0.35,
+        "midi": 71,
+        "lyric": "き"
+      },
+      {
+        "beat": 12.35,
+        "dur": 0.275,
+        "midi": 73,
+        "lyric": "い"
+      },
+      {
+        "beat": 12.625,
+        "dur": 0.425,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 15.0,
+        "dur": 0.45,
+        "midi": 64,
+        "lyric": "は"
+      },
+      {
+        "beat": 15.5,
+        "dur": 0.45,
+        "midi": 66,
+        "lyric": "な"
+      },
+      {
+        "beat": 16.0,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "れ"
+      },
+      {
+        "beat": 16.5,
+        "dur": 0.45,
+        "midi": 68,
+        "lyric": "て"
+      },
+      {
+        "beat": 17.0,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 17.5,
+        "dur": 0.9,
+        "midi": 64,
+        "lyric": "も"
+      },
+      {
+        "beat": 19.0,
+        "dur": 0.45,
+        "midi": 64,
+        "lyric": "お"
+      },
+      {
+        "beat": 19.5,
+        "dur": 0.45,
+        "midi": 66,
+        "lyric": "な"
+      },
+      {
+        "beat": 20.0,
+        "dur": 0.45,
+        "midi": 71,
+        "lyric": "じ"
+      },
+      {
+        "beat": 20.5,
+        "dur": 0.45,
+        "midi": 73,
+        "lyric": "け"
+      },
+      {
+        "beat": 21.0,
+        "dur": 0.45,
+        "midi": 71,
+        "lyric": "し"
+      },
+      {
+        "beat": 21.5,
+        "dur": 0.95,
+        "midi": 73,
+        "lyric": "き"
+      },
+      {
+        "beat": 23.15,
+        "dur": 0.4,
+        "midi": 66,
+        "lyric": "き"
+      },
+      {
+        "beat": 23.575,
+        "dur": 0.4,
+        "midi": 69,
+        "lyric": "み"
+      },
+      {
+        "beat": 24.0,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "の"
+      },
+      {
+        "beat": 24.5,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "ば"
+      },
+      {
+        "beat": 25.0,
+        "dur": 0.475,
+        "midi": 68,
+        "lyric": "しょ"
+      },
+      {
+        "beat": 25.5,
+        "dur": 0.7,
+        "midi": 69,
+        "lyric": "わ"
+      },
+      {
+        "beat": 26.5,
+        "dur": 0.375,
+        "midi": 66,
+        "lyric": "こ"
+      },
+      {
+        "beat": 26.875,
+        "dur": 0.375,
+        "midi": 64,
+        "lyric": "こ"
+      },
+      {
+        "beat": 27.25,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "に"
+      },
+      {
+        "beat": 27.75,
+        "dur": 0.65,
+        "midi": 71,
+        "lyric": "あ"
+      },
+      {
+        "beat": 28.5,
+        "dur": 0.45,
+        "midi": 71,
+        "lyric": "る"
+      },
+      {
+        "beat": 29.0,
+        "dur": 0.95,
+        "midi": 69,
+        "lyric": "よ"
+      },
+      {
+        "beat": 30.5,
+        "dur": 0.375,
+        "midi": 71,
+        "lyric": "ね"
+      },
+      {
+        "beat": 30.875,
+        "dur": 0.375,
+        "midi": 73,
+        "lyric": "え"
+      },
+      {
+        "beat": 31.3,
+        "dur": 0.325,
+        "midi": 71,
+        "lyric": "み"
+      },
+      {
+        "beat": 31.65,
+        "dur": 0.325,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 32.0,
+        "dur": 0.375,
+        "midi": 71,
+        "lyric": "み"
+      },
+      {
+        "beat": 32.375,
+        "dur": 0.475,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 34.7,
+        "dur": 0.35,
+        "midi": 71,
+        "lyric": "も"
+      },
+      {
+        "beat": 35.05,
+        "dur": 0.35,
+        "midi": 73,
+        "lyric": "お"
+      },
+      {
+        "beat": 35.4,
+        "dur": 0.42,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 36.0,
+        "dur": 0.38,
+        "midi": 69,
+        "lyric": "か"
+      },
+      {
+        "beat": 36.4,
+        "dur": 0.5,
+        "midi": 69,
+        "lyric": "い"
+      },
+      {
+        "beat": 39.0,
+        "dur": 0.45,
+        "midi": 64,
+        "lyric": "お"
+      },
+      {
+        "beat": 39.5,
+        "dur": 0.45,
+        "midi": 66,
+        "lyric": "わ"
+      },
+      {
+        "beat": 40.0,
+        "dur": 0.65,
+        "midi": 69,
+        "lyric": "ら"
+      },
+      {
+        "beat": 40.75,
+        "dur": 0.65,
+        "midi": 69,
+        "lyric": "な"
+      },
+      {
+        "beat": 41.5,
+        "dur": 0.7,
+        "midi": 69,
+        "lyric": "い"
+      },
+      {
+        "beat": 42.5,
+        "dur": 0.45,
+        "midi": 68,
+        "lyric": "よ"
+      },
+      {
+        "beat": 43.0,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 43.5,
+        "dur": 0.65,
+        "midi": 71,
+        "lyric": "の"
+      },
+      {
+        "beat": 44.25,
+        "dur": 0.45,
+        "midi": 71,
+        "lyric": "つ"
+      },
+      {
+        "beat": 44.75,
+        "dur": 0.45,
+        "midi": 71,
+        "lyric": "づ"
+      },
+      {
+        "beat": 45.25,
+        "dur": 0.65,
+        "midi": 73,
+        "lyric": "き"
+      },
+      {
+        "beat": 46.0,
+        "dur": 0.75,
+        "midi": 69,
+        "lyric": "お"
+      },
+      {
+        "beat": 47.0,
+        "dur": 0.375,
+        "midi": 64,
+        "lyric": "い"
+      },
+      {
+        "beat": 47.625,
+        "dur": 0.475,
+        "midi": 68,
+        "lyric": "しょ"
+      },
+      {
+        "beat": 48.125,
+        "dur": 0.6,
+        "midi": 69,
+        "lyric": "に"
+      },
+      {
+        "beat": 49.0,
+        "dur": 0.7,
+        "midi": 69,
+        "lyric": "み"
+      },
+      {
+        "beat": 49.75,
+        "dur": 0.75,
+        "midi": 71,
+        "lyric": "よ"
+      },
+      {
+        "beat": 50.5,
+        "dur": 2.25,
+        "midi": 69,
+        "lyric": "お"
+      },
+      {
+        "beat": 55.4,
+        "dur": 0.3,
+        "midi": 57,
+        "lyric": "つ"
+      },
+      {
+        "beat": 55.7,
+        "dur": 0.3,
+        "midi": 62,
+        "lyric": "ま"
+      },
+      {
+        "beat": 56.0,
+        "dur": 0.45,
+        "midi": 64,
+        "lyric": "ず"
+      },
+      {
+        "beat": 56.5,
+        "dur": 0.65,
+        "midi": 64,
+        "lyric": "い"
+      },
+      {
+        "beat": 57.25,
+        "dur": 0.65,
+        "midi": 64,
+        "lyric": "た"
+      },
+      {
+        "beat": 58.25,
+        "dur": 0.45,
+        "midi": 61,
+        "lyric": "す"
+      },
+      {
+        "beat": 58.75,
+        "dur": 0.45,
+        "midi": 61,
+        "lyric": "て"
+      },
+      {
+        "beat": 59.25,
+        "dur": 0.45,
+        "midi": 57,
+        "lyric": "え"
+      },
+      {
+        "beat": 59.75,
+        "dur": 0.9,
+        "midi": 59,
+        "lyric": "じ"
+      },
+      {
+        "beat": 61.0,
+        "dur": 0.45,
+        "midi": 57,
+        "lyric": "か"
+      },
+      {
+        "beat": 61.5,
+        "dur": 0.45,
+        "midi": 59,
+        "lyric": "わ"
+      },
+      {
+        "beat": 62.13,
+        "dur": 0.45,
+        "midi": 61,
+        "lyric": "て"
+      },
+      {
+        "beat": 62.625,
+        "dur": 0.45,
+        "midi": 57,
+        "lyric": "く"
+      },
+      {
+        "beat": 63.125,
+        "dur": 0.45,
+        "midi": 57,
+        "lyric": "れ"
+      },
+      {
+        "beat": 63.625,
+        "dur": 0.65,
+        "midi": 62,
+        "lyric": "る"
+      }
+    ],
+    "reply1": [
+      {
+        "beat": 9.0,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "み"
+      },
+      {
+        "beat": 9.3,
+        "dur": 0.3,
+        "midi": 71,
+        "lyric": "て"
+      },
+      {
+        "beat": 9.6,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 9.9,
+        "dur": 0.45,
+        "midi": 73,
+        "lyric": "よ"
+      },
+      {
+        "beat": 13.15,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "き"
+      },
+      {
+        "beat": 13.45,
+        "dur": 0.25,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 13.7,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 14.0,
+        "dur": 0.3,
+        "midi": 71,
+        "lyric": "る"
+      },
+      {
+        "beat": 14.3,
+        "dur": 0.45,
+        "midi": 73,
+        "lyric": "よ"
+      },
+      {
+        "beat": 33.0,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "み"
+      },
+      {
+        "beat": 33.3,
+        "dur": 0.3,
+        "midi": 71,
+        "lyric": "て"
+      },
+      {
+        "beat": 33.6,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 33.9,
+        "dur": 0.45,
+        "midi": 73,
+        "lyric": "よ"
+      },
+      {
+        "beat": 37.0,
+        "dur": 0.3,
+        "midi": 71,
+        "lyric": "も"
+      },
+      {
+        "beat": 37.3,
+        "dur": 0.28,
+        "midi": 73,
+        "lyric": "お"
+      },
+      {
+        "beat": 37.58,
+        "dur": 0.28,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 38.08,
+        "dur": 0.32,
+        "midi": 73,
+        "lyric": "か"
+      },
+      {
+        "beat": 38.42,
+        "dur": 0.48,
+        "midi": 76,
+        "lyric": "い"
+      }
+    ],
+    "reply2": [
+      {
+        "beat": 9.0,
+        "dur": 0.3,
+        "midi": 76,
+        "lyric": "み"
+      },
+      {
+        "beat": 9.3,
+        "dur": 0.3,
+        "midi": 74,
+        "lyric": "て"
+      },
+      {
+        "beat": 9.6,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "る"
+      },
+      {
+        "beat": 9.9,
+        "dur": 0.45,
+        "midi": 76,
+        "lyric": "よ"
+      },
+      {
+        "beat": 13.15,
+        "dur": 0.3,
+        "midi": 76,
+        "lyric": "き"
+      },
+      {
+        "beat": 13.45,
+        "dur": 0.25,
+        "midi": 74,
+        "lyric": "い"
+      },
+      {
+        "beat": 13.7,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "て"
+      },
+      {
+        "beat": 14.0,
+        "dur": 0.3,
+        "midi": 74,
+        "lyric": "る"
+      },
+      {
+        "beat": 14.3,
+        "dur": 0.45,
+        "midi": 76,
+        "lyric": "よ"
+      },
+      {
+        "beat": 33.0,
+        "dur": 0.3,
+        "midi": 76,
+        "lyric": "み"
+      },
+      {
+        "beat": 33.3,
+        "dur": 0.3,
+        "midi": 74,
+        "lyric": "て"
+      },
+      {
+        "beat": 33.6,
+        "dur": 0.3,
+        "midi": 73,
+        "lyric": "る"
+      },
+      {
+        "beat": 33.9,
+        "dur": 0.45,
+        "midi": 76,
+        "lyric": "よ"
+      },
+      {
+        "beat": 37.0,
+        "dur": 0.3,
+        "midi": 74,
+        "lyric": "も"
+      },
+      {
+        "beat": 37.3,
+        "dur": 0.28,
+        "midi": 76,
+        "lyric": "お"
+      },
+      {
+        "beat": 37.58,
+        "dur": 0.28,
+        "midi": 74,
+        "lyric": "い"
+      },
+      {
+        "beat": 38.08,
+        "dur": 0.32,
+        "midi": 76,
+        "lyric": "か"
+      },
+      {
+        "beat": 38.42,
+        "dur": 0.48,
+        "midi": 81,
+        "lyric": "い"
+      }
+    ],
+    "reply3": [
+      {
+        "beat": 9.0,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "み"
+      },
+      {
+        "beat": 9.3,
+        "dur": 0.3,
+        "midi": 71,
+        "lyric": "て"
+      },
+      {
+        "beat": 9.6,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 9.9,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "よ"
+      },
+      {
+        "beat": 13.15,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "き"
+      },
+      {
+        "beat": 13.45,
+        "dur": 0.25,
+        "midi": 71,
+        "lyric": "い"
+      },
+      {
+        "beat": 13.7,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "て"
+      },
+      {
+        "beat": 14.0,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 14.3,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "よ"
+      },
+      {
+        "beat": 33.0,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "み"
+      },
+      {
+        "beat": 33.3,
+        "dur": 0.3,
+        "midi": 71,
+        "lyric": "て"
+      },
+      {
+        "beat": 33.6,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "る"
+      },
+      {
+        "beat": 33.9,
+        "dur": 0.45,
+        "midi": 69,
+        "lyric": "よ"
+      },
+      {
+        "beat": 37.0,
+        "dur": 0.3,
+        "midi": 69,
+        "lyric": "も"
+      },
+      {
+        "beat": 37.3,
+        "dur": 0.28,
+        "midi": 69,
+        "lyric": "お"
+      },
+      {
+        "beat": 37.58,
+        "dur": 0.28,
+        "midi": 69,
+        "lyric": "い"
+      },
+      {
+        "beat": 38.08,
+        "dur": 0.32,
+        "midi": 69,
+        "lyric": "か"
+      },
+      {
+        "beat": 38.42,
+        "dur": 0.48,
+        "midi": 73,
+        "lyric": "い"
+      }
+    ]
+  }
+}
