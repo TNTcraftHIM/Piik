@@ -51,7 +51,7 @@ pub use room::RoomRuntime;
 pub use stored_room::{RoomBackup, StoredRoomHost};
 
 use channel::Channel;
-use host::{RequestContext, RoomReply, RoomResult};
+use host::{RequestContext, RoomReply};
 use identity::{Admission, PeerCapabilities};
 use serde_json::Value;
 use uuid::Uuid;
@@ -83,7 +83,7 @@ pub struct Rollback {
     connection: Uuid,
     request_id: Option<String>,
     room: Option<String>,
-    deleted: Option<RequestContext>,
+    room_data_deleted: bool,
 }
 
 impl Rollback {
@@ -101,7 +101,7 @@ impl Rollback {
             connection,
             request_id,
             room: room.map(str::to_owned),
-            deleted: None,
+            room_data_deleted: false,
         }
     }
 
@@ -110,8 +110,8 @@ impl Rollback {
         authority.channel = *self.before;
         effects.events.truncate(self.prior_events);
         effects.close.truncate(self.prior_closes);
-        if let (Some(room), Some(request)) = (&self.room, &self.deleted) {
-            let retired = authority.failed_room_delete(room, request, now);
+        if let (Some(room), true) = (&self.room, self.room_data_deleted) {
+            let retired = authority.failed_room_delete(room, now);
             effects.events.extend(retired.events);
             effects.close.extend(retired.close);
         }
@@ -625,23 +625,8 @@ impl Authority {
                 return effects;
             }
             Command::HostOutput { room_id, output } => {
-                let before = output.reply.as_ref()
-                    .filter(|reply| matches!(reply.result, RoomResult::Deleted { data_removed: true }))
-                    .map(|reply| {
-                        let mut rollback = Rollback::new(&self.channel, &effects, reply.context.connection,
-                            reply.context.request_id.clone(), Some(room_id));
-                        rollback.deleted = Some(reply.context.clone());
-                        rollback
-                    });
                 match self.channel.accept_host(room_id, session_id, connection, output.clone(), now) {
-                    Ok(accepted) => {
-                        effects.checkpoint = if accepted.deleted_by.is_some() {
-                            before.map(Checkpoint::Header)
-                        } else {
-                            accepted.summary_changed.then_some(Checkpoint::HostedSummary)
-                        };
-                        self.finish_host_turn(room_id, accepted, now, &mut effects);
-                    }
+                    Ok(accepted) => self.finish_host_turn(room_id, accepted, now, &mut effects),
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
                 }
                 return effects;
@@ -722,13 +707,11 @@ impl Authority {
 
     /// Room data is already deleted, but the directory checkpoint failed.
     /// Preserve its prior summary as unavailable so removal can be retried.
-    pub fn failed_room_delete(&mut self, id: &str, request: &RequestContext, now: u64) -> Effects {
+    fn failed_room_delete(&mut self, id: &str, now: u64) -> Effects {
         let mut effects = Effects::default();
         if let Some(room) = self.channel.remote.get_mut(id) {
             for (room, reply) in room.pause() {
-                if &reply.context != request {
-                    self.room_reply(&room, reply, &mut effects);
-                }
+                self.room_reply(&room, reply, &mut effects);
             }
         }
         self.channel.reconcile(now);
@@ -884,11 +867,22 @@ impl Authority {
         now: u64,
         effects: &mut Effects,
     ) {
-        if let Some(actor) = accepted.deleted_by {
+        if let Some((actor, deletion)) = accepted.deletion {
+            // The binding has consumed the deletion. A rollback retires only the
+            // other requests and reports this one's storage failure exactly once.
+            let mut rollback = Rollback::new(&self.channel, effects, deletion.context.connection,
+                deletion.context.request_id.clone(), Some(room_id));
+            rollback.room_data_deleted = true;
+            effects.checkpoint = Some(Checkpoint::Header(rollback));
             for (room, reply) in self.channel.remove_room(room_id, actor, now) {
                 self.room_reply(&room, reply, effects);
             }
             self.broadcast(None, effects);
+            self.room_reply(room_id, deletion, effects);
+            return;
+        }
+        if accepted.summary_changed {
+            effects.checkpoint = Some(Checkpoint::HostedSummary);
         }
         if let Some((session, event)) = accepted.repair_input {
             self.deliver(session, event, effects);

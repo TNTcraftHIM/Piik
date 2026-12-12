@@ -129,13 +129,23 @@ impl RoomSummary {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestContext {
     pub connection: Uuid,
     pub session_id: Uuid,
     pub request_id: Option<String>,
     pub now: u64,
+}
+
+impl RequestContext {
+    /// Correlate the original request, not later metadata an older writer can omit.
+    pub(crate) fn same_request(&self, other: &Self) -> bool {
+        self.connection == other.connection
+            && self.session_id == other.session_id
+            && self.request_id == other.request_id
+            && self.now == other.now
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
