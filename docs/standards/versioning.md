@@ -173,6 +173,14 @@ ignores only the unfamiliar byte target. A picture signal and its SDP form
 one exchange, so a receiver skips both when the picture state is unknown.
 Unsupported viewing reports and check answers fail only their request.
 
+Room snapshots name the payloads that require server forwarding. An older
+reader ignores unfamiliar names and keeps warnings for the ones it knows.
+The room writer instead executes a routing policy. Its baseline modes
+(`off`, `auto`, `required`) and their scope are closed: `files` includes
+forwarded Watch bytes. Never send a new strategy to an old writer or hide
+a mandatory constraint in a field it ignores. A new strategy needs a
+separately requested form unless the baseline rules express it exactly.
+
 Closed baseline choices are those a reader cannot skip: publication classes,
 which determine authorization, subscriptions and forwarding budgets; the
 Domain's rules for hosting, room creation and access, which remain effective in

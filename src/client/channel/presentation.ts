@@ -7,10 +7,10 @@ import { can } from "./protocol";
 
 /** The payloads this room can deliver only through the site's service. */
 export function requiredForwarding(room: ChannelRoom | undefined, lang: string, t: Copy["t"]): string {
-  const policy = room?.serviceRelay?.policy;
-  if (!policy) return "";
+  const relay = room?.serviceRelay;
+  if (!relay) return "";
   const required = (["screen", "voice", "files"] as const)
-    .filter(kind => policy[kind] === "required").map(kind => t(`room.transit.${kind}`));
+    .filter(kind => relay.required.includes(kind)).map(kind => t(`room.transit.${kind}`));
   return required.length ? new Intl.ListFormat(lang).format(required) : "";
 }
 
