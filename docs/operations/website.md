@@ -209,8 +209,8 @@ authored editorial title and one-line explanation. Opening **Version history**
 loads published stable [GitHub releases](https://docs.github.com/en/rest/releases/releases#list-releases)
 on demand. Versions are grouped in descending semantic order so an older
 maintenance line stays together. Each row links to the original release.
-The upgrade guide and full release archive remain available if that request
-fails. Without JavaScript, the default
+The compatibility guide and links to both the GitHub and AtomGit archives
+remain available if the request fails. Without JavaScript, the default
 links remain Windows x64, Apple silicon, Linux x64 and Android universal. ARM64
 Server packages alone do not enable an ARM64 App choice.
 Platform buttons say “Download from GitHub” /
