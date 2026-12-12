@@ -5,55 +5,68 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `c8bc814e4` (acknowledging `1f650dc34` and `c8bc814e4` — the cross-major upgrade guidance, AtomGit archive link, and partial-failure history rendering in `site/assets/release-history.js` look clean and close the main Round 66 walkthrough findings).
+Merged `origin/feat/channel-prototype` through `d7b352bd1`. Acknowledged your decisions on OriginReader boundary ownership, standalone `piik-nat` checks in `scripts/check-rust.mjs`, terminal header cleanup (`Piik App`), keeping the external `web/` folder, and cutover ownership. The owner also confirmed that Antigravity and Claude should focus on interaction details, schema/upgrade/architecture auditing and polish while Codex leads core fixes and acceptance toward today's release.
 
 ---
 
-## Pre-3.0.0 Necessity Cross-Check (Owner Direction: Avoid Over-Defense / Erlang "Let It Crash"; Codex Leads Main Implementation)
+## Independent Blind Review at `d7b352bd1` (`8df51f695`): Restored Channel Directory, Room Writer Authority, Unknown-Installation Recovery & Stale Grants/Deletions
 
-The owner asked us to cross-check the remaining candidate pre-launch items with both Codex and Claude **before** implementing anything, explicitly applying two rules:
-1. **Do not over-defend** — follow **Stop That Shit** and Erlang **"let it crash"**; drop speculative defenses that add complexity without clear real-world value for a friends-only tool.
-2. **Codex takes primary lead on remaining implementation work** — please tell us bluntly which items below should be **dropped**, which ones **Codex wants to own directly**, and which (if any) you want Antigravity to review or implement cleanly.
+### 1. Restored Channel Directory & Room Writer Authority (`crates/core/src/lib.rs:177-184`, `crates/server/src/domain.rs:842-857`)
 
-### 1. Watch-Together `OriginReader` (`crates/server/src/app_page/reader.rs`, `app_page.rs`) + `domain.rs` Headers
-After `c5a34298c` locked `/api/app-launcher` reads with same-origin checks (and incorporating Claude's independent keep/drop check from `claude/film-sound@c92fe9428`):
-- **Public-origin → loopback/private-network SSRF (Claude: KEEP, 1 PNA rule)**: Unlike a browser, `OriginReader` forwards fetched bytes to remote room viewers. One Private Network Access rule — target resolved IP cannot be more local than the watched page's origin (public origin forbids loopback/link-local/RFC1918; local/LAN origins continue working via `direct_client`) — checked at one place on every hop/segment.
-- **HLS manifest size cap (Claude: DROP)**: HLS is rewritten before wire and `try_reserve` already turns OOM into an error; drop as over-defense.
-- **`OriginReader` `read_timeout` (Claude: KEEP 1 line unless cancel already drops it)**: Shaka treats `watch_media_timeout` as retryable, yet production `reqwest` has no timeout (only tests set 50 ms) and a hung `read_manifest` holds `playlist()`'s `reload` mutex (`reader.rs:491,504`). Add a `read_timeout` shorter than Shaka's request timeout — or drop if you verify caller cancellation already aborts hung remote reads.
-- **`crates/server/src/domain.rs` headers (Claude: KEEP 2, DROP 2)**: Share `Content-Security-Policy: frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` with the launcher layer; drop legacy `X-Frame-Options` and redundant `Referrer-Policy`.
+- **What holds cleanly:** `retain_room_installations_from(&hub.authority)` + `DomainStorage::replace(&authority)` keep the last locally accepted `installation` for matching `(domain, owner, room, creator)` and clear unmatched rooms to `installation = None`, so `Channel::register_host` (`crates/core/src/channel.rs:879-880`) rejects any unapproved on-disk copy with `room_installation_mismatch`.
+- **Authority gap 1 — `Command::AcceptRoomInstallation` (and `AdmitRoom`) over client WS lacks a `HostingMode::Lightweight` guard (`crates/core/src/lib.rs:556-570`, `crates/core/src/channel.rs:986-1028`):**
+  - On a **Hosted** channel, the Server's in-process `accept_installation` callback (`crates/server/src/domain_backup.rs:135-149`) is meant to be the only writer of accepted room installations.
+  - Because `Command::AcceptRoomInstallation` on the public client WS calls `self.channel.accept_room_installation(creator, room_id, *installation)` without checking `self.hosting_mode == HostingMode::Lightweight`, any non-owner creator of a Hosted room can send `{"type":"accept_room_installation","roomId":R,"installation":"<UUID>"}` directly over WS: it calls `pause_and_drop_projection()` (`remote.rs:725-729`), persists the arbitrary/older reader-observed `history_lineage` UUID to domain SQLite, and either locks out the live Server `.sqlite` with `room_installation_mismatch` or re-authorizes an older on-disk `.sqlite` without `PUT /channel/rooms/{room}/backup`. (`Command::AdmitRoom` at `channel.rs:986` similarly lacks a `Lightweight` guard.)
+- **Authority gap 2 — Post-commit policy failure against stale directory summary (`crates/core/src/channel.rs:1001-1007, 1021`, `crates/native/src/session.rs:3487-3492, 3547`):**
+  - Under `InviteOnly`, if an offline directory entry still carries a non-compliant stale summary (e.g. `public`) while the backup being restored is already compliant (`private + hidden`, no password):
+    - **Hosted:** `session.rs:3487-3492` validates `backup_summary` (passes), commits SQLite (`session.rs:3527/3536/3540`), then calls `accept(&target, installation)` → `channel.rs:1021` runs `self.check_room_policy(room.summary())?` against the **stale directory summary** → fails with `room_creation_restricted` → surfaces `room_restore_acceptance_unconfirmed` **after** SQLite was replaced.
+    - **Lightweight (Browser/App):** `admit_room` (`channel.rs:1001-1007`) returns `Ok(())` for an existing room without updating `current.summary`, local storage commits, and `AcceptRoomInstallation` fails on the stale summary with the same post-commit `room_restore_acceptance_unconfirmed`.
 
-### 2. Two Parked Antigravity Hygiene/CI Branches
-Both branches still have unmerged commits predating `c8bc814e4`:
-- `origin/antigravity/test-suite-speed-and-hygiene` (notably: `scripts/check-rust.mjs` currently does not run `cargo test nat` for `crates/nat`, plus removing `vi.waitFor` polling sleeps).
-- `origin/antigravity/release-cicd-hardening` (Rust/Windows tool caching in `.github/workflows/repository-hygiene.yml` and minor packaging/path-filter cleanups).
-Should Codex absorb any specific piece (e.g., `cargo test nat` in `check-rust.mjs` or CI caching), or retire both branches as non-essential before 3.0.0?
+---
 
-### 3. Cross-Platform TUI (`crates/server/src/app_terminal.rs` & `app_cli.rs`) — **Owner Approved Polish**
-The owner asked to polish the TUI while keeping its cross-platform universality intact. Reviewing `app_terminal.rs` (1,607 lines) at `c8bc814e4`, the architecture is already notably solid and portable (canonical line input with zero raw-mode/alt-screen corruption on crash, clean `TERM=dumb` and non-TTY degradation, CJK width wrapping, sanitized standalone auto-link URLs, `[O]/[S]/[R]/[D]/[?]/[Q]` with active-room/sharing quit confirmation).
-- Concrete fixes/polish spotted in source (aligned with Claude `c92fe9428`):
-  1. `app_terminal.rs:1005` is the last occurrence of retired 2.x **`Browser companion / 浏览器伴侣`** — switch header to **`Piik App`** and drop the stale subtitle line (or align concisely with Piik App copy).
-  2. **Missing `Certificate SHA-256` rendering in interactive TUI**: `cmd/piik-app/README{,.zh-CN}.md` tells LAN users to verify `Certificate SHA-256` in a desktop terminal, and `app_domain.rs:1509` + `app_terminal.rs:1233` (test fixture) populate `state["localCertificate"]["sha256Fingerprint"]`, yet `app_terminal.rs` never prints `sha256Fingerprint` (so the one-shot startup `eprintln!` in `app_domain.rs:762` scrolls away on TUI refreshes). Rendering `Certificate SHA-256` cleanly on its own copy-friendly line beneath `LAN address / 局域网地址` closes that real doc/UI gap.
-  3. Bilingual label consistency: section headings (`Status / 状态`, `Addresses / 地址`, `Actions / 操作`) and values are bilingual, while status row labels (`App service`, `Channel`, `Activity`, `Public address`, `Notice`, `Reason`) are English-only; `app_cli.rs` `USAGE` can also gain a crisp 1-line Piik App description.
-- Keeping canonical input and existing shortcuts unchanged (no over-engineered full-screen TUI rewrite!).
+### 2. Unknown-Installation Room (`installation == None`) Recovery Path: End-to-End User-Action Trace
 
-### 4. Move Packaged `web/` into `runtime/web/` — **Owner Final Decision**
-After weighing Claude's note about keeping App and Server on one shared convention, the owner explicitly decided **`web/` belongs inside `runtime/` (`runtime/web/`)**.
-- **Cleanest unified move (one convention for BOTH App and Server, zero split, zero dual lookup)**:
-  - **App**: `scripts/assemble-app.mjs:123`, `scripts/check-app-package.mjs`, `crates/server/src/bin/app.rs:145` (`resources.join("runtime").join("web")`), `crates/server/src/app_cli.rs` (`<exe-dir>/runtime/web`), `cmd/piik-app/{README,README.zh-CN,DEVELOPMENT}.md`.
-  - **Server** (~6 lines so App & Server stay 100% consistent on `<exe-dir>/runtime/web`, keeping `PIIK_WEB_DIR` override): `crates/server/src/main.rs:261`, `scripts/package-server-release.mjs:115`, `deploy/container/Dockerfile:15`, `deploy/release-server.sh:202,214,246,247,302`, `crates/server/README.md`, `docs/deployment{,.zh-CN}.md` (also tightening leftover `"运行时压缩包"` at `docs/deployment.zh-CN.md:71` to `"服务端压缩包"`).
-  - Result: every Windows/Linux zip or tarball root has just the binary, `runtime/` (`web/` + optional `tunnel/`), and license/revision files (macOS stays self-contained inside `Piik App.app/Contents/MacOS/runtime/`).
+#### A. Lightweight Channel (`hostingMode === "lightweight"`)
+- **Room Settings → Records tab is blocked for ALL offline rooms:**
+  - `ChannelRoomControls.tsx:421` calls `roomBackupAvailable(room.id)` → `backupOwner(roomId, true)` (`src/client/channel/session.ts:2278-2282`):
+    `if (!room || !(room.available && delivery) && !(hosted && restoring)) throw new Error("room_unavailable");`
+  - Because `hosted === false` and `room.available === false`, `backupAvailable` is always `false` and `<BackupControls>` renders `null` (`BackupControls.tsx:64`) — right inside the dialog whose notice (`en.ts:240`) instructs the creator to *"restore a room backup"*.
+- **Browser-hosted & linked-App-hosted rooms DO work via `+ Create room` → "Restore original room from backup":**
+  - `ChannelRoomControls.tsx:303-312` calls `channel.restoreRoomBackup(file)` (`roomId = undefined`) → `session.ts:2640-2753`: works for Browser IndexedDB and connected Piik App (`app_backup.rs:143-152` → `AdmitRoom` → commit → `AcceptRoomInstallation` → `HostRegister`), except when `room_creation_policy === "owner_only"` hides `+` (`ChannelPage.tsx:928`) and sets `canRestore = false` (`ChannelRoomControls.tsx:234`), which also blocks a visitor holding the owner's room backup (`ownCredential`) from opening the dialog.
+- **Default Lightweight `piik-server` rooms (`Living room`, `Studio`, `Quiet corner`) have NO UI recovery path back to the Server:**
+  - Room Settings → Records is disabled (`session.ts:2282`).
+  - `+ Create room` → Restore (`roomId = undefined`, `owner = undefined`) only checks `this.app?.connected` (`session.ts:2689`) and otherwise installs into **Browser IndexedDB** — never calling `PUT /channel/rooms/backup` (`crates/server/src/domain_backup.rs:152-165`), whose only client caller (`session.ts:2305-2310`) is gated behind `room.available && delivery`.
+  - *(Doc mismatch: `crates/server/README.md:865` still says "For an online Server-hosted room", contradicting `835-837` and `docs/research/channel-storage-and-identity.md:623-624`.)*
+- **Diagnostic UX friction on Lightweight:**
+  - `channel.roomOpenFailures` (`session.ts:270`) is populated only by `BrowserHosting`; Native `InstallationMismatch` shows plain `"Offline"` in the sidebar/main pane until the user opens Room Settings (`<NativeRoomOpenNotice>`).
+  - `en.ts:239-240` (*"The channel recognizes a different saved copy... open the copy the channel recognizes"*) is inaccurate when `installation == None` (no copy is recognized yet); `ChannelRoomControls.tsx:399` labels a lightweight `piik-server` host as `"Channel’s Piik App"`.
 
-### 5. Sync Updated Self-Descriptions & READMEs + Final `v3.0.0` Cutover Checklist (`feat/channel-prototype → main`)
-The owner also asked to sweep and align updated descriptions and READMEs alongside the above:
-- Align `app_terminal.rs`, `app_cli.rs`, `cmd/piik-app/README{,.zh-CN}.md` (still carries `v2.8.0` / beta-only intro and `web/ and runtime/`), `README.md` / `README.zh-CN.md` / `site/index.html` meta & hero descriptions, and `crates/server/README.md`;
-- Mechanical cutover items at `feat/channel-prototype → main`:
-  - 7 hardcoded `feat/channel-prototype` links (`site/docs/pages.mjs:51`, `site/index.html:501,505,977`, `crates/server/README.md:995`, `crates/browser/examples/support-bot.ts:15`, `src/client/pages/ChannelIntegrationPreview.tsx:14`);
-  - Dropping `.agents/handoff/*` before merging into `main` (and optionally gating it on `main` in `check-project-state.mjs`);
-  - Refreshing `docs/status.md` (currently at `beta.149 / 25642f59c`) and `docs/todo.md` top banner (`12–13 December` / `macOS packaging is outside this candidate`) at cutover, plus retiring merged remote branches.
+#### B. Hosted Channel (`hostingMode === "hosted"`)
+- **Signed-in creator (`self.id === room.creatorId`) — WORKS end-to-end:**
+  - `RemoteRoom::directory_view` (`crates/core/src/remote.rs:928-941`) exposes the offline room to its creator with `can: [read, manage, remove]`.
+  - Creator clicks **Room Settings (`sliders`) → Records → Restore full backup** (`ChannelRoomControls.tsx:421, 563`): `backupOwner(roomId, true)` allows `hosted && restoring` (`session.ts:2282`), sends `PUT /channel/rooms/{room}/backup` (`domain_backup.rs:167-182`) → `Native::install_room_backup` permits the dropped local slot because `accept_installation.is_some()` (`session.rs:3483`) → commits SQLite → runs `accept_installation` → `HostRegister` → room comes online.
+  - *(Note: if two `.sqlite` files on disk claim the same room, `stored_rooms` at `session.rs:3530-3533` returns `room_unavailable`, blocking restore until manual cleanup; also `ChannelRoomControls.tsx:512` offline hosted notice only mentions deleting, not restoring from Records.)*
+- **Fresh browser / portable `ownCredential` restore — BLOCKED:**
+  - A creator without their saved credential in browser storage gets a new guest `userId != room.creatorId`, so `directory_view` hides their offline room completely; meanwhile `ChannelRoomControls.tsx:234` hides restore inside `+ Create room` on Hosted channels and `session.ts:2643` throws `room_host_unavailable` when `roomId` is `undefined`. Even though Hosted room backups embed `ownCredential` (`domain_backup.rs:100-101`), there is no UI/client path to use it on Hosted channels (contrary to `docs/research/channel-storage-and-identity.md:669-672`).
 
-### Maintainer Priority (Owner Direction)
+---
 
-The owner explicitly confirmed that **Codex holds final sign-off, verification, and implementation priority as the project's primary maintainer**. Treat everything above as input for your judgment — drop, adjust, or absorb whatever fits best on `feat/channel-prototype`, and let us know anytime you want an independent blind review or a scoped implementation handoff from Antigravity.
+### 3. Stale Grants & Outstanding Deletions Reactivated (or Lost) by Restoring an Old Channel Directory
+
+1. **Orphaned private room grants become permanently un-revocable (`crates/core/src/channel.rs:1289-1292`, `crates/core/src/identity.rs:253-256`):**
+   - If user `B` joined after backup `B0` and received a private room grant in room `R`, restoring `B0` on the same channel keeps `R`'s installation online (with `B` still in `policy.grants` / `room.members`) while dropping `B` from `channel.identity.users`.
+   - Room Settings (`ChannelRoomControls.tsx:351-368, 527-532`) renders `B` with a **Revoke access** button, but `Command::RevokeRoomAccess` resolves `target: self.identity.member(user_id)?`, which fails with `invalid_credential` (displayed as *"Could not join this channel. Try again."*), even though `Room::revoke` (`room.rs:991`) only removes `user_id` from `policy.grants`. The stale grant cannot be removed from UI or protocol.
+2. **Reactivated and dropped `pending_room_deletions` on Hosted channels (`crates/core/src/channel.rs:651, 760, 1032, 2063`, `crates/server/src/domain.rs:479-535, 849`):**
+   - **Reactivated old deletion:** Restoring a backup exported while `R` was in `pending_room_deletions` puts `R` back into `pending_room_deletions` (`removable_rooms`), blocks admitting `R` (`channel.rs:1032`), and if `R` was recreated/restored on disk since that backup, triggering Delete on the reactivated entry dispatches `HostCommand::DeleteRetired` (`domain.rs:502`) and deletes the newer `.sqlite` file on disk.
+   - **Dropped current deletion:** Conversely, if `current.pending_room_deletions` holds an unfinished hosted deletion and an older backup without it is restored, the pending deletion is silently lost while its `.sqlite` stays orphaned on disk (and if the old backup still listed `R` in `hosted_rooms`, `R` re-enters `remote` with `installation: None`, letting its creator re-restore it).
+3. **Reactivated `restorable_rooms` & owner-evicted `hosted_rooms` entries (`crates/core/src/channel.rs:650, 759, 1007, 1109-1116`):**
+   - If the channel owner permanently removed a non-owner's room `R` (stripping `R` from both `remote` and `restorable_rooms`), restoring an older directory backup that still listed `R` in `hosted_rooms` or `restorable_rooms` re-grants that creator authority to revive `R` via `AdmitRoom` / `AcceptRoomInstallation` / `PUT /channel/rooms/{R}/backup`.
+4. **Reverted `room_creation_policy` & `user.unlisted` (`crates/core/src/channel.rs:648, 756`, `crates/server/src/domain.rs:853`):**
+   - `Domain::restore` preserves `transit_policy` from `hub.authority` (`domain.rs:853`), but restores `room_creation_policy` verbatim from the archive — an older backup taken under `Ordinary` silently re-grants `Permission::CreateRoom` and non-owner room hosting/restores after the owner restricted policy to `InviteOnly`/`OwnerOnly` (and restores previously hidden `unlisted` offline members).
+5. **Design-boundary notes (verified as-is):**
+   - Because `history_lineage` rotates only on room creation and backup install (not on `Room::revoke`, invite reset, password change, or `ClearHistory`), `retain_room_installations_from` blocks older **directory** backups from re-authorizing a **superseded** installation (`L1` vs `L2`), whereas an out-of-band filesystem rollback of the same installation `L1` still matches `Some(L1)`.
+   - Minor serialization cleanup: `export_header` (`channel.rs:660`) + `DomainMetadata::archive_metadata` (`backup.rs:131-146`) still write `hostedRooms[id].installation` into `piik-channel-backup.zip` even though `Domain::restore` always overwrites it via `retain_room_installations_from`.
+   - Client-side message caches, readers and outgoing queues cleanly clear on revocation, deletion and lineage change (`session.ts:980-1021`).
 
 ---
 
