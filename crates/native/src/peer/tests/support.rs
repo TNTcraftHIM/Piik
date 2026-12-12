@@ -344,9 +344,14 @@ impl Fixture {
             _=self.tick.tick()=>{
                 self.frame+=1;if self.frame%50==0{self.driver.refresh_outputs().await;self.driver.request_pending_keyframes();}let wallclock=self.epoch+Duration::from_millis(u64::from(self.frame.saturating_sub(1))*20);
                 for parent in &self.parents {
-                    if self.remote[&parent.pair].confirm(parent.audio).await?.flatten().is_none(){continue;}
+                    // A reused MID changes direction in the offer. Its RTP writer exists only
+                    // after the answer, when the real Driver confirms the new output.
+                    let remote = &self.remote[&parent.pair];
+                    if !remote.stable().await || remote.confirm(parent.audio).await?.flatten().is_none() {
+                        continue;
+                    }
                     let audio=rtp::Packet{header:rtp::header::Header{version:2,marker:true,sequence_number:self.frame as u16,timestamp:parent.base.wrapping_add(self.frame*960),..Default::default()},payload:vec![0xf8,0xff,0xfe].into()};
-                    send(&self.remote[&parent.pair],parent.audio,vec![audio],wallclock,&self.writable[&parent.audio]).await?;
+                    send(remote,parent.audio,vec![audio],wallclock,&self.writable[&parent.audio]).await?;
                     if self.frame%5==0 && parent.video_enabled {
                         let keyframe=self.plis.get(&parent.pair).copied().unwrap_or_default()>=parent.keyframe_after_pli;
                         for rid in &self.video_rids {
@@ -354,7 +359,7 @@ impl Fixture {
                             let last=payloads.len()-1;
                             let packets=payloads.into_iter().enumerate().map(|(part,payload)|rtp::Packet{header:rtp::header::Header{version:2,marker:part==last,sequence_number:(self.frame as usize+part)as u16,timestamp:parent.base.wrapping_add(self.frame*1800),..Default::default()},payload}).collect();
                             send_rid(
-                                &self.remote[&parent.pair], parent.video, rid.clone(),
+                                remote, parent.video, rid.clone(),
                                 &parent.video_codec, packets, wallclock, &self.writable[&parent.video],
                             ).await?;
                         }
