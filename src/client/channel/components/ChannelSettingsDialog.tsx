@@ -1,5 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { WrappingSegmentedControl } from "../../components/living/WrappingSegmentedControl";
 import { Cap } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { UnsupportedVideoFormat } from "../../native/wire";
@@ -126,14 +127,16 @@ export function ChannelSettingsTabs<T extends string>({ id, label, tasks, select
   id: string; label: string; tasks: readonly { value: T; label: string; icon: GlyphName }[];
   selected: T; onSelect(value: T): void;
 }) {
-  return <div className="c3-settings-navigation"><nav className="lr-toggle c3-settings-nav" role="tablist"
+  const wrap = tasks.length > 3;
+  const Tabs = wrap ? WrappingSegmentedControl : "nav";
+  return <div className="c3-settings-navigation"><Tabs className={wrap ? "c3-settings-nav" : "lr-toggle c3-settings-nav"} role="tablist"
     style={{ "--lr-segments": tasks.length } as CSSProperties} aria-label={label} onKeyDown={navigateTabs}>
     {tasks.map(task => <button key={task.value} type="button" role="tab" className={selected === task.value ? "is-selected" : undefined}
       id={`${id}-${task.value}-tab`} aria-label={task.label} aria-selected={selected === task.value}
       aria-controls={`${id}-${task.value}`} tabIndex={selected === task.value ? 0 : -1} onClick={() => onSelect(task.value)}>
       <Glyph name={task.icon} size={18} /><Cap k={{ text: task.label }} />
     </button>)}
-  </nav></div>;
+  </Tabs></div>;
 }
 
 /** The action owner supplies its failure; error copy stays shared with the page. */

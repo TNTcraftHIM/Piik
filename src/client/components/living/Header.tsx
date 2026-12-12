@@ -5,7 +5,7 @@ import { exportDiagnostics, type DiagnosticExportCoverage, type DiagnosticExport
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
-import { useCopy, type Lang } from "../../ui/copy";
+import { useCopy } from "../../ui/copy";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
@@ -131,17 +131,9 @@ const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
 const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
   ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
-function WebVersion() {
-  return webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer"
+function WebVersion({ onClick }: { onClick(): void }) {
+  return webRelease ? <a href={webRelease} onClick={onClick} target="_blank" rel="noopener noreferrer"
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
-}
-
-function helpLinks(lang: Lang) {
-  return [
-    { href: diagnosisGuide("troubleshooting", lang), label: "help.troubleshooting", icon: "book" },
-    { href: "https://piik.tv", label: "help.website", icon: "globe" },
-    { href: "https://github.com/TNTcraftHIM/Piik", label: null, icon: "branch" },
-  ] as const;
 }
 
 export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, people }: {
@@ -158,6 +150,10 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
   const [open, setOpen] = useState(false);
   const returnFocus = useCallback(() => trigger.current?.querySelector("button"), []);
   const attach = useAnchoredPopover(trigger, panel, { returnFocus });
+  const focusMenu = (last = false) => {
+    const items = panel.current?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]');
+    (last ? items?.item(items.length - 1) : items?.item(0))?.focus();
+  };
   const dismiss = () => { panel.current?.hidePopover(); returnFocus()?.focus({ preventScroll: true }); };
   return <div className="lr-top-right lr-header-controls">
     {appControl}{previewControls}
@@ -170,31 +166,38 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
     <div ref={attach} id={id} popover="auto" className="lr-menu lr-more-menu" onToggle={event => {
       if (event.target !== event.currentTarget) return;
       setOpen(event.newState === "open");
-      if (event.newState === "open") event.currentTarget.querySelector<HTMLElement>('[role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]')?.focus();
+      if (event.newState === "open") focusMenu();
     }} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget) && !trigger.current?.contains(event.relatedTarget)) {
         event.currentTarget.hidePopover();
       }
     }}>
       <div id={`${id}-menu`} role="menu" aria-label={t("header.more")} onKeyDown={event => {
-        if (event.key === "Tab" && (event.shiftKey || !panel.current?.querySelector("small a"))) dismiss();
+        if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
         {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
           aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
           onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}
-        {helpLinks(lang).map(({ href, label, icon }) => <a key={href} role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={href}
+        <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={diagnosisGuide("troubleshooting", lang)}
           target="_blank" rel="noopener noreferrer" onClick={dismiss}
           onKeyDown={event => {
             if (event.key === " ") { event.preventDefault(); event.currentTarget.click(); }
           }}>
-          <Glyph name={icon} size={16} /><span>{label ? t(label) : "GitHub"}</span><span aria-hidden="true">↗</span>
-        </a>)}
+          <Glyph name="book" size={16} /><span>{t("help.troubleshooting")}</span><span aria-hidden="true">↗</span>
+        </a>
         {diagnosticControl !== null && <DiagnosticsButton {...diagnosticControl} renderTrigger={openReport =>
           <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"
             onClick={() => { dismiss(); openReport(); }}><Glyph name="cpu" size={16} /><span>{t("debug.export")}</span></button>} />}
       </div>
-      <small className="lr-menu-version">{helpIdentity ?? <>Piik Web <WebVersion /></>}</small>
+      <small className="lr-menu-footer">
+        <a href="https://piik.tv" target="_blank" rel="noopener noreferrer" onClick={dismiss}
+          onKeyDown={event => {
+            if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); focusMenu(true); }
+          }}>{t("help.website")}</a>
+        <a href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer" onClick={dismiss}>GitHub</a>
+        <span>{helpIdentity ?? <>Piik Web <WebVersion onClick={dismiss} /></>}</span>
+      </small>
     </div>
   </div>;
 }

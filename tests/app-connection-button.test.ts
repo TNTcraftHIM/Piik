@@ -460,8 +460,8 @@ describe("Native sharing capabilities", () => {
       initialTab: "display", onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
       soundCarrier: () => "Evening film",
     }));
-    expect(html).toContain("Evening film is sharing what this computer plays.");
-    expect(html).not.toContain('aria-label="Share what this computer plays"');
+    expect(html).toContain("Evening film is sharing device audio.");
+    expect(html).not.toContain('aria-label="Share device audio"');
     expect(html).toContain(`aria-label="${t("en", "host.sourcePicker.display", { title: "Display" })}"`);
   });
 

@@ -21,7 +21,8 @@
   display: block; overflow-wrap: anywhere; color: var(--muted);
   font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular);
 }
-.c3-forwarding-row .lr-input.lr-quality-number { flex: none; width: min(144px, 100%); margin-inline-start: auto; }
+.c3-forwarding-row .lr-input.lr-quality-number { flex: none; width: min(176px, 100%); margin-inline-start: auto; }
+.c3-forwarding-row .lr-quality-number input { text-align: start; }
 .c3-forwarding-row[data-room-default] .lr-input.lr-quality-number { width: min(200px, 100%); }
 .c3-forwarding-reset.lr-btn {
   display: flex; margin-block-start: 2px; margin-inline-start: auto; max-width: 100%; min-height: 32px; height: auto;

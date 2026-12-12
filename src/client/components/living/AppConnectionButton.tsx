@@ -336,10 +336,12 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       <span className="lr-cap">{ready ? "App" : action}</span>
     </button>
   </Tooltip>
-    {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
-      target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
-      <Glyph name="folder" size={16} /><span className="lr-cap">{t("client.sites.title")}</span>
-    </a>}
+    {ready && managementURL && !inApp && <Tooltip text={t("client.sites.title")} place="below">
+      <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
+        target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
+        <Glyph name="tv" size={18} />
+      </a>
+    </Tooltip>}
     <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
       className="lr-anchored-card lr-app-connect-help" onToggle={event => {
         if (event.target !== event.currentTarget) return;

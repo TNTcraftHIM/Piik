@@ -31,5 +31,7 @@ export function LoadingStatus({ label, vars, still = false, waitingCaption = fal
 
 export function PageLoading({ label, waitingCaption, still }: { label: CopyKey; waitingCaption?: boolean; still?: boolean }) {
   const { t } = useCopy();
-  return <div role="status" aria-label={t(label)}><PageStatus title={t(label)} waiting={<BrandLoader still={still} />}>{waitingCaption && <WaitingCaption still={still} />}</PageStatus></div>;
+  return <div role="status" aria-label={t(label)}><PageStatus title={t(label)} waiting={<BrandLoader still={still} />}>
+    {waitingCaption || label === "common.loading" ? <WaitingCaption still={still || !waitingCaption} /> : null}
+  </PageStatus></div>;
 }

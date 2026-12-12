@@ -132,6 +132,7 @@ export const zh = {
   "room.hosting.server": "房间由频道的服务器托管。",
   "room.hosting.creatorDevice": "房间由创建者的设备托管。",
   "room.create.serverHostedNote": "房间由服务器托管。你离开后，其他人仍能使用房间。",
+  "room.create.defaultName": "{name}的房间",
   "room.settings.name": "房间名称",
   "room.settings.admission": "谁可以进入",
   "room.settings.public": "公开",
@@ -367,7 +368,7 @@ export const zh = {
   "screen.commitSubmitted": "完成后可以停止分享。",
   "watch.forward.findingSources": "正在查找视频来源…",
   "screen.preparingShare": "正在准备分享",
-  "screen.computerSoundInUse": "{title} 正在分享这台电脑播放的声音。",
+  "screen.computerSoundInUse": "{title} 正在分享设备声音。",
   "screen.stopWatching": "停止观看 {title}",
   "screen.stopWatching.short": "停止观看",
   "screen.availableScreens": "可观看的画面",
@@ -412,7 +413,7 @@ export const zh = {
   "channel.backupControls.exportBackup": "导出备份",
   "channel.backupControls.restoreFullBackup": "恢复房间备份",
   "channel.backupControls.restoreBackup": "从备份恢复",
-  "channel.backupControls.confirmSiteRestore": "恢复会替换当前频道的设置、用户信息和房间目录，并重新连接恢复的频道。房间消息与文件不会随之恢复。",
+  "channel.backupControls.confirmSiteRestore": "恢复将替换频道设置、成员和房间列表，并重新连接。房间消息与文件需单独恢复。没有匹配副本的房间将保持离线。",
   "channel.backupControls.confirmRoomReplace": "恢复会以备份内容替换该房间的设置、访问权限与消息。",
   "channel.backupControls.confirmRoomRestore": "如果这个房间属于其他账号，恢复时会替换此浏览器为此频道保存的账号。你可能永久失去对现有房间的管理权限。要保留两个账号，请在另一个浏览器配置文件中恢复。要用当前账号创建房间，请选择「从副本创建新房间」。",
   "channel.backupControls.siteRestored": "频道已恢复。",
@@ -518,7 +519,6 @@ export const zh = {
   "channel.roomStart.noMessagesYet": "还没有消息",
   "channel.roomStart.entryHint": "打开朋友分享的频道或房间链接。",
   "channel.roomStart.createHint": "从房间列表创建第一间房间。",
-  "channel.roomStart.sayHello": "打个招呼吧。",
   "channel.roomTool.inWindow": "房间在小窗中",
   "channel.roomTool.returnRoomToPage": "收回房间小窗",
   "channel.roomTool.unlock": "解锁房间小窗",
@@ -607,7 +607,7 @@ export const zh = {
   "channel.previewPage.quickReuseHint": "在{name}继续分享。",
   "channel.previewPage.quickOfflineHint": "打开{name}，上线后即可分享。",
   "channel.previewPage.ownerCreatesRooms": "这里仅由频道所有者创建房间。你仍可以凭邀请加入房间。",
-  "channel.previewPage.startWithARoom": "从一间房间开始",
+  "channel.previewPage.startWithARoom": "找个地方，和朋友聚聚",
   "channel.previewPage.firstRoomHint": "先创建房间，再把邀请发给朋友。聊天、语音和分享都在房间里。",
   "channel.previewPage.createYourFirstRoom": "创建第一间房间",
   "channel.previewPage.livingRoom": "客厅",
@@ -1367,7 +1367,7 @@ export const zh = {
   "host.sourcePicker.windowAudio": "应用声音",
   "host.sourcePicker.systemAudio": "系统声音",
   "host.sourcePicker.shareApplicationSound": "分享此应用的声音",
-  "host.sourcePicker.shareComputerSound": "分享这台电脑播放的声音",
+  "host.sourcePicker.shareComputerSound": "分享设备声音",
   "host.sourcePicker.applicationSoundInUse": "{title} 正在分享此应用的声音。",
   "host.sourcePicker.renderEndpoint": "共享哪台播放设备的声音",
   "host.sourcePicker.endpointMissing": "所选设备不可用",
@@ -1627,11 +1627,16 @@ export interface WelcomeEntry {
 export interface PlayfulCatalog {
   welcome: readonly WelcomeEntry[];
   waiting: readonly string[];
+  chat: readonly string[];
 }
 
 // Local cultural references are independent entries, not translation keys.
 export const zhPlayful: PlayfulCatalog = {
   welcome: [
+    { text: "今天谁来当场外指导？" },
+    { text: "沙发往里挪挪，还能坐一个。" },
+    { text: "你负责操作，我负责鼓掌。" },
+    { text: "听说这里可以云串门。" },
     { text: "沙发给你留着呢。" },
     { text: "单人剧情，也能组队围观。" },
     { text: "三、二、一……好戏开场。" },
@@ -1653,7 +1658,21 @@ export const zhPlayful: PlayfulCatalog = {
     { text: "分享一下，快乐就多一份。" },
     { text: "二十个座位，凑一场热闹。" },
   ],
+  chat: [
+    "打个招呼吧。",
+    "谁来开个头？",
+    "挥挥手，发个「嗨」！",
+    "今天聊点什么？",
+    "沙发第一排，欢迎发言。",
+    "用一句「在吗」开场？",
+    "第一句，随你发挥。",
+  ],
   waiting: [
+    "遥控器又钻进沙发缝了。",
+    "今天的饮料加冰吗？",
+    "抱枕也想占个座。",
+    "猜猜猫会坐哪儿？",
+    "把脚搭起来也行。",
     "先搬个小板凳。",
     "瓜子花生矿泉水。",
     "爆米花要甜的还是咸的？",

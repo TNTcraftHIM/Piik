@@ -105,19 +105,23 @@ export function ChannelIdentityPicker({ value, onChange, disabled = false, busy,
   </fieldset>;
 }
 
-export function ChannelIdentityFields({ name, icon, label, disabled, onName, onIcon, imageBusy, onImageBusyChange, roomPicture, nameRef }: {
+export function ChannelIdentityFields({ name, icon, label, disabled, onName, onIcon, imageBusy, onImageBusyChange, roomPicture, nameRef, selectInitialName }: {
   name: string; icon: string; label: string; disabled: boolean;
   onName(name: string): void; onIcon(icon: string): void;
   imageBusy: boolean; onImageBusyChange(busy: boolean): void;
   roomPicture?: { value: string | null; onChange(picture: string | null): void };
-  nameRef?: Ref<HTMLInputElement>;
+  nameRef?: Ref<HTMLInputElement>; selectInitialName?: boolean;
 }) {
   const id = useId();
+  const initialName = useRef(selectInitialName ? name : null);
   const { t } = useCopy();
   return <>
     <label className="c3-identity-name" htmlFor={id}><span>{label}</span>
       <input ref={nameRef} id={id} className="c3-input" required maxLength={MAX_NAME_UNITS} autoComplete="off" value={name}
-        disabled={disabled} onChange={event => onName(event.target.value)} />
+        onFocus={event => {
+          if (initialName.current === name) event.currentTarget.select();
+          initialName.current = null;
+        }} disabled={disabled} onChange={event => onName(event.target.value)} />
     </label>
     <details className="c3-identity-appearance">
       <DisclosureSummary><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span></DisclosureSummary>

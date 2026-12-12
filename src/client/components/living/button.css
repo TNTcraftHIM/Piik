@@ -10,18 +10,14 @@
   --control-compact-size: 44px;
   --control-dense-size: 36px;
   --control-icon-size: 18px;
-  --control-label-line: var(--type-caption-line);
-  --control-label-size: var(--type-caption-size);
+  --control-label-line: var(--type-label-line);
+  --control-label-size: var(--type-label-size);
   --control-border-width: 2px;
   --control-hover-transform: translateY(-2px);
   --control-press-transform: translateY(2px);
   --control-motion: transform var(--motion-control) var(--spring);
 }
 button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-:root[data-living-room] {
-  --control-label-line: var(--type-label-line);
-  --control-label-size: var(--type-label-size);
-}
 .lr-btn {
   position: relative;
   display: inline-grid;

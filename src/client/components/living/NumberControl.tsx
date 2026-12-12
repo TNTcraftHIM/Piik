@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 
-export function NumberControl({ value, min, max, step, stepCount = 1, unit, showUnit = true, name, label, placeholder, describedBy, invalidMessage, disabled, onChange, className, children }: {
+export function NumberControl({ value, min, max, step, buttonSteps, unit, showUnit = true, name, label, placeholder, describedBy, invalidMessage, disabled, onChange, className, children }: {
   value: number | null;
   min: number;
   max: number;
   step: number;
-  stepCount?: number;
+  buttonSteps?: number;
   unit: string;
   showUnit?: boolean;
   name: string;
@@ -57,6 +57,7 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
     reset();
     if (next !== value) onChange(next);
   };
+  const stepCount = buttonSteps ?? 1;
   const adjust = (direction: number) => {
     const field = input.current!;
     // The browser moves a step that passes the minimum onto the minimum itself. For a button coarser than
@@ -88,12 +89,12 @@ export function NumberControl({ value, min, max, step, stepCount = 1, unit, show
         event.currentTarget.blur();
       }} />
     {showUnit && <span>{unit}</span>}
-    <span className="lr-number-steppers" onPointerDown={event => event.preventDefault()}>
+    {buttonSteps !== undefined && <span className="lr-number-steppers" onPointerDown={event => event.preventDefault()}>
       <button type="button" className="lr-btn is-dense is-quiet" disabled={disabled}
         aria-label={t("common.increase", { name: label })} onClick={() => adjust(1)}><Glyph name="arrowUp" size={14} /></button>
       <button type="button" className="lr-btn is-dense is-quiet" disabled={disabled}
         aria-label={t("common.decrease", { name: label })} onClick={() => adjust(-1)}><Glyph name="arrowDown" size={14} /></button>
-    </span>
+    </span>}
   </span>;
   return <div className={className} onBlur={event => {
     if (event.currentTarget.contains(event.relatedTarget)) return;

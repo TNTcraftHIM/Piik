@@ -100,9 +100,9 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
       if (changedName === undefined && pictureDraft === undefined) { onSaved(!trimmed); return; }
       void run(() => onSave({ name: changedName, avatar: pictureDraft }), () => onSaved(!trimmed));
     }} onKeyDownCapture={protectFormComposition}>
-      <label htmlFor={`${id}-name`}>{t("channel.profileEditor.nickname")}</label>
-      <span className="lr-input"><input ref={input} id={`${id}-name`} name="nickname" maxLength={MAX_USER_NAME_UNITS} autoComplete="nickname"
-        value={draft} onChange={event => setDraft(event.target.value)} disabled={!editable} /></span>
+      <label className="c3-field-label" htmlFor={`${id}-name`}>{t("channel.profileEditor.nickname")}</label>
+      <input className="c3-input" ref={input} id={`${id}-name`} name="nickname" maxLength={MAX_USER_NAME_UNITS} autoComplete="nickname"
+        value={draft} onChange={event => setDraft(event.target.value)} disabled={!editable} />
       <div className="c3-profile-picture" style={{ "--profile-color": color } as CSSProperties}>
         <ChannelIdentityImageInput round value={picture} onChange={setPicture} disabled={!editable}
           busy={preparing} onBusyChange={setPreparing}

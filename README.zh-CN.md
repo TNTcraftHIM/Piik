@@ -1,4 +1,4 @@
-<p align="center"><img src="./docs/assets/brand-mark.svg" width="64" height="64" alt="Piik 吉祥物"></p>
+<p align="center"><img src="./src/client/ui/brand-mark.svg" width="64" height="64" alt="Piik 吉祥物"></p>
 <h1 align="center">Piik</h1>
 <p align="center"><strong>来，看点<br>好康的。</strong><br>免费开源、可自托管的朋友语音频道——看画面、开麦聊、一起玩。</p>
 <p align="center">
