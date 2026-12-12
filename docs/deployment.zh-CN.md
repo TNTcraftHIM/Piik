@@ -14,7 +14,13 @@
 sudo -u piik env PIIK_DATA_DIR=/var/lib/piik3 /opt/piik3/current/piik-server owner-link
 ```
 
-示例 Compose 部署可在仓库根目录执行：
+在 3.0 的 `compose.yaml` 和 `.env` 所在目录执行：
+
+```sh
+docker compose exec piik /app/piik-server owner-link
+```
+
+如果保留了仓库目录结构，也可以在仓库根目录执行：
 
 ```sh
 docker compose --env-file deploy/container/.env -f deploy/container/compose.yaml exec piik /app/piik-server owner-link
@@ -141,7 +147,7 @@ Rust Server 提供[一次性运维检查命令](../crates/server/README.md#run)�
 1. 在原项目的 `.env` 中把 `PIIK_IMAGE` 设为之前运行的确切镜像。比如，原来用的是 v2.9.0，就填 `ghcr.io/tntcrafthim/piik:v2.9.0`。终端环境变量或 Compose 中写死的 `image:` 可能覆盖这个值。
 2. 在原目录运行 `docker compose config --images`。确认显示的是原来的标签或摘要后，运行 `docker compose up -d`，再用 `docker compose logs piik` 查看启动结果。保留数据卷。
 
-**全新部署 3.0**。切换公网地址前备份原安装。在另一个目录使用 [3.0 Compose 文件](../deploy/container/compose.yaml)和[新的环境配置](../deploy/container/.env.example)。删除数据库无法解决配置不兼容的问题。
+**全新部署 3.0**。切换公网地址前备份原安装。在另一个目录使用 [3.0 Compose 文件](../deploy/container/compose.yaml)和[新的环境配置](../deploy/container/.env.example)。将模板另存为与 `compose.yaml` 同目录的 `.env`，把 `PIIK_IMAGE` 设为已发布的对应 3.0 镜像标签或摘要，`PIIK_WEB_ORIGIN` 设为公网 HTTPS 源站地址，`PIIK_OWNER_KEY` 设为私密且稳定的密钥。按下文选好端口后，在该目录运行 `docker compose config --images`，确认显示的是 3.0 镜像再运行 `docker compose up -d`。删除数据库无法解决配置不兼容的问题。
 
 3.0 的 Compose 项目名为 `piik3` 并挂载独立数据卷；systemd 示例以 `piik3.service` 安装，环境文件位于 `/etc/piik3/piik.env`，发布版本位于 `/opt/piik3`，数据位于 `/var/lib/piik3`。两套示例默认都监听 TCP 8787 端口，若 2.x 服务仍在运行，请在独立主机上分阶段部署或选择不冲突的端口：Compose 修改 `PIIK_HOST_HTTP_PORT`，systemd 在环境文件中修改 `PIIK_PORT`，并将 3.0 反向代理指向对应端口。同时配置空闲的 `PIIK_UDP_PORT`，并核实该端口的公网 UDP 地址与防火墙放行规则。下文的原子切换脚本用于在首次安装完成后更新已有的 3.0 systemd 服务。
 
