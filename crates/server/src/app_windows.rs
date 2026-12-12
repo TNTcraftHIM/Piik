@@ -847,7 +847,10 @@ impl PopupWindow {
         let token = uuid::Uuid::new_v4();
         let mut builder = WebViewBuilder::new().with_focused(focused);
         if overlay_document.is_some() {
-            builder = builder.with_initialization_script_for_main_only(popup::overlay_script(token), true);
+            // WebView2 configures its backing surface when creating the controller.
+            // The room panel paints its normal background in CSS, except when hidden.
+            builder = builder.with_transparent(true)
+                .with_initialization_script_for_main_only(popup::overlay_script(token), true);
         }
         let webview = builder.with_environment(environment)
             .with_new_window_req_handler({
@@ -936,11 +939,6 @@ impl PopupWindow {
         self.window.set_focusable(!pinned);
         if previous.pinned() != pinned {
             use tao::platform::windows::WindowExtWindows;
-            // The pinned page paints its own backdrop, leaving only CSS holes transparent.
-            let background = if pinned { (0, 0, 0, 0) } else { (255, 255, 255, 255) };
-            if let Err(error) = self.content.set_background_color(background) {
-                log::warn!(target: "piik.app", "popup background change failed: {error}");
-            }
             self.window.set_undecorated_shadow(!pinned);
             self.layout(controls);
         }
