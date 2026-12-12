@@ -845,8 +845,11 @@ fn watch_audience_projects_all_modes_and_sessions_without_peer_demand() {
         assert_eq!(observed(&net), expected);
         assert_eq!(serde_json::to_value(&expected).unwrap(), json!(state));
     }
+    assert_eq!(
+        Request::parse(&report("peer", json!("completed")).to_string()).err(),
+        Some((None, "unsupported")),
+    );
     for invalid in [
-        json!("completed"),
         json!(""),
         json!("not a key"),
         json!("x".repeat(65)),

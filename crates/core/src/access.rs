@@ -52,8 +52,8 @@ pub struct RoomState {
     pub voice_bitrate: u32,
     #[serde(deserialize_with = "Option::deserialize")]
     pub relay_capacity: Option<u32>,
-    #[serde(default)]
     pub allow_service_relay: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
     password_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     invite_key: Option<String>,

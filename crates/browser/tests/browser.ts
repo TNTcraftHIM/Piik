@@ -975,6 +975,7 @@ window.runBrowserRoomCheck = async () => {
 
       for (const [field, value, expected] of [["icon", undefined, "invalid_request"], ["icon", png, "invalid_request"], ["voiceBitrate", 0, "invalid_room_policy"],
         ["relayCapacity", 0, "invalid_room_policy"], ["passwordHash", "invalid", "invalid_room_policy"],
+        ["passwordHash", undefined, "invalid_request"], ["allowServiceRelay", undefined, "invalid_request"],
         ["inviteKey", "", "invalid_room_policy"]] as const) {
         const invalid = { ...JSON.parse(legacyPolicy), id: crypto.randomUUID(), [field]: value };
         const before = await storedPolicies(database);

@@ -287,6 +287,12 @@ fn backup_password_round_trip_and_cost_validation() {
         .enter(Uuid::new_v4(), Some("room password"), None, 0, &mut Default::default())
         .unwrap();
 
+    for field in ["passwordHash", "allowServiceRelay"] {
+        let mut incomplete = saved.clone();
+        incomplete["policy"].as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<RoomMetadata>(incomplete).is_err(), "{field}");
+    }
+
     let generated = saved["policy"]["passwordHash"].as_str().unwrap().to_owned();
     for (from, to) in [
         ("m=19456", "m=19457"),

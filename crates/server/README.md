@@ -862,8 +862,10 @@ neither room histories nor participant retained files belong in a domain archive
 Room settings → Records separates personal text export, a full room backup and
 a room copy. The room creator can use both archive actions when Server hosts the writer.
 In either hosting mode, load a room copy from Create room and choose the new
-room's access settings. For an online Server-hosted room, restore a full
-backup from the original room's Records panel. The
+room's access settings. The creator can restore a Server-hosted room
+from Records even when it is offline. On a new browser, an offline room
+still in the channel directory can be recovered with its creator's backup
+from Create room, if the channel permits creation. The
 [data model](../../docs/research/channel-storage-and-identity.md#backups) owns
 these scopes.
 

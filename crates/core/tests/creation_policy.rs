@@ -153,6 +153,24 @@ fn directory_keeps_settings_from_a_writer_that_supports_wider_values() {
 }
 
 #[test]
+fn restore_checks_the_replacement_settings_instead_of_the_superseded_summary() {
+    let mut site = RoomNetwork::new();
+    let (owner, guest) = (Uuid::new_v4(), Uuid::new_v4());
+    site.command(owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+    site.command(guest, json!({"type":"join","name":"Creator"}));
+    let room = site.create(guest, RoomAccess::Public, false);
+    let mut policy = site.policy(&room);
+    site.command(owner, json!({"type":"set_room_creation_policy","policy":"invite_only"}));
+    policy.access = RoomAccess::Private;
+    policy.hidden = true;
+    let summary = RoomSummary::from_policy(&policy);
+    let admission = site.command(guest, json!({"type":"admit_room","room":summary,"requestId":"restore"}));
+    assert!(admission.events.iter().any(|(_, event)| matches!(event, Event::Reply { result: ReplyResult::Done, .. })));
+    site.restore_room(guest, policy);
+    assert!(site.state(guest).channel.rooms.iter().any(|r| r.id == room && r.available && r.hidden));
+}
+
+#[test]
 fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
     let mut site = RoomNetwork::new();
     let owner = Uuid::new_v4();

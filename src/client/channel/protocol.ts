@@ -145,6 +145,16 @@ export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, 
 export type WatchActivity = z.infer<typeof watchActivitySchema>;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 const forwardingKinds = ["file", "voice", "screen"] as const;
+const screenCheck = z.discriminatedUnion("role", [
+  z.object({ role: z.literal("candidate"), flowId: z.uuid(), checkId: z.uuid() }),
+  z.object({ role: z.literal("reference"), checkId: z.uuid(), costBps: z.number().int().positive() }),
+]);
+const byteTarget = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("file"), messageSeq: z.number().int().positive(), attachmentId: z.uuid(), sourceId: z.uuid() }),
+  z.object({ kind: z.literal("watch"), activityId: z.uuid(), source: watchByteSourceSchema }),
+]);
+const linkedBytes = z.array(z.tuple([id, byteTarget, z.uuid()]));
+
 export const snapshotSchema = z.object({
   recipientOwners: z.record(z.uuid(), z.uuid()).optional(),
   linkedForwarding: z.object({
@@ -152,10 +162,8 @@ export const snapshotSchema = z.object({
     limitSeq: z.number().int().nonnegative(),
     screen: z.object({
       granted: z.array(z.uuid()),
-      checking: z.discriminatedUnion("role", [
-        z.object({ role: z.literal("candidate"), flowId: z.uuid(), checkId: z.uuid() }),
-        z.object({ role: z.literal("reference"), checkId: z.uuid(), costBps: z.number().int().positive() }),
-      ]).nullable(),
+      checking: z.preprocess(value => record(value) && typeof value.role === "string"
+        && !screenCheck.options.some(option => option.shape.role.value === value.role) ? null : value, screenCheck.nullable()),
     }).optional(),
     limit: z.uint32().nullable(),
     admitted: z.array(z.tuple([z.enum(forwardingKinds), z.uuid()])),
@@ -164,10 +172,11 @@ export const snapshotSchema = z.object({
   linkedOutputs: z.object({
     localMedia: z.array(z.uuid()).optional(),
     sourceMedia: z.array(z.uuid()).optional(),
-    bytes: z.array(z.tuple([id, z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("file"), messageSeq: z.number().int().positive(), attachmentId: z.uuid(), sourceId: z.uuid() }),
-      z.object({ kind: z.literal("watch"), activityId: z.uuid(), source: watchByteSourceSchema }),
-    ]), z.uuid()])).optional(),
+    bytes: z.preprocess(value => Array.isArray(value) ? value.filter(entry => {
+      const target = Array.isArray(entry) ? entry[1] : null;
+      return !record(target) || typeof target.kind !== "string"
+        || byteTarget.options.some(option => option.shape.kind.value === target.kind);
+    }) : value, linkedBytes).optional(),
   }).optional(),
   channel: z.object({
     id, name: z.string(), icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(), directoryVersion: z.number().int().nonnegative().optional(),
@@ -194,8 +203,9 @@ export const snapshotSchema = z.object({
   invitationOrigin: z.string().url().optional(),
   invitationStatus: z.string().optional(),
 });
+const pictureState = z.enum(["offered","accepted","presented","failed"]);
 export const signalSchema = z.object({
-  picture: z.object({ flowId: id, streamId: id, exchangeId: z.string().uuid(), state: z.enum(["offered","accepted","presented","failed"]) }).optional(),
+  picture: z.object({ flowId: id, streamId: id, exchangeId: z.string().uuid(), state: pictureState }).optional(),
   udp: z.never().optional(),
   resync: z.boolean().optional(),
   exchangeId: z.string().uuid().optional(),
@@ -212,6 +222,10 @@ export const signalSchema = z.object({
 const receivedSignalSchema = z.union([
   z.looseObject({ udp: z.unknown(), exchangeId: z.string().uuid() })
     .refine(payload => Object.keys(payload).every(key => key === "udp" || key === "exchangeId" || !Object.hasOwn(signalSchema.shape, key)))
+    .transform(() => null),
+  // Keep the whole exchange together. Its SDP alone would start a different negotiation.
+  z.object({ picture: z.object({ state: shortWireKey.refine(state =>
+    !pictureState.options.some(known => known === state)) }), udp: z.never().optional() })
     .transform(() => null),
   signalSchema,
 ]);

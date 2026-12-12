@@ -159,6 +159,12 @@ impl StateImageDecoder {
             _ => {}
         }
         let event: Event = serde_json::from_value(value).map_err(|_| "invalid_channel_event")?;
+        // Never re-interpret a future picture handshake as ordinary SDP.
+        if let Event::Signal { payload, .. } = &event {
+            if payload.picture.as_ref().is_some_and(|p| p.state == crate::wire::PictureState::Unknown) {
+                return Ok(Event::Unknown);
+            }
+        }
         if let Some(state) = snapshot(&event) {
             self.0 = Images::from_snapshot(state);
         }
@@ -180,6 +186,31 @@ mod tests {
         let mut core = Authority::new("owner".into(), vec![]).unwrap();
         core.handle(Uuid::new_v4(), Request::parse(&json!({"type":"join","major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"canUsePeerTransport":false,"name":"Owner","ownerKey":"owner"}).to_string()).unwrap(), 0)
             .events.into_iter().find_map(|(_, event)| matches!(event, Event::Welcome { .. }).then_some(event)).unwrap()
+    }
+
+    #[test]
+    fn unfamiliar_tasks_preserve_grants_and_never_start_an_ordinary_picture_exchange() {
+        let id = Uuid::new_v4();
+        let mut snapshot = serde_json::to_value(welcome()).unwrap();
+        snapshot["state"]["linkedForwarding"] = json!({
+            "appSessionId":id, "admitted":[], "wake":{},
+            "screen":{"granted":[id], "checking":{"role":"future"}}
+        });
+        let mut decoder = StateImageDecoder::default();
+        let Event::Welcome { state, .. } = decoder.decode(&snapshot.to_string()).unwrap() else { panic!() };
+        let screen = state.linked_forwarding.unwrap().screen.unwrap();
+        assert!(screen.granted.contains(&id));
+        assert!(matches!(screen.checking, Some(crate::wire::ScreenCopyCheck::Unknown)));
+        let signal = json!({"type":"signal","pairId":id,"payload":{
+            "picture":{"flowId":id,"streamId":"screen","exchangeId":id,"state":"future"},
+            "exchangeId":id,"description":{"type":"offer","sdp":"opaque"}
+        }});
+        assert!(matches!(decoder.decode(&signal.to_string()), Ok(Event::Unknown)));
+        for request in [signal, json!({"type":"screen_copy_checked","checkId":id,"answer":{"kind":"future"}})] {
+            assert_eq!(Request::parse(&request.to_string()).err(), Some((None, "unsupported")));
+        }
+        snapshot["state"]["linkedForwarding"]["screen"]["checking"] = json!({"role":"candidate"});
+        assert!(decoder.decode(&snapshot.to_string()).is_err());
     }
 
     #[test]

@@ -3697,7 +3697,7 @@ pub(super) mod tests {
             (vec![Some(42000)], false),
         ] {
             let mut addresses = Vec::new();
-            let mut responders = tokio::task::JoinSet::new();
+            let mut responders = MappingServers::default();
             let mut silent = Vec::new();
             for &port in &ports {
                 let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -3708,20 +3708,7 @@ pub(super) mod tests {
                     continue;
                 };
                 let mapped_ip = if conflicting_ips && port == 42004 { Ipv4Addr::new(203, 0, 113, 6) } else { public };
-                responders.spawn(async move {
-                    let mut bytes = [0; 1024];
-                    let (n, client) = socket.recv_from(&mut bytes).await?;
-                    let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
-                    request.decode()?;
-                    let mut response = Message::new();
-                    response.build(&[
-                        Box::new(BINDING_SUCCESS),
-                        Box::new(request.transaction_id),
-                        Box::new(XorMappedAddress { ip: mapped_ip.into(), port }),
-                    ])?;
-                    socket.send_to(&response.raw, client).await?;
-                    Ok::<_, anyhow::Error>(client)
-                });
+                responders.serve(socket, mapped_ip, port);
             }
             // With one responder, keep one destination silent and close the other.
             if silent.len() == 2 {
@@ -3747,7 +3734,7 @@ pub(super) mod tests {
             }
             let socket = retained.context("missing retained observation socket")?;
             let client = socket.local_addr()?;
-            while let Some(result) = responders.join_next().await { assert_eq!(result??, client); }
+            responders.check_first_clients(client)?;
             drop(socket);
             std::net::UdpSocket::bind(client)?;
             if let Observation::Observed { port, .. } = observation {
@@ -3799,11 +3786,45 @@ pub(super) mod tests {
         Ok(())
     }
 
+    // Each authority sees the original socket first and stays available for the wider survey.
+    #[derive(Default)]
+    struct MappingServers {
+        tasks: tokio::task::JoinSet<Result<()>>,
+        first_clients: Vec<tokio::sync::oneshot::Receiver<SocketAddr>>,
+    }
+
+    impl MappingServers {
+        fn serve(&mut self, socket: UdpSocket, ip: Ipv4Addr, port: u16) {
+            let (send, first) = tokio::sync::oneshot::channel();
+            self.first_clients.push(first);
+            self.tasks.spawn(async move {
+                let mut first = Some(send);
+                loop {
+                    let client = reply_mapping(&socket, ip, port, 0).await?;
+                    if let Some(send) = first.take() {
+                        let _ = send.send(client);
+                    }
+                }
+            });
+        }
+
+        fn check_first_clients(mut self, retained: SocketAddr) -> Result<()> {
+            for first in &mut self.first_clients {
+                assert_eq!(first.try_recv()?, retained);
+            }
+            Ok(())
+        }
+    }
+
     async fn reply_with_mapping(socket: UdpSocket, port: u16) -> Result<SocketAddr> {
         reply_after_retries(socket, port, 0).await
     }
 
     async fn reply_after_retries(socket: UdpSocket, port: u16, lost: usize) -> Result<SocketAddr> {
+        reply_mapping(&socket, Ipv4Addr::new(203, 0, 113, 5), port, lost).await
+    }
+
+    async fn reply_mapping(socket: &UdpSocket, ip: Ipv4Addr, port: u16, lost: usize) -> Result<SocketAddr> {
         let mut bytes = [0; 1024];
         let (n, peer) = socket.recv_from(&mut bytes).await?;
         let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
@@ -3819,7 +3840,7 @@ pub(super) mod tests {
         response.build(&[
             Box::new(BINDING_SUCCESS),
             Box::new(request.transaction_id),
-            Box::new(XorMappedAddress { ip: Ipv4Addr::new(203, 0, 113, 5).into(), port }),
+            Box::new(XorMappedAddress { ip: ip.into(), port }),
         ])?;
         socket.send_to(&response.raw, peer).await?;
         Ok(peer)
@@ -3974,13 +3995,13 @@ pub(super) mod tests {
     async fn partial_dns_results_reach_peer_exchange_without_waiting_for_late_dns() -> Result<()> {
         for (ready, third_is_late) in [(1, false), (2, false), (2, true)] {
             let mut addresses = Vec::new();
-            let mut responders = tokio::task::JoinSet::new();
+            let mut responders = MappingServers::default();
             for index in 0..3 {
                 let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
                 addresses.push(socket.local_addr()?);
                 if index < ready || (index == 2 && third_is_late) {
                     let port = 42000 + if third_is_late { 2 * index as u16 } else { 0 };
-                    responders.spawn(reply_with_mapping(socket, port));
+                    responders.serve(socket, Ipv4Addr::new(203, 0, 113, 5), port);
                 }
             }
             let cancelled = Arc::new(AtomicUsize::new(0));
@@ -4019,14 +4040,9 @@ pub(super) mod tests {
                 Ok(())
             };
             let ((survey, _), ()) = timeout_at(deadline.into(), async { tokio::try_join!(exchange, answer) }).await??;
-            let client = responders.join_next().await.context("missing STUN response")???;
-            for _ in 1..ready {
-                assert_eq!(responders.join_next().await.context("missing STUN response")???, client);
-            }
-            responders.shutdown().await;
+            let client = survey.retained.as_ref().context("missing observation socket")?.local_addr()?;
+            responders.check_first_clients(client)?;
             assert_eq!(survey.preparation.local, Ipv4Addr::LOCALHOST);
-            assert_eq!(survey.retained.as_ref().map(UdpSocket::local_addr).transpose()?,
-                Some(client));
             assert_eq!(cancelled.load(Ordering::SeqCst), 3 - ready);
             drop(survey);
             std::net::UdpSocket::bind(client)?;
@@ -4050,12 +4066,14 @@ pub(super) mod tests {
             }
         });
         let survey = observe(Exchange::fixture(Uuid::new_v4()), destinations, Default::default());
-        let ((_, observation, retained), first_client, second_client) = tokio::time::timeout(Duration::from_secs(7),
-            async { tokio::try_join!(survey, reply_with_mapping(first, 42000), reply_with_mapping(second, 42002)) },
-        ).await??;
+        let mut responders = MappingServers::default();
+        let public = Ipv4Addr::new(203, 0, 113, 5);
+        responders.serve(first, public, 42000);
+        responders.serve(second, public, 42002);
+        let (_, observation, retained) = tokio::time::timeout(Duration::from_secs(7), survey).await??;
         assert!(matches!(&observation, Observation::Irregular { observed_ports, .. } if observed_ports == &[42000, 42002]));
-        assert_eq!(second_client, first_client);
-        assert_eq!(retained.context("missing observation socket")?.local_addr()?, first_client);
+        let first_client = retained.context("missing observation socket")?.local_addr()?;
+        responders.check_first_clients(first_client)?;
         let mut buf = [0; 1024];
         let (_, silent_client) = tokio::time::timeout(Duration::from_secs(1), silent.recv_from(&mut buf)).await??;
         assert_eq!(silent_client, first_client);
@@ -4651,20 +4669,6 @@ pub(super) mod tests {
     #[tokio::test]
     async fn unusable_stun_replies_stay_out_of_classification_and_grace() -> Result<()> {
         let public = Ipv4Addr::new(203, 0, 113, 5);
-        let reply_once = |socket: UdpSocket, ip: Ipv4Addr, port: u16| async move {
-            let mut bytes = [0; 1024];
-            let (n, peer) = socket.recv_from(&mut bytes).await?;
-            let mut request = Message { raw: bytes[..n].to_vec(), ..Default::default() };
-            request.decode()?;
-            let mut response = Message::new();
-            response.build(&[
-                Box::new(BINDING_SUCCESS),
-                Box::new(request.transaction_id),
-                Box::new(XorMappedAddress { ip: ip.into(), port }),
-            ])?;
-            socket.send_to(&response.raw, peer).await?;
-            Ok::<_, anyhow::Error>(())
-        };
 
         // Only unusable replies: fail immediately without accepting or fabricating a zero sample.
         let mut addresses = Vec::new();
@@ -4673,7 +4677,7 @@ pub(super) mod tests {
             let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
             addresses.push(address);
-            responders.spawn(reply_once(socket, ip, port));
+            responders.spawn(async move { reply_mapping(&socket, ip, port, 0).await });
         }
         let pair = Uuid::new_v4();
         let result = tokio::time::timeout(
@@ -4694,10 +4698,10 @@ pub(super) mod tests {
         };
         let pair = Uuid::new_v4();
         // Three lost requests delay the usable reply until rtc-stun's 1800 ms attempt (> SURVEY_REPLY_GRACE).
-        let ((_, observation, retained), (), _) = tokio::time::timeout(Duration::from_secs(5), async {
+        let ((_, observation, retained), _, _) = tokio::time::timeout(Duration::from_secs(5), async {
             tokio::try_join!(
                 observe(Exchange::fixture(pair), stream::iter([bad_addr, delayed_addr]), Default::default()),
-                reply_once(bad, Ipv4Addr::new(10, 0, 0, 1), 42000),
+                reply_mapping(&bad, Ipv4Addr::new(10, 0, 0, 1), 42000, 0),
                 reply_after_retries(delayed, 42000, 3),
             )
         }).await??;

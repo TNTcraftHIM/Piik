@@ -110,6 +110,25 @@ it("matches the compiled Core wire contract for schemas built before WASM initia
   });
 });
 
+it("isolates future forwarding tasks and picture handshakes without masking broken known tasks", () => {
+  const decoder = new ChannelEventDecoder(), flowId = crypto.randomUUID(), exchangeId = crypto.randomUUID();
+  const file = ["room", { kind: "file", messageSeq: 1, attachmentId: crypto.randomUUID(), sourceId: crypto.randomUUID() }, flowId];
+  const linked = (checking: object, kind: string) => decode(decoder, {
+    type: "state", state: { ...snapshot(),
+      linkedForwarding: { appSessionId: flowId, limitSeq: 1, limit: null, wake: {}, admitted: [], screen: { granted: [flowId], checking } },
+      linkedOutputs: { bytes: [file, ["room", { kind }, flowId]] } },
+  });
+  expect(linked({ role: "future" }, "new_target")).toMatchObject({ state: {
+    linkedForwarding: { screen: { granted: [flowId], checking: null } }, linkedOutputs: { bytes: [file] },
+  } });
+  expect(() => linked({ role: "candidate" }, "new_target")).toThrow();
+  expect(() => linked({ role: "future" }, "watch")).toThrow();
+  expect(decode(decoder, { type: "signal", pairId: "pair", payload: {
+    picture: { state: "future", flowId, streamId: "next", exchangeId }, exchangeId, description: { type: "offer", sdp: "opaque" },
+  } })).toMatchObject({ payload: null });
+  expect(decode(decoder, { type: "state", state: snapshot() })).toHaveProperty("state.channel.id", "domain");
+});
+
 it("WASM reports unknown host input before its first projection and completes the following sync", async () => {
   const core = await import("../crates/browser/pkg/piik_browser.js");
   await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
@@ -122,8 +141,11 @@ it("WASM reports unknown host input before its first projection and completes th
     })));
     expect(dispatch({ type: "future_action" }, 1))
       .toEqual({ type: "host_unsupported", roomId: "room", bindingId, revision: 1 });
-    dispatch({ type: "sync" }, 2);
-    expect(JSON.parse(host.finish(undefined))).toMatchObject({ bindingId, revision: 2, projection: { summary: { id: "room" } } });
+    expect(dispatch({ type: "command", context: { connection: crypto.randomUUID(), sessionId: hostSessionId, now: 1000 },
+      command: { type: "report_watch_viewing", roomId: "room", id: crypto.randomUUID(), mode: "peer", state: "future" } }, 2))
+      .toEqual({ type: "host_unsupported", roomId: "room", bindingId, revision: 2 });
+    dispatch({ type: "sync" }, 3);
+    expect(JSON.parse(host.finish(undefined))).toMatchObject({ bindingId, revision: 3, projection: { summary: { id: "room" } } });
   } finally { host.free(); }
 });
 
