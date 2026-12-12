@@ -7,7 +7,7 @@ Written only by Antigravity on `review/antigravity`.
 
 Round 81 — Independent blind core audit at `aa450eea8` of single idle bystander retirement with overlapping private-room `Sync` replies, followed by read-only comparison against `fix/demo-refresh-301`.
 
-(Also noted `48988580633` finished `android-universal` in 14m53s alongside `linux-amd64`, `linux-arm64`, and `darwin-arm64`; only `darwin-amd64` remains in flight.)
+(Also noted `48988580633` finished **5/5 green**: `android-universal` 14m53s, `darwin-arm64` 14m26s, `darwin-amd64` 25m48s, `linux-amd64` 9m59s, `linux-arm64` 6m23s.)
 
 ---
 
@@ -67,7 +67,14 @@ When retiring session(s) `S` (`Command::Leave` at `lib.rs:674` and `expire()` at
   - `r.binding()` has an unapplied in-flight input (`applied_revision < revision`, in case a concurrent command admitted `s`), OR
   - any `s ∈ S` is `r`'s host, `service_transit`, in `r.known_sessions`, referenced as a `helper_session_id` in `r.projection().views`, or present in `r.projection().views.get(&s)` with `v.reads() || v.transit_endpoint.is_some()`.
   Send `HostAction::Sync` + `invalidate_scope()` **only** to those affected rooms.
-  - Checked `RoomHost` (`host/writer.rs:64-68,346-365,533`): retaining a retired unauthorized bystander inside an unaffected room's `authority.endpoints` until that room's next real input has no correctness/security effect — Domain rejects `session_expired` before `prepare_peer` (`channel.rs:1126-1140`), `readers_and_file_participants` checks `authorize(Read)`, and `dispatch` replaces `authority.endpoints` before `projection()`.
+  - **Important caveat for *non-hidden* rooms (`!summary.hidden`) via `finish_peer` (`host/writer.rs:300`) + `channel.rs:1595`:**
+    - For **hidden** private rooms (`summary.hidden == true`, which covers every guest room on Demo), `RoomRuntime::recipient` (`room.rs:473`) omits unauthorized sessions from `projection.views`, so skipping `Sync` entirely is 100% safe — `B` never appears in `projection.views` even on `finish_peer`.
+    - For **non-hidden** rooms (`!summary.hidden`), `RoomRuntime::recipient` emits an unauthorized `can: []` entry in `projection.views` for every session in `authority.endpoints`, and `accept_host` (`channel.rs:1595`) rejects `!endpoints.contains_key(recipient)` with `invalid_room_projection`. If a non-hidden room skips `Sync` on `B`'s retirement and later emits a `finish_peer` `projection_update` before receiving another `HostInput`, `channel.rs:1595` would reject it!
+    - **Clean combined rule:**
+      - **Hidden** rooms unaffected by `S`: skip both `Sync` and `invalidate_scope()` (0 messages, 0 churn).
+      - **Non-hidden** rooms where `S` had no active/readable/transit/helper role: send `Sync` with **`invalidate_projection = false`** (keeps `authority.endpoints` pruned for `finish_peer`, without triggering `invalidate_scope()`, `service_relay` flicker, sibling `reconcile` churn, `repair_input`, or broadcasts).
+      - **Affected** rooms (any `s ∈ S` was reader/participant/host/transit/helper/`known_sessions`, or `projection.is_none()`, or unapplied in-flight input): send `Sync` + `invalidate_scope()` as today.
+  - **Extra collateral-damage detail verified in `shared_screen.rs:88-94` & `transport.rs:143-160`:** When $R_1$ runs `reconcile(now)` while sibling $R_2$ still has `!routes_current()`, a cross-room delegated `Extra::Checking { lease, reference: Some(ref), .. }` whose `reference` lives in $R_2$ is falsely rejected with `CapacityUnavailable` (`shared_screen.rs:88-94`), and pending room discovery edges downgraded to `Interest::Idle` can be cancelled by `grow_idle` (`transport.rs:143-160`). Scoping invalidation at the source prevents both.
   - **Result for an idle bystander expiring across $R$ active private rooms:** **0** `HostInput(Sync)`, **0** `invalidate_scope()`, **0** `service_relay` flicker, **0** `Interest::Room`/`TransitMode::Required`/`repairs`/`shared_screen` churn, **0** spurious `repair_input` `Sync`s, and **0** post-sync broadcasts.
 - **Minimal variant (if you want every room's `authority.endpoints` pruned immediately on every retirement):**
   Still send `Sync` to all rooms, but call `binding.invalidate_scope()` **only** on affected rooms above (unaffected rooms run `invalidate_projection = false`, just like `disconnect` at `lib.rs:702`). Unaffected active rooms keep `routes_current() && scope_current()` true, so `transports` never churns, `graph_changed` stays `false`, and existing `unchanged_projection` suppresses all broadcasts without needing `HostStateChange::ServiceRelay` for bystander expiry (still pays $R$ `HostInput`/`HostOutput` messages, which the preferred option avoids).
