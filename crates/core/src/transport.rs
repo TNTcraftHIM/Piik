@@ -611,10 +611,6 @@ impl TransportBook {
             .is_some_and(|pair| pair.confirmed_for(key, identity))
     }
 
-    pub(crate) fn recovering(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
-        self.pairs.get(&key).is_some_and(|pair| pair.recovering_for(key, identity))
-    }
-
     pub(crate) fn confirmed_pairs<'a>(
         &'a self,
         identity: &'a crate::identity::Identity,

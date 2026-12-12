@@ -2203,8 +2203,10 @@ fn presence_follows_current_read_access_across_devices_and_directory_queries() {
 #[test]
 fn only_losing_a_confirmed_pair_delays_a_pending_voice_publication() {
     use piik_core::wire::Request;
-    for (participating, confirmed, replace) in [
-        (false, true, false), (true, true, false), (false, true, true), (true, true, true), (true, false, false),
+    for (participating, confirmed, replace, fail) in [
+        (false, true, false, false), (true, true, false, false),
+        (false, true, true, false), (true, true, true, false),
+        (true, false, false, false), (false, true, false, true), (true, true, false, true),
     ] {
         let mut net = core();
         let [writer, listener, visitor] = [(); 3].map(|_| Uuid::new_v4());
@@ -2239,6 +2241,12 @@ fn only_losing_a_confirmed_pair_delays_a_pending_voice_publication() {
         } else {
             net.authority.disconnect(socket, 102)
         };
+        if fail {
+            let failed = json!({"type":"link_state","pairId":pair,"state":"failed"});
+            let loss = net.authority.handle(writer, Request::parse(&failed.to_string()).unwrap(), 102);
+            assert!(!loss.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
+            covering.events.extend(loss.events);
+        }
         // Only the writer's next turn is pending. Deliver the connection state in order.
         let (inputs, events) = covering.events.into_iter().partition(|(_, event)| matches!(event, Event::HostInput { .. }));
         net.deliver(Effects { events, ..Default::default() });
@@ -2248,12 +2256,13 @@ fn only_losing_a_confirmed_pair_delays_a_pending_voice_publication() {
         let answers = |effects: &Effects| effects.events.iter().filter(|(to, event)| {
             *to == writer && matches!(event, Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "publish")
         }).count();
-        assert!(!early.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })));
+        assert!(!early.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })),
+            "participating={participating} confirmed={confirmed} replace={replace} fail={fail}");
         assert_eq!((answers(&early), answers(&settled)), if participating && confirmed { (0, 1) } else { (1, 0) },
             "participating={participating} confirmed={confirmed} replace={replace}");
         let state = net.state(writer);
         assert!(state.publications.iter().any(|p| p.id == publication));
-        assert_eq!(state.pairs.iter().any(|pair| !pair.outgoing.is_empty()), confirmed && !participating);
+        assert_eq!(state.pairs.iter().any(|pair| !pair.outgoing.is_empty()), confirmed && !participating && !fail);
     }
 }
 

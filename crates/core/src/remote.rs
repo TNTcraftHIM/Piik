@@ -132,7 +132,8 @@ impl Binding {
         let retired = |peer| self.connection_updates.get(&peer).is_some_and(|&update| revision < update);
         projection.flows.iter().map(|flow| pair(flow.sender, flow.receiver))
             .chain(projection.byte_pairs())
-            .any(|edge| (retired(edge.0) || retired(edge.1)) && transports.recovering(edge, identity))
+            // A late failure report can remove the old pair before the writer answers.
+            .any(|edge| (retired(edge.0) || retired(edge.1)) && !transports.is_confirmed(edge, identity))
     }
 
     /// The input at this revision asked for a read policy that no output has covered yet.

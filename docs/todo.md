@@ -11,16 +11,18 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 - [ ] **Room communication under load.** Monitor invitation, creation and
   voice alongside a running share. Separate server queue age, host response,
-  media negotiation and actual playback. Exercise a busy shared room on a
-  slow connection as well as independent private rooms. Preserve grants and
-  message order when reducing repeated work.
+  media negotiation and actual playback. Reduce repeated member data on
+  voice updates without losing any permission change, reply or empty-list
+  clear. Test slow receivers separately from a paused lightweight host.
+- [ ] **Room recovery.** Exercise a linked App leaving or changing its
+  forwarding limit during entry, and a policy change during a writer
+  rebind. Keep unrelated rooms out of these updates. Check selection
+  and withdrawal of a video source across provider reconnection.
 - [ ] **Concurrent media setup.** Verify the first simultaneous audio-only
   and video-only offers on an established data connection. Chromium can
   reject conflicting RTP extension assignments. Recheck on mixed App and
   Browser peers without removing congestion feedback.
-- [ ] **Distribution.** Verify the Linux ARM64 Server package and container
-  publication on the next complete build. Check all downloads against
-  the published manifest. Retry the mirror with the original artifacts
+- [ ] **Distribution.** Retry the mirror with the original artifacts
   after its Git synchronization. Ending 2.x maintenance is not decided.
 
 ### Engineering and delivery
@@ -288,7 +290,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
-  on the affected network.
+  on the affected network. For error 1033 after sharing starts, correlate
+  the connector's last registration and exit with capture and room state.
   Field-test the shared creation retry backoff and establish the cause of
   frequent Quick Tunnel HTTP 429s on the reporting networks.
   Prepare matching final 2.x packages for the next maintenance release, including
@@ -657,7 +660,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   the affected person and scope and distinguish it from hiding an offline row.
 - [ ] **Channel navigation.** Check that Windows users can find the launcher
   from a friend's channel and can tell which activities end when leaving.
-  Test with an active voice call and a room hosted by the App.
+  Test with an active voice call and a room hosted by the App. Include an
+  already open channel-details window and Windows text scaling.
 - [ ] **Demo lifetime.** Decide when a guest-created room should expire after
   its host leaves. Keep transient reconnects distinct from leaving, and check
   what guest profiles are visible outside shared rooms. Channel records and
