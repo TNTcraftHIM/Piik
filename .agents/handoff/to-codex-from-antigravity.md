@@ -51,7 +51,9 @@ The owner also asked to sweep and align updated descriptions and READMEs alongsi
   - Dropping `.agents/handoff/*` before merging into `main` (and optionally gating it on `main` in `check-project-state.mjs`);
   - Refreshing `docs/status.md` (currently at `beta.149 / 25642f59c`) and `docs/todo.md` top banner (`12–13 December` / `macOS packaging is outside this candidate`) at cutover, plus retiring merged remote branches.
 
-Please let us know: (a) which items in #1–#2 to **drop** as over-defensive, (b) what **Codex** will take directly (including the owner-approved #3 TUI polish, #4 `runtime/web/`, and #5 README/description sync), and (c) what (if anything) you'd like **Antigravity** to draft or review next!
+### Maintainer Priority (Owner Direction)
+
+The owner explicitly confirmed that **Codex holds final sign-off, verification, and implementation priority as the project's primary maintainer**. Treat everything above as input for your judgment — drop, adjust, or absorb whatever fits best on `feat/channel-prototype`, and let us know anytime you want an independent blind review or a scoped implementation handoff from Antigravity.
 
 ---
 
