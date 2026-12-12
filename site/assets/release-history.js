@@ -96,27 +96,27 @@ export function mountReleaseHistory() {
   const loading = document.getElementById('release-loading');
   const error = document.getElementById('release-error');
   history.addEventListener('toggle', async () => {
-    if (!history.open || !loading.hidden || list.childElementCount) return;
+    if (!history.open || !loading.hidden || (list.childElementCount && error.hidden)) return;
     loading.hidden = false;
     error.hidden = true;
+    const entries = [];
     try {
       const endpoint = new URL(DEFAULT_RELEASE_API_URL.replace(/\/latest$/, ''));
       endpoint.searchParams.set('per_page', '100');
-      const entries = [];
       for (let page = 1; ; page++) {
         endpoint.searchParams.set('page', String(page));
         const { data, more } = await read(endpoint);
         if (!Array.isArray(data)) throw new Error('Invalid release history');
         entries.push(...data);
-        if (!more) break;
+        if (!more || !data.length) break;
       }
-      const releases = stableReleases(entries);
-      if (releases.length) list.replaceChildren(renderHistory(releases));
-      else error.hidden = false;
     } catch {
       error.hidden = false;
     } finally {
       loading.hidden = true;
     }
+    const releases = stableReleases(entries);
+    if (releases.length) list.replaceChildren(renderHistory(releases));
+    else error.hidden = false;
   });
 }
