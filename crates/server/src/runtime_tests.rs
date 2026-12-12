@@ -3889,6 +3889,21 @@ async fn hosted_creation_waits_for_the_room_writer() {
     assert_eq!(reply, json!({"type":"error","code":"room_busy"}));
 }
 
+fn seed_offline_hosted_room(domain: &Domain, id: &str) {
+    let mut hub = domain.hub.lock().unwrap();
+    let writer = Endpoint::join(&mut hub, "owner");
+    hub.authority.set_room_writer(piik_core::host::ServiceEndpoint {
+        session_id: writer.session, connection_id: writer.id,
+    }).unwrap();
+    let policy = RoomState::new(id.into(), "Offline".into(), Default::default(), writer.user,
+        piik_core::wire::RoomAccess::Public, false, None).unwrap();
+    writer.request(&mut hub, json!({"type":"admit_room","room":piik_core::host::RoomSummary::from_policy(&policy)}));
+    assert_eq!(hub.authority.offline_hosted_creator(id), Some(writer.user));
+    let effects = hub.authority.disconnect(writer.id, now());
+    hub.apply(effects);
+    hub.clients.remove(&writer.id);
+}
+
 #[tokio::test]
 async fn hosted_creation_reservation_follows_writer_outcome() {
     use piik_native::{hosted_room::HostedRoom, session::HostCommand};
@@ -3927,11 +3942,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
     }
     {
         let room_id = "offline-delete";
-        let policy = RoomState::new(room_id.into(), "Offline".into(), Default::default(), owner.user,
-            piik_core::wire::RoomAccess::Public, false, None).unwrap();
-        owner.request(&mut domain.hub.lock().unwrap(), json!({
-            "type":"admit_room","room":piik_core::host::RoomSummary::from_policy(&policy)
-        }));
+        seed_offline_hosted_room(&domain, room_id);
         owner.drain();
         let request = Request::parse(&json!({"type":"delete_room","roomId":room_id,"deleteData":true,"requestId":"delete"}).to_string()).unwrap();
         let mut deleting = Box::pin(delete_room(&domain, owner.id, request, room_id.into()));
@@ -4479,14 +4490,19 @@ async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pendi
     domain.set_room_commands(Some(writer));
     let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
     let room_id = "offline-delete";
-    let policy = RoomState::new(
-        room_id.into(), "Offline".into(), Default::default(), owner.user,
-        piik_core::wire::RoomAccess::Public, false, None,
-    ).unwrap();
-    owner.request(&mut domain.hub.lock().unwrap(), json!({
-        "type": "admit_room", "room": piik_core::host::RoomSummary::from_policy(&policy)
-    }));
+    seed_offline_hosted_room(&domain, room_id);
     owner.drain();
+    let before_deletion = domain.hub.lock().unwrap().authority.export_backup();
+    // Even a channel owner's UI is a different connection from its assigned writer.
+    let policy = RoomState::new(room_id.into(), "Offline".into(), Default::default(), owner.user,
+        piik_core::wire::RoomAccess::Public, false, None).unwrap();
+    for command in [
+        json!({"type":"admit_room","room":piik_core::host::RoomSummary::from_policy(&policy),"requestId":"claim"}),
+        json!({"type":"accept_room_installation","roomId":room_id,"installation":Uuid::new_v4(),"requestId":"claim"}),
+    ] {
+        owner.request(&mut domain.hub.lock().unwrap(), command);
+        assert!(owner.drain().iter().any(|e| e["requestId"] == "claim" && e["result"]["code"] == "forbidden"));
+    }
 
     let request = Request::parse(&json!({
         "type": "delete_room", "roomId": room_id, "deleteData": true, "requestId": "delete-stale"
@@ -4503,14 +4519,14 @@ async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pendi
     };
     assert_eq!((id.as_str(), creator), (room_id, owner.user));
 
-    // Export the backup carrying the same owner key and the same pending hosted deletion,
-    // then restore it while the pre-restore deletion settlement is still in flight.
+    // The directory predates deletion, but the outstanding file operation is local.
     let backup = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
     assert_eq!(
         serde_json::to_value(&backup).unwrap()["state"]["pendingRoomDeletions"][room_id],
         json!(owner.user),
     );
-    domain.restore(backup, &owner.credential).unwrap();
+    domain.restore(before_deletion, &owner.credential).unwrap();
+    assert!(!domain.hub.lock().unwrap().authority.is_room_creator(room_id, owner.user));
 
     // Completing the stale pre-restore writer reply must not clear the restored backup's pending deletion.
     result.send(true).unwrap();
@@ -4543,6 +4559,16 @@ async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pendi
         serde_json::to_value(&persisted).unwrap()["state"]["pendingRoomDeletions"][room_id],
         json!(owner_user),
     );
+    // Replaying an older directory cannot recreate a deletion already settled on this volume.
+    let owner = {
+        let mut hub = reopened.hub.lock().unwrap();
+        let owner = Endpoint::join(&mut hub, "owner");
+        hub.authority.finish_hosted_deletion(room_id);
+        hub.storage.save_header(&hub.authority).unwrap();
+        owner
+    };
+    reopened.restore(backup, &owner.credential).unwrap();
+    assert_eq!(reopened.hub.lock().unwrap().authority.offline_hosted_creator(room_id), None);
 }
 
 #[tokio::test]
@@ -4558,13 +4584,7 @@ async fn stale_hosted_creation_settlement_after_restore_does_not_mutate_restored
     domain.set_room_commands(Some(writer));
     let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
     let preserved_room = "preserved-after-restore";
-    let policy = RoomState::new(
-        preserved_room.into(), "Preserved".into(), Default::default(), owner.user,
-        piik_core::wire::RoomAccess::Public, false, None,
-    ).unwrap();
-    owner.request(&mut domain.hub.lock().unwrap(), json!({
-        "type": "admit_room", "room": piik_core::host::RoomSummary::from_policy(&policy)
-    }));
+    seed_offline_hosted_room(&domain, preserved_room);
     owner.drain();
     let backup = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
 
@@ -4607,6 +4627,8 @@ async fn serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_
     ).unwrap();
     let (writer, mut commands) = mpsc::channel(1);
     domain.set_room_commands(Some(writer));
+    let room_id = "drain-room";
+    seed_offline_hosted_room(&domain, room_id);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();
@@ -4616,24 +4638,7 @@ async fn serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_
 
     let (mut socket, _session, state) = connect(address, "owner", "Owner").await;
     let owner_user = state.channel.owner_id.unwrap();
-    let room_id = "drain-room";
-    let policy = RoomState::new(
-        room_id.into(), "Drain".into(), Default::default(), owner_user,
-        piik_core::wire::RoomAccess::Public, false, None,
-    ).unwrap();
-    socket.send(Message::Text(json!({
-        "type": "admit_room",
-        "room": piik_core::host::RoomSummary::from_policy(&policy)
-    }).to_string().into())).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if matches!(event(&mut socket).await, Event::State { state }
-                if state.channel.rooms.iter().any(|room| room.id == room_id))
-            {
-                break;
-            }
-        }
-    }).await.unwrap();
+    assert!(state.channel.rooms.iter().any(|room| room.id == room_id));
 
     socket.send(Message::Text(json!({
         "type": "delete_room", "roomId": room_id, "deleteData": true, "requestId": "delete-drain"

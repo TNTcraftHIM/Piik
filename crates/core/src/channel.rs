@@ -199,6 +199,10 @@ impl Channel {
         (self.id, self.identity.owner_id)
     }
 
+    pub(crate) fn assigned_writer(&self, session: Uuid, connection: Uuid) -> bool {
+        self.room_writer == Some(crate::host::ServiceEndpoint { session_id: session, connection_id: connection })
+    }
+
     pub fn new(owner_key: String, ice_servers: Vec<Value>) -> Self {
         let identity = Identity::new(owner_key);
         Self {
@@ -856,13 +860,7 @@ impl Channel {
             .member(self.identity.sessions[&session].user_id)?;
         let assigned = match self.hosting_mode {
             HostingMode::Lightweight => summary.creator_id == member.user_id,
-            HostingMode::Hosted => {
-                self.room_writer
-                    == Some(crate::host::ServiceEndpoint {
-                        session_id: session,
-                        connection_id: connection,
-                    })
-            }
+            HostingMode::Hosted => self.assigned_writer(session, connection),
         };
         if !assigned {
             return Err("forbidden");
@@ -1018,7 +1016,9 @@ impl Channel {
     ) -> Result<Vec<RetiredRoomReply>, &'static str> {
         let room = self.remote.get(id).ok_or("room_not_in_domain")?;
         if room.summary().creator_id != creator { return Err("forbidden"); }
-        self.check_room_policy(room.summary())?;
+        // The directory can still describe the replaced copy. Admission and
+        // registration check the incoming settings against the current policy.
+        self.check_room_creator(creator)?;
         if installation.is_nil() { return Err("invalid_room_installation"); }
         let room = self.remote.get_mut(id).unwrap();
         if room.installation == Some(installation) { return Ok(Vec::new()); }
@@ -1288,7 +1288,9 @@ impl Channel {
             }
             Command::RevokeRoomAccess { user_id, .. } => HostAction::Revoke {
                 context,
-                target: self.identity.member(user_id)?,
+                // A restored directory may predate the grant. Only the actor
+                // needs a current account to remove a grant from room storage.
+                target: crate::identity::Member { user_id },
             },
             Command::FlowState {
                 flow_id,
@@ -2336,7 +2338,8 @@ impl DomainStateHeader {
                     || self.restorable_rooms.contains_key(id)
             })
             || self.restorable_rooms.iter().any(|(id, creator)| {
-                !valid_id(id)
+                self.hosting_mode != HostingMode::Lightweight
+                    || !valid_id(id)
                     || creator.is_nil()
                     || *creator == self.owner_id
                     || self.hosted_rooms.contains_key(id)

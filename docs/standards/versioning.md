@@ -168,6 +168,11 @@ effects must be understood. Refuse an affected request as unsupported or treat
 its record as unknown. Omission preserves baseline state semantics and the
 action's constraints. Invalid contents still fail validation for their known form.
 
+An unfamiliar forwarding check leaves existing grants unchanged. A reader
+ignores only the unfamiliar byte target. A picture signal and its SDP form
+one exchange, so a receiver skips both when the picture state is unknown.
+Unsupported viewing reports and check answers fail only their request.
+
 Closed baseline choices are those a reader cannot skip: publication classes,
 which determine authorization, subscriptions and forwarding budgets; the
 Domain's rules for hosting, room creation and access, which remain effective in

@@ -14554,7 +14554,7 @@ test("backup failures preserve operation error copy and allow the next valid arc
   await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
   const metadata: backupArchive.BackupMetadata = { kind: "room_copy", version: 2, authors: {}, retainedFiles: [] };
-  const unsupported = { ...metadata, version: 999 } as unknown as typeof metadata;
+  const unsupported = { ...metadata, version: 999, futureField: true } as unknown as typeof metadata;
   const zip = await import("@zip.js/zip.js/lib/zip-core-native.js");
   const writer = new zip.ZipWriter(new zip.BlobWriter("application/zip"), { useWebWorkers: false, compressionMethod: 0, level: 0 });
   await writer.add("manifest.json", new zip.TextReader(JSON.stringify(unsupported)));
@@ -20997,6 +20997,77 @@ test("hosted room copy waits for the server's new room and restores originals un
     expect(cache).toHaveBeenCalledWith(created.id, [{ key: { roomId: created.id, messageSeq: 7, attachmentId: retained.attachment.id },
       attachment: retained.attachment, file: original }]);
   } finally { session.close(); }
+});
+
+test("the channel operator restores an offline lightweight Server room at its existing writer", async () => {
+  const { session, socket, state, metadata, stage } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
+  state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
+  socket.receive({ type: "state", state });
+  const archive = new Blob(["history only"]);
+  vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValue({ metadata, archive, contents: new Map() });
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ sessionId: crypto.randomUUID(), roomIds: [], unavailable: [{ roomId: "first", reason: "installation_mismatch" }] }))
+    .mockResolvedValueOnce(Response.json({ error: "room_restored_connection_failed" }, { status: 409 }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await expect(page.channel.restoreRoomBackup(new Blob(), "first")).rejects.toThrow("room_restored_connection_failed");
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/channel/hosting?room=first", "/channel/rooms/first/backup"]);
+    expect(fetch.mock.calls[1][1].body).toBe(archive);
+    expect(stage.replace).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+test.each(["offline", "missing", "live"] as const)("hosted backup on a new browser verifies its creator and restores only an offline directory entry (%s)", async status => {
+  const { session, socket, state, metadata, stage } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
+  const creator = { id: "archived-user", name: "Original", version: profileVersion };
+  const original = { ...state.channel.rooms[0], creatorId: creator.id, reading: false, participantSessionIds: [],
+    delivery: { hostSessionId: "site-service", bindingId: "restored-binding" } };
+  state.channel.hostingMode = "hosted";
+  state.channel.ownerId = "another-user";
+  state.channel.rooms = [];
+  socket.receive({ type: "state", state });
+  metadata.policy.creatorId = creator.id;
+  Object.assign(metadata, { ownCredential: { userId: creator.id, credential: "archived-credential" } });
+  const archive = new Blob(["verified history"]);
+  vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValue({ metadata, archive, contents: new Map() });
+  vi.spyOn(ChannelConversation.prototype, "send").mockResolvedValue(undefined);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ domainId: metadata.domainId, user: { ...creator, avatar: null } }))
+    .mockResolvedValueOnce(Response.json({ room: original }));
+  vi.stubGlobal("fetch", fetch);
+  vi.spyOn(ChannelAttachments.prototype, "restoreRetained").mockResolvedValue(true);
+  try {
+    const restored = page.channel.restoreRoomBackup(new Blob()).catch(error => error);
+    await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
+    const admission = ChannelSocket.current;
+    await admission.onopen?.();
+    expect(admission.sent.find(command => command.type === "join")).toMatchObject({ credential: "archived-credential" });
+    const offline = { ...original, available: false, delivery: undefined, reading: false, participantSessionIds: [] };
+    const admitted = { ...state, users: [creator], sessions: [{ id: "new-endpoint", userId: creator.id, online: true, ...PRODUCT_VERSION },
+      { id: "site-service", userId: "another-user", online: true, ...PRODUCT_VERSION }],
+      channel: { ...state.channel, rooms: status === "missing" ? [] : [status === "offline" ? offline : original] } };
+    admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "accepted-credential", sessionId: "new-endpoint", state: admitted });
+    if (status === "offline") {
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      const [path, options] = fetch.mock.calls[1];
+      expect(path).toBe("/channel/rooms/first/backup");
+      expect(options.body).toBe(archive);
+      expect(options.headers.get("Authorization")).toBe("Bearer accepted-credential");
+      admission.receive({ type: "state", state: { ...admitted, channel: { ...admitted.channel, rooms: [original] } } });
+      const browse = () => admission.sent.find(command => command.type === "browse" && command.roomId === "first");
+      await vi.waitFor(() => expect(browse()).toBeDefined());
+      admission.receive({ type: "reply", requestId: browse()!.requestId, result: { type: "done" } });
+      expect(await restored).toEqual({ roomId: "first", cached: true });
+      expect(localStorage.getItem("piik.channel.credential")).toBe("accepted-credential");
+    } else {
+      expect(await restored).toEqual(new Error(status === "live" ? "room_host_conflict" : "backup_room_not_admitted"));
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
+    }
+    expect(stage.replace).not.toHaveBeenCalled();
+  } finally { await page.close(); }
 });
 
 test("hosted room archives use the room creator credential independently of App and domain ownership", async () => {

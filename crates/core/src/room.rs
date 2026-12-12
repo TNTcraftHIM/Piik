@@ -39,7 +39,7 @@ struct Activity {
     handoffs: Vec<SourceHandoff>,
     reading: bool,
     file_observation: Option<FileObservation>,
-    watch_subscriptions: BTreeMap<Uuid, (crate::wire::WatchMode, crate::wire::WatchViewing)>,
+    watch_subscriptions: BTreeMap<Uuid, (crate::wire::WatchMode, crate::wire::WatchViewingState)>,
     watching: BTreeSet<Uuid>,
     voice: Option<VoiceInfo>,
     relay_capacity: Option<u32>,
@@ -549,7 +549,7 @@ impl RoomRuntime {
                         .filter(|(_, view)| view.reads())
                         .filter_map(|(session, _)| {
                             let (_, state) = self.activity.get(session)?.watch_subscriptions.get(id)?;
-                            Some(crate::wire::WatchViewer { session_id: *session, state: (*state).into() })
+                            Some(crate::wire::WatchViewer { session_id: *session, state: state.clone() })
                         })
                         .collect(),
                 })
@@ -1227,7 +1227,7 @@ impl RoomRuntime {
             .collect()
     }
     pub(crate) fn report_watch_viewing(&mut self, member: Member, session: Uuid, id: Uuid,
-        mode: crate::wire::WatchMode, state: crate::wire::WatchViewing) -> Result<(), &'static str> {
+        mode: crate::wire::WatchMode, state: crate::wire::WatchViewingState) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
         let (_, observed) = self.activity.get_mut(&session)
             .and_then(|activity| activity.watch_subscriptions.get_mut(&id))
@@ -1253,9 +1253,9 @@ impl RoomRuntime {
                     .watch_subscriptions
                     .entry(id)
                     .and_modify(|subscription| {
-                        if subscription.0 != mode { *subscription = (mode, crate::wire::WatchViewing::Joined); }
+                        if subscription.0 != mode { *subscription = (mode, crate::wire::WatchViewingState::Joined); }
                     })
-                    .or_insert((mode, crate::wire::WatchViewing::Joined));
+                    .or_insert((mode, crate::wire::WatchViewingState::Joined));
             }
         } else if let Some(activity) = self.activity.get_mut(&session) {
             activity.watch_subscriptions.remove(&id);

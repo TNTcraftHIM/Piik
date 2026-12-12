@@ -508,8 +508,11 @@ this first model.
 Explicit creation asks the domain for a fresh room ID and creator binding before
 the hosting runtime saves its policy. Host registration only binds an existing
 directory entry; automatic recovery cannot recreate a removed room. Explicit
-backup import may restore an absent entry after authenticating as that room's
-creator. An archive's identifiers alone do not grant that authority.
+backup import on a lightweight channel may restore an absent entry after
+authenticating as that room's creator and checking the directory's admission
+policy. Server-hosted recovery from another browser requires an existing
+offline entry and the authenticated creator. Only the assigned Server writer
+can register a hosted copy. An archive's identifiers alone grant no authority.
 
 The directory records the accepted installation using the room's existing history
 lineage. First registration completes the creator's creation reservation; later
@@ -622,7 +625,13 @@ files without registering them under the new authority. A restored directory kee
 the last locally accepted installation for the same channel, owner, room and
 creator. An archive cannot authorize a previous installation. Without a current
 match the room stays offline until its creator explicitly restores a room backup.
-A directory summary cannot recreate missing room data.
+A directory summary cannot recreate missing room data. A pending deletion
+belongs to the volume that started it. Import cannot replay an archived
+deletion, cancel a local one or re-admit the room during cleanup. If the
+destination cannot keep a pending deletion under its current owner, finish
+that operation before replacing the directory. Restoring channel settings
+does restore the channel creation policy and member list. A room owner can
+revoke a grant even when the restored member list predates that account.
 
 Storage commit, Domain acceptance and renewed connectivity have separate outcomes.
 A locally committed room restore without confirmed Domain acceptance reports that

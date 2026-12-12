@@ -1117,6 +1117,14 @@ fn render(
             }
             lines.push(format!("    {}", style.url(&url)));
         }
+        if channel_ready {
+            if let Some(fingerprint) = state["localCertificate"]["sha256Fingerprint"].as_str() {
+                for part in wrap_text("Certificate SHA-256 / 证书指纹", label_limit) {
+                    lines.push(format!("  {}", style.dim(&part)));
+                }
+                lines.push(format!("    {}", clean(fingerprint)));
+            }
+        }
     }
 
     lines.push(String::new());
@@ -1232,6 +1240,7 @@ mod tests {
         });
         let lan_view = render(&lan, QuitImpact::default(), None, None, 64, false);
         assert!(lan_view.contains("LAN address / 局域网地址\n    https://192.168.1.42:8787"));
+        assert!(lan_view.contains("Certificate SHA-256 / 证书指纹\n    AA:BB"));
 
         let retrying_a = json!({
             "target": "http://127.0.0.1:8787/#piik-app=1",

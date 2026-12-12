@@ -1,5 +1,5 @@
 use piik_core::{
-    backup::PersistedMessage,
+    backup::{Metadata, PersistedMessage},
     byte_delivery::{self, ByteEffect, BytePlan, ByteReply},
     conversation::{
         self, ConversationAddress, ConversationReply, ConversationPacket,
@@ -41,8 +41,7 @@ pub fn create_room_policy(input: &str) -> Result<String, JsValue> {
 
 #[wasm_bindgen]
 pub fn backup_metadata(input: &str) -> Result<String, JsValue> {
-    let metadata = parse_backup::<piik_core::backup::Metadata>(input)?;
-    metadata.validate().map_err(error)?;
+    let metadata = Metadata::parse(input.as_bytes()).map_err(error)?;
     encode(&metadata)
 }
 
@@ -53,7 +52,7 @@ pub struct DomainArchiveCheck(piik_core::backup::DomainArchiveCheck);
 impl DomainArchiveCheck {
     #[wasm_bindgen(constructor)]
     pub fn new(metadata: &str) -> Result<Self, JsValue> {
-        let piik_core::backup::Metadata::Domain(metadata) = parse_backup(metadata)? else {
+        let Metadata::Domain(metadata) = Metadata::parse(metadata.as_bytes()).map_err(error)? else {
             return Err(error("invalid_backup_kind"));
         };
         Ok(Self(
@@ -91,8 +90,8 @@ pub struct BackupHistoryImport(piik_core::backup::HistoryImport);
 impl BackupHistoryImport {
     #[wasm_bindgen(constructor)]
     pub fn new(metadata: &str) -> Result<Self, JsValue> {
-        use piik_core::backup::{HistoryImport, Metadata};
-        let history = match parse_backup(metadata)? {
+        use piik_core::backup::HistoryImport;
+        let history = match Metadata::parse(metadata.as_bytes()).map_err(error)? {
             Metadata::Room(metadata) => HistoryImport::new(&metadata),
             Metadata::RoomCopy(metadata) => HistoryImport::copy(&metadata),
             Metadata::Domain(_) => return Err(error("invalid_backup_kind")),
@@ -118,7 +117,7 @@ pub struct CopyHistoryImport(piik_core::backup::CopyHistoryImport);
 impl CopyHistoryImport {
     #[wasm_bindgen(constructor)]
     pub fn new(metadata: &str) -> Result<Self, JsValue> {
-        let piik_core::backup::Metadata::RoomCopy(metadata) = parse_backup(metadata)?
+        let Metadata::RoomCopy(metadata) = Metadata::parse(metadata.as_bytes()).map_err(error)?
         else {
             return Err(error("invalid_backup_kind"));
         };

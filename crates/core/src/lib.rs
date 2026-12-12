@@ -174,13 +174,23 @@ impl Authority {
 
     /// Restoring a directory cannot authorize an older copy of a room.
     /// An unknown copy needs the creator's explicit room restore.
-    pub fn retain_room_installations_from(&mut self, current: &Self) {
+    pub fn retain_room_storage_from(&mut self, current: &Self) -> Result<(), &'static str> {
         let same_channel = self.identity() == current.identity();
+        // File deletion belongs to the volume. Never replay it from a portable archive
+        // or lose track of an unfinished local deletion by installing an older directory.
+        let pending = &current.channel.pending_room_deletions;
+        if !pending.is_empty() && (!same_channel || self.hosting_mode() != wire::HostingMode::Hosted
+            || pending.values().any(|creator| !self.channel.identity.users.contains_key(creator))) {
+            return Err("room_busy");
+        }
+        self.channel.pending_room_deletions.clone_from(pending);
+        self.channel.remote.retain(|id, _| !pending.contains_key(id));
         for (id, room) in &mut self.channel.remote {
             room.installation = current.channel.remote.get(id)
                 .filter(|known| same_channel && known.summary().creator_id == room.summary().creator_id)
                 .and_then(|known| known.installation);
         }
+        Ok(())
     }
 
     /// Seed a newly opened domain before admitting its first connection.
@@ -467,6 +477,13 @@ impl Authority {
                     }
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
                 }
+                return effects;
+            }
+            Command::AdmitRoom { .. } | Command::AcceptRoomInstallation { .. }
+                if self.hosting_mode() == wire::HostingMode::Hosted
+                    && !self.channel.assigned_writer(session_id, connection) =>
+            {
+                Self::error(connection, request.request_id, "forbidden", &mut effects);
                 return effects;
             }
             Command::AdmitRoom { room } => {

@@ -644,6 +644,21 @@ fn installation_refused(effects: Effects) {
 }
 
 #[test]
+fn a_room_owner_can_revoke_a_grant_that_outlived_the_channel_account() {
+    let mut site = RoomNetwork::new();
+    let creator = Uuid::new_v4();
+    admit(&mut site, creator, json!({"type":"join","name":"Creator"}));
+    let id = room(&mut site, creator, "private", true);
+    let mut policy = site.policy(&id);
+    let former = Uuid::new_v4();
+    policy.grants.insert(former);
+    site.restore_room(creator, policy);
+    assert!(site.policy(&id).reads(former));
+    command(&mut site, creator, json!({"type":"revoke_room_access","roomId":id,"userId":former}));
+    assert!(!site.policy(&id).reads(former));
+}
+
+#[test]
 fn a_superseded_copy_stays_refused_while_the_accepted_one_reopens_across_a_restart() {
     let mut site = RoomNetwork::new();
     let creator = Uuid::new_v4();

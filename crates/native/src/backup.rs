@@ -139,8 +139,7 @@ fn read_archive<R: Read + Seek>(input: R, copy_submission: bool) -> Result<(ZipA
     if zip.has_duplicate_names() {
         bail!("invalid_backup_entries");
     }
-    let metadata: Metadata = serde_json::from_slice(&read_record(zip.by_name(MANIFEST)?)?)?;
-    metadata.validate().map_err(anyhow::Error::msg)?;
+    let metadata = Metadata::parse(&read_record(zip.by_name(MANIFEST)?)?).map_err(anyhow::Error::msg)?;
     let mut expected = BTreeSet::from([MANIFEST.to_owned()]);
     if copy_submission {
         expected.insert(SETTINGS.into());
@@ -329,6 +328,21 @@ mod tests {
         }
         zip.finish().unwrap();
         bytes
+    }
+
+    #[test]
+    fn archive_reports_format_before_strict_fields_without_echoing_input() {
+        for (manifest, code) in [
+            (r#"{"kind":"domain","version":5,"privateField":1}"#, "unsupported_backup_version"),
+            (r#"{"kind":"room","version":5,"privateField":1}"#, "unsupported_backup_version"),
+            (r#"{"kind":"privateKind","version":1}"#, "unsupported_backup_version"),
+            (r#"{"kind":"room_copy","version":2,"authors":{},"retainedFiles":[],"privateField":1}"#, "invalid_backup"),
+            (r#"{"kind":"room","version":"privateValue"}"#, "invalid_backup"),
+        ] {
+            let bytes = pack(vec![(MANIFEST, manifest.as_bytes().to_vec())]);
+            let error = read_archive(Cursor::new(bytes), false).err().unwrap();
+            assert_eq!(error.to_string(), code);
+        }
     }
 
     #[test]
