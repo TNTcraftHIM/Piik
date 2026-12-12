@@ -5,7 +5,7 @@ use crate::EncodedFrame;
 use anyhow::{ensure, Result};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, Once, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::{watch, Notify};
@@ -245,6 +245,7 @@ impl WeakVideo {
 struct Encoding {
     time: SourceTime,
     codec: OnceLock<RtpCodec>,
+    started: Once,
     large_h264: std::sync::atomic::AtomicBool,
     requests: watch::Sender<u64>,
     outputs: Mutex<Vec<Weak<Input>>>,
@@ -261,6 +262,7 @@ impl Video {
         Self(Arc::new(Encoding {
             time,
             codec: OnceLock::new(),
+            started: Once::new(),
             large_h264: Default::default(),
             requests: watch::channel(0).0,
             outputs: Mutex::new(Vec::new()),
@@ -400,7 +402,16 @@ impl Video {
     pub fn needed(&self) -> bool {
         self.inputs().iter().any(|input| input.needs(self))
     }
+    // The driver stages the first keyframe while the producer keeps running.
+    // Deliver it before live frames, or leave readers waiting for a fresh keyframe.
+    pub(crate) fn write_initial(&self, frame: EncodedFrame) {
+        self.0.started.call_once(|| self.publish(frame));
+    }
     pub fn write(&self, frame: EncodedFrame) {
+        self.0.started.call_once(|| {});
+        self.publish(frame);
+    }
+    fn publish(&self, frame: EncodedFrame) {
         self.0.rate.lock().unwrap().observe_bin(
             Instant::now(),
             frame

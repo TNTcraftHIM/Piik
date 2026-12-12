@@ -1099,7 +1099,9 @@ mod tests {
     }
     #[tokio::test]
     async fn source_stop_before_and_after_selection() -> Result<()> {
-        for (early, stop_during_cleanup) in [(true, false), (false, true), (false, false)] {
+        for (early, stop_during_cleanup, advanced) in [
+            (true, false, false), (false, true, false), (false, false, false), (false, false, true),
+        ] {
             let (mut driver, _events, mut commands, _stop) = crate::peer::tests::driver();
             let publication = Uuid::new_v4();
             let old = Uuid::new_v4();
@@ -1228,13 +1230,16 @@ mod tests {
                 driver.source_ready(SourceReady {
                     source: Source { id: candidate, publication_id: publication,
                         origin: SourceOrigin::Local, kind: MediaKind::Video,
-                        feed: SourceFeed::Video(video), layers: None },
+                        feed: SourceFeed::Video(video.clone()), layers: None },
                     media: InitialMedia::Video(crate::EncodedFrame {
                         bytes: vec![1], presentation_time: now, keyframe: true, vp8: None,
                     }, Some(ack)),
                 }).await;
                 staged.await??;
                 assert_eq!(driver.local_producers[&candidate].prepared[0].source.id, audio_id);
+                let next = |n: u8, keyframe| crate::EncodedFrame {
+                    bytes: vec![n], presentation_time: now + Duration::from_millis(u64::from(n)), keyframe, vp8: None,
+                };
                 {
                     let commit = driver.commit_capture(candidate, CaptureLifetime::NetworkSession);
                     tokio::pin!(commit);
@@ -1245,6 +1250,9 @@ mod tests {
                     if stop_during_cleanup {
                         candidate_control.stop();
                     }
+                    if advanced {
+                        video.write(next(2, false));
+                    }
                     release.send(())?;
                     commit.await?;
                 };
@@ -1253,7 +1261,16 @@ mod tests {
                 assert!(!driver.sources.contains_key(&old_audio_id));
                 assert_eq!(driver.sources.contains_key(&audio_id), !stop_during_cleanup);
                 assert_eq!(driver.sources.contains_key(&candidate), !stop_during_cleanup);
-                if !stop_during_cleanup {
+                if advanced {
+                    // Publishing the staged IDR now would let frame 3 follow it without frame 2.
+                    video.write(next(3, false));
+                    let requests = video.requests();
+                    let mut read = std::pin::pin!(initial.recv());
+                    assert!(futures_util::poll!(read.as_mut()).is_pending(), "stale IDR opened a broken reference chain");
+                    assert!(requests.has_changed()?);
+                    video.write(next(4, true));
+                    assert_eq!(tokio::time::timeout(Duration::from_secs(1), read).await?.unwrap().bytes, [4]);
+                } else if !stop_during_cleanup {
                     let frame = tokio::time::timeout(Duration::from_secs(1), initial.recv()).await?
                         .context("initial committed video was not delivered")?;
                     assert_eq!(frame.bytes, [1]);
