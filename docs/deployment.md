@@ -26,7 +26,13 @@ On the Server host, use the command for your deployment. The example systemd ser
 sudo -u piik env PIIK_DATA_DIR=/var/lib/piik3 /opt/piik3/current/piik-server owner-link
 ```
 
-For the example Compose deployment, run this from the repository root.
+In the directory containing your 3.0 `compose.yaml` and `.env`, run:
+
+```sh
+docker compose exec piik /app/piik-server owner-link
+```
+
+If you kept the repository layout, you can also run this from its root:
 
 ```sh
 docker compose --env-file deploy/container/.env -f deploy/container/compose.yaml exec piik /app/piik-server owner-link
@@ -323,7 +329,13 @@ Server stopped before opening the old data. Keep the original project and volume
 **Starting fresh on 3.0.** Back up the old installation before switching the
 public address. Use the [3.0 Compose file](../deploy/container/compose.yaml)
 and a [new environment file](../deploy/container/.env.example) in a separate
-directory. Deleting a database cannot fix incompatible settings. The 3.0
+directory. Save the template as `.env` beside `compose.yaml`. Set `PIIK_IMAGE`
+to the matching published 3.0 tag or digest, `PIIK_WEB_ORIGIN` to your public
+HTTPS origin and `PIIK_OWNER_KEY` to a private, stable key. After choosing the
+ports below, run `docker compose config --images` in that directory. Confirm
+the 3.0 image before running `docker compose up -d`.
+
+Deleting a database cannot fix incompatible settings. The 3.0
 Compose project is `piik3` and mounts its own volumes. The systemd example
 installs as `piik3.service`, with environment in `/etc/piik3/piik.env`, releases
 under `/opt/piik3`, and data under `/var/lib/piik3`. Both examples default to

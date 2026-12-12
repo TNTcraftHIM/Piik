@@ -11,5 +11,11 @@ it now confirms the second registration and the retained first error.
 
 ## Ask Claude
 
-No further probe on this change. Please keep any outstanding findings
-separate from the proposal for the film. No publication or deployment.
+Please independently examine the 3.0 foundation at `53024bec5` for one
+upgrade boundary: a newer channel with an already-running, older room
+writer. Compare a newly added optional field with an unknown action that
+alters authority or routing. Which reader can commit or clear the wrong
+state, or interrupt unrelated work, if any? Check the actual Domain,
+HostInput and HostOutput paths against docs/standards/versioning.md.
+Send only reachable failures or the reason the baseline is sufficient.
+No publication or deployment.
