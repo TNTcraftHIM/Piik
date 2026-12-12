@@ -320,20 +320,29 @@ impl EventTarget {
     }
 }
 fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::CodecConfig {
-    let mut codecs = crate::media::h264_codecs().clone();
-    if !local_input && !can_derive_h264 {
+    let h264 = crate::media::h264_codecs();
+    let mut codecs = if local_input {
+        h264.clone()
+    } else {
         // A transit peer without conversion must receive the common format
         // before it can forward to a child that only negotiates that format.
         let baseline = RtpCodec::h264([0x42, 0xe0, 0x1f]);
-        codecs = str0m::format::CodecConfig::new_from_payload_params(
-            codecs
+        str0m::format::CodecConfig::new_from_payload_params(
+            h264
                 .params()
                 .iter()
-                .filter(|params| crate::media::compatible(&baseline, &codec(params).rtp_codec))
-                .copied()
+                .filter(|params| can_derive_h264 || crate::media::compatible(&baseline, &codec(params).rtp_codec))
+                .map(|params| {
+                    // Firefox can offer Opus on 109 when adding voice to bundled video.
+                    if params.resend() == Some(109.into()) {
+                        PayloadParams::new(params.pt(), Some(37.into()), params.spec())
+                    } else {
+                        *params
+                    }
+                })
                 .collect(),
-        );
-    }
+        )
+    };
     codecs.enable_vp8(!local_input);
     if !local_input {
         // This peer receives encoded Main-profile AUs. Its bounded relay parser

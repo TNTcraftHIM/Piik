@@ -15,8 +15,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   busy room before changing its delivery. Keep baseline clients, permission
   changes, replies and empty-list clears working.
 - [ ] **Concurrent media setup.** Check WebKit on a device with WebRTC.
-  Reproduce the Firefox reoffer after a Native video offer on a connected
-  pair and check the H.264 payload bindings. Record the initial offerer.
+  Verify two-way delivery on a connected Firefox and Native pair when
+  Firefox adds voice after a Native video offer. Record the initial offerer.
   [Current coverage](./verification-status.md#current-evidence)
 - [ ] **Distribution.** Retry the mirror with the original artifacts
   after its Git synchronization. Ending 2.x maintenance is not decided.

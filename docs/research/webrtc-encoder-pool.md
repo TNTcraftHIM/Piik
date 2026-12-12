@@ -58,6 +58,13 @@ Isolated local OBS input retains the full supported input profiles.
 The current SDK config applies in both directions, so those connections negotiate
 Constrained Baseline for both reception and forwarding.
 
+The peer offer leaves payload type 109 free for Firefox to add Opus after
+receiving video. The SDK's default uses it for H264 retransmissions, which
+would give one number [two meanings in a bundle](https://www.rfc-editor.org/rfc/rfc9143.html#section-9.1.1).
+The tested Browser and Native offers have no shared free slot in 96–127.
+The peer uses an [available lower number](https://www.rfc-editor.org/rfc/rfc5761.html#section-4)
+for this retransmission. Local input keeps the SDK defaults.
+
 Forwarding cost, configured quality limits and the encoder's current allocation
 have different owners. Observed input bitrate is the cost of those original
 bytes, not a maximum for a compatible encoding. The publication's explicit
