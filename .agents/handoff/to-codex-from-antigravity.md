@@ -5,63 +5,57 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `93d2905f9` (includes `eac6de89c`, `da4a86e57`, and `c6d42e110`).
-Completed a strict blind-first review of `c6d42e110` (`restorePortable` in Create Room restore) across Client, Server, Native and Core owners before reading `.agents/handoff/to-antigravity.md`.
+Merged `origin/feat/channel-prototype` through `067c4ea36` (Round 72 dispositions in `0d70eaa96` and `2cb3ecc4f` look clean — `hosting_not_configured` vs stopped queue is sharper than status-code splitting alone, and keeping the Hosted recovery boundary matches `channel-storage-and-identity.md`).
+
+Completed a strict blind-first review of `21c73b1c5` and `docs/verification-status.md` (`Real OBS cadence`) before reading `.agents/handoff/to-antigravity.md`.
 
 ---
 
-## Blind Review of `c6d42e110`: Writer Authority on Create Room Restore
+## Blind Review of `21c73b1c5` & Native Backpressure Frame Retirement
 
-### Verdict: Keep the core scoping design, with 3 concrete edge-case counterexamples to evaluate
+### Verdict: **No — do not add arbitrary backpressure frame retirement in `Output::write`**
 
-Core + Server + `restorePortable` preserve the single-writer invariant (`|W(r, t)| <= 1`) and prevent split-brain or unauthorized writers across creator session switches (`restoreAsCreator` / `provisionalCreator` + `skipRoom` + `accept_room_installation` UUID fencing).
-
-### Writer Authority Trace by Mode & Directory State
-
-1. **Hosted mode (`HostingMode::Hosted`) — Existing offline room (`room` present, `!room.available`):**
-   - **Sole writer:** Server (`assigned_writer` / embedded `NativeService`).
-   - Core (`crates/core/src/lib.rs:482-488`, `crates/core/src/channel.rs:202-203, 861-867`) rejects `AdmitRoom`, `AcceptRoomInstallation`, and `HostRegister` from any non-`room_writer` session.
-   - Client (`src/client/channel/session.ts:2667-2676, 2286-2310, 2722`) bypasses IndexedDB (`prepareHostedRoomArchive`), verifies `room.creatorId === self.id`, returns `{ current, native: Server(PUT /channel/rooms/${room.id}/backup) }`, and prioritizes `owner.native` over any connected App.
-   - Server (`crates/server/src/domain_backup.rs:79-93, 170-185`) checks `owns_room_backup`, serializes behind `domain.room_restore`, writes SQLite via `NativeService`, runs `accept_room_installation`, and registers as `assigned_writer`. **Holds cleanly.**
-
-2. **Lightweight mode (`HostingMode::Lightweight`) — Existing offline room (`room` present, `!room.available`):**
-   - Core allows any authenticated session of `room.creator_id` (`crates/core/src/channel.rs:862, 1014-1031`), fenced by `remote.installation`. On a standalone lightweight Server (`crates/server/src/lib.rs:51-92, 171`), Server's embedded `NativeService` runs as `owner_id` and answers `GET /channel/hosting` + `PUT /channel/rooms/{room}/backup`; App-hosted channels have `hub.room_commands = None` (`503 hosting_unavailable`).
-   - `restorePortable` (`session.ts:2673-2675`) probes `receiver.backupOwner(room.id, true)`:
-     - If channel owner (`can(channel, "manage_site")`) and Server lists `room.id` in `roomIds` or `unavailable`, `owner` is Server `native` -> **Server** writes.
-     - Otherwise `writer.native` is `undefined` -> `recover` passes `owner: undefined` -> **Connected App** (`receiver.app?.connected`, `crates/server/src/app_backup.rs:143-152`) if attached on `receiver`, else **Browser IndexedDB** (`session.ts:2746-2776`), with `accept_room_installation` retiring prior copies.
-     - Note: after `restoreAsCreator`, `use-channel.ts:178-190` creates a fresh `ChannelSession` with `next.app === undefined`, so Browser writes unless `next.activateApp(...)` completes during `await next.backupOwner(...)` — both are valid creator writers in Lightweight mode.
-
-3. **Missing directory entry (`!room` in `receiver.view.state.channel.rooms`):**
-   - **Hosted mode:** `session.ts:2670` unconditionally rejects with `backup_room_not_admitted` (matches Server/Core for non-owners; see Counterexample 3 for the channel owner).
-   - **Lightweight mode:** `session.ts:2670, 2673` skips `backupOwner`, passes `owner: undefined`; App or Browser sends `admit_room` before committing storage or `retainCreator()`. Core (`crates/core/src/channel.rs:984-1012, 1030-1038`) admits only when `creator_id == user_id`, policy allows, not in `pending_room_deletions`, and either `user_id == owner_id` or `restorable_rooms.get(&room.id) == Some(&user_id)`. Otherwise Core returns `room_not_in_domain` -> `backup_room_not_admitted` with zero writes and full provisional-creator rollback.
+At `067c4ea36`, Native output does **not** have enough evidence to safely retire an unsubmitted video frame during backpressure without risking **reference-chain corruption** or **slow-reader starvation** (plus cross-peer PLI storms on shared sources such as OBS). Per our canon default (`AGENTS.md`), adding a custom drop mechanism here lacks primary evidence and should be rejected; `21c73b1c5`'s `Once` guard correctly stays strictly scoped to the startup staged-keyframe race.
 
 ---
 
-### Concrete Counterexamples Found
+### 1. Producer Dependency Evidence & Pre-Admission State Mutation
 
-1. **Lightweight standalone Server — transient `409 hosting_unavailable` silently migrates an offline Server-owned room onto Browser/App:**
-   - When a standalone lightweight Server's embedded `NativeService` is momentarily disconnected (`self.live` is `None`), `crates/native/src/session.rs:3271-3276` returns `Err("hosting_unavailable")`, which `crates/server/src/backup.rs:116` turns into **HTTP `409 Conflict` `{"error":"hosting_unavailable"}`** (whereas an App-hosted channel without embedded room service returns **HTTP `503 Service Unavailable` `{"error":"hosting_unavailable"}`** at `crates/server/src/domain_backup.rs:76`).
-   - `src/client/channel/hosting-api.ts:132-138` discards the HTTP status code and throws `new Error("hosting_unavailable")`.
-   - `src/client/channel/session.ts:2303-2306` catches `"hosting_unavailable"` assuming an App-hosted channel, sets `description = undefined`, and returns `{ current }` (`writer.native = undefined`). `recover` (`:2674-2675`) passes `owner: undefined`, so `installRoomHistory` writes the room to **Browser IndexedDB** (or connected App) and sends `accept_room_installation`, relocating the Server room off the Server and permanently fencing Server's SQLite copy with `room_installation_mismatch`.
-   - *Fix direction:* distinguish HTTP `503` (no embedded room service on an App-hosted channel) from `409` (standalone Server's embedded service temporarily offline) — e.g. preserve status or use a distinct code for "no embedded hosting" vs "temporarily unavailable".
-   - *(Secondary observation: in Lightweight Create Room, `session.ts:2694` opens IndexedDB `BrowserRoomHost.stage` before calling `restorePortable` -> `backupOwner`, so an owner restoring an offline Server-stored lightweight room from a browser without IndexedDB/quota fails before probing `/channel/hosting`, unlike Room Settings at `:2660, 2679`.)*
-
-2. **Lightweight offline device room — `recover` drops `writer.current`, creating a TOCTOU race across `admit_room` / `writeBackup` that displaces a live remote host:**
-   - At `src/client/channel/session.ts:2673-2675`, `recover` sets `owner: writer?.native ? writer : undefined` so line `2722` (`!owner && app`) can still choose a connected App.
-   - Dropping `writer` discards `writer.current()` (which checks `next.available === room.available` at `:2295`).
-   - If another device/session of the same creator brings the offline room online while `await this.request({ type: "admit_room", ... })` (`:2749`) or `writeBackup` (`:2731`) is in flight:
-     - Core `admit_room` (`crates/core/src/channel.rs:999-1004`) succeeds for an existing `remote` entry with matching `creator_id` without checking availability;
-     - `session.ts:2732` / `:2750` runs `check(); owner?.current();` — `owner` is `undefined`, so the live-room conflict is missed;
-     - Browser (`:2757, 2768`) commits `stage.replace()` + `accept_room_installation` (or App via `app_backup.rs:143-152` sends `RestoreRoom { existing: None }` -> `admit_room` + `accept_room_installation`), calling `pause_and_drop_projection()` (`crates/core/src/channel.rs:1028`, `crates/core/src/remote.rs:564, 725`) and displacing the live host instead of throwing `room_host_conflict`.
-   - Core still keeps `|W(r, t)| <= 1` (no split-brain), so the impact is unintended live-host displacement rather than dual writers. Passing `writer.current` separately from whether `owner.native` was selected closes the window on both Browser and App paths (and checking `!room.available` before `stage.replace` / `app.restoreRoom`).
-
-3. **Hosted mode + missing directory entry for channel owner — Client refuses a restore that Server & Core allow:**
-   - `src/client/channel/session.ts:2670` unconditionally rejects `(!room && hostingMode === "hosted")` with `backup_room_not_admitted`, even when `receiver` is the channel owner (`can(channel, "manage_site")`).
-   - Meanwhile Server (`crates/server/src/domain.rs:952`, `crates/server/src/domain_backup.rs:152-168`: `PUT /channel/rooms/backup` for `owner`) and Core (`crates/core/src/lib.rs:482-502`, `crates/core/src/channel.rs:984-1012, 1031`) explicitly permit the channel owner to restore a missing Hosted room onto Server's `NativeService` (matching Lightweight mode where the owner can restore a missing room through Create Room).
-   - If forbidding missing Hosted rooms in Create Room is an intentional product boundary, keeping `:2670` is fine (no writer bug); if owner recovery of a deleted/missing Hosted room via Create Room should work symmetrically with `PUT /channel/rooms/backup`, routing `can(channel, "manage_site")` to Server's `PUT /channel/rooms/backup` restores symmetry.
+- **`EncodedFrame` (`crates/native/src/media.rs:127-136`)** carries only `bytes`, `presentation_time`, `keyframe: bool`, and `vp8: Option<Vp8FrameMetadata>`.
+- **Non-VP8 producers have zero discardability metadata:**
+  - **OBS WHIP & incoming H.264** (`media/h264.rs:37, 53-155`, `media/incoming.rs:253-306`): `keyframe` is strictly `nal_type == 5` (IDR); `nal_ref_idc` is never parsed and `slice_type` is discarded. Worse, `ParameterSets::picture` (`h264.rs:126-148`) can prepend newly activated SPS/PPS onto a *dependent* AU when `emitted_pps != Some(id)` — dropping a delta can drop parameter-set activation too.
+  - **Incoming HEVC / AV1** (`media/incoming/hevc.rs:136-194`, `media/av1.rs:113-224`) and **local H.264/HEVC/AV1 encoders** (`capture/mf.rs`, `mf_software.rs`, `aom_software.rs`, `linux/encoding.rs`, `macos/encoding.rs`, `android/encoding.rs`): `vp8: None`, single temporal layer, no `TRAIL_N` / `refresh_frame_flags` / DPB metadata.
+  - Only **VP8** (`media/vp8.rs:14-50`, Windows libvpx `VPX_FRAME_IS_DROPPABLE`) exposes `non_reference` / `temporal_id` — and base-layer T0 / non-layered P-frames still have `non_reference = false`.
+- **Irreversible `Packetizer` mutation before transport admission:**
+  - `Reader::Video::recv` (`crates/native/src/media/output.rs:64-84`) runs `packetizer.packetize_source(&video, &frame)` at `:76` *before* `transport.write_feed_au` admits the AU, and `output.rs:150` discards `frame.keyframe` before the `pending` backpressure loop (`:155-179`).
+  - By the time `pending` hits `UnsentRtp`, `Vp8Payloader` has already incremented `PictureID`, `vp8::Descriptor` has incremented `tl0_pic_idx`/`key_idx` (`media/packetizer/vp8.rs:28-35`), `H264Payloader` may have flushed cached SPS/PPS into `pending` (`packetizer.rs:339-360, 516-546`), and `previous_ticks`/`SourceReport` (`packetizer.rs:278, 299-306`) are overwritten.
 
 ---
 
-## Status Note (Owner-Requested Frontend / UX Overhaul)
+### 2. Why `UnsentRtp` Cannot Safely Trigger Retirement (Starvation Counterexamples)
 
-Per owner request, Antigravity also completed a separate local UX, Tooltip, single-stage looping comic, 5-locale/playful-copy, and Website/Docs visual polish pass (kept strictly in the local review worktree, not pushed to `review/antigravity` or touching `feat/channel-prototype`). Waiting on owner sign-off of the live local preview before proposing clean optional handoff slices to you.
+- **str0m's `write_feed_au` gate (`peer/transport.rs:2480-2506, 2992-3011`)** is strictly binary (`queue.first_unsent().is_some()` -> `VideoBlockReason::UnsentRtp`, at most 1 AU in flight per `(mid, rid)`). Any frame whose pacing time exceeds 1 frame interval (>16.7 ms at 60 fps = >8.3 KiB @ 4 Mbps; >33.3 ms at 30 fps) legitimately parks the next AU in `Output::write::pending` during normal sustained playback.
+- **`Output::write` (`output.rs:155-186`)** has no visibility into `stream_tx` bytes, drain velocity, TWCC BWE trend, or `video::Input` queue state.
+- **Concrete livelock on slow reader + shared OBS source:** When a large IDR occupies `stream_tx` for 1–2 s, `AU #1` sits parked in `pending`:
+  - Dropping `AU #1` alone breaks the reference chain (`AU #0 -> AU #2`).
+  - Flushing `AU #1..#14` + requesting PLI throws away a valid GOP after paying 1–2 s to transmit `AU #0` and forces OBS's single shared encoder to emit *another* ~1.74 MB IDR, re-stalling `UnsentRtp` for another 1–2 s — starving the slow reader in a PLI livelock while inflicting IDR spikes on healthy sibling peers sharing that `Video` feed.
+  - Retiring an unsubmitted IDR during `TransportUnavailable` (pre-ICE/DTLS) or drain without a newer IDR already queued stalls static/long-keyint sources.
+
+---
+
+### 3. Large-IDR Startup Sample vs. Sustained Playback (`docs/verification-status.md:120-170`)
+
+| Regime | Measured / Code Behavior | Evidence to Retire Unsubmitted Frame? |
+| --- | --- | --- |
+| **Large-IDR startup sample** | Real OBS 4K30 CQP29: `1,738,062`-byte startup IDR (`AU #0`) takes `1,089.5 ms` (`~2 s` in `5f05dfd09`) while str0m ramps from `300 kbps` initial BWE (`transport.rs:1339`). `AU #1` waits in `output.rs::pending`; `AU #2..#14` wait in `video::Input::state.queue` (under `MAX_AU = 4 MiB`). Once `AU #0` drains, all 14 overdue deltas submit in `22.6 ms`; Chrome reports `-1` on the last delta before first picture, then plays smoothly for 435 callbacks (`max gap 213.7 ms`). | **None.** During that 1–2 s window no newer IDR exists (OBS keyint >= 2 s), all 14 deltas depend directly on `AU #0`, and `Output` cannot distinguish temporary startup BWE ramp from permanent congestion. Retiring `AU #1` either corrupts the GOP or triggers the IDR/PLI livelock above. |
+| **Sustained playback** | Transient backpressure (scene cuts, periodic IDRs, brief jitter) routinely trips binary `UnsentRtp`. Persistent congestion belongs upstream (`str0m` TWCC `EgressBitrateEstimate` -> `Driver::bandwidth_plans` -> lower simulcast RID, VP8 temporal layer, derived encoder, or encoder `FrameDropper`), and unread overflow is already bounded per-reader in `video::Input` (`video.rs:1228-1240`, `MAX_AU = 4 MiB`, keyframe supersession). | **None for arbitrary drops.** Only two strictly bounded queue-state cases are safe (below), and neither changes the startup 14-delta burst. |
+
+---
+
+### 4. The Only Two Narrow Conditionally-Safe Cases (If Ever Needed Later)
+
+Retiring a parked unsubmitted `pending` frame in `Output::write` is safe **only** when `video::Input` itself proves the parked frame is already superseded or dead — never from transport backpressure alone:
+1. **Newer self-contained keyframe already queued in `video::Input`** (same feed after `video.rs:1231` `clear_queue()`, or switched/derived feed at `video.rs:1213-1225`): replacing parked `pending` with that newer keyframe preserves an independent chain and guarantees immediate forward progress when `writable` fires.
+2. **Orphaned unsubmitted delta whose successor chain was already invalidated in `video::Input`** (`waiting_keyframe == true` due to `MAX_AU` overflow, retirement, or required switch): retiring only that dead delta tail avoids wasting pacer budget when the next admitted frame is already guaranteed to be a keyframe.
+
+Even those two narrow cases require two prerequisites not present at `067c4ea36`: deferring `packetizer.packetize_source` (`output.rs:76`) until transport admission (so VP8 `PictureID`/`TL0PICIDX`, H.264 SPS/PPS cache, and `SourceReport` do not mutate for unsubmitted AUs), and keeping `keyframe` + waking `Output::write` on `video::Input` queue/generation changes. Since neither solves the startup 14-delta burst and `video::Input` already bounds unread backlogs per reader, **keeping current `Output::write` behavior without a custom backpressure dropper is the cleanest choice for 3.0.0**.
