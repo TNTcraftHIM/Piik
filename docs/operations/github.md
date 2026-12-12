@@ -48,6 +48,12 @@ directory, version and full revision to `scripts/publish-release.mjs --dry-run`
 identity and checksums without publishing or aggregating branch commit messages.
 An omitted candidate version keeps the usual development/exact-tag identity.
 
+For a staged release, dispatch CI on `main` with `missing_apps` to build
+only absent App packages. It resolves the latest published tag to its original
+commit and uses the release signing configuration for Android. The run produces
+artifacts, not a new version. Check the package descriptors and digests before
+attaching the new files. Never replace an existing download.
+
 Enable GitHub's built-in release immutability for formal publication where
 available; an immutable release takes all its assets in the draft, so upload
 them before publishing.

@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      missing_apps:
+        description: Build missing App packages for the latest public release (main only, no upload to Releases)
+        required: false
+        default: false
+        type: boolean
       candidate_version:
         description: Optional candidate version (vMAJOR.MINOR.PATCH); never publishes
         required: false
@@ -39,7 +44,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '' && '-network-lab' || '' }}
+  group: ci-${{ github.ref }}${{ inputs.missing_apps && '-missing-apps' || inputs.channel_network_lab && inputs.channel_network_lab != 'none' && '-network-lab' || '' }}
   cancel-in-progress: false
   queue: max
 
@@ -69,10 +74,12 @@ jobs:
           sudo apt-get install -y iproute2 nftables conntrack tcpdump
           npm install --prefix "$RUNNER_TEMP/channel-network-tools" --no-save --package-lock=false agent-browser@0.36.0
           rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/channel-network-target" >> "$GITHUB_ENV"
           echo "AGENT_BROWSER_BIN=$RUNNER_TEMP/channel-network-tools/node_modules/agent-browser/bin/agent-browser-linux-x64" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/channel-network"
+      - uses: ./.github/actions/rust-tool
+        with:
+          tool: wasm-bindgen
       - name: Build the matching Native process and Browser adapter
         run: |
           cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --example network_lab -j2 2>&1 | tee "$RUNNER_TEMP/channel-network/native-build.log"
@@ -323,12 +330,17 @@ jobs:
   validate:
     if: >-
       github.event_name != 'pull_request' &&
+      (!inputs.missing_apps || github.ref == 'refs/heads/main') &&
       !(github.event_name == 'workflow_dispatch' &&
         (inputs.channel_native == true || (inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '')))
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.release.outputs.version }}
+      version: ${{ steps.targets.outputs.version || steps.release.outputs.version }}
       publish: ${{ steps.release.outputs.publish }}
+      web: ${{ steps.web.outcome }}
+      revision: ${{ steps.targets.outputs.revision || steps.release.outputs.revision }}
+      sign: ${{ steps.release.outputs.publish == 'true' || (inputs.missing_apps && github.ref == 'refs/heads/main' && steps.targets.outputs.revision != '') }}
+      apps: ${{ steps.targets.outputs.apps }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -348,10 +360,17 @@ jobs:
         run: npm ci
       - name: Check npm dependency advisories
         run: npm audit --audit-level=high
+      - name: Select App builds
+        id: targets
+        env:
+          MISSING_APPS: ${{ inputs.missing_apps }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-app-targets.mjs
       - name: Determine release identity
+        if: '!inputs.missing_apps'
         id: release
         env:
-          PIIK_BUILD_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_version || '' }}
+          PIIK_BUILD_VERSION: ${{ inputs.candidate_version || '' }}
           PIIK_PUSH_BEFORE_SHA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: >-
           node scripts/release-version.mjs
@@ -362,27 +381,44 @@ jobs:
         run: node scripts/release-notes.mjs "$PIIK_RELEASE_VERSION" "$GITHUB_SHA" --github-summary
         env:
           PIIK_RELEASE_VERSION: ${{ steps.release.outputs.version }}
-      - name: Install Rust validation tools
+      - name: Prepare shared Web dependencies
         if: steps.release.outputs.full_validation != 'false'
         run: |
           rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
-          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
-          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/rust-check" >> "$GITHUB_ENV"
-      - name: Install documentation dependencies
+      - uses: ./.github/actions/rust-tool
         if: steps.release.outputs.full_validation != 'false'
+        with:
+          tool: wasm-bindgen
+      - uses: ./.github/actions/rust-tool
+        if: steps.release.outputs.full_validation != 'false'
+        with:
+          tool: cargo-about
+      - name: Use the published source for missing packages
+        if: inputs.missing_apps
+        run: |
+          git checkout --detach "${{ steps.targets.outputs.revision }}"
+          npm ci
+      - if: steps.release.outputs.full_validation != 'false'
         run: npm ci --prefix site/docs
-      - name: Check Rust and the shared Web UI
-        if: steps.release.outputs.full_validation != 'false'
+      - name: Build shared Web for checks and packaging
+        id: web
+        if: >-
+          inputs.missing_apps || steps.release.outputs.publish == 'true' ||
+          (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
+        run: npm run build:web
+        env:
+          PIIK_BUILD_VERSION: ${{ steps.targets.outputs.version || steps.release.outputs.version }}
+          PIIK_BUILD_REVISION: ${{ steps.targets.outputs.revision || github.sha }}
+      - name: Check Rust and the shared Web UI without packaging
+        if: steps.release.outputs.full_validation != 'false' && steps.web.outcome == 'skipped'
         run: npm run check
         env:
           PIIK_BUILD_VERSION: ${{ steps.release.outputs.version }}
           PIIK_BUILD_REVISION: ${{ github.sha }}
           VITE_PIIK_REVISION: ${{ github.sha }}
-      - name: Upload verified shared Web
-        if: >-
-          steps.release.outputs.publish == 'true' ||
-          (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
+      - name: Upload shared Web and build receipt
+        if: steps.web.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: piik-web-${{ github.sha }}
@@ -392,12 +428,51 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      # TypeScript and Vitest import the unbundled adapter generated by build:web.
+      - name: Upload Browser adapter for checks
+        if: steps.web.outcome == 'success' && !inputs.missing_apps
+        uses: actions/upload-artifact@v7
+        with:
+          name: piik-browser-pkg-${{ github.sha }}
+          path: crates/browser/pkg
+          if-no-files-found: error
+          retention-days: 14
+
+  checks:
+    needs: validate
+    if: needs.validate.outputs.web == 'success' && !inputs.missing_apps
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - uses: actions/download-artifact@v8
+        with:
+          name: piik-web-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-web
+      - uses: actions/download-artifact@v8
+        with:
+          name: piik-browser-pkg-${{ github.sha }}
+          path: crates/browser/pkg
+      - name: Check Rust and the packaged Web UI
+        run: npm run check
+        env:
+          PIIK_BUILD_VERSION: ${{ needs.validate.outputs.version }}
+          PIIK_BUILD_REVISION: ${{ github.sha }}
+          VITE_PIIK_REVISION: ${{ github.sha }}
+          PIIK_WEB_DIR: ${{ runner.temp }}/shared-web/channel-web
+          CARGO_TARGET_DIR: ${{ runner.temp }}/rust-check
 
   release-server:
     needs: validate
-    if: >-
-      needs.validate.outputs.publish == 'true' ||
-      (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
+    if: needs.validate.outputs.web == 'success' && !inputs.missing_apps
     strategy:
       fail-fast: false
       matrix:
@@ -431,15 +506,15 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Download verified shared Web
+      - name: Download shared Web and build receipt
         uses: actions/download-artifact@v8
         with:
           name: piik-web-${{ github.sha }}
           path: ${{ runner.temp }}/shared-web
-      - name: Install Rust packaging tools
-        run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - uses: ./.github/actions/rust-tool
+        with:
+          tool: cargo-about
       - name: Install static Server toolchain
         if: matrix.os == 'linux'
         run: |
@@ -475,18 +550,24 @@ jobs:
           path: ${{ runner.temp }}/piik-container-${{ matrix.arch }}.tar
           if-no-files-found: error
           retention-days: 14
-      - name: Package the Node text participant SDK once
+      - name: Check whether this release includes the Node SDK
+        id: sdk
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         run: |
           include_sdk="$(node --input-type=module -e '
             import { releaseTargetIds } from "./scripts/release-artifacts.mjs";
             console.log(releaseTargetIds(process.env.PIIK_BUILD_VERSION).includes("text-participant"));
           ')"
-          if [[ "$include_sdk" == true ]]; then
-            rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
-            cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
-            npm run package:text-participant -- "$RUNNER_TEMP/server-release"
-          fi
+          echo "include=$include_sdk" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/rust-tool
+        if: steps.sdk.outputs.include == 'true'
+        with:
+          tool: wasm-bindgen
+      - name: Package the Node text participant SDK once
+        if: steps.sdk.outputs.include == 'true'
+        run: |
+          rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
+          npm run package:text-participant -- "$RUNNER_TEMP/server-release"
       - name: Upload Server release
         uses: actions/upload-artifact@v7
         with:
@@ -498,27 +579,11 @@ jobs:
   release-apps:
     needs:
       - validate
-    if: >-
-      needs.validate.outputs.publish == 'true' ||
-      (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
+    if: needs.validate.outputs.web == 'success' && needs.validate.outputs.apps != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: windows-amd64
-            runner: windows-latest
-          # Native Linux capture links system libraries; keep both architectures
-          # on the same explicit build baseline instead of following latest.
-          - target: linux-amd64
-            runner: ubuntu-24.04
-          - target: linux-arm64
-            runner: ubuntu-24.04-arm
-          - target: darwin-arm64
-            runner: macos-15
-          - target: darwin-amd64
-            runner: macos-15-intel
-          - target: android-universal
-            runner: ubuntu-24.04
+        include: ${{ fromJSON(needs.validate.outputs.apps) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ (matrix.target == 'android-universal' || matrix.target == 'darwin-amd64') && 45 || 35 }}
     env:
@@ -533,6 +598,20 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Download shared Web and build receipt
+        uses: actions/download-artifact@v8
+        with:
+          name: piik-web-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-web
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - uses: ./.github/actions/rust-tool
+        with:
+          tool: cargo-about
+      - uses: actions/checkout@v6
+        if: inputs.missing_apps
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          persist-credentials: false
       - name: Set up Go
         if: matrix.target == 'android-universal'
         uses: actions/setup-go@v6
@@ -541,15 +620,6 @@ jobs:
           cache: false
       - name: Install dependencies
         run: npm ci
-      - name: Download verified shared Web
-        uses: actions/download-artifact@v8
-        with:
-          name: piik-web-${{ github.sha }}
-          path: ${{ runner.temp }}/shared-web
-      - name: Install Rust packaging tools
-        run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
       - name: Install Linux packaging and native capture dependencies
         if: startsWith(matrix.target, 'linux-')
         run: >-
@@ -599,13 +669,13 @@ jobs:
       - name: Prepare Android signing
         if: matrix.target == 'android-universal'
         env:
-          PIIK_PUBLISH: ${{ needs.validate.outputs.publish }}
-          PIIK_ANDROID_KEYSTORE_BASE64: ${{ secrets.PIIK_ANDROID_KEYSTORE_BASE64 }}
-          PIIK_ANDROID_STORE_PASSWORD: ${{ secrets.PIIK_ANDROID_STORE_PASSWORD }}
-          PIIK_ANDROID_KEY_ALIAS: ${{ secrets.PIIK_ANDROID_KEY_ALIAS }}
-          PIIK_ANDROID_KEY_PASSWORD: ${{ secrets.PIIK_ANDROID_KEY_PASSWORD }}
+          PIIK_SIGN: ${{ needs.validate.outputs.sign }}
+          PIIK_ANDROID_KEYSTORE_BASE64: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_KEYSTORE_BASE64 || '' }}
+          PIIK_ANDROID_STORE_PASSWORD: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_STORE_PASSWORD || '' }}
+          PIIK_ANDROID_KEY_ALIAS: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_KEY_ALIAS || '' }}
+          PIIK_ANDROID_KEY_PASSWORD: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_KEY_PASSWORD || '' }}
         run: |
-          if [ "$PIIK_PUBLISH" = true ]; then
+          if [ "$PIIK_SIGN" = true ]; then
             for name in PIIK_ANDROID_KEYSTORE_BASE64 PIIK_ANDROID_STORE_PASSWORD PIIK_ANDROID_KEY_ALIAS PIIK_ANDROID_KEY_PASSWORD; do
               if [ -z "${!name}" ]; then echo "Android publication requires $name" >&2; exit 1; fi
             done
@@ -621,9 +691,9 @@ jobs:
         if: matrix.target == 'android-universal'
         env:
           PIIK_ANDROID_KEYSTORE: ${{ runner.temp }}/piik-android.keystore
-          PIIK_ANDROID_STORE_PASSWORD: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_STORE_PASSWORD || 'candidate-password' }}
-          PIIK_ANDROID_KEY_ALIAS: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_KEY_ALIAS || 'piik-candidate' }}
-          PIIK_ANDROID_KEY_PASSWORD: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_KEY_PASSWORD || 'candidate-password' }}
+          PIIK_ANDROID_STORE_PASSWORD: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_STORE_PASSWORD || 'candidate-password' }}
+          PIIK_ANDROID_KEY_ALIAS: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_KEY_ALIAS || 'piik-candidate' }}
+          PIIK_ANDROID_KEY_PASSWORD: ${{ needs.validate.outputs.sign == 'true' && secrets.PIIK_ANDROID_KEY_PASSWORD || 'candidate-password' }}
         run: node scripts/build-android.mjs --release --output "$RUNNER_TEMP/app-release" --web "$RUNNER_TEMP/shared-web/channel-web"
       - name: Remove temporary Android signing material
         if: always() && matrix.target == 'android-universal'
@@ -631,7 +701,7 @@ jobs:
       - name: Upload App release candidate
         uses: actions/upload-artifact@v7
         with:
-          name: piik-app-${{ matrix.target }}-${{ github.sha }}
+          name: piik-app-${{ matrix.target }}-${{ needs.validate.outputs.revision }}
           path: ${{ runner.temp }}/app-release/*
           if-no-files-found: error
           compression-level: 0
@@ -640,6 +710,7 @@ jobs:
   publish:
     needs:
       - validate
+      - checks
       - release-server
       - release-apps
     if: needs.validate.outputs.publish == 'true'
