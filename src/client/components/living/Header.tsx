@@ -91,14 +91,9 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     <p>{t("debug.networkAddressesHint")}</p>
     <p>{t("debug.privateContentExcluded")}</p>
   </>;
-  const exportAction = <Tooltip kind={failed ? "debug-export-failed" : "hint-debug-export"}
-    tone={failed ? "bad" : busy ? "busy" : "off"}
-    motion={failed ? "still" : busy ? "progress" : "demo"}
-    text={t(exportTitle)} place="below" align="end">
-    <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
-      icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
-      onClick={() => beginExport(false)} />
-  </Tooltip>;
+  const exportAction = <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
+    icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
+    onClick={() => beginExport(false)} />;
   const contents = (
     <div className="lr-diagnostic-export">
       <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>{reportOptions}</div>
@@ -117,7 +112,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
   return <>
     {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="cpu"
       title="debug.export" cap="debug.export" hasPopup="dialog" onClick={openReport} />}
-    {open && <ChannelSettingsDialog title={t("debug.export")} compact onClose={() => {
+    {open && <ChannelSettingsDialog title={t("debug.export")} compact dismissOnBackdrop={!busy} closeDisabled={busy} onClose={() => {
       setOpen(false);
       returnFocus.current?.focus({ preventScroll: true });
     }}>

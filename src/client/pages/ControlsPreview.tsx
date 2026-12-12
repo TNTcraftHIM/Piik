@@ -306,11 +306,11 @@ export function ControlsPreview() {
         <SwitchItem checked={releaseNotes} label={en ? "Release notes" : "更新内容"} onChange={setReleaseNotes} />
       </div>
       <div className="lr-client-launch">
-        <SiteManagement bookmarks={[]} sites={launchSites} startupSite={startupSite} ownedSites={[]} busy={false}
+        <div className="cp-card"><SiteManagement bookmarks={[]} sites={launchSites} startupSite={startupSite} ownedSites={[]} busy={false}
           onSave={async () => notify()} onRemove={async () => notify()} onOpen={notify}
           onApprove={async site => setLaunchSites(sites => [...sites, site])}
           onRevoke={async site => { setLaunchSites(sites => sites.filter(value => value !== site)); if (startupSite === site) setStartupSite(""); }}
-          onStartup={async (site, enabled) => setStartupSite(enabled ? site : "")} />
+          onStartup={async (site, enabled) => setStartupSite(enabled ? site : "")} /></div>
         <form className="lr-client-launch-panel" onSubmit={event => { event.preventDefault(); if (launchMode === "local") setLaunchReady(true); }}>
           <SiteStartControls mode={launchMode} onModeChange={setLaunchMode}
           target={launchReady ? "http://127.0.0.1:8787/" : undefined}
