@@ -159,7 +159,7 @@ it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsBut
     browse: vi.fn(), reconnect: vi.fn(), clearError: vi.fn(),
   }) as unknown as ChannelController;
   const exportButtons = () => Array.from(container.getElementsByTagName("button"))
-    .filter(button => button.getAttribute("aria-label") === t("en", "debug.export"));
+    .filter(button => button.textContent === t("en", "debug.export"));
   const exportReport = () => Array.from(container.getElementsByTagName("dialog")[0]!.getElementsByTagName("button"))
     .find(button => button.textContent === t("en", "debug.exportAction"))!;
   const render = (connection: ChannelController["connection"], error: string | null) => act(() => {

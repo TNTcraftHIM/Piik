@@ -205,7 +205,7 @@ To change what your own device forwards for others, open **Personal settings** b
 <details>
 <summary>Clear images and files hosted on a device</summary>
 
-Open **More options → Clear images and file cache…**, choose the location, then confirm. This removes chat images, thumbnails and cached files hosted there. Chat text, attachment details and saved downloads are kept.
+Open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Storage**, find the location, select **Delete**, then confirm. This removes chat images, thumbnails and cached files hosted there. Chat text, attachment details and saved downloads are kept.
 
 </details>
 

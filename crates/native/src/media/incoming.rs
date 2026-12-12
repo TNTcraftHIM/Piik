@@ -27,6 +27,7 @@ struct Fragment {
 struct AccessUnit<D> {
     packets: BTreeMap<u64, Fragment>,
     next: Option<(u64, u64)>,
+    scanned: Option<std::ops::Range<u64>>,
     latest_time: u64,
     discontinuity: bool,
     codec: PhantomData<D>,
@@ -67,6 +68,7 @@ impl<D: AuCodec> AccessUnit<D> {
         Self {
             packets: BTreeMap::new(),
             next: None,
+            scanned: None,
             latest_time: 0,
             discontinuity: false,
             codec: PhantomData,
@@ -116,11 +118,15 @@ impl<D: AuCodec> AccessUnit<D> {
                 return Ok(None);
             };
             let (start, age) = self.next.unwrap_or((first, initial.time));
-            let mut expected = start;
-            let mut head = None;
+            // Push never replaces a packet. A checked prefix stays valid unless
+            // an earlier media head arrives before the first AU is committed.
+            let (mut expected, mut head) = match self.scanned.take() {
+                Some(prefix) if prefix.start == first => (prefix.end, Some((first, initial.time))),
+                _ => (start, None),
+            };
             let mut end = None;
             let mut contiguous_timestamp_change = false;
-            for (&sequence, fragment) in self.packets.range(start..) {
+            for (&sequence, fragment) in self.packets.range(expected..) {
                 if sequence != expected || sequence.saturating_sub(start) >= PACKET_WINDOW {
                     break;
                 }
@@ -189,6 +195,7 @@ impl<D: AuCodec> AccessUnit<D> {
             }
             let time = head.map_or(age, |(_, time)| time);
             if !contiguous_timestamp_change && !self.expired(start, time) {
+                self.scanned = head.map(|(sequence, _)| sequence..expected);
                 return Ok(None);
             }
             // Retire only the blocked AU/prefix. A later complete AU remains in this same drain.
@@ -952,6 +959,21 @@ mod window_tests {
         assert_eq!(ready.timestamp, next as u32);
         assert_eq!(ready.data, [0, 0, 0, 1, 0x65, 2, 4]);
         assert!(ready.discontinuity);
+        Ok(())
+    }
+    #[test]
+    fn earlier_h264_nal_joins_the_first_picture_before_its_marker() -> Result<()> {
+        let mut window = AccessUnit::<H264Packet>::new();
+        for seq in [2, 1] {
+            window.push(seq, 0, packet(seq, 0, false, &[0x61, seq as u8, 4]));
+            assert!(window.pop()?.is_none());
+        }
+        window.push(3, 0, packet(3, 0, true, &[0x61, 3, 4]));
+        let picture = window.pop()?.expect("first picture is complete");
+        assert_eq!(
+            picture.data,
+            [0, 0, 0, 1, 0x61, 1, 4, 0, 0, 0, 1, 0x61, 2, 4, 0, 0, 0, 1, 0x61, 3, 4]
+        );
         Ok(())
     }
     #[test]

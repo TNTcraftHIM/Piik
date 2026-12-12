@@ -136,14 +136,14 @@ owner key; changing or removing the environment value does not rotate it.
 Server does not print key-bearing URLs.
 
 The [Compose recipe](../../deploy/container/compose.yaml) keeps the root filesystem
-read-only. `piik-data` holds durable channel and room data; the separate `piik-tmp` disk
+read-only. `piik3-data` holds durable channel and room data; the separate `piik3-tmp` disk
 volume at `/tmp` holds backup snapshots and room import staging. The Server stages one
 full room restore or room copy import at a time and accepts a history ZIP up to one eighth of
 the scratch space available at the start of that upload. SQLite staging and
 installation also require free space on the temporary and data volumes.
 Normal completion, rejection and
 cancellation remove their temporary directories. After an abnormal container stop,
-the scratch volume can be recreated while the service is stopped; keep `piik-data`.
+the scratch volume can be recreated while the service is stopped; keep `piik3-data`.
 
 In another terminal, start the development interface:
 
@@ -350,7 +350,7 @@ The launcher checks the public Piik marker at the web origin before adding, chan
 opening a channel address. A saved bookmark can be renamed offline. An unavailable channel can be retried. In the Windows workspace,
 external links open in the system Browser. The webpage player accepts ordinary media sites.
 
-From a Browser page, **App → Open in client** finds a running native-window App
+From a Browser page, **App → Open in App** finds a running native-window App
 and opens its local confirmation page. Passing the invitation does not transfer
 the Browser's identity or approve its origin. Confirming **Open** verifies the
 channel and grants that exact origin before navigation. Opening a different
@@ -609,8 +609,8 @@ Windows window-loop queue delay. The maximum reports sampled delay. Timer
 granularity affects the interval, and one in-flight probe bounds the backlog.
 
 Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
-memory until reload or close. **More options → Diagnostic report** on the room
-or channel entry page collects recent history and samples current media and
+memory until reload or close. Open **More options → Diagnostic report** and
+select **Export diagnostic report** to collect recent history and sample current media and
 connections. With a linked App, a local launcher page collects an App ZIP scoped
 to the approved requesting origin, includes `page-report.json`, and uses the
 WebView or Browser download flow. The requesting page receives the outcome,
@@ -668,7 +668,7 @@ including room management, invitations, App connection and error states.
 sample data. Add `&layout=minimal` for the minimal view, `&screens=4` for multiple pictures, `&no-rooms` for first-room
 creation, or `&empty-chat` for an empty conversation. `&fails=pause` rejects
 the pause action, `&unnamed-guest` opens the first-name prompt, and `&host-media`
-enables media cleanup through More options. These use the production controls.
+enables media cleanup under **Personal settings → Storage**. These use the production controls.
 `/__tooltip-preview?channel-entry` shows the current first-use controls with local
 sample state; it does not change actual saved preferences.
 `/__tooltip-preview?channel-integrations` presents the text-client example and

@@ -658,28 +658,6 @@
               >
             </p>
           </details>
-          <details id="faq-upgrade">
-            <summary>
-              <span lang="en">How do I move from Piik 2.x to 3.0?</span><span lang="zh-CN">从 Piik 2.x 升级到 3.0，需要注意什么？</span>
-            </summary>
-            <p>
-              <span lang="en">Use the 3.0 App with a 3.0 channel. Keep the 2.x App for channels still running 2.x;
-                the two major versions cannot connect to each other. After your channel switches to 3.0,
-                reopen its page, use the matching App and restart your shares and calls.</span
-              ><span lang="zh-CN">3.0 App 与 3.0 频道配套使用。频道仍运行 2.x 时，请继续使用 2.x App；两个大版本不能互通。
-                频道切换到 3.0 后，请重新打开网页，使用配套 App，并重新开始分享和通话。</span>
-            </p>
-            <p>
-              <span lang="en">If you run the channel, back up the 2.x installation and deploy 3.0 separately with fresh
-                settings and data. Test it before switching the public address, and tell your members when the switch will happen.
-                Existing rooms, links and permissions stay with the 2.x installation. Keep its release, configuration and data together;
-                if you use a container image, pin its deployed 2.x version before pulling again.
-                <a href="./docs/deployment.html#keep-2x-and-30-installations-separate">Deployment guide<span aria-hidden="true">&nbsp;↗</span></a></span
-              ><span lang="zh-CN">频道管理员应先备份 2.x，用新的配置和数据另行部署 3.0，验收后再切换公开地址，并提前告知成员。
-                原有房间、链接和权限保留在 2.x 安装中。请一并保留旧版本程序、配置和数据；使用容器时，再次拉取前将镜像固定到当前部署的 2.x 版本。
-                <a href="./docs/zh/deployment.html#keep-2x-and-30-installations-separate">部署指南<span aria-hidden="true">&nbsp;↗</span></a></span>
-            </p>
-          </details>
           <details id="faq-app">
             <summary>
               <span lang="en">Why use the App if Piik works in a browser?</span
@@ -802,22 +780,32 @@
               >Host your own channel, share natively or connect to an existing channel. Friends join with a link.</span
             ><span lang="zh-CN">在本机托管频道、使用原生采集与远控，或连接已有频道。朋友点开链接就能加入。</span>
           </p>
-          <p>
-            <span lang="en"><strong>Upgrading from 2.x?</strong> The 3.0 App needs a 3.0 channel.
-              Keep the 2.x App for existing 2.x channels. <a href="#faq-upgrade">Read the upgrade steps.</a></span
-            ><span lang="zh-CN"><strong>从 2.x 升级？</strong>3.0 App 需要配套的 3.0 频道；仍使用 2.x 频道时，请保留 2.x App。
-              <a href="#faq-upgrade">查看升级步骤。</a></span>
-          </p>
-          <a class="download-release" href="https://github.com/TNTcraftHIM/Piik/releases/latest">
-            <span class="download-headline" id="download-headline" hidden><span lang="en"><strong></strong><span></span></span><span lang="zh-CN"><strong></strong><span></span></span></span>
-            <span class="download-release-meta">
+          <a class="download-headline" id="download-headline" hidden href="https://github.com/TNTcraftHIM/Piik/releases/latest">
+            <span lang="en"><strong></strong><span></span></span><span lang="zh-CN"><strong></strong><span></span></span>
+          </a>
+          <details class="release-history" id="releases">
+            <summary>
               <span id="download-release" hidden>
                 <span><span lang="en">Latest </span><span lang="zh-CN">最新版本 </span><b></b></span>
                 <time></time>
               </span>
-              <span class="download-release-action"><span lang="en">Release notes</span><span lang="zh-CN">更新内容</span><span aria-hidden="true"> ↗</span></span>
-            </span>
-          </a>
+              <span class="release-toggle"><span lang="en">Version history</span><span lang="zh-CN">版本记录</span></span>
+            </summary>
+            <div class="release-panel">
+              <div class="release-guidance">
+                <span lang="en">Use the same major version of Piik App and your channel. <a href="./docs/getting-started.html?lang=en#upgrading">Upgrade guide</a></span>
+                <span lang="zh-CN">App 和频道请使用相同的大版本。<a href="./docs/zh/getting-started.html#upgrading">查看升级步骤</a></span>
+              </div>
+              <div id="release-list"></div>
+              <div class="release-links">
+                <span role="status">
+                  <span id="release-loading" hidden><span lang="en">Loading releases…</span><span lang="zh-CN">正在读取版本记录…</span></span>
+                  <span id="release-error" hidden><span lang="en">Couldn't load version history.</span><span lang="zh-CN">暂时无法读取版本记录。</span></span>
+                </span>
+                <a href="https://github.com/TNTcraftHIM/Piik/releases"><span lang="en">All releases on GitHub</span><span lang="zh-CN">在 GitHub 查看全部版本</span><span aria-hidden="true"> ↗</span></a>
+              </div>
+            </div>
+          </details>
         </div>
         <section class="download-platforms" aria-labelledby="download-desktop-title">
           <h3 class="download-group-title" id="download-desktop-title"><span lang="en">Desktop</span><span lang="zh-CN">桌面端</span></h3>

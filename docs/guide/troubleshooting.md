@@ -316,8 +316,8 @@ If you sent the link:
 
 - Check that Piik App is running and your computer is awake.
 - In the room, open the invitation beside the room title and select **Copy room link**.
-- In the invitation, select **Manage the public address in Piik App**, then **Check**. If this computer cannot open the address either, select **Get another address**, then **Replace the address**.
-- If you are still waiting for the first address, select **View the address request in Piik App**. If it shows HTTP 429, give the App time to retry.
+- In the invitation, select **Manage the public address in Piik App**, expand **Diagnostic details**, then select **Check from this device**. If this computer cannot open the address either, select **Get another address**, then confirm **Get another address**.
+- If you are still waiting for the first address, select **View request progress in Piik App**. If it shows HTTP 429, give the App time to retry.
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
 
@@ -390,9 +390,11 @@ does not open the approval page, allow popups for this web address and try again
 
 ### If the App and page versions are incompatible
 
-If Piik asks you to update the App, install the latest App from the [Piik homepage](https://piik.tv/#download) and restart it. If it asks you to refresh, reload the page. If
-the page still needs an update, contact the channel administrator. Then select
-**App** again.
+If Piik asks you to refresh, reload the page. If it asks you to update App, check
+the channel's major version and get the matching App from [Version history](https://piik.tv/#releases).
+Read the [upgrade steps](./getting-started.md#upgrading) before changing major versions.
+Restart App after installing. If the page still needs an update, contact the
+channel administrator. Then select **App** again.
 
 ## Chat and files
 
@@ -455,14 +457,13 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Before refreshing or closing the affected page, choose **More options → Export diagnostic report…**
-(or **More options → Diagnostic report** on the local App launcher)
-to save a report from the current attempt. When a connected App responds, Piik includes its records in the ZIP.
+Before refreshing or closing the affected page, open **More options → Diagnostic report**
+and select **Export diagnostic report**. When a connected App responds, Piik includes its records in the ZIP.
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
 
-For connection problems, turn on **Include network addresses** inside **Export diagnostic report…**
-(or under **Report options** beside the button on the local launcher), then export. Leave it off for other reports. The
+For connection problems, turn on **Include network addresses** before exporting.
+Leave it off for other reports. The
 standard report already includes system and device details, codecs, errors, and
 what Piik was doing. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.

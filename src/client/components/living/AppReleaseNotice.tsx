@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import majorVersion from "semver/functions/major";
 import type { ReleaseUpdateNotice } from "../../lib/release-update";
 import { isDeferredModuleFailure } from "../../lib/deferred-module-failure";
 import { chineseOrEnglish } from "../../locales";
@@ -24,10 +25,9 @@ export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
   const label = `${t(labels[update.kind])} ${update.version}`;
   const caption = major || update.kind === "update-available" ? t("client.update.download", { version: update.version }) : label;
   return <><div className="lr-client-release">
-    {major && <button id={warningId} className="lr-client-release-warning" type="button"
-      onClick={() => setViewedRelease(update)} aria-haspopup="dialog" aria-label={t("client.update.majorHint")}>
-      {t("client.update.majorHint")}
-    </button>}
+    {major && <p id={warningId} className="lr-client-release-warning">
+      {t("client.update.majorHint", { major: String(majorVersion(update.version)) })}
+    </p>}
     {headline && <div className="lr-client-release-headline">
       <strong>{headline.title}</strong>
       {headline.description && <p>{headline.description}</p>}

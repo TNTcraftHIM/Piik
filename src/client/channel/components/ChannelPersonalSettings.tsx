@@ -101,7 +101,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             <div ref={microphone} className="c3-audio-settings c3-personal-voice">
               <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
             </div>
-            <ChannelFeedbackSounds channel={channel} />
+            <ChannelFeedbackSounds channel={channel} active={section === "audio"} />
           </div>}
         </div>
         <div role="tabpanel" id={`${id}-playback`} aria-labelledby={`${id}-playback-tab`} hidden={section !== "playback"}>

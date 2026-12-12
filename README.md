@@ -73,7 +73,7 @@ voice** even before anyone shares.
 
 Piik follows your browser language across Simplified Chinese, English,
 Traditional Chinese, Japanese, and Korean; switch languages anytime in
-**Personal settings** (or **More options** on the App launcher). On the launcher,
+**Personal settings → Appearance** at the bottom-left (or **Personal settings** at the bottom-left of the App launcher). On the launcher,
 **Change settings** lets you switch between **Public address** (**Automatic**
 temporary address or **Existing address** behind your reverse proxy) and **Local
 network** (LAN or virtual LAN). Keep Piik App running while friends use rooms

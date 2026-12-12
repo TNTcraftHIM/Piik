@@ -1,5 +1,5 @@
 // App header: brand mark, connection state, and help.
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { debugError, withBrowserDebug } from "../../lib/debug";
 import { exportDiagnostics, type DiagnosticExportCoverage, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
 import { BrandMark } from "./BrandMark";
@@ -7,6 +7,7 @@ import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
 import { useCopy, type Lang } from "../../ui/copy";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
+import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
@@ -46,11 +47,9 @@ export function LedStrip({
   );
 }
 
-/**
- * The shared diagnostic control: it downloads a report of the present state and the recent history,
- * which the page always keeps. Nothing needs switching on beforehand.
- */
-export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigger }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & { appPort?: number; launcher?: boolean; renderTrigger?: (open: () => void) => ReactNode } = {}) {
+type DiagnosticTarget = { appPort?: number; launcher?: boolean };
+
+export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigger }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & DiagnosticTarget & { renderTrigger?: (open: () => void) => ReactNode } = {}) {
   const { t } = useCopy();
   const owner = useSurfaceDocument();
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
@@ -61,11 +60,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
   const [open, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   function openReport() {
-    const active = owner?.activeElement;
-    const popover = active?.closest<HTMLElement>(".lr-header-options");
-    returnFocus.current = popover?.parentElement?.querySelector(".lr-header-more button")
-      ?? active?.closest<HTMLElement>("button, a[href]") ?? null;
-    popover?.hidePopover();
+    returnFocus.current = owner?.activeElement?.closest<HTMLElement>("button, a[href]") ?? null;
     setOpen(true);
   }
   const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
@@ -100,7 +95,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     tone={failed ? "bad" : busy ? "busy" : "off"}
     motion={failed ? "still" : busy ? "progress" : "demo"}
     text={t(exportTitle)} place="below" align="end">
-    <Btn size={size} quiet={quiet} tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
+    <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
       icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
       onClick={() => beginExport(false)} />
   </Tooltip>;
@@ -108,7 +103,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     <div className="lr-diagnostic-export">
       <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>{reportOptions}</div>
       {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
-      {offerPageOnly && <Btn size={size} quiet={quiet} icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
+      {offerPageOnly && <Btn size="compact" quiet icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
         onClick={() => beginExport(true)} />}
       {result && <Pill icon={debugExport === "saved" ? "check" : "arrowDown"}
         tone={debugExport === "saved" ? "live" : "off"} onDismiss={() => setDebugExport("idle")} label={t(result)} />}
@@ -120,9 +115,9 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     </div>
   );
   return <>
-    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="arrowDown"
+    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="cpu"
       title="debug.export" cap="debug.export" hasPopup="dialog" onClick={openReport} />}
-    {open && <ChannelSettingsDialog title={t("debug.exportAction")} compact onClose={() => {
+    {open && <ChannelSettingsDialog title={t("debug.export")} compact onClose={() => {
       setOpen(false);
       returnFocus.current?.focus({ preventScroll: true });
     }}>
@@ -136,12 +131,12 @@ const webVersion = import.meta.env.VITE_PIIK_VERSION ?? "development";
 const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion)
   ? `https://github.com/TNTcraftHIM/Piik/releases/tag/${webVersion}` : null;
 
-export function WebVersion() {
+function WebVersion() {
   return webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer"
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-export function helpLinks(lang: Lang) {
+function helpLinks(lang: Lang) {
   return [
     { href: diagnosisGuide("troubleshooting", lang), label: "help.troubleshooting", icon: "book" },
     { href: "https://piik.tv", label: "help.website", icon: "globe" },
@@ -149,46 +144,59 @@ export function helpLinks(lang: Lang) {
   ] as const;
 }
 
-function BrowserHelpContent({ active, diagnosticControl, identity }: { active: boolean; identity?: ReactNode; diagnosticControl?: React.ReactNode }) {
-  const { lang, t } = useCopy();
-  return <div className="lr-help-content">
-    <header>{identity ?? <><strong>Piik Web</strong><WebVersion /></>}</header>
-    <nav aria-label={t("help.title")}>
-      {active && helpLinks(lang).map(({ href, label, icon }) => (
-        <a key={href} className="lr-btn is-compact is-quiet" href={href} target="_blank" rel="noopener noreferrer">
-          <Glyph name={icon} size={16} /><span className="lr-cap">{label ? t(label) : "GitHub"}</span>
-        </a>
-      ))}
-      {diagnosticControl === undefined ? <DiagnosticsButton size="compact" quiet /> : diagnosticControl}
-    </nav>
-  </div>;
-}
-
-export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls }: {
+export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, people }: {
   helpIdentity?: ReactNode;
-  diagnosticControl?: ReactNode; appControl?: ReactNode; previewControls?: ReactNode;
+  diagnosticControl?: DiagnosticTarget | null;
+  appControl?: ReactNode;
+  previewControls?: ReactNode;
+  people?: { open: boolean; disabled: boolean; toggle(): void };
 } = {}) {
-  const { t } = useCopy();
-  const trigger = useRef<HTMLSpanElement>(null), options = useRef<HTMLDivElement>(null);
+  const { lang, t } = useCopy();
   const id = useId();
+  const trigger = useRef<HTMLSpanElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  // Keep a scrollable menu below its trigger even when the contents grow.
-  const optionsRef = useAnchoredPopover(trigger, options, { minVisibleHeight: 0 });
-  return (
-    <div className="lr-top-right lr-header-controls">
-      {appControl}
-      <span ref={trigger} className="lr-header-more">
-        <Btn icon="more" title="header.more" textTooltip size="compact" quiet popoverTarget={id} controls={id} expanded={open} />
-      </span>
-      <div ref={optionsRef} id={id} popover="auto" role="dialog" aria-label={t("header.more")}
-        className="lr-header-options lr-anchored-card" onToggle={event => {
-          if (event.target === event.currentTarget) setOpen(event.newState === "open");
-        }}>
-        {previewControls}
-        <BrowserHelpContent active={open} identity={helpIdentity} diagnosticControl={diagnosticControl} />
+  const returnFocus = useCallback(() => trigger.current?.querySelector("button"), []);
+  const attach = useAnchoredPopover(trigger, panel, { returnFocus });
+  const dismiss = () => { panel.current?.hidePopover(); returnFocus()?.focus({ preventScroll: true }); };
+  return <div className="lr-top-right lr-header-controls">
+    {appControl}{previewControls}
+    <span ref={trigger} className="lr-header-more" onKeyDown={event => {
+      if (event.key === "ArrowDown") { event.preventDefault(); returnFocus()?.click(); }
+    }}>
+      <Btn icon="more" title="header.more" textTooltip size="compact" quiet hasPopup="menu"
+        popoverTarget={id} controls={`${id}-menu`} expanded={open} />
+    </span>
+    <div ref={attach} id={id} popover="auto" className="lr-menu lr-more-menu" onToggle={event => {
+      if (event.target !== event.currentTarget) return;
+      setOpen(event.newState === "open");
+      if (event.newState === "open") event.currentTarget.querySelector<HTMLElement>('[role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]')?.focus();
+    }} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget) && !trigger.current?.contains(event.relatedTarget)) {
+        event.currentTarget.hidePopover();
+      }
+    }}>
+      <div id={`${id}-menu`} role="menu" aria-label={t("header.more")} onKeyDown={event => {
+        if (event.key === "Tab" && (event.shiftKey || !panel.current?.querySelector("small a"))) dismiss();
+        else navigateMenu(event);
+      }}>
+        {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
+          aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
+          onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}
+        {helpLinks(lang).map(({ href, label, icon }) => <a key={href} role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={href}
+          target="_blank" rel="noopener noreferrer" onClick={dismiss}
+          onKeyDown={event => {
+            if (event.key === " ") { event.preventDefault(); event.currentTarget.click(); }
+          }}>
+          <Glyph name={icon} size={16} /><span>{label ? t(label) : "GitHub"}</span><span aria-hidden="true">↗</span>
+        </a>)}
+        {diagnosticControl !== null && <DiagnosticsButton {...diagnosticControl} renderTrigger={openReport =>
+          <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"
+            onClick={() => { dismiss(); openReport(); }}><Glyph name="cpu" size={16} /><span>{t("debug.export")}</span></button>} />}
       </div>
+      <small className="lr-menu-version">{helpIdentity ?? <>Piik Web <WebVersion /></>}</small>
     </div>
-  );
+  </div>;
 }
 
 export function AppHeader({
@@ -208,7 +216,7 @@ export function AppHeader({
   leadingControl?: React.ReactNode;
   previewControls?: React.ReactNode;
   homeHref?: string;
-  diagnosticControl?: React.ReactNode;
+  diagnosticControl?: DiagnosticTarget | null;
   appControl?: React.ReactNode;
   atHome?: boolean;
 }) {
@@ -228,7 +236,7 @@ export function AppHeader({
       </a>}
       <div className="lr-top-right">
         {led}
-        <HeaderControls helpIdentity={homeHref === "/app" ? <><strong>Piik App</strong><span>{appVersion}</span></> : undefined}
+        <HeaderControls helpIdentity={homeHref === "/app" ? <>Piik App {appVersion}</> : undefined}
           previewControls={previewControls} diagnosticControl={diagnosticControl}
           appControl={appControl} />
       </div>

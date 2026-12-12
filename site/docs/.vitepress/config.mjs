@@ -47,7 +47,7 @@ export default defineConfig({
       label: '简体中文', lang: 'zh-CN', description: 'Piik 使用教程、问题排查与自部署指南。',
       themeConfig: {
         sidebar: sidebar(true),
-        nav: [{ text: '官网', link: 'https://piik.tv/?lang=zh-CN' }, { text: '2.x 在线版', link: 'https://demo.piik.tv' }],
+        nav: [{ text: '官网', link: 'https://piik.tv/?lang=zh-CN' }],
         outline: { level: [2, 3], label: '本页内容' },
         docFooter: { prev: '上一页', next: '下一页' },
         editLink: { pattern: editPattern, text: '在 GitHub 上改进此页' },
@@ -59,7 +59,7 @@ export default defineConfig({
   },
   themeConfig: {
     siteTitle: false,
-    nav: [{ text: 'Website', link: 'https://piik.tv/?lang=en' }, { text: '2.x online', link: 'https://demo.piik.tv' }],
+    nav: [{ text: 'Website', link: 'https://piik.tv/?lang=en' }],
     socialLinks: [{ icon: 'github', link: repository }],
     outline: [2, 3],
     editLink: {

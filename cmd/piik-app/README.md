@@ -21,8 +21,9 @@ Use the matching platform package supplied for this test:
   coverage are in the [Native reference](../../crates/native/README.md)
   and [verification status](../../docs/verification-status.md).
 
-Windows opens the launcher in the Piik window; Android, Linux and macOS use the
-system browser. On Windows, run `.\piik-app.exe --browser` to use the browser.
+Windows and Android open the launcher in the Piik window using the system
+WebView; Linux and macOS use the system browser. On Windows, run
+`.\piik-app.exe --browser` to use the browser.
 Piik also uses it if the system WebView is unavailable. If the desktop browser
 does not open, open the **App launcher** address printed in the terminal.
 Keep the App running while using its services.
@@ -30,10 +31,10 @@ For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/trouble
 
 ## Modes
 
-Select **Set up and start**, choose **Local network** or **Public invite**,
-then select **Open Piik**. App remembers a successful setup. Next time, select
-**Start** to reuse it or **Change settings** to edit it. To return to a running
-channel, select **Continue**.
+Select **Start** to start with the default or saved setup, or select **Change
+settings** to choose **Public address** (**Automatic** or **Existing address**)
+or **Local network**, then select **Open Piik**. App remembers a successful
+setup. To return to a running channel, select **Continue**.
 
 To change a running channel's setup, clear **Open my channel when App starts (mode)** if
 enabled, finish your activities and quit App normally. Reopen App and select
@@ -51,12 +52,14 @@ with **Local connection details** below **Continue** in the launcher (or
 **Certificate SHA-256** in a desktop terminal). Send friends the selected channel
 address or room link instead of a `localhost` address.
 
-### Public Invite
+### Public Address
 
-The packaged Cloudflare helper provides a temporary HTTPS address. Send the
-channel address or room link from the opened Piik page. Keep App running: stopping
-it ends access through that address. A later run may get a different address,
-while the saved channel and rooms remain the same.
+With **Automatic**, the packaged Cloudflare helper provides a temporary HTTPS
+address (choose **Existing address** if you already forward an HTTPS domain
+from your own reverse proxy). Send the channel address or room link from the
+opened Piik page. Keep App running: stopping it ends access through that
+address. A later run may get a different temporary address, while the saved
+channel and rooms remain the same.
 
 Text, history and attachment descriptions use the channel connection. Pictures,
 room voice and file content use peer connections separately. If chat works but a
@@ -178,10 +181,11 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 
 ### Diagnostics
 
-On the local launcher or the affected page, choose **More options → Diagnostic report**.
-A report from the affected page includes App records when the App responds. If it
-keeps you waiting, choose **Save page report only**. For connection problems, turn on
-**Include network addresses** in **Report options** before exporting.
+On the launcher or the affected page, open **More options → Diagnostic report**.
+A report from the affected page includes App records when the App
+responds. If it keeps you waiting, choose **Save page report only**. For
+connection problems, turn on **Include network addresses** in the dialog before
+selecting **Export diagnostic report**.
 [Reporting steps](../../docs/guide/troubleshooting.md#reporting-a-problem)
 
 ## Configuration And Developer Reference

@@ -438,7 +438,7 @@ export function AppLauncherPage() {
   const header = {
     appVersion: version,
     // The report is offered whether or not the launcher could read its state.
-    diagnosticControl: <DiagnosticsButton launcher size="compact" quiet />,
+    diagnosticControl: { launcher: true },
   };
   const footer = homeReady && update && <AppReleaseNotice update={update} />;
   return (
@@ -532,7 +532,7 @@ export function AppLauncherPage() {
             </p>}
         </LauncherWorkspace>} />}
       </main>
-      {systemApprovalWindow && <footer className="lr-client-footer">{header.diagnosticControl}</footer>}
+      {systemApprovalWindow && <footer className="lr-client-footer"><DiagnosticsButton {...header.diagnosticControl} size="compact" quiet /></footer>}
       {panel === "settings" && serverState?.quitPreference !== undefined && <AppQuitSettings available onClose={() => setPanel(undefined)} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => {

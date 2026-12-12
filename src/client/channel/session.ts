@@ -530,7 +530,7 @@ export class ChannelSession {
     this.feedbackAudio.configure(feedbackSound);
     if (feedbackSound.enabled) this.feedbackAudio.activate();
   }
-  previewFeedbackSound = (cue?: FeedbackCue): void => { this.feedbackAudio.preview(cue); };
+  previewFeedbackSound = this.feedbackAudio.preview;
   setFeedbackClip = async (cue: FeedbackCue, file: File | null): Promise<void> => {
     const operation = Symbol();
     this.feedbackImports.set(cue, operation);
