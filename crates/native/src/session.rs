@@ -353,6 +353,7 @@ struct Session {
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
+    starting_service: bool,
     files: Vec<RoomFile>,
     live: Option<Live>,
     hosting: Option<Hosting>,
@@ -1027,6 +1028,8 @@ pub async fn run_host(
         last_decrease_seq: 0,
         min_valid_seq: 0,
         config,
+        // Only the Server accepts work before its own first connection is ready.
+        starting_service: service_admission.is_some(),
         service_admission,
         files,
         live: None,
@@ -1342,17 +1345,12 @@ impl Session {
                     }
                 }
             }
+            // A failed attempt releases queued work. Reconnects report unavailable normally.
+            self.starting_service = false;
             if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
                 return Ok(());
             }
         }
-    }
-
-    // The Server accepts connections while its owned writer joins the same listener.
-    // Leave early commands on its bounded channel until Welcome or a failed connection.
-    fn starting_service(&self) -> bool {
-        self.service_admission.is_some() && self.config.credential.is_none()
-            && self.hosting.as_ref().is_some_and(|host| host.ready.borrow().is_none())
     }
 
     async fn wait_unadmitted<T>(
@@ -1362,7 +1360,6 @@ impl Session {
     ) -> Result<Option<T>> {
         tokio::pin!(progress);
         loop {
-            let starting_service = self.starting_service();
             let stopped_source = self.stopped_capture();
             let (events, rooms) = match &mut self.live {
                 Some(live) => (Some(&mut live.commands), Some(&mut live.room.rooms.finished)),
@@ -1377,7 +1374,7 @@ impl Session {
                 _ = stopped_source => self.reap_stopped_captures().await,
                 Some(done) = recv_optional(rooms) => self.finish_room(done, None).await?,
                 event = next_peer_event(events) => self.offline_peer(event).await?,
-                command = next_host_command(&mut self.hosting), if !starting_service => {
+                command = next_host_command(&mut self.hosting), if !self.starting_service => {
                     command.ok_or_else(|| anyhow!("hosting_control_closed"))?
                         .unavailable(self).await?;
                 }
@@ -1488,7 +1485,6 @@ impl Session {
                         return Ok(true);
                     }
                     let stopped_source = self.stopped_capture();
-                    let can_receive_commands = admitted || !self.starting_service();
                     let (peer_events, room_events, screen_copy) = match &mut self.live {
                         Some(live) => (
                             Some(&mut live.commands),
@@ -1503,7 +1499,7 @@ impl Session {
                         },
                         _ = stopped_source => self.reap_stopped_captures().await,
                         Some(done) = recv_optional(room_events) => {self.finish_room(done,Some(socket)).await?;}
-                        (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)}, if can_receive_commands => {
+                        (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)}, if !self.starting_service => {
                             self.admit(Some(Arc::new(permit)));
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
                             if !admitted { request.unavailable(self).await?; }
@@ -1621,6 +1617,7 @@ impl Session {
                                     let event = images.decode(&text).map_err(anyhow::Error::msg)?;
                                     match &event {
                                         Event::Welcome { .. } => {
+                                            self.starting_service = false;
                                             admitted = true;
                                         }
                                         Event::IncompatibleVersion { version } => {

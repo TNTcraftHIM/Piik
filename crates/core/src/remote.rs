@@ -115,6 +115,11 @@ impl Binding {
             .any(|owner| matches!(owner, ReplyOwner::RouteWake))
     }
 
+    pub(crate) fn request_pending(&self) -> bool {
+        self.replies.values().any(|owner|
+            matches!(owner, ReplyOwner::Request { completion: None, .. }))
+    }
+
     /// The input at this revision asked for a read policy that no output has covered yet.
     pub(crate) fn needs_read_policy(&self, revision: u64) -> bool {
         revision == self.read_floor && !self.read_policy_current()
@@ -754,7 +759,12 @@ impl RemoteRoom {
     /// Apply a validated host output at this revision. Returns whether the previous
     /// read policy was current and the projection unchanged. Permissions this Domain does
     /// not know are not installed.
-    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
+    pub(crate) fn apply_output(
+        &mut self,
+        revision: u64,
+        mut next: RoomProjection,
+        scoped_identity: Option<&crate::identity::Identity>,
+    ) -> bool {
         for view in next.views.values_mut() {
             view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
         }
@@ -769,8 +779,14 @@ impl RemoteRoom {
         let unchanged = read_policy_current && self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
-        self.known_sessions
-            .retain(|id| next.views.get(id).is_some_and(|view| view.reads()));
+        // The first scoped projection can confirm a grant before it includes
+        // the reader's session. Keep only its existing directory row until then.
+        let grants = next.views.get(&binding.session).and_then(|view| view.members.as_ref());
+        self.known_sessions.retain(|id| match next.views.get(id) {
+            Some(view) => view.reads(),
+            None => scoped_identity.and_then(|identity| identity.sessions.get(id))
+                .is_some_and(|s| grants.is_some_and(|users| users.contains(&s.user_id))),
+        });
         self.known_sessions
             .extend(next.views.iter().filter_map(|(id, view)| {
                 (view.reads()
@@ -981,7 +997,10 @@ impl RemoteRoom {
         }
         Some(DirectoryView::Summary {
             summary,
-            authorized: manager || (projected && (known || summary.access == RoomAccess::Public)),
+            authorized: manager || self.projection.as_ref().is_some_and(|p| {
+                summary.access == RoomAccess::Public
+                    || known && p.views.get(&session).is_some_and(|view| view.reads())
+            }),
             can_manage: manager,
             available: discoverable,
         })

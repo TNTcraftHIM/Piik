@@ -304,7 +304,10 @@ impl Channel {
                 let previous = current.helper_session_id;
                 if previous != helper_session_id {
                     current.helper_session_id = helper_session_id;
-                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), previous.is_some(), now));
+                    // Linking a non-forwarding App can withdraw a relay already proposed by the writer.
+                    let blocked = helper_session_id.is_some_and(|id|
+                        self.identity.sessions[&id].app_forwarding_limit == Some(Some(0)));
+                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), previous.is_some() || blocked, now));
                     broadcast = true;
                 }
             }
@@ -320,9 +323,10 @@ impl Channel {
                 let owner = self.identity.sessions.get_mut(&session_id).unwrap();
                 let current = owner.app_forwarding_limit.as_mut().ok_or("not_app_session")?;
                 if seq >= owner.app_forwarding_seq && (*current != limit || owner.app_forwarding_seq < seq) {
+                    let blocked = *current != limit && limit == Some(0);
                     *current = limit;
                     owner.app_forwarding_seq = seq;
-                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), false, now));
+                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), blocked, now));
                     broadcast = true;
                 }
             }
@@ -1252,10 +1256,12 @@ impl Channel {
             endpoints.retain(|&id, endpoint| actor == Some(id)
                 || remote.writer_tracks(id, endpoint.member.user_id, self.service_transit));
             let sessions: BTreeSet<_> = endpoints.keys().copied().collect();
-            for endpoint in endpoints.values_mut() {
+            for (&id, endpoint) in &mut endpoints {
                 endpoint.helper_session_id = endpoint.helper_session_id.filter(|id| sessions.contains(id));
-                endpoint.linked_forwarding_limit = endpoint.linked_forwarding_limit
-                    .filter(|limit| sessions.contains(&limit.owner));
+                // Enforce the linked limit even before the helper is visible to this writer.
+                if let Some(group) = &mut endpoint.linked_forwarding_limit {
+                    if !sessions.contains(&group.owner) { group.owner = id; }
+                }
             }
         }
         let (session, input) = remote.input(
@@ -1420,19 +1426,34 @@ impl Channel {
     }
 
     pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
+        let disconnected = match cause {
+            HostSync::Endpoint(id) if self.identity.sessions[&id].connection.is_none() => Some(id),
+            _ => None,
+        };
         let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
             if !Self::host_online(&self.identity, room) { return false; }
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
-                HostSync::Endpoint(id) => room.writer_tracks(id, self.identity.sessions[&id].user_id, self.service_transit),
+                HostSync::Endpoint(id) => {
+                    let endpoint = &self.identity.sessions[&id];
+                    room.writer_tracks(id, endpoint.user_id, self.service_transit)
+                        || endpoint.helper_session_id.is_some_and(|app|
+                            room.writer_tracks(app, endpoint.user_id, self.service_transit))
+                }
                 HostSync::Retired => room.binding().is_some_and(Binding::retirement_needs_sync),
             }
         }).map(|(id, _)| id.clone()).collect();
         ids.into_iter()
             .filter_map(|id| {
                 let event = self.host_input(&id, HostAction::Sync, now).ok()?;
-                if invalidate_projection {
+                // A pending request could have planned a new lease on a pair
+                // that lost its proof when this participant disconnected.
+                let room = &self.remote[&id];
+                if invalidate_projection || disconnected.is_some_and(|peer|
+                    room.binding().is_some_and(Binding::request_pending)
+                        && room.planning_sessions(self.service_transit, None).contains(&peer))
+                {
                     let binding = self.remote.get_mut(&id).unwrap().binding_mut().unwrap();
                     binding.invalidate_scope();
                 }
@@ -1900,7 +1921,8 @@ impl Channel {
         }
         // A restored writer first sees the creator. Its own grant list tells us
         // which other online sessions to supply on the next turn.
-        let refresh_members = self.room_scoped_presence() && room.hidden_private() && {
+        let scoped = self.room_scoped_presence() && room.hidden_private();
+        let refresh_members = scoped && {
             let grants = projection.views.get(&session).and_then(|v| v.members.as_deref());
             !projection.summary.hidden || projection.summary.access != RoomAccess::Private
                 || grants != room.writer_grants() && grants.is_some_and(|users|
@@ -1911,7 +1933,7 @@ impl Channel {
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        let unchanged_projection = room.apply_output(output.revision, output.projection);
+        let unchanged_projection = room.apply_output(output.revision, output.projection, scoped.then_some(&self.identity));
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {

@@ -861,7 +861,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.peer_transport_withdrawn, now);
+                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.invalidate_projection, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {

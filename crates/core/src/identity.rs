@@ -146,7 +146,7 @@ pub struct Admitted {
     pub session_id: Uuid,
     pub credential: String,
     pub replaced_connection: Option<Uuid>,
-    pub peer_transport_withdrawn: bool,
+    pub invalidate_projection: bool,
 }
 
 /// The authenticated user of an endpoint; room rights follow room ownership.
@@ -396,6 +396,7 @@ impl Identity {
         });
 
         session.version = input.version;
+        let previous_limit = session.app_forwarding_limit;
         match input.app_forwarding_limit {
             Some(limit) => {
                 if session.app_forwarding_limit.is_none() || input.app_forwarding_seq >= session.app_forwarding_seq {
@@ -410,6 +411,8 @@ impl Identity {
         }
         let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
             && !input.capabilities.can_use_peer_transport;
+        let relay_blocked = previous_limit != session.app_forwarding_limit
+            && session.app_forwarding_limit == Some(Some(0));
         session.capabilities = input.capabilities;
         session.snapshot_form = input.snapshot_form;
         let replaced_connection = session.connection.replace(connection);
@@ -425,7 +428,7 @@ impl Identity {
             session_id,
             credential,
             replaced_connection,
-            peer_transport_withdrawn,
+            invalidate_projection: peer_transport_withdrawn || relay_blocked,
         })
     }
 

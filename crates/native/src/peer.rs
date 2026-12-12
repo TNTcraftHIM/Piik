@@ -985,17 +985,22 @@ impl Pair {
             .chain(self.carriers.outputs.iter().map(|supply| &supply.output)).map(|output| output.id).collect()
     }
 
-    async fn confirm_outputs(&mut self, offered: HashSet<Uuid>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<()> {
+    async fn confirm_outputs(&mut self, offered: Option<HashSet<Uuid>>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<()> {
         let mut stable = HashSet::new();
         for output in self
             .outputs
             .values_mut()
             .chain(self.picture.iter_mut().map(|p| &mut p.output))
-            .filter(|out| offered.contains(&out.id))
+            .filter(|out| offered.as_ref().is_none_or(|ids| ids.contains(&out.id)))
         {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
+            // A remote offer can arrive before our queued Negotiate. An idle MID
+            // then describes the previous lease, not a rejection of its successor.
+            if offered.is_none() && codec.is_none() && !output.has_negotiated_format() {
+                continue;
+            }
             output.network_muted = codec.is_none() && self.pc.output_muted(output.id).await?;
             if output.network_muted && output.has_negotiated_format() {
                 output.set_paused(true);
@@ -3359,18 +3364,14 @@ impl Driver {
             let capture_source = |_| None;
             if let Some(description) = answer {
                 let answer = Self::local_signal(p, exchange, description);
-                let confirmed = if collision {
-                    p.stable_outputs.clone().unwrap_or_default()
-                } else {
-                    p.output_ids()
-                };
+                let confirmed = collision.then(|| p.stable_outputs.clone().unwrap_or_default());
                 p.confirm_outputs(confirmed, capture_source).await?;
                 p.answer = Some(answer.clone());
                 self.send_signal(id, answer).await;
             } else {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
-                p.confirm_outputs(offered, capture_source).await?;
+                p.confirm_outputs(Some(offered), capture_source).await?;
                 if let Some(trial) = p.picture.as_ref().filter(|trial| trial.exchange == Some(exchange)) {
                     let picture_received = signal.picture.is_some();
                     let has_floor = trial.floor_format_negotiated();

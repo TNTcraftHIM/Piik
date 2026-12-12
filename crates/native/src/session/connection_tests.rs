@@ -213,6 +213,7 @@ fn connection_session(url: String) -> Session {
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        starting_service: false,
         config: Config {
             url,
             origin: "http://localhost".into(),

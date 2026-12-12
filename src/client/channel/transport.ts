@@ -1531,8 +1531,12 @@ export class ChannelTransport {
         }
         for (const candidate of this.candidates.splice(0)) await this.addCandidate(candidate);
         if (description.type === "offer") {
-          const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
-          const tracks = this.outgoingTracks();
+          // Only sections associated by the remote offer can appear in our answer.
+          // Rolled-back and newly added streams belong to the next offer.
+          const senders = new Map([...this.sending.values()].flatMap(output => output.senders
+            .filter(({ transceiver }) => transceiver.mid !== null)
+            .map(({ sender }) => [sender, sender.track] as const)));
+          const tracks = this.outgoingTracks(senders);
           let accepted: PictureSignal | undefined;
           operation = "create-answer";
           const answer = await waitForConnectionOperation(this.lifetime.signal, () => this.pc.createAnswer());
@@ -1630,11 +1634,12 @@ export class ChannelTransport {
    * A flow names its stream, and a better picture's stream once that picture is its video. Each supply's stream is
    * named with its family, in the order this side would have them asked for: the order its choice tries them.
    */
-  private outgoingTracks(): NonNullable<ChannelSignal["tracks"]> {
+  private outgoingTracks(answer?: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): NonNullable<ChannelSignal["tracks"]> {
     return [...this.sending].filter(([, output]) => !output.failed).flatMap(([flowId, output]) => {
-      const streams = new Set(output.senders.filter(binding => binding !== this.trial?.candidate && !binding.supply).map(binding => binding.stream ?? output.stream));
-      if (!streams.size) streams.add(output.stream);
-      const supplies = (output.codec?.better ?? []).flatMap(family => output.senders.filter(binding => binding.supply === family));
+      const senders = answer ? output.senders.filter(binding => answer.has(binding.sender)) : output.senders;
+      const streams = new Set(senders.filter(binding => binding !== this.trial?.candidate && !binding.supply).map(binding => binding.stream ?? output.stream));
+      if (!streams.size && !answer) streams.add(output.stream);
+      const supplies = (output.codec?.better ?? []).flatMap(family => senders.filter(binding => binding.supply === family));
       return [...[...streams].map(stream => ({ flowId, streamId: stream.id })),
         ...supplies.map(binding => ({ flowId, streamId: binding.stream!.id, family: binding.supply }))];
     });

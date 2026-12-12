@@ -70,6 +70,48 @@ fn helper_binding_requires_a_current_same_member_endpoint_and_grants_no_room_acc
 }
 
 #[test]
+fn pending_room_reply_survives_a_new_zero_forwarding_limit() {
+    use piik_core::wire::Request;
+    for case in ["limit", "bind", "resume"] {
+        let mut net = RoomNetwork::new();
+        let [writer, app, reader] = [(); 3].map(|_| Uuid::new_v4());
+        let (writer_id, credential) = join(&mut net, writer, None);
+        let app_id = net.command(app, json!({"type":"join","name":"App","credential":credential,"appForwardingLimit":if case == "bind" { 0 } else { 1 }}))
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::Welcome { session_id, .. } => Some(session_id), _ => None,
+            }).unwrap();
+        join(&mut net, reader, None);
+        if case != "bind" { command(&mut net, writer, json!({"type":"set_helper","helperSessionId":app_id})); }
+        let room = net.create(writer, RoomAccess::Public, false);
+        let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+        let browse = request(json!({"type":"browse","roomId":room,"active":true,"requestId":"browse"}));
+        let issued = net.authority.handle(reader, browse, 101);
+        let input = issued.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input), _ => None,
+        }).unwrap();
+        let output = net.host_turn(&room, input);
+        assert!(output.projection.relay_session_ids.contains(&writer_id));
+        let (socket, change) = match case {
+            "bind" => (writer, json!({"type":"set_helper","helperSessionId":app_id})),
+            "resume" => (Uuid::new_v4(), json!({"type":"join","name":"App","credential":credential,
+                "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,
+                "sessionId":app_id,"canUsePeerTransport":true,"appForwardingLimit":0,"appForwardingSeq":1})),
+            _ => (app, json!({"type":"set_app_forwarding_limit","limit":0,"seq":1})),
+        };
+        let covering = net.authority.handle(socket, request(change), 102);
+        assert!(covering.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+        let early = net.command_at(writer, json!({"type":"host_output","roomId":room,"output":output}), 103);
+        let settled = net.deliver(covering);
+        let replies = |effects: &piik_core::Effects| effects.events.iter().filter(|(to, event)| {
+            *to == reader && matches!(event, Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "browse")
+        }).count();
+        assert!(net.state(reader).channel.rooms.iter().any(|r| r.id == room && r.reading));
+        assert!(early.events.is_empty(), "{case}: wait for the covering projection");
+        assert_eq!(replies(&settled), 1, "{case}");
+    }
+}
+
+#[test]
 fn room_helper_is_shared_by_screen_and_voice_until_its_owner_retires() {
     let mut net=RoomNetwork::new();
     // Browser A — Native A — Native B — Browser B. A third listener reaches only Native B.

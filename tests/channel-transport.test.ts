@@ -48,7 +48,9 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
     getSenders() { return this.getTransceivers().map(value => value.sender); }
     getReceivers() { return this.getTransceivers().map(value => value.receiver); }
     removeTrack(sender: { track: MediaStreamTrack | null }) { sender.track = null; }
-    async setRemoteDescription() {}
+    async setRemoteDescription(description: RTCSessionDescriptionInit) {
+      if (description.type === "offer") this.getTransceivers().forEach((transceiver, index) => { transceiver.mid ??= String(index); });
+    }
     async createAnswer() { return { type: "answer", sdp: "answer" }; }
     async setLocalDescription(value: RTCSessionDescriptionInit) {
       this.localDescription = value;
@@ -882,6 +884,29 @@ test("a better picture that falls due after a failed local offer is offered with
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(send.mock.lastCall![0].picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
+  } finally { transport.close(); }
+});
+
+test("a polite answer names only associated streams and offers the rolled-back and late senders next", async () => {
+  const { add, send, transport } = setup(true);
+  const pc = transport.pc as unknown as { signalingState: string; setRemoteDescription(): Promise<void> };
+  const voice = { kind: "voice", stream: new MediaStream([track("audio")]) } as const;
+  const screen = { kind: "screen", stream: new MediaStream([track("video")]) } as const;
+  try {
+    transport.setOutgoing(new Map([["voice", voice]]));
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    pc.signalingState = "have-local-offer";
+    transport.setOutgoing(new Map<string, typeof voice | typeof screen>([["voice", voice], ["screen", screen]]));
+    pc.setRemoteDescription = async () => {
+      // The remote offer has no section for either local sender.
+      for (const { value } of add.mock.results) Object.assign(value, { mid: null, currentDirection: null });
+      pc.signalingState = "stable";
+    };
+    transport.signal({ exchangeId: "crossing", description: { type: "offer", sdp: "offer" }, tracks: [] });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(send.mock.calls[1][0]).toMatchObject({ exchangeId: "crossing", description: { type: "answer" }, tracks: [] });
+    expect(send.mock.calls[2][0]).toMatchObject({ description: { type: "offer" }, tracks: [{ flowId: "voice" }, { flowId: "screen" }] });
   } finally { transport.close(); }
 });
 
