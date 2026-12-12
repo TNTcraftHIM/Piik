@@ -7,12 +7,12 @@ import { requiredForwarding } from "../src/client/channel/presentation";
 import { say, setCopy } from "../src/client/ui/copy";
 
 afterEach(() => setCopy({ lang: "en" }));
-test("a projected service relay includes all three site policies", () => {
+test("a projected service relay names required traffic without exposing the routing policy", () => {
   const relay = roomSchema.shape.serviceRelay;
   const status = { enabled: true, available: false };
   expect(relay.safeParse(undefined).success).toBe(true);
   expect(relay.safeParse(status).success).toBe(false);
-  expect(relay.safeParse({ ...status, policy: { screen: "required", voice: "off", files: "auto" } }).success).toBe(true);
+  expect(relay.safeParse({ ...status, required: ["not a name"] }).success).toBe(false);
 });
 
 test.each(["zh", "en"] as const)("service permission reflects the manager's confirmed preference (%s)", lang => {
@@ -22,14 +22,14 @@ test.each(["zh", "en"] as const)("service permission reflects the manager's conf
     room: { ...room, ...overrides }, disabled: false, onChange() {},
   }));
   expect(render({})).toBe("");
-  const standby = { enabled: true, available: false, policy: { screen: "auto", voice: "auto", files: "auto" } } as const;
+  const standby = { enabled: true, available: false, required: [] };
   expect(render({ serviceRelay: standby, can: ["read"] })).toBe("");
   expect(render({ serviceRelay: standby })).toContain('type="checkbox" checked=""');
   expect(render({ serviceRelay: standby })).toContain('role="status"');
   const available = render({ serviceRelay: { ...standby, enabled: false, available: true } });
   expect(available).toContain('<input type="checkbox"/>');
   expect(available).not.toContain('role="status"');
-  const serviceRelay = { ...standby, policy: { screen: "off", voice: "auto", files: "required" } } as const;
+  const serviceRelay = roomSchema.shape.serviceRelay.parse({ ...standby, required: ["whiteboard", "files"] });
   expect(requiredForwarding({ ...room, serviceRelay }, lang, say)).toBe(say("room.transit.files"));
   expect(render({ serviceRelay })).toContain(say("room.transit.files"));
 });

@@ -706,10 +706,7 @@ focus. Troubleshooting stays on the status indicator's direct action, with no
 permanent caption beside the light. The shared tooltip retains dismissal and
 can be reopened through its ordinary hover or touch-hold interaction.
 
-Mouse hover opens after 500 ms of staying on the trigger; passing through or
-operating a control cancels that pending hint. Keyboard focus and explicit help
-activation do not wait. The open panel stays hoverable for reading, with a short
-crossing grace; Escape, clicking the panel or clicking elsewhere dismisses it.
+Mouse hover opens after 380 ms of staying on the trigger; once a tooltip is active or has just closed within 320 ms, gliding to another trigger opens in 40 ms (warmed skip-delay, matching [Radix Tooltip](https://www.radix-ui.com/primitives/docs/components/tooltip) and desktop toolbar responsiveness). Passing through or operating a control cancels that pending hint. Only one tooltip stays open per document at a time, and scrolling a trigger out of the viewport dismisses it. Keyboard focus and explicit help activation do not wait. The panel springs from its caret origin (`scale(.94)` → `scale(1)`) for spatial continuity, while plain-text tooltips use a crisp high-contrast ink pill to maximize figure-ground separation ([Gestalt Figure-Ground](https://www.nngroup.com/articles/gestalt-principles-design/)). Keyboard shortcuts render as compact `<kbd>` badges instead of middle-dot strings, and multi-activity presence hints (couch seats and participant badges) use structured icon-aligned rows rather than semicolon-joined prose blocks. The open panel stays hoverable for reading, with a short crossing grace; Escape, clicking the panel or clicking elsewhere dismisses it ([WCAG 1.4.13](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html)).
 A panel click only dismisses guidance and never activates an underlying control.
 The comic stays compact without reducing caption legibility. Player hints prefer
 available space beside or below the television; when that does not fit, they
@@ -1127,21 +1124,15 @@ mascot or a new tooltip anywhere.
 
 ## Panel Composition
 
-Choose panels by what the explanation asks the reader to compare:
+Use one compact 5:3 scene for a single action or state. Choose the composition by what the reader needs to understand:
 
 | Composition | Use |
 | --- | --- |
-| Two panels | Default for action → effect or condition → outcome. The left supplies the action, credential or context; the right explains its consequence. Examples: copying an invitation, pausing playback, entering with a room code/password/invitation. |
-| One wide panel | One ongoing or settled scene without a before/after comparison, or a continuous spatial relationship that a divider would break. Examples: waiting for the Host, an unavailable source, a network round trip. Width alone is not a reason to use it. |
+| One animated scene | Show the action and its effect on the same stage so the characters and controls remain legible. |
+| Compact structured tooltip | Give measurements and presence their own labeled rows. Explain what the value means in the reader's language. |
+| Multiple panels | Compare distinct steps when a single scene would hide the difference. |
 
-Use the same composition and panel roles within a semantic family. Room-entry
-credential hints all use two panels: accepted credential on the left, access to
-the room on the right. The door scene explains admission; it does not claim that the user is
-changing privacy or has already joined. Vary the small gestures and useful props,
-not the reading order. Keep full-scene states and metric diagrams in one panel
-when splitting them would only duplicate the scene or interrupt its relationship.
-More than two panels require distinct steps of a real sequence that cannot be
-explained clearly in two; do not invent stages to fill extra panels.
+Keep the stage quiet inside paper tooltips (soft `--wall` fill with hairline `1.5px` stroke, semantic accent on active/limited/failed tones) so the tooltip card and the illustration read as one cohesive surface rather than nested heavy frames. Reduced motion settles cleanly on the explicit informative end pose (`rmBlock`). This follows [Atlassian illustration simplicity](https://atlassian.design/foundations/illustrations), [Material expressive motion choreography](https://m3.material.io/styles/motion/overview), and [Cognitive Load reduction](https://www.nngroup.com/articles/minimize-cognitive-load/).
 
 ## Semantic Colour And Shape
 

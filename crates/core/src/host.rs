@@ -231,8 +231,11 @@ impl TransitPolicy {
         }
     }
 
-    pub(crate) fn has_required(self) -> bool {
-        [self.screen, self.voice, self.files].contains(&TransitMode::Required)
+    pub(crate) fn required_payloads(self) -> Vec<String> {
+        [("screen", self.screen), ("voice", self.voice), ("files", self.files)]
+            .into_iter()
+            .filter_map(|(kind, mode)| (mode == TransitMode::Required).then(|| kind.to_owned()))
+            .collect()
     }
 }
 
@@ -254,7 +257,6 @@ pub struct HostInput {
     pub endpoints: BTreeMap<Uuid, Endpoint>,
     #[serde(default)]
     pub service_endpoint: Option<ServiceEndpoint>,
-    #[serde(default)]
     pub transit_policy: TransitPolicy,
     pub action: HostAction,
 }

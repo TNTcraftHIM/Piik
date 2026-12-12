@@ -572,7 +572,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
         ready: watch::channel(None).0,
         desktop: None,
     });
-    for denied in [true, false] {
+    for outcome in ["denied", "remote-host", "retired"] {
         let staging = tempfile::tempdir().unwrap();
         let path = staging.path().to_owned();
         let policy = RoomState::new(
@@ -597,7 +597,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
             std::iter::empty(),
         )
         .unwrap();
-        let (result, response) = oneshot::channel();
+        let (result, mut response) = oneshot::channel();
         session
             .restore_room(
                 RestoreRoom {
@@ -622,7 +622,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
             stored_rooms(directory.path()).unwrap().is_empty(),
             "no destination room was written before admission"
         );
-        if denied {
+        if outcome == "denied" {
             session
                 .event(
                     Event::Reply { request_id: request.request_id.unwrap(), room_id: None, result: ReplyResult::Error { code: "forbidden".into() } },
@@ -631,6 +631,16 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
                 .await
                 .unwrap();
             assert_eq!(response.await.unwrap().err().unwrap().reason(), "forbidden");
+        } else if outcome == "remote-host" {
+            let mut online = state.clone();
+            online.channel.rooms[0].id = "restored".into();
+            online.channel.rooms[0].creator_id = user;
+            online.sessions[1].user_id = user;
+            session.state(online, &mut socket, BTreeSet::new()).await.unwrap();
+            session.event(Event::Reply {
+                request_id: request.request_id.unwrap(), room_id: None, result: ReplyResult::Done,
+            }, &mut socket).await.unwrap();
+            assert_eq!(response.try_recv().unwrap().err().unwrap().reason(), "room_host_conflict");
         } else {
             session.release().await.unwrap();
             assert_eq!(

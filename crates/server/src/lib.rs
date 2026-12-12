@@ -199,7 +199,8 @@ pub async fn serve_server(
                     let _ = request.result.send(Err(error.to_string()));
                     break (Err(error), None);
                 }
-                domain.set_room_commands(None);
+                // Keep the closed sender until its replacement is installed. Only
+                // channels without a Server lack a room service altogether.
                 let result = domain.restore(request.metadata, &request.credential);
                 // A failed durable replacement keeps the old authority and restarts
                 // its same saved rooms; neither branch recreates missing histories.

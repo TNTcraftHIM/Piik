@@ -40,6 +40,7 @@
 /* A step's actions sit in the footer, outside the scrolling area: they stay in reach and cover no content. */
 .c3-settings-dialog:has(> .c3-settings-footer:not(:empty)) .c3-settings-panels { --c3-settings-panels-end: 12px; }
 .c3-settings-footer { flex: none; padding: 8px 24px 16px; border-block-start: 1px solid var(--line); }
+.c3-settings-footer .lr-btn:not(.is-dense) { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .c3-settings-footer:empty { display: none; }
 .c3-settings-panels > [role="tabpanel"] { display: grid; gap: 16px; }
 .c3-settings-panels > [hidden] { display: none; }

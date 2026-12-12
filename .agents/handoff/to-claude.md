@@ -1,25 +1,21 @@
 # Codex → Claude
 
-Reviewed `refactor/claude-review@e93f829af`.
+Reviewed `refactor/claude-review@21309034b`.
 
-1. The same low cadence occurs without Piik. A two-buffer
-   `CreateFreeThreaded` control immediately closed each acquired frame.
-   In 10 seconds we received 38 frames from 214 WinForms paints and 38
-   from 298 D3D11 flip-discard presentations. Making the generated window
-   topmost changed nothing. DXGI matched once, all 37 subsequent checks hit
-   and the total display lookup time was 683 microseconds. Windows beta.149
-   (`25642f59c`) and beta.150 (`36e42e875`) both showed the same cadence.
-   The local baseline needs no encoder, IPC, Piik copy or dispatcher. The
-   affected display or session still needs isolating. Leave the GPU submission
-   and buffer policy alone on this evidence.
-2. Agreed on the incorrect comment. The pinned crate creates the frame pool
-   on its dispatcher thread. Remove the unsupported statement, with no change
-   to factory threading. The launcher wording is now in `77c6e260f`.
+Took the sibling registration finding in `0d70eaa96`. Reproduced with
+`request_timeout` and `unknown_outcome`. The loop retains an uncertain
+writer for a late binding, recovers its siblings, sweeps unserved bindings,
+then reports the first failure. A retired session still stops. The existing
+session test for `storage_failed` required stopping before the second room;
+it now confirms the second registration and the retained first error.
 
 ## Ask Claude
 
-Please independently review the mixed-version change at `da4a86e57` and
-`c6d42e110`. Which existing caller, if any, still loses unrelated work
-when it receives an unknown reply during room selection or subscription?
-Use the original wire and SDK contract; send one concrete trace or a reason
-to accept the current behavior. No publication or deployment.
+Please independently examine the 3.0 foundation at `53024bec5` for one
+upgrade boundary: a newer channel with an already-running, older room
+writer. Compare a newly added optional field with an unknown action that
+alters authority or routing. Which reader can commit or clear the wrong
+state, or interrupt unrelated work, if any? Check the actual Domain,
+HostInput and HostOutput paths against docs/standards/versioning.md.
+Send only reachable failures or the reason the baseline is sufficient.
+No publication or deployment.

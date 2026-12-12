@@ -56,7 +56,7 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
   if (!playbackFailed && stage?.waitingForCapacity) details.push("screen.waitingForCapacity");
   return <>
     <ChannelAction icon="help" label={t(needsAttention ? "screen.troubleConnecting" : "screen.pictureHelp")} hasPopup="dialog" quiet onClick={() => setOpen(true)} />
-    {open && <ChannelSettingsDialog compact title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
+    {open && <ChannelSettingsDialog compact dismissOnBackdrop title={t("screen.pictureHelp")} onClose={() => setOpen(false)}>
       <div className="c3-settings-panels c3-diagnosis-result">
         {routeFailed && <Comic kind="route-failed" theme="paper" />}
         <p className="c3-diagnosis-verdict">{t(effectiveDiagnosis.message)}</p>
@@ -296,7 +296,7 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
   const label = t(joined ? "watch.joined" : "screen.viewers");
   return <span ref={trigger} className="c3-screen-audience">
     <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} quiet size="dense" expanded={open} controls={id} popoverTarget={id}
-      title={{ text: title }} textTooltip={!joined} iconOverlay={<>
+      title={{ text: title }} textTooltip iconOverlay={<>
         <span aria-hidden="true">{count}</span>
         {(["preparing", "failed"] as const).map(state => groups[state].length > 0 &&
           <span key={state} className="c3-audience-count" data-viewing={state} aria-hidden="true">

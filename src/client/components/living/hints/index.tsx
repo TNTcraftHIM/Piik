@@ -1,6 +1,6 @@
 // Control hint scenes (操作提示漫画): small explanatory scenes used
 // when contextual guidance helps, with captions added by Tooltip.
-// Same cast, palette, 320x96 canvas, and motion
+// Same cast, palette, 180x108 (5:3) canvas, and motion
 // constitution as the state comics. Each scene group defines exactly its
 // own HintKind subset — the merge below then proves
 // completeness at compile time.
@@ -8,14 +8,12 @@
 import { createElement, memo, type CSSProperties } from "react";
 import type { HintKind, HintScene } from "../../../ui/visual-kinds";
 import { GENERAL_SCENES } from "./scenes";
-import { METRIC_SCENES } from "./metrics";
 import { comicStyle, getComicPresentation, type ComicTone, type ComicMotion } from "../comic-presentation";
 
 export type { HintKind, HintScene };
 
 export const HINT_SCENES: Record<HintKind, HintScene> = {
   ...GENERAL_SCENES,
-  ...METRIC_SCENES,
 };
 
 export const HINT_KINDS = Object.keys(HINT_SCENES) as HintKind[];
@@ -41,7 +39,7 @@ export const HintComic = memo(function HintComic({
   const resolvedMotion = motion ?? defaults.motion;
   const style: CSSProperties = {
     ...comicStyle(resolvedTone),
-    width: size != null ? `${size}px` : "min(320px, 86%)",
+    width: size != null ? `${size}px` : "min(210px, 82%)",
     height: "auto",
     display: "block",
   };
@@ -49,7 +47,7 @@ export const HintComic = memo(function HintComic({
     "svg",
     {
       key: kind,
-      viewBox: "0 0 320 96",
+      viewBox: "0 0 180 108",
       "data-comic-tone": resolvedTone,
       "data-comic-motion": resolvedMotion,
       style,

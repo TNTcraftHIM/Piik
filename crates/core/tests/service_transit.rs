@@ -388,8 +388,9 @@ fn required_service_media_waits_for_room_consent_and_the_current_service() {
         pair.incoming.iter().all(|flow| flow.publication_id != picture)));
     no_screen(&net);
     let relay_status = |net: &RoomNetwork| net.state(viewer).channel.rooms.iter()
-        .find(|r| r.id == room).unwrap().service_relay.unwrap();
-    assert!(relay_status(&net).policy == required && !relay_status(&net).available);
+        .find(|r| r.id == room).unwrap().service_relay.clone().unwrap();
+    assert_eq!(relay_status(&net).required, ["screen", "voice", "files"]);
+    assert!(!relay_status(&net).available);
     let relay = join(&mut net, service, true);
     join(&mut net, operator_page, true);
     set_preference(&mut net, host, &room, false);
@@ -658,7 +659,7 @@ fn public_owner_opt_in_readback_distinguishes_availability_selection_and_work() 
             .rooms
             .iter()
             .find(|row| row.id == room)?;
-        row.service_relay
+        row.service_relay.as_ref()
             .map(|relay| (relay.enabled, relay.available))
     };
     // A new room uses the service once the site offers it.
@@ -942,7 +943,7 @@ fn a_service_that_offers_no_kind_reads_as_unavailable() {
         accepted(net.deliver(effects));
         let state = net.state(host);
         let row = state.channel.rooms.iter().find(|row| row.id == room);
-        let projected = row.and_then(|row| row.service_relay).map(|relay| relay.available);
+        let projected = row.and_then(|row| row.service_relay.as_ref()).map(|relay| relay.available);
         projected
     };
     // The master switch is on, and the operator turned every kind off.

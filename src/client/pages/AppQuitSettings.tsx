@@ -41,7 +41,7 @@ export function AppQuitSettings({ onClose, available, appearance = false }: { on
     finally { setSaving(false); }
   }
 
-  return <ChannelSettingsDialog compact title={t(appearance ? "personal.settings" : "client.appSettings")} closeDisabled={saving} onClose={onClose}>
+  return <ChannelSettingsDialog compact dismissOnBackdrop={!saving} title={t(appearance ? "personal.settings" : "client.appSettings")} closeDisabled={saving} onClose={onClose}>
     <div className="c3-settings-panels">
       {appearance && <AppearanceSettings />}
       {state ? <label className="c3-setting-row"><span className="c3-setting-name">{t("client.quit.action")}</span>
@@ -52,9 +52,9 @@ export function AppQuitSettings({ onClose, available, appearance = false }: { on
           <option value="quit">{controls.labels[lang].quitPiik}</option>
         </select>
       </label> : available && !failed && <p role="status">{t("common.loading")}</p>}
-      {failed && <p role="alert">{t(state ? "client.connect.saveFailed" : "client.launch.loadFailed")}
-        {!state && <Btn icon="refresh" title="common.retry" cap="common.retry" onClick={() => setRetry(n => n + 1)} />}
-      </p>}
+      {failed && <div className="c3-settings-error"><p role="alert">{t(state ? "client.connect.saveFailed" : "client.launch.loadFailed")}</p>
+        {!state && <Btn icon="refresh" size="compact" title="common.retry" cap="common.retry" onClick={() => setRetry(n => n + 1)} />}
+      </div>}
     </div>
   </ChannelSettingsDialog>;
 }

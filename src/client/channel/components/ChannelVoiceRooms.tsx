@@ -128,7 +128,7 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       </div>}
       {direct && play}
-      <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" textTooltip={!labelled} size="compact" quiet
+      <Btn icon="door" cap={labelled ? "voice.leave.short" : undefined} title="voice.leave" textTooltip={!labelled} size="compact" quiet tone="danger"
         onClick={() => { void channel.leaveVoice(roomId).catch(() => {}); }} />
     </div>
     {others}

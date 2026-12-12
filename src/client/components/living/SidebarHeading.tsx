@@ -1,15 +1,18 @@
 import type { ComponentProps, ReactNode } from "react";
 import { BrandMark } from "./BrandMark";
 import { Btn } from "./primitives";
+import { Tooltip } from "./Tooltip";
 import "./sidebar-heading.css";
 
 export function SidebarHome({ label, onClick, ref, compact }: {
   label: string; onClick(): void; ref?: ComponentProps<"button">["ref"]; compact?: boolean;
 }) {
-  return <button ref={ref} type="button" aria-label={label} onClick={onClick}
-    className={`lr-sidebar-home lr-btn ${compact ? "is-compact" : "is-dense"} is-quiet`}>
-    <BrandMark size={30} motion="once" />
-  </button>;
+  return <Tooltip text={label} place="below" align="start">
+    <button ref={ref} type="button" aria-label={label} onClick={onClick}
+      className={`lr-sidebar-home lr-btn ${compact ? "is-compact" : "is-dense"} is-quiet`}>
+      <BrandMark size={30} motion="once" />
+    </button>
+  </Tooltip>;
 }
 
 export function SidebarToggle(props: Pick<ComponentProps<typeof Btn>,

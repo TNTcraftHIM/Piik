@@ -154,7 +154,18 @@ Delivery readiness and published 2.x verification have separate records.
   took 3.51 ms. The first outgoing IDR occupied about 2 s of pacing. These
   observations distinguish a burst already present at ingress from subsequent
   send delay. The first seven deltas were published ahead of the initial IDR,
-  with no proof a viewer received them in that order.
+  but the first frame that reader took was a later IDR. A separate source
+  handoff control did deliver a staged keyframe after an intervening delta
+  had been missed. At `21c73b1c5` the reader instead waited for and requested
+  an independent frame. This does not measure OBS response time or resolve
+  the sustained freezes.
+
+  In a Native VP8 loopback control at `067c4ea36`, a complete keyframe
+  superseded the unread queue while the next delta was already packetized
+  and awaiting SDK admission. The delta was still admitted first. This
+  measures sender ordering only. The earlier 14-delta burst had no such
+  replacement keyframe. Backpressure alone does not identify a disposable
+  picture.
 
   Earlier exact-RTP controls likewise located 14–16-AU batches at successful
   UDP submission before receiver decode. Pinned Chrome 160 analysis attributes
@@ -216,6 +227,9 @@ Delivery readiness and published 2.x verification have separate records.
   Windows reopened beta.149 data with the same ports and browser profiles.
   The room identifier, creator, password policy, guest authorization and first
   message survived. The returning guest read the old and new messages.
+  A beta.149 launcher tab in Chrome 160 stayed open across replacement with
+  beta.150 on the same port. On focus the existing page read the new version,
+  saved a default nickname and the new App retained it across another restart.
   The Linux x64 Server archives from beta.149 and beta.150 ran in turn on the
   same data directory. The channel, owner, three room IDs and creators, and
   private room policy survived. An admitted guest returned without a password,
@@ -293,7 +307,11 @@ Delivery readiness and published 2.x verification have separate records.
   plan. Both App processes exited normally.
 - **Version pairing.** Same-source SDK and Linux Server artifacts built as 3.0
   and 3.1 passed both pairing directions through real admission, chat
-  and orderly leave. The standalone Server rejected a different major without
+  and orderly leave. The packaged Node SDK from `eac6de89c`, installed
+  outside the source tree, also created a room on the Windows Server from
+  `067c4ea36`, confirmed a message, reconnected, read the same message and
+  confirmed the next one. Both were unpublished 3.0 candidates.
+  The standalone Server rejected a different major without
   consuming the launch ticket. Packaged Linux and Windows Sites connected to
   the App of the adjacent build, in both directions, through real Browser
   discovery, launcher approval and authenticated control. On Linux a newer App

@@ -7,9 +7,8 @@
 .c3-room-item:has(.c3-room-link:active) { transform: var(--control-press-transform); transition-duration: var(--motion-press); }
 .c3-room-item:hover, .c3-room-item:focus-within { background: var(--row-hover); }
 .c3-room-item[data-selected] { background: var(--control-selected); }
-/* The selected room's bar stands on the column's edge, in the list's inset: the same place in the list and in the
-   rail, and clear of everything inside the row. */
-.c3-room-item[data-selected]::before { content: ""; position: absolute; inset-inline-start: calc(-1 * var(--room-list-inset, 0px)); top: calc(50% - 10px); width: 3px; height: 20px; border-radius: 0 2px 2px 0; background: var(--primary); pointer-events: none; }
+/* The selected room's bar stands on the column's edge, cleanly clear of the disclosure chevron. */
+.c3-room-item[data-selected]::before { content: ""; position: absolute; inset-inline-start: calc(-1 * max(6px, var(--room-list-inset, 6px))); top: calc(50% - 10px); width: 3px; height: 20px; border-radius: 0 2px 2px 0; background: var(--primary); pointer-events: none; }
 .c3-room-item .lr-btn { --control-hover: var(--row-action-hover); }
 .c3-room-item[data-selected] .lr-btn { --ink: var(--control-selected-ink); --muted: var(--control-selected-ink); }
 .c3-room-item[data-unread] .c3-room-link { color: var(--ink); }
@@ -37,7 +36,7 @@
 .c3-room-activity:empty { display: none; }
 
 /* The room name and its activity share a column. The disclosure centers on the card. */
-:is(.c3-room-navigation, .c3-overview-rooms) { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 16px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
+:is(.c3-room-navigation, .c3-overview-rooms) { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 18px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
   --room-text-start: calc(var(--room-disclosure-width) + var(--room-icon-size) + var(--room-content-gap)); }
 .c3-room-list-item > .c3-room-item { display: grid; grid-template-columns: var(--room-disclosure-width) var(--room-icon-size) minmax(0, 1fr) auto; grid-template-rows: var(--room-line) auto;
   align-items: center; padding: var(--room-row-padding) var(--room-end-inset) var(--room-row-padding) 0; }

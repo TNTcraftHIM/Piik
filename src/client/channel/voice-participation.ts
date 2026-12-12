@@ -448,7 +448,12 @@ export class VoiceParticipation {
       if (id && capture) take(id);
       const next = this.rooms.get(roomId)!;
       for (const track of capture?.stream.getAudioTracks() ?? []) track.addEventListener("ended", () => {
-        if (this.rooms.get(roomId) === next && next.readmission?.capture === capture) void this.leave(roomId).catch(() => {});
+        if (!capture || next.readmission?.capture !== capture) return;
+        delete next.readmission.capture;
+        next.muted = true;
+        if (next.publicationId && this.session.local.get(next.publicationId)?.stream === capture.stream)
+          this.retireEndedCapture(next.publicationId, roomId);
+        this.refresh();
       }, { signal: next.lifetime.signal, once: true });
     }
     this.release();

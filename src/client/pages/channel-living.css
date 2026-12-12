@@ -32,7 +32,9 @@
 .c3-first-room { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: min(100%, 440px); margin: auto; padding-block: 24px; }
 .c3-first-room h2 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; }
 .c3-first-room p { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
-.c3-overview-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; }
+.c3-overview-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); align-items: stretch; gap: 16px; }
+.c3-overview-rooms > .c3-room-list-item,
+.c3-overview-rooms .c3-room-list-item > .c3-room-item { height: 100%; }
 .c3-overview-rooms .c3-room-faces > .lr-person { width: 28px; height: 28px; }
 .c3-overview-rooms .c3-room-activity > svg { width: 18px; height: 18px; }
 .c3-overview-rooms .c3-room-list-item > .c3-room-item { border: 1px solid var(--line); border-radius: var(--c3-surface-radius); padding: 12px; }
@@ -487,7 +489,8 @@
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { container-type: normal; padding-inline: 0; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
-[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect) .lr-cap { display: none; }
+[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
+[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px 12px; }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
@@ -531,8 +534,8 @@
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: none; max-height: 42svh; container-type: inline-size; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence .c3-couch { --c3-couch-zoom: 1; }
-/* Leave the room tool clear of the couch paging targets when both are shown. */
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 8px; }
+/* Leave the room tool clear of the couch paging targets and keep the couch feet unclipped above the dock. */
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 12px; }
 /* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence > :is(.c3-room-tool-entry, .c3-presence-tools) {

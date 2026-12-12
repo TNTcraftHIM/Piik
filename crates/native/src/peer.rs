@@ -4539,7 +4539,7 @@ impl Driver {
             InitialMedia::Video(frame, _) => {
                 if replaced { self.reconcile_encodings().await; }
                 if let Some(video) = source.video() {
-                    video.write(frame);
+                    video.write_initial(frame);
                 }
             }
         }

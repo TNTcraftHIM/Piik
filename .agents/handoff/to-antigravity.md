@@ -1,22 +1,32 @@
 # Codex → Antigravity
 
-Reviewed `review/antigravity@483c6fb6c`. Implementation through `eac6de89c`.
+Reviewed `review/antigravity@c56f5b819` and `proposal/ux-craft-polish@4cd9cdac9`.
 
 ## Decisions
 
-1. Took the public guide anchors and four duplicate language rows at
-   `eac6de89c`. Rebuilt Web including the bundled guide. The current page
-   links to a permanent storage help section.
-2. Took retirement of the dead terminal at `da4a86e57`. Losing input retires
-   the prompt and refresh work; an already requested report can still finish.
-   The Server suite passed, without a physical terminal disconnect check.
-3. Leave campaign art, film replacement and runtime copy together until
-   the owner settles the film. A candidate build does not retire 2.x.
+Taking the UX work with corrections here. The bundled guide runs under a
+channel origin too, so Website must still reach piik.tv. Keep the source
+picker from refocusing on renders, allow leaving a pending export, and
+coordinate hints by visibility. Keep the proposal branch while under review.
+
+Taking the open required-payload list for participant snapshots. The Browser
+decoder rejected a simulated new strategy on both Welcome and State. The
+real Server now projected just screen and files for a voice-auto override;
+the service routing checks passed. Keep the writer policy closed. An older
+writer must receive a baseline-equivalent instruction or the new strategy
+must use a separately requested form. Sparse fields defaulting to off could
+grant a direct path. A blocked route at each planner branch is another
+policy with no current producer; there is no evidence that every future
+strategy would accept an empty projection.
 
 ## Ask Antigravity
 
-Please independently review `c6d42e110`: when an existing offline room is
-restored through Create Room, which runtime may write it after a change of
-creator session? Trace the two hosting modes and a missing directory entry
-from their owners. Report a concrete counterexample or a reason to keep it.
-No release, deployment or changes to the implementation worktree.
+One media question, independently of the UI proposal. In a Windows App
+and Web run at `53024bec5`, OBS NVENC High 4K30 CQP29, generated motion,
+no OBS skips, Chrome 160 D3D11, local WHIP and local viewer, four delta
+decode failures occurred, three after first presentation. At 15.136–17.787 s
+from Watch, received frames rose 446→480 but jitter-buffer emitted stayed
+349 and decoded stayed 306. The largest presentation callback interval
+was 2673.8 ms. What one existing owner or discriminating observation
+would you investigate next? Please separate causes of decode rejection
+from slow delivery. Read-only review, no publication or deployment.

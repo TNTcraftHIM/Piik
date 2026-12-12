@@ -31,11 +31,11 @@ pub(super) enum Picture {
     Independent(super::RtpCodec),
 }
 
-fn slice_pps(nal: &[u8]) -> Option<u8> {
+fn slice_header(nal: &[u8]) -> Option<(u8, u32)> {
     let mut bits = RefNal::new(nal, &[], true).rbsp_bits();
-    bits.read_ue("first_mb_in_slice").ok()?;
+    let first_mb = bits.read_ue("first_mb_in_slice").ok()?;
     bits.read_ue("slice_type").ok()?;
-    pps_id(&mut bits)
+    Some((pps_id(&mut bits)?, first_mb))
 }
 
 fn pps_id(bits: &mut impl BitRead) -> Option<u8> {
@@ -105,24 +105,32 @@ impl ParameterSets {
                 "H264 parameter sets exceed Native media limit"
             );
         };
-        let Some(id) = slice_pps(first) else {
+        let Some((id, first_mb)) = slice_header(first) else {
             return Ok(Picture::MissingParameters);
         };
         let kind = first[0] & 31;
-        if units.any(|nal| match nal[0] & 31 {
-            1..=5 => nal[0] & 31 != kind || slice_pps(nal) != Some(id),
-            _ => false,
-        }) {
+        let independent = kind == 5;
+        let mut covers_origin = first_mb == 0;
+        for nal in units.filter(|nal| matches!(nal[0] & 31, 1..=5)) {
+            let Some((pps, first_mb)) = slice_header(nal) else {
+                return Ok(Picture::MissingParameters);
+            };
+            if nal[0] & 31 != kind || pps != id {
+                return Ok(Picture::MissingParameters);
+            }
+            covers_origin |= first_mb == 0;
+        }
+        // After a sequence gap the marker can close only a suffix of an IDR.
+        // Check the whole picture without imposing a slice order.
+        if independent && !covers_origin {
             return Ok(Picture::MissingParameters);
         }
-        drop(units);
         let Some((seq, pps)) = self.pictures.get(&id) else {
             return Ok(Picture::MissingParameters);
         };
         let Some(sequence) = self.sequences.get(seq) else {
             return Ok(Picture::MissingParameters);
         };
-        let independent = kind == 5;
         if (independent || self.emitted_pps != Some(id))
             && (inline_sps != Some(*seq) || inline_pps != Some(id))
         {
@@ -165,7 +173,7 @@ pub(super) fn keyframe_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             }
             5 => {
                 let (pps, seq) = picture?;
-                if slice_pps(nal)? != pps {
+                if slice_header(nal)?.0 != pps {
                     return None;
                 }
                 let parsed = h264_reader::nal::sps::SeqParameterSet::from_bits(

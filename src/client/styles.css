@@ -640,7 +640,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-anchored-card:popover-open { animation: lr-menu-open var(--motion-surface) var(--spring); }
 .lr-anchored-card.is-above { --menu-offset: 5px; }
 .lr-app-connect-head { display: grid; justify-items: center; }
-.lr-app-connect-scene { width: min(220px, 100%); aspect-ratio: 10 / 3; margin-inline: auto; }
+.lr-app-connect-scene { width: min(192px, 100%); aspect-ratio: 5 / 3; margin-inline: auto; }
 .lr-app-connect-scene > svg { width: 100% !important; }
 .lr-app-connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lr-app-connect-help .lr-app-connect-optional { color: var(--muted); font-size: 12px; margin-bottom: 0; }
@@ -1424,40 +1424,91 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip-wrap { position: relative; display: inline-flex; }
 .lr-comic-tip-wrap.is-help-only > button:not(:disabled) { cursor: default; }
 .lr-comic-tip-wrap.is-disabled-trigger > :disabled { pointer-events: none; }
+.lr-comic-tip-wrap:is(.is-disabled-trigger, :has(> [aria-disabled="true"])) { cursor: not-allowed; }
 .lr-comic-tip {
+  --tip-bg: var(--surface-floating);
+  --tip-ink: var(--ink);
+  --tip-border: color-mix(in srgb, var(--comic-tone, var(--line)) 36%, var(--line));
+  --tip-shadow: inset 0 1px 0 var(--surface-rim), 0 10px 28px rgb(var(--surface-shade-rgb) / calc(var(--surface-shade-alpha) * .85)), 0 2px 8px rgb(var(--surface-shade-rgb) / calc(var(--surface-shade-alpha) * .5));
+  --tip-offset-x: 0px;
+  --tip-offset-y: 6px;
+  --tip-origin-x: var(--tooltip-caret, 50%);
+  --tip-origin-y: calc(100% + 6px);
   position: fixed;
   inset: auto;
   left: var(--tooltip-left, 0px);
   top: var(--tooltip-top, 0px);
   margin: 0;
   overflow: visible;
-  transform: translate(var(--tooltip-offset-x, 0px), var(--tooltip-offset, 4px));
+  transform-origin: var(--tip-origin-x) var(--tip-origin-y);
+  transform: translate(var(--tip-offset-x), var(--tip-offset-y)) scale(.9);
   width: max-content;
-  max-width: min(320px, var(--tooltip-max-width, calc(100vw - 16px)));
-  border: 2.5px solid var(--comic-tone, var(--ink));
-  padding: 10px;
+  max-width: min(260px, var(--tooltip-max-width, calc(100vw - 16px)));
+  border: 1px solid var(--tip-border);
+  border-radius: 14px;
+  background: var(--tip-bg);
+  color: var(--tip-ink);
+  box-shadow: var(--tip-shadow);
+  padding: 8px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-feedback) ease, transform var(--motion-control) var(--spring);
+  transition:
+    opacity 95ms ease-in,
+    transform 120ms ease-in;
+}
+.lr-comic-tip-wrap:is(.is-focus-open, .is-tip-open) > .lr-comic-tip {
+  transition:
+    opacity 130ms ease-out,
+    transform 190ms cubic-bezier(.22, 1.42, .36, 1);
+}
+.lr-comic-tip[data-tone="busy"],
+.lr-comic-tip[data-tone="live"],
+.lr-comic-tip[data-tone="warn"],
+.lr-comic-tip[data-tone="bad"] {
+  --tip-border: color-mix(in srgb, var(--comic-tone) 68%, var(--line));
 }
 .lr-comic-tip { animation-play-state: paused; }
 .lr-comic-tip * { animation-play-state: inherit !important; }
 .lr-comic-tip.is-text {
-  padding: 10px 14px;
-  font: 600 14px/1.6 var(--font);
+  padding: 10px 12px 12px;
+  font: 500 13px/1.55 var(--font);
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-.lr-comic-tip.is-text:not(.has-comic) {
-  --comic-neutral: var(--control-edge);
-  border-width: 1.5px;
-  border-radius: var(--c3-inset-radius);
-  padding: 6px 10px;
+/* Compact plain-text tooltips use a crisp high-contrast ink pill that separates cleanly from both light and dark canvases. */
+.lr-comic-tip.is-text:not(.has-comic):not(.has-structured) {
+  --tip-bg: #222e3f;
+  --tip-ink: #f8f9fc;
+  --tip-border: rgb(255 255 255 / .12);
+  --tip-shadow: 0 10px 26px rgb(16 24 38 / .24), 0 2px 6px rgb(16 24 38 / .14);
+  max-width: min(216px, var(--tooltip-max-width, calc(100vw - 16px)));
+  border-width: 1px;
+  border-radius: 10px;
+  padding: 5px 10px;
+  font: 550 12px/1.38 var(--font);
+  letter-spacing: .005em;
+}
+:root:is([data-theme="dark"], .dark) .lr-comic-tip.is-text:not(.has-comic):not(.has-structured) {
+  --tip-bg: #141a24;
+  --tip-ink: #f6f3eb;
+  --tip-border: rgb(216 230 255 / .2);
+  --tip-shadow: 0 12px 30px rgb(0 0 0 / .48), 0 2px 8px rgb(0 0 0 / .32);
+}
+.lr-comic-tip.has-comic.is-text {
+  width: min(194px, var(--tooltip-max-width, calc(100vw - 16px)));
+  padding: 8px 10px 10px;
+  text-align: center;
   font: 600 12.5px/1.45 var(--font);
 }
-.lr-comic-tip.has-comic.is-text { width: 252px; }
+.lr-comic-tip.has-structured {
+  min-width: 160px;
+  max-width: min(244px, var(--tooltip-max-width, calc(100vw - 16px)));
+  padding: 9px 11px;
+  border-radius: 13px;
+  font: 500 12px/1.42 var(--font);
+}
 .lr-comic-tip-content {
   display: block;
   max-height: max(0px, calc(var(--tooltip-max-height, 100dvh - 16px) - 25px));
@@ -1471,6 +1522,124 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   height: auto;
   margin-inline: auto;
 }
+.lr-comic-tip-caption {
+  display: block;
+  white-space: pre-line;
+}
+.lr-comic-tip-caption.has-shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.lr-tip-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid rgb(255 255 255 / .2);
+  background: rgb(255 255 255 / .13);
+  color: inherit;
+  font: 600 11px/1.3 var(--mono);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.lr-comic-tip:is(.has-comic, .has-structured) .lr-tip-kbd {
+  border-color: var(--line);
+  background: var(--wall);
+  color: var(--muted);
+}
+.lr-tip-overflow-name {
+  display: block;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.lr-tip-list {
+  display: grid;
+  gap: 5px;
+}
+.lr-tip-row {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.lr-tip-row > svg {
+  margin-top: 1px;
+  color: var(--muted);
+}
+.lr-tip-row[data-tone="live"] > svg { color: var(--live-ink); }
+.lr-tip-row[data-tone="bad"] { color: var(--danger-ink); }
+.lr-tip-row[data-tone="bad"] > svg { color: var(--danger); }
+.lr-tip-row[data-tone="busy"] > svg { color: var(--busy); }
+.lr-tip-row-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+}
+.lr-tip-sub {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.lr-tip-sub[data-tone="warn"] {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: color-mix(in srgb, var(--warn) 82%, var(--ink));
+}
+.lr-tip-metric {
+  display: grid;
+  gap: 5px;
+}
+.lr-tip-metric-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.3;
+}
+.lr-tip-metric-head > svg {
+  flex: none;
+  color: var(--muted);
+}
+.lr-tip-metric-head > strong {
+  font-weight: 650;
+}
+.lr-tip-metric-val {
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  font: 600 11px/1.35 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lr-tip-metric-desc,
+.lr-tip-metric-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.lr-comic-tip-content > svg + .lr-comic-tip-caption { margin-top: 7px; }
 /* Keep the panel reachable across the small gap while reading it. */
 .lr-comic-tip::after {
   content: "";
@@ -1484,63 +1653,42 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip-wrap:is(.is-focus-open, .is-tip-open) > .lr-comic-tip {
   pointer-events: auto;
 }
-/* The caret follows the trigger, including in a scrolled/clipped list. */
+/* The caret tracks the trigger smoothly and shares the pill's hairline edge. */
 .lr-comic-tip::before {
   content: "";
   position: absolute;
-  bottom: -7px;
+  bottom: -4.5px;
   left: var(--tooltip-caret);
-  width: 10px;
-  height: 10px;
-  background: var(--surface-floating);
-  border: solid var(--comic-tone, var(--ink));
-  border-width: 0 2.5px 2.5px 0;
+  width: 8px;
+  height: 8px;
+  background: var(--tip-bg);
+  border: solid var(--tip-border);
+  border-width: 0 1px 1px 0;
+  border-bottom-right-radius: 2px;
   transform: translateX(-50%) rotate(45deg);
   pointer-events: none;
 }
 .lr-comic-tip.is-below::before {
   bottom: auto;
-  top: -7px;
-  border-width: 2.5px 0 0 2.5px;
+  top: -4.5px;
+  border-width: 1px 0 0 1px;
+  border-radius: 2px 0 0 0;
 }
 .lr-comic-tip:is(.is-left, .is-right)::before {
   top: var(--tooltip-caret);
   bottom: auto;
   transform: translateY(-50%) rotate(45deg);
 }
-.lr-comic-tip.is-left::before { left: auto; right: -7px; border-width: 2.5px 2.5px 0 0; }
-.lr-comic-tip.is-right::before { left: -7px; border-width: 0 0 2.5px 2.5px; }
-.lr-comic-tip.is-text:not(.has-comic)::before {
-  width: 8px;
-  height: 8px;
-  bottom: -5px;
-  border-width: 0 1.5px 1.5px 0;
-}
-.lr-comic-tip.is-text:not(.has-comic).is-below::before {
-  bottom: auto;
-  top: -5px;
-  border-width: 1.5px 0 0 1.5px;
-}
-.lr-comic-tip.is-text:not(.has-comic).is-left::before { left: auto; right: -5px; border-width: 1.5px 1.5px 0 0; }
-.lr-comic-tip.is-text:not(.has-comic).is-right::before { left: -5px; border-width: 0 0 1.5px 1.5px; }
+.lr-comic-tip.is-left::before { left: auto; right: -4.5px; border-width: 1px 1px 0 0; border-radius: 0 2px 0 0; }
+.lr-comic-tip.is-right::before { left: -4.5px; border-width: 0 0 1px 1px; border-radius: 0 0 0 2px; }
 
 /* channel 1: fine-pointer hover */
 @media (hover: hover) and (pointer: fine) {
-  .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { opacity: 1; pointer-events: auto; transform: translate(0, 0); }
+  .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
   .lr-comic-tip-wrap.is-hover-open .lr-comic-tip { animation-play-state: running; }
   /* Non-interactive hover-only plain-text tooltips never block neighboring controls. */
-  .lr-comic-tip-wrap.is-hover-open:not(.is-help-only, .is-focus-open, .is-tip-open) > .lr-comic-tip.is-text:not(.has-comic) {
+  .lr-comic-tip-wrap.is-hover-open:not(.is-help-only, .is-focus-open, .is-tip-open) > .lr-comic-tip.is-text:not(.has-comic):not(.has-structured) {
     pointer-events: none;
-  }
-
-  /* A tooltip held by keyboard focus hides neighboring hover tips.
-     Use the tooltip's own focus-visible state, not ordinary button focus. */
-  :is(.lr-row-group, .lr-route, .lr-header-controls, [data-tooltip-controls], .c3-room-toolbar, .c3-room-tools, .c3-site-bar, .c3-voice-room-actions, .c3-voice-dock, .c3-composer, .c3-couch-track, .lr-floating-header):has(.lr-comic-tip-wrap.is-focus-open)
-    .lr-comic-tip-wrap:not(.is-focus-open).is-hover-open .lr-comic-tip {
-    opacity: 0;
-    pointer-events: none;
-    transition-delay: 0s;
-    animation-play-state: paused;
   }
 }
 
@@ -1548,36 +1696,43 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip-wrap.is-focus-open .lr-comic-tip,
 .lr-comic-tip-wrap.is-tip-open .lr-comic-tip {
   opacity: 1;
-  transform: translate(0, 0);
+  transform: translate(0, 0) scale(1);
 }
 .lr-comic-tip-wrap.is-focus-open .lr-comic-tip,
 .lr-comic-tip-wrap.is-tip-open .lr-comic-tip {
   animation-play-state: running;
 }
 
-/* Below-placement: header controls sit at the viewport top. */
-.lr-comic-tip.is-below { --tooltip-offset: -4px; }
-.lr-comic-tip.is-left { --tooltip-offset: 0px; --tooltip-offset-x: 4px; }
-.lr-comic-tip.is-right { --tooltip-offset: 0px; --tooltip-offset-x: -4px; }
+/* Directional spring origin and entrance offsets. */
+.lr-comic-tip.is-below {
+  --tip-offset-y: -6px;
+  --tip-origin-y: -6px;
+}
+.lr-comic-tip.is-left {
+  --tip-offset-y: 0px;
+  --tip-offset-x: 6px;
+  --tip-origin-x: calc(100% + 6px);
+  --tip-origin-y: var(--tooltip-caret, 50%);
+}
+.lr-comic-tip.is-right {
+  --tip-offset-y: 0px;
+  --tip-offset-x: -6px;
+  --tip-origin-x: -6px;
+  --tip-origin-y: var(--tooltip-caret, 50%);
+}
 
 /* Native popovers start at display:none, so their first visible style needs
    an explicit entrance baseline as well as the ordinary exit transition. */
 @starting-style {
   .lr-comic-tip-wrap:is(.is-hover-open, .is-focus-open, .is-tip-open) > .lr-comic-tip {
     opacity: 0;
-    transform: translate(var(--tooltip-offset-x, 0px), var(--tooltip-offset, 4px));
+    transform: translate(var(--tip-offset-x), var(--tip-offset-y)) scale(.94);
   }
 }
 
 @media (max-width: 640px) {
   .lr-comic-tip.has-comic { max-width: min(320px, 78vw, var(--tooltip-max-width, calc(100vw - 16px))); }
 }
-
-.lr-comic-tip-caption {
-  display: block;
-  white-space: pre-line;
-}
-.lr-comic-tip-content > svg + .lr-comic-tip-caption { margin-top: 8px; }
 
 /* ---------- reduced motion: everything collapses to instant ---------- */
 

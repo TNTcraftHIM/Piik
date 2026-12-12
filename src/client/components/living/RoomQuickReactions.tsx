@@ -19,7 +19,7 @@ export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, 
   const [expanded, setExpanded] = useState(false);
   const anchor = useMemo(() => ({ current: trigger }), [trigger]);
   const panel = useRef<HTMLDivElement>(null);
-  const panelRef = useAnchoredPopover(anchor, panel, { side: "below", align: "center" });
+  const panelRef = useAnchoredPopover(anchor, panel, { side: "above", align: "center" });
   useLayoutEffect(() => {
     const menu = panel.current!;
     if (menu.matches(":popover-open")) menu.hidePopover();

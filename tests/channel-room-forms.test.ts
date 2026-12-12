@@ -102,9 +102,11 @@ test.each([
 });
 
 test("room settings group identity and network fields into their respective edit forms", () => {
-  const room = { id: "garden", name: "Garden", icon: "couch", access: "public",
+  const room: ChannelRoom = { id: "garden", name: "Garden", icon: "couch", access: "public",
+    creatorId: "owner", hidden: false, hasPassword: false, relayOverride: null, participantSessionIds: [],
+    fileActivity: [], reading: true, lastMessageSeq: 0, capabilities: { attachments: true },
     can: ["read", "manage", "moderate", "remove"], available: true, voiceBitrate: 64000, relayCapacity: 2,
-    serviceRelay: { enabled: true, available: false, policy: { screen: "off", voice: "off", files: "off" } } } as ChannelRoom;
+    serviceRelay: { enabled: true, available: false, required: [] } };
   const render = (pending = new Set<string>()) => renderToStaticMarkup(createElement(ChannelRoomSettingsDialog, {
     channel: { connection: "connected", pending, roomOpenFailures: new Map(), messagesByRoom: {}, profiles: new Map() } as unknown as ChannelController,
     room, onClose() {}, async onDelete() {},

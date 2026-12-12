@@ -33,6 +33,43 @@ test("hosts released by an ended session finish closing before the next session 
   expect(request).toHaveBeenLastCalledWith({ type: "host_register", installation: reopened.installation, room, resumeBinding: undefined });
 });
 
+test.each(["request_timeout", "unknown_outcome", "disconnected"])("restoring sibling rooms after %s", async code => {
+  const writers = ["first", "second"].map(roomId => ({ roomId, installation: crypto.randomUUID(),
+    summary: () => ({ id: roomId, creatorId: "self" }), bind: vi.fn(async () => {}), close: vi.fn(async () => {}) }));
+  const rooms = [...writers.map(host => host.summary()), { id: "missing", delivery: { hostSessionId: "session", bindingId: "old" } }];
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => writers.map(host => host.roomId),
+    openExisting: async (_database: string, id: string) => writers.find(host => host.roomId === id),
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  let current = true;
+  const request = vi.fn<HostingSession["request"]>(async command => {
+    if (command.type === "host_register" && command.room.id === "first") {
+      current = code !== "disconnected";
+      throw new Error(code);
+    }
+  });
+  const write = vi.fn();
+  const owner = new BrowserHosting({
+    view: () => ({ state: { channel: { id: "site", rooms } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => null, request, write, report: vi.fn(), restoreChanged: vi.fn(), failures: vi.fn(),
+  });
+  await owner.restore("session", () => current);
+  if (code === "disconnected") {
+    expect(request).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+    expect(owner.restoreFailure).toBeUndefined();
+  } else {
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ type: "host_register", room: writers[1].summary() }));
+    expect(write).toHaveBeenCalledExactlyOnceWith({ type: "host_stop", roomId: "missing", bindingId: "old" });
+    expect(owner.restoreFailure).toBe(code);
+    owner.bound("first", "late");
+    expect(writers[0].bind).toHaveBeenCalledWith("late");
+    expect(writers[0].close).not.toHaveBeenCalled();
+  }
+  owner.release();
+});
+
 test("a room has one host: a host registered over another closes the one it replaces", async () => {
   const room = { id: "first", creatorId: "self" };
   const host = () => ({ roomId: room.id, summary: () => room, close: vi.fn(async () => {}) });

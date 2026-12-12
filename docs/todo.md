@@ -38,8 +38,10 @@ still require correction before release.
 
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
-  Exercise the Rust release jobs and align the homepage, help, downloads and
-  Demo with the published packages. Review the first share with the owner.
+  Carry the [non-publishing rehearsal](https://github.com/TNTcraftHIM/Piik/actions/runs/48936184238)
+  forward to the final candidate: its nine builds passed at `eac6de89c`,
+  before the later media and recovery fixes. Align the homepage, help,
+  downloads and Demo with the published packages. Review the first share with the owner.
   Verify public entry and carry the [upgrade evidence](./verification-status.md#current-evidence)
   forward only where the candidate's storage, authority and interfaces still match.
   Publish the 2.x-to-3.0 steps, including how to keep existing 2.x containers

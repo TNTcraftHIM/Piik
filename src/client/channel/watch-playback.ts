@@ -129,7 +129,10 @@ export class WatchPlayer {
     this.unlisten = media.listen(event => {
       if (event === "closed") { this.close(); this.closed(); return; }
       if (event === "volumechange") {
-        void this.serialize(async () => this.observe(await media.read())).catch(() => {});
+        void this.serialize(async () => {
+          const state = await media.read();
+          if (this.failure !== retiredSource) this.observe(state);
+        }).catch(() => {});
         return;
       }
       if (event === "source-unavailable") { this.sourceUnavailable(); return; }
