@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RouteGraph } from "../src/client/components/living/RouteGraph.tsx";
 import { participantColor } from "../src/client/components/living/participant-color.ts";
-import { routeGraphLayout, topologyLayoutForWidth, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
+import { routeGraphLayout, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
 import * as routeDrawing from "../src/client/components/living/route-graph-drawing.ts";
 import { routeGraphDrawing } from "../src/client/components/living/route-graph-drawing.ts";
 import { say, setCopy } from "../src/client/ui/copy.ts";
@@ -17,56 +17,15 @@ function accessibleRoutes(html: string): string[] {
   return Array.from(list.matchAll(/<li>(.*?)<\/li>/gs), ([, item]) => item.replace(/<[^>]+>/g, ""));
 }
 
-describe("topology labels and layout", () => {
-  it("uses real-size narrow coordinates without compressing deep trees", () => {
-    const narrow = topologyLayoutForWidth(260);
-    const desktop = topologyLayoutForWidth(640);
-
-    expect(narrow).toEqual({
-      baseWidth: 260,
-      hostX: 65,
-      columnGap: 130,
-      rightLabelReserve: 65,
-    });
-    expect(
-      narrow.hostX + narrow.columnGap + narrow.rightLabelReserve,
-    ).toBeLessThanOrEqual(narrow.baseWidth);
-    expect(
-      narrow.hostX + narrow.columnGap * 3 + narrow.rightLabelReserve,
-    ).toBeGreaterThan(narrow.baseWidth);
-    expect(desktop.baseWidth).toBe(640);
-    expect(desktop.hostX).toBe(210);
-    expect(desktop.columnGap).toBe(220);
-    expect(desktop.rightLabelReserve).toBe(210);
-  });
-
-  it("derives symmetric topology insets at every responsive width", () => {
-    for (const width of [260, 390, 520, 640]) {
-      const layout = topologyLayoutForWidth(width);
-      expect(layout.hostX).toBe(layout.rightLabelReserve);
-      expect(
-        layout.hostX * 2 + layout.columnGap,
-      ).toBe(layout.baseWidth);
-    }
-  });
-
-  it("keeps topology geometry continuous across the former viewport breakpoint", () => {
-    const atBreakpoint = topologyLayoutForWidth(640);
-    const afterBreakpoint = topologyLayoutForWidth(641);
-
-    expect(afterBreakpoint).toEqual(atBreakpoint);
-    expect(topologyLayoutForWidth(390).baseWidth).toBe(390);
-  });
-});
-
 /** How many of a drawing's lines pass through the inside of a card, each stretch walked a pixel at a time. */
 function linesThroughCards(drawing: ReturnType<typeof routeGraphDrawing>): number {
+  const areas = drawing.cards.flatMap(({ box, label }) => [box, label]);
   return drawing.lines.filter(points => points.slice(1).some((to, index) => {
     const from = points[index];
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y)));
     return Array.from({ length: steps + 1 }, (_, step) => ({
       x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps,
-    })).some(point => drawing.cards.some(({ box }) => point.x > box.left + .5 && point.x < box.right - .5
+    })).some(point => areas.some(box => point.x > box.left + .5 && point.x < box.right - .5
       && point.y > box.top + .5 && point.y < box.bottom - .5));
   })).length;
 }
@@ -211,40 +170,29 @@ describe("RouteGraph", () => {
     expect(html.match(/class="lr-route-edge is-sfu is-pending"/g)).toHaveLength(1);
   });
 
-  it("keeps every routed segment strictly orthogonal with non-overlapping aligned cards across desktop and mobile", () => {
-    const assertOrthogonalAndDisjoint = (label: string, drawing: ReturnType<typeof routeGraphDrawing>) => {
-      for (let i = 0; i < drawing.cards.length; i++) {
-        for (let j = i + 1; j < drawing.cards.length; j++) {
-          const a = drawing.cards[i].box, b = drawing.cards[j].box;
-          const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-          expect(overlaps, `${label}: overlapping cards ${drawing.cards[i].person.id} & ${drawing.cards[j].person.id}`).toBe(false);
-        }
+  it("keeps people and names clear of links and uses direct paths where possible across desktop and mobile", () => {
+    const assertDisjoint = (label: string, drawing: ReturnType<typeof routeGraphDrawing>) => {
+      const areas = drawing.cards.flatMap(({ box, label }) => [box, label]);
+      for (const [i, a] of areas.entries()) {
+        expect(a.left >= 0 && a.right <= drawing.width && a.top >= 0 && a.bottom <= drawing.height, label).toBe(true);
+        const overlaps = areas.slice(i + 1).some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+        expect(overlaps, label + ": overlapping names or people").toBe(false);
       }
       for (const [edgeIndex, points] of drawing.lines.entries()) {
         expect(points.length, `${label}: edge ${edgeIndex} points`).toBeGreaterThanOrEqual(2);
-        for (let i = 1; i < points.length; i++) {
-          const a = points[i - 1], b = points[i];
-          const orthogonal = Math.abs(a.x - b.x) < 0.01 || Math.abs(a.y - b.y) < 0.01;
-          expect(orthogonal, `${label}: edge ${edgeIndex} segment ${i} (${a.x},${a.y})->(${b.x},${b.y})`).toBe(true);
-        }
       }
       expect(linesThroughCards(drawing), `${label}: lines through cards`).toBe(0);
     };
 
-    // 4-person undirected room stays on a crisp 2x2 grid at desktop (640) and mobile (337).
     const roomNodes: RouteGraphNode[] = ["self", "friend", "guest", "host"].map(id => ({ id, label: id }));
     const roomEdges: RouteGraphEdge[] = [joined("self", "host"), joined("friend", "host"), joined("friend", "self")];
     for (const width of [337, 640]) {
       const drawing = routeGraphDrawing(roomNodes, null, roomEdges, width);
-      assertOrthogonalAndDisjoint(`room-${width}`, drawing);
-      expect(new Set(drawing.cards.map(card => card.x)).size).toBe(2);
-      expect(new Set(drawing.cards.map(card => card.box.top)).size).toBe(2);
-      // Corner-to-corner edge uses a distinct port from the straight horizontal edge and turns on the column corridor centerline.
-      expect(drawing.lines[0][0]).not.toEqual(drawing.lines[2][0]);
+      assertDisjoint(`room-${width}`, drawing);
+      expect(drawing.lines.map(line => line.length)).toEqual([2, 2, 2]);
       expect(drawing.lines[0][0]).not.toEqual(drawing.lines[2][drawing.lines[2].length - 1]);
     }
 
-    // Directed SFU fan-out aligns host/sfu/middle viewer and shares one orthogonal bus X between sfu and viewers.
     const fanNodes: RouteGraphNode[] = [
       { id: "host", label: "Host", owner: true },
       { id: "sfu", label: "SFU", kind: "sfu" },
@@ -257,14 +205,18 @@ describe("RouteGraph", () => {
       joined("sfu", "c", { route: "sfu" }),
     ];
     const fanDesktop = routeGraphDrawing(fanNodes, "host", fanEdges, 640);
-    assertOrthogonalAndDisjoint("fan-desktop", fanDesktop);
+    assertDisjoint("fan-desktop", fanDesktop);
     const byId = new Map(fanDesktop.cards.map(card => [card.person.id, card]));
     expect(byId.get("host")!.box.top).toBe(byId.get("sfu")!.box.top);
     expect(byId.get("sfu")!.box.top).toBe(byId.get("b")!.box.top);
-    // Top and bottom fan-out branches turn on the exact same vertical bus X.
-    expect(fanDesktop.lines[1][1].x).toBe(fanDesktop.lines[3][1].x);
+    expect(fanDesktop.lines[0]).toHaveLength(2);
+    expect(fanDesktop.lines[1]).toHaveLength(2);
+    for (const width of [260, 337, 640]) {
+      const fan = routeGraphDrawing(fanNodes, "host", fanEdges, width);
+      assertDisjoint(`fan-${width}`, fan);
+      expect(new Set(fan.lines.slice(1).map(([start]) => start.y)).size).toBe(3);
+    }
 
-    // Narrow 4-hop chain uses clean orthogonal L-elbows without diagonal segments.
     const chainNodes: RouteGraphNode[] = [
       { id: "host", label: "Momo", owner: true },
       { id: "sfu", label: "SFU", kind: "sfu" },
@@ -276,14 +228,13 @@ describe("RouteGraph", () => {
       joined("sfu", "self", { route: "sfu" }),
       joined("self", "friend"),
     ];
-    assertOrthogonalAndDisjoint("chain-mobile", routeGraphDrawing(chainNodes, "host", chainEdges, 337));
-    assertOrthogonalAndDisjoint("chain-desktop", routeGraphDrawing(chainNodes, "host", chainEdges, 640));
+    assertDisjoint("chain-mobile", routeGraphDrawing(chainNodes, "host", chainEdges, 337));
+    assertDisjoint("chain-desktop", routeGraphDrawing(chainNodes, "host", chainEdges, 640));
 
-    // Dense 34-person room across widths stays 100% orthogonal with zero card crossings.
     const denseNodes = Array.from({ length: 34 }, (_, i) => ({ id: `p${i}`, label: `P${i}` }));
     const denseEdges = denseNodes.flatMap((node, i) => [1, 3, 7].map(step => joined(node.id, denseNodes[(i + step) % denseNodes.length].id)));
     for (const width of [260, 390, 640, 1500]) {
-      assertOrthogonalAndDisjoint(`dense-${width}`, routeGraphDrawing(denseNodes, null, denseEdges, width));
+      assertDisjoint(`dense-${width}`, routeGraphDrawing(denseNodes, null, denseEdges, width));
     }
 
     // Single layout owner: routeGraphDrawing card centers come directly from routeGraphLayout.
@@ -294,7 +245,7 @@ describe("RouteGraph", () => {
       expect((card.box.top + card.box.bottom) / 2).toBeCloseTo(point.y, 1);
     }
 
-    // Mixed connected/pending SFU fan-out paints pending branches before confirmed branches so shared trunks stay solid.
+    // Mixed connected/pending SFU fan-out paints pending branches before confirmed branches.
     const mixedEdges: RouteGraphEdge[] = [
       joined("host", "sfu", { route: "sfu" }),
       joined("sfu", "a", { route: "sfu", ready: true }),

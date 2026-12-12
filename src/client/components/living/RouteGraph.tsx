@@ -6,8 +6,8 @@ import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
 import { Tooltip } from "./Tooltip";
 import { participantColor } from "./participant-color";
-import { crossingBridges, routeGraphDrawing, tracePath } from "./route-graph-drawing";
-import { mergeRouteEdges, type RouteGraphNode, type RouteGraphEdge } from "./route-tree-layout";
+import { routeGraphDrawing, tracePath } from "./route-graph-drawing";
+import { RADIUS, mergeRouteEdges, type RouteGraphNode, type RouteGraphEdge } from "./route-tree-layout";
 export type { RouteGraphNode, RouteGraphEdge } from "./route-tree-layout";
 
 function fullLabel(node: RouteGraphNode): string {
@@ -51,7 +51,6 @@ function describeParticipant(
     : describeNode(person, role, drawable, byId, undirected, true, t);
 }
 
-/** People as cards, and each actual connection as an orthogonal wire that goes round every card. */
 export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, emptyLabel, label }: {
   nodes: readonly RouteGraphNode[];
   rootId: string | null;
@@ -66,7 +65,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
   const [emphasis, setEmphasis] = useState<{ id: string; source: "pointer" | "keyboard" } | null>(null);
   const undirected = rootId === null;
 
-  // Separate geometry & crossing calculation from transient pointer/keyboard emphasis.
+  // Separate geometry from transient pointer/keyboard emphasis.
   const geometry = useMemo(() => {
     const byId = new Map(nodes.map(node => [node.id, node]));
     const groups = new Map<string, RouteGraphNode[]>();
@@ -85,20 +84,13 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     const { width, height, cards, lines } = routeGraphDrawing(representatives,
       rootId && owner.get(rootId) || null, visible, containerWidth);
     const paths = lines.map(tracePath);
-    // Paint pending edges before confirmed edges so confirmed trunks stay solid on mixed fan-outs.
+    // Keep confirmed links in front at crossings.
     const paintOrder = visible.map((edge, index) => ({ edge, index, confirmed: edge.selected && edge.ready }))
       .sort((a, b) => Number(a.confirmed) - Number(b.confirmed) || a.index - b.index);
-    const orderedLines = paintOrder.map(({ index }) => lines[index]);
-    const bridgesByOrder = new Map<number, ReturnType<typeof crossingBridges>>();
-    for (const bridge of crossingBridges(orderedLines)) {
-      const list = bridgesByOrder.get(bridge.edgeIndex) ?? [];
-      list.push(bridge);
-      bridgesByOrder.set(bridge.edgeIndex, list);
-    }
-    return { byId, people, drawable, visible, width, height, cards, paths, paintOrder, bridgesByOrder };
+    return { byId, people, drawable, visible, width, height, cards, paths, paintOrder };
   }, [nodes, rootId, edges, undirected, containerWidth]);
 
-  const { byId, people, drawable, visible, width, height, cards, paths, paintOrder, bridgesByOrder } = geometry;
+  const { byId, people, drawable, visible, width, height, cards, paths, paintOrder } = geometry;
   const activeEmphasis = emphasis && cards.some(card => card.person.id === emphasis.id) ? emphasis : null;
   const activeId = activeEmphasis?.id ?? null;
   const relatedNodes = useMemo(() => activeId
@@ -142,21 +134,24 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
         </marker>
       </defs>}
       <g className="c3-route-nodes">
-        {cards.map(({ person, box }) => <g key={person.id} className="c3-route-node"
+        {cards.map(({ person, x, y, box, label, labelSide }) => <g key={person.id} className="c3-route-node"
           data-you={person.you || undefined}
           data-service={person.kind === "sfu" || undefined}
           data-active={activeId === person.id ? "true" : undefined}
           data-related={relatedNodes?.has(person.id) ? "true" : undefined}
           onMouseEnter={() => setEmphasis({ id: person.id, source: "pointer" })}
           onMouseLeave={() => setEmphasis(current => current?.source === "pointer" && current.id === person.id ? null : current)}>
-          <rect className="c3-route-card"
-            x={box.left} y={box.top} width={box.right - box.left} height={box.bottom - box.top} rx="10" />
+          <circle className="c3-route-card" cx={x} cy={y} r={RADIUS} />
           <foreignObject x={box.left + 1} y={box.top + 1} width={box.right - box.left - 2} height={box.bottom - box.top - 2}>
             <div className="c3-route-person">
               {person.kind === "person" && <PawnSvg centered color={participantColor(person.identity ?? person.id)} identity={person.identity}
                 host={person.owner} avatar={person.avatar} />}
-              {person.kind === "sfu" && <Glyph name="server" size={19} />}
-              {person.kind === "endpoint" && <Glyph name="link" size={17} />}
+              {person.kind === "sfu" && <Glyph name="server" size={25} />}
+              {person.kind === "endpoint" && <Glyph name="link" size={23} />}
+            </div>
+          </foreignObject>
+          <foreignObject x={label.left} y={label.top} width={label.right - label.left} height={label.bottom - label.top}>
+            <div className="c3-route-name" data-side={labelSide}>
               <Tooltip overflow={{ text: person.label, selector: ".c3-route-person-label" }}>
                 <span className="c3-route-person-label">{person.label}</span>
               </Tooltip>
@@ -165,12 +160,10 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
         </g>)}
       </g>
       <g className="c3-route-edges">
-        {paintOrder.map(({ edge, index, confirmed }, orderIndex) => {
+        {paintOrder.map(({ edge, index, confirmed }) => {
           const related = activeId ? edge.from === activeId || edge.to === activeId : undefined;
-          const edgeBridges = confirmed ? bridgesByOrder.get(orderIndex) : undefined;
           return <g key={index} className="c3-route-edge-item" data-related={related ? "true" : undefined}>
-            {edgeBridges?.map((bridge, bridgeIndex) => <line key={bridgeIndex}
-              x1={bridge.x1} y1={bridge.y1} x2={bridge.x2} y2={bridge.y2} className="lr-route-bridge" />)}
+            {confirmed && <path d={paths[index]} className="lr-route-bridge" />}
             <path d={paths[index]}
               className={`lr-route-edge is-${edge.route ?? "p2p"}${confirmed ? "" : " is-pending"}`}
               markerEnd={undirected ? undefined : `url(#${arrowId})`} />
