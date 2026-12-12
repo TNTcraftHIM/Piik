@@ -262,10 +262,14 @@ async function startFixtureApp(session: ChannelSession) {
 async function setup(window = 1000, read = true, hash = "room=first", readyInteractions = true, roomIds = ["first", "second"], storage: "saved" | "throws" | "ignores-write" = "saved", Session = ChannelSession) {
   vi.stubGlobal("location", new URL(`https://channel.test/${hash ? `#${hash}` : ""}`));
   const values = new Map<string, string>();
-  vi.stubGlobal("localStorage", { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => {
-    if (storage === "throws") throw new Error("storage unavailable");
-    if (storage === "saved") values.set(key, value);
-  } });
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    removeItem: (key: string) => values.delete(key),
+    setItem: (key: string, value: string) => {
+      if (storage === "throws") throw new Error("storage unavailable");
+      if (storage === "saved") values.set(key, value);
+    },
+  });
   vi.stubGlobal("WebSocket", ChannelSocket);
   const session = new Session();
   type PeerRequest = Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" }> & { requestId: string };
@@ -1274,6 +1278,53 @@ test.each([
   } finally { session.close(); }
 });
 
+test("a slow App profile defers to guest adoption when the Domain closes before Join", async () => {
+  const fixture = await setup(3, false, "", true, [], "ignores-write");
+  const state = fixture.session.getSnapshot().state!;
+  fixture.session.close();
+  state.channel.ownerId = "owner";
+  state.users[0].name = "";
+  vi.useFakeTimers();
+  const health = { service: "piik-app", ...PRODUCT_VERSION, port: 39721, token: "approved" };
+  vi.spyOn(await import("../src/client/lib/app-launch"), "clientRuntimePort").mockReturnValue(health.port);
+  const page = Object.assign(new EventTarget(), { location, piikNativeWindow: "integrated" });
+  Object.assign(page, { top: page });
+  vi.stubGlobal("window", page);
+  vi.stubGlobal("navigator", { permissions: { query: async () => ({ state: "prompt" }) } });
+  const fetcher = vi.fn(async (url: string, { signal }: { signal: AbortSignal }) => {
+    if (url.endsWith("/health")) return Response.json(health);
+    if (!url.endsWith("/profile")) return new Response(null, { status: 404 });
+    await new Promise(resolve => setTimeout(resolve, 12_000));
+    signal.throwIfAborted();
+    return Response.json({ name: "Ada", avatar: null });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const session = new ChannelSession();
+  try {
+    session.start();
+    const first = ChannelSocket.current;
+    void first.onopen?.();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetcher).toHaveBeenLastCalledWith("http://127.0.0.1:39721/profile", expect.anything());
+    expect(first.sent).toHaveLength(0);
+    first.close(); // Domain's first-frame deadline.
+    expect(fetcher.mock.calls.at(-1)![1].signal.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const site = ChannelSocket.current;
+    void site.onopen?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(site.sent[0]).toMatchObject({ type: "join", name: "" });
+    site.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "fresh", sessionId: "endpoint", state });
+    const activation = session.activateApp(health);
+    const app = ChannelSocket.current;
+    app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: crypto.randomUUID() } });
+    await activation;
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(site.sent.filter(command => command.type === "set_profile")).toEqual([expect.objectContaining({ name: "Ada" })]);
+  } finally { session.close(); }
+});
+
 test("profile changes use the authenticated identity and only project confirmed state", async () => {
   const { session, socket } = await setup();
   const avatar = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1XcAAAAASUVORK5CYII=";
@@ -1364,6 +1415,58 @@ test("a saved owner credential retires only the consumed owner URL parameter and
     expect(join).toMatchObject({ credential: "personal-owner-credential" });
     expect(JSON.stringify(join)).not.toContain("owner-secret");
   } finally { session.close(); reloaded?.close(); }
+});
+
+test.each(["reconnect", "rejected credential", "first entry"])("a member's %s keeps the owner selected in another tab", async mode => {
+  const fixture = await setup(3, false, "", true, []);
+  const ownerState = fixture.session.getSnapshot().state!;
+  fixture.session.close();
+  localStorage.removeItem("piik.channel.credential");
+  const welcome = (socket: ChannelSocket, userId: string) => {
+    const state = structuredClone(ownerState);
+    state.channel.can = [];
+    state.users[0].id = userId;
+    state.sessions = [{ ...state.sessions[0], id: `${userId}-tab`, userId }];
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: `${userId}-credential`, sessionId: `${userId}-tab`, state });
+  };
+  const member = new ChannelSession();
+  let owner: ChannelSession | undefined;
+  try {
+    member.start(); await ChannelSocket.current.onopen?.();
+    let joining = ChannelSocket.current;
+    if (mode !== "first entry") welcome(joining, "member");
+    location.hash = "owner=owner-secret";
+    owner = new ChannelSession(); owner.start(); await ChannelSocket.current.onopen?.();
+    expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ ownerKey: "owner-secret" });
+    ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "owner-credential", sessionId: "endpoint", state: ownerState });
+    expect(location.hash).toBe("");
+    expect(localStorage.getItem("piik.channel.credential")).toBe("owner-credential");
+    if (mode !== "first entry") {
+      member.reconnect(); await ChannelSocket.current.onopen?.();
+      expect(ChannelSocket.current.sent.find(command => command.type === "join")).toMatchObject({ credential: "member-credential" });
+      if (mode === "rejected credential") {
+        ChannelSocket.current.receive({ type: "error", code: "invalid_credential" });
+        await ChannelSocket.current.onopen?.();
+      }
+      joining = ChannelSocket.current;
+    }
+    const userId = mode === "rejected credential" ? "replacement" : "member";
+    welcome(joining, userId);
+    expect(member.getSnapshot()).toMatchObject({ connection: "connected", self: { id: userId } });
+    expect(member.account().credential).toBe(`${userId}-credential`);
+    expect(localStorage.getItem("piik.channel.credential")).toBe("owner-credential");
+  } finally { member.close(); owner?.close(); }
+});
+
+test("reconnecting an open tab does not restore a cleared credential", async () => {
+  const { session } = await setup(3, false, "");
+  try {
+    localStorage.removeItem("piik.channel.credential");
+    session.reconnect(); await ChannelSocket.current.onopen?.();
+    ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
+    expect(session.getSnapshot().connection).toBe("connected");
+    expect(localStorage.getItem("piik.channel.credential")).toBeNull();
+  } finally { session.close(); }
 });
 
 test("a consumed App launch ticket retires after welcome even if Browser storage is unavailable", async () => {
@@ -2132,17 +2235,23 @@ test("an undelivered reaction reply is unconfirmed at once while a writer reject
   } finally { session.close(); }
 });
 
-test.each(["first", undefined])("a refused interaction subscription only settles its own handshake with room scope %s", async roomId => {
+test.each([
+  { roomId: "first", result: { type: "error", code: "room_busy" } },
+  { roomId: undefined, result: { type: "error", code: "room_busy" } },
+  { roomId: "first", result: { type: "future_result" } },
+])("a Domain $result.type only ends the matching interaction handshake (room: $roomId)", async ({ roomId, result }) => {
   const { session, socket, peer } = await setup(1000, true, "room=first", false);
   try {
     await vi.waitFor(() => expect(peer.interactions).toHaveLength(1));
     const refused = session.getSnapshot().interactionsByRoom.get("first")!;
     const first = peer.interactions[0];
-    const refuse = (requestId: string) => socket.receive({ type: "reply", roomId, requestId, result: { type: "error", code: "room_busy" } });
+    const refuse = (requestId: string, scope = roomId) => socket.receive({ type: "reply", roomId: scope, requestId, result });
     refuse("another-readers-chat");
+    refuse(first.requestId, "second");
     expect(session.getSnapshot().interactionsByRoom.get("first")).toBe(refused);
     refuse(first.requestId);
     expect(session.getSnapshot().interactionsByRoom.has("first")).toBe(false);
+    expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
     socket.receive({ type: "state", state: session.getSnapshot().state! });
     await vi.waitFor(() => expect(peer.interactions).toHaveLength(2));
     expect(peer.interactions[1]).toMatchObject({ type: "interaction_ready", roomId: "first" });
@@ -21018,14 +21127,32 @@ test("the channel operator restores an offline lightweight Server room at its ex
   } finally { await page.close(); }
 });
 
-test.each(["offline", "missing", "live"] as const)("hosted backup on a new browser verifies its creator and restores only an offline directory entry (%s)", async status => {
+test("a lightweight operator can still restore an offline device room on a new browser", async () => {
+  const { session, socket, state, stage } = await setupRoomBackup();
+  const page = await mountRestorePage(session);
+  state.channel.rooms[0] = { ...state.channel.rooms[0], available: false, delivery: undefined };
+  socket.receive({ type: "state", state });
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ sessionId: crypto.randomUUID(), roomIds: [] }));
+  vi.stubGlobal("fetch", fetch);
+  stage.replace.mockRejectedValueOnce(new Error("storage_failed"));
+  try {
+    await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("storage_failed");
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/channel/hosting?room=first"]);
+    expect(stage.replace).toHaveBeenCalledOnce();
+  } finally { await page.close(); }
+});
+
+test.each([
+  ["hosted", "offline"], ["hosted", "missing"], ["hosted", "live"], ["lightweight", "offline"],
+] as const)("%s backup on a new browser verifies its creator and restores only an offline directory entry (%s)", async (mode, status) => {
   const { session, socket, state, metadata, stage } = await setupRoomBackup();
   const page = await mountRestorePage(session);
   const creator = { id: "archived-user", name: "Original", version: profileVersion };
   const original = { ...state.channel.rooms[0], creatorId: creator.id, reading: false, participantSessionIds: [],
     delivery: { hostSessionId: "site-service", bindingId: "restored-binding" } };
-  state.channel.hostingMode = "hosted";
-  state.channel.ownerId = "another-user";
+  state.channel.hostingMode = mode;
+  state.channel.ownerId = mode === "lightweight" ? creator.id : "another-user";
+  state.channel.can = ["create_room"];
   state.channel.rooms = [];
   socket.receive({ type: "state", state });
   metadata.policy.creatorId = creator.id;
@@ -21034,24 +21161,31 @@ test.each(["offline", "missing", "live"] as const)("hosted backup on a new brows
   vi.spyOn(backupArchive, "prepareHostedRoomArchive").mockResolvedValue({ metadata, archive, contents: new Map() });
   vi.spyOn(ChannelConversation.prototype, "send").mockResolvedValue(undefined);
   const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ domainId: metadata.domainId, user: { ...creator, avatar: null } }))
-    .mockResolvedValueOnce(Response.json({ room: original }));
+    .mockResolvedValueOnce(Response.json({ domainId: metadata.domainId, user: { ...creator, avatar: null } }));
+  if (mode === "lightweight") fetch.mockResolvedValueOnce(Response.json({ sessionId: crypto.randomUUID(), roomIds: [],
+    unavailable: [{ roomId: "first", reason: "installation_mismatch" }] }));
+  fetch.mockResolvedValueOnce(Response.json({ room: original }));
   vi.stubGlobal("fetch", fetch);
   vi.spyOn(ChannelAttachments.prototype, "restoreRetained").mockResolvedValue(true);
   try {
-    const restored = page.channel.restoreRoomBackup(new Blob()).catch(error => error);
+    const restored = page.channel.restoreRoomBackup(archive).catch(error => error);
     await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
     const admission = ChannelSocket.current;
     await admission.onopen?.();
     expect(admission.sent.find(command => command.type === "join")).toMatchObject({ credential: "archived-credential" });
     const offline = { ...original, available: false, delivery: undefined, reading: false, participantSessionIds: [] };
+    if (mode === "lightweight") state.channel.can = ["create_room", "manage_site"];
     const admitted = { ...state, users: [creator], sessions: [{ id: "new-endpoint", userId: creator.id, online: true, ...PRODUCT_VERSION },
-      { id: "site-service", userId: "another-user", online: true, ...PRODUCT_VERSION }],
+      { id: "site-service", userId: state.channel.ownerId, online: true, ...PRODUCT_VERSION }],
       channel: { ...state.channel, rooms: status === "missing" ? [] : [status === "offline" ? offline : original] } };
     admission.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "accepted-credential", sessionId: "new-endpoint", state: admitted });
     if (status === "offline") {
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-      const [path, options] = fetch.mock.calls[1];
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(mode === "lightweight" ? 3 : 2));
+      if (mode === "lightweight") {
+        expect(fetch.mock.calls[1][0]).toBe("/channel/hosting?room=first");
+        expect(fetch.mock.calls[1][1].headers.get("Authorization")).toBe("Bearer accepted-credential");
+      }
+      const [path, options] = fetch.mock.calls.at(-1)!;
       expect(path).toBe("/channel/rooms/first/backup");
       expect(options.body).toBe(archive);
       expect(options.headers.get("Authorization")).toBe("Bearer accepted-credential");
@@ -21066,6 +21200,7 @@ test.each(["offline", "missing", "live"] as const)("hosted backup on a new brows
       expect(fetch).toHaveBeenCalledOnce();
       expect(localStorage.getItem("piik.channel.credential")).toBe("credential");
     }
+    expect(admission.sent.some(command => command.type === "admit_room" || command.type === "accept_room_installation")).toBe(false);
     expect(stage.replace).not.toHaveBeenCalled();
   } finally { await page.close(); }
 });
