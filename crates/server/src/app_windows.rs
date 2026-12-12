@@ -284,6 +284,7 @@ enum ServiceEvent {
     Fullscreen(bool),
     Caption(WindowId, WindowAction),
     CaptionReady(WindowId),
+    CaptionScale(WindowId, f64),
     Tray(tray::Event),
     ShareWatchPage(WindowId),
     OpenBookmarks { window: WindowId, address: bool },
@@ -1059,6 +1060,7 @@ struct MainWindow {
     receipts: Rc<download::ReceiptBook>,
     document: Rc<std::cell::Cell<u64>>,
     caption: caption::Caption,
+    caption_scale: std::cell::Cell<Option<f64>>,
     content: WebView,
     window: Rc<Window>,
 }
@@ -1212,6 +1214,7 @@ impl MainWindow {
         let result = Self {
             receipts, document, origins,
             caption,
+            caption_scale: std::cell::Cell::new(None),
             content,
             window,
         };
@@ -1226,10 +1229,9 @@ impl MainWindow {
     }
 
     fn position_caption(&self, controls: &WindowControls, slot: Option<[f64; 2]>) {
-        let size = self
-            .window
-            .inner_size()
-            .to_logical::<f64>(self.window.scale_factor());
+        // WebView2's CSS scale can include Windows text scaling in addition to HWND DPI.
+        let scale = self.caption_scale.get().unwrap_or_else(|| self.window.scale_factor());
+        let size = self.window.inner_size().to_logical::<f64>(scale);
         // Loading and the runtime's network-error page have no shared header.
         // Keep window controls reachable there without introducing another band.
         let [x, y] = slot.unwrap_or([size.width - controls.width, 0.0]);
@@ -1238,8 +1240,8 @@ impl MainWindow {
                 x.clamp(0.0, (size.width - controls.width).max(0.0)),
                 y.clamp(0.0, (size.height - controls.height).max(0.0)),
             )
-            .into(),
-            size: controls.size().into(),
+            .to_physical::<i32>(scale).into(),
+            size: controls.size().to_physical::<u32>(scale).into(),
         });
         let _ = self.caption.view.set_visible(self.window.fullscreen().is_none());
     }
@@ -1667,6 +1669,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     if site.is_some_and(|site| pages.request_share_picker(id, &site, main.document.get())) {
                         main.present();
                     }
+                }
+            }
+            Event::UserEvent(ServiceEvent::CaptionScale(id, scale)) => {
+                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    main.caption_scale.set(Some(scale));
+                    main.position_caption(&controls, slot);
                 }
             }
             Event::UserEvent(ServiceEvent::CaptionReady(id)) => {

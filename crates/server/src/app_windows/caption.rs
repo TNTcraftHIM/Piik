@@ -83,10 +83,16 @@ impl Caption {
                     "systemmenu" => ServiceEvent::Caption(id, WindowAction::SystemMenu),
                     "drag" => ServiceEvent::Caption(id, WindowAction::Drag),
                     "close" => ServiceEvent::Caption(id, WindowAction::Close),
-                    other => match serde_json::from_str(other) {
-                        Ok(motion) => ServiceEvent::Caption(id, WindowAction::Motion(motion)),
-                        Err(_) => return,
-                    },
+                    other => {
+                        if let Some(value) = other.strip_prefix("scale:") {
+                            let Ok(scale) = value.parse::<f64>() else { return };
+                            if !scale.is_finite() || scale <= 0.0 { return; }
+                            ServiceEvent::CaptionScale(id, scale)
+                        } else {
+                            let Ok(motion) = serde_json::from_str(other) else { return };
+                            ServiceEvent::Caption(id, WindowAction::Motion(motion))
+                        }
+                    }
                 };
                 let _ = events.send_event(event);
             })

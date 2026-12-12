@@ -1214,6 +1214,27 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   place-items: center;
   padding: 24px 16px 72px;
 }
+/* Reserve the same header track before and after the page loads. The game
+   needs space above Piika to jump, even when the status below has to scroll. */
+.lr-app:has(> :is(.lr-join, .lr-client-launch, .lr-top + .c3-site-entry) .lr-page-status .lr-brand-loader) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(max-content, max(64px, 50dvh - 132px)) minmax(0, 1fr);
+  height: 100dvh;
+  padding-block-start: 0;
+  > .lr-top { align-self: start; }
+  > main {
+    grid-row: 2;
+    align-content: start;
+    padding-block: 44px 16px;
+    overflow: auto;
+  }
+}
+/* The bootstrap screen already drew the shell. Continue with the gesture. */
+:is(.c3-site-entry, .lr-client-launch) .lr-page-status .lr-brand-shell [pathLength] {
+  animation-duration: 0s;
+  animation-delay: 0s;
+}
 .lr-page-status { display: grid; justify-items: center; gap: 12px; width: min(100%, 42ch); margin-inline: auto; text-align: center; overflow-wrap: anywhere; }
 .lr-page-status h1 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); }
 .lr-page-status > p { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }

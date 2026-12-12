@@ -46,7 +46,7 @@ impl GraphicsCaptureApiHandler for Still {
     fn on_frame_arrived(
         &mut self,
         frame: &mut Frame,
-        control: InternalCaptureControl,
+        _control: InternalCaptureControl,
     ) -> Result<()> {
         if let Some(sender) = self.sender.take() {
             let pixels = (|| {
@@ -69,7 +69,6 @@ impl GraphicsCaptureApiHandler for Still {
             })();
             let _ = sender.send(pixels);
         }
-        control.stop();
         Ok(())
     }
 }
@@ -117,8 +116,10 @@ pub(super) fn capture(
     {
         return Ok(None);
     }
+    let mut progress = crate::diagnostics::capture_preview(target.kind);
+    progress("starting");
     let (first, image) = oneshot::channel();
-    let mut display = DisplayColor::new(&target)?;
+    let mut display = DisplayColor::new(&target).inspect_err(|_| progress("start_failed"))?;
     let color = display.resolve();
     let capture = Still::start_free_threaded(Settings::new(
         target,
@@ -134,7 +135,9 @@ pub(super) fn capture(
         DirtyRegionSettings::Default,
         color.format(),
         (first, display),
-    ))?;
+    ))
+    .inspect_err(|_| progress("start_failed"))?;
+    progress("waiting_for_frame");
     let result: Result<Option<Pixels>> = tokio::runtime::Handle::current().block_on(async {
         tokio::select! {
             _ = completed.closed() => Ok(None),
@@ -142,12 +145,28 @@ pub(super) fn capture(
             image = tokio::time::timeout(FRAME_TIMEOUT, image) => Ok(Some(image???)),
         }
     });
+    // Only the waiting owner requests shutdown. A second WM_QUIT from the
+    // frame callback could interrupt windows-capture's dispatcher cleanup.
+    progress("stopping");
     capture
         .stop()
+        .inspect_err(|_| progress("stop_failed"))
         .map_err(|error| anyhow!("stop preview: {error}"))?;
-    result?
-        .map(|(bytes, width, height)| encode(&bytes, width, height))
-        .transpose()
+    let Some((bytes, width, height)) = result.inspect_err(|error| {
+        progress(if error.is::<tokio::time::error::Elapsed>() {
+            "frame_timeout"
+        } else {
+            "frame_failed"
+        });
+    })?
+    else {
+        progress("cancelled");
+        return Ok(None);
+    };
+    progress("encoding");
+    let jpeg = encode(&bytes, width, height).inspect_err(|_| progress("encode_failed"))?;
+    progress("completed");
+    Ok(Some(jpeg))
 }
 
 fn encode(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {

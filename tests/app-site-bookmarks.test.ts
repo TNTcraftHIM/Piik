@@ -201,11 +201,13 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
     await act(() => finishOpen(Response.json({ opened: true })));
 
     const form = container.getElementsByTagName("form")[0]!;
-    await act(() => dispatch("change", Object.assign(form.getElementsByTagName("input")[0]!, { type: "text", value: "https://invite.example/room" })));
+    const input = form.getElementsByTagName("input")[0]!;
+    await act(() => dispatch("change", Object.assign(input, { type: "text", value: "invite.example/room#invite=sample" })));
     await act(async () => dispatch("submit", form));
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/open");
-    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: "https://invite.example/room" });
+    expect(input.value).toBe("https://invite.example/room#invite=sample");
+    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: input.value });
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 

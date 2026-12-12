@@ -369,6 +369,15 @@ mod tests {
                 assert_eq!(record["outcome"], "unconfirmed_exit");
                 let events = record["events"].as_array().unwrap();
                 assert_eq!(events.len(), 128);
+                #[cfg(all(windows, feature = "capture"))]
+                {
+                    let mut previews = events.iter().map(|e| &e["detail"]).filter(|d| d["event"] == "capture_preview");
+                    let preview = previews.next().unwrap();
+                    assert_eq!(preview["kind"], "window");
+                    assert_eq!(preview["stage"], "start_failed");
+                    assert!(preview["elapsedMs"].is_u64());
+                    assert!(previews.next().is_none());
+                }
                 assert_eq!(events[126]["detail"]["reason"], "webview_process_exited");
                 assert_eq!(events[127]["detail"]["component"], "piik.capture");
                 session.finish("clean");
@@ -384,6 +393,18 @@ mod tests {
             fs::create_dir(&blocked)?;
             for _ in 0..150 {
                 diagnostics::app_retired(uuid::Uuid::new_v4(), None, "control_closed");
+            }
+            #[cfg(all(windows, feature = "capture"))]
+            {
+                use piik_native::capture::{preview, Target, TargetKind};
+                // An unparseable handle fails before any window or device access.
+                let target = Target {
+                    kind: TargetKind::Window, source_id: "child-secret-938".into(),
+                    title: "child-secret-938".into(), pid: 0, creation_time: None,
+                };
+                let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+                let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+                assert!(runtime.block_on(preview(target, cancelled)).is_err());
             }
             diagnostics::app_retired(
                 uuid::Uuid::new_v4(),

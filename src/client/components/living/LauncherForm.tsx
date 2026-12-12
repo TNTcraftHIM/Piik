@@ -6,6 +6,7 @@ import { DisclosureSummary, Btn, Pill } from "./primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
+import { completeSiteAddress } from "../../lib/site-address";
 import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
@@ -247,9 +248,13 @@ export function SiteStartControls({
         </fieldset>
         {publicEntry.existing ? <>
           <label className="lr-client-public-origin"><span>{t("client.launch.publicAddress")}</span>
-            <span className="lr-input"><Glyph name="link" size={18} /><input type="url" inputMode="url" required pattern="https://.*" dir="ltr"
+            <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr"
               autoComplete="url" autoCapitalize="none" spellCheck={false} placeholder="https://piik.example" value={publicEntry.origin}
               aria-label={t("client.launch.publicAddress")} aria-invalid={Boolean(publicEntry.error)} aria-describedby={publicEntry.error ? `${accessHintId}-public-error` : undefined}
+              onBlur={() => {
+                const origin = completeSiteAddress(publicEntry.origin);
+                if (origin !== publicEntry.origin) publicEntry.onChange({ existing: true, origin });
+              }}
               onChange={event => publicEntry.onChange({ existing: true, origin: event.target.value })} /></span>
           </label>
           {publicEntry.error && <p id={`${accessHintId}-public-error`} role="alert">{publicEntry.error}</p>}

@@ -396,10 +396,36 @@ pub(crate) fn capture_catalog_failed(reason: &'static str) {
 }
 
 #[cfg(all(feature = "capture", windows))]
+pub(crate) fn capture_preview(kind: crate::capture::TargetKind) -> impl FnMut(&'static str) {
+    let started = Instant::now();
+    let mut previous = None;
+    move |stage| {
+        let mut state = RECORDER.lock();
+        let Some(buffer) = state.buffer.as_mut() else { return };
+        // Keep just the latest stage of this request in the restart checkpoint.
+        // A new sequence lets the existing writer notice progress after a flush.
+        if let Some(index) = previous.and_then(|seq| buffer.session.iter().rposition(|e| e.sequence == seq)) {
+            buffer.session.remove(index);
+        }
+        buffer.capture_fact(serde_json::json!({
+            "event": "capture_preview", "kind": kind, "stage": stage, "elapsedMs": started.elapsed().as_millis()
+        }));
+        previous = Some(buffer.sequence);
+    }
+}
+
+#[cfg(all(feature = "capture", windows))]
 fn record_capture_fact(fact: serde_json::Value) {
     if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
-        buffer.note_session(fact.clone());
-        buffer.push(&Record::builder().level(log::Level::Info)
+        buffer.capture_fact(fact);
+    }
+}
+
+#[cfg(all(feature = "capture", windows))]
+impl Buffer {
+    fn capture_fact(&mut self, fact: serde_json::Value) {
+        self.note_session(fact.clone());
+        self.push(&Record::builder().level(log::Level::Info)
             .args(format_args!("{fact}")).build(), "piik.capture");
     }
 }

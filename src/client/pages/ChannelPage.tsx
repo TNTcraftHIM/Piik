@@ -139,9 +139,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const creatingRoom = useRef<object | null>(null);
   const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
-  const selectRoom = useCallback((id: string) => {
+  const selectRoom = useCallback((id: string, focus: typeof sourceView.focus = null) => {
     creatingRoom.current = null; setPickerRoom(null);
-    onSelect(id); setSourceView(null); setMobilePane("room", id);
+    onSelect(id); setSourceView(focus); setMobilePane("room", id);
     void channel.reopenRoom(id).catch(() => {});
   }, [onSelect, setMobilePane, channel.reopenRoom]);
   const { watchSource, setWatchSource, openWatchSource } = useWatchSourceDialog(channel.cancelScreenSelection, selectRoom);
@@ -214,7 +214,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   useLayoutEffect(() => { setToolSurface({ open: false, document: null }); }, [state?.channel.id, sessionId]);
   const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
   const [sourceView, setView] = useState<{
-    focus: { roomId: string; focusedId: string | null } | null;
+    focus: { roomId: string; focusedId: string | null } | { roomId: string; chat: true } | null;
     snapshot: ChannelController["state"]; sessionId: string | null;
     ownedPreviews: ChannelPublication[];
     waitingWatches: ChannelController["waitingWatchPages"];
@@ -269,7 +269,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
           avatar: userProfile(old, channel.profiles, source.userId)?.avatar ?? undefined });
       }
     }
-    const successor = activeFocus?.focusedId && successorOf(activeFocus.roomId, activeFocus.focusedId);
+    const successor = activeFocus && "focusedId" in activeFocus && activeFocus.focusedId && successorOf(activeFocus.roomId, activeFocus.focusedId);
     setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : activeFocus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
   } else if (activeFocus !== sourceView.focus) {
     setView({ ...sourceView, focus: activeFocus });
@@ -403,15 +403,18 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const sharesIn = (id: string) => mine.some(source => source.roomId === id) || activeWatches.some(source => source.roomId === id && ownsWatch(source.id));
   const waitingSources = sourceView.waiting.filter(source => !channel.waitingWatchPages?.has(source.id) && screenStages.get(source.id)?.step !== "requesting");
   const activeSources = [...activeScreens, ...activeWatches, ...waitingSources];
-  const visibleScreens = activeSources.filter(source => source.roomId === roomId);
-  const otherScreens = activeSources.filter(source => source.roomId !== roomId);
-  const focusedScreen = sourceView.focus?.roomId === roomId ? sourceView.focus.focusedId : null;
+  // Returning to chat keeps the players mounted, just like visiting another room.
+  const stageRoom = activeFocus && "chat" in activeFocus ? null : roomId;
+  const visibleScreens = activeSources.filter(source => source.roomId === stageRoom);
+  const otherScreens = activeSources.filter(source => source.roomId !== stageRoom);
+  const focusedScreen = activeFocus && "focusedId" in activeFocus ? activeFocus.focusedId : null;
   const theaterMode = useTheaterMode();
   const theaterVisible = theaterMode[0] && visibleScreens.some(source => source.id === focusedScreen);
   function openRoomChat(id: string) {
-    selectRoom(id);
+    const returning = id === roomId && !roomToolOpen && activeSources.some(source => source.roomId === id);
+    selectRoom(id, returning ? { roomId, chat: true } : null);
     theaterMode[1](false);
-    setCompanionChoice("chat");
+    setCompanionChoice(returning && !minimal ? undefined : "chat");
   }
   const showSource = (sourceRoom: string, focusedId: string | null) => {
     onSelect(sourceRoom); setSourceView({ roomId: sourceRoom, focusedId }); setMobilePane("room", sourceRoom);
@@ -701,7 +704,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         onExternal={target => openExternalSource(activity.roomId, target)}
         startAction={shareStartAction(activity.roomId, target)} screenTitleFor={screenTitleFor} />,
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
-      hidden: activity.roomId !== roomId,
+      hidden: activity.roomId !== roomId || (stageRoom === null && activeWatches.includes(activity)),
       paused: activity.playback.paused, player, available,
       pending: busy("watch", activity.id) || busy("watch-video", activity.id) || busy("stop", activity.id),
       retryPending: busy("watch-retry", activity.id), stopPending: busy("stop", activity.id),
@@ -1012,7 +1015,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               <div className="c3-activity-description"><small>{ended ? t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title }) : owned ? t("channel.previewPage.stillSharing") : t(appearance.label)}</small>
                 <strong>{title}</strong><span className="c3-activity-room">{nameOfRoom(source.roomId)}</span>
                 {failure && <ChannelSettingsError error={failure} />}</div>
-              <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: nameOfRoom(source.roomId) }) }}
+              <Btn icon="arrowLeft" quiet size="dense" title={{ text: t("channel.previewPage.returnToRoom", { value: source.roomId === roomId ? title : nameOfRoom(source.roomId) }) }}
                 cap={{ text: t("channel.previewPage.return") }} onClick={() => showSource(source.roomId, source.id)} />
               {requestingScreen ? <Btn icon="x" quiet size="dense" title="common.cancel" cap="common.cancel"
                 busy={channel.screenUnwatchPending?.(source.id)} disabled={channel.screenUnwatchPending?.(source.id)}
@@ -1131,7 +1134,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
             })(),
             unwatchPending: channel.screenUnwatchPending?.(publication.id),
             pending: busy(channel.ownedScreens.has(publication.id) ? "stop" : "watch", publication.id) || busy("retry-picture", publication.id),
-          })), ...watchSources, ...waitingSources.map(source => ({ ...source, hidden: source.roomId !== roomId, onClose: () => closeWaiting(source.id) }))]} focusedId={focusedScreen} onFocus={id => setSourceView({ roomId, focusedId: id })} canSubscribe={connected}
+          })), ...watchSources, ...waitingSources.map(source => ({ ...source, hidden: source.roomId !== stageRoom, onClose: () => closeWaiting(source.id) }))]} focusedId={focusedScreen} onFocus={id => setSourceView({ roomId, focusedId: id })} canSubscribe={connected}
             onWatch={id => { showSource(roomId, id); attemptPicture(id, () => channel.watch(id)); }} onUnwatch={id => attemptPicture(id, () => channel.unwatch(id))}
             onRetryPicture={id => attemptPicture(id, () => channel.retryPicture(id))}
             onPause={channel.setScreenPaused}

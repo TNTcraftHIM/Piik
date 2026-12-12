@@ -46,6 +46,15 @@ if (window.piikCaptionStandalone) {
     event.preventDefault();
     window.ipc.postMessage('systemmenu');
   });
+} else {
+  let scale;
+  function reportScale() {
+    if (scale === devicePixelRatio) return;
+    scale = devicePixelRatio;
+    window.ipc.postMessage('scale:' + scale);
+  }
+  addEventListener('resize', reportScale);
+  reportScale();
 }
 const actions = ['minimize', 'maximize', 'close'];
 if (!window.piikCaptionStandalone) actions.unshift('bookmarks');

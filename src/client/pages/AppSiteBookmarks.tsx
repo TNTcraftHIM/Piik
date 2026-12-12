@@ -8,7 +8,7 @@ import { Btn, DisclosureSummary } from "../components/living/primitives";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
-import { openLauncherSite, SiteCertificateRequired, siteEntryError, siteEntryURL, siteResponseError } from "../lib/site-address";
+import { completeSiteAddress, openLauncherSite, SiteCertificateRequired, siteEntryError, siteEntryURL, siteResponseError } from "../lib/site-address";
 import { launcherPost } from "../lib/launcher-request";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import "../components/living/site-bookmarks.css";
@@ -160,6 +160,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     const url = siteEntryURL(value);
     setOpenError(undefined);
     if (!url) { setOpenError("client.bookmarks.invalidAddress"); return; }
+    if (!saved) setAddress(completeSiteAddress(value));
     if (confirmSwitch) { setPending(url.href); return; }
     if (saved) setAddress(value);
     void open(url.href);
@@ -220,6 +221,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       <label><span>{t("client.bookmarks.openInvitation")}</span>
         <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || opening}
           aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} aria-invalid={inlineOpen && invalidAddress} aria-describedby={inlineOpen && openError ? promptId : undefined}
+          onBlur={() => setAddress(completeSiteAddress)}
           onChange={event => { setAddress(event.target.value); setOpenError(undefined); }} /></span></label>
       {cancelInvitation ? <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" onClick={event => { event?.preventDefault(); cancelNavigation(); }} />
         : <Btn icon={retryInvitation ? "refresh" : "arrowRight"} type="submit" size="compact"

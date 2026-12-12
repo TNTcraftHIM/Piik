@@ -5,18 +5,23 @@ This ledger holds unfinished work and the owner's holds.
 Prioritize reproducible failures in startup, room access, conversation, media,
 recovery and shutdown. Track 2.x fixes on the maintenance line.
 
-## First public 3.0 release
-
-- [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
-  2.x references attached to a published 2.x revision.
-  Verify all platform packages from the publishing run. Align the homepage,
-  help, downloads and Demo with the published packages.
-  Verify public entry and carry the [upgrade evidence](./verification-status.md#current-evidence)
-  forward only where the candidate's storage, authority and interfaces still match.
-  Publish the 2.x-to-3.0 steps, including how to keep existing 2.x containers
-  on their installed version. Ending 2.x maintenance is not decided.
-
 ## Now
+
+### 3.0 maintenance
+
+- [ ] **Room communication under load.** Monitor invitation, creation and
+  voice alongside a running share. Separate server queue age, host response,
+  media negotiation and actual playback. Exercise a busy shared room on a
+  slow connection as well as independent private rooms. Preserve grants and
+  message order when reducing repeated work.
+- [ ] **Concurrent media setup.** Verify the first simultaneous audio-only
+  and video-only offers on an established data connection. Chromium can
+  reject conflicting RTP extension assignments. Recheck on mixed App and
+  Browser peers without removing congestion feedback.
+- [ ] **Distribution.** Verify the Linux ARM64 Server package and container
+  publication on the next complete build. Check all downloads against
+  the published manifest. Retry the mirror with the original artifacts
+  after its Git synchronization. Ending 2.x maintenance is not decided.
 
 ### Engineering and delivery
 
@@ -163,6 +168,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   encoder output, received layer and rendered size across both starts, with
   the same viewer and source. Check whether the first session ever recovers
   without intervention.
+- [ ] **Cursor trails on a shared display.** Compare the same moving pointer
+  in the source, local preview and received picture at matched frame rates.
+  A Windows Browser sender reported frequent keyframe requests on H.264,
+  but the receiving decoder and the point where the trails begin are unknown.
 - [ ] **Subscribed without a picture.** In 3.0.0 a Windows pair applied the
   remote candidates but never established a media route in three attempts.
   Correlate the channel's eligible paths with both endpoints before changing
@@ -455,9 +464,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Compare capability-based relay ties and grandparent standby reuse. Remotely
   collected telemetry needs its own decision under the privacy
   [invariants](../AGENTS.md#invariants).
-- [ ] **Public Demo room acceptance.** Verify invite-only discovery and entry
-  on the deployed public Demo. Measure anonymous admission and persisted
-  identity growth at the service boundary.
+- [ ] **Public Demo capacity.** Track anonymous admission, persisted identity
+  growth, room-host recovery and individual queue delays through peak traffic.
   [Local package control](./verification-status.md#current-evidence)
 - [ ] **Physical camera orientation.** Check portrait capture on a phone through
   Native and pooled Browser paths. Compare the orientation of the source and
@@ -647,17 +655,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   interactions in chat, lists and on the couch. Separate self edits and common
   actions from room and channel moderation. Before offering removal, identify
   the affected person and scope and distinguish it from hiding an offline row.
-- [ ] **Room overview and channel navigation.** Keep room cards and the
-  selected member list steady as people join and leave. Make leaving a room,
-  leaving a channel and returning to the App launcher easy to distinguish.
+- [ ] **Channel navigation.** Make leaving a room, leaving a channel and
+  returning to the App launcher easy to distinguish.
   Separate channel management from device settings; the TV icon alone does
   not explain either action.
-- [ ] **Windows title bar.** Resolve the reported overlap between App tools
-  and the window buttons. Keep the close target visible and separate through
-  maximize, restore, display scaling and narrow layouts.
-- [ ] **Web startup and App entry.** Keep the mascot in place from first
-  paint through the loading shell. Check alignment and emphasis when the App
-  is not connected, including the narrow toolbar.
 - [ ] **Demo lifetime.** Decide when a guest-created room should expire after
   its host leaves. Keep transient reconnects distinct from leaving, and check
   what guest profiles are visible outside shared rooms. Channel records and
