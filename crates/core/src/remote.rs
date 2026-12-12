@@ -26,7 +26,7 @@ pub(crate) struct Binding {
     replies: BTreeMap<u64, ReplyOwner>,
     // The writer may repeat a selection after the provider went offline
     // before admission. Only a fresh selection can revive that exact resource.
-    pub(crate) unadmitted: BTreeSet<(Uuid, Uuid, WatchByteSource)>,
+    pub(crate) unadmitted: BTreeMap<Uuid, (Uuid, WatchByteSource)>,
     failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
 }
 
@@ -102,26 +102,39 @@ impl Binding {
             ReplyOwner::Request { member, .. } if member.user_id == user))
     }
 
-    // A StartWatch retry preserves the existing selection. After a failed
-    // admission only a successful SetWatchByteSource can select it again.
+    // A retry preserves the current source. A successful stop ends the old
+    // activity even if a later projection covers both the stop and the restart.
     pub(crate) fn selected_source(
-        &self, output: &HostOutput, key: &(Uuid, Uuid, WatchByteSource),
+        &self, output: &HostOutput, owner: Uuid, activity: Uuid, source: &WatchByteSource,
     ) -> bool {
-        self.replies.range(..=output.revision).any(|(&revision, request)| {
-            let ReplyOwner::Request { context, source: Some((id, source)), completion, .. } = request
-                else { return false; };
-            if (context.session_id, *id) != (key.0, key.1) || source != &key.2 { return false; }
+        let mut stopped = false;
+        let mut selected = false;
+        for (&revision, request) in self.replies.range(..=output.revision) {
+            let ReplyOwner::Request { context, watch: Some(change), completion, .. } = request
+                else { continue; };
+            if context.session_id != owner { continue; }
             let result = if revision == output.revision {
                 output.reply.as_ref().map(|reply| &reply.result)
             } else {
                 completion.as_ref()
             };
-            match result {
-                Some(RoomResult::Done) => true,
-                Some(RoomResult::WatchReady { .. }) => !self.unadmitted.contains(key),
-                _ => false,
+            match (change, result) {
+                (WatchChange::Stop(id), Some(RoomResult::Done)) if *id == activity => {
+                    stopped = true;
+                    selected = false;
+                }
+                (WatchChange::Select(id, value), Some(RoomResult::Done)) if *id == activity => {
+                    selected = value == source;
+                }
+                (WatchChange::Select(id, value), Some(RoomResult::WatchReady { .. })) if *id == activity
+                    && (stopped || !self.unadmitted.contains_key(id)) => {
+                    selected = value == source;
+                    stopped = false;
+                }
+                _ => {}
             }
-        })
+        }
+        selected
     }
 
     /// An output's reply answers what this revision is owed and nothing else: a
@@ -251,14 +264,16 @@ impl Binding {
                 let ReplyOwner::Request {
                     context,
                     completion,
-                    source,
+                    watch,
                     ..
                 } = self.replies.remove(&revision).unwrap()
                 else {
                     unreachable!()
                 };
                 let unadmitted = matches!(completion, Some(RoomResult::WatchReady { .. } | RoomResult::Done))
-                    && source.is_some_and(|(id, source)| self.unadmitted.contains(&(context.session_id, id, source)));
+                    && matches!(watch, Some(WatchChange::Select(id, source))
+                        if self.unadmitted.get(&id).is_some_and(|(owner, value)|
+                            *owner == context.session_id && *value == source));
                 RoomReply {
                     context,
                     result: if current && !unadmitted {
@@ -300,12 +315,18 @@ impl Binding {
 }
 
 #[derive(Clone)]
+pub(crate) enum WatchChange {
+    Select(Uuid, WatchByteSource),
+    Stop(Uuid),
+}
+
+#[derive(Clone)]
 pub(crate) enum ReplyOwner {
     Request {
         context: RequestContext,
         member: Member,
         completion: Option<RoomResult>,
-        source: Option<(Uuid, WatchByteSource)>,
+        watch: Option<WatchChange>,
         delete: bool,
     },
     RouteWake,
@@ -376,7 +397,7 @@ fn byte_routes(
 
 fn retire_byte_branches(
     projection: &mut RoomProjection,
-    allowed: impl Fn(Option<Uuid>, &BTreeSet<Uuid>, Uuid, Uuid) -> bool,
+    allowed: impl Fn(ByteActivity, Option<Uuid>, &BTreeSet<Uuid>, Uuid, Uuid) -> bool,
 ) -> bool {
     let mut trees: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
     for (&session, view) in &mut projection.views {
@@ -385,14 +406,14 @@ fn retire_byte_branches(
         }
     }
     let mut changed = false;
-    for mut tree in trees.into_values() {
+    for (activity, mut tree) in trees {
         let source = tree.values().next().and_then(|branch| branch.source);
         let receivers = tree.iter().filter_map(|(&id, branch)| branch.receiving.then_some(id)).collect();
         let cuts: BTreeSet<_> = tree.iter().flat_map(|(&session, branch)| {
             branch.upstream.map(|parent| (parent, session)).into_iter()
                 .chain(branch.downstream.iter().map(move |&child| (session, child)))
         }).filter(|&(parent, child)| !tree.contains_key(&parent) || !tree.contains_key(&child)
-            || !allowed(source, &receivers, parent, child)).collect();
+            || !allowed(activity, source, &receivers, parent, child)).collect();
         for (mut parent, mut child) in cuts {
             if !tree.get(&child).is_some_and(|branch| *branch.upstream == Some(parent))
                 && !tree.get(&parent).is_some_and(|branch| branch.downstream.contains(&child)) {
@@ -445,6 +466,15 @@ pub(crate) fn local_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap
     viewer != helper && endpoints.get(&viewer).zip(endpoints.get(&helper)).is_some_and(|(v, h)| {
         h.member == v.member && h.can_use_peer_transport && v.can_use_peer_transport
     })
+}
+
+impl RoomProjection {
+    pub(crate) fn retire_watch_edges(&mut self, stale: &BTreeSet<(Uuid, Uuid, Uuid)>) {
+        retire_byte_branches(self, |activity, _, _, parent, child| match activity {
+            ByteActivity::Watch(id) => !stale.contains(&(id, parent, child)),
+            ByteActivity::File(..) => true,
+        });
+    }
 }
 
 impl RemoteRoom {
@@ -568,7 +598,7 @@ impl RemoteRoom {
             view.subscriptions
                 .retain(|id| projection.publications.iter().any(|p| p.id == *id));
         }
-        retire_byte_branches(projection, |source, receivers, parent, child| {
+        retire_byte_branches(projection, |_, source, receivers, parent, child| {
             routable_sessions.contains(&parent) && routable_sessions.contains(&child)
                 && has_pair(pair(parent, child))
                 && source.is_some_and(|source| policy.files.path(service).permits(source, parent, child,
@@ -602,7 +632,7 @@ impl RemoteRoom {
             .filter(|flow| pair(flow.sender, flow.receiver) == pair(first, second))
             .map(|flow| flow.id).collect();
         let lost_flow = retire_media_flows(projection, pending);
-        let lost_byte_edge = retire_byte_branches(projection, |_, _, parent, child|
+        let lost_byte_edge = retire_byte_branches(projection, |_, _, _, parent, child|
             pair(parent, child) != pair(first, second));
         if !lost_byte_edge && !lost_flow {
             return false;
@@ -771,7 +801,7 @@ impl RemoteRoom {
                 applied_revision: 0,
                 connection_updates: BTreeMap::new(),
                 replies: BTreeMap::new(),
-                unadmitted: BTreeSet::new(),
+                unadmitted: BTreeMap::new(),
                 failed_pairs: BTreeMap::new(),
             });
             self.projection = None;
@@ -968,13 +998,15 @@ impl RemoteRoom {
                 context: context.clone(),
                 member: endpoints[&context.session_id].member,
                 completion: None,
-                source: match &action {
+                watch: match &action {
+                    HostAction::Command { command: Command::StopWatch { id, .. }, .. } =>
+                        Some(WatchChange::Stop(*id)),
                     HostAction::Command {
                         command: Command::StartWatch { id, byte_source: Some(source), .. }
                             | Command::SetWatchByteSource { id, byte_source: Some(source), .. }, ..
                     } if endpoints.get(&source.session_id).is_some_and(|provider|
                         provider.online_peer() && provider.member == endpoints[&context.session_id].member) =>
-                        Some((*id, source.clone())),
+                        Some(WatchChange::Select(*id, source.clone())),
                     _ => None,
                 },
                 delete: matches!(

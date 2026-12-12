@@ -104,7 +104,7 @@ fn valid_byte_tree(
     branches: &BTreeMap<Uuid, ByteBranch<'_>>,
     path: crate::routes::ActivityPath,
     helpers: &BTreeMap<Uuid, Uuid>,
-    admitted: impl Fn(Uuid, Uuid) -> bool,
+    mut admitted: impl FnMut(Uuid, Uuid) -> bool,
 ) -> bool {
     let source = branches.values().next().and_then(|branch| branch.source);
     let receivers = branches.iter().filter_map(|(&id, branch)| branch.receiving.then_some(id)).collect();
@@ -1602,7 +1602,7 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         let mut watch_ids = BTreeSet::new();
-        let mut unadmitted = BTreeSet::new();
+        let mut unadmitted = BTreeMap::new();
         for activity in &projection.watch_activities {
             let viewers: BTreeSet<_> = activity.viewers.iter().map(|viewer| viewer.session_id).collect();
             let subscribed: BTreeSet<_> = projection
@@ -1646,14 +1646,14 @@ impl Channel {
                     return Err("invalid_room_projection");
                 }
                 if !retained && (!provider.connected || !binding.unadmitted.is_empty()) {
-                    let key = (activity.session_id, activity.id, source.clone());
-                    let pending = binding.unadmitted.contains(&key);
-                    let selected = binding.selected_source(&output, &key);
+                    let key = (activity.session_id, source.clone());
+                    let pending = binding.unadmitted.get(&activity.id) == Some(&key);
+                    let selected = binding.selected_source(&output, activity.session_id, activity.id, source);
                     if !provider.connected && !selected && !pending {
                         return Err("invalid_room_projection");
                     }
                     if !provider.connected || pending && !selected {
-                        unadmitted.insert(key);
+                        unadmitted.insert(activity.id, key);
                     }
                 }
             }
@@ -1836,21 +1836,26 @@ impl Channel {
                 return Err("invalid_room_projection");
             }
         }
+        let mut stale_watch_edges = BTreeSet::new();
         for (activity, tree) in &watch_trees {
+            // Keep validating the tree's shape. A discarded source grants no
+            // route, so it cannot require a still-live link to settle its reply.
+            let discarded = unadmitted.contains_key(activity);
             if !valid_byte_tree(tree, policy.files.path(service), &local_helpers, |parent, child| {
+                if discarded { return true; }
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
-                confirmed_or_retired
-                    || admitted
-                        && previous_view(child).is_some_and(|v| {
-                            v.watch_bytes.iter().any(|old| {
-                                old.activity_id == *activity
-                                    && old.upstream == Some(parent)
-                                    && projection.watch_activities.iter().any(|a| {
-                                        a.id == *activity
-                                            && a.byte_source.as_ref() == Some(&old.source)
-                                    })
-                            })
-                        })
+                if confirmed_or_retired { return true; }
+                if !admitted { return false; }
+                if previous_view(child).is_some_and(|v| v.watch_bytes.iter().any(|old| {
+                    old.activity_id == *activity && old.upstream == Some(parent)
+                        && projection.watch_activities.iter().any(|a|
+                            a.id == *activity && a.byte_source.as_ref() == Some(&old.source))
+                })) { return true; }
+                // A writer can retain a branch the channel never granted.
+                // Keep the viewer waiting for fresh confirmation after reselecting.
+                if !self.transports.recovering(pair(parent, child), &self.identity) { return false; }
+                stale_watch_edges.insert((*activity, parent, child));
+                true
             }) {
                 return Err("invalid_room_projection");
             }
@@ -1946,11 +1951,19 @@ impl Channel {
         let restoring_routes = !binding.routes_current();
         // Keep the rest of the writer's turn, but never project an unadmitted
         // source or any branch of its byte tree.
-        for (_, activity, _) in &unadmitted {
+        if !unadmitted.is_empty() {
             for view in output.projection.views.values_mut() {
-                view.watch_bytes.retain(|plan| plan.activity_id != *activity);
+                view.watch_bytes.retain(|plan| !unadmitted.contains_key(&plan.activity_id));
             }
-            output.projection.watch_activities.iter_mut().find(|a| a.id == *activity).unwrap().byte_source = None;
+            for activity in &mut output.projection.watch_activities {
+                if unadmitted.contains_key(&activity.id) { activity.byte_source = None; }
+            }
+        }
+        if !stale_watch_edges.is_empty() {
+            output.projection.retire_watch_edges(&stale_watch_edges);
+        }
+        if !unadmitted.is_empty() || !stale_watch_edges.is_empty() {
+            output.projection.retain_waiting_frontiers(policy, service);
         }
         let room = self.remote.get_mut(id).unwrap();
         room.binding_mut().unwrap().unadmitted = unadmitted;

@@ -529,7 +529,7 @@ impl RoomRuntime {
     fn project(&self, views: BTreeMap<Uuid, RoomRecipient>, limits: &RelayLimits) -> crate::host::RoomProjection {
         let (relay_session_ids, _) = self.relay_sessions(limits);
         let mut projection = crate::host::RoomProjection {
-            delivery_frontiers: Vec::new(),
+            delivery_frontiers: self.delivery_frontiers.clone(),
             relay_session_ids,
             allow_service_relay: self.policy.allow_service_relay,
             watch_activities: self
@@ -613,13 +613,7 @@ impl RoomRuntime {
             next_route_deadline: self.next_route_deadline(),
             flows: self.flows().collect(),
         };
-        if !self.delivery_frontiers.is_empty() {
-            let waiting = projection.requested_pairs(self.transit_policy, self.selected_service().map(|s| s.session_id));
-            for mut frontier in self.delivery_frontiers.iter().cloned() {
-                frontier.waiting.retain(|&id| waiting.get(&pair(frontier.source, id)).is_some_and(|demand| demand.waiting_route));
-                if !frontier.waiting.is_empty() { projection.delivery_frontiers.push(frontier); }
-            }
-        }
+        projection.retain_waiting_frontiers(self.transit_policy, self.selected_service().map(|s| s.session_id));
         projection
     }
 

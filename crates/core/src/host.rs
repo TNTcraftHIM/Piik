@@ -438,6 +438,15 @@ pub struct RoomProjection {
 }
 
 impl RoomProjection {
+    pub(crate) fn retain_waiting_frontiers(&mut self, policy: TransitPolicy, service: Option<Uuid>) {
+        if self.delivery_frontiers.is_empty() { return; }
+        let waiting = self.requested_pairs(policy, service);
+        self.delivery_frontiers.retain_mut(|frontier| {
+            frontier.waiting.retain(|&id| waiting.get(&pair(frontier.source, id)).is_some_and(|d| d.waiting_route));
+            !frontier.waiting.is_empty()
+        });
+    }
+
     pub(crate) fn advance_history(&mut self, seq: u64) -> bool {
         if seq <= self.last_message_seq {
             return false;
