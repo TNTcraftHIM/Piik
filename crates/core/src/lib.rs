@@ -265,15 +265,22 @@ impl Authority {
             .is_some_and(|room| room.reserved_by(session))
         {
             self.channel.remote.remove(room_id);
-            self.broadcast(None, effects);
+            self.announce_reservations(effects);
         }
+    }
+
+    // Unregistered rooms affect only the owner's inventory, not other members' views.
+    fn announce_reservations(&mut self, effects: &mut Effects) {
+        self.broadcast_state(|channel, session| {
+            session.user_id == channel.identity.owner_id && matches!(session.snapshot_form, SnapshotForm::Full)
+        }, effects);
     }
 
     /// The site's state again for every connected session, after whoever runs the site changed
     /// a fact it adds to that state.
     pub fn announce(&mut self) -> Effects {
         let mut effects = Effects::default();
-        self.broadcast_state(None, &mut effects);
+        self.broadcast_state(|_, _| true, &mut effects);
         effects
     }
 
@@ -469,7 +476,7 @@ impl Authority {
             Command::CreateRoom { room, has_password, .. } => {
                 match self.channel.create_room(session_id, room.clone(), *has_password) {
                     Ok(room) => {
-                        self.broadcast(None, &mut effects);
+                        self.announce_reservations(&mut effects);
                         effects.events.push((
                             connection,
                             Event::completion(request.request_id, None, ReplyResult::RoomCreated { room }),
@@ -889,8 +896,14 @@ impl Authority {
         }
         if accepted.projection_applied {
             self.publish_input_states(effects);
-            if accepted.state_changed {
-                self.broadcast_state(None, effects);
+            match accepted.state_change {
+                channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
+                channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
+                    matches!(session.snapshot_form, SnapshotForm::Full)
+                        && channel.remote[room_id].projection().is_some_and(|room|
+                            channel.service_relay(room, session.id).is_some())
+                }, effects),
+                channel::HostStateChange::None => {}
             }
         }
         for reply in accepted.replies {
@@ -922,10 +935,10 @@ impl Authority {
 
     fn broadcast(&mut self, except: Option<Uuid>, effects: &mut Effects) {
         self.publish_input_states(effects);
-        self.broadcast_state(except, effects);
+        self.broadcast_state(|_, session| Some(session.id) != except, effects);
     }
 
-    fn broadcast_state(&mut self, except: Option<Uuid>, effects: &mut Effects) {
+    fn broadcast_state(&mut self, include: impl Fn(&Channel, &identity::Session) -> bool, effects: &mut Effects) {
         for (writer, event) in self.channel.take_screen_refusals() {
             self.deliver(writer, event, effects);
         }
@@ -934,7 +947,7 @@ impl Authority {
             .identity
             .sessions
             .values()
-            .filter(|session| Some(session.id) != except && session.connection.is_some())
+            .filter(|session| session.connection.is_some() && include(&self.channel, session))
         {
             self.deliver(session.id, self.state_event(session.id, session.snapshot_form), effects);
         }

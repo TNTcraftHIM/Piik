@@ -273,7 +273,7 @@ pub struct Domain {
     origin: String,
     restores: Option<mpsc::Sender<RestoreDomain>>,
     ice_servers: Vec<serde_json::Value>,
-    created: bool,
+    bootstrap_public_rooms: bool,
 }
 
 async fn wait_closing(closing: &mut watch::Receiver<bool>) {
@@ -765,7 +765,7 @@ impl Domain {
             origin,
             restores: None,
             ice_servers,
-            created,
+            bootstrap_public_rooms: created && initial_policy != RoomCreationPolicy::InviteOnly,
         })
     }
 
@@ -822,8 +822,8 @@ impl Domain {
         self
     }
 
-    pub(crate) fn was_created(&self) -> bool {
-        self.created
+    pub(crate) fn should_bootstrap_public_rooms(&self) -> bool {
+        self.bootstrap_public_rooms
     }
 
     pub(crate) fn is_owner_credential(&self, credential: &str) -> bool {

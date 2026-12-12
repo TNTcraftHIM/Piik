@@ -604,7 +604,6 @@ export const ko = {
   "watch.switchVideo": "동영상 전환",
   "watch.otherSources": "다른 공유 방식",
   "watch.forward.originFallback": "웹사이트에서 직접 재생하고, 안 되면 내가 전달해요",
-  "channel.previewPage.livingRoom": "거실",
   "channel.previewPage.shareAScreen": "화면 공유하기",
   "channel.previewPage.voiceInThisRoom": "이 방의 음성",
   "channel.previewPage.currentRoom": "현재 방",

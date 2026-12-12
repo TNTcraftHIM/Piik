@@ -158,6 +158,17 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Reports awaiting field reproduction or retest
 
+- [ ] **Demo starts at low resolution.** The first share can stay blurry
+  until the same source is shared again. Compare capture dimensions, selected
+  encoder output, received layer and rendered size across both starts, with
+  the same viewer and source. Check whether the first session ever recovers
+  without intervention.
+- [ ] **Subscribed without a picture.** In 3.0.0 a Windows pair applied the
+  remote candidates but never established a media route in three attempts.
+  Correlate the channel's eligible paths with both endpoints before changing
+  transport timing. A second subscriber in a different channel saw a similar
+  symptom without matching sender evidence.
+
 - [ ] **Room writer replacement during sharing.** Identify what replaces the
   host's room binding when the reported Windows session loses its picture.
   Viewer reports show the same room recovering with a new writer binding;
@@ -627,6 +638,30 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Non-blocking interface refinement
 
+- [ ] **Announcements and pinned messages.** Support more than one pin
+  without crowding the conversation. Distinguish a channel announcement
+  from a room pin, including who may post, dismiss or remove it.
+- [ ] **Member discovery and actions.** Search the permitted member directory
+  beyond the loaded page. Use the same visibility rules for results, mentions
+  and profiles. Specify when an avatar opens a profile, a larger picture, or
+  interactions in chat, lists and on the couch. Separate self edits and common
+  actions from room and channel moderation. Before offering removal, identify
+  the affected person and scope and distinguish it from hiding an offline row.
+- [ ] **Room overview and channel navigation.** Keep room cards and the
+  selected member list steady as people join and leave. Make leaving a room,
+  leaving a channel and returning to the App launcher easy to distinguish.
+  Separate channel management from device settings; the TV icon alone does
+  not explain either action.
+- [ ] **Windows title bar.** Resolve the reported overlap between App tools
+  and the window buttons. Keep the close target visible and separate through
+  maximize, restore, display scaling and narrow layouts.
+- [ ] **Web startup and App entry.** Keep the mascot in place from first
+  paint through the loading shell. Check alignment and emphasis when the App
+  is not connected, including the narrow toolbar.
+- [ ] **Demo lifetime.** Decide when a guest-created room should expire after
+  its host leaves. Keep transient reconnects distinct from leaving, and check
+  what guest profiles are visible outside shared rooms. Channel records and
+  invitations are not disposable file cache.
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.

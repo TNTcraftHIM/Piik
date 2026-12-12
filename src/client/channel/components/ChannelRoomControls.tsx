@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type R
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
-import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
+import { joinCompleteSentences, useCopy, type Copy, type CopyKey } from "../../ui/copy";
 import { downloadBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import { can, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy } from "../protocol";
@@ -203,6 +203,10 @@ function RoomCreationForm({ formId, channel, inviteOnly, creation, disabled, can
   </div>;
 }
 
+export function defaultRoomName(self: ChannelUser, t: Copy["t"]): string {
+  return t("room.create.defaultName", { name: memberName(self.id, self.name) });
+}
+
 /** Creation inputs follow the person; a submitted restore keeps its result owner. */
 export function ChannelRoomCreateDialog({ channel, initialInterruption = null, creationPolicy, onCreated, onClose, onClosedOutcome }: {
   channel: ChannelController; onClosedOutcome?: ClosedFormOutcome; initialInterruption?: RoomCreationInterrupted | null; creationPolicy: RoomCreationPolicy; onCreated(id: string): void; onClose(): void;
@@ -218,8 +222,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
   const { error, run } = useSettingsAction(showCreateForm, owner);
   const formScope = showCreateForm ? owner : null;
   const newCreation = (): RoomCreationState => ({
-    draft: { ...roomDraft(), name: channel.self
-      ? t("room.create.defaultName", { name: memberName(channel.self.id, channel.self.name) }) : "" },
+    draft: { ...roomDraft(), name: channel.self ? defaultRoomName(channel.self, t) : "" },
     imageBusy: false, copy: null, inspecting: false, creating: false,
   });
   const [creation, setCreation] = useState(newCreation);

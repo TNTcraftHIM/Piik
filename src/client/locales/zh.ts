@@ -607,7 +607,6 @@ export const zh = {
   "channel.previewPage.startWithARoom": "找个地方，和朋友聚聚",
   "channel.previewPage.firstRoomHint": "先创建房间，再把邀请发给朋友。聊天、语音和分享都在房间里。",
   "channel.previewPage.createYourFirstRoom": "创建第一间房间",
-  "channel.previewPage.livingRoom": "客厅",
   "channel.previewPage.shareAScreen": "分享画面",
   "channel.previewPage.roomFriends": "{name}里的人",
   "channel.previewPage.friendsInThisRoom": "在场的人",

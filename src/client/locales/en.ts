@@ -609,7 +609,6 @@ export const en: Record<CopyKey, string> = {
   "channel.previewPage.startWithARoom": "Make room for friends",
   "channel.previewPage.firstRoomHint": "Create a room, then invite your friends. Chat, voice and screen sharing happen there.",
   "channel.previewPage.createYourFirstRoom": "Create your first room",
-  "channel.previewPage.livingRoom": "Living room",
   "channel.previewPage.shareAScreen": "Share a screen",
   "channel.previewPage.roomFriends": "Here in {name}",
   "channel.previewPage.friendsInThisRoom": "People here",

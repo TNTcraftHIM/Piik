@@ -1340,8 +1340,9 @@ export class ChannelSession {
     };
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<void>((resolve, reject) => {
-      // Conversation includes image upload and its host-confirmed response.
-      timer = setTimeout(() => { this.retireRequest(requestId); reject(new Error("request_timeout")); }, conversation || command.type === "profiles" ? 30000 : 10000);
+      // Room allocation can wait behind directory updates before the writer can register.
+      const timeout = conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : 10_000;
+      timer = setTimeout(() => { this.retireRequest(requestId); reject(new Error("request_timeout")); }, timeout);
       this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, writerResult: conversation?.result,
         result: event => {
           try {

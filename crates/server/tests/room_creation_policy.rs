@@ -136,14 +136,30 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     std::fs::create_dir(&frontend).unwrap();
     std::fs::write(frontend.join("index.html"), "Room policy check").unwrap();
 
+    let seeded = |event: &Value| {
+        event["state"]["channel"]["rooms"]
+            .as_array()
+            .is_some_and(|rooms| {
+                ["Living room", "Studio", "Quiet corner"]
+                    .iter()
+                    .all(|name| {
+                        rooms
+                            .iter()
+                            .any(|room| room["name"] == *name && room["available"] == true)
+                    })
+            })
+    };
     let default_data = temp.path().join("default");
     let (mut process, origin) = launch(server(&default_data, &frontend)).await;
-    let (_, welcome) = join(&origin, false).await;
+    let (mut guest, welcome) = join(&origin, false).await;
     assert_eq!(
         welcome["state"]["channel"]["roomCreationPolicy"],
         "ordinary"
     );
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "lightweight");
+    if !seeded(&welcome) {
+        next_event(&mut guest, seeded).await;
+    }
     process.kill().await.unwrap();
 
     let invalid_data = temp.path().join("invalid");
@@ -185,6 +201,7 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
         "invite_only"
     );
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "lightweight");
+    assert_eq!(welcome["state"]["channel"]["rooms"], json!([]));
     let mut room = json!({
         "name": "Guest room",
         "icon": "couch",
@@ -197,23 +214,9 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     room["hidden"] = json!(true);
     let created = request(&mut guest, json!({"type": "create_room", "room": room})).await;
     assert_eq!(created["type"], "room_created", "{created}");
-    let (mut owner, welcome) = join(&origin, true).await;
-    let seeded = |event: &Value| {
-        event["state"]["channel"]["rooms"]
-            .as_array()
-            .is_some_and(|rooms| {
-                ["Living room", "Studio", "Quiet corner"]
-                    .iter()
-                    .all(|name| {
-                        rooms
-                            .iter()
-                            .any(|room| room["name"] == *name && room["available"] == true)
-                    })
-            })
-    };
-    if !seeded(&welcome) {
-        next_event(&mut owner, seeded).await;
-    }
+    let (_, visitor) = join(&origin, false).await;
+    assert_eq!(visitor["state"]["channel"]["rooms"], json!([]));
+    let (mut owner, _) = join(&origin, true).await;
     let changed = request(
         &mut owner,
         json!({
@@ -241,9 +244,11 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     command.env(MODE_ENV, "hosted").env("PIIK_SERVICE_TRANSIT", "required")
         .env("PIIK_SERVICE_TRANSIT_VOICE", "auto");
     let (mut process, origin) = launch(command).await;
-    let (_, welcome) = join(&origin, false).await;
+    let (mut owner, welcome) = join(&origin, true).await;
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "hosted");
-    let (mut owner, _) = join(&origin, true).await;
+    if !seeded(&welcome) {
+        next_event(&mut owner, seeded).await;
+    }
     let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
     let created = request(&mut owner, json!({
         "type": "create_room",

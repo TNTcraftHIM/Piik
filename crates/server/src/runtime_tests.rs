@@ -1122,14 +1122,27 @@ async fn start_server(
     tokio::task::JoinHandle<anyhow::Result<()>>,
     Arc<Mutex<Hub>>,
 ) {
+    start_server_with_options(folder, RoomCreationPolicy::Ordinary, HostingMode::Lightweight).await
+}
+
+async fn start_server_with_options(
+    folder: &Path,
+    policy: RoomCreationPolicy,
+    mode: HostingMode,
+) -> (
+    std::net::SocketAddr,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+    Arc<Mutex<Hub>>,
+) {
     let state = Domain::open_with_options(
         folder,
         Some("owner"),
         "http://localhost".into(),
         None,
         vec![],
-        Default::default(),
-        Some(Default::default()),
+        policy,
+        Some(mode),
     )
     .unwrap();
     let hub = state.hub.clone();
@@ -2819,6 +2832,47 @@ async fn unscoped_sqlite_at_rooms_root_prevents_http_startup() {
     drop(hub);
 }
 
+// Channels without seed rooms cannot use a room snapshot to signal Native admission.
+async fn wait_for_hosting(hub: &Mutex<Hub>) {
+    let commands = hub.lock().unwrap().room_commands.clone().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (result, reply) = oneshot::channel();
+            commands.send(piik_native::session::HostCommand::Describe(result)).await.unwrap();
+            match reply.await.unwrap() {
+                Ok(_) => break,
+                Err(code) => assert_eq!(code, "hosting_unavailable"),
+            }
+        }
+    }).await.expect("Native hosting did not become available");
+}
+
+#[tokio::test]
+async fn invite_only_channel_starts_empty_and_guests_can_create_hidden_rooms() {
+    let folder = tempfile::tempdir().unwrap();
+    let (address, stop, task, hub) = start_server_with_options(
+        folder.path(), RoomCreationPolicy::InviteOnly, HostingMode::Hosted,
+    ).await;
+    let (mut creator, _, initial) = connect(address, "invite", "Creator").await;
+    wait_for_hosting(&hub).await;
+    assert_eq!(initial.channel.room_creation_policy, RoomCreationPolicy::InviteOnly);
+    assert!(initial.channel.rooms.is_empty());
+    send_request(&mut creator, json!({
+        "type":"create_room", "room":{"name":"Guests","icon":"couch","access":"private","hidden":true}
+    })).await;
+    let created = state_when(&mut creator, |state| {
+        state.channel.rooms.iter().any(|room| room.name == "Guests" && room.available)
+    }).await;
+    assert_eq!(created.channel.rooms.len(), 1);
+    let room = &created.channel.rooms[0];
+    assert!(room.access == piik_core::wire::RoomAccess::Private);
+    assert!(room.hidden && !room.has_password);
+    let (_, _, visitor) = connect(address, "invite", "Visitor").await;
+    assert!(visitor.channel.rooms.is_empty());
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn member_restores_history_after_hosted_registration_refuses_another_installation() {
     use piik_core::wire::{HostingMode, RoomCreationPolicy};
@@ -2830,6 +2884,7 @@ async fn member_restores_history_after_hosted_registration_refuses_another_insta
     ).unwrap());
     let (address, stop, task, hub) = start_server(folder.path()).await;
     let (mut owner, _, _, operator) = connect_with_credential(address, "owner", "Operator").await;
+    wait_for_hosting(&hub).await;
     send_request(&mut owner, json!({
         "type":"create_room", "room":{"name":"Operator room","icon":"couch","access":"public","hidden":false}
     })).await;

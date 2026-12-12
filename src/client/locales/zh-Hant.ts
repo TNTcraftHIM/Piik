@@ -604,7 +604,6 @@ export const zhHant = {
   "watch.switchVideo": "切換影片",
   "watch.otherSources": "其他分享方式",
   "watch.forward.originFallback": "優先從原網站播放，必要時改從你這裡接收",
-  "channel.previewPage.livingRoom": "客廳",
   "channel.previewPage.shareAScreen": "分享畫面",
   "channel.previewPage.voiceInThisRoom": "目前房間語音",
   "channel.previewPage.currentRoom": "目前房間",

@@ -729,22 +729,21 @@ impl RemoteRoom {
     }
 
     /// Apply a validated host output at this revision. Returns whether the previous
-    /// projection was current and remained unchanged. Permissions this Domain does
+    /// read policy was current and the projection unchanged. Permissions this Domain does
     /// not know are not installed.
     pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
         for view in next.views.values_mut() {
             view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
         }
         let binding = self.binding.as_mut().unwrap();
-        let was_current =
-            binding.routes_current() && binding.scope_current() && binding.read_policy_current();
+        let read_policy_current = binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
             next.advance_history(previous.last_message_seq);
         }
-        let unchanged = was_current && self.projection.as_ref() == Some(&next);
+        let unchanged = read_policy_current && self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
         self.known_sessions

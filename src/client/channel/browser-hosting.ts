@@ -4,7 +4,7 @@ import type { ChannelCommand, ChannelSnapshot, RoomSummary } from "./protocol";
 import { roomOpenFailure, type ChannelView, type RoomOpenFailure } from "./types";
 import { debugError, debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
 
-type HostedWriter = { host: HostedRoom; bindingId?: string };
+type HostedWriter = { host: HostedRoom; bindingId?: string; awaitingListing?: boolean };
 
 /** What hosting uses from the session, which keeps the connection, the request correlator and the view. */
 export interface HostingSession {
@@ -125,7 +125,7 @@ export class BrowserHosting {
   /** Follows an authority snapshot: a room the directory no longer lists is no longer hosted or reported here. */
   update(state: ChannelSnapshot): void {
     const listed = (id: string) => state.channel.rooms.some(room => room.id === id);
-    for (const [id, hosted] of this.rooms) if (!listed(id)) {
+    for (const [id, hosted] of this.rooms) if (!listed(id) && !hosted.awaitingListing) {
       this.rooms.delete(id);
       this.retire(hosted.host);
     }
@@ -259,15 +259,18 @@ export class BrowserHosting {
     this.observe();
     try { current(); } catch (error) { await host.close(); throw error; }
     const replaced = this.rooms.get(roomId);
-    const hosted = { host };
+    // A reservation first appears in the directory when registration succeeds.
+    const hosted = { host, awaitingListing: !this.session.view().state?.channel.rooms.some(room => room.id === roomId) };
     this.rooms.set(roomId, hosted);
     if (replaced) this.retire(replaced.host);
     this.fail(roomId);
-    const summary = await host.summary();
-    current();
-    if (this.rooms.get(roomId) !== hosted) throw new Error("disconnected");
-    const refused = await this.requestRegistration(summary, hosted);
-    if (refused) throw refused;
+    try {
+      const summary = await host.summary();
+      current();
+      if (this.rooms.get(roomId) !== hosted) throw new Error("disconnected");
+      const refused = await this.requestRegistration(summary, hosted);
+      if (refused) throw refused;
+    } finally { hosted.awaitingListing = false; }
   }
 
   /** Keeps this room's host serving until `commit` replaces its durable writer, then retires it unless it already left. */

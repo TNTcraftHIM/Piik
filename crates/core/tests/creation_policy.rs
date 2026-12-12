@@ -356,7 +356,7 @@ fn only_creating_session_can_cancel_an_unbound_room() {
         sibling,
         json!({"type":"join","name":"Sibling","credential":credential}),
     );
-    site.command(stranger, json!({"type":"join","name":"Other"}));
+    site.command(stranger, json!({"type":"join","name":"Other","ownerKey":"owner"}));
     let bound = site.create(creator, RoomAccess::Public, false);
     let summary = RoomSummary::from_policy(&site.policy(&bound));
     let create = json!({"type":"create_room","room":summary.creation_settings(),"requestId":"create"});
@@ -382,8 +382,13 @@ fn only_creating_session_can_cancel_an_unbound_room() {
         .rooms
         .iter()
         .any(|room| room.id == bound));
-    assert!(site.state(creator).channel.rooms.iter().any(|room| room.id == pending));
+    for connection in [creator, sibling, stranger] {
+        let channel = &site.state(connection).channel;
+        assert!(!channel.rooms.iter().any(|room| room.id == pending));
+        assert!(!channel.removable_rooms.iter().any(|room| room.id == pending));
+    }
+    assert!(site.state(stranger).channel.managed_room_ids.contains(&pending));
     cancel(&mut site, creator, &pending);
-    assert!(!site.state(creator).channel.rooms.iter().any(|room| room.id == pending));
+    assert!(!site.state(stranger).channel.managed_room_ids.contains(&pending));
     cancel(&mut site, creator, &pending);
 }

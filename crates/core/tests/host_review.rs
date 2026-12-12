@@ -266,6 +266,51 @@ fn unchanged_host_projection_keeps_replies_without_rebroadcasting_room_state() {
 }
 
 #[test]
+fn expiry_restores_only_changed_room_views_after_a_late_sync() {
+    use piik_core::{host::{TransitMode, TransitPolicy}, wire::Event, Authority, Effects, RECOVERY_MS};
+
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    core.set_transit_policy(TransitPolicy::uniform(TransitMode::Required));
+    let owner = Uuid::new_v4();
+    let reader = Uuid::new_v4();
+    let guest = Uuid::new_v4();
+    review_admit(&mut core, owner, "owner");
+    review_admit(&mut core, reader, "reader");
+    review_admit(&mut core, guest, "guest");
+    let mut hosts = BTreeMap::new();
+    for (id, access, hidden) in [("hidden", RoomAccess::Private, true), ("public", RoomAccess::Public, false)] {
+        let mut host = RoomHost::new(RoomState::new(id.into(), id.into(), Default::default(),
+            core.identity().1, access, hidden, None).unwrap());
+        host.dispatch(review_register(&mut core, owner, &host)).unwrap();
+        review_host_turn(&mut core, owner, id, host.finish(None).unwrap());
+        hosts.insert(id, host);
+    }
+
+    let grace = core.disconnect(guest, 2);
+    let expired = core.expire(RECOVERY_MS + 2);
+    let states = |effects: &Effects| effects.events.iter()
+        .filter(|(_, event)| matches!(event, Event::State { .. }))
+        .map(|(target, event)| (*target, serde_json::to_value(event).unwrap()))
+        .collect::<BTreeMap<_, _>>();
+    let mut delivered = states(&expired);
+    assert_eq!(delivered.len(), 2);
+    let mut frames = 0;
+    for (_, event) in grace.events.into_iter().chain(expired.events) {
+        let Event::HostInput { room_id, input } = event else { continue };
+        let late = input.now == 2;
+        let host = hosts.get_mut(room_id.as_str()).unwrap();
+        host.dispatch(input).unwrap();
+        let update = review_host_turn(&mut core, owner, &room_id, host.finish(None).unwrap());
+        let sent = states(&update);
+        if late { assert!(update.events.is_empty()); }
+        frames += sent.len();
+        delivered.extend(sent);
+        assert_eq!(delivered, states(&core.announce()));
+    }
+    assert_eq!(frames, 3, "the manager's two rooms and the public reader's required relay");
+}
+
+#[test]
 fn pending_room_request_finishes_when_its_host_binding_retires() {
     use piik_core::{
         wire::{Event, Request},

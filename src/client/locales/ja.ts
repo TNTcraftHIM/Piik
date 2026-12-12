@@ -604,7 +604,6 @@ export const ja = {
   "watch.switchVideo": "動画を切り替え",
   "watch.otherSources": "ほかの共有方法",
   "watch.forward.originFallback": "サイトから直接再生（予備としてあなたから共有）",
-  "channel.previewPage.livingRoom": "リビング",
   "channel.previewPage.shareAScreen": "画面を共有",
   "channel.previewPage.voiceInThisRoom": "このルームの通話",
   "channel.previewPage.currentRoom": "現在のルーム",

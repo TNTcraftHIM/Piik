@@ -7691,7 +7691,7 @@ test.each(["registered", "retry-registration"])("Browser hosting does not depend
   const discovery = vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue(null);
   const host = {
     roomId: "", summary: () => ({ ...roomDefaults, id: host.roomId, name: "Browser room", icon: "couch", creatorId: "self", access: "public" as const, hidden: false, hasPassword: false }),
-    bind: async () => {}, close: async () => {},
+    bind: vi.fn(async () => {}), close: vi.fn(async () => {}),
   };
   let storedPolicy: string | undefined;
   vi.stubGlobal("indexedDB", {});
@@ -7704,10 +7704,18 @@ test.each(["registered", "retry-registration"])("Browser hosting does not depend
   try {
     expect(discovery).not.toHaveBeenCalled();
     expect(session.getSnapshot()).toMatchObject({ appConnected: false, error: null });
+    vi.useFakeTimers();
     const creating = session.createRoom({ name: "Browser room", icon: "couch", access: "public", hidden: false });
-    acceptCreatedRoom(socket);
+    try {
+      await vi.advanceTimersByTimeAsync(22_000);
+      expect(session.getSnapshot().pending.has("create-room")).toBe(true);
+      acceptCreatedRoom(socket);
+    } finally { vi.useRealTimers(); }
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "host_register")).toBe(true));
     const register = socket.sent.find(command => command.type === "host_register")!;
+    // An unrelated state can arrive before first registration publishes the room.
+    socket.receive({ type: "state", state: session.getSnapshot().state });
+    expect(host.close).not.toHaveBeenCalled();
     if (outcome === "retry-registration") {
       socket.receive({ type: "reply", requestId: register.requestId, result: { type: "error", code: "room_host_conflict" } });
       await expect(creating).rejects.toBeInstanceOf(RoomCreationInterrupted);
@@ -7728,6 +7736,7 @@ test.each(["registered", "retry-registration"])("Browser hosting does not depend
       return;
     }
     socket.receive({ type: "host_bound", roomId: host.roomId, bindingId: "browser-binding" });
+    expect(host.bind).toHaveBeenCalledWith("browser-binding");
     socket.receive({ type: "reply", requestId: register.requestId, result: { type: "done" } });
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "browse" && command.roomId === host.roomId)).toBe(true));
     const browse = socket.sent.findLast(command => command.type === "browse" && command.roomId === host.roomId)!;
@@ -7799,7 +7808,7 @@ test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s
   vi.useFakeTimers();
   try {
     const creating = session.createRoom({ name: "Late room", icon: "couch", access: "public", hidden: false }).catch(error => error);
-    await vi.advanceTimersByTimeAsync(10001);
+    await vi.advanceTimersByTimeAsync(30_001);
     const failure = await creating;
     expect(failure).toBeInstanceOf(hostingMode === "hosted" ? RoomCreationInterrupted : Error);
     expect(failure.message).toBe(hostingMode === "hosted" ? "room_creation_unconfirmed" : "request_timeout");

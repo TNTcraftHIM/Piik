@@ -37,7 +37,7 @@ import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
-import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
+import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
@@ -1053,10 +1053,10 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
               : <div className="c3-first-room"><span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
                 <h2 id="c3-first-room-heading" tabIndex={-1}>{t(canCreateRoom ? "channel.previewPage.startWithARoom" : "channel.previewPage.noRoomsAvailableYet")}</h2>
                 <p>{t(canCreateRoom ? "channel.previewPage.firstRoomHint" : "channel.previewPage.ownerCreatesRooms")}</p>
-                {canCreateRoom && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary"
+                {canCreateRoom && self && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary"
                   title={{ text: t("channel.previewPage.createYourFirstRoom") }} cap={{ text: t("channel.previewPage.createYourFirstRoom") }}
                   disabled={!connected || busy("create-room")} busy={busy("create-room")}
-                  onClick={() => { void createDefaultRoom(t("channel.previewPage.livingRoom"), "invite"); }} />}
+                  onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
                 <ChannelSettingsError error={quickStart.error} />
                 {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
                   onChange={chooseInitialLayout} />}

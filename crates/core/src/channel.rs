@@ -51,10 +51,18 @@ pub(crate) enum ConversationDelivery {
 }
 
 #[derive(Default)]
+pub(crate) enum HostStateChange {
+    #[default]
+    None,
+    ServiceRelay,
+    All,
+}
+
+#[derive(Default)]
 pub(crate) struct HostAcceptance {
     pub summary_changed: bool,
     pub projection_applied: bool,
-    pub state_changed: bool,
+    pub state_change: HostStateChange,
     pub repair_input: Option<(Uuid, Event)>,
     pub replies: Vec<RoomReply>,
     pub deletion: Option<(Uuid, RoomReply)>,
@@ -1850,6 +1858,7 @@ impl Channel {
         if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
             return Err("invalid_room_projection");
         }
+        let restoring_routes = !binding.routes_current();
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
@@ -1869,11 +1878,20 @@ impl Channel {
         self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.summary_changed = summary_changed;
-        accepted.state_changed = unchanged.as_ref().is_none_or(|(transports, groups, projections)| {
+        let changed = unchanged.as_ref().is_none_or(|(transports, groups, projections)| {
             transports != &self.transports
                 || groups != &self.shared_forwarding
                 || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
         });
+        // With the same projection and shared plan, restoring routes only
+        // restores the service relay field in the reader's full snapshot.
+        accepted.state_change = if changed {
+            HostStateChange::All
+        } else if restoring_routes {
+            HostStateChange::ServiceRelay
+        } else {
+            HostStateChange::None
+        };
         // A room output can grant access to an already confirmed pair in another room.
         // A suspended planning scope likewise becomes visible on its covering output.
         let current_scope = self.remote[id]
@@ -1905,12 +1923,9 @@ impl Channel {
                 && identity.member(member.user_id).ok().as_ref() == Some(member)
         });
         HostAcceptance {
-            summary_changed: false,
-            deletion: None,
             projection_applied,
-            state_changed: projection_applied,
-            repair_input: None,
             replies,
+            ..HostAcceptance::default()
         }
     }
 
@@ -1923,8 +1938,9 @@ impl Channel {
         })
     }
 
-    fn service_relay(&self, room: &crate::host::RoomProjection, session: Uuid) -> Option<ServiceRelay> {
+    pub(crate) fn service_relay(&self, room: &crate::host::RoomProjection, session: Uuid) -> Option<ServiceRelay> {
         let viewer = room.views.get(&session)?;
+        if !viewer.reads() { return None; }
         let required = self.transit_policy.required_payloads();
         (viewer.manages() || !required.is_empty()).then_some(ServiceRelay {
             required,
@@ -2039,8 +2055,8 @@ impl Channel {
 
     fn directory_rooms(&self, member: crate::identity::Member) -> impl Iterator<Item = &RemoteRoom> {
         self.remote.values().filter(move |room| {
-            member.user_id == room.summary().creator_id
-                || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary())
+            !room.is_reserved() && (member.user_id == room.summary().creator_id
+                || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary()))
         })
     }
 
@@ -2052,7 +2068,8 @@ impl Channel {
     /// Every binding the removal command would accept from this viewer and no row
     /// shows them: its identifier, and the name and icon where the site holds a summary.
     fn removable_rooms(&self, session: Uuid, rows: &[Room]) -> Vec<RemovableRoom> {
-        let summarized = self.remote.iter().map(|(id, room)| (id, Some(room.listed_summary())));
+        let summarized = self.remote.iter().filter(|(_, room)| !room.is_reserved())
+            .map(|(id, room)| (id, Some(room.listed_summary())));
         let identified = self
             .restorable_rooms
             .keys()
