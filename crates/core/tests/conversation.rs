@@ -163,13 +163,26 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
     future["command"] = json!(["future_action"]);
     let array = ConversationPacket::from_message(&future).unwrap();
     rejected(&mut network, reader, &array, "invalid_conversation");
-    future["command"] = json!({"type":"future_action","detail":1});
-    let outbound = ConversationPacket::from_message(&future).unwrap();
-    let delivered = relay(&mut network, reader, owner, &outbound);
-    assert_eq!(serde_json::to_value(&delivered).unwrap(), serde_json::to_value(&outbound).unwrap());
-
-    let error = network.conversation(&room, &delivered).replies().unwrap().remove(0);
-    assert!(matches!(&error.body, piik_core::conversation::WriterBody::Record(ConversationRecord::Error { code }) if code == "unsupported"));
+    let react = |target| json!({"type":"react", "nonce":1, "reaction":"heart", "target":target});
+    for (command, expected) in [
+        (json!({"type":"future_action","detail":1}), "unsupported"),
+        (react(json!({"type":"future_target"})), "unsupported"),
+        (react(json!({"type":"source", "source":{"kind":"future_source", "id":Uuid::new_v4()}})), "unsupported"),
+        (react(json!({"type":""})), "invalid_conversation"),
+        (react(json!({"type":"person"})), "invalid_conversation"),
+        (react(json!({"type":"source", "source":{"kind":7}})), "invalid_conversation"),
+        (react(json!({"type":"source", "source":{"kind":"screen"}})), "invalid_conversation"),
+    ] {
+        future["command"] = command;
+        let outbound = ConversationPacket::from_message(&future).unwrap();
+        let delivered = relay(&mut network, reader, owner, &outbound);
+        assert_eq!(serde_json::to_value(&delivered).unwrap(), serde_json::to_value(&outbound).unwrap());
+        let error = network.conversation(&room, &delivered).replies().unwrap().remove(0);
+        assert!(matches!(
+            &error.body,
+            piik_core::conversation::WriterBody::Record(ConversationRecord::Error { code }) if code == expected
+        ), "{future}");
+    }
     let reader_view: ConversationView = serde_json::from_value(serde_json::to_value(network.state(reader)).unwrap()).unwrap();
     future["command"] = json!({
         "type":"react", "nonce":1, "reaction":"heart", "futureCommand":true,

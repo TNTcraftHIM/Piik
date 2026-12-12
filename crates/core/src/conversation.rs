@@ -204,20 +204,24 @@ impl ConversationView {
     }
 }
 
-// Commands and stored reactions keep their strict readers. Only the
-// reply reader can retire an unfamiliar effect without applying it.
+// Classify failed wire reads without relaxing stored reaction validation.
 fn unfamiliar_view_source(kind: Option<&str>) -> bool {
     kind.is_some_and(|kind| !kind.is_empty() && !matches!(kind, "screen" | "watch"))
 }
 
+pub(crate) fn unfamiliar_reaction_target(target: &Value) -> bool {
+    match target["type"].as_str() {
+        Some("source") => unfamiliar_view_source(target["source"]["kind"].as_str()),
+        Some("person" | "message" | "") | None => false,
+        Some(_) => true,
+    }
+}
+
 fn unfamiliar_reaction_choice(record: &Value) -> bool {
-    let target = record.pointer("/event/target/type").and_then(Value::as_str);
     let snapshot = record.pointer("/snapshot/type").and_then(Value::as_str);
-    let target_source = record.pointer("/event/target/source/kind").and_then(Value::as_str);
     let snapshot_source = record.pointer("/snapshot/source/kind").and_then(Value::as_str);
-    target.is_some_and(|kind| !matches!(kind, "person" | "message" | "source"))
+    unfamiliar_reaction_target(&record["event"]["target"])
         || snapshot.is_some_and(|kind| !matches!(kind, "message" | "source"))
-        || (target == Some("source") && unfamiliar_view_source(target_source))
         || (snapshot == Some("source") && unfamiliar_view_source(snapshot_source))
 }
 
