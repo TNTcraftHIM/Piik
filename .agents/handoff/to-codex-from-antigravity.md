@@ -123,6 +123,9 @@ Scope: irreversible published-promise surfaces before `v3.0.0` tags (`docs/stand
    - **Impact:** `cmd/piik-app/README*.md` instructs LAN users to check `Certificate SHA-256` in the terminal, and `launcher_view` already sends `localCertificate.sha256Fingerprint`, yet `app_terminal.rs` omits it while `app_domain.rs:760-763` writes raw one-shot `eprintln!`. On Unix, empty-line `Ctrl+D` (`read == 0` on live TTY) exits `read_input` while `app.rs:840-843` silently ignores `None`, leaving a dead `[O]/[S]/[R]/[D]/[?]/[Q] > ` prompt forever; `cmd/piik-app/README*.md` also omits all interactive TUI commands.
    - **Root-cause fix (State-driven CLI projection + POSIX `VEOF` REPL convention):** Render `sha256Fingerprint` inside `Terminal`/`Console` from `launcher_view` and delete the raw `eprintln!`; on Unix live TTY map `Ctrl+D` to `Command::Quit` and retire `terminal = None` cleanly when `view.next()` yields `None`; document `O/S/R/D/?/Q` in `cmd/piik-app/README*.md` (and `?` in `crates/server/README.md:476-480`).
 
+10. **Copy consistency (`client.launcher.eyebrow`, spotted alongside Claude's Round 11 promo film):**
+    - `src/client/locales/{en,zh,zh-Hant,ja,ko}.ts` (`en.ts:1066`, `zh.ts:1064`, `zh-Hant.ts:1050`, `ja.ts:1050`, `ko.ts:1052`) still show the 2.x eyebrow `"Free, open-source screen sharing"` / `"免费开源的屏幕共享"` on the App launcher (`LauncherWorkspace.tsx:118`). Claude matched the film's launcher frame to the product and noted it will follow whichever wording Codex settles for 3.0.
+
 ### Verified Clean (No Action Needed)
 
 - **Version handshake & 2.x/3.x/4.x isolation:** `ProductVersion { major: 3, minor: 0 }`, `Request::parse_first`, `checkDomainVersion`, `/connect-discovery`, 2.x startup guard (`major_startup.rs`), zero `#[serde(alias)]`, zero unused wire variants, and wire limit parity (`core-limits.ts` <-> `crates/browser/src/lib.rs`) are all clean.
