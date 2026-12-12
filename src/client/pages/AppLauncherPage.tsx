@@ -8,7 +8,7 @@ import { LoadingStatus, PageLoading } from "../components/living/WaitingStatus";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader, DiagnosticsButton } from "../components/living/Header";
 import { LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls } from "../components/living/LauncherForm";
-import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
+import { LauncherProfileBar, LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
 import { Btn, DisclosureSummary, Pill } from "../components/living/primitives";
@@ -434,8 +434,13 @@ export function AppLauncherPage() {
       <p className="lr-client-launch-detail">{error.detail}</p>
     </details>}
   </> : undefined;
-  const appSettings = serverState?.quitPreference !== undefined && <Btn icon="sliders" size="compact" quiet title="client.appSettings" cap="client.appSettings" hasPopup="dialog"
-    onClick={() => setPanel("settings")} />;
+  const profile = {
+    name: serverState?.defaultProfile.name ?? "",
+    avatar: serverState?.defaultProfile.avatar ?? null,
+    ready: serverState !== undefined,
+    busy: profileBusy,
+    onSave: saveDefaultProfile,
+  };
   const header = {
     appVersion: version,
     // The report is offered whether or not the launcher could read its state.
@@ -455,7 +460,8 @@ export function AppLauncherPage() {
             <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
           </PageStatus>
         ) : bookmarksOnly ? (
-          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen appSettings={appSettings}
+          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen
+            appSettings={<LauncherProfileBar profile={profile} onSettings={() => setPanel("settings")} />}
             {...siteManagement} />
         ) : requestedSite ? (
           <section className="lr-client-approval" aria-labelledby="site-approval-title">
@@ -499,13 +505,7 @@ export function AppLauncherPage() {
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
           bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} opening={navigation.opening} onRetryBookmarks={navigation.retry}
           onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
-          profile={{
-            name: serverState?.defaultProfile.name ?? "",
-            avatar: serverState?.defaultProfile.avatar ?? null,
-            ready: serverState !== undefined,
-            busy: profileBusy,
-            onSave: saveDefaultProfile,
-          }}
+          profile={profile}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           quitSettings={serverState?.quitPreference !== undefined}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/app?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
@@ -534,7 +534,7 @@ export function AppLauncherPage() {
         </LauncherWorkspace>} />}
       </main>
       {systemApprovalWindow && <footer className="lr-client-footer"><DiagnosticsButton {...header.diagnosticControl} size="compact" quiet /></footer>}
-      {panel === "settings" && serverState?.quitPreference !== undefined && <AppQuitSettings available onClose={() => setPanel(undefined)} />}
+      {panel === "settings" && serverState && <AppQuitSettings available={serverState.quitPreference !== undefined} onClose={() => setPanel(undefined)} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => {
           setPanel(undefined);

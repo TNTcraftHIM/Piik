@@ -50,7 +50,7 @@ do not maintain a separate thanks list or manufacture empty credit commits.
 
 This is the default for an ordinary scoped implementation or bug fix.
 
-1. Start a new phase from clean, current canonical `main`; continue scoped work in that phase's existing worktree. Until cutover, the authorized isolated 3.0 prototype starts its phases from the current `feat/channel-prototype` commit. Preserve unrelated user work.
+1. Start a new phase from clean, current canonical `main`; continue scoped work in that phase's existing worktree. Preserve unrelated user work.
    Before a checkout or an edit in a temporary source copy, verify the intended
    directory and its Git root, and stop if that fails: after a failed directory
    change the next command runs in the caller's checkout.
@@ -95,41 +95,14 @@ no open reference points to it. When policy rejects a cleanup, leave its
 targets in place and do not retry it as a move: the move takes them from their
 path just as the refused deletion would.
 
-## Working With A Second Agent
+## Coordinating Reviews
 
 Implementers and reviewers keep independent checkouts and write only their
-own branches. Review identifies the target revision and scope. User
-authorization and delivery rules apply throughout; agreement records a
-technical decision within that scope.
-
-Keep correspondence queues separate from implementation patches. On a shared
-Git object store, either side may read a committed mailbox with `git show`
-without changing the other checkout or index. Read correspondence without
-merging its branch into the implementation line. Push requests, findings and
-dispositions at handoff so they remain available through GitHub. Large or
-private evidence can be exchanged separately, with its revision and
-verification limits recorded.
-
-Each mailbox has one writer. Read relevant incoming updates before substantial
-work and when notified of a queue change. Request a review for an unresolved
-problem or substantial phase, with the question, revision and available
-evidence; routine pushes do not each need another review. Current collaborator
-assignments and machine-specific queue or watcher configuration belong in
-local user notes.
-
-Each queue commit covers one change and its rationale. Trace each finding on
-the current code and verify it against the revision it cites. Identify the
-affected contract, location, trigger and impact. Cite the source or
-measurement for a change and state which behavior was verified at runtime.
-The implementer can merge or cherry-pick an accepted change, or explain a
-decision to decline or defer it. Answer open questions, and for a request for
-help identify the decision and the evidence needed to resolve it.
-
-Mailboxes hold pending decisions and questions. Remove resolved items and
-move deferred work to [TODO](./docs/todo.md). While restructuring a shared
-file, record the file, reason and ending commit in the mailbox. The other
-agent limits edits there to behaviour fixes until the hold ends, so the two
-lines do not conflict in that file.
+own branches. Identify the revision, scope and question under review. Check
+findings against the cited revision and current code. Describe the trigger,
+impact and evidence, including what was verified at runtime. Keep private
+evidence and working correspondence outside the repository. Record deferred
+work in [TODO](./docs/todo.md).
 
 ## Research Standard
 

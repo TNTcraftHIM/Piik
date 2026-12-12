@@ -1,5 +1,4 @@
 AGENTS.md
-CLAUDE.md
 CONTRIBUTING.md
 LICENSE
 README.md
@@ -12,8 +11,6 @@ rust-toolchain.toml
 package.json
 package-lock.json
 tsconfig.json
-.codex/config.toml
-.codex/README.md
 .agents/skills/context-consistency/SKILL.md
 .agents/skills/modern-web-guidance/SKILL.md
 .agents/skills/modern-web-guidance/LICENSE

@@ -256,10 +256,11 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div>
       </section>
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
-        <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2>{appSettings}</header>
+        <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
         <div className="lr-site-bookmark-body">
           {editor}{!addressOrigin && <div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>}
         </div>
+        {!addressOrigin && appSettings}
       </section>}
     {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
     {pending && !certificatePrompt && <ChannelSettingsDialog compact alert describedBy={!opening && windowNavigation ? `${originId} ${promptId}` : originId} title={t(windowNavigation ? "client.bookmarks.switchTitle" : "client.connect.openSite")} onClose={cancelNavigation}>

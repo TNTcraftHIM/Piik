@@ -1,8 +1,8 @@
 # Verification Status
 
-This page states what the internal 3.0 evidence covers and where it stops.
+This page states what the 3.0 evidence covers and where it stops.
 Delivery readiness and published 2.x verification have separate records.
-[3.0 status](./status.md#30-internal-beta) ·
+[3.0 status](./status.md#30) ·
 [2.x verification](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/verification-status.md)
 
 ## Current Evidence
@@ -225,6 +225,10 @@ Delivery readiness and published 2.x verification have separate records.
   emits this warning while protecting outbound RTCP, not while rejecting an inbound packet. That control
   also settled below 1080p60; the field freeze remains unresolved.
 
+- **Windows x64 upgrade.** With Chrome 160, beta.154 at `8bcf15adc` reopened
+  a private room created with beta.150. The creator, access policy and grant
+  remained unchanged. A new message persisted and the App exited cleanly.
+  This check covers the Windows review package only.
 - **Windows core review.** The beta.151 archive at `4941a3bfa` reopened a
   private beta.150 room on the same App and channel ports. In two Chrome 160
   profiles, the creator and admitted guest retained the original room, password

@@ -20,6 +20,35 @@ import "./launcher-workspace.css";
 
 function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }; }
 
+type LauncherProfile = {
+  name: string;
+  avatar: string | null;
+  ready: boolean;
+  busy: boolean;
+  onSave(profile: ProfileUpdate): Promise<void>;
+};
+
+export function LauncherProfileBar({ profile, compact = false, onSettings }: {
+  profile?: LauncherProfile; compact?: boolean; onSettings(): void;
+}) {
+  const { t } = useCopy();
+  return <div className="lr-launcher-profile" data-unnamed={profile && !profile.name || undefined}>
+    {profile && <>
+      {!compact && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
+      <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
+        triggerStyle={compact ? "pawn" : "name"}
+        displayName={profile.name || t("client.launcher.guest")}
+        editLabel={t("client.launcher.defaultProfile")}
+        dialogTitle={t("client.launcher.defaultProfile")}
+        hint={t("client.launcher.defaultProfileHint")}
+        name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
+        connection="connected" profileReady={profile.ready} busy={profile.busy}
+        onSave={profile.onSave} />
+    </>}
+    <Btn icon="sliders" title="client.appSettings" textTooltip quiet size="dense" hasPopup="dialog" onClick={onSettings} />
+  </div>;
+}
+
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening = false, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
   profile, ready, starting = false, quitSettings = false, invitationForm, localSiteAction, published, footer, children }: {
@@ -31,13 +60,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
   onOpenBookmark(site: SiteBookmark): void;
   onAddBookmark(): void;
   onManageBookmarks(origin?: string): void;
-  profile?: {
-    name: string;
-    avatar: string | null;
-    ready: boolean;
-    busy: boolean;
-    onSave(profile: ProfileUpdate): Promise<void>;
-  };
+  profile?: LauncherProfile;
   ready: boolean;
   starting?: boolean;
   quitSettings?: boolean;
@@ -96,21 +119,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
         {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
           disabled={opening} compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
       </nav>
-      <div className="lr-launcher-profile" data-unnamed={profile && !profile.name || undefined}>
-        {profile && <>
-          {sidebarOpen && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
-          <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
-            triggerStyle={sidebarOpen ? "name" : "pawn"}
-            displayName={profile.name || t("client.launcher.guest")}
-            editLabel={t("client.launcher.defaultProfile")}
-            dialogTitle={t("client.launcher.defaultProfile")}
-            hint={t("client.launcher.defaultProfileHint")}
-            name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
-            connection="connected" profileReady={profile.ready} busy={profile.busy}
-            onSave={profile.onSave} />
-        </>}
-        <Btn icon="sliders" title="personal.settings" textTooltip quiet size="dense" hasPopup="dialog" onClick={() => setSettingsOpen(true)} />
-      </div>
+      <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={() => setSettingsOpen(true)} />
     </WorkspaceSidebar>
     <div ref={main} className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
@@ -132,7 +141,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
         {invitationForm}
       </section>
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}
-      {settingsOpen && <AppQuitSettings appearance available={quitSettings} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <AppQuitSettings available={quitSettings} onClose={() => setSettingsOpen(false)} />}
     </div>
   </div>;
 }

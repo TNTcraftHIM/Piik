@@ -13,8 +13,7 @@ the [reader index](../guide/README.md) serves usage and support.
 | Settled core design | [Canon](../canon.md) | Founding design principles |
 | Order of authority, invariants and when a skill applies | [AGENTS.md](../../AGENTS.md) | Short mandatory boundaries and links; no procedure manual |
 | Reusable agent methods | `.agents/skills/*/SKILL.md` | Task triggers and methods under project constraints; link to domain rules and delivery rather than repeat them |
-| Branches, review, validation, PRs, releases, cleanup and work between two agents | [CONTRIBUTING.md](../../CONTRIBUTING.md) | Executable workflow |
-| Review in flight between agents | `.agents/handoff/` | Pending review work and open decisions |
+| Branches, review, validation, PRs, releases and cleanup | [CONTRIBUTING.md](../../CONTRIBUTING.md) | Executable workflow |
 | Module boundaries, interface discipline and ablation | [Engineering](./engineering.md) | Module, contract, lifecycle and source navigation; shared coding and test rules |
 | Names, terminology, voice and interface languages | [Naming and copy](./naming.md) | Product/tool names, role labels, Chinese/English writing conventions and [UI language selection](./naming.md#interface-languages) |
 | Translation contributions | [Translation guide](../guide/translating.md) and its Chinese counterpart | Catalog editing, new-language registration and translation review |

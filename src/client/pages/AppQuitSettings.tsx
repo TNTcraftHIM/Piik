@@ -11,7 +11,7 @@ export const quitChoiceSchema = z.enum(["ask", "background", "quit"]);
 export const quitPreferenceSchema = z.string().min(1).transform(choice => quitChoiceSchema.safeParse(choice).data);
 const stateSchema = z.object({ quitPreference: quitPreferenceSchema, quitBackgroundSupported: z.boolean() });
 
-export function AppQuitSettings({ onClose, available, appearance = false }: { onClose(): void; available: boolean; appearance?: boolean }) {
+export function AppQuitSettings({ onClose, available }: { onClose(): void; available: boolean }) {
   const { lang, t } = useCopy();
   const [state, setState] = useState<z.infer<typeof stateSchema>>();
   const [saving, setSaving] = useState(false);
@@ -41,9 +41,9 @@ export function AppQuitSettings({ onClose, available, appearance = false }: { on
     finally { setSaving(false); }
   }
 
-  return <ChannelSettingsDialog compact dismissOnBackdrop={!saving} title={t(appearance ? "personal.settings" : "client.appSettings")} closeDisabled={saving} onClose={onClose}>
+  return <ChannelSettingsDialog compact dismissOnBackdrop={!saving} title={t("client.appSettings")} closeDisabled={saving} onClose={onClose}>
     <div className="c3-settings-panels">
-      {appearance && <AppearanceSettings />}
+      <AppearanceSettings />
       {state ? <label className="c3-setting-row"><span className="c3-setting-name">{t("client.quit.action")}</span>
         <select className="lr-select" value={state.quitPreference ?? ""} disabled={saving} onChange={event => void save(quitChoiceSchema.parse(event.target.value))}>
           {state.quitPreference === undefined && <option value="" disabled hidden />}

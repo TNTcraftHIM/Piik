@@ -3,13 +3,9 @@
 Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
 [verification status](./verification-status.md).
 
-## 3.0 Internal Beta
+## 3.0
 
-The Windows x64 core review package is beta.151 at `4941a3bfa`.
-The previous matched Windows x64 App, Linux x64 Server and universal
-Android test APK are beta.150 at `36e42e875`.
-They use one Rust core shared by Server, Native and
-Browser/WASM, and one Web UI, on `feat/channel-prototype`.
+Server, Native and Browser/WASM share one Rust core and one Web UI.
 [Architecture](./adr/0016-shared-rust-core.md)
 
 The channel owns identity and room discovery.
@@ -65,10 +61,9 @@ The [Server/App reference](../crates/server/README.md),
 Published 2.x compatibility is owned by the
 [maintenance contract](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/status.md#accepted-release-contract)
 and its [versioning rules](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
-The 3.0 candidate uses the product-version handshake. Its first public baseline
-is defined in the versioning standard; the [release cutover](./todo.md#first-public-30-release)
-remains open.
-[3.0 versioning](./standards/versioning.md)
+The [3.0 versioning standard](./standards/versioning.md) defines the product-version
+handshake and compatibility baseline. [GitHub Releases](https://github.com/TNTcraftHIM/Piik/releases)
+lists published versions and packages.
 
 ## Accepted Interaction Phase
 
@@ -79,9 +74,11 @@ share one room layout and activity lifecycle. Full is the default.
 
 ## Deployment
 
-3.0 remains an internal candidate. The
-[Server/App reference](../crates/server/README.md) owns Rust runtime
-setup and [deployment](./deployment.md) owns packaging and rollout.
+The [Server/App reference](../crates/server/README.md) covers runtime setup.
+[Deployment](./deployment.md) covers packaging and rollout.
 
-Published Demo/private services, website delivery and mirrors remain on the
-maintenance line. [Published deployment index](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/status.md#deployment)
+## 3.0 Internal Beta
+
+Windows x64 upgrade checks used beta.154 at `8bcf15adc`. The matched
+Windows x64 App, Linux x64 Server and Android checks used beta.150 at
+`36e42e875`. See [verification status](./verification-status.md) for coverage.

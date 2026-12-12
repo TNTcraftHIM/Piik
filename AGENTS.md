@@ -29,9 +29,8 @@ evidence. The task determines the authority to act.
 - **Shared history is not rewritten.** No force-push and no rewrite of pushed
   history without the owner's approval, and no commit to a branch another
   agent owns.
-- **Published promises hold.** Preserve the compatibility published for 2.x.
-  Private 3.0 experiments carry none: replace them without aliases, dual
-  readers or writers, or migrations for stale private clients.
+- **Published promises hold.** Follow the [compatibility contract](./docs/standards/versioning.md#public-compatibility-promise)
+  of each public major. Private experiments do not establish public contracts.
 - **Durable state is not rolled back silently.** No automatic downgrade or
   database rollback: restoring old data after newer grants and revocations can
   revive revoked credentials. Define [recovery](./docs/deployment.md#recovery)
@@ -42,12 +41,10 @@ evidence. The task determines the authority to act.
 Piik is a free, self-hosted place for friends to talk and share their screens,
 P2P first. Read the [canon](./docs/canon.md) before design work.
 Read [How It Is Built](./docs/canon.md#how-it-is-built) before the first edit, plan or review finding of a task.
-This worktree develops isolated 3.0, whose architecture
-[ADR-0016](./docs/adr/0016-shared-rust-core.md) records, and
-[status](./docs/status.md#30-internal-beta) indexes its models and
-implementation. Published 2.x promises remain with the maintenance
-line's [standards](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/standards/README.md)
-and [status](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/status.md).
+[ADR-0016](./docs/adr/0016-shared-rust-core.md) records the shared architecture.
+[Status](./docs/status.md#30) indexes its models and implementation.
+For 2.x, use its [standards](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/README.md)
+and [status](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/status.md).
 
 One working default follows from the canon: media adaptation belongs to
 Browser WebRTC, the Native RTC SDK and accepted encoder policies, and a media
@@ -85,7 +82,7 @@ mechanism of our own takes an accepted decision backed by primary evidence.
 | Module boundaries, lifecycle, failure handling, review | [Engineering](./docs/standards/engineering.md) |
 | Interface, colour, motion and the shared cast | [Visual language](./docs/standards/visual-language.md) |
 | Build identity, wire, storage and compatibility | [Versioning](./docs/standards/versioning.md) |
-| Branches, checks, pull requests, releases, work between two agents | [CONTRIBUTING](./CONTRIBUTING.md) |
+| Branches, checks, pull requests, releases and review | [CONTRIBUTING](./CONTRIBUTING.md) |
 | Everything else | [Documentation owners](./docs/standards/documentation.md#owners) |
 
 The repository is the durable source across sessions. Start substantial work

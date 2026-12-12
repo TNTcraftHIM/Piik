@@ -50,10 +50,9 @@ opaque values; when either long key is present, do not mix in short keys.
 The URL representation does not change room IDs, invitation authority or
 stored data. Keep this entry point readable across compatible upgrades.
 
-## Unreleased 3.0
+## 3.0 Contract Changes
 
-Internal 3.0 builds follow the [invariant](../../AGENTS.md#invariants) for
-private experiments. The current owning contracts form the implementation baseline. Changes to
+The first public 3.0 release sets the compatibility baseline. Changes to
 scheduling, resource cleanup, code organization and presentation alone do not
 require new wire or storage identities. Review the actual message and data
 contracts, including nested payloads. Extend an existing operation before
