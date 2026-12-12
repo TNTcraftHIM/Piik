@@ -120,7 +120,7 @@
   .lr-remote-key-row { gap: 3px; }
   .lr-remote-key-layout.is-letters .lr-remote-key-row:not(:last-child) .lr-chip { flex-basis: calc((100% - 27px) / 10); }
 }
-@container media-stage (max-width: 640px) {
+@container media-stage (max-width: 720px) {
   .lr-remote-feedback { position: absolute; top: -2px; right: -2px; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 1px var(--control-edge); pointer-events: none; }
   .lr-remote-feedback > span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

@@ -820,7 +820,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
         }}>
         <PlaybackSettingsHeading onClose={() => picturePanel.current?.hidePopover()} />
         {!hasAudio && playbackHelp}
-        {pictureOpen && thumbnail && !localSource && <div className="lr-audio-settings">
+        {pictureOpen && !localSource && <div className="c3-watch-volume lr-audio-settings">
           <AudioVolumeControl volume={hasAudio ? audio.level : 0} max={audio.boostAvailable ? 2 : 1}
             disabled={!hasAudio} label={volumeTitle} onVolume={level => {
               output.current?.setLevel(level); output.current?.setMuted(false);

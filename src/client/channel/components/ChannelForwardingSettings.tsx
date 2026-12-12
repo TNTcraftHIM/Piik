@@ -18,7 +18,7 @@ export function ForwardingLimit({ name, label, value, min = 0, roomDefault, disa
   const status = roomDefault ?? t("channel.forwarding.auto");
   const followRoom = roomDefault ? t("screen.directLimitFollowRoom") : undefined;
   return <NumberControl name={name} label={label} value={value} min={min} max={U32_MAX} invalidMessage={t("room.relay.invalidCount")}
-    step={1} unit={t("room.relay.routes")} showUnit={false} placeholder={automatic ? followRoom ?? status : undefined}
+    step={1} buttonSteps={automatic ? undefined : 1} unit={t("room.relay.routes")} showUnit={false} placeholder={automatic ? followRoom ?? status : undefined}
     describedBy={automatic ? statusId : undefined} disabled={disabled} onChange={onChange} className="c3-forwarding-limit">
     {(input, _, reset) => <>
       <div className="c3-forwarding-row" data-room-default={!!roomDefault || undefined}>

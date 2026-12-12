@@ -149,6 +149,13 @@ units and usable input widths. Primary, destructive and unfamiliar actions need
 enough visible identity to distinguish their effect; keep wording where an icon
 would be ambiguous.
 
+Use the interface font for settings, including automatic values. Align numbers
+and units on the text baseline. Show step buttons when a few adjacent choices
+are useful, such as people, frames per second or tenths of a megabit. Keep
+direct entry for identifiers, broad ranges and automatic values. Preserve
+keyboard adjustment and the field's position when the value changes.
+[Carbon number input guidance](https://carbondesignsystem.com/components/number-input/usage/)
+
 Use the shared size variants or the existing embedded-action family's density.
 Its owner supplies dimensions, icon alignment and feedback in every caller;
 a single card or preview does not invent another size, palette or motion rule.
@@ -197,7 +204,8 @@ frame. This does not remove meaningful content cards or create separate page
 implementations. One application identity is visible. Shared modal materials
 stay consistent across the content and any separately trusted window controls,
 whose commands stay with the native host.
-The main Windows caption provides the labelled **My channels** button alongside
+The main Windows caption and linked Browser use the TV outline with a localized
+**My channels** accessible name and tooltip. The Windows button sits alongside
 minimize, maximize/restore and close. It opens channel management and preserves
 the current page until an explicit switch. The interface lists saved channels,
 channels with App access and the App's own channel. **Save a channel** opens
@@ -471,8 +479,9 @@ Narrow headers keep one row with the brand or Back, signaling dots, App and More
 Personal settings open beside the user's profile at the lower left of both
 workspaces. Appearance preferences live there in both workspaces. Closing
 behavior is edited by the App launcher. The room's Storage tab exposes hosted
-media cleanup only for targets this session can manage. More contains help,
-project links and version information, diagnostic export, and People on a phone.
+media cleanup only for targets this session can manage. More puts troubleshooting,
+diagnostic export and (on a phone) People in the action list. Website, GitHub
+and version information form a quieter footer reached by Tab.
 The same diagnostic dialog handles report options and export in both workspaces.
 `segmented-control.css` owns the sliding treatment for language, mode selection,
 tabs and native radio groups. Consumers supply selection and layout; they do
@@ -870,7 +879,7 @@ dark ink on light surfaces, light ink on dark surfaces, including deliberately
 light panels within a dark page. Gold sparkles remain a brand accent in both
 forms. Do not assign black/white outlines independently at each call site.
 The badge identifies App packages, browser tabs and search results. In-page
-branding and the [README mark](../assets/brand-mark.svg) keep the unboxed outline;
+branding, trusted App prompts and the [README mark](../../src/client/ui/brand-mark.svg) keep the unboxed outline;
 changing the badge does not restyle the UI, wordmark or illustrations.
 
 | Meaning | Representation |
@@ -1045,7 +1054,9 @@ support the task and use lighter icons or copy when another drawing adds noise.
 
 | Context | Illustration and literal content | Playful caption |
 | --- | --- | --- |
-| Page loading or site access check | The shared wink mascot with the actual loading operation; no room or media-path claim | None |
+| Full-page loading | The shared wink mascot with the actual operation | One static waiting line when space permits |
+| Site access check | The shared wink mascot with the actual check | None |
+| Empty writable chat | The room's message area | One static greeting per visit, removed by the first message |
 | App room startup | The shared wink mascot with the actual operation | One secondary waiting caption |
 | Confirmed App readiness | Wink mascot with literal readiness in dedicated feedback or its tooltip; an inline summary beside an existing main brand uses a status icon. Neither implies an active media route. | None |
 | Source listing/start/switch, room joining, media setup/recovery, waiting for the Host | The corresponding comic with the current status; only the existing state owner can declare waiting | The same waiting pool while the wait exists |

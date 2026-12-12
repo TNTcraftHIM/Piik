@@ -10,6 +10,7 @@ import { LanguageControl } from "../src/client/components/living/LanguageControl
 import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
+import { memberName } from "../src/client/channel/member-name";
 import { say, setCopy } from "../src/client/ui/copy";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import type { ChannelController } from "../src/client/channel/types";
@@ -48,8 +49,8 @@ test.each(["Enter", "Escape"])("%s leaves the active composition in charge", key
 
 test("room creation keeps its optional forwarding default and validates the create action", async () => {
   const { root, container, dispatch } = mountReactDOM();
-  const dialog = (pending = new Set<string>()) => createElement(ChannelRoomCreateDialog, {
-    channel: { connection: "connected", pending } as unknown as ChannelController, creationPolicy: "ordinary",
+  const dialog = (pending = new Set<string>(), self = { id: "alice", name: "Alice" }) => createElement(ChannelRoomCreateDialog, {
+    channel: { connection: "connected", pending, self } as unknown as ChannelController, creationPolicy: "ordinary",
     onClose() {}, onCreated() {},
   });
   const markup = renderToStaticMarkup(dialog());
@@ -59,19 +60,27 @@ test("room creation keeps its optional forwarding default and validates the crea
   expect(markup).not.toContain('name="audioBitrate"');
   const markupSubmit = submitButton(markup);
   expect(markupSubmit).toHaveLength(1);
-  expect(markupSubmit?.[0]).toContain("disabled");
+  expect(markupSubmit?.[0]).not.toContain("disabled");
   expect(markupSubmit?.[0]).toContain(`form="${markup.match(/<form\b[^>]*\bid="([^"]+)"/)?.[1]}"`);
   try {
     await act(() => root.render(dialog()));
     const submit = Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("type") === "submit");
     expect(submit).toHaveLength(1);
-    expect(submit[0].hasAttribute("disabled")).toBe(true);
+    expect(submit[0].hasAttribute("disabled")).toBe(false);
     expect(submit[0].getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
 
     const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
+    expect(name).toHaveProperty("value", say("room.create.defaultName", { name: "Alice" }));
+    const select = vi.fn();
+    Object.assign(name, { select });
+    await act(() => dispatch("focusin", name));
+    await act(() => dispatch("focusin", name));
+    expect(select).toHaveBeenCalledOnce();
     const enterName = (value: string) => act(() => dispatch("change", Object.assign(name, { type: "text", value })));
     await enterName("Garden");
     expect(submit[0].hasAttribute("disabled")).toBe(false);
+    await act(() => root.render(dialog(new Set(), { id: "alice", name: "Alicia" })));
+    expect(name).toHaveProperty("value", "Garden");
     await enterName(" ");
     expect(submit[0].hasAttribute("disabled")).toBe(true);
     await enterName("Garden");
@@ -358,7 +367,7 @@ test("room creation retires draft and stale inspections across return-to-owner a
   const pendingInspections: Array<(result: CopyInspection) => void> = [];
   const inspectRoomCopy = vi.fn(() => new Promise<CopyInspection>(resolve => { pendingInspections.push(resolve); }));
   const render = (person: string, creationPolicy: "ordinary" | "owner_only" = "ordinary") => act(() => {
-    const channel = { self: { id: person }, state: { channel: { id: "home", hostingMode: "lightweight" } },
+    const channel = { self: { id: person, name: "" }, state: { channel: { id: "home", hostingMode: "lightweight" } },
       connection: "connected", pending: new Set(), inspectRoomCopy } as unknown as ChannelController;
     root.render(createElement(ChannelRoomCreateDialog, { channel, creationPolicy, onClose() {}, onCreated() {} }));
   });
@@ -379,6 +388,7 @@ test("room creation retires draft and stale inspections across return-to-owner a
 
     // Owner switch A -> B -> A while A's inspection is still pending.
     await render("bob", "ordinary");
+    expect(hasInput(say("room.create.defaultName", { name: memberName("bob", "") }))).toBe(true);
     await render("alice", "ordinary");
     expect(copyButton()?.hasAttribute("disabled")).toBe(false);
 
@@ -577,7 +587,7 @@ test.each(["", "   "])("room settings returns from the records tab to validate a
     expect(onClose).not.toHaveBeenCalled();
     expect(tab(say("room.settings.roomTab")).getAttribute("aria-selected")).toBe("true");
     expect(roomPanel.hasAttribute("hidden")).toBe(false);
-    expect((name as unknown as HTMLInputElement).value).toBe("");
+    expect(name).toHaveProperty("value", "");
     expect(frames).toHaveLength(1);
     frames[0](0);
     expect(focus).toHaveBeenCalledOnce();

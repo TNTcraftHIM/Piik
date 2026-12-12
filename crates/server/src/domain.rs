@@ -842,13 +842,13 @@ impl Domain {
         credential: &str,
     ) -> anyhow::Result<Uuid> {
         let mut authority = metadata
-            .clone()
             .into_authority(self.ice_servers.clone())
             .map_err(anyhow::Error::msg)?;
         let mut hub = self.hub.lock().unwrap();
         anyhow::ensure!(hub.authority.is_owner_credential(credential), "forbidden");
+        authority.retain_room_installations_from(&hub.authority);
         hub.storage
-            .replace(metadata)
+            .replace(&authority)
             .map_err(anyhow::Error::from_boxed)?;
         authority.set_transit_policy(hub.authority.transit_policy());
         hub.generation = hub.generation.wrapping_add(1);

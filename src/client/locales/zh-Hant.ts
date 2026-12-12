@@ -114,6 +114,7 @@ export const zhHant = {
   "room.create.serverHostedNote": "房間由伺服器託管。你離開後，其他人仍可使用房間。",
   "room.hosting.server": "房間由頻道的伺服器託管。",
   "room.hosting.creatorDevice": "房間由建立者的裝置託管。",
+  "room.create.defaultName": "{name}的房間",
   "room.settings.name": "房間名稱",
   "room.settings.admission": "誰可以進入",
   "room.settings.public": "公開",
@@ -368,7 +369,7 @@ export const zhHant = {
   "screen.shareSettingsInRoom": "{room}的分享設定",
   "screen.switchRoomSource": "切換{room}的分享來源",
   "screen.preparingShare": "正在準備分享",
-  "screen.computerSoundInUse": "{title} 正在分享這台電腦播放的聲音。",
+  "screen.computerSoundInUse": "{title} 正在分享裝置聲音。",
   "screen.shares": "{count} 路分享",
   "screen.screenSharing": "分享畫面",
   "screen.startingShare": "正在開始分享…",
@@ -401,7 +402,7 @@ export const zhHant = {
   "channel.backupControls.exportBackup": "匯出備份",
   "channel.backupControls.restoreFullBackup": "還原房間備份",
   "channel.backupControls.restoreBackup": "從備份還原",
-  "channel.backupControls.confirmSiteRestore": "還原會替換目前頻道的設定、使用者資訊和房間目錄，並重新連線還原的頻道。房間訊息與檔案不會隨之還原。",
+  "channel.backupControls.confirmSiteRestore": "還原會取代頻道設定、成員和房間清單，並重新連線。房間訊息和檔案需另行還原。沒有相符副本的房間會維持離線。",
   "channel.backupControls.confirmRoomRestore": "如果這個房間屬於其他帳號，還原時會取代此瀏覽器為此頻道儲存的帳號。你可能永久失去現有房間的管理權限。若要保留兩個帳號，請在另一個瀏覽器設定檔中還原。若要使用目前的帳號建立房間，請選擇「從副本建立新房間」。",
   "channel.attachment.savedReceiptNotStored": "檔案已儲存。關閉頁面後，這裡的資料夾捷徑可能會失效。",
   "channel.backupControls.siteRestored": "頻道已還原。",
@@ -506,7 +507,6 @@ export const zhHant = {
   "channel.roomStart.noMessagesYet": "還沒有訊息",
   "channel.roomStart.entryHint": "開啟朋友分享的頻道或房間連結。",
   "channel.roomStart.createHint": "從房間清單建立第一間房間。",
-  "channel.roomStart.sayHello": "打個招呼吧。",
   "channel.roomTool.inWindow": "房間在小視窗中",
   "channel.roomTool.returnRoomToPage": "收回房間小視窗",
   "channel.roomTool.unlock": "解鎖房間小窗",
@@ -597,7 +597,7 @@ export const zhHant = {
   "channel.previewPage.roomFriends": "{name}裡的人",
   "channel.previewPage.friendsInThisRoom": "在場的人",
   "channel.previewPage.quickOfflineHint": "開啟{name}，上線後即可分享。",
-  "channel.previewPage.startWithARoom": "從一間房間開始",
+  "channel.previewPage.startWithARoom": "找個地方，和朋友聚聚",
   "channel.previewPage.firstRoomHint": "先建立房間，再把邀請發給朋友。聊天、語音和分享都在房間裡。",
   "channel.previewPage.createYourFirstRoom": "建立第一間房間",
   "watch.useTracks": "使用這些軌道",
@@ -1344,7 +1344,7 @@ export const zhHant = {
   "host.shareControls": "分享控制",
   "host.shareStartFailed": "無法開始分享",
   "host.sourcePicker.shareApplicationSound": "分享此應用程式的聲音",
-  "host.sourcePicker.shareComputerSound": "分享這台電腦播放的聲音",
+  "host.sourcePicker.shareComputerSound": "分享裝置聲音",
   "host.sourcePicker.applicationSoundInUse": "{title} 正在分享此應用程式的聲音。",
   "host.sourcePicker.tab.camera": "攝影機",
   "host.sourcePicker.tab.browser": "瀏覽器",
@@ -1598,6 +1598,9 @@ export const zhHant = {
 
 export const zhHantPlayful: PlayfulCatalog = {
   "welcome": [
+    { text: "今天誰來當場外指導？" },
+    { text: "沙發擠一擠，還能坐一個。" },
+    { text: "你負責操作，我負責拍手。" },
     {
       "text": "沙發給你留著呢。"
     },
@@ -1635,7 +1638,18 @@ export const zhHantPlayful: PlayfulCatalog = {
       "text": "下一幕，輪到你了。"
     }
   ],
+  chat: [
+    "打個招呼吧。",
+    "誰來開個頭？",
+    "揮揮手，說聲嗨！",
+    "今天聊點什麼？",
+    "第一句，隨你發揮。",
+  ],
   "waiting": [
+    "遙控器又掉進沙發縫了。",
+    "飲料要幾分糖？",
+    "抱枕也想占個位子。",
+    "猜猜貓會坐哪裡？",
     "先坐舒服一點。",
     "爆米花要甜的還是鹹的？",
     "趁現在，伸個懶腰吧。",

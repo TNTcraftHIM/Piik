@@ -1,4 +1,4 @@
-<p align="center"><img src="./docs/assets/brand-mark.svg" width="64" height="64" alt="Piik mascot"></p>
+<p align="center"><img src="./src/client/ui/brand-mark.svg" width="64" height="64" alt="Piik mascot"></p>
 <h1 align="center">Piik</h1>
 <p align="center"><strong>Share the good stuff.</strong><br>Open-source, self-hosted group chat &amp; screen sharing for friends.</p>
 <p align="center">

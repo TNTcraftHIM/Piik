@@ -123,7 +123,12 @@ pub(super) fn capture(
     let capture = Still::start_free_threaded(Settings::new(
         target,
         CursorCaptureSettings::WithoutCursor,
-        DrawBorderSettings::Default,
+        // Let Windows enforce existing consent without prompting for a thumbnail.
+        if crate::capture::capture_border_control() {
+            DrawBorderSettings::WithoutBorder
+        } else {
+            DrawBorderSettings::Default
+        },
         SecondaryWindowSettings::Default,
         MinimumUpdateIntervalSettings::Default,
         DirtyRegionSettings::Default,

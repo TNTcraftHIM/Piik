@@ -106,7 +106,7 @@ describe("copy catalog", () => {
         expect(placeholders(value), `${lang}: ${key}`)
           .toEqual(placeholders(locales.zh.copy[key as CopyKey]));
       }
-      for (const pool of [locale.playful.welcome.map(entry => entry.text), locale.playful.waiting]) {
+      for (const pool of [locale.playful.welcome.map(entry => entry.text), locale.playful.waiting, locale.playful.chat]) {
         expect(pool.every(text => text.trim().length > 0), lang).toBe(true);
         expect(new Set(pool).size, lang).toBe(pool.length);
       }

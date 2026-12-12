@@ -22,7 +22,7 @@ export function mountReactDOM() {
   vi.stubGlobal("document", page);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(container as unknown as HTMLElement);
-  const dispatch = (type: "click" | "change" | "submit" | "keydown", target: unknown, key?: string) => {
+  const dispatch = (type: "click" | "change" | "submit" | "keydown" | "focusin", target: unknown, key?: string) => {
     // React delegates portal events from the portal container before the root.
     let node = target as Node | null;
     while (node && node !== container as unknown as Node) {

@@ -114,8 +114,17 @@ fn receive_check_signal(message: Option<UdpSignal>, accepting_ready: bool, peer_
     }
 }
 
+#[derive(Debug)]
+pub(super) struct CheckExpired;
+
+impl std::fmt::Display for CheckExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("pair preparation deadline elapsed")
+    }
+}
+
 fn check_not_retired(deadline: Option<Instant>, now: Instant) -> Result<()> {
-    ensure!(deadline.is_none_or(|until| now < until), "pair preparation retired");
+    ensure!(deadline.is_none_or(|until| now < until), CheckExpired);
     Ok(())
 }
 
@@ -829,7 +838,7 @@ impl Survey {
         let ordinary_deadline = plan.random.is_none().then_some(self.preparation.expires);
         let checks = self.run_checks(plan, commands, incoming);
         if let Some(deadline) = ordinary_deadline {
-            ensure!(Instant::now() < deadline, "pair preparation retired");
+            check_not_retired(Some(deadline), Instant::now())?;
             return timeout_at(deadline.into(), checks).await?;
         }
         checks.await
@@ -928,7 +937,7 @@ impl Survey {
         while primed < prime_first {
             pacer.as_mut().unwrap().wait(next_prime).await?;
             // A delayed pacing wake can coincide with the outer timeout.
-            ensure!(random || Instant::now() < preparation.expires, "pair preparation retired");
+            if !random { check_not_retired(Some(preparation.expires), Instant::now())?; }
             sockets[primed].send_to(&requests[primed].raw, plan.targets[0]).await?;
             // A late send shifts the next wait, so missed time cannot become a burst.
             next_prime = Instant::now() + POOL_PRIMING_INTERVAL;
@@ -1021,7 +1030,7 @@ impl Survey {
                     };
                 tokio::select! {
                     _ = async { sleep_until(active_deadline.unwrap().into()).await }, if active_deadline.is_some() => {
-                        bail!("pair preparation retired");
+                        bail!(CheckExpired);
                     },
                     _ = async { sleep_until(exact.unwrap().into()).await },
                         if exact_active && active_deadline != exact => {},
@@ -1149,6 +1158,7 @@ impl Survey {
                             continue;
                         }
                         let Some(message) = authenticated_binding(bytes, key.as_bytes(), provider.crypto()) else { continue; };
+                        checks.authenticated_request |= message.typ == BINDING_REQUEST;
                         let return_proven = off_plan && message.typ == BINDING_SUCCESS &&
                             proves_return(&challengers[index], peer, message.transaction_id);
                         if off_plan && !return_proven &&
@@ -1869,6 +1879,7 @@ pub(super) mod tests {
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.ready_sent && pool.checks.authenticated_reply);
         assert!(search.checks.ready_received && search.checks.authenticated_reply);
+        assert!(pool.checks.authenticated_request && search.checks.authenticated_request);
         assert_eq!((pool.checks.peer_complete, search.checks.peer_complete), (Some(true), Some(true)));
         assert_eq!((pool.checks.socket_count, search.checks.socket_count), (RANDOM_PORTS, 1));
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS);
@@ -2306,7 +2317,7 @@ pub(super) mod tests {
     async fn late_peer_completion_cannot_handoff() -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(2);
         let result = loopback_winners_until(Uuid::new_v4(), deadline, true).await;
-        assert!(matches!(result, Err(error) if error.to_string() == "pair preparation retired"));
+        assert!(matches!(result, Err(error) if error.is::<CheckExpired>()));
         Ok(())
     }
 
@@ -2412,6 +2423,7 @@ pub(super) mod tests {
                 "pool_primed": 0,
                 "search_targets_sent": 0,
                 "checks_sent": 0,
+                "authenticated_request": false,
                 "authenticated_reply": false,
                 "peer_complete": null,
                 "ready_sent": false,

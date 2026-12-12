@@ -34,7 +34,7 @@ function StatusCatalog() {
         </header>
         <section className="sp-catalog" id="waiting-preview">
           <header>
-            <p>页面加载与频道访问验证只显示真实状态。App 启动保留一句次要短句，每 15 秒轮换，隐藏时暂停；连续等待中的状态变化不会重新抽句。</p>
+            <p>页面加载时附一句静态短句，频道访问验证只显示真实状态。App 启动保留一句次要短句，每 15 秒轮换，隐藏时暂停；连续等待中的状态变化不会重新抽句。</p>
           </header>
           <p><a href="/__status-preview?startup-failure">{t("startup.failed")}</a></p>
           <label>入口状态 <select value={loadingLabel} onChange={event => setLoadingLabel(event.target.value as CopyKey | "")}>

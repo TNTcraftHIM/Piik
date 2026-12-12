@@ -66,6 +66,7 @@
   .lr-launcher-welcome-mark { padding: 12px 0 0 12px; }
   .lr-launcher-welcome-mark svg { width: 48px; height: 48px; }
   .lr-launcher-host { padding-block: 8px 12px; gap: 10px; }
+  .lr-launcher-host-actions { --button-padding: 10px; }
   .lr-launcher-join { padding-top: 12px; }
   .lr-launcher-footer { padding-top: 8px; }
   /* The action keeps one place in every state of the site: under its text, at the end. */

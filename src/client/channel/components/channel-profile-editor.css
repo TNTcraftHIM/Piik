@@ -25,9 +25,6 @@
 }
 .c3-profile-label svg { flex: none; color: var(--muted); }
 .c3-profile-form { display: grid; gap: 10px; }
-.c3-profile-form > label { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-profile-form .lr-input { min-width: 0; }
-.c3-profile-form .lr-input input { width: 100%; }
 .c3-profile-status { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-profile-picture > .c3-identity-upload { gap: 8px; margin: 0; }
 .c3-profile-picture .c3-identity-upload-actions { display: grid; justify-items: start; }

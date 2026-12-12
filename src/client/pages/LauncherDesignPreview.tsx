@@ -88,7 +88,7 @@ export function LauncherDesignPreview() {
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>
-          <Btn icon="arrowRight" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
+          <Btn icon="arrowRight" size="compact" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
         </form>
         {invalid && <p id="ld-invite-hint" role="alert">{t("client.bookmarks.invalidAddress")}</p>}
       </>}

@@ -3104,7 +3104,7 @@ impl Driver {
                     "pairId":id,"connectionId":pending.exchange.connection_id,"grantId":pending.exchange.grant,"phase":"task","error":error.to_string()}));
                 PreparationOutcome::TaskFailed
             },
-            Ok(Err(error)) if error.is::<tokio::time::error::Elapsed>() => PreparationOutcome::TimedOut,
+            Ok(Err(error)) if error.is::<tokio::time::error::Elapsed>() || error.is::<preparation::CheckExpired>() => PreparationOutcome::TimedOut,
             Ok(Err(error)) => {
                 log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
                     "pairId":id,"connectionId":pending.exchange.connection_id,"grantId":pending.exchange.grant,"phase":"preparation","error":format!("{error:#}")}));

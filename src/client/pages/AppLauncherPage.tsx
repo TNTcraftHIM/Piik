@@ -28,7 +28,7 @@ import { launcherPost } from "../lib/launcher-request";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import { appDefaultProfileSchema } from "../channel/app-link";
 import type { ProfileUpdate } from "../channel/protocol";
-import { temporaryAddressSchema, type TemporaryAddressAction } from "../native/temporary-address";
+import { confirmTemporaryAddressAction, temporaryAddressSchema, type TemporaryAddressAction } from "../native/temporary-address";
 
 const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
 const knownStartupModeSchema = z.enum(["local", "link", "external", ""]);
@@ -322,6 +322,7 @@ export function AppLauncherPage() {
     try {
       const response = await launcherPost(`address/${action}`, {}, AbortSignal.timeout(20_000));
       if (!response.ok) throw new Error("address_request_refused");
+      confirmTemporaryAddressAction(action, await response.json());
     } finally {
       finish();
       setReload(value => value + 1);

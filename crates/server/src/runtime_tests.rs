@@ -3382,6 +3382,10 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
     assert_eq!(current.channel.id, next_id);
     assert_eq!(current.channel.rooms.len(), 3);
     assert!(current.channel.rooms.iter().all(|room| !room.available));
+    let directory = serde_json::to_value(hub.lock().unwrap().storage.load().unwrap().unwrap()).unwrap();
+    let rooms_in_archive = directory["state"]["hostedRooms"].as_object().unwrap();
+    assert_eq!(rooms_in_archive.len(), 3);
+    assert!(rooms_in_archive.values().all(|room| room["installation"].is_null()));
     assert!(
         std::fs::read_dir(crate::room_directory(folder.path(), (next_id, identity.1)))
             .unwrap()
@@ -4375,7 +4379,7 @@ fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
     };
     let site = open();
     let domain_id = site.identity().0;
-    let (room, guest, old_installation, current_installation) = {
+    let (room, guest, old_installation, current_installation, old_directory, credential) = {
         let mut hub = site.hub.lock().unwrap();
         let mut owner = Endpoint::join(&mut hub, "owner");
         let guest = Endpoint::join(&mut hub, "invite");
@@ -4396,6 +4400,7 @@ fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
             mentions: vec![], reply: None, attachments: vec![], inline_images: Default::default(),
         }), HistoryResult::Sent(_)));
         let original = host.installation();
+        let old_directory = hub.authority.export_backup();
         let backup = RoomBackup::snapshot_readonly(&path, &retained, domain_id,
             &summary.id, owner.user, None, || false).unwrap();
         host.replace(&backup).unwrap();
@@ -4419,8 +4424,10 @@ fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
             ConversationCommand::ClearHistory { through_seq: 1 }),
             HistoryResult::HistoryCleared { through_seq: 1 }));
         assert_eq!(host.installation(), current, "purge keeps the installed room identity");
-        (summary.id, guest.user, original, current)
+        (summary.id, guest.user, original, current, old_directory, owner.credential)
     };
+    // Restoring the channel directory does not restore the writer's room data.
+    site.restore(old_directory, &credential).unwrap();
     drop(site);
 
     // Both stores and the directory are reopened. Ordinary registration must not

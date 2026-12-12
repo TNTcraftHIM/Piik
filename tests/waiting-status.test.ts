@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LoadingStatus } from "../src/client/components/living/WaitingStatus";
+import { LoadingStatus, PageLoading } from "../src/client/components/living/WaitingStatus";
 import { WelcomeLine } from "../src/client/components/living/WelcomeLine";
 import { locales } from "../src/client/locales";
 import { setCopy, t } from "../src/client/ui/copy";
@@ -31,6 +31,12 @@ it.each(["common.loading", "gate.checking"] as const)("keeps routine %s feedback
   expect(html).not.toContain('data-comic-motion="progress"');
 });
 
+it("keeps the full-page caption out of access checks", () => {
+  const page = (label: "common.loading" | "gate.checking") => renderToStaticMarkup(createElement(PageLoading, { label }));
+  expect(page("common.loading")).toContain('class="lr-waiting-caption" aria-hidden="true"');
+  expect(page("gate.checking")).not.toContain("lr-waiting-caption");
+});
+
 it("keeps an informative static mascot in the reduced-motion preview", () => {
   const html = renderToStaticMarkup(createElement(LoadingStatus, { label: "common.loading", still: true }));
   expect(html).toContain('class="lr-brand-mark"');
@@ -48,7 +54,7 @@ it.each(["zh", "en"] as const)("shows the selected %s welcome entry as text", la
 
 it("omits an empty language pool without hiding the real status or filling from another language", () => {
   const original = locales.zh.playful;
-  locales.zh.playful = { welcome: [], waiting: [] };
+  locales.zh.playful = { welcome: [], waiting: [], chat: [] };
   try {
     setCopy({ lang: "zh" });
     expect(renderToStaticMarkup(createElement(WelcomeLine))).toBe("");

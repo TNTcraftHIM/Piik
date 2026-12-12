@@ -107,15 +107,14 @@ impl DomainStorage {
         Ok(())
     }
 
-    pub fn replace(&mut self, mut metadata: DomainMetadata) -> StoreResult<()> {
-        let users = std::mem::take(&mut metadata.state.users);
+    pub fn replace(&mut self, authority: &Authority) -> StoreResult<()> {
         let tx = self.connection.transaction()?;
-        tx.execute(HEADER, [serde_json::to_string(&metadata)?])?;
+        tx.execute(HEADER, [Self::header(authority)?])?;
         tx.execute("DELETE FROM domain_user", [])?;
         {
             let mut insert = tx.prepare("INSERT INTO domain_user(body) VALUES(?1)")?;
-            for user in users {
-                insert.execute([serde_json::to_string(&user)?])?;
+            for user in authority.channel.identity.users.values() {
+                insert.execute([serde_json::to_string(&user.stored())?])?;
             }
         }
         tx.commit()?;
