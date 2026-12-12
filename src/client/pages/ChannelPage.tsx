@@ -547,7 +547,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const voiceJoin = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId, roomId]));
   const joinVoice = room && can(room, "read") && (!joined || busy("voice", roomId) || voiceJoin.error) ? <ChannelJoinVoice joined={joined && !busy("voice", roomId)}
     disabled={joined || !connected || !room.available} busy={busy("voice", roomId)}
-    error={voiceJoin.error} onJoin={() => { void voiceJoin.run(() => channel.joinVoice(roomId, false, false), () => setVoiceFocus(roomId)); }} /> : null;
+    error={voiceJoin.error}
+    onJoin={() => { void voiceJoin.run(() => channel.joinVoice(roomId, false, false), () => setVoiceFocus(roomId)); }}
+    onJoinListenOnly={() => { void voiceJoin.run(() => channel.joinVoice(roomId, true, false), () => setVoiceFocus(roomId)); }} /> : null;
   const nameOfRoom = (id: string) => rooms.find(value => value.id === id)?.name ?? id;
   const nameOfUser = (id: string) => memberName(id, state?.users.find(value => value.id === id)?.name);
   const voiceStreams = useVoicePlayback(state, sessionId, streams);
@@ -702,7 +704,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     </div>
   </Notice>;
 
-  const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("conversation.chat") + " · " + t("channel.roomTool.inWindow") : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
+  const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("conversation.chat")} (${t("channel.roomTool.inWindow")})` : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   const standingTools = <div className="c3-standing-room-tools">
     {!phone && can(room, "read") && <><div id="c3-connections-in-header" ref={setConnectionsTriggerHome} /><div ref={setToolTriggerHome} /></>}
@@ -710,7 +712,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"}
     className={listUnread ? "c3-room-list-unread" : undefined}
-    title={{ text: listUnread ? t("channel.previewPage.roomList") + " · " + t("room.item.unread") : t("channel.previewPage.roomList") }} controls="c3-room-list"
+    title={{ text: listUnread ? `${t("channel.previewPage.roomList")} (${t("room.item.unread")})` : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
   const toggleRoomOrdering = () => {
     if (!orderingRooms && !roomListExpanded) { focusRoomListOnOpen.current = true; toggleRoomList(); }
@@ -736,7 +738,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
         interfaceMenu}
       {state && !overview && <>
         {!chatInBar && chatToggle}
-        {!phone && <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? t("channel.people.users") + " · " + t("channel.roomTool.inWindow") : t("channel.people.users") }} size="compact" quiet textTooltip
+        {!phone && <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
           pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
       </>}
     </div></div>
@@ -795,7 +797,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
       <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"}
         displayName={nameOfUser(self.id)}
-        siteId={state?.channel.id} askUnnamedMemberName={state?.channel.askUnnamedMemberName ?? false}
+        siteId={state?.channel.id} askUnnamedMemberName={Boolean(state?.channel.askUnnamedMemberName) && !unlistedRoom && (!room || can(room, "read")) && !pending.has(`enter:${selected}`)}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
       <Btn id={personalSettingsId} icon="sliders" title="personal.settings" textTooltip quiet size="dense" hasPopup="dialog"
@@ -806,7 +808,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     {bar && identity}
     <div className="c3-living-actions">
       {roomToolOpen && <small className="c3-popout-voice">{voiceRoomName
-        ? t("channel.voiceDock.voiceJoined") + " · " + voiceRoomName
+        ? `${t("channel.voiceDock.voiceJoined")}: ${voiceRoomName}`
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
       {shareActions && <div className="c3-dock-end">{chatInBar && chatToggle}{shareActions}</div>}

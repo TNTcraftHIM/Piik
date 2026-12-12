@@ -1,8 +1,10 @@
 .sp-page { --muted: color-mix(in srgb, var(--ink) 65%, var(--wall)); }
 .sp-main { width: 100%; max-width: 1190px; margin: 0 auto; padding: 32px 24px 64px; }
 .sp-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
-.sp-heading h1 { margin: 6px 0 12px; font-size: clamp(1.5rem, 4vw, 2.2rem); letter-spacing: -.04em; }
+.sp-heading h1 { margin: 6px 0 12px; font-size: clamp(1.5rem, 4vw, 2.2rem); letter-spacing: -.04em; line-height: 1.25; }
 .sp-catalog header p { margin: 0; color: var(--muted); line-height: 1.65; }
+.sp-catalog > p { margin: 0 0 14px; }
+.sp-catalog > label { display: inline-flex; align-items: center; gap: 10px; }
 .sp-motion { display: flex; gap: 7px; align-items: center; flex-shrink: 0; font-size: .8rem; }
 .sp-motion input { accent-color: var(--action); }
 .sp-catalog { margin-top: 36px; }

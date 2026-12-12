@@ -69,15 +69,15 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
         </button>
       </Tooltip>
     </span>
-    {open && <ProfileDialog connection={connection} prompt={open === "prompt"} name={name} avatar={avatar} color={color} editable={editable}
+    {open && <ProfileDialog connection={connection} prompt={open === "prompt"} name={name} displayName={displayName} avatar={avatar} color={color} editable={editable}
       waiting={!disabled && !profileReady} busy={busy} onSave={onSave} onClose={close}
       title={dialogTitle} hint={hint}
       onSaved={unnamed => { if (askUnnamedMemberName && unnamed) dismissPrompt(); setOpen(null); }} />}
   </>;
 }
 
-function ProfileDialog({ connection, prompt, name, avatar, color, editable, waiting, busy, onSave, onSaved, onClose, title, hint }: {
-  connection: ChannelView["connection"]; prompt: boolean; name: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
+function ProfileDialog({ connection, prompt, name, displayName, avatar, color, editable, waiting, busy, onSave, onSaved, onClose, title, hint }: {
+  connection: ChannelView["connection"]; prompt: boolean; name: string; displayName: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>; onSaved(unnamed: boolean): void; onClose(): void;
   title?: string; hint?: string;
 }) {
@@ -90,7 +90,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
   const picture = pictureDraft === undefined ? avatar : pictureDraft;
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
-  return <ChannelSettingsDialog connection={connection} compact error={error} onClose={onClose}
+  return <ChannelSettingsDialog connection={connection} compact closeDisabled={busy} error={error} onClose={onClose}
     title={title ?? t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
     <form id={id} className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();
@@ -102,6 +102,7 @@ function ProfileDialog({ connection, prompt, name, avatar, color, editable, wait
     }} onKeyDownCapture={protectFormComposition}>
       <label className="c3-field-label" htmlFor={`${id}-name`}>{t("channel.profileEditor.nickname")}</label>
       <input className="c3-input" ref={input} id={`${id}-name`} name="nickname" maxLength={MAX_USER_NAME_UNITS} autoComplete="nickname"
+        placeholder={!name ? displayName : undefined}
         value={draft} onChange={event => setDraft(event.target.value)} disabled={!editable} />
       <div className="c3-profile-picture" style={{ "--profile-color": color } as CSSProperties}>
         <ChannelIdentityImageInput round value={picture} onChange={setPicture} disabled={!editable}

@@ -123,6 +123,6 @@ export function CouchJump({ piika, onClose }: { piika: RefObject<HTMLElement | n
     </div>
     <small className="c3-couch-jump-score">{t("waitingGame.score", { count: String(score) })}{best > 0 && <> · {t("waitingGame.best", { count: String(best) })}</>}</small>
     {over && <Btn className="c3-couch-jump-again" icon="refresh" size="dense" title="waitingGame.retry" cap="waitingGame.retry" onClick={again} />}
-    <Btn className="c3-couch-jump-close" icon="x" quiet size="dense" title="waitingGame.close" onClick={onClose} />
+    <Btn className="c3-couch-jump-close" icon="x" quiet size="dense" textTooltip title="waitingGame.close" onClick={onClose} />
   </div>;
 }

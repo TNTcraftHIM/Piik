@@ -121,7 +121,7 @@
   color: var(--ink);
   transition: opacity var(--motion-feedback) ease, transform var(--motion-control) ease;
 }
-.c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: var(--control-compact-size); flex: none; min-width: 0; width: var(--button-size); height: var(--button-size); padding: 0; }
+.c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: var(--control-compact-size); --button-icon-size: var(--control-icon-size); flex: none; min-width: 0; width: var(--button-size); height: var(--button-size); padding: 0; }
 .c3-mini-controls .lr-btn:has(> .lr-cap) { width: auto; padding-inline: 6px; }
 @container (max-width: 520px) {
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(24px, 8cqi, var(--control-dense-size)); }
