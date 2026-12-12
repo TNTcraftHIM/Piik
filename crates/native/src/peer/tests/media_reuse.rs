@@ -99,7 +99,7 @@ async fn companion_rejection_waits_for_its_source_or_flow_to_change() -> Result<
 async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_connection() -> Result<()>
 {
     use crate::media::{Output, Source, SourceFeed, SourceOrigin};
-    use crate::peer::tests::support::{exchange, open};
+    use crate::peer::tests::support::{exchange, open_with_answer};
     use crate::peer::{Description, Driver, NativeEvent, PairInfo, Signal};
     use piik_core::wire::{FlowBinding, Kind, PublicationInfo};
 
@@ -193,7 +193,13 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
     let pc = driver.pairs[&pair].pc.clone();
     let (remote, mut remote_events) = endpoint(&other, pair).await?;
     let result = async {
-        let (forward, reverse) = open(&pc, &remote, &mut remote_events).await?;
+        let (forward, reverse, initial) = open_with_answer(&pc, &remote, &mut remote_events).await?;
+        // The data handshake establishes the bundle's RTP extension mapping without a track.
+        let initial = SdpAnswer::from_sdp_string(&initial)?;
+        let mut media = initial.media_lines.iter().filter(|line| line.typ.is_media());
+        let audio = media.next().context("missing initial RTP section")?;
+        ensure!(audio.typ.to_string() == "audio" && audio.direction() == Direction::Inactive);
+        ensure!(media.next().is_none());
         let instance = pc.connection_metrics().await?.connection_id;
         let output = Output::new(
             &pc,

@@ -1387,6 +1387,12 @@ export class ChannelTransport {
       const channel = this.channel, bulk = this.bulk;
       try {
         const signal = this.lifetime.signal;
+        // Agree on bundled RTP extension IDs before the two peers can race
+        // audio-only and video-only offers. No track is sent or requested.
+        if (!this.pc.localDescription && !this.pc.remoteDescription && (channel || bulk || this.input)
+          && !this.pc.getTransceivers().length) {
+          this.pc.addTransceiver("audio", { direction: "inactive" });
+        }
         const offer = preferOpusStereoReceive(await waitForConnectionOperation(signal, () => this.pc.createOffer()));
         await waitForConnectionOperation(signal, () => this.pc.setLocalDescription({ ...offer, sdp: normalizeVideoOfferSdp(offer.sdp!) }));
       } catch (error) {

@@ -9412,9 +9412,10 @@ class RoomPeerConnection extends EventTarget {
     this.transceivers.push(transceiver);
     return sender;
   }
-  addTransceiver(track: MediaStreamTrack, init: RTCRtpTransceiverInit) {
-    const sender = this.addTrack(track, init.streams![0]);
-    void sender.setParameters({ encodings: init.sendEncodings ?? [{}], codecs: RTCRtpSender.getCapabilities("video")?.codecs.map((codec, index) => ({ ...codec, payloadType: 96 + index })) ?? [] } as RTCRtpSendParameters);
+  addTransceiver(track: MediaStreamTrack | "audio" | "video", init: RTCRtpTransceiverInit) {
+    const sender = this.addTrack(typeof track === "string" ? remoteTrack(track) : track, init.streams?.[0] ?? remoteStream("", []));
+    if (typeof track === "string") this.removeTrack(sender);
+    else void sender.setParameters({ encodings: init.sendEncodings ?? [{}], codecs: RTCRtpSender.getCapabilities("video")?.codecs.map((codec, index) => ({ ...codec, payloadType: 96 + index })) ?? [] } as RTCRtpSendParameters);
     const transceiver = this.transceivers.find(value => value.sender === sender)!;
     transceiver.direction = init.direction ?? "sendrecv";
     return transceiver;
@@ -11285,7 +11286,7 @@ test("a display sender's hint follows the stored picture preference through an e
   const clarity = { ...QUALITY_PROFILES["1080p30"], degradationPreference: "maintain-resolution" as const };
   // The clone carries its hint before the sender first encodes it.
   const added: string[] = [], add = pc.addTransceiver.bind(pc);
-  vi.spyOn(pc, "addTransceiver").mockImplementation((track, init) => { added.push(track.contentHint); return add(track, init); });
+  vi.spyOn(pc, "addTransceiver").mockImplementation((track, init) => { if (typeof track !== "string") added.push(track.contentHint); return add(track, init); });
   try {
     transport.setOutgoing(new Map([
       ["screen", { kind: "screen", stream: remoteStream("display", [display]), profile: { ...clarity, displaySource: true } }],
@@ -12967,6 +12968,12 @@ test("an empty pair starts SCTP and reports physical connectivity without enabli
   media.update("a-source", state);
   const pc = RoomPeerConnection.instances.at(-1)!;
   expect(pc.channels.map(channel => channel.label)).toEqual(["piik-input"]);
+  pc.onnegotiationneeded!();
+  await vi.waitFor(() => expect(pc.localDescription?.type).toBe("offer"));
+  expect(pc.transceivers).toMatchObject([
+    { direction: "inactive", sender: { track: null }, receiver: { track: { kind: "audio" } } },
+  ]);
+  expect(send.mock.calls.find(([c]) => c.type === "signal")?.[0].payload.tracks).toEqual([]);
   pc.connected(); pc.channels[0].open();
   expect(send.mock.calls.map(([command]) => command)).toContainEqual({ type: "link_state", pairId: "probe", state: "connected" });
   expect(send.mock.calls.some(([command]) => command.type === "room_data_state")).toBe(false);

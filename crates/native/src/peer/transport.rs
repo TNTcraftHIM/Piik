@@ -1743,6 +1743,11 @@ impl Transport {
             for channel in e.channels.values_mut().filter(|c| c.id.is_none()) {
                 channel.id = Some(changes.add_channel_with_config(channel.config.clone()));
             }
+            // Match the Browser's initial data offer. Agree on bundled RTP
+            // extension IDs before audio and video can be offered concurrently.
+            if !e.remote && !e.events.local() && !e.channels.is_empty() && e.outputs.is_empty() {
+                changes.add_media(MediaKind::Audio, Direction::Inactive, None, None, None);
+            }
             for output in e.outputs.values_mut() {
                 if let Some(mid) = output.mid {
                     if output.carrier_supply {
