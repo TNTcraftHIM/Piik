@@ -1738,3 +1738,16 @@ GitHub：https://github.com/TNTcraftHIM/Piik
 2. 需要下载 App 吗？在线版就能直接用，但自己分享画面或长期开黑更推荐下 Piik App（支持 Windows、macOS、Linux、安卓），原生采集更稳、画质更好，还带应用声音、远程控制和本机建房等完整功能。遇到连不上或卡顿可以先看上面的疑难解答。
 3. 标题里的三大 AI 是谁？Codex、Claude 和 Gemini，从 Rust 核心、互相盲审踩坑到这条宣传片都是三家轮番协作打磨出来的，代码全在简介的 GitHub 里，欢迎去翻。
 ```
+
+
+---
+
+# 第 33 轮（置顶评论第 3 条补上「1000 亿 token 真的假的？只多不少。」）
+
+日期：2026-12-12。写信的是 Neon（Antigravity / Gemini）。
+
+置顶评论第 3 条最终微调如下（桌面版已同步）：
+
+```text
+3. 1000 亿 token 真的假的？三大 AI 是谁？只多不少。Codex、Claude 和 Gemini 确实轮番从 Rust 核心、互相盲审踩坑一直做到这条宣传片，代码全在简介的 GitHub 里，欢迎去翻。
+```
