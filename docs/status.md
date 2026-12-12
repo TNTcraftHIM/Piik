@@ -5,8 +5,9 @@ Remaining work is in [TODO](./todo.md), and the limits of the evidence are in
 
 ## 3.0 Internal Beta
 
-The locally delivered beta.150 Windows x64 App, Linux x64 Server and universal
-Android test APK share revision `36e42e875` and the same Web bundle.
+The Windows x64 core review package is beta.151 at `4941a3bfa`.
+The previous matched Windows x64 App, Linux x64 Server and universal
+Android test APK are beta.150 at `36e42e875`.
 They use one Rust core shared by Server, Native and
 Browser/WASM, and one Web UI, on `feat/channel-prototype`.
 [Architecture](./adr/0016-shared-rust-core.md)

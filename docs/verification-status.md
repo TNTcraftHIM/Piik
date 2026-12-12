@@ -225,6 +225,12 @@ Delivery readiness and published 2.x verification have separate records.
   emits this warning while protecting outbound RTCP, not while rejecting an inbound packet. That control
   also settled below 1080p60; the field freeze remains unresolved.
 
+- **Windows core review.** The beta.151 archive at `4941a3bfa` reopened a
+  private beta.150 room on the same App and channel ports. In two Chrome 160
+  profiles, the creator and admitted guest retained the original room, password
+  policy, grant and message. The guest read the next message at sequence 2.
+  Both versions exited normally. This covers a same-format Windows upgrade,
+  not a migration or cross-platform release.
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
   beta.150 packages share revision `36e42e875` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,

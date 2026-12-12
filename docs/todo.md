@@ -2,8 +2,8 @@
 
 This ledger holds unfinished work and the owner's holds.
 
-The 3.0 internal candidate packages the Windows App, the Linux Server and the
-Android APK. macOS packaging is outside this candidate. During the feedback period, confirmed
+The [current Windows review](./status.md#30-internal-beta) is for owner
+acceptance of the core. During the feedback period, confirmed
 blocking defects in startup, room access, conversation, media, recovery and
 shutdown come first; UI polish, terminal presentation and alternative views do
 not delay that delivery. Defects that also apply to published 2.x go to its
@@ -35,6 +35,9 @@ The remaining macOS AV1/HEVC and Android handset HEVC checks can follow in
 3.0.x. Keep unverified device coverage explicit. Confirmed core-path defects
 still require correction before release.
 
+- [ ] **Owner acceptance.** Review the Windows core candidate: room reopening,
+  grants, conversation, sharing and voice. Keep further experiments separate
+  from this candidate. Publication needs a separate owner decision.
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
   Repeat the [non-publishing rehearsal](https://github.com/TNTcraftHIM/Piik/actions/runs/48946718118)
