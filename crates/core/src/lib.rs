@@ -741,7 +741,7 @@ impl Authority {
                 .identity
                 .disconnect(session_id, connection, now);
             self.channel.reconcile(now);
-            self.sync_hosts(&mut effects, HostSync::Endpoint(session_id), false, now);
+            self.sync_hosts(&mut effects, HostSync::ConnectionRetired(session_id), false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -836,10 +836,13 @@ impl Authority {
             now,
         ) {
             Ok(admitted) => {
-                if let Some(old) = admitted.replaced_connection {
-                    effects.close.push(old);
-                }
                 let session_id = admitted.session_id;
+                let cause = if let Some(old) = admitted.replaced_connection {
+                    effects.close.push(old);
+                    HostSync::ConnectionRetired(session_id)
+                } else {
+                    HostSync::Endpoint(session_id)
+                };
                 let user_id = self.channel.identity.sessions[&session_id].user_id;
                 effects.checkpoint = before.map(|rollback| Checkpoint::User(user_id, rollback));
                 let welcome = match snapshot_form {
@@ -861,7 +864,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.invalidate_projection, now);
+                self.sync_hosts(effects, cause, admitted.invalidate_projection, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {

@@ -1,8 +1,8 @@
 //! Domain directory and the current live room-host binding. No room policy lives here.
 use crate::{
     host::*,
-    identity::{Endpoint, Member},
-    transport::pair,
+    identity::{Endpoint, Identity, Member},
+    transport::{pair, TransportBook},
     wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +21,8 @@ pub(crate) struct Binding {
     // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     applied_revision: u64,
+    // A covering Sync issued after the session lost its old connection.
+    connection_updates: BTreeMap<Uuid, u64>,
     replies: BTreeMap<u64, ReplyOwner>,
     failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
 }
@@ -115,9 +117,22 @@ impl Binding {
             .any(|owner| matches!(owner, ReplyOwner::RouteWake))
     }
 
-    pub(crate) fn request_pending(&self) -> bool {
-        self.replies.values().any(|owner|
-            matches!(owner, ReplyOwner::Request { completion: None, .. }))
+    pub(crate) fn cover_connection_loss(&mut self, peer: Uuid) {
+        // The Sync was just issued. Only earlier turns still in flight can
+        // name a new lease that relied on the previous connection.
+        if self.revision > self.applied_revision + 1 {
+            self.connection_updates.insert(peer, self.revision);
+        }
+    }
+
+    pub(crate) fn lost_confirmation(
+        &self, revision: u64, projection: &RoomProjection, transports: &TransportBook, identity: &Identity,
+    ) -> bool {
+        if self.connection_updates.is_empty() || revision <= self.applied_revision { return false; }
+        let retired = |peer| self.connection_updates.get(&peer).is_some_and(|&update| revision < update);
+        projection.flows.iter().map(|flow| pair(flow.sender, flow.receiver))
+            .chain(projection.byte_pairs())
+            .any(|edge| (retired(edge.0) || retired(edge.1)) && transports.recovering(edge, identity))
     }
 
     /// The input at this revision asked for a read policy that no output has covered yet.
@@ -240,6 +255,7 @@ impl Binding {
             retired_through: 0,
             read_floor: applied_revision,
             applied_revision,
+            connection_updates: Default::default(),
             replies: Default::default(),
             failed_pairs: Default::default(),
         }
@@ -715,6 +731,7 @@ impl RemoteRoom {
                 retired_through: 0,
                 read_floor: 0,
                 applied_revision: 0,
+                connection_updates: BTreeMap::new(),
                 replies: BTreeMap::new(),
                 failed_pairs: BTreeMap::new(),
             });
@@ -735,6 +752,7 @@ impl RemoteRoom {
             // Only a room that projected this session must wait for the next Sync.
             // Otherwise repeated departures can indefinitely postpone unrelated replies.
             binding.retired_through = binding.revision;
+            binding.connection_updates.remove(&session);
             if self.projection.as_ref().is_some_and(|p|
                 p.views.contains_key(&session) || p.relay_session_ids.contains(&session)) {
                 binding.invalidate_scope_at(binding.revision + 1);
@@ -772,6 +790,7 @@ impl RemoteRoom {
         let read_policy_current = binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
+        binding.connection_updates.retain(|_, update| *update > revision);
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
             next.advance_history(previous.last_message_seq);

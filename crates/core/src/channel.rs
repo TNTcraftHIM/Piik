@@ -80,6 +80,7 @@ pub(crate) struct HostAcceptance {
 pub(crate) enum HostSync {
     All,
     Endpoint(Uuid),
+    ConnectionRetired(Uuid),
     Retired,
 }
 
@@ -1426,16 +1427,12 @@ impl Channel {
     }
 
     pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
-        let disconnected = match cause {
-            HostSync::Endpoint(id) if self.identity.sessions[&id].connection.is_none() => Some(id),
-            _ => None,
-        };
         let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
             if !Self::host_online(&self.identity, room) { return false; }
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
-                HostSync::Endpoint(id) => {
+                HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) => {
                     let endpoint = &self.identity.sessions[&id];
                     room.writer_tracks(id, endpoint.user_id, self.service_transit)
                         || endpoint.helper_session_id.is_some_and(|app|
@@ -1447,15 +1444,11 @@ impl Channel {
         ids.into_iter()
             .filter_map(|id| {
                 let event = self.host_input(&id, HostAction::Sync, now).ok()?;
-                // A pending request could have planned a new lease on a pair
-                // that lost its proof when this participant disconnected.
-                let room = &self.remote[&id];
-                if invalidate_projection || disconnected.is_some_and(|peer|
-                    room.binding().is_some_and(Binding::request_pending)
-                        && room.planning_sessions(self.service_transit, None).contains(&peer))
-                {
-                    let binding = self.remote.get_mut(&id).unwrap().binding_mut().unwrap();
+                let binding = self.remote.get_mut(&id).unwrap().binding_mut().unwrap();
+                if invalidate_projection {
                     binding.invalidate_scope();
+                } else if let HostSync::ConnectionRetired(peer) = cause {
+                    binding.cover_connection_loss(peer);
                 }
                 Some(event)
             })
@@ -1541,6 +1534,7 @@ impl Channel {
         let projection = &output.projection;
         let room = &self.remote[id];
         if !binding.routes_covered_by(output.revision)
+            || binding.lost_confirmation(output.revision, projection, &self.transports, &self.identity)
             || binding.predates_departure(output.revision)
                 && projection.views.keys().chain(&projection.relay_session_ids)
                     .any(|s| !self.identity.sessions.contains_key(s))
