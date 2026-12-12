@@ -2,7 +2,7 @@ import { memberName, duplicateMemberNames } from "../member-name";
 import { BackButton, Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
-import { useProfileDirectory } from "../use-channel";
+import { useProfileAvatars, useProfileDirectory } from "../use-channel";
 import { can, type ChannelUser as User } from "../protocol";
 import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
@@ -73,7 +73,6 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   useEffect(() => {
     if (!active || !connected) return;
     if (directory.next === undefined) void directory.load();
-    else void channel.loadProfiles(directory.ids).catch(() => {});
   }, [active, query, connected]);
   const online = onlineUserIds(state);
   const sessionUsers = new Set(state?.sessions.map(session => session.userId) ?? []);
@@ -84,6 +83,8 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
     { label: t("channel.people.offline"), users: [] },
   ];
   const ids = new Set([...(listedUsers?.map(user => user.id) ?? []), ...directory.ids]);
+  useProfileAvatars(active && connected && (directory.next !== undefined || failed) ? [...ids] : undefined,
+    channel.profiles, channel.loadProfiles);
   // A new identity can sort before the last cursor while the panel is closed.
   const missingAfterLastPage = directory.next === null && ids.size < (state?.channel.userCount ?? 0);
   for (const id of ids) {

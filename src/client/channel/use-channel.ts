@@ -6,6 +6,16 @@ declare global {
   interface Window { __channelGate?: { session: ChannelSession; snapshot: () => ReturnType<ChannelSession["getSnapshot"]> } }
 }
 
+/** Directory pages include avatars. Visible rows from live summaries may be outside those pages. */
+export function useProfileAvatars(ids: readonly string[] | undefined, profiles: ChannelController["profiles"] | undefined,
+  loadProfiles: ChannelController["loadProfiles"] | undefined) {
+  useEffect(() => {
+    if (!ids || !profiles || !loadProfiles) return;
+    const missing = ids.filter(id => !profiles.has(id));
+    if (missing.length) void loadProfiles(missing).catch(() => {});
+  }, [ids, profiles, loadProfiles]);
+}
+
 const emptyDirectory: { ids: string[]; next?: string | null; status?: "loading" | "failed" } = { ids: [] };
 
 /** Replace the query object when its scope changes. The cursor is undefined until the first page succeeds. */

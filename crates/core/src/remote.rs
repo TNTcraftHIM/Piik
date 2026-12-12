@@ -120,6 +120,10 @@ impl Binding {
         revision == self.read_floor && !self.read_policy_current()
     }
 
+    pub(crate) fn retirement_needs_sync(&self) -> bool {
+        !self.routes_current() || self.applied_revision != self.revision
+    }
+
     /// A turn issued before a departure may have admitted that session for the first time.
     pub(crate) fn predates_departure(&self, revision: u64) -> bool {
         revision <= self.retired_through
@@ -832,6 +836,26 @@ impl RemoteRoom {
             sessions.insert(service.session_id);
         }
         sessions
+    }
+
+    pub(crate) fn hidden_private(&self) -> bool {
+        self.summary.hidden && self.summary.access == RoomAccess::Private
+    }
+
+    pub(crate) fn writer_grants(&self) -> Option<&[Uuid]> {
+        self.projection.as_ref()?.views.get(&self.binding.as_ref()?.session)?.members.as_deref()
+    }
+
+    // The writer still decides access. Include actors whose inputs are queued so
+    // a second turn cannot remove a session the preceding turn just admitted.
+    pub(crate) fn writer_tracks(&self, session: Uuid, user: Uuid, service: Option<ServiceEndpoint>) -> bool {
+        user == self.summary.creator_id
+            || service.is_some_and(|s| s.session_id == session)
+            || self.writer_grants().is_some_and(|users| users.contains(&user))
+            || self.projection.as_ref().and_then(|p| p.views.get(&session)).is_some_and(|view| view.reads())
+            || self.binding.as_ref().is_some_and(|binding| binding.replies.values().any(|owner| {
+                matches!(owner, ReplyOwner::Request { context, .. } if context.session_id == session)
+            }))
     }
 
     pub fn input(

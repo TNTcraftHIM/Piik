@@ -18,6 +18,7 @@ import { RTC_STATS_SAMPLE_MS } from "../../webrtc/stats";
 import "./channel-connections.css";
 import "./channel-room-controls.css";
 import { can } from "../protocol";
+import { useProfileAvatars } from "../use-channel";
 
 export function WatchConnectionStatus({ channel, watch }: { channel: Pick<ChannelController, "state" | "sessionId" | "watchPlayers">; watch: WatchActivity }) {
   const { t } = useCopy();
@@ -52,12 +53,13 @@ interface Observations {
 }
 
 /** Both kinds of media retain the shared four-group metric presentation. */
-export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, showEmpty = true, showGraph = true }: {
+export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, loadProfiles, showEmpty = true, showGraph = true }: {
   state: ChannelSnapshot; roomId: string; sessionId: string; topology: ChannelTopology | null;
-  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; showEmpty?: boolean; showGraph?: boolean;
+  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; loadProfiles?: ChannelController["loadProfiles"]; showEmpty?: boolean; showGraph?: boolean;
 }) {
   const { t } = useCopy();
   const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
+  useProfileAvatars(graph?.nodes.flatMap(node => node.kind === "person" && node.identity ? [node.identity] : []), profiles, loadProfiles);
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
   const limitation = rows.find(row => !row.detailOnly && row.direction === "send" && row.media === "video"
     && (row.metrics?.qualityLimitationReason === "cpu" || row.metrics?.qualityLimitationReason === "bandwidth"))
@@ -205,7 +207,7 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
     {available && observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
     {available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
-      showGraph={active} topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} showEmpty={!observation.unavailable.length} />}
+      showGraph={active} topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} loadProfiles={channel.loadProfiles} showEmpty={!observation.unavailable.length} />}
   </>;
 }, (prev, next) => !prev.active && !next.active && prev.roomId === next.roomId);
 

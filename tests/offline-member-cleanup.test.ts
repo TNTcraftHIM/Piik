@@ -179,13 +179,19 @@ describe("Offline-list directory cleanup", () => {
     } as unknown as ChannelController);
 
     try {
+      // The live row outside the first directory page needs an avatar only while the panel is open.
+      const member = makeChannel(false, 0);
+      const loadProfiles = vi.spyOn(member, "loadProfiles");
+      member.profiles = new Map(allProfiles.filter(user => user.id !== onlineId && user.id !== unlistedCreatorId).map(user => [user.id, user]));
+      member.queryProfiles = async () => ({ profiles: [allProfiles[0], allProfiles[2]], total: 3, nextCursor: offlineId });
+      const show = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
+        channel: member, roomId: "room-1", active, onBack: () => {},
+      })));
+      await show(false);
+      expect(loadProfiles).not.toHaveBeenCalled();
+      await show(true);
+      expect(loadProfiles).toHaveBeenCalledWith([onlineId]);
       // Non-manager sees no hide button on offline rows, and unlisted room creator does not appear in Offline.
-      await act(async () => {
-        root.render(createElement(ChannelPeople, {
-          channel: makeChannel(false, 0), roomId: "room-1", active: true, onBack: () => {},
-        }));
-        await Promise.resolve();
-      });
       expect(container.textContent).toContain("OfflineFriend");
       expect(container.textContent).not.toContain("HiddenCreator");
       expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);

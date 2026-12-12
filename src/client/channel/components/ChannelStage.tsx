@@ -450,9 +450,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
         previous && previous.length === next.length && previous.every((tile, index) =>
           tile.width === next[index].width && tile.height === next[index].height)
           ? previous : next);
-      // Keep the phone's scrolling picture column. A lone picture in a capped
-      // stage can fit as a complete tile with its measured footer.
-      if (parent.closest('[data-sidebars="phone"]') && !(capped && ratios.length === 1)) {
+      // A single phone picture fits with its footer. Multiple pictures scroll in one column.
+      if (ratios.length > 1 && parent.closest('[data-sidebars="phone"]')) {
         setColumns(1);
         updateTileSizes(ratios.map(ratio => ({ width, height: width / ratio })));
         return;

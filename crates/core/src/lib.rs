@@ -50,7 +50,7 @@ pub use room::RoomRuntime;
 #[cfg(feature = "sqlite")]
 pub use stored_room::{RoomBackup, StoredRoomHost};
 
-use channel::Channel;
+use channel::{Channel, HostSync};
 use host::{RequestContext, RoomReply};
 use identity::{Admission, PeerCapabilities};
 use serde_json::Value;
@@ -361,6 +361,14 @@ impl Authority {
         self.channel.standby_scope
     }
 
+    pub fn set_room_scoped_presence(&mut self, enabled: bool) {
+        self.channel.room_scoped_presence = enabled;
+    }
+
+    pub fn room_scoped_presence(&self) -> bool {
+        self.channel.room_scoped_presence
+    }
+
     pub fn set_transit_policy(&mut self, policy: host::TransitPolicy) {
         self.channel.transit_policy = policy;
     }
@@ -379,7 +387,7 @@ impl Authority {
         self.channel.service_transit = service.filter(|_| self.channel.transit_policy != host::TransitPolicy::default());
         self.channel.reconcile(now);
         let mut effects = Effects::default();
-        self.sync_hosts(&mut effects, true, now);
+        self.sync_hosts(&mut effects, HostSync::All, true, now);
         self.broadcast(None, &mut effects);
         effects
     }
@@ -452,8 +460,15 @@ impl Authority {
                 }
                 Ok(Some((target, event, delivery))) => {
                     effects.events.push((target, event));
-                    if matches!(delivery, channel::ConversationDelivery::AdvancedHistory) {
-                        self.broadcast(None, &mut effects);
+                    if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
+                        // Full snapshots carry the history head for every reader, even outside the room.
+                        self.publish_input_states(&mut effects);
+                        self.broadcast_state(|channel, session| {
+                            matches!(session.snapshot_form, SnapshotForm::Full)
+                                && channel.remote[&room_id].projection()
+                                    .and_then(|room| room.views.get(&session.id))
+                                    .is_some_and(RoomRecipient::reads)
+                        }, &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -473,9 +488,10 @@ impl Authority {
                     .clone()
                     .ok_or("invalid_request_id")
                     .and_then(|request_id| {
+                        let presence = if ids.is_none() { self.channel.presence(session_id) } else { None };
                         self.channel
                             .identity
-                            .profiles(ids.as_deref(), *after, query.as_deref())
+                            .profiles(ids.as_deref(), *after, query.as_deref(), presence.as_ref().map(|p| &p.users))
                             .map(|(profiles, total, next_cursor)| Event::Reply {
                                 request_id,
                                 room_id: None,
@@ -697,7 +713,7 @@ impl Authority {
                     self.deliver(recipient, event, &mut effects);
                 }
                 if sync_hosts {
-                    self.sync_hosts(&mut effects, false, now);
+                    self.sync_hosts(&mut effects, HostSync::Retired, false, now);
                 }
                 if outcome.broadcast {
                     self.broadcast(None, &mut effects);
@@ -725,7 +741,7 @@ impl Authority {
                 .identity
                 .disconnect(session_id, connection, now);
             self.channel.reconcile(now);
-            self.sync_hosts(&mut effects, false, now);
+            self.sync_hosts(&mut effects, HostSync::Endpoint(session_id), false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -753,7 +769,7 @@ impl Authority {
             self.room_reply(&room, reply, &mut effects);
         }
         if expired {
-            self.sync_hosts(&mut effects, false, now);
+            self.sync_hosts(&mut effects, HostSync::Retired, false, now);
         }
         if self.channel.retry_due_connections(now) || expired {
             self.broadcast(None, &mut effects);
@@ -845,7 +861,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, admitted.peer_transport_withdrawn, now);
+                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.peer_transport_withdrawn, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -880,8 +896,8 @@ impl Authority {
         ));
     }
 
-    fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool, now: u64) {
-        for (session, event) in self.channel.sync_hosts(invalidate_projection, now) {
+    fn sync_hosts(&mut self, effects: &mut Effects, cause: HostSync, invalidate_projection: bool, now: u64) {
+        for (session, event) in self.channel.sync_hosts(cause, invalidate_projection, now) {
             self.deliver(session, event, effects);
         }
     }

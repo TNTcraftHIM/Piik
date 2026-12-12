@@ -191,7 +191,10 @@ impl Identity {
         ids: Option<&[Uuid]>,
         after: Option<Uuid>,
         query: Option<&str>,
+        visible: Option<&BTreeSet<Uuid>>,
     ) -> Result<(Vec<crate::wire::UserInfo>, usize, Option<Uuid>), &'static str> {
+        // History, mentions and grants can name people outside today's directory.
+        // A lookup by existing ID returns profile data without online status.
         if let Some(ids) = ids {
             if ids.len() > PROFILE_PAGE_SIZE || after.is_some() || query.is_some() {
                 return Err("invalid_profile_query");
@@ -212,6 +215,7 @@ impl Identity {
         }
         let query = query.to_lowercase();
         let matches = |user: &&User| {
+            if visible.is_some_and(|ids| !ids.contains(&user.id)) { return false; }
             if query.is_empty() {
                 !user.unlisted
             } else {
@@ -233,7 +237,7 @@ impl Identity {
             .take(PROFILE_PAGE_SIZE)
             .map(User::profile)
             .collect();
-        let (has_more, total) = if query.is_empty() {
+        let (has_more, total) = if query.is_empty() && visible.is_none() {
             (page.next().is_some(), self.listed_user_count())
         } else {
             let remaining = page.count();

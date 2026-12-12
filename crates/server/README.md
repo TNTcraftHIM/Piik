@@ -81,6 +81,19 @@ A new Server channel with `invite_only` starts empty. With `ordinary` or
 Studio and Quiet corner. The channel's hosting mode assigns the host for rooms
 created in the page. Hosting determines where room settings and history are stored.
 
+### Member visibility
+
+For a public entry point with unrelated groups, set `PIIK_ROOM_SCOPED_PRESENCE=true`
+and `PIIK_STANDBY_SCOPE=room`. The first setting limits online status, directory
+pages and searches to people who share room access, including your own linked
+devices. A room manager can still see people granted access. Existing messages
+can look up their authors by ID without requesting their online status.
+
+This filter defaults to off. It applies while the saved channel uses
+`lightweight` hosting and the `invite_only` creation policy. A public room
+created by the channel owner can give everyone shared room access. Hiding a
+room from the directory alone does not hide channel membership.
+
 ### Peer preconnection
 
 Set `PIIK_STANDBY_SCOPE` at Server startup to choose when peers prepare

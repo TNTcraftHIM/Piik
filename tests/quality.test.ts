@@ -80,7 +80,8 @@ describe("realtime quality controls", () => {
     ]);
     expect(records[1].details).toMatchObject({ operationId: records[0].details.operationId, outcome: "failed", error: { name: "NotAllowedError", message: expect.stringContaining("permission denied loading") } });
     expect(records[3].details).toMatchObject({ operationId: records[2].details.operationId, outcome: "cancelled", error: { name: "AbortError" } });
-    expect(records[5].details).toMatchObject({ operationId: records[4].details.operationId, outcome: "applied", trackId: "captured-camera-track" });
+    expect(records[5].details).toMatchObject({ operationId: records[4].details.operationId, outcome: "applied", trackId: "captured-camera-track",
+      settings: { captureWidth: 1920, captureHeight: 1080, captureFramesPerSecond: 60 } });
     expect(JSON.stringify(records)).not.toMatch(/private-title|token=credential/);
   });
 
@@ -615,13 +616,20 @@ describe("realtime quality controls", () => {
 
   it("pauses and resumes the shared video and audio tracks together", () => {
     const { stream, videoTrack, audioTrack } = createVideoStream();
+    let enabled = true;
+    const write = vi.fn((value: boolean) => { enabled = value; });
+    Object.defineProperty(videoTrack, "enabled", { get: () => enabled, set: write });
 
+    setMediaPaused(stream, false);
+    setMediaPaused(stream, true);
+    audioTrack.enabled = true;
     setMediaPaused(stream, true);
     expect(videoTrack.enabled).toBe(false);
     expect(audioTrack.enabled).toBe(false);
     setMediaPaused(stream, false);
     expect(videoTrack.enabled).toBe(true);
     expect(audioTrack.enabled).toBe(true);
+    expect(write.mock.calls).toEqual([[false], [true]]);
   });
 });
 

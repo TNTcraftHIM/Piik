@@ -372,7 +372,7 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
         <ChannelShareControl channel={channel} roomId="friday" variant={shareVariant} disabled={false} onWatch={setWatchTarget}
           startAction={{ error: shareStart.error ?? undefined, clearError: shareStart.clearError,
             run: (_target, operation, onSuccess) => { void shareStart.run(operation, onSuccess); } }} /></header>
-      <ChannelConversation domainId={state.channel.id} selfUserId={channel.self?.id} roomId="friday" roomName={roomName} messages={channel.messagesByRoom.friday} users={state.users} profiles={channel.profiles} queryProfiles={channel.queryProfiles}
+      <ChannelConversation domainId={state.channel.id} directoryVersion={state.channel.directoryVersion} selfUserId={channel.self?.id} roomId="friday" roomName={roomName} messages={channel.messagesByRoom.friday} users={state.users} profiles={channel.profiles} queryProfiles={channel.queryProfiles} loadProfiles={channel.loadProfiles}
         authorized canSend sending={false} hidden={false} available attachments={channel.attachments} attachmentsAvailable
         history={{ hasMore: false, atLatest: true }} loadingHistory={false} onHistory={async () => {}} onLatest={async () => {}}
         interaction={channel.interactionsByRoom.get("friday") ?? null} onSend={onSend}

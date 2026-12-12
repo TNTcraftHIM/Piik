@@ -31,7 +31,7 @@ import { roomAddress, roomHash, selectedRoom } from "./navigation";
 import { RoomReadMarkers } from "./read-markers";
 import { historyProfileIds } from "./message-history";
 import { RoomHistory, type CompletedPage, type HistoryRefresh } from "./room-history";
-import { playerViewing, userProfile, type ParticipantViewing } from "./presentation";
+import { playerViewing, roomProfileIds, userProfile, type ParticipantViewing } from "./presentation";
 import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
@@ -51,7 +51,7 @@ import { playbackOutput } from "../media/playback-output";
 import { VoiceParticipation, type VoiceCapture } from "./voice-participation";
 import { debugError, debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
 import type { HostAudio } from "../media/host-audio";
-import { readPreferredQuality, savePreferredQuality, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { diagnosticCaptureSettings, readPreferredQuality, savePreferredQuality, screenVideoSettings, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { type ScreenPlaybackError } from "../media/viewer-playback";
 import { browserCaptureDevices } from "../media/capture-devices";
 import type { RoomInteractionSession, RoomInteraction } from "../lib/room-interactions";
@@ -646,6 +646,13 @@ export class ChannelSession {
           processingRequested: this.view.voiceInput.voiceProcessing, strongerSuppressionRequested: !!this.view.voiceInput.strongerSuppression,
           transmission: this.view.voiceTransmission.mode, listeningVolume: this.view.listeningVolume,
           outputSelection: playbackOutput.selected ? "explicit" : "default", outputFailed: playbackOutput.failed },
+        browserCaptures: [...this.stages].flatMap(([roomId, stage]) => [...stage.screens.values()].flatMap(share => {
+          const capture = share.browser, track = capture?.stream.getVideoTracks()[0];
+          if (!capture || !track) return [];
+          return [{ roomId, publicationId: share.id, trackId: track.id, admitted: capture.admitted,
+            paused: !track.enabled, muted: track.muted, state: track.readyState,
+            initialSettings: capture.initialSettings, settings: diagnosticCaptureSettings(track) }];
+        })),
         voiceCaptures: [...this.voiceCaptures].map(([publicationId, capture]) => ({
           publicationId, roomId: capture.roomId, admitted: capture.admitted,
           tracks: capture.stream.getAudioTracks().map(track => ({ trackId: track.id, enabled: track.enabled, muted: track.muted, state: track.readyState })),
@@ -985,6 +992,13 @@ export class ChannelSession {
     }
     for (const stage of this.stages.values()) stage.reconcileWatches(this.roomSnapshot, previous, restoring);
     const visible = this.projectActivity(state);
+    // The channel can route an unpublish only once the writer has projected its ID.
+    if (!restoring && previous && visible.publications.length !== state.publications.length) {
+      for (const { id, sessionId: owner } of state.publications) {
+        if (owner === sessionId && !visible.publications.some(p => p.id === id) && !previous.publications.some(p => p.id === id))
+          this.write({ type: "unpublish", publicationId: id });
+      }
+    }
     const sameChannel = !previous || previous.channel.id === state.channel.id;
     if (!sameChannel) this.clearReadings();
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
@@ -1069,7 +1083,7 @@ export class ChannelSession {
       });
     }
     const historyProfiles = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
-    void this.loadProfiles([...state.users.map(user => user.id), ...historyProfiles]).catch(() => {});
+    void this.loadProfiles([...roomProfileIds(visible, sessionId), ...historyProfiles]).catch(() => {});
     if (refreshHelper) this.syncAppHelper();
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
@@ -3037,7 +3051,16 @@ export class ChannelSession {
 
   async publish(kind: "screen" | "voice", roomId: string, stream: MediaStream, { microphone, audio, profile, codec, camera, source, publicationId, signal, keepOnFailure }: { keepOnFailure?: () => boolean; signal?: AbortSignal; microphone?: MicrophoneInput; audio?: HostAudio; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; camera?: boolean; source?: ScreenSource; publicationId?: string } = {}): Promise<string> {
     const id = publicationId ?? crypto.randomUUID();
-    if (kind === "screen") return this.stage(roomId).admitBrowser(id, this.screenDefaults(profile), stream, { audio, camera, codec, source, signal });
+    const failed = (error: unknown): never => {
+      // The writer may have published before its reply was lost. A replacement keeps its own lease.
+      if (error instanceof Error && (error.message === "request_timeout" || error.message === "unknown_outcome")
+        && !keepOnFailure && !this.media.hasLocal(id) && this.hasRetainedPublication(roomId, id, kind)) {
+        this.send({ type: "unpublish", publicationId: id });
+        this.refreshActivity();
+      }
+      throw error;
+    };
+    if (kind === "screen") return this.stage(roomId).admitBrowser(id, this.screenDefaults(profile), stream, { audio, camera, codec, source, signal }).catch(failed);
     const capture: VoiceCapture = { roomId, stream, microphone, admitted: false };
     this.voiceCaptures.set(id, capture);
     this.media.setLocal(id, stream);
@@ -3062,7 +3085,7 @@ export class ChannelSession {
           this.media.takeLocal(id);
         } else this.retireVoiceCapture(id);
       }
-      throw error;
+      return failed(error);
     }
   }
 
@@ -3198,6 +3221,7 @@ export class ChannelSession {
       throw error;
     } finally {
       stage.finishSelection(selection);
+      if (!stage.screens.has(share.id)) this.refreshActivity();
     }
   }, false);
   private retireWatchPlayer(id: string, reason?: string): void { this.watchStage(id)?.retireWatch(id, reason); }

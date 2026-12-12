@@ -14,6 +14,7 @@ import type { CopyKey } from "../ui/copy";
 import { displayMediaOptions } from "./audio-capture";
 import { debugOperation } from "../lib/debug";
 import { debugTrack } from "../lib/debug-webrtc";
+import { captureMetrics } from "../webrtc/stats";
 import { applySenderCaptureConstraints, senderCaptureTrack } from "./sender-video-track";
 import { cameraCaptureConstraints } from "./capture-devices";
 import { acquireMediaStream, acquireUserMedia } from "./capture-stream";
@@ -230,6 +231,11 @@ function captureConstraints(profile: VideoCeiling): MediaTrackConstraints {
   };
 }
 
+export function diagnosticCaptureSettings(track: MediaStreamTrack | undefined) {
+  try { return track ? captureMetrics(track) : null; }
+  catch { return null; }
+}
+
 export async function captureDisplay(profile: QualityProfile, signal?: AbortSignal, excludeSystemAudio = false): Promise<MediaStream> {
   const complete = debugOperation("capture", "display", { requested: captureConstraints(profile) });
   let stream: MediaStream;
@@ -251,7 +257,8 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
   for (const audioTrack of stream.getAudioTracks()) {
     audioTrack.contentHint = "music";
   }
-  complete("applied", { audio: stream.getAudioTracks().length > 0, trackId: stream.getVideoTracks()[0]?.id });
+  const video = stream.getVideoTracks()[0];
+  complete("applied", { audio: stream.getAudioTracks().length > 0, trackId: video?.id, settings: diagnosticCaptureSettings(video) });
   for (const track of stream.getTracks()) {
     debugTrack(track, { event: "started" });
     for (const event of ["mute", "unmute", "ended"]) track.addEventListener(event, () => debugTrack(track, { event }));
@@ -273,7 +280,7 @@ export async function captureBrowserSource(profile: QualityProfile, source: Brow
       throw new Error("Camera capture produced no live video track");
     }
     track.contentHint = "motion";
-    complete("applied", { trackId: track.id });
+    complete("applied", { trackId: track.id, settings: diagnosticCaptureSettings(track) });
     return stream;
   } catch (error) {
     complete(signal?.aborted || error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
@@ -322,6 +329,7 @@ function videoTrackOwnsCaptureConstraints(track: MediaStreamTrack): boolean {
 export function setMediaPaused(stream: MediaStream, paused: boolean): void {
   if (!stream.getVideoTracks()[0]) return;
   for (const track of stream.getTracks()) {
+    if (track.enabled === !paused) continue;
     track.enabled = !paused;
     debugTrack(track, { event: "pause", paused });
   }

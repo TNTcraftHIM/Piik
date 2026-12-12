@@ -792,27 +792,20 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     let request = |packet| {
         Request::parse(&json!({"type":"conversation","packet":packet}).to_string()).unwrap()
     };
-    let forwarding = dispatch_request(&domain, reader.id, request(history.clone()));
-    tokio::pin!(forwarding);
-    assert!(forwarding.as_mut().now_or_never().is_none());
+    assert!(dispatch_request(&domain, reader.id, request(history.clone())).now_or_never().is_some());
     let expiry = host.drain();
     assert!(expiry.iter().any(|event| event["type"] == "host_input"));
     assert!(expiry.iter().any(|event| event["type"] == "state"));
     assert_eq!(expiry.last().unwrap()["type"], "conversation");
     assert!(observer.drain().iter().any(|event| event["type"] == "state"));
-    assert!(forwarding.as_mut().now_or_never().is_none());
     reader.drain();
-    forwarding.await;
 
-    let response = dispatch_request(&domain, host.id, request(confirmation));
-    tokio::pin!(response);
-    assert!(response.as_mut().now_or_never().is_none());
+    assert!(dispatch_request(&domain, host.id, request(confirmation)).now_or_never().is_some());
     assert!(!*closing.borrow());
     host.drain();
     let update = dispatch_request(&domain, observer.id, Request::parse(
         &json!({"type":"set_profile","avatar":null,"name":"Updated"}).to_string()).unwrap());
-    tokio::pin!(update);
-    assert!(update.as_mut().now_or_never().is_none());
+    assert!(update.now_or_never().is_some());
     let names: Vec<_> = observer.take_events().into_iter().filter_map(|event| match event {
         Event::State { state } => state.users.into_iter().find(|user| user.id == observer.user).map(|user| user.name),
         _ => None,
@@ -827,8 +820,6 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     assert!(host.take_events().is_empty());
     assert!(reader.drain().iter().any(|event| event["type"] == "conversation"
         && event["packet"]["requestId"] == "history" && event["packet"]["record"]["type"] == "history_page"));
-    response.await;
-    update.await;
 }
 
 #[test]
@@ -2107,8 +2098,11 @@ async fn room_creation_attempt_and_written_reply_reach_diagnostic_export() {
             loop {
                 if let Event::Reply { request_id, result, .. } = event(&mut socket).await {
                     if request_id == request {
-                        assert!(matches!(result, ReplyResult::RoomCreated { .. }));
-                        break;
+                        match result {
+                            ReplyResult::RoomCreated { .. } => break,
+                            ReplyResult::Error { code } => panic!("{mode:?} creation rejected: {code}"),
+                            _ => panic!("{mode:?} creation did not return a room"),
+                        }
                     }
                 }
             }
@@ -4080,6 +4074,7 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
             }
         };
         let (_, id) = tokio::join!(reading, writer);
+        events.extend(owner.drain());
         let snapshots: Vec<_> = events.iter()
             .filter(|event| event["type"] == "state")
             .map(|event| event["state"]["channel"]["managedRoomIds"].as_array().cloned().unwrap_or_default())
@@ -4314,8 +4309,7 @@ fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
     };
     let ordered: Vec<_> = turn.events.iter().filter(|(id, _)| *id == writer.id)
         .map(|(_, event)| ordered_event(event)).collect();
-    let delivery = hub.apply(turn);
-    assert!(delivery.wait().now_or_never().is_some());
+    hub.apply(turn);
     let actual = writer.take_events();
     assert_eq!(expected, 65);
     assert_eq!(actual.iter().map(ordered_event).collect::<Vec<_>>(), ordered);
@@ -4324,7 +4318,7 @@ fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
 }
 
 #[tokio::test]
-async fn profile_turn_preserves_a_pending_notification_after_author_progresses() {
+async fn queued_profile_reply_does_not_block_the_next_command_or_overtake_its_state() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
     let (mut author, mut guest, mut observer) = {
@@ -4344,16 +4338,38 @@ async fn profile_turn_preserves_a_pending_notification_after_author_progresses()
             json!({"type":"profiles","requestId":"after-edit"}),
         ] { dispatch_request(&domain, author_id, request(command)).await; }
     };
-    tokio::pin!(submits);
-    assert!(submits.as_mut().now_or_never().is_none());
+    // No socket is draining. Both commands must still commit in order.
+    assert!(submits.now_or_never().is_some());
     assert!(observer.drain().iter().any(|v| v["type"] == "state"));
-    assert!(author.drain().iter().any(|v| v["requestId"] == "edit"));
-    assert!(submits.as_mut().now_or_never().is_none());
-    assert!(author.drain().iter().any(|v| v["requestId"] == "after-edit" && v["result"]["type"] == "profiles"));
-    assert!(submits.as_mut().now_or_never().is_some());
+    let events = author.drain();
+    let state = events.iter().position(|v| v["type"] == "state").unwrap();
+    let edit = events.iter().position(|v| v["requestId"] == "edit").unwrap();
+    let read = events.iter().position(|v| v["requestId"] == "after-edit" && v["result"]["type"] == "profiles").unwrap();
+    assert!(state < edit && edit < read);
     let retained = guest.drain();
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0]["type"], "state");
+}
+
+#[test]
+fn unchanged_room_scoped_presence_does_not_queue_channel_churn() {
+    let dir = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        dir.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::InviteOnly, Some(HostingMode::Lightweight),
+    ).unwrap();
+    domain.set_room_scoped_presence(true);
+    domain.set_standby_scope(piik_core::StandbyScope::Room);
+    let mut hub = domain.hub.lock().unwrap();
+    let mut host = Endpoint::join(&mut hub, "invite");
+    let _first = Endpoint::join(&mut hub, "invite");
+    host.drain();
+    let _second = Endpoint::join(&mut hub, "invite");
+    assert!(host.drain().is_empty());
+    host.request(&mut hub, json!({"type":"set_profile","name":"Updated","requestId":"changed"}));
+    let events = host.drain();
+    assert_eq!(events[0]["state"]["users"][0]["name"], "Updated");
+    assert_eq!(events[1]["requestId"], "changed");
 }
 
 #[test]
@@ -4369,18 +4385,14 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let (mut slow, mut slow_queue) = client();
     let (mut healthy, mut healthy_queue) = client();
     for peer in [&mut slow, &mut healthy] {
-        assert!(peer.enqueue(vec![event(), event()], false, None).wait().now_or_never().is_some());
+        peer.enqueue(vec![event(), event()], None);
     }
     let in_flight = slow_queue.try_recv().unwrap();
     drop(healthy_queue.try_recv().unwrap());
-    slow.enqueue(vec![event()], false, None);
-    let own = healthy.enqueue(vec![event()], true, None);
+    slow.enqueue(vec![event()], None);
+    healthy.enqueue(vec![event()], None);
     assert!(*slow.close.borrow() && !*healthy.close.borrow());
-    let mut wait = Box::pin(own.wait());
-    assert!(wait.as_mut().now_or_never().is_none());
-    let batch = healthy_queue.try_recv().unwrap();
-    batch.received.unwrap().send(()).unwrap();
-    assert!(wait.as_mut().now_or_never().is_some());
+    assert_eq!(healthy_queue.try_recv().unwrap().frames.len(), 1);
     assert_eq!(slow.budget.available_permits(), 0);
     drop(in_flight);
     assert_eq!(slow.budget.available_permits(), 2 * size);

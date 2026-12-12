@@ -699,6 +699,7 @@ impl Channel {
             .collect();
         let peer_standby = self.transit_policy != TransitPolicy::uniform(TransitMode::Required);
         let channel_standby = peer_standby && self.standby_scope == StandbyScope::Channel;
+        let prepare_alternatives = self.standby_scope != StandbyScope::Activity;
         let both_online = |(a, b): Pair| online.contains(&a) && online.contains(&b);
         if channel_standby {
             discovery.retain_existing(both_online, Interest::Channel, &mut plan);
@@ -772,7 +773,11 @@ impl Channel {
                 &mut self.repairs,
                 &mut plan,
             );
-            discovery.ordinary(&scope, &graph, &demand, &mut plan);
+            // Anticipatory bridges need standby retention. Without it, confirming
+            // an unused bridge drops it and immediately exposes the same gap.
+            if prepare_alternatives {
+                discovery.ordinary(&scope, &graph, &demand, &mut plan);
+            }
         }
         if peer_standby {
             let eligible = |edge: &DiscoveryEdge| discovery.current(edge) && both_online(edge.endpoints);
@@ -820,7 +825,7 @@ impl Channel {
             ))
         });
         for (direct, missing, segments) in plan.spare {
-            if self.transports.pending(&direct)
+            if prepare_alternatives && self.transports.pending(&direct)
                 && !self.transports.has_pair(missing.endpoints)
                 && segments.iter().all(|&key| self.transports.is_confirmed(key, &self.identity))
             {

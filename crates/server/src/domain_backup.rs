@@ -297,12 +297,9 @@ pub(super) async fn create_copy(
                 Json(serde_json::json!({ "error": code.reason(), "roomId": room_id })),
             )),
             Ok(Err(code)) => {
-                let delivery = {
-                    let mut hub = domain.hub.lock().unwrap();
-                    let effects = hub.authority.cancel_hosted_creation(&creation);
-                    hub.apply(effects)
-                };
-                delivery.wait().await;
+                let mut hub = domain.hub.lock().unwrap();
+                let effects = hub.authority.cancel_hosted_creation(&creation);
+                hub.apply(effects);
                 Err(creation_error(code.reason()))
             }
             Err(_) => Err((

@@ -2,7 +2,7 @@ import { CaptureQualityRollbackError, type ChannelMedia } from "./media";
 import type { AppPage, ChannelApp } from "./app-link";
 import type { NativeCaptureTarget, EncodingExecution } from "../native/wire";
 import { HostAudio, type CommentaryInput } from "../media/host-audio";
-import { captureBrowserSource, setMediaPaused, screenVideoSettings, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
+import { captureBrowserSource, diagnosticCaptureSettings, setMediaPaused, screenVideoSettings, screenContentHint, type BrowserCaptureSource, screenAudioBitrate, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { switchableCodecPreferences, automaticVideoCodecPreference, isBetterVideoCodec, manualVideoCodecPreference, pagePicksFloor, sendableBetterVideoCodecs, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
@@ -92,6 +92,7 @@ interface ActiveSourceSelection extends SourceSelection {
 export interface BrowserPublication {
   admitted: boolean;
   stream: MediaStream;
+  initialSettings: ReturnType<typeof diagnosticCaptureSettings>;
   audio?: HostAudio;
   camera?: boolean;
   source?: ScreenSource;
@@ -602,7 +603,8 @@ export class Stage {
     const existing = this.screens.get(id);
     const share = existing ?? makeScreen(id, this.allocateOrder(), defaults);
     if (!existing) this.restoreScreen(share);
-    const record: BrowserPublication = { stream, audio, camera, source, admitted: false };
+    const record: BrowserPublication = { stream, audio, camera, source, admitted: false,
+      initialSettings: diagnosticCaptureSettings(stream.getVideoTracks()[0]) };
     share.browser = record;
     try {
       this.capture.media.setLocal(id, stream, defaults.profile, codec);
@@ -643,7 +645,8 @@ export class Stage {
     const stream = retainedAudio ? retainedAudio.attach(candidate.stream, source)
       : audio.output(share.volume.muted ? 0 : share.volume.level);
     const paused = share.paused = (previous ? share.paused : undefined) ?? confirmedPause;
-    const record = { stream, audio, camera: source === "camera", source: candidate.metadata, admitted: true };
+    const record = { stream, audio, camera: source === "camera", source: candidate.metadata, admitted: true,
+      initialSettings: diagnosticCaptureSettings(stream.getVideoTracks()[0]) };
     pauseBrowserTracks(record, paused);
     share.browser = record;
     this.capture.media.setLocal(share.id, stream, share.profile, candidate.codec, paused);
