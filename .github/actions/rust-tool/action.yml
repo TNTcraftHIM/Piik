@@ -19,7 +19,8 @@ runs:
         esac
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@v5
+    # Finish the cache operation here: an older release checkout may not contain this action.
+    - uses: actions/cache/restore@v5
       id: cache
       with:
         path: ${{ runner.temp }}/${{ inputs.tool }}/bin
@@ -39,5 +40,13 @@ runs:
           unset CARGO_TARGET_DIR
           cargo +1.91.0 install "${args[@]}" --version "$VERSION" --locked --bin "$TOOL" --root "$root"
         fi
-        [[ "$("$root/bin/$TOOL" --version)" == "$TOOL $VERSION" ]]
-        echo "$root/bin" >> "$GITHUB_PATH"
+        installed="$("$root/bin/$TOOL" --version)"
+        [[ "${installed%$'\r'}" == "$TOOL $VERSION" ]]
+        bin="$root/bin"
+        if [[ "$RUNNER_OS" == Windows ]]; then bin="$(cygpath -w "$bin")"; fi
+        echo "$bin" >> "$GITHUB_PATH"
+    - uses: actions/cache/save@v5
+      if: steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.temp }}/${{ inputs.tool }}/bin
+        key: ${{ steps.cache.outputs.cache-primary-key }}
