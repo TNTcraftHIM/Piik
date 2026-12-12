@@ -238,7 +238,8 @@ test.each(["other channel", "launcher", "owned channel"])("My channels confirms 
     return node;
   });
   vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
-  vi.stubGlobal("location", new URL("http://127.0.0.1:39721/app?bookmarks=1#piik-app=1&site=https%3A%2F%2Factive.example"));
+  const returning = destination === "launcher";
+  vi.stubGlobal("location", new URL(`http://127.0.0.1:39721/app?bookmarks=1#piik-app=1&${returning ? "address" : "site"}=https%3A%2F%2Factive.example`));
   const bookmark = { id: "1", name: "Other", origin: "https://other.example" };
   const fetchLauncher = vi.fn()
     .mockResolvedValueOnce(Response.json({ bookmarks: [bookmark] }))
@@ -252,7 +253,13 @@ test.each(["other channel", "launcher", "owned channel"])("My channels confirms 
       ownedSites: destination === "owned channel" ? ["https://active.example"] : [], busy: false,
       onApprove: change, onRevoke: change, onStartup: change,
     })));
-    const returning = destination === "launcher";
+    if (returning) {
+      expect(container.textContent).not.toContain("Return to launcher");
+      await act(() => {
+        location.hash = "piik-app=1&site=https%3A%2F%2Factive.example";
+        events.dispatchEvent(new Event("hashchange"));
+      });
+    }
     const buttons = Array.from(container.getElementsByTagName("button"));
     const back = buttons.find(button => button.textContent === "Return to launcher");
     expect(!!back).toBe(returning);

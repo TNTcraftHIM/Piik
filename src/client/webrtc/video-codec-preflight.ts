@@ -1,3 +1,4 @@
+import { cloneSenderVideoTrack, stopSenderVideoTrack } from "../media/sender-video-track";
 import {
   applyVideoCodecPreference,
   manualVideoCodecPreference,
@@ -30,8 +31,8 @@ export async function preferredVideoCodecForTrack(track: MediaStreamTrack, signa
   try {
     if (signal.aborted) throw new DOMException("Codec selection cancelled", "AbortError");
     if (!live()) return "vp8";
-    clone = track.clone();
-    if (contentHint) clone.contentHint = contentHint;
+    // Even a short probe can shrink the shared display capture after its sender closes.
+    clone = cloneSenderVideoTrack(track, contentHint ?? track.contentHint, () => stop(new Error("Codec probe input ended")));
     sender = new RTCPeerConnection({ iceServers: [] });
     receiver = new RTCPeerConnection({ iceServers: [] });
     const transceiver = sender.addTransceiver(clone, { direction: "sendonly" });
@@ -62,6 +63,7 @@ export async function preferredVideoCodecForTrack(track: MediaStreamTrack, signa
     signal.removeEventListener("abort", abort);
     if (sender) sender.onicegatheringstatechange = null;
     if (receiver) receiver.onicegatheringstatechange = null;
-    sender?.close(); receiver?.close(); clone?.stop();
+    sender?.close(); receiver?.close();
+    if (clone) stopSenderVideoTrack(clone);
   }
 }

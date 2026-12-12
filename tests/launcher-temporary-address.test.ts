@@ -222,7 +222,8 @@ test.each([true, false])("the address window matches the requested site to the r
   const page = new URL("http://127.0.0.1:39731/app");
   page.searchParams.set("bookmarks", "1");
   page.hash = new URLSearchParams({ address: matches ? localSite : "https://friend.example" }).toString();
-  Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const events = new EventTarget();
+  Object.assign(window, { location: page, addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
   vi.stubGlobal("location", page);
   const fetch = vi.fn(async (url: RequestInfo | URL) => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : {
     sites: ["https://friend.example"], startupSite: "", localSite, siteAddress: localSite,
@@ -243,6 +244,12 @@ test.each([true, false])("the address window matches the requested site to the r
       expect(content).not.toContain(origin);
       expect(content).not.toContain(t("en", "client.launch.address.replace"));
     }
+    await act(() => {
+      page.hash = new URLSearchParams({ site: matches ? localSite : "https://friend.example" }).toString();
+      events.dispatchEvent(new Event("hashchange"));
+    });
+    expect(dom.container.textContent).toContain(t("en", "client.sites.current"));
+    expect(dom.container.textContent).not.toContain(t("en", "client.launch.publicAddress"));
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/app-launcher", "/api/app-launcher/bookmarks"]);
   } finally {
     await act(() => dom.root.unmount());

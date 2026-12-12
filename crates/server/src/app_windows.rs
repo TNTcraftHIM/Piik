@@ -284,7 +284,7 @@ enum ServiceEvent {
     Fullscreen(bool),
     Caption(WindowId, WindowAction),
     CaptionReady(WindowId),
-    CaptionScale(WindowId, f64),
+    CaptionScale(WindowId),
     Tray(tray::Event),
     ShareWatchPage(WindowId),
     OpenBookmarks { window: WindowId, address: bool },
@@ -647,7 +647,7 @@ impl WorkspaceOrigins {
         if url::Url::parse(address).is_ok_and(|page| {
             self.launcher.as_ref() == Some(&page.origin()) && page.path() == "/app"
                 && page.query_pairs().any(|(key, _)| key == "bookmarks")
-                && page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
+                && shows_bookmark_address(&page)
         }) {
             return MainNewWindow::OpenBookmarksAddress;
         }
@@ -657,6 +657,16 @@ impl WorkspaceOrigins {
     fn main_new_window(&self, address: &str) -> MainNewWindow {
         self.main_new_window_with(address, open_external_url)
     }
+}
+
+fn shows_bookmark_address(page: &url::Url) -> bool {
+    page.fragment().is_some_and(|hash| url::form_urlencoded::parse(hash.as_bytes()).any(|(key, _)| key == "address"))
+}
+
+// The list consumes its initial site fragment. Focusing it again must not reload a draft.
+fn navigate_bookmarks(current: &str, target: &url::Url) -> bool {
+    current != target.as_str() && (shows_bookmark_address(target)
+        || url::Url::parse(current).is_ok_and(|page| shows_bookmark_address(&page)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -717,6 +727,20 @@ fn pending_site_keeps_current_local_overlay_until_commit() {
     assert!(origins.local_channel_document(local.as_str()));
     assert!(origins.commit_opening(Some(&next.origin())));
     assert!(!origins.local_channel_document(local.as_str()));
+}
+
+#[cfg(test)]
+#[test]
+fn bookmarks_switch_in_and_out_of_address_details_without_reloading_the_list() {
+    let list = url::Url::parse("http://127.0.0.1:19883/app?bookmarks=1#piik-app=1&site=https%3A%2F%2Fchannel.example").unwrap();
+    let mut address = list.clone();
+    address.set_fragment(Some("piik-app=1&address=https%3A%2F%2Fchannel.example"));
+    let mut consumed = list.clone();
+    consumed.set_fragment(None);
+    assert!(navigate_bookmarks(consumed.as_str(), &address));
+    assert!(navigate_bookmarks(address.as_str(), &list));
+    assert!(!navigate_bookmarks(address.as_str(), &address));
+    assert!(!navigate_bookmarks(consumed.as_str(), &list));
 }
 
 #[cfg(test)]
@@ -1060,7 +1084,6 @@ struct MainWindow {
     receipts: Rc<download::ReceiptBook>,
     document: Rc<std::cell::Cell<u64>>,
     caption: caption::Caption,
-    caption_scale: std::cell::Cell<Option<f64>>,
     content: WebView,
     window: Rc<Window>,
 }
@@ -1214,7 +1237,6 @@ impl MainWindow {
         let result = Self {
             receipts, document, origins,
             caption,
-            caption_scale: std::cell::Cell::new(None),
             content,
             window,
         };
@@ -1229,8 +1251,7 @@ impl MainWindow {
     }
 
     fn position_caption(&self, controls: &WindowControls, slot: Option<[f64; 2]>) {
-        // WebView2's CSS scale can include Windows text scaling in addition to HWND DPI.
-        let scale = self.caption_scale.get().unwrap_or_else(|| self.window.scale_factor());
+        let scale = self.caption.scale(&self.window);
         let size = self.window.inner_size().to_logical::<f64>(scale);
         // Loading and the runtime's network-error page have no shared header.
         // Keep window controls reachable there without introducing another band.
@@ -1671,12 +1692,6 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::CaptionScale(id, scale)) => {
-                if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
-                    main.caption_scale.set(Some(scale));
-                    main.position_caption(&controls, slot);
-                }
-            }
             Event::UserEvent(ServiceEvent::CaptionReady(id)) => {
                 if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
                     main.caption.ready(&theme, language);
@@ -1694,7 +1709,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     child.window.set_title(&title); child.caption.title(&title);
                 }
             }
-            Event::WindowEvent {
+            Event::UserEvent(ServiceEvent::CaptionScale(window_id)) | Event::WindowEvent {
                 event: WindowEvent::Resized(_),
                 window_id,
                 ..
@@ -1721,7 +1736,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     .caption.view
                     .evaluate_script(&format!("window.updateMaximized({})", owner.is_maximized()));
             }
-            Event::WindowEvent { event: WindowEvent::Resized(_), window_id, .. } => {
+            Event::UserEvent(ServiceEvent::CaptionScale(window_id)) | Event::WindowEvent { event: WindowEvent::Resized(_), window_id, .. } => {
                 if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == window_id) {
                     child.layout(&controls);
                 } else { pages.resize(window_id, &controls); }
@@ -1785,7 +1800,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         }
                         launcher.set_fragment(Some(&fragment.finish()));
                         if let Some(open) = popups.borrow().iter().find(|popup| Some(popup.window.id()) == bookmarks_window) {
-                            if address && open.content.url()? != launcher.as_str() {
+                            if navigate_bookmarks(&open.content.url()?, &launcher) {
                                 open.content.load_url(launcher.as_str())?;
                             }
                             open.window.set_visible(true);

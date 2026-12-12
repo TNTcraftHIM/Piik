@@ -85,7 +85,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   useLayoutEffect(() => {
     if (addressEntry && !detail && automatic && temporaryAddress) {
       edit(addressEntry.origin, true);
-    }
+    } else if (!addressEntry && detail?.fromAddress) back();
   }, [addressEntry?.origin, localSite, Boolean(temporaryAddress)]);
   useLayoutEffect(() => {
     if (detail || addressEntry) {
