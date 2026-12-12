@@ -4,7 +4,7 @@ The SDK lets a Node.js process join a Piik site as an ordinary participant.
 The package uses the Piik product version and includes its Core WASM and
 JavaScript adapter. The package API is experimental and may change in any
 release; its participant wire follows the product's
-[compatibility promise](../../../docs/standards/versioning.md#public-compatibility-promise).
+[compatibility promise](https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/versioning.md#public-compatibility-promise).
 
 For stable 3.0 and later, download the versioned SDK tarball from the Piik
 release assets and verify its SHA-256 against the release notes. Install it

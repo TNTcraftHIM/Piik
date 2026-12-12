@@ -216,6 +216,9 @@ Delivery readiness and published 2.x verification have separate records.
   Windows reopened beta.149 data with the same ports and browser profiles.
   The room identifier, creator, password policy, guest authorization and first
   message survived. The returning guest read the old and new messages.
+  A beta.149 launcher tab in Chrome 160 stayed open across replacement with
+  beta.150 on the same port. On focus the existing page read the new version,
+  saved a default nickname and the new App retained it across another restart.
   The Linux x64 Server archives from beta.149 and beta.150 ran in turn on the
   same data directory. The channel, owner, three room IDs and creators, and
   private room policy survived. An admitted guest returned without a password,

@@ -13,14 +13,11 @@ export type MediaClearResult = z.infer<typeof mediaClearResult>;
 const nativeRoomOpenReasonSchema = z.enum(["in_use", "ambiguous", "installation_mismatch"]);
 export type NativeRoomOpenReason = z.infer<typeof nativeRoomOpenReasonSchema>;
 
-const unavailableRoomSchema = z.object({ roomId: roomSchema.shape.id, reason: nativeRoomOpenReasonSchema });
-const unavailableRoomsSchema = z.array(z.union([
-  unavailableRoomSchema,
-  z.object({
-    roomId: roomSchema.shape.id,
-    reason: z.string().min(1).refine(reason => !Object.hasOwn(nativeRoomOpenReasonSchema.enum, reason)),
-  }).transform(() => null),
-])).transform(rooms => rooms.filter(room => room !== null));
+// The reason is descriptive. Even a future reason still identifies the writer's room.
+const unavailableRoomsSchema = z.array(z.object({
+  roomId: roomSchema.shape.id,
+  reason: z.string().min(1).transform(reason => nativeRoomOpenReasonSchema.safeParse(reason).data),
+}));
 
 const descriptionSchema = z.object({
   sessionId: z.uuid(),

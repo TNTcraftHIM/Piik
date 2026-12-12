@@ -2958,6 +2958,30 @@ async fn member_restores_history_after_hosted_registration_refuses_another_insta
 }
 
 #[tokio::test]
+async fn room_location_distinguishes_an_absent_service_from_a_stopped_writer() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(domain.clone().serve(listener, Router::new(), async { let _ = stopped.await; }));
+    let (mut owner, _, _, credential) = connect_with_credential(address, "owner", "Owner").await;
+    let path = "/channel/hosting?room=first";
+    let (status, body) = room_backup_http(address, path, &credential, None).await;
+    assert_eq!(status, 404);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["error"], "hosting_not_configured");
+    let (writer, service) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    drop(service);
+    let (status, body) = room_backup_http(address, path, &credential, None).await;
+    assert_eq!(status, 503);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["error"], "hosting_unavailable");
+    owner.close(None).await.unwrap();
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     use piik_core::{backup::HistoryRow, history::StoredMessage, RoomBackup};
     use piik_native::backup::{self, StagedBackup};

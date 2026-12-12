@@ -969,7 +969,7 @@ test.each([["paused", 10], ["ended", 10], ["waiting", 10], ["playing", 12]] as c
     } finally { player.close(); }
   });
 
-test.each(['resolve', 'reject'] as const)('source retirement freezes the owned clock across a pending page read (%s)', async completion => {
+test.each(['resolve', 'reject', 'volumechange'] as const)('source retirement freezes the owned clock across a pending page read (%s)', async completion => {
   vi.useFakeTimers();
   let now = 0, changed: (event: WatchMediaEvent) => void = () => {};
   vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -982,10 +982,10 @@ test.each(['resolve', 'reject'] as const)('source retirement freezes the owned c
     await player.publish(true); publish.mockClear();
     let resolve!: (state: WatchMediaState) => void, reject!: (error: Error) => void;
     read.mockImplementationOnce(() => new Promise((yes, no) => { resolve = yes; reject = no; }));
-    changed('playing');
+    changed(completion === 'volumechange' ? 'volumechange' : 'playing');
     await vi.advanceTimersByTimeAsync(0);
     now = 2000; changed('source-unavailable');
-    if (completion === 'resolve') resolve({ ...state, position: 80 });
+    if (completion !== 'reject') resolve({ ...state, position: 80 });
     else reject(new Error('page_player_closed'));
     await player.serialize(async () => {});
     expect(publish.mock.lastCall?.[0]).toEqual({ timeline: 'media', position: 14, paused: true, rate: 2, anchorTime: 7000 });

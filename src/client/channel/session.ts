@@ -2301,8 +2301,8 @@ export class ChannelSession {
       // Lightweight servers can own an operator's room, but an App-hosted
       // channel has no embedded room service. Confirm it before choosing a writer.
       const description = hosted ? undefined : await native.describe(undefined, roomId).catch(error => {
-        if (!(error instanceof Error && error.message === "hosting_unavailable")) throw error;
-        return undefined;
+        if (error instanceof Error && error.message === "hosting_not_configured") return undefined;
+        throw new Error("room_host_unavailable", { cause: error });
       });
       current();
       if (hosted || description?.roomIds.includes(roomId) || description?.unavailable?.some(entry => entry.roomId === roomId)) {
@@ -2659,8 +2659,12 @@ export class ChannelSession {
   private async restoreRoomArchive(archive: Blob, roomId: string | undefined, restoreAsCreator: RestoreAsCreator): Promise<RestoredRoom> {
     const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId, true) : undefined;
     initial();
-    const { hostingMode } = this.view.state!.channel;
-    const restorePortable = async (metadata: RoomBackupMetadata, contents: ReadonlyMap<string, File>, history: Blob, stage?: BrowserRoomStage) => {
+    const { hostingMode, id: domainId } = this.view.state!.channel;
+    if (!owner || owner.native) {
+      const { metadata, contents, archive: history } = await prepareHostedRoomArchive(archive, { kind: "room", domainId, roomId }, initial);
+      if (metadata.kind !== "room") throw new Error("invalid_backup");
+      if (owner) return this.installRoomHistory(metadata, contents, { kind: "restore", archive: history, owner });
+      if (this.view.state!.channel.rooms.some(room => room.id === metadata.policy.id && room.available)) throw new Error("room_host_conflict");
       // A new browser may not see the offline room until it rejoins as its creator.
       const creator = await this.archivedCreator(metadata);
       initial();
@@ -2671,17 +2675,10 @@ export class ChannelSession {
         if (room?.available) throw new Error("room_host_conflict");
         // A lightweight channel can also have rooms stored on its Server.
         const writer = room && await receiver.backupOwner(room.id, true);
-        return receiver.installRoomHistory(metadata, contents, { kind: "restore", archive: history, stage,
+        return receiver.installRoomHistory(metadata, contents, { kind: "restore", archive: history,
           owner: writer?.native ? writer : undefined }, retainCreator);
       };
       return creator ? restoreAsCreator(creator, recover) : recover(this);
-    };
-    if (owner?.native || hostingMode === "hosted") {
-      const target = { kind: "room" as const, domainId: this.view.state!.channel.id, roomId };
-      const { metadata, contents, archive: history } = await prepareHostedRoomArchive(archive, target, initial);
-      if (metadata.kind !== "room") throw new Error("invalid_backup");
-      return owner ? this.installRoomHistory(metadata, contents, { kind: "restore", archive: history, owner })
-        : restorePortable(metadata, contents, history);
     }
     let stage: BrowserRoomStage | undefined;
     const contents = new Map<string, File>();
@@ -2696,12 +2693,8 @@ export class ChannelSession {
         row: row => { initial(); return stage!.append(row); },
         content: (digest, file) => { initial(); contents.set(digest, file); },
       });
-      initial(); owner?.current();
+      owner.current();
       if (metadata.kind !== "room") throw new Error("invalid_backup");
-      if (!owner) {
-        if (this.view.state!.channel.rooms.some(room => room.id === metadata.policy.id && room.available)) throw new Error("room_host_conflict");
-        return await restorePortable(metadata, contents, archive, stage);
-      }
       if (metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
       return await this.installRoomHistory(metadata, contents, { kind: "restore", archive, stage, owner: owner.snapshot ? owner : undefined });
     } finally {
@@ -2713,23 +2706,27 @@ export class ChannelSession {
     const owner = source.kind === "restore" ? source.owner : undefined;
     owner?.current();
     const target = metadata.policy.id;
-    if (!owner && this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
     if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
     let committed: "local" | "accepted" | undefined;
+    let localStage: BrowserRoomStage | undefined;
     try {
       const check = this.sessionContext();
+      const beforeInstall = owner?.current ?? (() => {
+        check();
+        if (this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
+      });
       const app = source.kind === "copy" ? source.app : this.app?.connected ? this.app : undefined;
       const native = owner?.native ?? (!owner && app ? { restore: (blob: Blob) => app.restoreRoom(blob) } : undefined);
       const previous = this.view.state?.channel.rooms.find(room => room.id === target);
       const oldBinding = previous?.delivery?.bindingId;
       // A Hosted room that was not live has no host to hold the new binding to: the site is its only writer.
       let expectedHost = owner?.native ? previous?.available ? previous.delivery?.hostSessionId : undefined : this.view.sessionId;
-      check(); owner?.current();
+      beforeInstall();
       if (native) {
         // A portable import can acquire its App writer after switching to the archived identity.
         const archive = source.kind === "restore" && (!source.stage || !metadata.retainedFiles.length)
           ? source.archive : await writeBackup({ ...metadata, retainedFiles: [] }, source.stage!.rows);
-        check(); owner?.current();
+        beforeInstall();
         if (!owner && (this.app !== app || !(source.kind === "copy" ? app?.admittedEndpoint : app?.connected))) {
           throw new Error("app_disconnected");
         }
@@ -2744,14 +2741,28 @@ export class ChannelSession {
         }
       }
       else {
-        const stage = source.stage;
+        // Portable backups are checked before switching accounts. Only a Browser
+        // writer needs IndexedDB; replay the validated history without originals.
+        if (source.kind === "restore" && !source.stage) {
+          const runtime = await loadRoomHosting();
+          beforeInstall();
+          localStage = await runtime.BrowserRoomHost.stage(roomDatabaseName(metadata.domainId, metadata.policy.creatorId), JSON.stringify(metadata.policy));
+          const writer = localStage;
+          await readBackup(source.archive, {
+            metadata: beforeInstall,
+            row: row => { beforeInstall(); return writer.append(row); },
+            content: () => { throw new Error("invalid_backup"); },
+          });
+          beforeInstall();
+        }
+        const stage = source.stage ?? localStage;
         if (!stage) throw new Error("invalid_backup");
         await this.request({ type: "admit_room", room: roomSummarySchema.parse({ ...metadata.policy, hasPassword: metadata.policy.passwordHash != null }) });
-        check(); owner?.current();
+        beforeInstall();
         // The transaction retires the durable writer. Keep the old host alive
         // until commit so a storage rollback needs no competing registration.
         await this.hosting.replace(target, async () => {
-          const cancel = this.abortWhenStale(check);
+          const cancel = this.abortWhenStale(beforeInstall);
           try {
             if (source.kind === "copy") await stage.createRoom(JSON.stringify(metadata.policy), cancel.signal);
             else await stage.replace(cancel.signal);
@@ -2792,6 +2803,8 @@ export class ChannelSession {
       }
       if (error instanceof Error && error.message === "room_not_in_domain") throw new Error("backup_room_not_admitted");
       throw error;
+    } finally {
+      await localStage?.close().catch(() => {});
     }
   }
 

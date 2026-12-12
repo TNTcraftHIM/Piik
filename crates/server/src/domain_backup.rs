@@ -124,7 +124,8 @@ pub(super) async fn describe(
         let (_, hub) = authorized(&domain, &headers, |authority, user| {
             authority.identity().1 == user || owns_room_backup(authority, user, &room)
         })?;
-        room_commands(&hub)?
+        hub.room_commands.clone()
+            .ok_or_else(|| backup::error(StatusCode::NOT_FOUND, "hosting_not_configured"))?
     };
     let mut description = backup::hosting_description(commands).await?;
     description.room_ids.retain(|id| id == &room);
