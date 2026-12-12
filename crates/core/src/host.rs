@@ -257,7 +257,6 @@ pub struct HostInput {
     pub endpoints: BTreeMap<Uuid, Endpoint>,
     #[serde(default)]
     pub service_endpoint: Option<ServiceEndpoint>,
-    #[serde(default)]
     pub transit_policy: TransitPolicy,
     pub action: HostAction,
 }

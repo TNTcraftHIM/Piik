@@ -1,3 +1,4 @@
+import { transitPolicy } from "./fixtures/room-host-input";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
@@ -84,7 +85,7 @@ it("decodes a wire specimen for every declared Domain event kind", async () => {
     }] },
     { type: "host_bound", roomId: "room", bindingId },
     { type: "host_input", roomId: "room", input: {
-      hostingMode: "lightweight", channelOwnerId: crypto.randomUUID(), now: 1000, bindingId,
+      hostingMode: "lightweight", transitPolicy, channelOwnerId: crypto.randomUUID(), now: 1000, bindingId,
       hostSessionId: host, revision: 1, endpoints: {}, serviceEndpoint: null, action: { type: "sync" },
     } },
     { type: "signal", pairId: crypto.randomUUID(), payload: { resync: true } },
@@ -136,8 +137,12 @@ it("WASM reports unknown host input before its first projection and completes th
   const policy = core.create_room_policy(JSON.stringify({ id: "room", name: "Room", icon: "couch", creatorId, access: "public", hidden: false }));
   const host = new core.RoomHost(policy);
   try {
+    const input = { hostingMode: "lightweight", channelOwnerId: creatorId, now: 1000, bindingId, hostSessionId, endpoints: {} };
+    const sync = { ...input, revision: 1, action: { type: "sync" } };
+    expect(() => host.dispatch(JSON.stringify(sync))).toThrow("invalid_request");
+    expect(() => host.dispatch(JSON.stringify({ ...sync, transitPolicy: { screen: "off", voice: "off" } }))).toThrow("invalid_request");
     const dispatch = (action: object, revision: number) => JSON.parse(host.dispatch(JSON.stringify({
-      hostingMode: "lightweight", channelOwnerId: creatorId, now: 1000, bindingId, hostSessionId, revision, endpoints: {}, action,
+      ...input, transitPolicy, revision, action,
     })));
     expect(dispatch({ type: "future_action" }, 1))
       .toEqual({ type: "host_unsupported", roomId: "room", bindingId, revision: 1 });
