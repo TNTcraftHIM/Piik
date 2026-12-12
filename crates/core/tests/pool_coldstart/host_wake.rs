@@ -178,7 +178,10 @@ fn losing_the_only_file_pair_withdraws_the_grant_before_host_ack() {
 
 #[test]
 fn confirmation_during_scope_change_wakes_the_host_after_ack() {
-    let mut net = RoomNetwork::new();
+    each_standby_scope(check_scope_change);
+}
+
+fn check_scope_change(mut net: RoomNetwork) {
     let [source, viewer, other] = [0; 3].map(|_| Uuid::new_v4());
     let a = join(&mut net, source, "Source");
     let b = join(&mut net, viewer, "Viewer");

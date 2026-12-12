@@ -551,7 +551,11 @@ window.runBrowserRoomCheck = async () => {
       check(!output.projection.views[guestSession] && output.reply?.result.type === "error", "shared private-room policy hides its view");
       check((await dispatch({ type: "get_room_invite", roomId: privateHost.roomId }, undefined, privateHost)).reply?.result.invitation?.state === "missing",
         "a private room without an invitation reports missing without generating one");
+      check(await privateHost.invitationKey(bindingId, owner.userId) === undefined, "local reads do not create an invitation");
       const invitation = await dispatch({ type: "room_invite", roomId: privateHost.roomId }, undefined, privateHost);
+      check(await privateHost.invitationKey(bindingId, owner.userId) === invitation.reply!.result.key, "local reads return the committed invitation");
+      check(await privateHost.invitationKey(bindingId, crypto.randomUUID()).then(() => false, error => error.message === "forbidden"),
+        "only the creator can read the local invitation");
       for (let index = 0; index < 2; index++) {
         const read = await dispatch({ type: "get_room_invite", roomId: privateHost.roomId }, undefined, privateHost);
         check(read.reply?.result.invitation?.state === "available" && read.reply.result.invitation.key === invitation.reply!.result.key,
@@ -579,11 +583,18 @@ window.runBrowserRoomCheck = async () => {
         check(saved[0]?.record.type === "confirmed", "private room history is committed before invitation reset");
         const reset = await dispatch({ type: "room_invite", roomId: reopened.roomId }, undefined, reopened);
         check(reset.reply?.result.key && reset.reply.result.key !== invitation.reply!.result.key, "only an explicit reset changes the invitation");
+        check(await reopened.invitationKey(bindingId, owner.userId) === reset.reply.result.key, "local reads reflect the committed replacement");
         const afterReset = (await reopened.dispatchPeer(privatePacket({ type: "history", before: null }), Date.now())).replies;
         check(afterReset.some(reply => "record" in reply && reply.record.type === "history_page" && reply.record.messages.some(message => message.text === "Before invitation reset")),
           "resetting an invitation preserves committed IndexedDB history");
         const grantedAgain = await reopened.dispatch({ now: Date.now(), bindingId, hostingMode: "lightweight", transitPolicy, channelOwnerId: owner.userId, hostSessionId: session, revision: ++revision, endpoints: guestEndpoints, action: { type: "sync" } }) as Output;
         check(grantedAgain.projection.views[guestSession], "resetting an invitation preserves an existing user's grant");
+        const replacement = await BrowserRoomHost.openExisting(database, reopened.roomId);
+        try {
+          await replacement.bind(crypto.randomUUID());
+          check(await reopened.invitationKey(bindingId, owner.userId).then(() => false, error => error.message === "stale_room_host"),
+            "a superseded writer cannot read the invitation");
+        } finally { await replacement.close(); }
       } finally { await reopened.close(); }
     } finally { await privateHost.close(); }
     const file: SentResult["message"]["attachments"][number] = { id: crypto.randomUUID(), name: "file.bin", size: 3, mediaType: "image/x-piik-test",

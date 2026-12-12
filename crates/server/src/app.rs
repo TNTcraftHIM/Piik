@@ -559,6 +559,10 @@ impl App {
         }
     }
 
+    fn launcher_url(&self) -> String {
+        format!("http://127.0.0.1:{}/app", self.port)
+    }
+
     fn supports_quit_background(&self) -> bool {
         cfg!(windows) && self.config.window_navigation.is_some()
     }
@@ -958,7 +962,7 @@ pub(crate) async fn serve_owned(
                         }
                         let (url, pending_message) = if action == terminal::Command::Launcher {
                             (
-                                format!("http://127.0.0.1:{}/app", app.port),
+                                app.launcher_url(),
                                 "Opening launcher in browser… / 正在浏览器中打开启动页…",
                             )
                         } else {
@@ -1220,7 +1224,7 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
 async fn discovery(State(app): State<Arc<App>>) -> Json<Value> {
     Json(
         json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,
-        "windowNavigation":app.config.window_navigation.is_some(),"connectURL":format!("http://127.0.0.1:{}/app",app.port)}),
+        "windowNavigation":app.config.window_navigation.is_some(),"connectURL":app.launcher_url()}),
     )
 }
 async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> {
@@ -1801,16 +1805,17 @@ async fn open_window(
     let mut pending_reply = Some(reply);
     {
         let registry = app.registry.lock().await;
-        // Only the live App-owned site can establish readiness without a probe.
-        if request.certificate.is_none()
-            && is_local_origin(&registry, &origin)
-            && registry.permission(&origin).is_some()
-        {
+        // Return only to this App's plain launcher. It has no site grant or startup intent.
+        let launcher = app.launcher_url();
+        let returning = request.url == launcher;
+        if request.certificate.is_none() && (returning
+            || is_local_origin(&registry, &origin) && registry.permission(&origin).is_some()) {
             let latest = navigation.latest.lock().unwrap();
             if *latest != intent {
                 return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
             }
-            if !(navigation.dispatch)(request.url.clone(), true, pending_reply.take().unwrap()) {
+            let target = if returning { launcher } else { request.url.clone() };
+            if !(navigation.dispatch)(target, !returning, pending_reply.take().unwrap()) {
                 return Err(unavailable());
             }
             observation.mark(|milestones| &mut milestones.dispatched_ms);
@@ -4579,6 +4584,13 @@ mod lifecycle_tests {
         });
         let select = |target: &str| client.post(&open).header("Origin", &local)
             .header("Content-Type", "application/json").body(json!({"url":target}).to_string());
+        let launcher = format!("{local}/app");
+        assert_eq!(select(&launcher).send().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(navigations.lock().unwrap().pop(), Some(launcher.clone()));
+        assert!(app.registry.lock().await.permission(&local).is_none());
+        assert_eq!(select(&format!("{launcher}?start=1")).send().await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(select(&format!("{launcher}#open=other")).send().await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(app.registry.lock().await.permission(&local).is_none());
         for (target, status) in [(remote, StatusCode::OK), (local.as_str(), StatusCode::UNPROCESSABLE_ENTITY)] {
             let response = tokio::spawn(select(&slow).send());
             let release = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();

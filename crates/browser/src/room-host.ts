@@ -327,6 +327,15 @@ export class BrowserRoomHost implements HostedRoom {
 
   get roomId(): string { return this.room.room_id(); }
   summary(): Promise<RoomSummary> { return this.enqueue(() => JSON.parse(this.room.summary())); }
+  invitationKey(bindingId: string, userId: string): Promise<string | undefined> {
+    // The queue waits for the preceding commit. The transaction fences a different tab's claim.
+    return this.enqueue(() => this.roomTransaction(["rooms"], "readonly", () => {}, () => {
+      if (this.bindingId !== bindingId) throw new Error("stale_room_host");
+      const policy = JSON.parse(this.room.policy());
+      if (policy.creatorId !== userId || policy.access !== "private") throw new Error("forbidden");
+      return policy.inviteKey;
+    }));
+  }
   broadcastRecipients(requester: string): Promise<string[]> {
     return this.enqueue(() => JSON.parse(this.room.broadcast_recipients(requester)));
   }

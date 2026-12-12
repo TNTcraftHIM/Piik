@@ -1324,7 +1324,7 @@ mod tests {
             let answer = remote.accept(offer.kind, offer.sdp.unwrap()).await?.context("missing H264 answer")?;
             pair.pc.accept(answer.kind, answer.sdp.unwrap()).await?;
             pair.outputs.insert(key, out);
-            pair.confirm_outputs(HashSet::from([id]), |_| Some(source.clone())).await?;
+            pair.confirm_outputs(Some(HashSet::from([id])), |_| Some(source.clone())).await?;
             assert!(pair.stable_outputs.as_ref().unwrap().contains(&id));
             let codecs = pair.outputs[&key].codecs();
             assert!(!codecs.is_empty() && codecs.iter().all(|p| p.rtp_codec.mime_type == "video/H264"));

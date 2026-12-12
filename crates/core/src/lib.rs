@@ -50,7 +50,7 @@ pub use room::RoomRuntime;
 #[cfg(feature = "sqlite")]
 pub use stored_room::{RoomBackup, StoredRoomHost};
 
-use channel::Channel;
+use channel::{Channel, HostSync};
 use host::{RequestContext, RoomReply};
 use identity::{Admission, PeerCapabilities};
 use serde_json::Value;
@@ -137,6 +137,16 @@ impl Effects {
             id, Some(room.into()), ReplyResult::Error { code: code.into() },
         )));
     }
+}
+
+/// Where the authority may prepare peer connections ahead of demand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandbyScope {
+    #[default]
+    Channel,
+    Room,
+    Activity,
 }
 
 #[derive(Clone)]
@@ -265,15 +275,22 @@ impl Authority {
             .is_some_and(|room| room.reserved_by(session))
         {
             self.channel.remote.remove(room_id);
-            self.broadcast(None, effects);
+            self.announce_reservations(effects);
         }
+    }
+
+    // Unregistered rooms affect only the owner's inventory, not other members' views.
+    fn announce_reservations(&mut self, effects: &mut Effects) {
+        self.broadcast_state(|channel, session| {
+            session.user_id == channel.identity.owner_id && matches!(session.snapshot_form, SnapshotForm::Full)
+        }, effects);
     }
 
     /// The site's state again for every connected session, after whoever runs the site changed
     /// a fact it adds to that state.
     pub fn announce(&mut self) -> Effects {
         let mut effects = Effects::default();
-        self.broadcast_state(None, &mut effects);
+        self.broadcast_state(|_, _| true, &mut effects);
         effects
     }
 
@@ -335,6 +352,23 @@ impl Authority {
         self.channel.identity()
     }
 
+    /// Applies on the next transport reconciliation.
+    pub fn set_standby_scope(&mut self, scope: StandbyScope) {
+        self.channel.standby_scope = scope;
+    }
+
+    pub fn standby_scope(&self) -> StandbyScope {
+        self.channel.standby_scope
+    }
+
+    pub fn set_room_scoped_presence(&mut self, enabled: bool) {
+        self.channel.room_scoped_presence = enabled;
+    }
+
+    pub fn room_scoped_presence(&self) -> bool {
+        self.channel.room_scoped_presence
+    }
+
     pub fn set_transit_policy(&mut self, policy: host::TransitPolicy) {
         self.channel.transit_policy = policy;
     }
@@ -353,7 +387,7 @@ impl Authority {
         self.channel.service_transit = service.filter(|_| self.channel.transit_policy != host::TransitPolicy::default());
         self.channel.reconcile(now);
         let mut effects = Effects::default();
-        self.sync_hosts(&mut effects, true, now);
+        self.sync_hosts(&mut effects, HostSync::All, true, now);
         self.broadcast(None, &mut effects);
         effects
     }
@@ -426,8 +460,15 @@ impl Authority {
                 }
                 Ok(Some((target, event, delivery))) => {
                     effects.events.push((target, event));
-                    if matches!(delivery, channel::ConversationDelivery::AdvancedHistory) {
-                        self.broadcast(None, &mut effects);
+                    if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
+                        // Full snapshots carry the history head for every reader, even outside the room.
+                        self.publish_input_states(&mut effects);
+                        self.broadcast_state(|channel, session| {
+                            matches!(session.snapshot_form, SnapshotForm::Full)
+                                && channel.remote[&room_id].projection()
+                                    .and_then(|room| room.views.get(&session.id))
+                                    .is_some_and(RoomRecipient::reads)
+                        }, &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -447,9 +488,10 @@ impl Authority {
                     .clone()
                     .ok_or("invalid_request_id")
                     .and_then(|request_id| {
+                        let presence = if ids.is_none() { self.channel.presence(session_id) } else { None };
                         self.channel
                             .identity
-                            .profiles(ids.as_deref(), *after, query.as_deref())
+                            .profiles(ids.as_deref(), *after, query.as_deref(), presence.as_ref().map(|p| &p.users))
                             .map(|(profiles, total, next_cursor)| Event::Reply {
                                 request_id,
                                 room_id: None,
@@ -469,7 +511,7 @@ impl Authority {
             Command::CreateRoom { room, has_password, .. } => {
                 match self.channel.create_room(session_id, room.clone(), *has_password) {
                     Ok(room) => {
-                        self.broadcast(None, &mut effects);
+                        self.announce_reservations(&mut effects);
                         effects.events.push((
                             connection,
                             Event::completion(request.request_id, None, ReplyResult::RoomCreated { room }),
@@ -671,7 +713,7 @@ impl Authority {
                     self.deliver(recipient, event, &mut effects);
                 }
                 if sync_hosts {
-                    self.sync_hosts(&mut effects, true, now);
+                    self.sync_hosts(&mut effects, HostSync::Retired, false, now);
                 }
                 if outcome.broadcast {
                     self.broadcast(None, &mut effects);
@@ -699,7 +741,7 @@ impl Authority {
                 .identity
                 .disconnect(session_id, connection, now);
             self.channel.reconcile(now);
-            self.sync_hosts(&mut effects, false, now);
+            self.sync_hosts(&mut effects, HostSync::Endpoint(session_id), false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -727,7 +769,7 @@ impl Authority {
             self.room_reply(&room, reply, &mut effects);
         }
         if expired {
-            self.sync_hosts(&mut effects, true, now);
+            self.sync_hosts(&mut effects, HostSync::Retired, false, now);
         }
         if self.channel.retry_due_connections(now) || expired {
             self.broadcast(None, &mut effects);
@@ -819,7 +861,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, admitted.peer_transport_withdrawn, now);
+                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.invalidate_projection, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -854,8 +896,8 @@ impl Authority {
         ));
     }
 
-    fn sync_hosts(&mut self, effects: &mut Effects, invalidate_projection: bool, now: u64) {
-        for (session, event) in self.channel.sync_hosts(invalidate_projection, now) {
+    fn sync_hosts(&mut self, effects: &mut Effects, cause: HostSync, invalidate_projection: bool, now: u64) {
+        for (session, event) in self.channel.sync_hosts(cause, invalidate_projection, now) {
             self.deliver(session, event, effects);
         }
     }
@@ -889,8 +931,14 @@ impl Authority {
         }
         if accepted.projection_applied {
             self.publish_input_states(effects);
-            if accepted.state_changed {
-                self.broadcast_state(None, effects);
+            match accepted.state_change {
+                channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
+                channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
+                    matches!(session.snapshot_form, SnapshotForm::Full)
+                        && channel.remote[room_id].projection().is_some_and(|room|
+                            channel.service_relay(room, session.id).is_some())
+                }, effects),
+                channel::HostStateChange::None => {}
             }
         }
         for reply in accepted.replies {
@@ -922,10 +970,10 @@ impl Authority {
 
     fn broadcast(&mut self, except: Option<Uuid>, effects: &mut Effects) {
         self.publish_input_states(effects);
-        self.broadcast_state(except, effects);
+        self.broadcast_state(|_, session| Some(session.id) != except, effects);
     }
 
-    fn broadcast_state(&mut self, except: Option<Uuid>, effects: &mut Effects) {
+    fn broadcast_state(&mut self, include: impl Fn(&Channel, &identity::Session) -> bool, effects: &mut Effects) {
         for (writer, event) in self.channel.take_screen_refusals() {
             self.deliver(writer, event, effects);
         }
@@ -934,7 +982,7 @@ impl Authority {
             .identity
             .sessions
             .values()
-            .filter(|session| Some(session.id) != except && session.connection.is_some())
+            .filter(|session| session.connection.is_some() && include(&self.channel, session))
         {
             self.deliver(session.id, self.state_event(session.id, session.snapshot_form), effects);
         }

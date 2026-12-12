@@ -11,6 +11,11 @@ export function siteEntryURL(value: string): URL | null {
   } catch { return null; }
 }
 
+/** Show the default scheme after editing without rewriting an explicit invitation. */
+export function completeSiteAddress(value: string): string {
+  return value.includes("://") ? value : siteEntryURL(value)?.href ?? value;
+}
+
 /** A configured public entry is a complete HTTPS site, not an invitation or subpath. */
 export function publicSiteOrigin(value: string): string | null {
   const url = siteEntryURL(value);

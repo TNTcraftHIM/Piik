@@ -460,7 +460,7 @@ export function AppLauncherPage() {
             <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
           </PageStatus>
         ) : bookmarksOnly ? (
-          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen
+          <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} closeOnOpen nativeBookmarkWindow={nativeBookmarkWindow}
             appSettings={<LauncherProfileBar profile={profile} onSettings={() => setPanel("settings")} />}
             {...siteManagement} />
         ) : requestedSite ? (

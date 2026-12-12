@@ -364,6 +364,19 @@ export function onlineUserIds(state: ChannelSnapshot | null) {
   return new Set(state?.sessions.filter(session => session.online).map(session => session.userId));
 }
 
+/** The room list shows participants across rooms. Media can outlive the writer's presence list. */
+export function roomProfileIds(state: ChannelSnapshot, selfSession: string) {
+  const participants = new Set([selfSession]);
+  const users: string[] = [];
+  for (const room of state.channel.rooms) {
+    if (!can(room, "read")) continue;
+    for (const id of room.participantSessionIds) participants.add(id);
+    if (!room.available) users.push(...roomActivities(state, room.id).keys());
+  }
+  for (const session of state.sessions) if (participants.has(session.id)) users.push(session.userId);
+  return users;
+}
+
 /** Room membership persists through signaling recovery when media participation does. */
 export function roomPresentUserIds(state: ChannelSnapshot, roomId: string, activity = roomActivities(state, roomId)) {
   const sessions = new Set(state.channel.rooms.find(room => room.id === roomId)?.participantSessionIds);

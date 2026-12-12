@@ -853,7 +853,7 @@ async fn repeated_media_leases_keep_sibling_av_and_use_fresh_rtp() -> Result<()>
             .unwrap();
         let mut previous_audio = fixture.observed(&stream, MediaKind::Audio).unwrap();
         let mut previous_video = fixture.observed(&stream, MediaKind::Video).unwrap();
-        let sections = fixture.local_sdp(sink).context("missing initial SDP")?
+        let mut sections = fixture.local_sdp(sink).context("missing initial SDP")?
             .lines()
             .filter(|line| line.starts_with("m="))
             .count();
@@ -902,6 +902,20 @@ async fn repeated_media_leases_keep_sibling_av_and_use_fresh_rtp() -> Result<()>
                     && fixture.output(binding.id, MediaKind::Video).1 == stream,
                 "new flow split its audio/video or stole the sibling stream"
             );
+            if cycle == 1 {
+                // Peer input can win the actor turn before the queued Negotiate.
+                // The reused MIDs still describe the previous lease's withdrawal.
+                ensure!(fixture.driver.pairs[&sink].pending_offer.is_none());
+                let remote = &fixture.remote[&sink];
+                remote.add_output(Uuid::new_v4(), crate::peer::codec(), MediaKind::Audio,
+                    "remote-voice".into(), vec![String::new()]).await?;
+                let offer = remote.offer().await?.context("remote voice offer")?;
+                fixture.driver.signal(sink, crate::peer::Signal {
+                    description: Some(offer), exchange_id: Some(Uuid::new_v4()), tracks: Some(vec![]),
+                    picture: None, udp: None, candidate: None, resync: None,
+                }).await?;
+                sections += 1;
+            }
             let observed = fixture
                 .until(|f| {
                     f.observed(&stream, MediaKind::Audio)

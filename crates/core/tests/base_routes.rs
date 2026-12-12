@@ -581,8 +581,10 @@ fn screen_pause_is_authoritative_and_retains_voice_and_transport() {
 
 #[test]
 fn required_physical_repair_renews_only_retired_transport() {
-    {
+    use piik_core::StandbyScope;
+    for scope in [StandbyScope::Channel, StandbyScope::Room, StandbyScope::Activity] {
         let mut network = RoomNetwork::new();
+        network.authority.set_standby_scope(scope);
         let host = Uuid::new_v4();
         let viewer = Uuid::new_v4();
         let (source, _) = join(&mut network, host, None);
@@ -7147,4 +7149,41 @@ fn standalone_forwarding_counts_and_retries_linked_recipients_across_rooms() {
     let mut split = net.state(relay).clone();
     assert_eq!(budget.apply(Some(1), &mut split).len(), 1);
     assert_eq!(offered(&split), 1);
+}
+
+#[test]
+fn activity_scope_does_not_rebuild_unused_app_bridges_while_a_link_is_pending() {
+    for screen_first in [false, true] {
+        let mut net = RoomNetwork::new();
+        net.authority.set_standby_scope(piik_core::StandbyScope::Activity);
+        let [host, viewer, source_app, viewer_app] = [(); 4].map(|_| Uuid::new_v4());
+        let (source, host_credential) = join(&mut net, host, None);
+        let (_, viewer_credential) = join(&mut net, viewer, None);
+        let (helper, _) = join(&mut net, viewer_app, Some(&viewer_credential));
+        command(&mut net, viewer, json!({"type":"set_helper","helperSessionId":helper}));
+        let room = net.create(host, RoomAccess::Public, false);
+        for socket in [host, viewer] {
+            browse(&mut net, socket, &room, true);
+        }
+
+        if screen_first {
+            let (app, _) = join(&mut net, source_app, Some(&host_credential));
+            command(&mut net, host, json!({"type":"set_helper","helperSessionId":app}));
+            let screen = publish(&mut net, source_app, &room, "screen");
+            subscribe_screen(&mut net, viewer, screen);
+            let local = pair(&net, host, app).id;
+            connect(&mut net, [host, source_app], local);
+            assert!(physical_pair(&net, source_app, helper).is_some());
+        } else {
+            for socket in [host, viewer] {
+                voice(&mut net, socket, &room, true);
+                publish(&mut net, socket, &room, "voice");
+            }
+            let direct = pair(&net, viewer, source).id;
+            connect(&mut net, [host, viewer], direct);
+            assert!(physical_pair(&net, viewer, helper).is_some());
+        }
+        // Confirming this speculative link used to discard it and request it again.
+        assert!(physical_pair(&net, host, helper).is_none());
+    }
 }

@@ -118,11 +118,19 @@ impl StateImageEncoder {
         let Some(state) = snapshot(event) else {
             return serde_json::to_string(event);
         };
-        let mut value = serde_json::to_value(event)?;
         let previous = match event {
             Event::Welcome { .. } => &Images::default(),
             _ => &self.0,
         };
+        // A previous room picture can require an explicit null even on an image-free frame.
+        if previous.rooms.is_empty()
+            && !state.channel.icon.starts_with("data:")
+            && state.channel.rooms.iter().all(|room| room.picture.is_none())
+        {
+            self.0 = Images::default();
+            return serde_json::to_string(event);
+        }
+        let mut value = serde_json::to_value(event)?;
         previous
             .transform(&mut value["state"], false)
             .expect("typed complete snapshot");
@@ -389,13 +397,20 @@ mod tests {
         state.users.clear();
         state.channel.rooms.clear();
         decoder
-            .decode(&encoder.encode(&Event::State { state }).unwrap())
+            .decode(&encoder.encode(&Event::State { state: state.clone() }).unwrap())
             .unwrap();
         assert!(decoder.0.rooms.is_empty());
         let returned = decoder.decode(&compact).unwrap();
         assert!(snapshot(&returned).unwrap().channel.rooms[0]
             .picture
             .is_none());
+        // Reusing a site image after a built-in icon must send the image again.
+        for icon in [image.as_str(), "star", image.as_str()] {
+            state.channel.icon = icon.to_owned();
+            let frame = encoder.encode(&Event::State { state: state.clone() }).unwrap();
+            let restored = decoder.decode(&frame).unwrap();
+            assert_eq!(snapshot(&restored).unwrap().channel.icon, icon);
+        }
         // A new Welcome is complete even when sender and receiver objects are reused.
         decoder.decode(&encoder.encode(&greeting).unwrap()).unwrap();
         let mut invalid_welcome: Value = serde_json::from_str(&compact).unwrap();

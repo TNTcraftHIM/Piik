@@ -146,6 +146,7 @@ export interface ChannelView {
   errorRoomId?: string;
   /** The room whose invitation link the site refused. Its entry says so in place of its note. */
   refusedInvitation?: string;
+  retryInvitation?: { current(roomId: string): boolean; retry(): void };
   /** Rooms this device should host but could not open, owned by its local hosting runtime. */
   roomOpenFailures: ReadonlyMap<string, RoomOpenFailure>;
   siteURL: string | null;

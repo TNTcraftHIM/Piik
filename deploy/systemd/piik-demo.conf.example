@@ -1,3 +1,5 @@
 [Service]
 Environment=PIIK_HOSTING_MODE=lightweight
 Environment=PIIK_ROOM_CREATION_POLICY=invite_only
+Environment=PIIK_STANDBY_SCOPE=room
+Environment=PIIK_ROOM_SCOPED_PRESENCE=true

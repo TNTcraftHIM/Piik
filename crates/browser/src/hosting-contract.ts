@@ -34,6 +34,7 @@ export interface HostedRoom {
   /** The store has withdrawn this writer, even if the room is idle. */
   onInvalidated?: () => void;
   summary(): RoomSummary | Promise<RoomSummary>;
+  invitationKey(bindingId: string, userId: string): Promise<string | undefined>;
   bind(bindingId: string): Promise<void>;
   dispatch(input: unknown, options?: HostDispatchOptions): Promise<unknown>;
   dispatchPeer(packet: ConversationPacket, now: number, signal?: AbortSignal, publish?: (output: unknown) => void): Promise<PeerDelivery>;

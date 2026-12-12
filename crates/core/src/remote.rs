@@ -17,6 +17,7 @@ pub(crate) struct Binding {
     // A failed link retires routes. A new binding or scope update also retires the previous participant set.
     projection_floor: u64,
     scope_floor: u64,
+    retired_through: u64,
     // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     applied_revision: u64,
@@ -33,8 +34,12 @@ impl Binding {
     }
 
     pub(crate) fn invalidate_scope(&mut self) {
-        self.projection_floor = self.revision;
-        self.scope_floor = self.revision;
+        self.invalidate_scope_at(self.revision);
+    }
+
+    fn invalidate_scope_at(&mut self, revision: u64) {
+        self.projection_floor = revision;
+        self.scope_floor = revision;
     }
 
     // What the applied output is current for. A reader asks by the name of what it needs, so the
@@ -110,9 +115,23 @@ impl Binding {
             .any(|owner| matches!(owner, ReplyOwner::RouteWake))
     }
 
+    pub(crate) fn request_pending(&self) -> bool {
+        self.replies.values().any(|owner|
+            matches!(owner, ReplyOwner::Request { completion: None, .. }))
+    }
+
     /// The input at this revision asked for a read policy that no output has covered yet.
     pub(crate) fn needs_read_policy(&self, revision: u64) -> bool {
         revision == self.read_floor && !self.read_policy_current()
+    }
+
+    pub(crate) fn retirement_needs_sync(&self) -> bool {
+        !self.routes_current() || self.applied_revision != self.revision
+    }
+
+    /// A turn issued before a departure may have admitted that session for the first time.
+    pub(crate) fn predates_departure(&self, revision: u64) -> bool {
+        revision <= self.retired_through
     }
 
     /// An output at this revision carries routes that no failed link has retired.
@@ -218,6 +237,7 @@ impl Binding {
             revision,
             projection_floor: applied_revision,
             scope_floor: applied_revision,
+            retired_through: 0,
             read_floor: applied_revision,
             applied_revision,
             replies: Default::default(),
@@ -692,6 +712,7 @@ impl RemoteRoom {
                 revision: 0,
                 projection_floor: 0,
                 scope_floor: 0,
+                retired_through: 0,
                 read_floor: 0,
                 applied_revision: 0,
                 replies: BTreeMap::new(),
@@ -711,6 +732,13 @@ impl RemoteRoom {
             return self.pause();
         }
         if let Some(binding) = &mut self.binding {
+            // Only a room that projected this session must wait for the next Sync.
+            // Otherwise repeated departures can indefinitely postpone unrelated replies.
+            binding.retired_through = binding.revision;
+            if self.projection.as_ref().is_some_and(|p|
+                p.views.contains_key(&session) || p.relay_session_ids.contains(&session)) {
+                binding.invalidate_scope_at(binding.revision + 1);
+            }
             // A pending deletion still authorizes the directory change after the writer commits.
             binding.replies.retain(|_, owner| !matches!(owner,
                 ReplyOwner::Request { context, delete, completion, .. }
@@ -729,26 +757,36 @@ impl RemoteRoom {
     }
 
     /// Apply a validated host output at this revision. Returns whether the previous
-    /// projection was current and remained unchanged. Permissions this Domain does
+    /// read policy was current and the projection unchanged. Permissions this Domain does
     /// not know are not installed.
-    pub(crate) fn apply_output(&mut self, revision: u64, mut next: RoomProjection) -> bool {
+    pub(crate) fn apply_output(
+        &mut self,
+        revision: u64,
+        mut next: RoomProjection,
+        scoped_identity: Option<&crate::identity::Identity>,
+    ) -> bool {
         for view in next.views.values_mut() {
             view.can.retain(|permission| !matches!(permission, Permission::Other(_)));
         }
         let binding = self.binding.as_mut().unwrap();
-        let was_current =
-            binding.routes_current() && binding.scope_current() && binding.read_policy_current();
+        let read_policy_current = binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
             next.advance_history(previous.last_message_seq);
         }
-        let unchanged = was_current && self.projection.as_ref() == Some(&next);
+        let unchanged = read_policy_current && self.projection.as_ref() == Some(&next);
         // Public access alone applies to every visitor. Only a personal room
         // interaction, or the host's private grant, qualifies for offline status.
-        self.known_sessions
-            .retain(|id| next.views.get(id).is_some_and(|view| view.reads()));
+        // The first scoped projection can confirm a grant before it includes
+        // the reader's session. Keep only its existing directory row until then.
+        let grants = next.views.get(&binding.session).and_then(|view| view.members.as_ref());
+        self.known_sessions.retain(|id| match next.views.get(id) {
+            Some(view) => view.reads(),
+            None => scoped_identity.and_then(|identity| identity.sessions.get(id))
+                .is_some_and(|s| grants.is_some_and(|users| users.contains(&s.user_id))),
+        });
         self.known_sessions
             .extend(next.views.iter().filter_map(|(id, view)| {
                 (view.reads()
@@ -814,6 +852,26 @@ impl RemoteRoom {
             sessions.insert(service.session_id);
         }
         sessions
+    }
+
+    pub(crate) fn hidden_private(&self) -> bool {
+        self.summary.hidden && self.summary.access == RoomAccess::Private
+    }
+
+    pub(crate) fn writer_grants(&self) -> Option<&[Uuid]> {
+        self.projection.as_ref()?.views.get(&self.binding.as_ref()?.session)?.members.as_deref()
+    }
+
+    // The writer still decides access. Include actors whose inputs are queued so
+    // a second turn cannot remove a session the preceding turn just admitted.
+    pub(crate) fn writer_tracks(&self, session: Uuid, user: Uuid, service: Option<ServiceEndpoint>) -> bool {
+        user == self.summary.creator_id
+            || service.is_some_and(|s| s.session_id == session)
+            || self.writer_grants().is_some_and(|users| users.contains(&user))
+            || self.projection.as_ref().and_then(|p| p.views.get(&session)).is_some_and(|view| view.reads())
+            || self.binding.as_ref().is_some_and(|binding| binding.replies.values().any(|owner| {
+                matches!(owner, ReplyOwner::Request { context, .. } if context.session_id == session)
+            }))
     }
 
     pub fn input(
@@ -939,7 +997,10 @@ impl RemoteRoom {
         }
         Some(DirectoryView::Summary {
             summary,
-            authorized: manager || (projected && (known || summary.access == RoomAccess::Public)),
+            authorized: manager || self.projection.as_ref().is_some_and(|p| {
+                summary.access == RoomAccess::Public
+                    || known && p.views.get(&session).is_some_and(|view| view.reads())
+            }),
             can_manage: manager,
             available: discoverable,
         })

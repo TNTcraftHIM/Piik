@@ -2,7 +2,7 @@ import { useCopy } from "../../ui/copy";
 import { PageStatus } from "./PageStatus";
 import { Btn, Cap } from "./primitives";
 
-export type StartupRequirement = "updateBrowser" | "allowWebAssembly" | "secureAddress";
+export type StartupRequirement = "updateBrowser" | "updateAndroidWebView" | "allowWebAssembly" | "secureAddress";
 
 export function StartupFailure({ requirement }: { requirement?: StartupRequirement }) {
   return <FailurePanel missing={false} requirement={requirement} />;
@@ -19,6 +19,8 @@ function FailurePanel({ missing, requirement }: { missing: boolean; requirement?
     <main className="lr-join">
       <PageStatus title={t(missing ? "navigation.linkUnavailable" : "startup.failed")}>
         <p role="alert">{detail}</p>
+        {requirement === "updateAndroidWebView" &&
+          <a className="lr-btn is-primary" href="piik://open-browser"><Cap k="startup.openInBrowser" /></a>}
         {missing ? <a className="lr-btn is-primary" href="/"><Cap k="client.connect.openSite" /></a>
           : !requirement && <Btn tone="primary" icon="refresh" title="common.refresh" cap="common.refresh"
           onClick={() => window.location.reload()} />}

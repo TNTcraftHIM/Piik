@@ -85,7 +85,7 @@ People admitted to a room can chat, join voice, share and watch. See
 
 To use App with an existing channel:
 
-1. Keep App running. On the channel page, select **App → Open App page**.
+1. Keep App running. Select **Connect App** on the channel page, then **Open App page** if prompted.
 2. On the local approval page, check the complete web address, then **Allow access**.
    Allow browser local-network access if asked.
 3. Return to the channel. Wait until App is ready before creating an App-hosted
@@ -110,9 +110,11 @@ Open **My channels** in the launcher. Use **Open** beside a channel to visit it,
 
 ## Return To App Or Stop It
 
-From a connected page, **App → Open App page** returns to the local controls.
-With a terminal entry, you can also reopen the launcher address printed there; on Android,
-open Piik or its running notification. Returning to the launcher keeps the domain running.
+On Windows, when visiting someone else's channel, open **My channels** using
+the TV button in the title bar and choose **Return to launcher**.
+This leaves the current page and keeps your saved access and startup choice.
+With a terminal entry, reopen the launcher address printed there.
+On Android, open Piik or its running notification.
 
 Closing a page stops its personal voice, shares, watches and control permission.
 App-hosted rooms continue; Browser-hosted rooms need their hosting page.

@@ -135,7 +135,7 @@ export class VoiceParticipation {
       const left = this.rooms.get(roomId) !== intent;
       if (!left) this.forgetRoom(roomId);
       if (intent.publicationId) this.session.retire(intent.publicationId);
-      this.release();
+      this.refresh();
       if (left) throw new DOMException("Voice left", "AbortError");
       if (!(error instanceof BrowserUpdateRequired))
         void this.session.request({ type: "voice", roomId, joined: false, muted: true, deafened: false }).catch(() => {});
@@ -279,7 +279,8 @@ export class VoiceParticipation {
         if (changed && this.rooms.get(roomId) === intent && !intent.muted) feedback?.("voice-unmute");
       } catch (error) {
         const left = this.rooms.get(roomId) !== intent;
-        if (intent.publicationId) this.session.retire(intent.publicationId);
+        // Publication succeeded but opening the microphone in the room did not.
+        if (!left && intent.publicationId) this.retireEndedCapture(intent.publicationId, roomId);
         if (!left) { intent.publicationId = null; intent.muted = true; }
         this.refresh();
         if (left) throw new DOMException("Voice left", "AbortError");

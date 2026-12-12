@@ -351,7 +351,7 @@ Delivery readiness and published 2.x verification have separate records.
   message; they did not display a connected App. These checks cover local App
   discovery, not cross-major room or media interoperability.
   Repeat the relevant controls on the final public baseline when the owning
-  contracts change. [Open work](./todo.md#first-public-30-release)
+  contracts change. [Open work](./todo.md#30-maintenance)
 - **Separate major-version startup.** The beta.141 Linux archive refused a 2.x
   setting before creating its data directory and refused a synthetic
   `rooms.sqlite` without changing that directory or file. A non-root instance

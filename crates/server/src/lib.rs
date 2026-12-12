@@ -111,7 +111,7 @@ impl NativeService {
                     Some((session, acknowledged)) = admitted.recv() => {
                         // Only this owned Native Welcome supplies the service identity.
                         // Its actual socket retirement clears registration in Domain.
-                        if service_domain.register_service(session, seeds).await {
+                        if service_domain.register_service(session, seeds) {
                             seeds = &[];
                             let _ = acknowledged.send(());
                         }
@@ -173,7 +173,7 @@ pub async fn serve_server(
         address,
         &directory,
         udp.clone(),
-        domain.was_created(),
+        domain.should_bootstrap_public_rooms(),
     )?;
     let (stop_domain, mut domain_stopped) = watch::channel(false);
     let mut service = tokio::spawn(domain.clone().serve(listener, routes, async move {

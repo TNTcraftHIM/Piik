@@ -292,7 +292,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   }
 });
 
-test("ChannelRoomInvitation reuses temporary address status, direct cancel and a separate management route", async () => {
+test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s changes while open", async kind => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const page = new URL("http://127.0.0.1:8787/channel");
@@ -327,6 +327,47 @@ test("ChannelRoomInvitation reuses temporary address status, direct cancel and a
   };
 
   try {
+    if (kind === "private invitation") {
+      room.access = "private";
+      room.hasPassword = true;
+      const getRoomInvite = vi.fn(async () => ({ state: "missing" as const }));
+      const link = `${origin}/#room=friday&invite=confirmed`;
+      const createRoomInvite = vi.fn(async () => link);
+      const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite };
+      const dialog = await openPopover(channel);
+      const click = async (label: Parameters<typeof t>[1]) => {
+        const button = Array.from(dialog.getElementsByTagName("button")).find(node => node.textContent === t("en", label));
+        await act(async () => { dom.dispatch("click", button!); });
+      };
+      const input = () => dialog.getElementsByTagName("input")[0];
+      expect(createRoomInvite).not.toHaveBeenCalled();
+      await click("invite.room.generate");
+      expect(input().value).toBe(link);
+      await click("invite.room.passwordRequired");
+      expect(input().value).toBe(`${origin}/#room=friday`);
+      await click("invite.room.passwordFree");
+      expect(input().value).toBe(link);
+      let confirm!: (url: string) => void;
+      createRoomInvite.mockReturnValueOnce(new Promise(resolve => { confirm = resolve; }));
+      await click("invite.room.confirmReset");
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+        channel: { ...channel, pending: new Set(["invite:friday"]) }, room,
+      })));
+      expect(input()).toBeUndefined();
+      await act(async () => {
+        dom.root.render(createElement(ChannelRoomInvitation, { channel, room }));
+        confirm(link + "-replacement");
+      });
+      expect(input().value).toBe(link + "-replacement");
+      expect(getRoomInvite).toHaveBeenCalledOnce();
+      createRoomInvite.mockRejectedValueOnce(new Error("request_timeout"));
+      getRoomInvite.mockRejectedValueOnce(new Error("disconnected"));
+      await click("invite.room.confirmReset");
+      expect(input()).toBeUndefined();
+      expect(dialog.textContent).toContain(t("en", "invite.room.failed"));
+      expect(createRoomInvite).toHaveBeenCalledTimes(3);
+      return;
+    }
     // 1. Retrying acquisition shows attempt, stage reason, countdown, direct cancel and management route.
     const retryingDialog = await openPopover({
       ...baseChannel,

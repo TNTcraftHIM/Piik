@@ -353,6 +353,7 @@ struct Session {
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
+    starting_service: bool,
     files: Vec<RoomFile>,
     live: Option<Live>,
     hosting: Option<Hosting>,
@@ -1027,6 +1028,8 @@ pub async fn run_host(
         last_decrease_seq: 0,
         min_valid_seq: 0,
         config,
+        // Only the Server accepts work before its own first connection is ready.
+        starting_service: service_admission.is_some(),
         service_admission,
         files,
         live: None,
@@ -1342,6 +1345,8 @@ impl Session {
                     }
                 }
             }
+            // A failed attempt releases queued work. Reconnects report unavailable normally.
+            self.starting_service = false;
             if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
                 return Ok(());
             }
@@ -1369,7 +1374,7 @@ impl Session {
                 _ = stopped_source => self.reap_stopped_captures().await,
                 Some(done) = recv_optional(rooms) => self.finish_room(done, None).await?,
                 event = next_peer_event(events) => self.offline_peer(event).await?,
-                command = next_host_command(&mut self.hosting) => {
+                command = next_host_command(&mut self.hosting), if !self.starting_service => {
                     command.ok_or_else(|| anyhow!("hosting_control_closed"))?
                         .unavailable(self).await?;
                 }
@@ -1494,7 +1499,7 @@ impl Session {
                         },
                         _ = stopped_source => self.reap_stopped_captures().await,
                         Some(done) = recv_optional(room_events) => {self.finish_room(done,Some(socket)).await?;}
-                        (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)} => {
+                        (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)}, if !self.starting_service => {
                             self.admit(Some(Arc::new(permit)));
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
                             if !admitted { request.unavailable(self).await?; }
@@ -1612,6 +1617,7 @@ impl Session {
                                     let event = images.decode(&text).map_err(anyhow::Error::msg)?;
                                     match &event {
                                         Event::Welcome { .. } => {
+                                            self.starting_service = false;
                                             admitted = true;
                                         }
                                         Event::IncompatibleVersion { version } => {
@@ -2956,8 +2962,12 @@ impl Session {
             }
         };
         let copied = matches!(install, RoomInstall::Copy(..));
-        let committed_error = (copied || self.service_admission.is_some())
-            .then_some("room_created_connection_failed");
+        // A Server file alone cannot restore a room before the channel registers it.
+        let committed_error = if self.service_admission.is_some() {
+            Some("room_creation_unconfirmed")
+        } else {
+            copied.then_some("room_created_connection_failed")
+        };
         let Some(hosting) = &self.hosting else {
             let _ = result.send(Err("hosting_control_closed".into()));
             return Ok(());

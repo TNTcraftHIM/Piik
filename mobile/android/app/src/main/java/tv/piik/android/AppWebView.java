@@ -200,6 +200,25 @@ final class AppWebView implements AutoCloseable {
     return new Uri.Builder().scheme(scheme).encodedAuthority(host + (port < 0 ? "" : ":" + port)).build();
   }
 
+  private void openBrowser(Uri target) {
+    try {
+      activity.startActivity(new Intent(Intent.ACTION_VIEW, target)
+          .addCategory(Intent.CATEGORY_BROWSABLE));
+    } catch (ActivityNotFoundException ignored) {
+      new AlertDialog.Builder(activity).setMessage(R.string.no_browser)
+          .setPositiveButton(android.R.string.ok, null).show();
+    }
+  }
+
+  private void openLauncherInBrowser(String current) {
+    AppRuntimeService service = AppRuntimeService.instance;
+    if (current == null || service == null || service.runtime == null) return;
+    // Only the live local launcher may leave the WebView. Never forward page parameters.
+    String launcher = service.runtime.entryURL();
+    String page = Uri.parse(current).buildUpon().clearQuery().fragment(null).build().toString();
+    if (page.equals(launcher) || page.equals(launcher + "/")) openBrowser(Uri.parse(launcher));
+  }
+
   private void dispatchPiikIntent(Uri uri, boolean gesture) {
     String value = uri.toString();
     if ("intent".equals(uri.getScheme())) {
@@ -232,8 +251,10 @@ final class AppWebView implements AutoCloseable {
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
       Uri uri = request.getUrl();
       if (webAddress(uri) || uri.toString().equals("about:blank")) return false;
-      if (page == active() && request.isForMainFrame()
-          && ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme()))) {
+      if (page != active() || !request.isForMainFrame()) return true;
+      if (uri.toString().equals("piik://open-browser")) {
+        if (request.hasGesture()) openLauncherInBrowser(view.getUrl());
+      } else if ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme())) {
         dispatchPiikIntent(uri, request.hasGesture());
       }
       return true;
@@ -264,13 +285,7 @@ final class AppWebView implements AutoCloseable {
           .setNegativeButton(android.R.string.cancel, null)
           .setPositiveButton(R.string.webview_open_browser, (dialog, button) -> {
             if (page != active()) return;
-            try {
-              activity.startActivity(new Intent(Intent.ACTION_VIEW, target)
-                  .addCategory(Intent.CATEGORY_BROWSABLE));
-            } catch (ActivityNotFoundException ignored) {
-              new AlertDialog.Builder(activity).setMessage(R.string.no_browser)
-                  .setPositiveButton(android.R.string.ok, null).show();
-            }
+            openBrowser(target);
           })
           .create();
       tlsError.setOnDismissListener(dialog -> tlsError = null);

@@ -71,6 +71,8 @@ Environment variables:
   PIIK_OWNER_KEY               Bootstrap owner key for a new channel
   PIIK_HOSTING_MODE            New channel hosting mode: lightweight | hosted
   PIIK_ROOM_CREATION_POLICY    New channel policy: ordinary | invite_only | owner_only
+  PIIK_STANDBY_SCOPE           Peer preconnection: channel (default) | room | activity
+  PIIK_ROOM_SCOPED_PRESENCE    Limit member visibility in lightweight invite-only channels (default: false)
   PIIK_SERVICE_TRANSIT         Server forwarding: off | auto | required
   PIIK_UDP_PORT                Direct media UDP port (default: TCP port)
   PIIK_UDP_BIND_ADDRESS        Direct media UDP bind IP or hostname
@@ -226,6 +228,9 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         RoomCreationPolicy::Ordinary,
     )?;
     let hosting_mode = enum_setting("PIIK_HOSTING_MODE", HostingMode::Lightweight)?;
+    let standby = enum_setting("PIIK_STANDBY_SCOPE", piik_core::StandbyScope::Channel)?;
+    let room_presence = setting("PIIK_ROOM_SCOPED_PRESENCE")?.as_deref().unwrap_or("false")
+        .parse::<bool>().context("PIIK_ROOM_SCOPED_PRESENCE must be true or false")?;
     let mode = enum_setting("PIIK_SERVICE_TRANSIT", TransitMode::Off)?;
     let transit = TransitPolicy {
         screen: enum_setting("PIIK_SERVICE_TRANSIT_SCREEN", mode)?,
@@ -318,6 +323,8 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         room_creation_policy,
         Some(hosting_mode),
     )?;
+    state.set_standby_scope(standby);
+    state.set_room_scoped_presence(room_presence);
     let operator = owner_link::Listener::bind(&directory)?;
     println!("Piik Server: http://{bound}");
     println!("Web interface: {origin}/");

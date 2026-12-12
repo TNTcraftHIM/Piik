@@ -296,16 +296,13 @@ pub(super) async fn create_copy(
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({ "error": code.reason(), "roomId": room_id })),
             )),
-            Ok(Err(code)) => {
-                let delivery = {
-                    let mut hub = domain.hub.lock().unwrap();
-                    let effects = hub.authority.cancel_hosted_creation(&creation);
-                    hub.apply(effects)
-                };
-                delivery.wait().await;
+            Ok(Err(code)) if code.reason() != "room_creation_unconfirmed" => {
+                let mut hub = domain.hub.lock().unwrap();
+                let effects = hub.authority.cancel_hosted_creation(&creation);
+                hub.apply(effects);
                 Err(creation_error(code.reason()))
             }
-            Err(_) => Err((
+            Ok(Err(_)) | Err(_) => Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(
                     serde_json::json!({ "error": "room_creation_unconfirmed", "roomId": room_id }),

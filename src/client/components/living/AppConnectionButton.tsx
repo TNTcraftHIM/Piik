@@ -341,7 +341,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         checkRelease();
         void connect();
       }} disabled={!available}>
-      <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : failed ? "alert" : "window"}
+      <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
       <span className="lr-cap">{ready ? "App" : action}</span>
     </button>

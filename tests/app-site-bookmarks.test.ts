@@ -201,15 +201,17 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
     await act(() => finishOpen(Response.json({ opened: true })));
 
     const form = container.getElementsByTagName("form")[0]!;
-    await act(() => dispatch("change", Object.assign(form.getElementsByTagName("input")[0]!, { type: "text", value: "https://invite.example/room" })));
+    const input = form.getElementsByTagName("input")[0]!;
+    await act(() => dispatch("change", Object.assign(input, { type: "text", value: "invite.example/room#invite=sample" })));
     await act(async () => dispatch("submit", form));
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/open");
-    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: "https://invite.example/room" });
+    expect(input.value).toBe("https://invite.example/room#invite=sample");
+    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: input.value });
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
-test("My channels popup confirms before leaving an active channel window", async () => {
+test.each(["other channel", "launcher", "owned channel"])("My channels confirms leaving the current page (%s)", async destination => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const events = new EventTarget();
@@ -245,23 +247,29 @@ test("My channels popup confirms before leaving an active channel window", async
   const change = async () => {};
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
-      windowNavigation: true, closeOnOpen: true, entryURL: target => target, sites: [bookmark.origin], startupSite: "", ownedSites: [], busy: false,
+      windowNavigation: true, closeOnOpen: true, nativeBookmarkWindow: destination !== "other channel",
+      entryURL: target => target + "#launch", sites: [bookmark.origin], startupSite: bookmark.origin,
+      ownedSites: destination === "owned channel" ? ["https://active.example"] : [], busy: false,
       onApprove: change, onRevoke: change, onStartup: change,
     })));
-    const rowButton = Array.from(container.getElementsByTagName("button"))
-      .find(button => button.getAttribute("aria-label")?.includes("Other"))!;
+    const returning = destination === "launcher";
+    const buttons = Array.from(container.getElementsByTagName("button"));
+    const back = buttons.find(button => button.textContent === "Return to launcher");
+    expect(!!back).toBe(returning);
+    const rowButton = returning ? back! : buttons.find(button => button.getAttribute("aria-label")?.includes("Other"))!;
     await act(() => dispatch("click", rowButton));
     expect(container.getElementsByTagName("dialog")).toHaveLength(1);
-    expect(container.textContent).toContain("Open in Piik App?");
+    expect(container.textContent).toContain(returning ? "https://active.example" : "Open in Piik App?");
     expect(container.textContent).toContain("Leaving the current channel");
     expect(fetchLauncher).toHaveBeenCalledTimes(1);
 
     const dialog = container.getElementsByTagName("dialog")[0]!;
     const confirm = Array.from(dialog.getElementsByTagName("button"))
-      .find(button => button.getAttribute("aria-label") === "Open")!;
+      .find(button => button.getAttribute("aria-label") === (returning ? "Return to launcher" : "Open"))!;
     await act(async () => dispatch("click", confirm));
     expect(fetchLauncher).toHaveBeenCalledTimes(2);
     expect(fetchLauncher.mock.calls[1][0]).toBe("/api/app-launcher/open");
+    expect(JSON.parse(fetchLauncher.mock.calls[1][1].body)).toEqual({ url: returning ? "http://127.0.0.1:39721/app" : "https://other.example/#launch" });
     expect(closeWindow).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

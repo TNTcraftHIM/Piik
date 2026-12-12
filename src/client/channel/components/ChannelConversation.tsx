@@ -25,7 +25,7 @@ import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { Tooltip } from "../../components/living/Tooltip";
 import { messageRemoved, type ChatOptions, type ChannelController } from "../types";
-import { useProfileDirectory } from "../use-channel";
+import { useProfileAvatars, useProfileDirectory } from "../use-channel";
 import { ChannelMentionSuggestions, editMentions, matchingMentionUsers, mentionQuery } from "./ChannelMentionSuggestions";
 import "./channel-conversation.css";
 
@@ -40,9 +40,9 @@ type AttachmentAddError = "conversation.filesUnavailable" | "conversation.filesN
   | { oversized: string[]; longNames: string[]; maxFileBytes: number };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
-export function ChannelConversation({ domainId, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
-  domainId: string | undefined; roomId: string; bindingId?: string; roomName: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
-  profiles: ReadonlyMap<string, ChannelUser>; queryProfiles: ChannelController["queryProfiles"];
+export function ChannelConversation({ domainId, directoryVersion, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, loadProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
+  domainId: string | undefined; directoryVersion?: number; roomId: string; bindingId?: string; roomName: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
+  profiles: ReadonlyMap<string, ChannelUser>; queryProfiles: ChannelController["queryProfiles"]; loadProfiles: ChannelController["loadProfiles"];
   entry?: ChannelEntry;
   selfUserId?: string | null;
   authorized: boolean | undefined; canSend: boolean; sending: boolean; hidden: boolean; available: boolean;
@@ -213,7 +213,7 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
     && !composerDraft.mentions.some(mention => selection.start > mention.start && selection.start <= mention.end)
     ? mentionQuery(composerDraft.text, selection.start, selection.end) : null;
   const queryText = query && !hidden ? query.query : null;
-  const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, conversationScope]);
+  const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, conversationScope, directoryVersion]);
   const mentionPage = useProfileDirectory(queryProfiles, queryText !== null && available ? search : null);
   useEffect(() => {
     setMentionIndex(0);
@@ -229,6 +229,8 @@ export function ChannelConversation({ domainId, roomId, bindingId, roomName, ent
         : profile ? [profile] : [];
     }), queryText);
   }, [users, profiles, queryText, mentionPage.ids, lang]);
+  useProfileAvatars(queryText !== null && available && (mentionPage.next !== undefined || mentionPage.failed)
+    ? candidates.map(user => user.id) : undefined, profiles, loadProfiles);
   const activeMention = Math.min(mentionIndex, candidates.length - 1);
   const textLength = Array.from(text).length;
   const textTooLong = textLength > MAX_MESSAGE_CODE_POINTS;

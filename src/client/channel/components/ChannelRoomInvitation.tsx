@@ -62,16 +62,19 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   channel: ChannelController; room: ChannelRoom; onClose(): void; onManageAccess?(): void;
 }) {
   const { lang, t } = useCopy();
-  const { error, run } = useSettingsAction();
   const [invitation, setInvitation] = useState<RoomInvitationState | { state: "loading" | "failed" }>({ state: "loading" });
   const [retry, setRetry] = useState(0);
   const [includeInvite, setIncludeInvite] = useState(can(room, "manage"));
   const available = channel.connection === "connected" && room.available;
-  const busy = channel.pending.has(`invite:${room.id}`);
+  const owner = JSON.stringify([channel.sessionId, room.id, room.access, can(room, "manage"), available, room.delivery?.bindingId, channel.siteURL]);
+  const { error, run } = useSettingsAction(true, owner);
+  const [writing, setWriting] = useState<string>();
+  const busy = writing !== undefined || channel.pending.has(`invite:${room.id}`);
+  // A reopened panel has no callback for a write submitted by the previous panel.
+  const waiting = busy && writing !== owner;
   const { getRoomInvite } = channel;
   useLayoutEffect(() => {
-    // The active writer may have committed the replacement before the action replies.
-    if (busy) return;
+    if (waiting) return;
     let current = true;
     setInvitation({ state: "loading" });
     if (room.access === "private" && can(room, "manage") && available && channel.siteURL) {
@@ -79,7 +82,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
         () => { if (current) setInvitation({ state: "failed" }); });
     }
     return () => { current = false; };
-  }, [room.id, room.access, can(room, "manage"), available, room.delivery?.bindingId, channel.siteURL, busy, getRoomInvite, retry]);
+  }, [owner, waiting, getRoomInvite, retry]);
   const roomURL = channel.siteURL ? new URL(channel.siteURL) : null;
   if (roomURL) roomURL.hash = roomHash(room.id);
   const passwordLink = room.access === "private" && room.hasPassword && !includeInvite;
@@ -108,7 +111,16 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   const generate = (reset = false) => <ChannelAction icon="link" label={reset ? t("invite.room.confirmReset")
     : t("invite.room.generate")} danger={reset}
     busy={busy} disabled={!available || busy || invitation.state === "loading"}
-    onClick={() => { void run(() => channel.createRoomInvite(room.id)); }} />;
+    onClick={() => {
+      setWriting(owner);
+      void run(async signal => {
+        try { return await channel.createRoomInvite(room.id); }
+        catch (error) {
+          if (!signal.aborted) setRetry(value => value + 1);
+          throw error;
+        }
+      }, url => setInvitation({ state: "available", url })).finally(() => setWriting(undefined));
+    }} />;
   // A site whose public address is gone has nothing to hand out until it has one again.
   if (!roomURL) {
     if (managedAddress && managedAddress.state !== "published") {

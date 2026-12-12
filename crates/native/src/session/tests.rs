@@ -4,7 +4,7 @@ use piik_core::wire::SessionInfo;
 use serde_json::json;
 
 #[tokio::test]
-async fn hosted_creation_reports_its_installed_file_after_registration_failure() -> Result<()> {
+async fn a_hosted_file_does_not_confirm_channel_registration() -> Result<()> {
     use piik_core::wire::Request;
     for lose_completion in [false, true] {
         let (mut session, mut socket, mut remote, state) = capture_projection_session().await;
@@ -43,7 +43,7 @@ async fn hosted_creation_reports_its_installed_file_after_registration_failure()
         session.release().await?;
         let file = directory.path().join(format!("{id}.sqlite"));
         assert_eq!(HostedRoom::open(&file, &id, creator)?.summary().id, id);
-        assert_eq!(error.reason(), "room_created_connection_failed");
+        assert_eq!(error.reason(), "room_creation_unconfirmed");
     }
     Ok(())
 }
@@ -1279,6 +1279,7 @@ async fn capture_projection_session() -> (
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        starting_service: false,
         config: Config {
             url,
             origin: "http://localhost".into(),
@@ -1692,6 +1693,7 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        starting_service: false,
         config: Config {
             url,
             origin: "http://localhost".into(),
@@ -1829,6 +1831,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
             let mut session = Session {
                 release_error:None, ingress:signaling_budget(),turn:None,local_slots:None, forwarding_limit: None, forwarding_seq: 0, last_decrease_seq: 0, min_valid_seq: 0,
                 service_admission: None,
+                starting_service: false,
                 config: Config {
                     url,
                     origin: "http://localhost".into(),

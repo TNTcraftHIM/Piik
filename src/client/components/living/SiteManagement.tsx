@@ -3,7 +3,7 @@ import { DisclosureSummary, BackButton, Btn, Pill, SwitchItem } from "./primitiv
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
-import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
+import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow } from "./SiteRow";
@@ -138,7 +138,9 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   const accessAction = (work: Promise<void>) => { void work.catch(() => {}); };
   const bookmarkForm = detail && siteDetails && selected === detail.origin && <form className="lr-site-form" onKeyDownCapture={protectFormComposition} onSubmit={event => { event.preventDefault(); void save(); }}>
     <label><span>{t("client.bookmarks.name")}</span><span className="lr-input"><Glyph name="pencil" size={18} /><input autoComplete="off" maxLength={40} disabled={busy} value={detail.draft.name} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, name: event.target.value } })} /></span></label>
-    <label><span>{t("client.connect.siteAddress")}</span><span className="lr-input"><Glyph name="globe" size={18} /><input inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} dir="ltr" required placeholder="https://friends.example" disabled={busy} value={detail.draft.origin} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, origin: event.target.value } })} /></span></label>
+    <label><span>{t("client.connect.siteAddress")}</span><span className="lr-input"><Glyph name="globe" size={18} /><input inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} dir="ltr" required placeholder="https://friends.example" disabled={busy} value={detail.draft.origin}
+      onBlur={() => setDetail({ ...detail, draft: { ...detail.draft, origin: completeSiteAddress(detail.draft.origin) } })}
+      onChange={event => setDetail({ ...detail, draft: { ...detail.draft, origin: event.target.value } })} /></span></label>
     <p aria-live="polite">{t(temporary ? "client.bookmarks.temporaryAddress" : "client.bookmarks.addressHint")}</p>
     <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="trash" tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
   </form>;

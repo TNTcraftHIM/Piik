@@ -102,7 +102,15 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
     let owner = Uuid::new_v4();
     let reader = Uuid::new_v4();
     let outsider = Uuid::new_v4();
-    let owner_session = join(&mut network, owner);
+    let joined = network.command(owner, json!({"type":"join","name":"Owner"}));
+    let (owner_session, credential) = joined.events.into_iter().find_map(|(_, event)| match event {
+        Event::Welcome { session_id, credential, .. } => Some((session_id, credential)),
+        _ => None,
+    }).unwrap();
+    let compact = network.command(Uuid::new_v4(), json!({
+        "type":"join","name":"Owner","credential":credential,"snapshotForm":"conversation","canUsePeerTransport":false
+    }));
+    assert!(compact.events.iter().any(|(_, e)| matches!(e, Event::ConversationWelcome { .. })));
     let reader_session = join(&mut network, reader);
     join(&mut network, outsider);
     let room = network.create(owner, RoomAccess::Private, false);
@@ -310,6 +318,9 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
             assert_eq!(result, json!({"role":"ignored"}));
         }
     }
+    // Join before the commit so the join's Sync cannot publish the new history head.
+    let leaver = Uuid::new_v4();
+    join(&mut network, leaver);
     let mut confirmed = None;
     for retry in [false, true] {
         let forwarded = relay(&mut network, reader, owner, &packet);
@@ -325,8 +336,6 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
         // Hold the covering HostInput after the writer commits. The person
         // leaving is neither the writer nor the still-connected chat sender.
         let covering = (!retry).then(|| {
-            let leaver = Uuid::new_v4();
-            join(&mut network, leaver);
             let leave = piik_core::wire::Request::parse(r#"{"type":"leave"}"#).unwrap();
             let effects = network.authority.handle(leaver, leave, 101);
             assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
@@ -334,7 +343,17 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
         });
         for reply in replies {
             let returned = ConversationPacket::from_message(&reply).unwrap();
-            let returned = relay(&mut network, owner, reader, &returned);
+            let delivered = network.command(owner, json!({"type":"conversation","packet":returned,"requestId":"chat"}));
+            let mut events = delivered.events.into_iter();
+            let Some((target, Event::Conversation { packet: returned })) = events.next() else {
+                panic!("the confirmation must precede the state update")
+            };
+            assert_eq!(target, reader);
+            let recipients = events.map(|(target, event)| {
+                assert!(matches!(event, Event::State { .. }));
+                target
+            }).collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(recipients, if retry { Default::default() } else { [owner, reader].into() });
             serde_json::from_value::<ConversationView>(serde_json::to_value(network.state(reader)).unwrap()).unwrap().verify(&returned, reader_session).unwrap();
             let parsed: ConversationReply = serde_json::from_value(serde_json::to_value(&returned).unwrap()).unwrap();
             if let ConversationRecord::Confirmed { message, inserted } = parsed.content() {

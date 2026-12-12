@@ -39,8 +39,8 @@ creation for the owner. Check the policy at the channel authority on
 creation, renaming, visibility changes and host registration.
 
 The [public Demo preset](../../deploy/systemd/piik-demo.conf.example) starts a
-lightweight channel and lets visitors create invite-only unlisted rooms.
-They can enter those rooms by invitation or existing admission.
+new lightweight channel with no default rooms. Visitors can create invite-only
+unlisted rooms. Entry requires an invitation or existing admission.
 Their room titles, descriptions and images are absent from strangers'
 directory, search and invitation landing metadata. The operator can list
 their own public rooms in the shared lobby. A locked room that appears in

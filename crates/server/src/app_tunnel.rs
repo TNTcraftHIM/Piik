@@ -529,13 +529,34 @@ async fn supervise(
                 line
             },
         };
-        if let Some(line) = line.filter(|_| ready.is_some()) {
+        if let Some(line) = line {
             let entry = serde_json::from_str::<serde_json::Value>(&line).ok();
             let message = entry
                 .as_ref()
                 .and_then(|entry| entry.get("message"))
                 .and_then(|message| message.as_str())
                 .unwrap_or(&line);
+            if ready.is_none() {
+                // Quick Tunnels use one connection. The pinned provider's observer, control
+                // stream and supervisor report its lifecycle on slot zero. Keep the startup
+                // milestone for Ended; cloudflared owns recovery on the published address.
+                if entry.as_ref().and_then(|value| value["connIndex"].as_u64()) != Some(0) {
+                    continue;
+                }
+                let connected = match message {
+                    "Unregistered tunnel connection" | "Connection terminated" => false,
+                    "Registered tunnel connection" => true,
+                    _ => continue,
+                };
+                if registered != connected {
+                    registered = connected;
+                    let stage = if registered { "edge-registered" } else { "edge-disconnected" };
+                    public_address_fact(log::Level::Info, json!({
+                        "event": "tunnel_progress", "attempt": attempt, "provider": {"stage": stage},
+                    }));
+                }
+                continue;
+            }
             if origin.is_none() {
                 origin = quick_origin(message);
             }
@@ -662,6 +683,7 @@ pub(super) mod stand_in {
         set /p origin=<\"%~dp0origin.txt\"\r\n\
         echo {\"message\":\"%origin%\"}\r\n\
         echo {\"message\":\"Registered tunnel connection\"}\r\n\
+        if exist \"%~dp0lifetime.txt\" type \"%~dp0lifetime.txt\"\r\n\
         if exist \"%~dp0diagnostic.txt\" type \"%~dp0diagnostic.txt\"\r\n\
         :wait\r\n\
         if exist \"%~dp0end.txt\" goto end\r\n\
@@ -679,6 +701,7 @@ pub(super) mod stand_in {
         while [ -e \"$dir/hold.txt\" ]; do sleep 0.05; done\n\
         if [ -f \"$dir/diagnostic.txt\" ]; then cat \"$dir/diagnostic.txt\"; fi\n\
         printf '{\"message\":\"%s\"}\\n{\"message\":\"Registered tunnel connection\"}\\n' \"$(cat \"$dir/origin.txt\")\"\n\
+        if [ -f \"$dir/lifetime.txt\" ]; then cat \"$dir/lifetime.txt\"; fi\n\
         if [ -f \"$dir/diagnostic.txt\" ]; then cat \"$dir/diagnostic.txt\"; fi\n\
         while [ ! -e \"$dir/end.txt\" ]; do sleep 0.05; done\n\
         rm \"$dir/end.txt\"\n\
@@ -843,13 +866,28 @@ mod tests {
         assert!(retry_at <= Instant::now() + Duration::from_secs(20));
 
         stand_in::create(directory.path(), "recovered-address");
+        let lifetime = directory.path().join("lifetime.txt");
+        std::fs::write(&lifetime, concat!(
+            "Connection terminated\n",
+            "{\"message\":\"Connection terminated\",\"connIndex\":1}\n",
+            "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
+            "{\"message\":\"Unregistered tunnel connection\",\"connIndex\":0,\"ip\":\"private-mock-edge\"}\n",
+            "{\"message\":\"Connection terminated\",\"connIndex\":0}\n",
+            "{\"message\":\"Registered tunnel connection\",\"connIndex\":0,\"connection\":\"private-mock-id\"}\n",
+            "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
+            "{\"message\":\"Connection terminated\",\"connIndex\":0}\n",
+            "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
+        )).unwrap();
         tokio::time::pause();
         assert_eq!(tokio::time::timeout_at(retry_at + Duration::from_secs(1), link.changed()).await.unwrap(), Address::Acquiring { attempt: 3 });
         tokio::time::resume();
         assert_eq!(next(&mut link).await, published("recovered-address", None));
+        assert!(timeout(Duration::from_millis(300), link.changed()).await.is_err());
+        assert_eq!(link.address(), published("recovered-address", None));
 
         stand_in::end(directory.path());
         assert!(matches!(next(&mut link).await, Address::Unavailable(_)));
+        std::fs::remove_file(lifetime).unwrap();
         std::fs::write(&program, script).unwrap();
         assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
         let Address::Waiting { attempt: 1, retry_at, .. } = next(&mut link).await else { panic!("expected a failed replacement") };
@@ -931,6 +969,15 @@ mod tests {
         assert!(facts.iter().any(|fact| {
             fact["event"] == "tunnel_progress" && fact["attempt"] == 1 && fact["provider"] == with_code
         }));
+        let stages: Vec<_> = facts.iter()
+            .filter(|fact| fact["event"] == "tunnel_progress" && fact["attempt"] == 3)
+            .map(|fact| fact["provider"]["stage"].as_str().unwrap())
+            .collect();
+        assert_eq!(stages, [
+            "awaiting-edge-registration", "edge-registered", "edge-disconnected", "edge-registered",
+            "edge-disconnected", "edge-registered",
+        ]);
+        assert!(!events.contains("private-mock-"));
         for private in ["Tunnelstore request failed", "invalid-mock-code", "opaque-mock-content", "recovered-address", "held-address", "first-attempt-address"] {
             assert!(!events.contains(private));
         }

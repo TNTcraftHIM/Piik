@@ -76,9 +76,37 @@ The selected mode belongs to the saved channel and survives restarts.
 Restore a hosted channel backup on a standalone Server. App starts and restores
 lightweight channels.
 
-A new Server channel starts with Living room, Studio and Quiet corner hosted on
-the Server. The channel's hosting mode assigns the host for rooms created in
-the page. Hosting determines where room settings and history are stored.
+A new Server channel with `invite_only` starts empty. With `ordinary` or
+`owner_only`, the Server creates and hosts three public rooms named Living room,
+Studio and Quiet corner. The channel's hosting mode assigns the host for rooms
+created in the page. Hosting determines where room settings and history are stored.
+
+### Member visibility
+
+For a public entry point with unrelated groups, set `PIIK_ROOM_SCOPED_PRESENCE=true`
+and `PIIK_STANDBY_SCOPE=room`. The first setting limits online status, directory
+pages and searches to people who share room access, including your own linked
+devices. A room manager can still see people granted access. Existing messages
+can look up their authors by ID without requesting their online status.
+
+This filter defaults to off. It applies while the saved channel uses
+`lightweight` hosting and the `invite_only` creation policy. A public room
+created by the channel owner can give everyone shared room access. Hiding a
+room from the directory alone does not hide channel membership.
+
+### Peer preconnection
+
+Set `PIIK_STANDBY_SCOPE` at Server startup to choose when peers prepare
+connections. The setting applies to existing channels as well as new ones.
+
+| Scope | When peers connect |
+| --- | --- |
+| `channel` (default) | Gradually prepare links across the channel. Suitable for a small group of friends. |
+| `room` | Prepare links within a room. Use this for a public channel with many unrelated groups. |
+| `activity` | Connect on demand. Starting an activity may take longer. |
+
+All three scopes allow delivery and recovery for active sessions.
+Server forwarding is configured separately.
 
 ### Server forwarding
 
@@ -815,11 +843,11 @@ that data. Only one running instance can use a channel data directory at a time.
 After it shuts down, another instance can reopen the same directory.
 The domain checkpoint stores catalog summaries, identities and its
 owner admission key. Room files under `rooms/<domainId>/<ownerId>/`
-store each room's policy, grants and confirmed history. Only a newly created
-standalone Server channel bootstraps Living room, Studio and Quiet corner;
-subsequent starts reopen actual files. A new App channel starts with an empty room
-list; users create rooms through the shared interface. A domain-only import leaves directory entries without room data
-unavailable. Existing room names and policy are not overwritten. The Native
+store each room's policy, grants and confirmed history. On restart, the Server reopens
+existing files without creating default rooms. A new App channel starts with an
+empty room list. Users create rooms through the shared interface. A domain-only
+import leaves directory entries without room data unavailable.
+Existing room names and policy are not overwritten. The Native
 endpoint authenticates with that domain's saved owner key and restored owner identity;
 it does not create a new user on every service start.
 Browser-owned room policy and history stay in that Browser's IndexedDB; the
