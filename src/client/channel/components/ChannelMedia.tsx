@@ -490,7 +490,7 @@ export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer; udpPreparatio
 
 /** The one illustration of a picture box that has no picture. The stylesheet shows it where the box is wide enough, in place of the glyph that follows it. */
 export function PictureComic({ kind }: { kind: ComicKind }) {
-  return <span className="c3-picture-comic"><Comic kind={kind} theme="stage" size={320} /></span>;
+  return <span className="c3-picture-comic"><Comic kind={kind} theme="stage" size={220} /></span>;
 }
 
 /** The drawing of the step a watched screen is waiting at. */

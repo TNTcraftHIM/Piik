@@ -38,26 +38,45 @@ import { comicStyle, getComicPresentation, type ComicTone, type ComicMotion } fr
 
 const TOUCH_HOLD_TOLERANCE_PX = 10;
 const TOUCH_HIDE_MS = 1500;
-export const HOVER_ENTER_MS = 500;
+export const HOVER_ENTER_MS = 380;
+export const HOVER_WARM_ENTER_MS = 40;
+export const HOVER_WARM_WINDOW_MS = 320;
 // Minimum clearance the re-picked alignment keeps to each viewport edge.
 const EDGE_MARGIN = 8;
 export const CONTROL_GROUP_SELECTOR = "[data-tooltip-controls]";
-export const HOVER_EXIT_GRACE_MS = 160;
+export const HOVER_EXIT_GRACE_MS = 140;
 // Paper panel before its mounted content is measured.
 const FALLBACK_PANEL_HEIGHT = 96;
+
+type ActiveTooltip = { id: string; dismiss: () => void };
+type TooltipCoordinator = { active: ActiveTooltip | null; lastClosedAt: number };
+const coordinators = new WeakMap<Document, TooltipCoordinator>();
+
+function getCoordinator(doc: Document | null | undefined): TooltipCoordinator | null {
+  if (!doc) return null;
+  let state = coordinators.get(doc);
+  if (!state) {
+    state = { active: null, lastClosedAt: 0 };
+    coordinators.set(doc, state);
+  }
+  return state;
+}
 
 type Align = "center" | "start" | "end";
 type Placement = "above" | "below" | "left" | "right";
 // The selector identifies only the visible text, excluding icons and captions.
 type OverflowText = { text: string; selector: string };
 type TooltipContent =
-  | { kind: ComicKind | HintKind; text?: string; overflow?: OverflowText }
-  | { kind?: never; text: string; overflow?: OverflowText }
-  | { kind?: never; text?: string; overflow: OverflowText };
+  | { kind: ComicKind | HintKind; text?: string; shortcut?: string; content?: ReactNode; overflow?: OverflowText }
+  | { kind?: never; text: string; shortcut?: string; content?: ReactNode; overflow?: OverflowText }
+  | { kind?: never; text?: string; shortcut?: string; content: ReactNode; overflow?: OverflowText }
+  | { kind?: never; text?: string; shortcut?: string; content?: ReactNode; overflow: OverflowText };
 
 export function Tooltip({
   kind,
   text,
+  shortcut,
+  content,
   tone,
   motion,
   className,
@@ -105,7 +124,8 @@ export function Tooltip({
   // True while the current gesture is a touch, so contextmenu can tell a
   // long-press from a mouse right-click without reading vendor event fields.
   const touchGesture = useRef(false);
-  const enabled = !disabled && (kind !== undefined || text !== undefined || overflowing);
+  const hasContent = content !== undefined && content !== null && content !== false;
+  const enabled = !disabled && (kind !== undefined || text !== undefined || hasContent || overflowing);
   const caption = [overflowing ? overflow?.text : undefined, text].filter(Boolean).join("\n") || undefined;
   const interactionOpen = enabled && (hoverOpen || focusOpen || pressOpen);
   const trigger = isValidElement<{
@@ -211,6 +231,11 @@ export function Tooltip({
     // Grid/flex layouts may stretch the interaction wrapper beyond its control.
     // Aim at the visible trigger rather than the wrapper's unused space.
     const rect = (wrap.firstElementChild ?? wrap).getBoundingClientRect();
+    if (interactionOpen && (rect.width > 0 || rect.height > 0) && vh > 0
+      && (rect.bottom <= y || rect.top >= bottom || rect.right <= x || rect.left >= right)) {
+      dismissPanelRef.current();
+      return;
+    }
     // Popovers and fullscreen present a separate subtree. Their DOM ancestors
     // outside that surface retain page geometry and cannot place its hints.
     const surface = wrap.closest<HTMLElement>("[popover], dialog:modal, :fullscreen");
@@ -485,10 +510,32 @@ export function Tooltip({
     hold.cancel();
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     hideTimer.current = null;
+    const coord = getCoordinator(ownerDocument);
+    if (coord?.active?.id === tooltipId) {
+      coord.active = null;
+      coord.lastClosedAt = Date.now();
+    }
     setHoverOpen(false);
     setPressOpen(false);
     setFocusOpen(false);
   };
+  const dismissPanelRef = useRef(dismissPanel);
+  dismissPanelRef.current = dismissPanel;
+  const claimActive = () => {
+    const coord = getCoordinator(ownerDocument);
+    if (!coord) return;
+    if (coord.active && coord.active.id !== tooltipId) {
+      coord.active.dismiss();
+    }
+    coord.active = { id: tooltipId, dismiss: () => dismissPanelRef.current() };
+  };
+  useEffect(() => () => {
+    const coord = getCoordinator(ownerDocument);
+    if (coord?.active?.id === tooltipId) {
+      coord.active = null;
+      coord.lastClosedAt = Date.now();
+    }
+  }, [ownerDocument, tooltipId]);
   useLayoutEffect(() => {
     const tip = tipRef.current;
     if (!interactionOpen || !tip) return;
@@ -510,16 +557,21 @@ export function Tooltip({
         if (!enabled || event.pointerType === "touch" || event.buttons !== 0) return;
         cancelHover();
         if (interactionOpen) {
+          claimActive();
           setHoverOpen(true);
           return;
         }
+        const coord = getCoordinator(ownerDocument);
+        const warmed = Boolean(coord && (coord.active || Date.now() - coord.lastClosedAt <= HOVER_WARM_WINDOW_MS));
+        const delay = warmed ? HOVER_WARM_ENTER_MS : HOVER_ENTER_MS;
         // No mounted panel or invisible hit area while passing over a control.
         hoverTimer.current = window.setTimeout(() => {
           hoverTimer.current = null;
+          claimActive();
           pickAlignRef.current();
           mountPanel(true);
           setHoverOpen(true);
-        }, HOVER_ENTER_MS);
+        }, delay);
       }}
       onPointerLeave={(event) => {
         if (event.pointerType === "touch") return;
@@ -530,6 +582,11 @@ export function Tooltip({
         // target covering neighbouring buttons.
         hoverTimer.current = window.setTimeout(() => {
           hoverTimer.current = null;
+          const coord = getCoordinator(ownerDocument);
+          if (coord?.active?.id === tooltipId) {
+            coord.active = null;
+            coord.lastClosedAt = Date.now();
+          }
           setHoverOpen(false);
         }, HOVER_EXIT_GRACE_MS);
       }}
@@ -538,12 +595,18 @@ export function Tooltip({
         pickAlign();
         if ((event.target as HTMLElement).matches(":focus-visible")) {
           cancelHover();
+          claimActive();
           mountPanel(true);
           setFocusOpen(true);
         }
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          const coord = getCoordinator(ownerDocument);
+          if (coord?.active?.id === tooltipId) {
+            coord.active = null;
+            coord.lastClosedAt = Date.now();
+          }
           setFocusOpen(false);
           if (toggleOnClick) setPressOpen(false);
         }
@@ -567,6 +630,7 @@ export function Tooltip({
         if (!enabled || event.pointerType !== "touch") return;
         hold.start(event, () => {
           longPressed.current = true;
+          claimActive();
           mountPanel(true);
           pickAlign();
           setPressOpen(true);
@@ -632,13 +696,14 @@ export function Tooltip({
         if (pressOpen) {
           dismissPanel();
         } else {
+          claimActive();
           mountPanel(true);
           pickAlign();
           setPressOpen(true);
         }
       } : undefined}
     >
-      {trigger && (caption || toggleOnClick) ? cloneElement(trigger, {
+      {trigger && (caption || hasContent || toggleOnClick) ? cloneElement(trigger, {
         "aria-describedby": [trigger.props["aria-describedby"], interactionOpen ? tooltipId : undefined].filter(Boolean).join(" ") || undefined,
         "aria-expanded": toggleOnClick ? interactionOpen : trigger.props["aria-expanded"],
         "aria-controls": toggleOnClick ? tooltipId : trigger.props["aria-controls"],
@@ -647,13 +712,19 @@ export function Tooltip({
         onToggle={event => { if (event.newState === "closed" && pressOpen) dismissPanel(); }}
         data-tone={resolvedTone}
         style={{ ...comicStyle(resolvedTone), left: position.left, top: position.top, "--tooltip-left": `${position.left}px`, "--tooltip-top": `${position.top}px`, "--tooltip-caret": `${position.caret}px` } as CSSProperties}
-        className={`lr-comic-tip${kind ? " has-comic" : ""}${caption !== undefined ? " is-text" : ""}${placeClass}`}
-        role="tooltip" aria-label={caption ? undefined : triggerLabel} aria-hidden={!interactionOpen || (!caption && !triggerLabel)}>
+        className={`lr-comic-tip${kind ? " has-comic" : ""}${hasContent ? " has-structured" : ""}${caption !== undefined ? " is-text" : ""}${placeClass}`}
+        role="tooltip" aria-label={caption || hasContent ? undefined : triggerLabel} aria-hidden={!interactionOpen || (!caption && !hasContent && !triggerLabel)}>
         {panelMounted ? <span className="lr-comic-tip-content">
           {kind ? isHintKind(kind)
-              ? <HintComic kind={kind} size={200} tone={resolvedTone} motion={resolvedMotion} />
-              : <Comic kind={kind} theme="paper" size={200} tone={resolvedTone} motion={resolvedMotion} /> : null}
-          {caption !== undefined ? <span className="lr-comic-tip-caption">{caption}</span> : null}
+              ? <HintComic kind={kind} size={172} tone={resolvedTone} motion={resolvedMotion} />
+              : <Comic kind={kind} theme="paper" size={172} tone={resolvedTone} motion={resolvedMotion} /> : null}
+          {hasContent ? <>
+            {overflowing && overflow?.text && <span className="lr-tip-overflow-name">{overflow.text}</span>}
+            {content}
+          </> : caption !== undefined ? <span className={`lr-comic-tip-caption${shortcut ? " has-shortcut" : ""}`}>
+            <span>{caption}</span>
+            {shortcut && <kbd className="lr-tip-kbd">{shortcut}</kbd>}
+          </span> : null}
         </span> : null}
       </span>
     </span>

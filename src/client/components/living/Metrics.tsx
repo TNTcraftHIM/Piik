@@ -7,7 +7,7 @@ import { Tooltip } from "./Tooltip";
 import { Pill } from "./primitives";
 import type { ConnectionMetrics } from "../../types";
 import { formatPacketLossPercent, summarizeConnectionMetrics, type ConnectionMetricSample } from "../connection-details";
-import { METRIC_PRESENTATION, metricHintText, type MetricLabel } from "./metric-presentation";
+import { METRIC_PRESENTATION, metricDescriptionKey, metricHintText, type MetricLabel } from "./metric-presentation";
 import type { ComicKind, HintKind } from "../../ui/visual-kinds";
 import type { ComicTone } from "./comic-presentation";
 
@@ -25,12 +25,12 @@ interface MetricGroup { label: CopyKey; values: MetricValue[]; note?: string }
 // One value for each observed sender reason. Unknown reasons remain explicit;
 // none describes this field, not a verdict about the whole connection.
 const QUALITY_REASONS = {
-  none: { valueKey: "stats.quality.normal", icon: "check", hint: "hint-metric-quality", tone: "off" },
+  none: { valueKey: "stats.quality.normal", icon: "check", tone: "off" },
   bandwidth: { valueKey: "stats.quality.bandwidth", icon: "gauge", hint: "bandwidth-limited", tone: "warn" },
   cpu: { valueKey: "stats.quality.cpu", icon: "cpu", hint: "encoder-limited", tone: "warn" },
-  other: { valueKey: "stats.quality.other", icon: "alert", hint: "hint-metric-quality", tone: "warn" },
-  unclassified: { valueKey: "stats.quality.unclassified", icon: "alert", hint: "hint-metric-quality", tone: "warn" },
-} satisfies Record<string, { valueKey: CopyKey; icon: GlyphName; hint: ComicKind | HintKind; tone: ComicTone }>;
+  other: { valueKey: "stats.quality.other", icon: "alert", tone: "warn" },
+  unclassified: { valueKey: "stats.quality.unclassified", icon: "alert", tone: "warn" },
+} satisfies Record<string, { valueKey: CopyKey; icon: GlyphName; hint?: ComicKind | HintKind; tone: ComicTone }>;
 
 function audioCodecWarnings(
   metrics: ConnectionMetrics,
@@ -181,13 +181,26 @@ export function MetricGroups({ groups, id }: { groups: readonly MetricGroup[]; i
 export function MetricCell({ icon, label, value, hint, note, tone = "off" }: MetricValue) {
   const { t } = useCopy();
   const presentation = METRIC_PRESENTATION[label];
+  const resolvedKind = hint ?? ("hint" in presentation ? presentation.hint : undefined);
+  const descriptionKey = metricDescriptionKey(label);
+  const description = descriptionKey ? t(descriptionKey) : undefined;
+  const resolvedIcon = icon ?? presentation.icon;
+  const compactContent = !resolvedKind ? <div className="lr-tip-metric">
+    <div className="lr-tip-metric-head">
+      <Glyph name={resolvedIcon} size={14} />
+      <strong>{t(label)}</strong>
+      <span className="lr-tip-metric-val">{value}</span>
+    </div>
+    {description && <p className="lr-tip-metric-desc">{description}</p>}
+    {note && <span className="lr-tip-metric-note">{note}</span>}
+  </div> : undefined;
   return (
-    <Tooltip toggleOnClick kind={hint ?? presentation.hint} tone={tone} motion={tone === "warn" ? "still" : "demo"}
-      text={metricHintText(label, t, value, note)}>
+    <Tooltip toggleOnClick kind={resolvedKind} tone={tone} motion={tone === "warn" ? "still" : "demo"}
+      content={compactContent} text={metricHintText(label, t, value, note)}>
     <button type="button" className="lr-meter-cell" data-metric={label}
       data-wrap-value={"wrap" in presentation && presentation.wrap ? "" : undefined} aria-label={`${t(label)} · ${value}`}
       style={{ border: 0, color: "inherit", font: "inherit", textAlign: "start" }}>
-      <Glyph name={icon ?? presentation.icon} size={16} />
+      <Glyph name={resolvedIcon} size={16} />
       <span className="lr-meter-text">
         <b>{value}</b>
         <small>{t(label)}</small>

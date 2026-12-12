@@ -125,8 +125,8 @@ export function Btn({
   const showHint = Boolean(hint && !redundant);
   const showTextTooltip = Boolean(!showHint && ((textTooltip && !redundant) || (!hint && distinctHintText)));
   const plainTooltipBase = capText ? (distinctHintText ?? (shortcutLabel && !disabled ? undefined : distinctLabel)) : (distinctHintText ?? label);
-  const plainTooltipText = plainTooltipBase && shortcutLabel ? `${plainTooltipBase} · ${shortcutLabel}`
-    : (plainTooltipBase ?? shortcutLabel ?? label);
+  const plainTooltipText = plainTooltipBase ?? (shortcutLabel ? label : label);
+  const tooltipShortcut = shortcutLabel && !disabled ? shortcutLabel : undefined;
   const wrapped = Boolean(showHint || showTextTooltip);
   const softDisabled = Boolean(wrapped && disabled);
   // A control whose popover, menu or dialog is open reads as on until that surface closes.
@@ -171,8 +171,8 @@ export function Btn({
     </button>
   );
   return showHint && hint ? (
-    <Tooltip kind={hint} disabled={expanded} tone={hintTone} motion={hintMotion} place={hintPlace} align={hintAlign} text={resolvedHintText ?? label}>{button}</Tooltip>
-  ) : showTextTooltip ? <Tooltip text={plainTooltipText} tone={hintTone} place={hintPlace} align={hintAlign} disabled={expanded}>{button}</Tooltip> : caption ? (
+    <Tooltip kind={hint} disabled={expanded} tone={hintTone} motion={hintMotion} place={hintPlace} align={hintAlign} text={resolvedHintText ?? label} shortcut={tooltipShortcut}>{button}</Tooltip>
+  ) : showTextTooltip ? <Tooltip text={plainTooltipText} shortcut={tooltipShortcut} tone={hintTone} place={hintPlace} align={hintAlign} disabled={expanded}>{button}</Tooltip> : caption ? (
     <Tooltip overflow={{ text: caption, selector: ".lr-cap" }} disabled={expanded}>{button}</Tooltip>
   ) : (
     button
