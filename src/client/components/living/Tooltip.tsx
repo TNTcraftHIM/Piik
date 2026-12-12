@@ -48,8 +48,7 @@ export const HOVER_EXIT_GRACE_MS = 140;
 // Paper panel before its mounted content is measured.
 const FALLBACK_PANEL_HEIGHT = 96;
 
-type ActiveTooltip = { id: string; dismiss: () => void };
-type TooltipCoordinator = { active: ActiveTooltip | null; lastClosedAt: number };
+type TooltipCoordinator = { active: (() => void) | null; lastClosedAt: number };
 const coordinators = new WeakMap<Document, TooltipCoordinator>();
 
 function getCoordinator(doc: Document | null | undefined): TooltipCoordinator | null {
@@ -510,32 +509,25 @@ export function Tooltip({
     hold.cancel();
     if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
     hideTimer.current = null;
-    const coord = getCoordinator(ownerDocument);
-    if (coord?.active?.id === tooltipId) {
-      coord.active = null;
-      coord.lastClosedAt = Date.now();
-    }
     setHoverOpen(false);
     setPressOpen(false);
     setFocusOpen(false);
   };
   const dismissPanelRef = useRef(dismissPanel);
   dismissPanelRef.current = dismissPanel;
-  const claimActive = () => {
+  useLayoutEffect(() => {
+    if (!interactionOpen) return;
     const coord = getCoordinator(ownerDocument);
     if (!coord) return;
-    if (coord.active && coord.active.id !== tooltipId) {
-      coord.active.dismiss();
-    }
-    coord.active = { id: tooltipId, dismiss: () => dismissPanelRef.current() };
-  };
-  useEffect(() => () => {
-    const coord = getCoordinator(ownerDocument);
-    if (coord?.active?.id === tooltipId) {
+    const dismiss = () => dismissPanelRef.current();
+    coord.active?.();
+    coord.active = dismiss;
+    return () => {
+      if (coord.active !== dismiss) return;
       coord.active = null;
       coord.lastClosedAt = Date.now();
-    }
-  }, [ownerDocument, tooltipId]);
+    };
+  }, [interactionOpen, ownerDocument]);
   useLayoutEffect(() => {
     const tip = tipRef.current;
     if (!interactionOpen || !tip) return;
@@ -557,7 +549,6 @@ export function Tooltip({
         if (!enabled || event.pointerType === "touch" || event.buttons !== 0) return;
         cancelHover();
         if (interactionOpen) {
-          claimActive();
           setHoverOpen(true);
           return;
         }
@@ -567,7 +558,6 @@ export function Tooltip({
         // No mounted panel or invisible hit area while passing over a control.
         hoverTimer.current = window.setTimeout(() => {
           hoverTimer.current = null;
-          claimActive();
           pickAlignRef.current();
           mountPanel(true);
           setHoverOpen(true);
@@ -582,11 +572,6 @@ export function Tooltip({
         // target covering neighbouring buttons.
         hoverTimer.current = window.setTimeout(() => {
           hoverTimer.current = null;
-          const coord = getCoordinator(ownerDocument);
-          if (coord?.active?.id === tooltipId) {
-            coord.active = null;
-            coord.lastClosedAt = Date.now();
-          }
           setHoverOpen(false);
         }, HOVER_EXIT_GRACE_MS);
       }}
@@ -595,18 +580,12 @@ export function Tooltip({
         pickAlign();
         if ((event.target as HTMLElement).matches(":focus-visible")) {
           cancelHover();
-          claimActive();
           mountPanel(true);
           setFocusOpen(true);
         }
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          const coord = getCoordinator(ownerDocument);
-          if (coord?.active?.id === tooltipId) {
-            coord.active = null;
-            coord.lastClosedAt = Date.now();
-          }
           setFocusOpen(false);
           if (toggleOnClick) setPressOpen(false);
         }
@@ -630,7 +609,6 @@ export function Tooltip({
         if (!enabled || event.pointerType !== "touch") return;
         hold.start(event, () => {
           longPressed.current = true;
-          claimActive();
           mountPanel(true);
           pickAlign();
           setPressOpen(true);
@@ -696,7 +674,6 @@ export function Tooltip({
         if (pressOpen) {
           dismissPanel();
         } else {
-          claimActive();
           mountPanel(true);
           pickAlign();
           setPressOpen(true);

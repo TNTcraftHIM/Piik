@@ -746,7 +746,7 @@ export const ko = {
   "channel.error.invalidCredential": "채널에 참여하지 못했어요. 다시 시도해 주세요.",
   "channel.error.identityUnverified": "계정을 확인하지 못했어요. 재연결하고 다시 시도하세요.",
   "channel.error.sessionExpired": "연결 시간이 초과되었어요.",
-  "channel.error.forbidden": "이 작업은 소유자가 수행해야 해요.",
+  "channel.error.forbidden": "현재 계정 또는 기기에는 이 작업을 수행할 권한이 없어요.",
   "channel.error.backupContentLimit": "백업의 원본 파일이 파일 수 또는 크기 한도를 넘었어요. 내보낼 때 ‘{option}’ 옵션을 끄면 이 원본 없이 전체 기록을 보관할 수 있어요.",
   "channel.error.deviceAccessDenied": "기기 접근이 허용되지 않았어요. 브라우저나 시스템 설정을 확인하세요.",
   "channel.error.roomCommunicationFailed": "방 통신을 완료하지 못했어요. 다시 시도해 주세요.",

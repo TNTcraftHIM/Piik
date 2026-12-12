@@ -125,7 +125,7 @@ export function Btn({
   const showHint = Boolean(hint && !redundant);
   const showTextTooltip = Boolean(!showHint && ((textTooltip && !redundant) || (!hint && distinctHintText)));
   const plainTooltipBase = capText ? (distinctHintText ?? (shortcutLabel && !disabled ? undefined : distinctLabel)) : (distinctHintText ?? label);
-  const plainTooltipText = plainTooltipBase ?? (shortcutLabel ? label : label);
+  const plainTooltipText = plainTooltipBase ?? label;
   const tooltipShortcut = shortcutLabel && !disabled ? shortcutLabel : undefined;
   const wrapped = Boolean(showHint || showTextTooltip);
   const softDisabled = Boolean(wrapped && disabled);

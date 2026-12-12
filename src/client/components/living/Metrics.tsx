@@ -185,18 +185,19 @@ export function MetricCell({ icon, label, value, hint, note, tone = "off" }: Met
   const descriptionKey = metricDescriptionKey(label);
   const description = descriptionKey ? t(descriptionKey) : undefined;
   const resolvedIcon = icon ?? presentation.icon;
-  const compactContent = !resolvedKind ? <div className="lr-tip-metric">
-    <div className="lr-tip-metric-head">
-      <Glyph name={resolvedIcon} size={14} />
-      <strong>{t(label)}</strong>
-      <span className="lr-tip-metric-val">{value}</span>
-    </div>
-    {description && <p className="lr-tip-metric-desc">{description}</p>}
-    {note && <span className="lr-tip-metric-note">{note}</span>}
-  </div> : undefined;
+  const guidance = resolvedKind ? { kind: resolvedKind, text: metricHintText(label, t, value, note) } : {
+    content: <span className="lr-tip-metric">
+      <span className="lr-tip-metric-head">
+        <Glyph name={resolvedIcon} size={14} />
+        <strong>{t(label)}</strong>
+        <span className="lr-tip-metric-val">{value}</span>
+      </span>
+      {description && <span className="lr-tip-metric-desc">{description}</span>}
+      {note && <span className="lr-tip-metric-note">{note}</span>}
+    </span>,
+  };
   return (
-    <Tooltip toggleOnClick kind={resolvedKind} tone={tone} motion={tone === "warn" ? "still" : "demo"}
-      content={compactContent} text={metricHintText(label, t, value, note)}>
+    <Tooltip toggleOnClick {...guidance} tone={tone} motion={tone === "warn" ? "still" : "demo"}>
     <button type="button" className="lr-meter-cell" data-metric={label}
       data-wrap-value={"wrap" in presentation && presentation.wrap ? "" : undefined} aria-label={`${t(label)} · ${value}`}
       style={{ border: 0, color: "inherit", font: "inherit", textAlign: "start" }}>

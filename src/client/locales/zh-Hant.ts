@@ -746,7 +746,7 @@ export const zhHant = {
   "channel.error.invalidCredential": "暫時無法加入此頻道，請重試。",
   "channel.error.identityUnverified": "未能確認目前身分，請重新連線。",
   "channel.error.sessionExpired": "連線逾時。",
-  "channel.error.forbidden": "只有房主或頻道所有者可以執行此操作。",
+  "channel.error.forbidden": "目前的身分或裝置沒有執行此操作的權限。",
   "channel.error.backupContentLimit": "備份中的檔案原件超過數量或總大小上限。匯出時可取消勾選「{option}」，保留完整歷史記錄但不附帶這些原件。",
   "channel.error.deviceAccessDenied": "裝置存取未獲允許，請檢查瀏覽器或系統設定。",
   "channel.error.roomCommunicationFailed": "房間通訊未能完成，請重試。",

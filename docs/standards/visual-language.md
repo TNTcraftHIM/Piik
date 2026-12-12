@@ -1124,13 +1124,13 @@ mascot or a new tooltip anywhere.
 
 ## Panel Composition
 
-Prefer **one compact, golden-ratio animated single-stage vignette (`180×108`, `5:3`)** over legacy ultra-wide (`320×96`, `10:3`) multi-panel strips:
+Use one compact 5:3 scene for a single action or state. Choose the composition by what the reader needs to understand:
 
 | Composition | Use |
 | --- | --- |
-| One wide animated stage | Default for living-room hints and state explanations. One spacious stage avoids shrinking silhouettes into tiny boxes, eliminates heavy double-boxed borders inside tooltips, and tells an unmistakable living-room micro-story with expressive pawns, TVs and golden sparkles. |
-| Compact structured tooltip | Default for numeric telemetry metrics and presence rows: icon + label + tabular value pill + one concise human sentence (6–16 characters in Chinese, 3–9 words in English), rather than schematic circuit diagrams or textbook disclaimers. |
-| Multi-panel sequence | Reserved strictly for rare multi-step procedures where distinct states cannot be shown cleanly in one stage; never duplicate identical characters across two boxes just to separate before and after. |
+| One animated scene | Show the action and its effect on the same stage so the characters and controls remain legible. |
+| Compact structured tooltip | Give measurements and presence their own labeled rows. Explain what the value means in the reader's language. |
+| Multiple panels | Compare distinct steps when a single scene would hide the difference. |
 
 Keep the stage quiet inside paper tooltips (soft `--wall` fill with hairline `1.5px` stroke, semantic accent on active/limited/failed tones) so the tooltip card and the illustration read as one cohesive surface rather than nested heavy frames. Reduced motion settles cleanly on the explicit informative end pose (`rmBlock`). This follows [Atlassian illustration simplicity](https://atlassian.design/foundations/illustrations), [Material expressive motion choreography](https://m3.material.io/styles/motion/overview), and [Cognitive Load reduction](https://www.nngroup.com/articles/minimize-cognitive-load/).
 

@@ -746,7 +746,7 @@ export const ja = {
   "channel.error.invalidCredential": "このチャンネルに参加できませんでした。もう一度お試しください。",
   "channel.error.identityUnverified": "アカウントを確認できませんでした。再接続して再試行してください。",
   "channel.error.sessionExpired": "接続がタイムアウトしました。",
-  "channel.error.forbidden": "この操作は所有者が行う必要があります。",
+  "channel.error.forbidden": "現在のアカウントまたは端末では、この操作は許可されていません。",
   "channel.error.backupContentLimit": "バックアップ内の元のファイルが、ファイル数または合計サイズの上限を超えています。書き出し時に「{option}」をオフにすると、元のファイルを含めずにすべての履歴を保持できます。",
   "channel.error.deviceAccessDenied": "デバイスへのアクセスが許可されませんでした。ブラウザーまたはシステムの設定を確認してください。",
   "channel.error.roomCommunicationFailed": "ルームとの通信を完了できませんでした。再試行してください。",

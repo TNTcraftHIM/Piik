@@ -71,7 +71,6 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
     : debugExport === "dispatched" ? "channel.attachment.downloadSent"
     : debugExport === "unconfirmed" ? "channel.attachment.downloadUnconfirmed" : null;
-  const exportTitle = failed ? "debug.exportFailed" : "debug.exportHint";
   function beginExport(pageOnly: boolean) {
     request.current?.abort();
     const controller = request.current = new AbortController();
@@ -92,6 +91,8 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     <p>{t("debug.privateContentExcluded")}</p>
   </>;
   const exportAction = <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
+    hint={failed ? "debug-export-failed" : "hint-debug-export"} hintText={failed ? "debug.exportFailed" : "debug.exportHint"}
+    hintTone={failed ? "bad" : busy ? "busy" : "off"} hintMotion={failed ? "still" : busy ? "progress" : "demo"}
     icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
     onClick={() => beginExport(false)} />;
   const contents = (
@@ -112,7 +113,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
   return <>
     {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="cpu"
       title="debug.export" cap="debug.export" hasPopup="dialog" onClick={openReport} />}
-    {open && <ChannelSettingsDialog title={t("debug.export")} compact dismissOnBackdrop={!busy} closeDisabled={busy} onClose={() => {
+    {open && <ChannelSettingsDialog title={t("debug.export")} compact dismissOnBackdrop={!busy} onClose={() => {
       setOpen(false);
       returnFocus.current?.focus({ preventScroll: true });
     }}>
