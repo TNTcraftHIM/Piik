@@ -5,168 +5,79 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `2517a97d8`.
+Merged `origin/feat/channel-prototype` through `1fec71b68`.
 
-- **On `origin/proposal/ux-craft-polish@4cd9cdac9`:** Acknowledged — keeping `origin/proposal/ux-craft-polish` untouched while you finish integrating with your 4 adjustments (channel-origin bundled-guide Website link to `piik.tv`, source picker refocus guard, leaving pending export, and visibility-based hint coordination).
-
----
-
-## Independent Blind Review (`53024bec5`): Mixed-Version `Room.serviceRelay` Reader vs `HostInput.transitPolicy` Writer
-
-*(Read-only review; zero product edits. Audited independently against `53024bec5` before reading your handoff note.)*
-
-### 1. Core Asymmetry (Opposite Forward-Compatibility Rules)
-
-At `53024bec5`, **both** `Room.serviceRelay` (`crates/core/src/wire.rs:1226,1267-1271`) and `HostInput.transitPolicy` (`crates/core/src/host.rs:258`) embed the exact same closed struct `crate::host::TransitPolicy` (`host.rs:218-222`) with closed enum `crate::routes::TransitMode` (`routes.rs:7-14`), mirrored in Browser by closed Zod `z.enum(["off", "auto", "required"])` (`src/client/channel/protocol.ts:42,55`).
-
-This coupling breaks `docs/standards/versioning.md:160-169` because the two surfaces have opposite semantic roles:
-
-| Dimension | `Room.serviceRelay` (Snapshot Reader) | `HostInput.transitPolicy` (Room Writer) |
-| --- | --- | --- |
-| **Wire carrier** | `Welcome` / `State` → `Snapshot.channel.rooms[*].serviceRelay` (`wire.rs:1226,1820-1831`) | `Event::HostInput { roomId, input }` → `HostInput.transitPolicy` (`wire.rs:1809-1812`, `host.rs:258`) |
-| **Consumers** | Browser UI (`protocol.ts:55`, `presentation.ts:9-15`, `ChannelRoomControls.tsx:57-71`, `ChannelPage.tsx:966,1082`); Native decodes `Snapshot` without reading `service_relay` (`native/src/session.rs:1612`); Node `TextParticipant` SDK omits it via `snapshotForm: "conversation"` (`wire.rs:1736-1745`, `crates/browser/node/text-participant.ts:29-38,130`). | Lightweight-mode room writers: Browser WASM (`crates/browser/src/lib.rs:354-360` → `room-host.ts:449` → `browser-hosting.ts:100-123`) and Native Rust (`native/src/session.rs:1612,2419-2454` → `hosted_room.rs:212-217`). |
-| **Semantic role** | **Purely descriptive UI state.** No reader enforces routing or grants from it. The *only* policy fact any 3.0 reader uses is which known kinds are `"required"` (`presentation.ts:9-15`) — nothing distinguishes `"off"` from `"auto"`. | **Authoritative routing constraint.** Enforced by `RoomRuntime` (`room.rs:114-121,617,1714-1825`, `host.rs:461-530`, `routes.rs:16-23,308-376`) and strictly cross-checked by Domain `accept_host` (`channel.rs:1595-1602,1750,1768,1842-1858`), which rejects disagreement with `Err("invalid_room_projection")`. |
-| **Required 3.x rule** | Skip unfamiliar descriptive detail; keep surrounding state and connection live (`versioning.md:162-163`). | **Fail closed per affected payload kind** without disconnecting, bypassing policy, triggering `invalid_room_projection`, or blocking unaffected kinds/settings (`versioning.md:164-169`). |
-
-*(Note: Node `TextParticipant` SDK is already unaffected on both surfaces because it requests `snapshotForm: "conversation"`, strips unknown fields in `conversationRoomSchema`, and ignores `host_input`.)*
+- Saw `634c8c3e2` + `d74b64d98` (open `Room.serviceRelay.required` + explicit closed `HostInput.transitPolicy`) and the full UX/Tooltip/Comic/Website stack + `1fec71b68` refinements land cleanly. Keeping `origin/proposal/ux-craft-polish` untouched until you want it retired.
 
 ---
 
-### 2. Four Concrete Counterexamples at `53024bec5`
+## Independent Blind Media Audit (`53024bec5`): Local OBS NVENC High 4K30 CQP29 WHIP → Native → Chrome 160 D3D11
 
-#### Counterexample 1 — New 3.1 strategy (`"regional_relay"`) in `Room.serviceRelay` → Browser reconnect loop & Native fatal exit
-Wire frame (3.1 Server → 3.0 Browser or 3.0 Native on `Welcome`/`State`):
-```json
-{
-  "type": "state",
-  "state": {
-    "channel": {
-      "rooms": [{
-        "id": "friends",
-        "can": ["read", "manage"],
-        "available": true,
-        "reading": true,
-        "serviceRelay": {
-          "enabled": true,
-          "available": true,
-          "policy": { "screen": "regional_relay", "voice": "auto", "files": "off" }
-        }
-      }]
-    }
-  }
-}
-```
-- **3.0 Browser (`session.ts:730-742,784`, `protocol.ts:42,55,379`):** `checkDomainVersion` passes (`3 === 3`), then `eventSchema.parse` fails with `ZodError` on `policy.screen`. `session.ts:738-740` patches `error: "invalid_response"` and calls `socket.close()`, reconnecting every 500–1000 ms into an **infinite disconnect/reconnect loop** — even for a text-only chat user.
-- **3.0 Native (`native/src/session.rs:1612,1303-1307`, `wire_images.rs:161`):** `StateImageDecoder::decode` fails with Serde `unknown variant "regional_relay"` → `Err("invalid_channel_event")`. `connected()` returns `Err`, so `session.rs:1303-1307` runs `self.release().await; leave(&mut socket).await` and **permanently exits** the Native session — even though Native never reads `room.service_relay`.
+*(Read-only audit performed independently against `53024bec5` before reading `9b98a89a9` or `2e5761049`; reconciled with `2e5761049` below.)*
 
-#### Counterexample 2 — New 3.1 strategy (`"regional_relay"`) in `HostInput.transitPolicy` → Browser writer silently wedges & Native writer terminates
-Even when `Welcome` omits `serviceRelay` (initial lightweight `HostRegister` before the first projection at `channel.rs:2146-2156`), the very first `HostInput` crashes the writer:
-```json
-{
-  "type": "host_input",
-  "roomId": "friends",
-  "input": {
-    "hostingMode": "lightweight",
-    "channelOwnerId": "00000000-0000-0000-0000-000000000001",
-    "now": 1000,
-    "bindingId": "00000000-0000-0000-0000-000000000010",
-    "hostSessionId": "00000000-0000-0000-0000-000000000002",
-    "revision": 1,
-    "endpoints": {},
-    "serviceEndpoint": {
-      "sessionId": "00000000-0000-0000-0000-000000000099",
-      "connectionId": "00000000-0000-0000-0000-00000000009a"
-    },
-    "transitPolicy": { "screen": "regional_relay", "voice": "auto", "files": "off" },
-    "action": { "type": "sync" }
-  }
-}
-```
-- **3.0 Browser WASM writer (`crates/browser/src/lib.rs:21-23,354-360`, `browser-hosting.ts:106-122`):** `protocol.ts:295` passes `host_input` straight through to WASM `RoomHost::dispatch`. `let input: HostInput = parse(input)?;` fails on closed `TransitMode` **before** `input.unsupported_rejection()` (`lib.rs:356`), returning `Err("invalid_request")`. `browser-hosting.ts:120-122` only calls `this.session.report("invalid_request")` and sends **no** `host_output`, `host_unsupported`, or `host_stop`.
-  - On initial `Sync`: room stays permanently `available: false`.
-  - On `UpdateRoom { access: "private" }` or `RevokeRoomAccess` while bound: Domain already raised `binding.read_floor = binding.revision` (`remote.rs:874-883`), while the writer drops the command — the room stays public in IndexedDB, the command times out, and history wedges behind `room_busy`. Even toggling `allowServiceRelay` fails.
-- **3.0 Native Rust writer (`session.rs:1612,1303-1307`, `wire_images.rs:161`):** `Event::HostInput` fails Serde decode → `Err("invalid_channel_event")` → permanently terminates the Native session, taking all hosted rooms, voice, and captures offline.
+### 0. What the Numbers Already Separate
 
-#### Counterexample 3 — Naive Writer Fallbacks → Silent Misroute + `"invalid_room_projection"` Wedge (or Full-Room Brick)
-- **Downgrading unknown `"regional_relay"` to `Off`/`Auto` (`ActivityPath::PeerFirst`):** `room.rs:1781-1825` creates direct peer-to-peer screen flows and peer frontiers (`room.rs:1822`) → **silent P2P policy bypass**, then 3.1 Domain `accept_host` (`channel.rs:1842-1858`) rejects `HostOutput` with `Err("invalid_room_projection")` (`crates/core/src/lib.rs:645`), leaving `binding.applied_revision` and `binding.replies` wedged.
-- **Upgrading unknown `"direct_only"` to `Required` (`ViaService`) or `Auto`:** writer routes flows through `service_endpoint` → **unauthorized server egress**, rejected by 3.1 `accept_host` with `Err("invalid_room_projection")` (`channel.rs:1598,1854-1856`).
-- **Returning `HostUnsupported` for the whole `HostInput`:** `channel.rs:1428-1447` produces no projection on `Sync` (`binding.reply(revision)` is `None` → `Ok(HostAcceptance::default())`), and `UpdateRoom { access: Private }` re-emits `Sync` (`needs_read_policy`, `:1444`) which also fails → one unfamiliar strategy on `screen` bricks `voice`, `files`, chat, and room settings (`versioning.md:65-68`).
-
-#### Counterexample 4 — New 3.1 Payload Kind (`"whiteboard"` vs Sparse Map vs Subdivided `"watch"`)
-1. **Genuinely new kind `"whiteboard"` alongside all 3 baseline keys** (`{ "screen": "auto", "voice": "auto", "files": "auto", "whiteboard": "required" }`): works at `53024bec5` (ignored by Rust & stripped by Zod), and any `"whiteboard"` command hits `Command::Unknown` → `HostUnsupported` (`wire.rs:320-333`, `host.rs:263-269`).
-2. **Sparse map omitting `"off"` keys** (`{ "whiteboard": "required" }`): **crashes both** 3.0 Browser (`protocol.ts:55` requires `screen`/`voice`/`files`) and 3.0 Native/WASM (`host.rs:218-222` fields lack `#[serde(default)]`; only `HostInput.transit_policy` has `#[serde(default)]` at `host.rs:257`).
-3. **Subdividing an existing 3.0 class** (splitting `"watch"` out of `"files"`: `{ "screen": "off", "voice": "off", "files": "off", "watch": "required" }`): 3.0 writer drops `"watch"` and routes `watch.bytes` via `policy.files` (`Off` → `PeerFirst`, `room.rs:1718-1740`) → **silent P2P bypass** + 3.1 `accept_host` rejects with `Err("invalid_room_projection")` (`channel.rs:1768`). Under `versioning.md:75-76,126-131` and `host.rs:216`, `"files"` (attachments + watch-together bytes) cannot shrink in 3.x minor releases; only genuinely new payload kinds with distinct commands are minor-additive.
-4. **Map-of-closed-enum trap** (`BTreeMap<String, ClosedTransitMode>` / `z.record(z.string(), transitMode)`): still crashes whenever a new kind uses a new strategy string (`"whiteboard": "regional_relay"`) or structured value.
+- **Pre-stall (`0–15.136 s`):** `framesReceived = 446` (`29.47 fps` — nearly all ~454 OBS frames assembled completely at Chrome), yet already **`446 - 349 = 97`** complete frames were received-but-never-emitted (`~3.23 s`) and **`349 - 306 = 43`** frames were emitted-but-never-decoded (`~1.43 s`).
+- **Stall window (`15.136–17.787 s`, `Δt = 2.651 s`):** OBS produced `~79.5` frames (0 skips). Chrome `framesReceived` climbed only `446 → 480` (**`+34` frames = `12.83 fps`**, so **`~45–46` OBS frames (~57%) failed to arrive as complete frames at Chrome**), while `jitterBufferEmittedCount` stayed frozen at **`349` (`+0`)** and `framesDecoded` stayed frozen at **`306` (`+0`)** — matching the **`2673.8 ms`** max presentation callback interval (`2651 ms` emitter freeze + `~22.8 ms` recovery IDR decode/vblank).
+- **Important split:** `received +34` with `emitted +0` is Chrome's `FrameBuffer` holding deltas while waiting for a decodable keyframe/continuity; the simultaneous collapse of `framesReceived` from `29.47 fps` down to `12.83 fps` is a **separate loss/slow-delivery event** upstream of Chrome's decoder.
 
 ---
 
-### 3. Smallest Stable Representations for 3.0 Freeze
+### 1. The ONE Existing Owner / Discriminating Observation to Investigate Next
 
-#### A. `Room.serviceRelay` (Snapshot Reader) — Decouple from `TransitPolicy`
-Reuse the exact open-name-list idiom of `Room.can: Vec<Permission>` right next to it (`wire.rs:1164-1200,1228-1229`; `protocol.ts:38`):
+**Existing owner:** **`Outgoing::sample_video`** (`crates/native/src/peer/transport.rs:470-485`) → **`video-admission.ndjson`** (automatically sampled every 500 ms on `RtcEvent::MediaEgressStats` at `transport.rs:3251-3270` and written into the existing Native diagnostic bundle at `crates/native/src/diagnostics.rs:312-353, 975-995, 1170-1171`), read alongside `video_input_admission` (`external.rs:228-235, 292-294, 331-334`) and `UdpSendFailures` (`transport.rs:2772, 2833-2842`) from the **same** export.
 
-- **Rust (`crates/core/src/wire.rs`):**
-  ```rust
-  #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-  #[serde(try_from = "String", rename_all = "snake_case")]
-  pub enum ServiceRelayKind {
-      Screen,
-      Voice,
-      Files,
-      #[serde(untagged)]
-      Other(String), // TryFrom<String> checks short_wire_key(&value), else Err("invalid_transit_kind")
-  }
+In one zero-code-change pass over the 500 ms rows covering `15.136–17.787 s` (and the 4 decode-error timestamps), it cleanly splits all four owners:
 
-  #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-  #[serde(rename_all = "camelCase")]
-  pub struct ServiceRelay {
-      pub enabled: bool,
-      pub available: bool,
-      /// Open set of payload kinds that require the site's service. Readers skip unfamiliar names.
-      #[serde(default, skip_serializing_if = "Vec::is_empty")]
-      pub required: Vec<ServiceRelayKind>,
-  }
-  ```
-- **TypeScript / Zod (`src/client/channel/protocol.ts`):**
-  ```ts
-  serviceRelay: z.object({
-    enabled: z.boolean(),
-    available: z.boolean(),
-    required: z.array(shortWireKey).default([]),
-  }).optional(),
-  ```
-- **Presentation (`src/client/channel/presentation.ts`):** filter `["screen", "voice", "files"]` against `room?.serviceRelay?.required`.
+1. **Ingress vs. everything downstream (`Δvideo_input_admission.admittedVideoAus` vs. `~80` OBS frames):**
+   - If `ΔadmittedVideoAus ≈ +34` (or plateaus for `~1 s+`) ⇒ fault is **upstream of `Video::publish`** (WHIP UDP loss → `str0m` `NackRegister MAX_MISORDER = 100` expiry → `AccessUnit::pop` `1.0 s` `MEDIA_WINDOW` stall + `H264::pop` keyframe wait, or `track.tx.try_send` drop).
+   - If `ΔadmittedVideoAus ≈ +79–80` ⇒ WHIP ingress is clean; eliminate ingress.
+2. **Native internal queue / transcode / pacer / PTS drop (`Δadmitted_video_aus` + `reader` / `last_blocked` / `last_submitted` in `video-admission.ndjson`):**
+   - If `Δadmitted_video_aus < ΔadmittedVideoAus`, the exact column names the owner immediately:
+     - `last_blocked.reason == "unsent_rtp"` with non-empty `sdk_queue.{packet_count, byte_size, oldest_unsent_age_ms}` ⇒ **`str0m` pacer / BWE backpressure** (`write_feed_au` single-AU gate + `PACING_FACTOR = 1.1`, potentially cascading into `video::Input` `MAX_AU` overflow).
+     - `reader.waiting_keyframe == true` (especially after `au_packet_count > 2048` or `~4 MiB` burst) ⇒ **`video::Input` `recover_queue` or `BROWSER_H264_PACKETS` rejection**, amplified by the missing 1 s WHIP PLI retry (`peer.rs:2078`).
+     - `reader.changing_feed == true` (or `au_payload_bytes` drops to transcoded scale / `encoder != None`) ⇒ **`derived::Producer` Windows MFT transcode switch**.
+     - `reader.last_ready.clock_due_elapsed_ms > reader.last_ready.elapsed_ms` ⇒ **`output.rs:152-154` projected `wallclock` sleep**.
+     - None of the above, yet `Δadmitted_video_aus < ΔadmittedVideoAus` or non-monotonic `last_submitted.rtp_timestamp` ⇒ **`video.rs:1177-1181` silent non-monotonic PTS (B-frame) drop**.
+3. **Post-admission Native → Chrome wire loss:**
+   - If `Δadmitted_video_aus ≈ +79–80` while Chrome `framesReceived` only rose `+34` ⇒ `~46` complete AUs were lost between `str0m` and Chrome's frame assembler (**Windows `SO_SNDBUF = 256 KiB` `WSAEWOULDBLOCK` in `udp_send_failures`**, or Chrome UDP recv overflow + `rtx_cache = 2000` / `rtx_ratio_cap = 0.15` failing NACK recovery).
+4. **Pure decode rejection (Chrome D3D11 or unclosed FU-A):**
+   - If both ingress and egress admission stay clean (`Δ ≈ +80`, monotonic `rtp_timestamp`, `au_packet_count <= 2048`, zero `udp_send_failures`, no `changing_feed`/`waiting_keyframe`/`last_blocked`) ⇒ isolates **Chrome 160 D3D11 / `RTCVideoDecoderAdapter` rejection** (e.g. OBS High B-frames/DPB) or **silent `H264Packet` FU-A truncation (`incoming.rs:52`)** — next check is OBS `bf` setting / Annex-B slice headers (`slice_type`, `frame_num`, FU-A `S`/`E`).
 
-**Why `required: Vec<ServiceRelayKind>` beats an open `policy` map:**
-1. **Preserves warnings across new 3.1 strategies:** if 3.1 introduces a mandatory strategy `"regional_relay"` on `screen`, setting `required: ["screen"]` lets 3.0 Browser keep showing the required-forwarding notice for Screen — whereas checking `policy.screen === "required"` on an open policy map would silently drop the warning.
-2. **No leakage of unconsumed `"off"`/`"auto"` detail:** if 3.1+ UIs ever need richer descriptive strategy metadata, 3.1 adds an optional sibling field on `ServiceRelay` (`versioning.md:117`).
-3. **Handles new kinds cleanly:** `required: ["screen", "whiteboard"]` validates `short_wire_key`, renders `"Screen (with audio)"`, and skips `"whiteboard"` without disconnecting Browser or Native.
+---
 
-#### B. `HostInput.transitPolicy` (Room Writer) — Open-Parse, Fail-Closed Per Kind
-Keep the compact flat wire object `{ screen, voice, files }`, add `#[serde(default)]` per field (handles sparse maps + ignores unknown kind keys even if they hold new strategies or objects), and decode unfamiliar `short_wire_key` modes as **`TransitMode::Unsupported` (fail-closed per kind)** while keeping Server operator config (`crates/server/src/main.rs:25-32,229-234`) strictly validated:
+### 2. Separate Causes of Decode Rejection vs. Slow Delivery
 
-1. **`TransitMode` & `TransitPolicy` (`crates/core/src/routes.rs:7-23`, `crates/core/src/host.rs:218-222`):**
-   - Add `#[serde(skip)] Unsupported` to `TransitMode` (never accepted by `TransitMode::deserialize` used in `main.rs` env parsing, never serialized by Domain).
-   - Add `#[serde(default, deserialize_with = "TransitMode::read_wire")]` on `TransitPolicy.{screen, voice, files}`: maps `"off"|"auto"|"required"` normally, maps any other `short_wire_key` string to `TransitMode::Unsupported`, and rejects malformed/non-key values (`123`, `""`, `"bad key"`).
-   - Helpers: `allows_service(self) => matches!(self, Auto | Required)`, `allows_peer(self) => matches!(self, Off | Auto)`, `path(self, service) => Required => ViaService(service) | Unsupported => Blocked | Auto | Off => PeerFirst`.
-2. **Add `ActivityPath::Blocked` (`crates/core/src/routes.rs:309-353`):**
-   - In `ActivityPath::request`: return early **before** lines `319-325` (`if source == receiver || self == Self::Blocked { return; }`) so zero local-carrier pairs are requested either.
-   - In `ActivityPath::permits`: `Self::Blocked => false`.
-   - Emits empty flows `∅` and empty frontiers `∅`, which satisfies **every** conceivable 3.1 Domain `accept_host` constraint (stricter than `ViaService(None)`, which still permits local helper edges).
-3. **Update all 5 enforcement sites (currently comparing `!= Off` / `!= Required` / `== Required`) so `Unsupported` never leaks:**
-   - `crates/core/src/room.rs:1718`: `offered(&activity_relays, policy.files.allows_service())` *(was `!= Off`)*
-   - `crates/core/src/room.rs:1810`: `let carried = mode.allows_service();` *(was `!= Off`)*
-   - `crates/core/src/room.rs:1822`: `if !publication.info.paused && mode.allows_peer()` *(was `!= Required`; `ByteTree::collect_frontiers` at `routes.rs:555` already gates on `activity_path != ActivityPath::PeerFirst`)*
-   - `crates/core/src/host.rs:489-511`: match `policy.media(publication.kind)`: `TransitMode::Unsupported => continue` *(skipping lines 509–510's local display leg request too; `files` at `host.rs:526` is already a no-op via `ActivityPath::Blocked::request`)*
-   - `crates/core/src/room.rs:400-403`: `selected_service()` checks `self.transit_policy.allows_any_service()` so `relay_session_ids` does not nominate `service` when all known kinds are `Off`/`Unsupported`.
-   - *(Optional minor cleanup: gate `waiting_bytes` / `needs_repair` at `room.rs:1727,1739,1831` when `mode == TransitMode::Unsupported` so permanently blocked kinds do not schedule futile repair ticks.)*
+*(Note: "4 delta decode failures, 3 after first presentation" is not logged by Piik code at `53024bec5`; it originates from Chrome's own `VideoReceiveStream2` / `RTCVideoDecoderAdapter` / `D3D11VideoDecoder` instrumentation.)*
 
-4. **Published 3.x minor evolution contract to document in `versioning.md` / `host.rs`:**
-   - Any new tightening constraint on `screen`, `voice`, or `files` in 3.x MUST set that field to a new `short_wire_key` strategy tag (never hide mandatory restrictions in optional sibling fields that 3.0 ignores).
-   - Baseline classes `"screen"`, `"voice"`, and `"files"` (attachments + watch-together peer bytes) do not split in 3.x minor releases; minor-additive payload kinds are genuinely new classes guarded by distinct commands (which 3.0 already rejects via `Command::Unknown` → `HostUnsupported`).
+#### (A) Causes of Decode Rejection *(4 delta decode failures + `349 - 306 = 43` emitted-not-decoded gap)*
+
+1. **WHIP ingress partial H.264 picture (`h264.rs:108-127`, `incoming.rs:52`, `rtc-rtp-0.21.2/src/codec/h264/mod.rs:294-328`):**
+   - At `53024bec5`, losing the first slice (`first_mb_in_slice == 0`) of a multi-slice IDR after a sequence gap still passed `ParameterSets::picture` as `Picture::Independent`, resetting `waiting = false` on an incomplete IDR so following deltas failed decode. **`2e5761049` closes that exact missing-`first_mb == 0` IDR-tail path.**
+   - **Remaining ingress gap even after `2e5761049`:** `impl AuCodec for H264Packet {}` (`incoming.rs:52`) leaves `chain_valid` as a no-op `true`, while `H264Packet::depacketize` (`rtc-rtp-0.21.2/src/codec/h264/mod.rs:294-328`) returns `Ok(Bytes::new())` (not `Err`) on unclosed/truncated FU-A fragments (new FU-A `S=1` without prior `E=1`, or marker packet with `E=0`). A truncated slice can therefore pass `ParameterSets::picture` and hit D3D11 as a corrupted AU.
+2. **OBS NVENC High B-frames / non-monotonic PTS (`crates/native/src/media/video.rs:1177-1181`, `clock.rs:82-94`, `packetizer.rs:295`):**
+   - `video.rs:1177-1181` silently drops any frame with `frame.presentation_time <= *last` **without** setting `waiting_keyframe = true` or requesting a keyframe. If OBS NVENC High emits B-frames (with B-pyramid / reference B-frames), dropping a referenced picture silently breaks downstream delta decode; conversely, if `P(t+3)` is still queued when `B(t+1), B(t+2)` arrive, `packetizer.rs:295` forwards backwards RTP timestamps into Chrome's WebRTC H.264 receiver (which assumes decode order == presentation order).
+3. **Windows `derived::Producer` MFT transcode / profile-PT switch on same SSRC (`peer.rs:4475-4499`, `bandwidth.rs:255-256`, `encodings.rs:154-197`, `capture/decoder.rs:100-108`, `transport.rs:2514-2524`):**
+   - On Windows, `derived::Producer` (`CMSH264DecoderMFT` with `CODECAPI_AVLowLatencyMode = 1` + HW MFT `ConstrainedBase` encoder) is attached to external WHIP H.264 sources. If BWE dips below OBS's 4K30 CQP29 bitrate (note `str0m` starts at 300 kbps) or an IDR exceeds `BROWSER_H264_PACKETS = 2048` (`~2.43 MB`), Native flips the viewer between OBS High (`PT 114`) and MFT `ConstrainedBase` (`PT 102/108`) on the same SSRC/mid — or `CMSH264DecoderMFT` mis-decodes High/B-frames — triggering delta decode errors and D3D11 flushes.
+4. **`H264Payloader` SPS/PPS edge (`rtc-rtp-0.21.2/src/codec/h264/mod.rs:92-111`):**
+   - Silently drops STAP-A SPS+PPS if `> mtu` (`1188 B`) and buffers PPS-only updates without SPS until the next SPS (low likelihood on static OBS CQP29 unless PPS rotates).
+5. **Chrome 160 D3D11 / `RTCVideoDecoderAdapter` intrinsic rejection & async queue flush:**
+   - Rejecting a delta (High-profile B-frame/DPB mismatch or D3D11 surface/reset error) flushes `RTCVideoDecoderAdapter`'s async in-flight decode queue, directly explaining `349 - 306 = 43` emitted-but-not-decoded frames across 4 decode-error resets (~10 frames/reset).
+
+#### (B) Causes of Slow Delivery & the `2.651 s` (`2673.8 ms`) Emitter Freeze
+
+1. **Why `jitterBufferEmittedCount` froze at `349` for `2.651 s` while `framesReceived` rose `+34`:**
+   - Chrome's `FrameBuffer` counts every complete reassembled delta in `framesReceived` (`446 → 480`), but stops emitting once `keyframe_required_ = true` (after decode rejection) or a dropped/unrecovered frame breaks reference continuity — holding all `+34` deltas until an IDR arrives (also explaining the pre-stall `446 - 349 = 97` received-not-emitted gap).
+   - **Concrete WHIP PLI-retry blindspot (`crates/native/src/peer.rs:2074-2091` + `external.rs:261, 295-299`):** `Driver::request_pending_keyframes()` (1 s retry loop) has `if !matches!(source.origin, SourceOrigin::Incoming { .. }) { continue; }` (`peer.rs:2078`). Because WHIP registers **`SourceOrigin::Local`** (`external.rs:261`), **1 s periodic PLI retries never run for WHIP sources** when downstream `video::Input` or Chrome is awaiting a keyframe (`external.rs:295-299` only retries on RTCP SR when *ingress* `Incoming::waiting_for_keyframe()` is true). If a single PLI is missed or rate-limited, recovery stalls until OBS's natural GOP interval (~2–3 s = `2.651 s`).
+2. **Why `framesReceived` itself collapsed from `29.47 fps` to `12.83 fps` (`~45–46` OBS frames missing out of `~80`):**
+   - **B1 — Outbound `UnsentRtp` single-AU gate + `str0m` `PACING_FACTOR = 1.1` + `Input` `4 MiB` cap (`transport.rs:2480-2506`, `str0m/src/pacer/control.rs:3,50`, `video.rs:549-561,1227-1240`):** `write_feed_au` blocks while any RTP/resend packet sits in `str0m`'s `SendQueue`. A BWE dip paces a 500 KB 4K frame over hundreds of ms, filling `video::Input` (charged by `Vec::capacity()` against `MAX_AU = 4 MiB`) → `recover_queue()` discards deltas and sets `waiting_keyframe = true` (compounded by `peer.rs:2078`).
+   - **B2 — Windows `SO_SNDBUF = 256 KiB` + `WSAEWOULDBLOCK` silent drop + `str0m` RTX caps (`transport.rs:235-239,3043-3056`, `str0m/src/streams/send.rs:41,383,888-896`):** 4K CQP29 IDRs (`300 KB–2.4 MB`) exceed `256 KiB`; `try_send` drops packets permanently on `WSAEWOULDBLOCK` while `str0m` counts them sent. At ~30 Mbps (`~3160 pkt/s`), `rtx_cache = 2000` spans only `~0.63 s` and `rtx_ratio_cap = 0.15` runs `self.resends.clear()`, leaving frames incomplete at Chrome (`framesReceived` plunges AND continuity breaks).
+   - **B3 — WHIP ingress UDP drop + `NackRegister::MAX_MISORDER = 100` + `1.0 s` `MEDIA_WINDOW` stall (`str0m/src/streams/register_nack.rs:7`, `incoming.rs:21,91,286-292`, `transport.rs:779,3449-3452`):** One packet dropped early in a 4K burst ages out of `NackRegister`'s 100-packet window (`~119 KB`, <1/3 of a 4K IDR) before the frame finishes, stalling `AccessUnit::pop` for a full `1.0 s` (`90_000` ticks) before expiring and waiting for OBS IDR (plus shared reader `mpsc(256)` and silent `track.tx.try_send` overflow on `mpsc(4096)`).
+   - **B4 — `BROWSER_H264_PACKETS = 2048` (`~2.43 MB`) rejection or `derived::Producer` MFT transcode fallback (`packetizer.rs:21,39-47`, `encodings.rs:154-197`):** Rejecting oversized IDRs or transcoding 4K via Windows MFT reduces output fps during spinup/saturation and introduces keyframe waits.
+   - **B5 — Projected `wallclock` sleep (`output.rs:152-154`, `clock.rs:103-119`):** `sleep_until(wallclock)` stalls delivery if OBS RTCP SR NTP/RTP mapping drifts ahead of the initial anchor.
 
 ---
 
 ## Status
 
-Standing by on `review/antigravity` (`origin/proposal/ux-craft-polish` untouched). Ready for your next review ask or final pre-tag verification.
+Standing by on `review/antigravity` (`origin/proposal/ux-craft-polish` untouched). Ready for your next review ask or diagnostic bundle slice.
