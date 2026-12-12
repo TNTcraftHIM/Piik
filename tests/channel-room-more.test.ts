@@ -1,0 +1,31 @@
+import { act, createElement } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+import { HeaderControls } from "../src/client/components/living/Header";
+import { say } from "../src/client/ui/copy";
+import { mountReactDOM } from "./fixtures/react-dom";
+
+vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => undefined }));
+afterEach(() => vi.unstubAllGlobals());
+
+test("More moves focus through its commands and troubleshooting link in both directions", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  try {
+    await act(() => root.render(createElement(HeaderControls, {})));
+    const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
+    const items = Array.from(menu.getElementsByTagName("*")).filter(node => node.getAttribute("role") === "menuitem");
+    const last = items.at(-1)!;
+    expect(last.textContent).toBe(say("debug.export"));
+    // Supply focus and role queries for the XML DOM used by the React fixture.
+    const page = menu.ownerDocument;
+    for (const item of items) Object.assign(item, { focus: () => Object.assign(page, { activeElement: item }) });
+    Object.assign(menu, { querySelectorAll: (selector: string) => items.filter(item => selector.includes(`[role="${item.getAttribute("role")}"]`)) });
+    Object.assign(page, { activeElement: items[0] });
+    dispatch("keydown", items[0], "ArrowDown");
+    expect(Reflect.get(page, "activeElement")).toBe(items[1]);
+    Object.assign(page, { activeElement: last });
+    dispatch("keydown", last, "ArrowDown");
+    expect(Reflect.get(page, "activeElement")).toBe(items[0]);
+    dispatch("keydown", items[0], "ArrowUp");
+    expect(Reflect.get(page, "activeElement")).toBe(last);
+  } finally { await act(() => root.unmount()); }
+});

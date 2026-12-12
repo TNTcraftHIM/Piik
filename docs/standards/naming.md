@@ -8,6 +8,34 @@ Use the brand for people and predictable lowercase identifiers for tools.
 Use the same role and action vocabulary in the App, Browser, website and guides.
 Role labels describe permission; a person's chosen nickname stays unchanged.
 
+Use **Channel → Room → Activity** (**频道 → 房间 → 业务**) for the 3.0
+product hierarchy in the interface, code, guides and diagrams. A channel
+contains rooms. A room hosts activities such as voice and screen sharing.
+Name the activity directly in controls. The shared UI calls the top level
+**Channel** in English, **频道** in Simplified Chinese, **頻道** in Traditional
+Chinese, **チャンネル** in Japanese and **채널** in Korean.
+
+Name the web address when the Browser or App grants access to an origin. Use
+website and webpage terminology for web content and external playback sources.
+Operational instructions name the App or Server and its operator where they
+perform the action. Preserve identifier spelling when discussing protocol
+messages and runtime boundaries such as `Domain`. WebRTC data channels and DNS
+domains retain their technical meanings.
+
+Two words changed meaning between the generations. In 2.x a **Host** is the
+person sharing and controlling the room. In 3.0 a room's **host** is the device
+or server that runs its writer, and the person who created the room is its
+owner. A **relay** is a participant that forwards for another. Forwarding by a
+server is called **server forwarding**. Its placement is owned by the
+[network model](../research/channel-network-design.md).
+
+**Remote control** (远程控制) is the feature. **Allow simultaneous control**
+(允许多人同时控制) lets several approved viewers operate the same share.
+**Co-play** (多人同乐) describes playing a local multiplayer game this way,
+not another grant or switch. See [Remote control](./remote-control.md).
+
+The table below describes the published 2.x model.
+
 | Meaning | English | Chinese |
 | --- | --- | --- |
 | Person sharing and controlling the room | Host | 房主 |
@@ -23,9 +51,9 @@ The browser picker names a capture method, not a browser-tab-only source. Its
 short explanation includes screens, application windows and tabs; available
 choices remain owned by the browser and operating system.
 
-Public architecture labels use `x64` and `ARM64`. Keep package and ABI identifiers
-such as `amd64`, `x86_64` and `arm64-v8a` unchanged in filenames and technical
-instructions. Present package format (APK/ZIP) and system requirements separately
+Public architecture labels are `x64` and `ARM64`. Package and ABI identifiers
+such as `amd64`, `x86_64` and `arm64-v8a` keep their spelling in filenames and
+technical instructions. Present package format (APK/ZIP) and system requirements separately
 from architecture; a universal APK contains multiple supported architectures.
 
 Write each language for its own audience. Chinese headings and welcomes may
@@ -35,16 +63,17 @@ literally (“和朋友一起看你的屏幕”). Use familiar Chinese verbs and
 forced memes, baby talk and repeated slogans quickly become tiring.
 
 The brand line is “Share the good stuff.” in English and “来，看点好康的。” in
-Chinese. Display the Chinese headline on two lines: “来，看点” / “好康的。”
-Keep metadata and ordinary prose as the continuous sentence.
+Chinese. The Chinese headline is displayed on two lines, “来，看点” / “好康的。”;
+metadata and ordinary prose keep the continuous sentence.
 
+The launcher and homepage introduce Piik as “Your own online living room”
+(“属于你的线上客厅”). Pair it with concrete capabilities in standalone copy.
 Keep the public brand line consistent in the homepage, film ending and README
 opening, beside a plain screen-sharing description. Scene titles should name
 the action or benefit; do not turn every section into another slogan. Games, drawings, photos and
 movie nights show the range of screen sharing. Scenes may demonstrate room
 voice and attended remote control when they show the required participation and
-permission; sharing alone does not enable either. Do not imply synchronized
-playback controls. Each locale must read naturally
+permission; sharing alone does not enable either. Each locale must read naturally
 as a complete sequence, without depending on a pun from the other language.
 
 Set the register by the reader's task:
@@ -67,17 +96,12 @@ listing the runtimes a packaged App does not require adds no useful next step.
 Include an exclusion only when it resolves a real reader choice or limitation.
 
 Write tutorials from an explicit starting point: what the reader needs, which
-visible action to take, and what appears next. Distinguish watching an invitation,
-creating an App room, using an existing site, and deploying a server. Say where
-the site or download comes from; “follow the prompts” cannot stand in for a
-missing prerequisite. Mark passwords and audio options as conditional when they
-are optional. Keep App and Server package names distinguishable at download links.
+visible action to take, and what appears next. Distinguish opening an invitation,
+creating an App room, entering an existing channel, and deploying a server.
+Tell the reader where to get the link or download and give each prerequisite.
+Mark passwords and audio options as conditional when they are optional. Keep App and Server package names distinguishable at download links.
 Public platform notes say what has been tested and invite useful feedback;
 internal phrases such as “this phase's acceptance target” belong in status.
-
-Present the public online site as a usable entry for real rooms and sharing.
-Offer the App download first and direct browser use alongside it; keep the
-site's P2P-only deployment conditions in its detailed guide.
 
 Use progressive disclosure on the website and in the film:
 
@@ -85,7 +109,7 @@ Use progressive disclosure on the website and in the film:
 | --- | --- | --- |
 | First view: navigation, headings, feature cards, film titles | What does it do, how do I start, what does it cost? | Familiar actions and concrete benefits: “开箱即用”, “免费使用”, “朋友点开就能看” |
 | Expanded details, supporting text and FAQ answers | Will this work for me, and why? | Platform/network conditions, explained technical terms and links to the relevant guide |
-| README, wiki and operational guides | How do I configure, verify or troubleshoot it? | Exact action names, prerequisites, commands, configuration and evidence limits |
+| README and operational guides | How do I configure, verify or troubleshoot it? | Exact action names, prerequisites, commands, configuration and evidence limits |
 
 The layer follows the reader's task, not font size alone. Keep material costs,
 availability and limitations beside the claim or action they qualify; do not
@@ -112,30 +136,47 @@ names in tutorials; a playful caption never replaces “Download”, “Join a r
 or a platform/connection limitation. Explain what happened, what the user can do
 next, and any real limitation. Keep inline errors to the observed problem and
 one useful next action; put longer checks in the existing help dialog or guide.
-Automatic recovery states describe progress, not a request to reload. Jokes belong
-in the welcome or illustration caption. Do not soften a failure into a joke,
-invent connection progress or promise guaranteed connectivity or absolute privacy.
-Screen sharing includes games, creative work and showing a useful discovery.
+Automatic recovery states describe progress, not a request to reload. Do not
+soften a failure into a joke, invent connection progress or promise guaranteed
+connectivity or absolute privacy.
 
-Playfulness belongs in optional welcome/waiting lines, empty-state captions and
-illustration reactions; it does not rename the control that performs the action.
-Operational pages omit introductory sentences that repeat their controls.
+Playfulness belongs in optional welcome and waiting lines, empty-state captions
+and illustration reactions; it does not rename the control that performs the
+action. Operational pages omit introductory sentences that repeat their controls.
 Helper text should explain a meaningful choice or prevent an error.
 
 Use short, contextual references in opening lines and illustration reactions.
-Waiting captions may invite a stretch or joke about the living room; they do not
-narrate fictional loading steps or replace the current operation's status.
+Waiting captions may invite a stretch or joke about the living room; they never
+replace the current operation's status.
 Prefer lasting expressions and genre conventions over current events or
 short-lived viral phrases; title decorations follow the same rule.
 A familiar expression may work when its ordinary meaning still makes sense to
 someone who does not recognize it. Keep each language independent and avoid
 long dialogue, borrowed brand slogans or a stream of unrelated memes. Match a
 celebration to a visible successful action; it must not precede the result.
-Keep reviewed pools local, without a quotation service.
-Playful pools may differ in content and length between languages. Their context
-and display lifecycle follow the [shared policy](./visual-language.md#playful-copy-lifecycle);
-operational messages retain corresponding meanings and placeholders.
-The [visual language](./visual-language.md) owns where these lines appear.
+Operational messages retain corresponding meanings and placeholders in every
+language. The [visual language](./visual-language.md#playful-copy-lifecycle)
+owns where playful lines appear, how they are selected and how each language's
+pool is kept.
+
+## Interface Languages
+
+The App and Server UI register Simplified Chinese (`zh`), English (`en`),
+Traditional Chinese (`zh-Hant`), Japanese (`ja`) and Korean (`ko`). Every
+registered language expresses the same typed state and command catalog.
+
+On first use the UI matches the Browser's primary system language against the
+registered languages and uses English when none matches. `zh-CN` and `zh-Hans`
+select `zh`; `zh-TW`, `zh-HK` and `zh-Hant` select `zh-Hant`. An explicit choice
+is persisted and takes precedence over that default. App launch handoff keeps
+the selected language: an explicit launcher choice replaces the destination's
+saved preference, while a launch default only fills an unset one and is not saved.
+
+The App console supports Chinese and English: both Chinese catalogs use Chinese,
+and other UI languages fall back to English. Windows window controls and
+permission prompts use the shared UI's five languages. The public website, film
+and documentation keep independent Chinese and English content. Every UI
+language uses concise copy.
 
 ## Product And Tool Names
 
@@ -144,15 +185,13 @@ The [visual language](./visual-language.md) owns where these lines appear.
 | Product and repository | `Piik` | `TNTcraftHIM/Piik` |
 | Standalone application | `Piik App` | Window title, documentation, shortcuts |
 | Hosted service in prose | `Piik Server` | Deployment instructions |
-| Executables and command directories | Lowercase, hyphen-separated | `piik-app[.exe]`, `piik-server[.exe]`, `cmd/piik-app` |
-| Native capture executable | Lowercase component name | `piik-capture[.exe]` |
-| App download archives | Lowercase, fixed target name within each release | `piik-app-windows-amd64.zip` |
+| Executables | Lowercase, hyphen-separated | `piik-app[.exe]`, `piik-server[.exe]` |
+| Download archives | Lowercase, fixed target name within each release | `piik-app-windows-amd64.zip`, `piik-server-linux-amd64.tar.gz` |
 | Package/build directory names | Lowercase and target suffix | `piik-app-windows-amd64` |
 | macOS application bundle | Display name, standard extension | `Piik App.app` |
 | Linux desktop entry | Lowercase file/Exec, display Name | `piik-app.desktop`, `Exec=piik-app`, `Name=Piik App` |
-| Package and service identifiers | Lowercase | npm `piik`, systemd `piik.service`, `tv.piik.app` |
-| Environment variables | Uppercase snake case | `PIIK_DEBUG`, `PIIK_LOG_DIR` |
-| Go module path | Exact repository spelling | `github.com/TNTcraftHIM/Piik` |
+| Package and service identifiers | Lowercase | npm `piik`, systemd `piik3.service`, `tv.piik.app` |
+| Environment variables | Uppercase snake case | `PIIK_WEB_ORIGIN`, `PIIK_DIAGNOSTIC_PROBES` |
 
 Use the same lowercase binary names across platforms for predictable commands.
 `Piik App.app` is the user-facing macOS bundle. The packager owns archive contents
@@ -175,18 +214,15 @@ callers before renaming an ambiguous `client` or `application`. Public storage,
 wire and environment identifiers retain their compatibility contract; list
 those exceptions at their owner instead of globally replacing the word.
 
-- Follow each language's semantics: lowercase Go packages, exported `PascalCase`
-  and unexported `camelCase`; existing TypeScript component/type conventions.
-  Brand casing must not change visibility or create unnecessary name prefixes.
+Identifiers follow their language's own casing conventions, which can carry
+visibility; brand casing does not change them or add name prefixes.
 
-Renaming the standalone product is not a protocol or persistence change.
-Keep discovery, wire and stored identifiers at their current contracts. Their
-change rules belong to [versioning](./versioning.md); do not add aliases or dual
-readers merely for a display rename.
+Renaming the standalone product is a display change, not a protocol or
+persistence change: discovery, wire and stored identifiers keep their current
+contracts under [versioning](./versioning.md).
 
 ## Basis
 
-Content layering reviewed 2026-09-12:
 [NN/g's progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/)
 defers secondary detail while preserving the primary task;
 [GOV.UK's clear-language guidance](https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/writing-guidelines/clear-language/)
@@ -196,10 +232,9 @@ examples above are Piik's application of those principles.
 puts clarity before concision and character; this also guides the balance
 between Piik's playful introductions and factual instructions.
 
-Reviewed 2026-09-10. Desktop standards explicitly separate display names from
+Desktop standards explicitly separate display names from
 executable identifiers; lowercase executable names are our portability convention.
 
 - [freedesktop desktop entries](https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html): `Name`, `Exec`, `TryExec` and `Icon` are distinct fields.
 - [Apple bundle keys](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html): `CFBundleDisplayName` and `CFBundleExecutable` have different responsibilities.
 - [Syncthing desktop entry](https://github.com/syncthing/syncthing/blob/main/etc/linux-desktop/syncthing-start.desktop): a mature cross-platform example of display branding and lowercase commands.
-- [Effective Go naming](https://go.dev/doc/effective_go#names): package and identifier casing carries language conventions and visibility semantics.

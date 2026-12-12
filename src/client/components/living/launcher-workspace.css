@@ -1,0 +1,90 @@
+.lr-launcher-page { min-height: 100dvh; }
+.lr-launcher-page > main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lr-launcher-shell { --launcher-sidebar: 248px; --workspace-sidebar-edge: var(--launcher-sidebar); position: relative; flex: 1 0 auto; align-self: center; width: min(1060px, calc(100% - 32px)); margin: 12px auto 20px; grid-template-columns: var(--workspace-sidebar-edge) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: var(--paper); }
+.lr-launcher-shell > .lr-top { --native-caption-start: var(--workspace-rail-inset); grid-area: 1 / 1 / 2 / -1; padding: 7px 16px 7px var(--workspace-rail-inset); border-block-end: 1px solid var(--line); background: var(--surface-frame); }
+.lr-launcher-shell[data-sidebar-collapsed] { --workspace-sidebar-edge: var(--workspace-rail); }
+.lr-launcher-shell[data-sidebar-drawer] { grid-template-columns: minmax(0, 1fr); }
+.lr-launcher-shell[data-sidebar-drawer] .lr-launcher-main { grid-area: 2 / 1; }
+/* As in the room, the phone drawer covers the column it opens over, so no part of the page stays visible and unusable. */
+.lr-launcher-shell[data-sidebar-drawer] .lr-launcher-sidebar { position: absolute; grid-area: 2 / 1; inset: 0; z-index: 1; }
+.lr-launcher-sidebar { grid-area: 2 / 1; overflow-x: clip; display: flex; flex-direction: column; padding-block-end: 12px; }
+.lr-launcher-identity { display: flex; align-items: center; gap: 8px; }
+.lr-launcher-identity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.lr-launcher-identity small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); margin-inline-start: 7px; color: var(--muted); }
+.lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
+.lr-launcher-sites { display: grid; flex: 1 1 auto; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
+.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
+.lr-launcher-profile { display: flex; align-items: center; gap: 8px; flex: none; margin-top: auto; padding: 10px 12px 0; border-top: 1px solid var(--line); min-width: 0; }
+.lr-launcher-profile > .lr-btn:last-child { flex: none; margin-inline-start: auto; }
+.lr-launcher-profile > svg { flex: none; width: 26px; height: 34px; }
+.lr-launcher-profile[data-unnamed] .c3-profile-label strong { color: var(--muted); font-weight: var(--type-weight-regular); }
+.lr-launcher-profile .c3-profile-pawn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
+.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-profile { flex-direction: column; align-items: center; padding: 8px 4px 0; }
+.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-profile > .lr-btn:last-child { margin-inline-start: 0; }
+@media (any-pointer: coarse) {
+  .lr-launcher-profile .c3-profile-pawn { --button-size: var(--control-compact-size); }
+}
+.lr-launcher-main { grid-area: 2 / 2; display: flex; flex-direction: column; padding: clamp(16px, 4vh, 32px) clamp(24px, 4vw, 44px) 16px; min-width: 0; scroll-margin-block-start: var(--native-caption-height, 0px); }
+.lr-launcher-main > * { flex: none; }
+.lr-launcher-welcome { position: relative; padding: 0 0 clamp(8px, 2vh, 18px); }
+.lr-launcher-eyebrow { color: var(--action-text); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); margin: 0 0 12px; }
+.lr-launcher-welcome h1 { font-size: clamp(30px, 3.5vw, 42px); line-height: 1.2; letter-spacing: -.045em; font-weight: 750; margin: 0 0 12px; }
+.lr-launcher-welcome > .lr-launcher-description { font-size: var(--type-body-size); line-height: var(--type-body-line); color: var(--muted); margin: 0; }
+.lr-launcher-welcome > .lr-welcome { margin-top: 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); text-align: start; }
+.lr-launcher-welcome-mark { float: right; color: var(--action-text); padding: 38px 0 0 18px; transform: rotate(8deg); }
+.lr-launcher-join { border-top: 1px solid var(--line); padding-top: 16px; }
+.lr-launcher-host h2 { margin: 0 0 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
+.lr-launcher-join form { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 10px; }
+.lr-launcher-join .lr-input { flex: 1; min-width: 0; }
+.lr-launcher-join input { min-width: 0; width: 100%; }
+.lr-launcher-join p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 12px 0 0; color: var(--muted); }
+.lr-launcher-join p[role=alert] { color: var(--danger-ink); }
+.lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 12px 18px; }
+.lr-launcher-host > .lr-launcher-host-summary { flex: 1 0 min(100%, 12rem); }
+.lr-launcher-host h2 > svg { color: var(--live-ink); }
+.lr-launcher-host h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.lr-launcher-host-summary > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
+.lr-launcher-host > .lr-btn { flex-shrink: 0; margin-inline-start: auto; }
+/* Changing the settings and starting go together: they wrap as one group, never one alone on a line. */
+.lr-launcher-host-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
+.lr-launcher-host-actions > .lr-btn { margin-inline-start: 0; }
+.lr-launcher-results { flex: 0 0 100%; min-width: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
+.lr-launcher-results:empty { display: none; }
+.lr-launcher-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: auto; padding-top: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-launcher-empty { margin: 0; padding: 12px 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-launcher-empty p { margin: 0 0 8px; }
+@media (max-width: 850px) {
+  .lr-launcher-shell { --launcher-sidebar: 232px; }
+  .lr-launcher-welcome-mark { padding-top: 30px; }
+  .lr-launcher-welcome-mark svg { width: 58px; height: 58px; }
+}
+@media (max-width: 600px) {
+  .lr-launcher-shell { flex: none; width: calc(100% - 16px); margin-block: 8px 16px; }
+  .lr-launcher-main { padding: 14px 18px 12px; }
+  .lr-launcher-welcome h1 { font-size: 28px; }
+  .lr-launcher-eyebrow, .lr-launcher-welcome > .lr-welcome { display: none; }
+  .lr-launcher-welcome-mark { padding: 12px 0 0 12px; }
+  .lr-launcher-welcome-mark svg { width: 48px; height: 48px; }
+  .lr-launcher-host { padding-block: 8px 12px; gap: 10px; }
+  .lr-launcher-host-actions { --button-padding: 10px; }
+  .lr-launcher-join { padding-top: 12px; }
+  .lr-launcher-footer { padding-top: 8px; }
+  /* The action keeps one place in every state of the site: under its text, at the end. */
+  .lr-launcher-host > .lr-launcher-host-summary { flex-basis: 100%; }
+}
+
+.lr-launcher-join form > label { flex: 1 0 min(100%, 14rem); }
+.lr-launcher-join form > label > .lr-input { display: flex; }
+.lr-launcher-join form > label > span:first-child:not(.lr-input):not(.visually-hidden) { display: block; margin-bottom: 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
+@media (max-height: 650px) and (min-width: 601px) {
+  .lr-launcher-shell { margin-block: 8px; }
+  .lr-launcher-main { padding-top: 16px; }
+  .lr-launcher-welcome > .lr-welcome, .lr-launcher-eyebrow { display: none; }
+}
+@media (max-height: 520px) and (min-width: 601px) {
+  .lr-launcher-main { padding-top: 12px; padding-bottom: 12px; }
+  .lr-launcher-welcome h1 { font-size: 28px; margin-bottom: 8px; }
+  .lr-launcher-welcome { padding-bottom: 4px; }
+  .lr-launcher-host { padding-block: 8px 12px; }
+  .lr-launcher-join { padding-top: 10px; }
+}

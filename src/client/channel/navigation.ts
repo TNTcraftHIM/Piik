@@ -1,0 +1,60 @@
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function compact(value: string): string {
+  const bytes = value.replaceAll("-", "").match(/../g)!.map(pair => parseInt(pair, 16));
+  return btoa(String.fromCharCode(...bytes)).replace(/=+$/, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
+function expand(value: string | null): string | null {
+  // Sixteen bytes leave just two significant bits in the last Base64 digit.
+  if (!value || !/^[A-Za-z0-9_-]{21}[AQgw]$/.test(value)) return null;
+  const bytes = atob(value.replaceAll("-", "+").replaceAll("_", "/"));
+  const hex = Array.from(bytes, byte => byte.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+function writeRoom(params: URLSearchParams, room: string, invite?: string) {
+  params.delete("invite");
+  params.delete("i");
+  if (!room) {
+    params.delete("room");
+    params.delete("r");
+    return;
+  }
+  const short = uuid.test(room) && (invite === undefined || uuid.test(invite));
+  params.delete(short ? "room" : "r");
+  params.set(short ? "r" : "room", short ? compact(room) : room);
+  if (invite !== undefined) params.set(short ? "i" : "invite", short ? compact(invite) : invite);
+}
+
+export function roomHash(room: string, invite?: string): string {
+  const params = new URLSearchParams();
+  writeRoom(params, room, invite);
+  return params.toString();
+}
+
+export function roomAddress(hash: string) {
+  const params = new URLSearchParams(hash.slice(1));
+  // Legacy IDs are opaque. Never assemble an invitation across the two formats.
+  if (params.has("room") || params.has("invite")) {
+    params.delete("r");
+    params.delete("i");
+    return { params, room: params.get("room"), invite: params.get("invite") };
+  }
+  return { params, room: expand(params.get("r")), invite: expand(params.get("i")) };
+}
+
+export function selectedRoom(): string {
+  const explicit = roomAddress(location.hash).room;
+  const saved = history.state?.piikChannelRoom;
+  return explicit ?? (typeof saved === "string" ? saved : "");
+}
+
+export function rememberRoom(roomId: string, source = location.href): void {
+  const url = new URL(source);
+  const { params, room } = roomAddress(url.hash);
+  if (!roomId || room !== roomId) writeRoom(params, roomId);
+  url.hash = params.toString();
+  try { history.replaceState({ ...history.state, piikChannelRoom: roomId }, "", url); }
+  catch { /* Remembering the view is optional; navigation still succeeds. */ }
+}

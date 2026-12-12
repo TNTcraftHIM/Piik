@@ -1,0 +1,611 @@
+//! Local site permission and its data namespace. Domain credentials stay in memory.
+use crate::web::origin;
+use anyhow::{bail, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, num::NonZeroU16, path::Path};
+use uuid::Uuid;
+
+pub(super) struct Sites(Connection);
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuitPreference {
+    #[default]
+    Ask,
+    Background,
+    Quit,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DefaultProfile {
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+#[derive(PartialEq, Serialize)]
+pub(super) struct Bookmark {
+    pub id: Uuid,
+    pub origin: String,
+    pub name: String,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub(super) enum StartupIntent {
+    #[default]
+    None,
+    External(String),
+    /// This device's own site, started as its publication record says.
+    Owned,
+}
+
+// Approval covers room hosting and device capture. A narrower saved consent
+// must be approved again; its room-data namespace remains the same.
+const APPROVAL_SCOPE: i64 = 2;
+pub(super) const FORMAT_VERSION: u32 = 1;
+
+#[derive(Deserialize, Serialize)]
+struct LocalNamespace {
+    namespace: Uuid,
+}
+
+impl Sites {
+    pub fn quit_preference(&self) -> Result<QuitPreference> {
+        let saved: Option<String> = self.0.query_row(
+            "SELECT value FROM app_setting WHERE key='quit_preference'", [], |row| row.get(0),
+        ).optional()?;
+        Ok(saved.map(|value| serde_json::from_str(&value)).transpose()?.unwrap_or_default())
+    }
+    pub fn set_quit_preference(&self, choice: QuitPreference) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('quit_preference',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&choice)?],
+        )?;
+        Ok(())
+    }
+    pub fn default_profile(&self) -> Result<DefaultProfile> {
+        let saved: Option<String> = self.0.query_row(
+            "SELECT value FROM app_setting WHERE key='default_profile'", [], |row| row.get(0),
+        ).optional()?;
+        Ok(saved.map(|value| serde_json::from_str(&value)).transpose()?.unwrap_or_default())
+    }
+    pub fn set_default_profile(&self, profile: &DefaultProfile) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('default_profile',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(profile)?],
+        )?;
+        Ok(())
+    }
+    pub fn schema_version(&self) -> Result<u32> {
+        Ok(self.0.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
+    pub fn domain_port(&self) -> Result<Option<NonZeroU16>> {
+        let saved: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key='domain_port'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        saved
+            .map(|value| value.parse().map_err(Into::into))
+            .transpose()
+    }
+    /// What a start that succeeded leaves for the next one: the port it bound, how the site is
+    /// published and the language its console was given. They are written together or not at
+    /// all, so a start that fails changes nothing the next start reads.
+    pub fn set_started(
+        &self,
+        port: NonZeroU16,
+        publication: &super::hosted::Publication,
+        console_language: Option<&str>,
+    ) -> Result<()> {
+        let write = self.0.unchecked_transaction()?;
+        {
+            let mut set = write.prepare(
+                "INSERT INTO app_setting(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            )?;
+            set.execute(("domain_port", port.to_string()))?;
+            set.execute(("publication", serde_json::to_string(publication)?))?;
+            if let Some(language) = console_language {
+                set.execute(("console_language", language))?;
+            }
+        }
+        write.commit()?;
+        Ok(())
+    }
+    pub fn open(directory: &Path) -> Result<Self> {
+        std::fs::create_dir_all(directory)?;
+        // Resolve the directory so SQLite can create journals beside long Windows paths.
+        let db = Connection::open(std::fs::canonicalize(directory)?.join("app.sqlite"))?;
+        let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        match version {
+            FORMAT_VERSION => {}
+            0 => {
+                let tables: u32 = db.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if tables != 0 {
+                    bail!(
+                        "unsupported_storage_version: app.sqlite uses the private version 0 format. \
+                         Keep this profile for the App build that created it, or start with a separate PIIK_APP_DATA_DIR."
+                    );
+                }
+                db.execute_batch(&format!(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE app_site (
+                       origin TEXT PRIMARY KEY, data_id TEXT NOT NULL, allowed INTEGER NOT NULL);
+                     CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                     CREATE TABLE app_bookmark (
+                       id TEXT PRIMARY KEY, origin TEXT NOT NULL UNIQUE, name TEXT NOT NULL);
+                     PRAGMA user_version = {FORMAT_VERSION};
+                     COMMIT;"
+                ))?;
+            }
+            _ => bail!("unsupported_storage_version"),
+        }
+        Ok(Self(db))
+    }
+    pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT id, origin, name FROM app_bookmark ORDER BY rowid")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        rows.map(|row| {
+            let (id, origin, name) = row?;
+            Ok(Bookmark {
+                id: Uuid::parse_str(&id)?,
+                origin,
+                name,
+            })
+        })
+        .collect()
+    }
+    // False means another bookmark already owns this origin.
+    pub fn save_bookmark(&self, bookmark: &Bookmark) -> Result<bool> {
+        let duplicate: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_bookmark WHERE origin=?1 AND id<>?2)",
+            params![bookmark.origin, bookmark.id.to_string()],
+            |row| row.get(0),
+        )?;
+        if duplicate {
+            return Ok(false);
+        }
+        self.0.execute(
+            "INSERT INTO app_bookmark(id,origin,name) VALUES(?1,?2,?3)
+             ON CONFLICT(id) DO UPDATE SET origin=excluded.origin,name=excluded.name",
+            params![bookmark.id.to_string(), bookmark.origin, bookmark.name],
+        )?;
+        Ok(true)
+    }
+    pub fn delete_bookmark(&self, id: Uuid) -> Result<()> {
+        self.0
+            .execute("DELETE FROM app_bookmark WHERE id=?1", [id.to_string()])?;
+        Ok(())
+    }
+    pub fn approved(&self) -> Result<BTreeMap<String, Uuid>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT origin, data_id FROM app_site WHERE allowed = ?1")?;
+        let rows = statement.query_map([APPROVAL_SCOPE], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (site, id) = row?;
+            Ok((origin(&site)?, Uuid::parse_str(&id)?))
+        })
+        .collect()
+    }
+    pub fn startup(&self) -> Result<StartupIntent> {
+        let saved: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'startup'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // An unreadable preference should still let the launcher open.
+        Ok(saved
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_default())
+    }
+    /// How this device's own site is published, as it last started. The form that starts the
+    /// site opens from this record and a start with the App reads it; nothing else keeps a copy.
+    pub fn publication(&self) -> Result<Option<super::hosted::Publication>> {
+        let saved: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'publication'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // An unreadable record leaves the form as on a first run. The launcher still opens.
+        Ok(saved.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+    /// The language the console of the App last spoke, so that a start with nobody at the
+    /// launcher speaks it again. It is the App's presentation and belongs to no site.
+    pub fn console_language(&self) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'console_language'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+    pub fn local_namespace(&self) -> Result<Uuid> {
+        let saved: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM app_setting WHERE key = 'domain'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(saved) = saved {
+            return Ok(serde_json::from_str::<LocalNamespace>(&saved)?.namespace);
+        }
+        let local = LocalNamespace {
+            namespace: Uuid::new_v4(),
+        };
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('domain',?1)",
+            [serde_json::to_string(&local)?],
+        )?;
+        Ok(local.namespace)
+    }
+    pub fn set_startup(&self, startup: &StartupIntent) -> Result<()> {
+        if let StartupIntent::External(site) = startup {
+            if !self.approved()?.contains_key(site) {
+                bail!("site_not_approved");
+            }
+        }
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('startup',?1)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [serde_json::to_string(startup)?],
+        )?;
+        Ok(())
+    }
+    pub fn approve(
+        &mut self,
+        site: &str,
+        allowed: bool,
+        current_invitation: bool,
+    ) -> Result<Uuid> {
+        let clear_startup = !allowed
+            && match self.startup()? {
+                StartupIntent::External(origin) => origin == site,
+                StartupIntent::Owned => current_invitation,
+                StartupIntent::None => false,
+            };
+        let transaction = self.0.transaction()?;
+        let previous: Option<String> = transaction
+            .query_row(
+                "SELECT data_id FROM app_site WHERE origin = ?1",
+                [site],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = match previous {
+            Some(id) => Uuid::parse_str(&id)?,
+            None => Uuid::new_v4(),
+        };
+        transaction.execute(
+            "INSERT INTO app_site(origin,data_id,allowed) VALUES(?1,?2,?3)
+             ON CONFLICT(origin) DO UPDATE SET allowed=excluded.allowed",
+            params![
+                site,
+                id.to_string(),
+                if allowed { APPROVAL_SCOPE } else { 0 }
+            ],
+        )?;
+        if clear_startup {
+            transaction.execute("DELETE FROM app_setting WHERE key='startup'", [])?;
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_site_s_publication_is_one_record_and_the_startup_preference_carries_no_copy() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let record: super::super::hosted::Publication = serde_json::from_value(
+            serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"}),
+        )?;
+        {
+            let sites = Sites::open(directory.path())?;
+            assert!(sites.publication()?.is_none());
+            sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
+            let other = serde_json::from_value(serde_json::json!({"mode":"link"}))?;
+            sites.0.execute_batch("CREATE TEMP TRIGGER reject_language BEFORE INSERT ON app_setting
+                WHEN NEW.key='console_language' BEGIN SELECT RAISE(ABORT,'language refused'); END;")?;
+            let failed = sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en")).unwrap_err();
+            assert!(failed.to_string().contains("language refused"));
+            assert_eq!(sites.domain_port()?.unwrap().get(), 8791);
+            assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap())?, serde_json::to_value(&record)?);
+            sites.0.execute_batch("DROP TRIGGER reject_language")?;
+            sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en"))?;
+            drop(sites);
+            let sites = Sites::open(directory.path())?;
+            assert_eq!(sites.domain_port()?.unwrap().get(), 9000);
+            assert_eq!(sites.console_language()?.as_deref(), Some("en"));
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap())?, serde_json::to_value(&other)?);
+            sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
+            // A later start that names no language leaves the console's as it was.
+            sites.set_started(NonZeroU16::new(8792).unwrap(), &record, None)?;
+            sites.set_startup(&StartupIntent::Owned)?;
+        }
+        // The record outlives the App, with the preference on or off.
+        let sites = Sites::open(directory.path())?;
+        assert!(matches!(sites.startup()?, StartupIntent::Owned));
+        let stored: String = sites.0.query_row("SELECT value FROM app_setting WHERE key='startup'", [], |row| row.get(0))?;
+        assert_eq!(stored, r#"{"kind":"owned"}"#);
+        sites.set_startup(&StartupIntent::None)?;
+        assert_eq!(sites.console_language()?.as_deref(), Some("zh"));
+        assert_eq!(sites.domain_port()?.unwrap().get(), 8792);
+        assert_eq!(
+            serde_json::to_value(sites.publication()?.unwrap())?,
+            serde_json::json!({"mode":"external", "publicOrigin":"https://piik.example"})
+        );
+        // A preference stored before the record existed carried its own request. It reads as off.
+        sites.0.execute(
+            "UPDATE app_setting SET value=?1 WHERE key='startup'",
+            [r#"{"kind":"owned","value":{"mode":"link"}}"#],
+        )?;
+        assert!(matches!(sites.startup()?, StartupIntent::None));
+        // An unreadable record is a first run, not a launcher that cannot open.
+        sites.0.execute("UPDATE app_setting SET value='{' WHERE key='publication'", [])?;
+        assert!(sites.publication()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_app_format_writes_current_version_and_rejects_unversioned_tables() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let sites = Sites::open(directory.path())?;
+        assert_eq!(sites.schema_version()?, FORMAT_VERSION);
+        assert_eq!(FORMAT_VERSION, 1);
+        drop(sites);
+        let reopened = Sites::open(directory.path())?;
+        assert_eq!(reopened.schema_version()?, FORMAT_VERSION);
+        drop(reopened);
+
+        let stale = tempfile::tempdir()?;
+        let path = stale.path().join("app.sqlite");
+        let db = Connection::open(&path)?;
+        db.execute_batch("CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
+        drop(db);
+        let before = std::fs::read(&path)?;
+        let error = Sites::open(stale.path())
+            .err()
+            .expect("unversioned populated database opened")
+            .to_string();
+        assert!(error.starts_with(
+            "unsupported_storage_version: app.sqlite uses the private version 0 format"
+        ));
+        assert!(error.contains("PIIK_APP_DATA_DIR"));
+        assert_eq!(std::fs::read(&path)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn newer_app_format_is_rejected_without_changing_data_or_schema() -> Result<()> {
+        let future_version = FORMAT_VERSION + 1;
+        for populated in [false, true] {
+            let directory = tempfile::tempdir()?;
+            let path = directory.path().join("app.sqlite");
+            if populated {
+                let mut sites = Sites::open(directory.path())?;
+                assert_eq!(sites.schema_version()?, FORMAT_VERSION);
+                let site = "https://approved.example";
+                sites.approve(site, true, false)?;
+                sites.local_namespace()?;
+                sites.set_started(NonZeroU16::new(12345).unwrap(), &serde_json::from_value(serde_json::json!({"mode":"link"}))?, None)?;
+                sites.set_startup(&StartupIntent::External(site.into()))?;
+                sites.save_bookmark(&Bookmark {
+                    id: Uuid::new_v4(),
+                    origin: "https://bookmark.example".into(),
+                    name: "Friend".into(),
+                })?;
+            }
+            let db = Connection::open(&path)?;
+            db.execute_batch(&format!(
+                "CREATE TABLE future_setting (value TEXT NOT NULL);
+                INSERT INTO future_setting VALUES('retained'); PRAGMA user_version={future_version};"
+            ))?;
+            drop(db);
+            let before = std::fs::read(&path)?;
+            assert_eq!(
+                Sites::open(directory.path())
+                    .err()
+                    .expect("newer format opened")
+                    .to_string(),
+                "unsupported_storage_version"
+            );
+            assert_eq!(std::fs::read(&path)?, before);
+            let db = Connection::open(&path)?;
+            let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let tables: u32 = db.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table'
+                AND name IN ('app_site','app_setting','app_bookmark')",
+                [],
+                |row| row.get(0),
+            )?;
+            let value: String =
+                db.query_row("SELECT value FROM future_setting", [], |row| row.get(0))?;
+            assert_eq!(version, future_version);
+            assert_eq!(tables, if populated { 3 } else { 0 });
+            assert_eq!(value, "retained");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_namespace_retains_existing_data_without_storing_an_owner_key() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let sites = Sites::open(directory.path())?;
+        let namespace = sites.local_namespace()?;
+        let saved: String = sites.0.query_row(
+            "SELECT value FROM app_setting WHERE key='domain'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&saved)?,
+            serde_json::json!({"namespace": namespace}),
+        );
+        let existing = serde_json::json!({
+            "owner": "unused-bootstrap-seed",
+            "namespace": namespace,
+        }).to_string();
+        sites.0.execute(
+            "UPDATE app_setting SET value=?1 WHERE key='domain'",
+            [&existing],
+        )?;
+        drop(sites);
+        let sites = Sites::open(directory.path())?;
+        assert_eq!(sites.local_namespace()?, namespace);
+        let retained: String = sites.0.query_row(
+            "SELECT value FROM app_setting WHERE key='domain'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(retained, existing);
+        Ok(())
+    }
+
+    #[test]
+    fn bookmarks_reopen_edit_and_delete_without_changing_approval_or_startup() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let site = "https://friend.example";
+        let mut bookmark = Bookmark {
+            id: Uuid::new_v4(),
+            origin: site.into(),
+            name: "Friend".into(),
+        };
+        let namespace = {
+            let mut sites = Sites::open(directory.path())?;
+            assert!(sites.save_bookmark(&bookmark)?);
+            assert!(sites.approved()?.is_empty());
+            assert!(matches!(sites.startup()?, StartupIntent::None));
+            let namespace = sites.approve(site, true, false)?;
+            sites.set_startup(&StartupIntent::External(site.into()))?;
+            namespace
+        };
+        let sites = Sites::open(directory.path())?;
+        assert_eq!(sites.bookmarks()?[0].id, bookmark.id);
+        bookmark.origin = "https://next.example".into();
+        bookmark.name = String::new();
+        assert!(sites.save_bookmark(&bookmark)?);
+        assert_eq!(sites.bookmarks()?[0].origin, bookmark.origin);
+        assert!(sites.bookmarks()?[0].name.is_empty());
+        let duplicate = Bookmark {
+            id: Uuid::new_v4(),
+            origin: bookmark.origin.clone(),
+            name: "Other".into(),
+        };
+        assert!(!sites.save_bookmark(&duplicate)?);
+        sites.delete_bookmark(bookmark.id)?;
+        assert!(sites.bookmarks()?.is_empty());
+        assert_eq!(sites.approved()?.get(site), Some(&namespace));
+        assert!(matches!(sites.startup()?, StartupIntent::External(origin) if origin == site));
+        Ok(())
+    }
+
+    #[test]
+    fn capture_requires_current_consent_and_preserves_room_namespace() -> Result<()> {
+        let directory = std::env::temp_dir().join(format!("piik-site-consent-{}", Uuid::new_v4()));
+        let mut sites = Sites::open(&directory)?;
+        let site = "https://channel.example";
+        let namespace = sites.approve(site, true, false)?;
+        sites
+            .0
+            .execute("UPDATE app_site SET allowed=1 WHERE origin=?1", [site])?;
+        assert!(!sites.approved()?.contains_key(site));
+        assert!(sites
+            .set_startup(&StartupIntent::External(site.into()))
+            .is_err());
+        assert_eq!(sites.approve(site, true, false)?, namespace);
+        assert_eq!(sites.approved()?.get(site), Some(&namespace));
+        sites.set_startup(&StartupIntent::External(site.into()))?;
+        sites.approve(site, false, false)?;
+        assert!(sites.approved()?.is_empty());
+        assert!(matches!(sites.startup()?, StartupIntent::None));
+        assert_eq!(sites.approve(site, true, false)?, namespace);
+        drop(sites);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_startup_preference_allows_reselection() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut sites = Sites::open(directory.path())?;
+        let site = "https://channel.example";
+        for saved in ["", site, "{", r#"{"kind":"external"}"#] {
+            sites.0.execute(
+                "INSERT OR REPLACE INTO app_setting(key,value) VALUES('startup',?1)",
+                [saved],
+            )?;
+            assert!(matches!(sites.startup()?, StartupIntent::None));
+        }
+        sites.approve(site, true, false)?;
+        sites.set_startup(&StartupIntent::External(site.into()))?;
+        assert!(matches!(sites.startup()?, StartupIntent::External(origin) if origin == site));
+        sites.set_startup(&StartupIntent::None)?;
+        let sites = Sites::open(directory.path())?;
+        assert!(matches!(sites.startup()?, StartupIntent::None));
+        Ok(())
+    }
+
+    #[test]
+    fn long_data_directory_retains_approval_and_namespace_after_reopen() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let directory = root
+            .path()
+            .join("app-data-".repeat(16))
+            .join("room-data-".repeat(16));
+        let site = "https://channel.example";
+        let (namespace, local_namespace) = {
+            let mut sites = Sites::open(&directory)?;
+            let namespace = sites.approve(site, true, false)?;
+            sites.set_startup(&StartupIntent::External(site.into()))?;
+            let saved: String = sites.0.query_row(
+                "SELECT value FROM app_setting WHERE key='startup'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&saved)?,
+                serde_json::json!({"kind": "external", "value": site})
+            );
+            assert!(sites.domain_port()?.is_none());
+            sites.set_started(NonZeroU16::new(31337).unwrap(), &serde_json::from_value(serde_json::json!({"mode":"link"}))?, None)?;
+            (namespace, sites.local_namespace()?)
+        };
+        let sites = Sites::open(&directory)?;
+        assert_eq!(sites.approved()?.get(site), Some(&namespace));
+        assert!(matches!(sites.startup()?, StartupIntent::External(origin) if origin == site));
+        assert_eq!(sites.domain_port()?.unwrap().get(), 31337);
+        assert_eq!(sites.local_namespace()?, local_namespace);
+        Ok(())
+    }
+}

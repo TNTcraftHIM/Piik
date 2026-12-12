@@ -1,10 +1,9 @@
 // Film A · Act 4 — VS splash, the pillow fight on the shared screen, K.O., the tomato rain.
-import { h, s, T, ST, O, kf, tw, prog, E, clamp, lerp, rng, noise, shake, show, pulse } from '../../engine/core.js';
-import { C, CAST, person, icon, burst, focusLines, streaks, halftone, stripes, rays } from '../../engine/art.js';
+import { h, s, T, O, kf, prog, E, lerp, shake, show, pulse } from '../../engine/core.js';
+import { C, person, streaks, halftone, rays } from '../../engine/art.js';
 import { ransom, ransomPop } from '../../engine/type.js';
-import { dialog, bubble, cutin, room, thrown, snap, row, inRow } from './kit.js';
+import { dialog, cutin, room, thrown, snap, row, inRow } from './kit.js';
 import { game } from './game.js';
-import { FACE } from './strings.js';
 
 export function build(film, K) {
   const A = (b, beat = 1) => K.at(b, beat);
@@ -25,7 +24,6 @@ export function build(film, K) {
     const pv = s('svg', { width: 1920, height: 1080, style: 'position:absolute;left:0;top:0' }, root);
     const pL = person({ color: C.green, crown: true }), pR = person({ color: C.blue });
     const gL = s('g', {}, pv), gR = s('g', {}, pv);
-    gL.setAttribute('clip-path', 'polygon(0 0)');
     gL.appendChild(pL.el); gR.appendChild(pR.el);
     // clip portraits to their halves
     const defs = s('defs', {}, pv);
@@ -124,7 +122,6 @@ export function build(film, K) {
       const hp = hh => hh ? (t - hh.t) / 0.5 : 1;
       const hp1 = kf(t, [[b(2), 1], [b(2.05), 0.82], [b(4), 0.82], [b(4.05), 0.66], [b(5), 0.66], [b(5.05), 0.52], [b(5.5), 0.52], [b(5.55), 0.4], [b(9), 0.4], [b(9.05), 0]]);
       const hp2 = kf(t, [[b(1.5), 1], [b(1.55), 0.86], [b(7), 0.86], [b(7.05), 0.72]]);
-      const lag = (v, d) => kf(t, d);
       const sw1 = t < b(0) ? -40 : kf(t, [[b(0) - 0.12, -100], [b(0), 30, 'out3'], [b(1.4), -100], [b(1.5), 40, 'out3'], [b(6.85), -120], [b(7), 50, 'out3'], [b(7.4), -40]]);
       const sw2 = kf(t, [[b(0) - 0.12, -100], [b(0), 30, 'out3'], [b(1.9), -100], [b(2), 40, 'out3'], [b(3.9), -100], [b(4), 40, 'out3'], [b(4.9), -100], [b(5), 40, 'out3'], [b(5.4), -100], [b(5.5), 40, 'out3'], [b(8.9), -140], [b(9), 70, 'out3'], [b(9.6), -30]]);
       const hitOn = lastHit && t - lastHit.t < 0.5;

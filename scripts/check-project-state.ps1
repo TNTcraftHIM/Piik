@@ -6,25 +6,5 @@ if ($LASTEXITCODE -ne 0) {
 }
 Set-Location $repoRoot
 
-foreach ($path in Get-Content -Encoding UTF8 scripts/required-project-paths.txt) {
-    if ([string]::IsNullOrWhiteSpace($path)) { continue }
-    git ls-files --error-unmatch -- $path 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "Required project artifact is not Git-tracked: $path"
-    }
-}
-
-git diff --check
-if ($LASTEXITCODE -ne 0) { throw "Working-tree whitespace check failed." }
-git diff --cached --check
-if ($LASTEXITCODE -ne 0) { throw "Staged whitespace check failed." }
-
-if ($env:PIIK_BASE_SHA -and $env:PIIK_BASE_SHA -notmatch '^0{40}$') {
-    git diff --check "$env:PIIK_BASE_SHA...HEAD"
-    if ($LASTEXITCODE -ne 0) { throw "Commit-range whitespace check failed." }
-}
-
-node scripts/check-docs.mjs
-if ($LASTEXITCODE -ne 0) { throw "Documentation check failed." }
-
-Write-Host "Repository hygiene checks passed."
+node scripts/check-project-state.mjs
+if ($LASTEXITCODE -ne 0) { throw "Repository hygiene checks failed." }

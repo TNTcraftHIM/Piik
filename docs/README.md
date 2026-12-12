@@ -12,69 +12,51 @@ This page indexes developer and maintainer references.
 | --- | --- |
 | Try or change the source code | [Run from source](#run-from-source) |
 | Find a module, interface, lifecycle or source entry point | [Engineering maps and source index](./standards/engineering.md#repository-layout) |
-| Find the shared product, design and lifecycle rules | [Standards index](./standards/README.md) |
-| Deploy or configure a service | [Self-hosting](./operations/self-hosting.md) · [Configuration](./standards/configuration.md) · [Service management](./operations/service-management.md) |
-| Build App packages and native capture | [App development](../cmd/piik-app/DEVELOPMENT.md) |
+| Find the shared product, design and lifecycle rules | [Standards and their owners](./standards/documentation.md#owners) |
+| Run or deploy the current 3.0 runtime | [Rust Server startup](../crates/server/README.md#run) · [Packaging and deployment](./deployment.md) |
+| Operate published 2.x | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/service-management.md) |
+| Build App packages and native capture | [Rust App](../crates/server/README.md#local-app-link) · [Packaging](./deployment.md#build-host) |
 | Build, publish or recover a maintained release | [Maintainer release tooling](./deployment.md) |
-| Send a useful bug report | [Diagnostics and export](./standards/configuration.md#diagnostics) |
+| Send a useful 3.0 bug report | [Diagnostics and export](./guide/troubleshooting.md#reporting-a-problem) |
 | Translate Piik or improve wording | [Translation guide](./guide/translating.md) · [中文翻译教程](./guide/translating.zh-CN.md) |
 | Check release and platform readiness | [Current status](./status.md) |
 
-The introduction, getting-started, App, self-hosting, service-management and translation guides are available in English and Chinese.
-Technical references keep one shared version.
-
 ## Run from source
 
-You can try the Browser application locally with Node from
-[.node-version](../.node-version), npm from
-[package.json](../package.json), and Go from [go.mod](../go.mod).
-Run these commands from the repository root.
-
-Start the web UI:
+This branch uses the shared Rust 3.0 runtime and Browser/WASM frontend. Install
+Node from [.node-version](../.node-version), npm from
+[package.json](../package.json) and Rust from
+[rust-toolchain.toml](../rust-toolchain.toml). The
+[Browser build instructions](../crates/browser/README.md) name the
+WASM target, the wasm-bindgen CLI and cargo-about with their versions and path
+overrides. From the repository root:
 
 ```sh
 npm ci
+npm run build:web
 npm run dev
 ```
 
-In a second terminal, start the server. For a POSIX shell:
+In a second terminal, follow [Rust Server startup](../crates/server/README.md#run)
+with `PIIK_PORT=8791` and `PIIK_WEB_ORIGIN=http://127.0.0.1:8787` for this development UI.
+It describes the private startup keys and listener configuration;
+[saved data and files](../crates/server/README.md#saved-data-and-files)
+covers storage.
+Open [127.0.0.1:8787](http://127.0.0.1:8787), using the operator entry described
+there to manage the site. Vite serves the UI and proxies signaling to the Rust runtime.
+Browsers offer capture only in a secure context, ordinarily loopback or HTTPS.
 
-```sh
-PORT=8788 PUBLIC_BASE_URL=http://localhost:8787 go run ./cmd/piik-server
-```
-
-Or in PowerShell:
-
-```powershell
-$env:PORT = '8788'
-$env:PUBLIC_BASE_URL = 'http://localhost:8787'
-go build -o build/dev/piik-server.exe ./cmd/piik-server
-./build/dev/piik-server.exe
-```
-
-The fixed Windows executable path avoids repeated firewall prompts from `go run`.
-Open [localhost:8787](http://localhost:8787), start sharing, and open the invitation
-in another browser tab to try watching. This localhost invitation stays on your
-computer; remote invitations need a reachable origin as described in
-[configuration](./standards/configuration.md).
-Browser capture requires `localhost` or HTTPS.
-
-For the self-contained App, follow [App development](../cmd/piik-app/DEVELOPMENT.md#run-from-source)
-and [packaging](../cmd/piik-app/DEVELOPMENT.md#packaging), including the platform's
-native capture requirements.
+For the self-contained App and platform capture requirements, follow the
+[Rust App setup](../crates/server/README.md#local-app-link) and
+[packaging](./deployment.md#build-host).
 
 ## Work on Piik
 
-[Contributing](../CONTRIBUTING.md) covers the workflow and choosing focused checks.
-The main verification commands are:
-
-```sh
-npm run check
-npm run check:go
-```
-
-Use the [naming and copy guide](./standards/naming.md) for product names,
-commands, role labels and Chinese/English voice.
+[Contributing](../CONTRIBUTING.md) covers the workflow and the
+[checks](../CONTRIBUTING.md#verification-entrypoints), and the
+[owners table](./standards/documentation.md#owners) names the document for each
+kind of rule. [GitHub operations](./operations/github.md) covers main
+protection and automatic publishing. [TODO](./todo.md) holds the remaining work.
 Piik-owned code uses [MIT](../LICENSE); see the
 [licensing guide](../licenses/README.md) for third-party components.
 
@@ -85,29 +67,17 @@ and [website preview and publishing](./operations/website.md).
 
 | Topic | Its reference |
 | --- | --- |
-| Invitations, room codes and passwords | [Rooms and access](./standards/rooms-access.md) |
-| How viewers connect | [Routing and transport](./standards/routing-transport.md) |
-| Screen capture, quality controls and sound | [Media quality](./standards/media-quality.md) |
-| Host and viewer behavior | [Presentation and lifecycle](./standards/presentation-lifecycle.md) |
+| Piik’s product principles | [Canon](./canon.md) |
+| Published 2.x rooms, routing, Host and Viewer behavior | [2.x standards](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/README.md) |
+| 3.0 screen capture, quality controls and sound | [Media quality](./standards/media-quality.md) |
 | Why a design was chosen | [Architecture decisions](./adr/) |
 | Measurements and platform limits | [Research](./research/) and [verification status](./verification-status.md) |
-| Camera and Host microphone | [Capture scope and limits](./research/camera-and-microphone.md) |
+| Published 2.x camera and Host microphone research | [Capture scope and limits](https://github.com/TNTcraftHIM/Piik/blob/e79e658d5f2430e2b40534b1dfe20b2d20d344b0/docs/research/camera-and-microphone.md) |
 | Text, reactions and floating room tools | [Room-interaction design](./research/room-interactions.md) |
+| Current 3.0 channel/room foundation, Rust core and multi-source routing | [Channel and network design](./research/channel-network-design.md) |
+| 3.0 room-data ownership, cached attachments and file-delivery design | [Room data and hosting](./research/channel-storage-and-identity.md) |
+| 3.0 forwarding design and candidate delivery details | [Channel, room and activity forwarding](./research/channel-forwarding-plan.md) |
+| 3.0 target channel modes, authority and moderation | [Server hosting design](./research/server-hosting-plan.md) |
+| 3.0 design compared with designs written from requirements alone | [Clean-room design review](./research/clean-room-design-review.md) |
+| Improving media routes and running voice without a server | [Topology improvement evidence](./research/topology-improvement-design.md) |
 | Stereo verification and HDR-to-SDR assessment | [Media fidelity](./research/media-fidelity.md) |
-
-## Shared conventions
-
-| When changing… | Follow this owner |
-| --- | --- |
-| Module responsibilities or interfaces | [Engineering and contract map](./standards/engineering.md) |
-| Product/tool names, role labels or copy | [Naming and copy](./standards/naming.md) |
-| UI colour, illustration, motion or layout | [Visual language](./standards/visual-language.md) |
-| Overlays, titles or state indicators | [Media status](./standards/media-status.md) |
-| Releases, protocols or stored formats | [Versions and compatibility](./standards/versioning.md) |
-| Main protection or automatic publishing | [GitHub operations](./operations/github.md) |
-| Documentation or a duplicated rule | [Documentation ownership](./standards/documentation.md) |
-| Checks, PRs, integration or cleanup | [Contributing](../CONTRIBUTING.md) |
-
-For ongoing work, use [TODO](./todo.md). [Project memory](./project-memory.md)
-provides the compact product map; [status](./status.md) indexes current source
-and deployment boundaries. Completed work lives in Git history and pull requests.

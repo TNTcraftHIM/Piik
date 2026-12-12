@@ -1,6 +1,7 @@
 # ADR-0014: Browser Node-Local Encoding Pool
 
-- Status: Accepted; bounded implementation evidence complete, broader limits in verification status
+- Status: accepted; the limits of its evidence are in [verification status](../verification-status.md)
+- Scope: in force for 3.0. A Browser that relays a picture reuses these encoding groups for its eligible outputs, as the [network implementation](../research/channel-network-design.md) describes.
 - Date: 2026-09-09
 
 ## Context
@@ -14,28 +15,48 @@ producer's encoded payload/type and exposed codec metadata, with the outgoing
 stream's RTP clock. It avoids making one downstream
 connection the shared encoding authority. Small carrier encodes and local
 transport/decoder work remain real costs. Measured savings and recovery vary
-by codec. The initial prototype established feasibility; the subsequent
-implementation evidence and its physical limits remain in the linked research
-and [verification status](../verification-status.md).
+by codec.
 
-This decision extends [ADR-0007](./0007-path-isolated-representation-quality.md)
-and [ADR-0013](./0013-embedded-node-local-media.md) for eligible Browser outputs.
-Their ordinary Browser path remains available. The existing Native composition
-in [ADR-0011](./0011-browser-assisted-native-fanout.md) remains independently owned.
+This decision extends [ADR-0013](./0013-embedded-node-local-media.md) for
+eligible Browser outputs. The ordinary Browser path remains available.
 
 ## Decision
 
 1. A Browser source owner manages a bounded set of local encoding groups for
-   its direct children. Compatible consumers reuse one group; a missing
-   compatible output may require another group. No ancestor lookup, extra
-   upstream subscription, room-wide minimum or topology operation is introduced.
+   its direct children. A consumer $c$ and a healthy producer group $g$
+   are compatible when $K(c)=K(g)$. Here $K$ is the tuple of source track
+   identity, negotiated codec key and video quality profile. The profile
+   includes resolution, maximum frame rate, maximum bitrate and degradation
+   preference; adapted dimensions alone are not a key. Raw native bitrate
+   allocation (bounded by the profile ceiling, with no application bitrate
+   ladder) and observed output determine producer budgets and group reuse.
+   Senders start on ordinary direct encoding; a shared producer starts only
+   when at least two active compatible consumers share the same raw allocation,
+   or when a compatible newcomer joins an existing compatible group.
+   Preparation of an unconsumed producer is bounded and retired independently of
+   admission eligibility (including when native grants disappear or during
+   required downgrades and profile edits, settling departing consumers through
+   ordinary return or profile refusal without recreating the unused producer);
+   pause time does not count against preparation, an already-consumed warm
+   producer retains a compatible newcomer's optional selection until a usable
+   key commits or admission changes, and deferred preparation or adoption
+   preserves healthy senders and re-arms when admission conditions change.
+   Warm-singleton retention keeps a successfully selected producer live
+   for its last remaining consumer until normal lifecycle retirement (stop,
+   disconnect, source replacement, codec change or producer failure), trading
+   additional loopback work after a departure for picture continuity and
+   uninterrupted live settings updates. A pooled consumer that must leave its
+   group alone without a compatible existing group or second matching peer
+   returns to ordinary direct encoding rather than starting a new singleton
+   producer. Current and pending consumers both keep a producer live.
+   [Browser encoding pool](../../src/client/media/browser-encoding-pool.ts)
 2. Each group uses stock WebRTC encoding and adaptation through an independent
    local producer. Each outgoing connection retains stock ICE, DTLS-SRTP,
    bandwidth estimation, RTP packetization, pacing and loss recovery. Piik
-   connects existing demand observations to group budgets and membership; it
-   adds no congestion estimator, quality score or arbitrary resolution ladder.
-3. Reuse `HostPeer` and its existing signaling, sender-mutation and retirement
-   owners. A connection-owned encoded output stays attached across source
+   connects existing demand observations to group budgets and membership.
+3. Reuse the connection's existing signaling, sender-mutation and retirement
+   owners in the [channel transport](../../src/client/channel/transport.ts).
+   A connection-owned encoded output stays attached across source
    changes. It copies complete producer frames, preserving codec/reference
    metadata, and assigns the outgoing carrier's RTP timestamp. A scaled source
    clone bootstraps negotiation; once the producer supplies real frames, the
@@ -46,10 +67,7 @@ in [ADR-0011](./0011-browser-assisted-native-fanout.md) remains independently ow
    required for this composition. Do not force this through the standard
    `RTCRtpScriptTransform` owner restrictions, use feature flags to weaken them,
    or fabricate native frame statistics. Unsupported APIs use ordinary senders.
-4. Group compatibility includes source-track identity/generation, negotiated
-   codec and codec parameters, Host ceilings, content intent, degradation
-   preference and effective demand. Adapted dimensions alone are insufficient.
-   Update an owned group's rates in place; a new observation does not itself
+4. Update an owned group's rates in place; a new observation does not itself
    require recreating an encoder. Re-evaluate pending membership when a shared
    producer outgrows a waiting child's allocation; it cannot depend on bandwidth
    growth before delivering its first frame. Unproven compatibility uses ordinary encoding.
@@ -77,8 +95,6 @@ in [ADR-0011](./0011-browser-assisted-native-fanout.md) remains independently ow
    paired source-age and played-audio measurements are required. Current
    H264/VP8 connections do not negotiate generic dependency descriptors and
    do not need another frame-ID mapping layer.
-   Browser feature flags that relax ownership or metadata checks are not a
-   product dependency.
 8. Keep producer, carrier, actual egress and receiver observations distinct.
    Receiver details use inbound decoded dimensions/FPS and received-byte rates.
    Fresh receiver reports remain authoritative for remote delivery details.
@@ -87,22 +103,16 @@ in [ADR-0011](./0011-browser-assisted-native-fanout.md) remains independently ow
    Preserve raw RTCStats and report unknown when actual-media attribution is
    unproved. Quality convergence requires evidence from the attached output
    and the same receiving connection, not substituted shared-producer counters.
-9. Browser-to-Native ingress, dedicated ordinary recovery candidates and the SFU
-   publisher remain distinct compositions. Do not add redundant pooling behind
-   Native encoded fanout. SFU integration must preserve its existing two-RID
-   representation policy, demand activation and aggregate publication budget;
-   declaring carrier dimensions or silently collapsing it to one RID is invalid.
-   Unsupported APIs and unproven compositions retain the ordinary Browser path.
+9. Browser-to-Native ingress and dedicated ordinary recovery candidates remain
+   distinct compositions. Unproven compositions retain the ordinary Browser
+   path.
 
-## Acceptance And Consequences
+## Consequences
 
-Activation requires codec-specific evidence for late join, constrained-child
-entry/recovery, unaffected siblings, dependency correctness, synchronized A/V,
-pause, settings/source rollback, producer failure and bounded retirement.
-Compare useful delivery and whole-node CPU/GPU cost with ordinary senders;
-fewer full-size encodes alone do not justify adoption. Sampling intervals,
-test budgets and fixture thresholds remain research evidence, not product rules.
-Implementation and physical acceptance are tracked in [TODO](../todo.md).
+The pool is judged by useful delivery and whole-node CPU/GPU cost against
+ordinary senders; fewer full-size encodes alone do not justify it. Sampling
+intervals, test budgets and fixture thresholds remain research evidence, not
+product rules.
 
 ## API And Primary References
 

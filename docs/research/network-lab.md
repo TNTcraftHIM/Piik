@@ -1,13 +1,15 @@
 # Controlled Network Laboratory
 
-This document owns the laboratory's method and evidence limits. Product routing
-remains in [routing and transport](../standards/routing-transport.md); pending
-work remains in [TODO](../todo.md). The laboratory does not authorize NAT or
-adaptation changes.
+This document owns the laboratory's method, its evidence limits and the
+recorded results of the current Rust process controls. Product routing belongs
+to the [network model](./channel-network-design.md) and remaining work to
+[TODO](../todo.md). The [current Rust source map](../standards/engineering.md#module-map)
+owns the 3.x implementation. The retired 2.x Go/Pion runners, their media
+lifecycle gate and their results remain in the
+[record at c4e55b99](https://github.com/TNTcraftHIM/Piik/blob/c4e55b99b1eda5302d488ce21949f552a5f5003d/docs/research/network-lab.md)
+and need that snapshot's matching source.
 
 ## Design And References
-
-Reviewed on 2026-10-13:
 
 - [Tailscale NAT Lab](https://github.com/tailscale/tailscale/issues/13038)
   combines precise in-memory models with real systems attached to a virtual
@@ -32,317 +34,643 @@ Reviewed on 2026-10-13:
   and [netem](https://man7.org/linux/man-pages/man8/tc-netem.8.html)
   provide the real-process substrate without another product dependency.
 
-## Acceptance Contract
+## Evidence Rules
 
-The laboratory is complete only when the following are executable and verified:
+- Only laboratory namespaces, profiles and files change; ordinary host routes
+  and firewall rules stay as they were, so the host remains usable.
+  Cancellation and failed setup clean up the resources the run owns.
+- Calibration checks the configured NAT, reachability, delay, rate and loss
+  before an outcome is attributed to Piik. Actual packets and counters must
+  corroborate each impairment: DevTools accepting a network-emulation request
+  is not enough, because a Piik check observed RTP outside the requested
+  limits. A rate check needs offered traffic above the ceiling, so a slow test
+  process cannot impersonate a constrained network.
+- Controls use the actual UI, signaling and media owners. A generated picture
+  or tone replaces physical capture only; no route, SDP, candidate, timeout or
+  readiness is synthesized.
+- A playback or recovery result requires decoded, progressing media, not
+  merely an ICE connection or a route message; `prepared` claims only a
+  connected pair with wire traffic in both directions. Unmatched measurements and timed-out cases are failures,
+  never zero-valued successes. A Browser fallback path cannot validate Native
+  recovery.
+- Unsupported environments fail preflight rather than silently omitting cases.
+- An experiment measures product recovery as it is; product recovery is not
+  changed to make an experiment pass.
+- Compare restored allocation, encoded dimensions and received/decoded progress
+  separately: single-codec recovery and an unblocked packet stream do not
+  establish recovery of every receiver. The
+  [Browser shared/ordinary probe](./browser-local-encoding-pool.md#sustained-h264-recovery)
+  and [coupled Native encoding/transport controls](./webrtc-encoder-pool.md#budget-restoration)
+  hold those comparisons.
+- Report counts and their scope. A laboratory pass rate is not an Internet
+  success probability.
 
-1. Isolated Host, Viewer, routers and Site run real processes. Only laboratory
-   namespaces, profiles and files are mutated; ordinary routes/firewall rules
-   remain unchanged. Cancellation and failed setup clean up owned resources.
-2. Existing Pion model tests retain precise mapping/filtering and socket-transfer
-   coverage. Real-network calibration independently checks the configured NAT,
-   reachability, delay, rate and loss before attributing an outcome to Piik.
-3. Browser/Browser, App/Browser, Browser/App and App/App paths use the actual UI,
-   signaling and media owners. A generated picture/tone replaces physical capture
-   only; no route, SDP, candidate, timeout or readiness is synthesized.
-4. Scenarios cover discovery failure, different NAT behavior, asymmetric paths,
-   finite outage, address/mapping changes, constrained/recovered media, a healthy
-   sibling, signaling-only interruption, SFU fallback and bounded total failure.
-   IPv4/IPv6 are distinguished. Unsupported environments fail preflight rather
-   than silently omitting required cases.
-5. Success requires decoded, progressing media and feedback, not merely an ICE
-   connection or route message. Record first-picture and recovery times, media
-   dimensions/cadence, loss, selected path, UI state and cleanup. Unmatched
-   measurements and timed-out cases remain failures, never zero-valued successes.
-6. Repeatable scenario inputs, software/kernel identity, seeds, observed fault
-   counters and bounded timelines accompany a structured report. Paired
-   enhancement on/off comparisons use the same scenario and endpoints. Report
-   counts and distributions without presenting a model pass rate as Internet
-   success probability.
-7. A documented command and opt-in Linux CI entry run the same checks. Exercise
-   failed/cancelled runs as well as passing runs; verify that a deliberately
-   missing fault or broken media path cannot produce a passing report.
+The process layer uses Linux namespaces, kernel NAT/firewall rules and traffic
+shaping. It does not establish Windows/macOS driver behavior, physical radio
+scheduling, mobile suspension or the distribution of real-world NATs.
 
-## Boundaries
+### Probe Effects
 
-The fast layer already uses Pion vnet in `internal/app/mediaedge` and
-`internal/media/forwarding`. It exercises production transport with synthetic
-media, not every Browser/OS behavior. The process layer uses Linux namespaces,
-kernel NAT/firewall rules and traffic shaping. Neither layer establishes
-Windows/macOS driver behavior, physical radio scheduling, mobile suspension or
-the distribution of real-world NATs. The current process matrix uses desktop
-Chrome and a Linux App with Browser-generated H264 ingress; it does not exercise
-physical capture, other Browser engines, real gateway mapping or the public
-invitation provider.
+An extra `requestVideoFrameCallback` observer can change what it measures. On
+Chrome 152.0.7977.82, one empty callback before player removal stalled a
+relay's decoder, and both downstream pictures, while input RTP and sender
+tracks stayed live; a continuous observer stalled a receiver during a route
+switch. Chrome 156.0.8078.80 passed the relay control in the reduced fixture
+and the product, and Chrome 155.0.8059.84 passed the route switch with the
+continuous observer. The first fixed engine version is unknown, so record the
+browser version. Recheck
+a failed probe with passive frame counters and changing pixels before adding
+playback resets or transport workarounds.
 
-The `voice-browser-browser`, `voice-browser-app`, `voice-app-browser` and
-`voice-app-app` cases additionally open room voice through the normal UI and
-require progressing received audio in both directions. `voice-sfu-fallback`
-blocks direct media, and `voice-media-outage` interrupts then restores UDP while
-picture and voice are active. These cases use Browser microphone capture even
-when picture media uses the App. They reuse the existing routers and cleanup;
-their execution evidence is separate from the previously completed picture matrix.
+For a deafened relay, check received audio bytes and packets locally and
+decoded samples at downstream listeners: an unplayed local track can stop
+advancing its decoded-sample counter.
+[Browser acceptance](../../crates/server/browser-acceptance.mjs)
 
-Actual packets/counters must corroborate each impairment. DevTools accepting a
-network-emulation request is insufficient: an earlier Piik check observed RTP
-outside the requested limits. Keep negative controls, finite deadlines and
-resource limits as part of the laboratory rather than changing product recovery
-to make an experiment pass.
+## Rust Process Controls
 
-## Running The Process Layer
-
-Use an isolated Linux machine or VM with Node/Go from the repository toolchain,
-Google Chrome, current `iproute2` with netem `seed` support, `nftables`,
-`conntrack` and `tcpdump`. CI builds a pinned iproute2 6.17 traffic-control binary locally because
-the runner's distribution package lacks that option. Namespace administration
-requires root. Windows/macOS can run the model/unit layer; they need a Linux VM
-for this process layer. Root on a production host is not an equivalent setup.
+The maintained runner uses the Server's `network_lab` example and the shared
+Browser fixture, with the production domain, room core and str0m socket
+adapter. Build the matching source and WASM, then select a control on the
+isolated Linux host:
 
 ```sh
-npm ci
-npm run build:web
-mkdir -p build/network-lab/bin
-CGO_ENABLED=0 go build -trimpath -o build/network-lab/bin/piik-server ./cmd/piik-server
-CGO_ENABLED=0 go build -trimpath -o build/network-lab/bin/piik-app ./cmd/piik-app
-CGO_ENABLED=0 go build -trimpath -o build/network-lab/bin/stun ./scripts/network-lab/stun
-sudo --preserve-env=PATH,CHROME_PATH "$(command -v node)" --import tsx scripts/network-lab.ts --suite smoke
+cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --example network_lab -j2
+node crates/browser/build.mjs
+node --import tsx scripts/network-lab.ts --list
+node --import tsx scripts/network-lab.ts --case ordinary --output build/network-lab/ordinary-current
 ```
 
-Set `CHROME_PATH` to the installed Chrome executable before running. `--list`
-lists scenarios without root; `--suite full`, `--cases browser-browser,app-app`,
-`--repeat 3` and `--seed 42` select reproducible inputs. Netem seeds do not make
-browser scheduling, kernel port allocation or real-time timings deterministic.
-`--prediction compare --repeat 3` pairs the isolated Site capability on and off
-with the same inputs and alternates run order. Ordinary STUN destinations stay
-available in both cases through the existing lab STUN service. `distributions.json`
-reports trial/failure counts and nearest-rank timing summaries for validated
-media trials; unavailable and timed-out attempts never become zero-millisecond
-successes. Small trial counts are observations, not population estimates.
-`--verify` (CI `network_lab: verify`) runs negative controls against the actual
-runner: missing fault, frozen picture (before and after an impairment), partially failed setup, and cancellation
-during calibration or sharing. Each must fail for its intended reason and leave
-no owned resources; an unrelated process failure is not a passing control.
-Each fault phase replaces its owned qdisc completely: netem's in-place change
-retains some omitted attributes, including a previous rate limit. Restoration
-therefore checks the resulting rules and independent UDP reachability as well as
-the resumed media. Recovery has its own picture/audio/feedback observation window.
-The manual CI workflow's `network_lab` input runs this same entry point and never
-publishes. Reports and bounded synthetic-traffic captures are under ignored
-`build/network-lab/results/`; CI retains them for seven days.
+| Case | What must hold |
+| --- | --- |
+| `ordinary` | Port-preserving NAT at all three endpoints. History, a file and Browser media pass through the real Native room. |
+| `prepared` | UDP preparation completes and a physical pair connects to the current Native room host. |
+| `recovery` | A screen and audio publication stays active through 50 seconds of UDP loss and a transit-router UDP remap; the receiver resumes decoding through a replacement Native pair to the same host within the runner's 30 seconds. |
+| `media` | Decoded media through a prepared Native transit probe, then a 50-second outage and decoded recovery through that transit while the source stays active. |
+| `browser-relay` | Decoded picture and source sound return after a 50-second UDP outage around a Browser relay, with the source healthy. |
 
-The `quality-peer`, `quality-sfu-uplink` and `quality-sfu-downlink` cases use the
-same moving 720p Browser source. They establish 45 seconds of baseline, constrain
-one direction to 600 kbps for 30 seconds, then observe 90 seconds beyond resumed media. The
-final observation must retain the original connection and source resolution for
-at least ten seconds, with advancing pictures and audio. This is an
-unconstrained-fixture recovery check, not a product resolution floor or proof of
-game quality. Frame cadence, bitrate, loss, repair, freezes and QP remain separate
-measurements. These longer cases cap captures at 500,000 packets, retaining only
-each packet's first 96 bytes; ordinary cases keep their 100,000-packet bound.
+`--mapping descending` selects decreasing sequential NAT allocation for the
+Native pair in `prepared` and `media`; the default `sequential` increases.
+Calibration checks the observed destination order, not just a sorted set of
+ports, and each report records the configured `endpointMappings` in the order
+of its calibration results. Both variants keep the same preparation socket and
+packet budgets.
 
-The [full process acceptance](https://github.com/TNTcraftHIM/Piik/actions/runs/40218617697)
-on 2026-10-25 passed all 83 trials across 43 scenarios on candidate `8db79dd0`,
-with paired enhancement on/off trials where applicable and six negative controls.
-Seventy trials produced progressing media; thirteen exhausted their deliberately
-restricted routes with bounded unavailability. There were no observation timeouts.
-All owned resources retired and host networking remained unchanged. The matrix
-includes both voice and picture, STUN fallback, every Browser/App pairing,
-address changes, SFU fallback and constrained/recovered quality. It measures the
-laboratory profiles, not an Internet connection-success rate.
-The [paired comparison](https://github.com/TNTcraftHIM/Piik/actions/runs/38301455274)
-also passed eight trials across two seeds with alternating enhancement on/off
-order. All four ordinary App/App trials delivered media; all four random-mapping
-trials exhausted their routes. This validates comparison/reporting and establishes
-no enhancement gain for that random-mapping profile.
+Each run needs a new output directory, because a failed observation is
+retained. The runner follows `CARGO_TARGET_DIR`, or accepts `--executable` for
+the matching example binary. It needs root on the isolated host, since
+namespaces require it, the repository's Node/Rust toolchains, the normal
+`agent-browser` and Chromium setup, and `iproute2`, `nftables`, `conntrack` and
+`tcpdump`. `AGENT_BROWSER_BIN` and `CHROMIUM_BIN` select their executables.
 
-The [sequential-mapping comparison](https://github.com/TNTcraftHIM/Piik/actions/runs/38433597605)
-passed sixteen trials across two seeds and all four endpoint pairs. Both enhanced
-App/App trials delivered video and audio after about 23.6 seconds; both disabled controls exhausted
-their routes. Both Apps reported step-one observations, successful preparation
-and socket adoption for the same connection. Packet captures confirmed SRTP and
-reverse SRTCP on that tuple. The enhanced App/App case now requires media; its
-disabled control remains observational so an ordinary-ICE improvement can pass.
-Browser/Browser and both mixed directions exhausted their routes with either
-setting in this profile. This establishes one complete product path through sequential
-kernel NAT, not a field success rate or general benefit for Browser participants.
+The CI workflow runs one control on a temporary Ubuntu 24.04 runner:
 
-The [mixed-endpoint recovery comparison](https://github.com/TNTcraftHIM/Piik/actions/runs/38433591403)
-passed eighteen trials: three address-change runs per endpoint pair and three
-ordinary Browser/App and App/App connections each. Browser/App recovery took
-about 4.9 seconds, including the three-second continuity window, compared with
-13..32 seconds [before the repair](https://github.com/TNTcraftHIM/Piik/actions/runs/38430143831).
-The Native receiver had removed RTX during codec selection. Packet captures
-showed repeated old primary packets before the fix and negotiated RTX without
-repeated primary sequence numbers afterward. Pion's existing
-[RFC 4588](https://www.rfc-editor.org/rfc/rfc4588) repair handles reception;
-no new recovery timer or relaxed replay check was added. The other endpoint pairs
-retained their prior recovery range. These controlled observations establish a
-media-recovery repair, not a change in NAT reachability or Internet success rate.
-The [shared-receiver acceptance](https://github.com/TNTcraftHIM/Piik/actions/runs/38439642180)
-adds three SFU-only outage trials, three SFU fallback trials and three further
-Browser/App address-change trials. All delivered media and cleaned up their
-resources. SFU outage recovery took about 4.9 seconds; repeated Browser/App
-recovery ranged from 4.9 to 11.1 seconds, so 4.9 seconds is not a guaranteed bound.
-The SFU-only fixture verifies the locked server-media control and disabled
-NAT policy; it does not attempt to enable a hidden P2P setting.
-
-The shared outgoing transport also needs RTX negotiation. A local UDP regression
-delays NACK feedback after one dropped video packet: primary-stream repair
-arrived after 16 later packets, but failed after 96, beyond Pion's default
-64-packet SRTP replay window. Offering the associated RTX codec lets LiveKit
-repair the delayed loss through its separate sequence space. A receiver declining
-RTX retains ordinary NACK within the primary replay window. This applies to
-Native and SFU outputs; it does not establish the cause of unmatched field stalls.
-
-App Host checks must use the real H264 Browser-to-App ingress and App WAN sender;
-launching an App alongside a Browser-only VP8 share is not an App-path test.
-
-Each router uses destination-aware connection tracking for filtering. Independent
-probes check responses from the contacted endpoint, another port and another
-address before sharing. Preserve, random and sequential SNAT describe observed
-mapping, not every consumer NAT implementation. Sequential cases use nftables'
-number generator and a typed port map: new UDP flows advance through ports
-40000..44095, with the same destination-dependent filter. Calibration must
-observe three consecutive mappings before Piik starts. All four endpoint pairs
-compare the enhancement capability; this capability also
-changes the retry budget, so aggregate differences do not isolate one mechanism.
-The recorded Native preparation and adoption results distinguish its use from
-ordinary ICE. Address-change cases replace only the isolated router's UDP public
-address and conntrack entries while proving that TCP signaling stays usable;
-both old and new media windows retain their respective addresses for
-packet/feedback checks.
-IPv6 cases provide a Pion-based external STUN endpoint as well as IPv4 embedded
-STUN. Browser mDNS host names cannot resolve across these routed networks;
-keep normal Browser privacy behavior and obtain IPv6 reflexive candidates through
-STUN. The App may use its ordinary IPv6 host candidates. IPv6 cases block IPv4
-UDP and independently verify that block; they do not require a Browser to try a
-blocked IPv4 candidate before selecting working IPv6. Continuity checks require
-changing decoded pictures and advancing audio energy; cadence and dimensions are
-measured separately, without imposing a new minimum on WebRTC adaptation.
-App checks require current Native connection state and a local Browser bridge in
-both initial and recovered media windows; a Browser WAN fallback cannot validate
-Native recovery. Rate calibration requires offered traffic above the configured
-ceiling, so a slow test process cannot impersonate a constrained network.
-Recovery timing begins when the impairment is removed, including subsequent
-calibration and sampling time. Recovery requires a new advancing-picture sample
-followed by a full three-second audio/video continuity window and the current
-Native path where applicable. A buffered burst followed by another stall keeps
-the original 60-second observation deadline; it is not a successful recovery.
-`firstPictureMs` starts at Viewer navigation and
-ends at the first sample with at least 15 decoded frames; sampling is every
-500 ms. Recovery checks poll every second. These are sampled media-admission
-times, not exact first-packet timestamps or one-way media latency.
-
-## Local Media Lifecycle Gate
-
-`npm run gate:media-lifecycle -- --repeat 2` reuses the process layer's endpoint,
-synthetic picture/tone, stats and cleanup on loopback, without Linux namespaces
-or administrator permissions. Set `CHROME_PATH`, run `npm run build:web`, and
-build the current binaries with
-`go build -o build/network-lab/bin/ ./cmd/piik-server ./cmd/piik-app` first.
-`--list` lists cases; `--cases browser-browser,app-app` selects a subset.
-
-The four Browser/App directions exercise initial playback, a quiet source and
-repainting, stop/reshare, either page reloading, joining before sharing, and
-replacement during unfinished preparation. The last case releases real old SDP
-after the new share is playing. Browser senders also receive a normal Viewer
-ICE-restart request; both Browser and App receivers must recover on the same
-playback connection. The SFU-only case covers the same steady
-lifecycle, and the two fallback cases delay real Peer signaling for 15 seconds
-to exercise SFU commitment followed by direct continuation. Video-frame callbacks
-check that the working route keeps presenting during that continuation.
-
-These are real local UI, room and media paths, not simulated route messages.
-App senders use Browser H.264 ingress and Native fanout; App receivers use the
-Native receive/playback bridge. Each local App has its own approved origin, and
-the gate checks the exact control origin and current Native edge. SFU fallback
-uses Browser publication/subscription here. This gate does not validate physical
-Native capture/publication, real NATs or Internet connection success rates.
-
-Reports under ignored `build/media-lifecycle/` record source identity, binary
-hashes, Browser versions, stage samples, screenshots and resource cleanup.
-First-picture timing starts after the stage's navigation/share action completes;
-it is not end-to-end startup time. `--negative frozen-picture --cases browser-browser` freezes
-the source after playback; it must fail specifically for non-progressing decoded
-picture. `--negative cancel --cases browser-browser` cancels after playback.
-Both must exit unsuccessfully with complete cleanup; an unrelated setup failure
-is not a passing negative control.
-Real link impairment and sustained resolution recovery remain in the namespace
-and Pion transport gates, rather than interpreting a CDP throttle as UDP shaping.
-
-On 2026-10-15, all seven cases passed twice on Windows with Chrome
-154.0.8037.98, including cleanup. The four SFU-to-Peer continuation windows
-had maximum presented-frame gaps of 76--118 ms on loopback; these are not WAN
-latency guarantees. Frozen-picture and cancellation controls failed for their
-intended reasons and cleaned up. The route regression separately covers a connected
-Peer reaching its operation deadline before a first frame: untried fallback must
-survive that deadline, while each attempted route retains its finite budget.
-
-### Route-Handoff Measurement
-
-An additional continuous `requestVideoFrameCallback` inspection loop can change
-the behavior being measured. On Chromium 152.0.7977.82, it reproduced a receiver
-stall during a P2P/SFU switch while RTP reception continued. Removing only that
-extra observer, retaining pixel readback, decoded-frame counters and Piik's own
-first-frame observer, passed six Auto/P2P/SFU transitions against the same current
-Server: the moving VP8 picture sustained about 30 fps. Installed Chrome
-155.0.8059.84 also passed with the continuous observer. This establishes a
-probe-dependent browser interaction, not a Piik route failure or a particular
-upstream fix. Recheck a failed probe with passive frame counters and changing
-pixels before adding playback resets or transport workarounds.
-
-## Sustained Quality Recovery
-
-P2P stage comparisons also use the existing
-[Browser shared/ordinary probe](./browser-local-encoding-pool.md#sustained-h264-recovery)
-with recorded UDP limits and decoded frames, and
-[coupled Native encoding/transport controls](./webrtc-encoder-pool.md#budget-restoration).
-Compare restored allocation, encoded dimensions and received/decoded progress
-separately. Single-codec recovery and an unblocked packet stream do not establish
-recovery of every receiver or perceptual quality.
-
-The CPU-only `TestPublicationConstrainedRecovery` gate complements the Browser
-cases below. It runs the actual Native publication allocator and Pion transport
-through healthy, brief, periodic and sustained constraints, then pause/resume
-and source replacement. It checks recent frame arrival and sustained payload,
-not decoded picture quality. Run it explicitly in a stable executable path:
-
-```powershell
-go test -c -o build/go-tests/publication-recovery.test.exe ./internal/media/forwarding
-$env:PIIK_TRANSPORT_RECOVERY = '1'
-& build/go-tests/publication-recovery.test.exe '-test.run=^TestPublicationConstrainedRecovery$' '-test.v' '-test.timeout=8m'
-Remove-Item Env:PIIK_TRANSPORT_RECOVERY
+```sh
+gh workflow run repository-hygiene.yml --ref feat/channel-prototype -f channel_network_lab=browser-relay
 ```
 
-On other systems, use the same Go command and environment variable with the
-platform executable name. The [publication comparison](./node-local-media-design.md#send-queue-recovery)
-owns measured results and the distinction between encoder demand and capacity.
+`channel_network_lab` defaults to `none`; choosing a case runs only the LAB job
+and skips normal validation, packaging and publication. The five kernel
+controls use NAT and UDP filtering, not netem delay/loss, so system `iproute2`
+is sufficient. Build identity, tool versions, logs, bounded packet captures and
+the result are kept for seven days, including failed runs.
 
-The [2026-10-14 comparison](https://github.com/TNTcraftHIM/Piik/actions/runs/38446966925)
-passed two trials for each quality case on candidate `ea2c7268`, using Chrome
-154.0.8037.97 and the moving 720p30 VP8 source. All six retained their connection,
-restored source resolution and cleaned up. Times below start at impairment
-removal; resumed media includes the existing three-second continuity check.
-Source-resolution recovery is measured separately from resumed decoding.
+The separate `public-peer` control opens a normal Android App's temporary
+public room from the runner's Chrome. Share only test content in that room:
+the runner saves a frame of the picture, and the workflow uploads it with the
+results. Supply that trial's member invitation,
+expected identities and package provenance through the `CHANNEL_PUBLIC_LAB`
+repository secret; the [runner](../../crates/server/browser-public-peer.mjs)
+owns its input contract.
 
-| Constrained path | Resumed media | Sustained 720p |
-| --- | --- | --- |
-| Browser P2P downlink | 4.9 s | 45.3–47.2 s |
-| Host-to-SFU uplink | 17.0–19.0 s | 28.1–29.1 s |
-| SFU-to-Viewer downlink | 11.9–13.0 s | 22.0 s |
+```sh
+gh workflow run repository-hygiene.yml --ref feat/channel-prototype -f channel_network_lab=public-peer
+```
 
-Final twenty-second windows delivered 29.3–29.4 decoded fps with no new freezes.
-The impaired SFU paths did pause, and the Browser encoder's bitrate/quantization
-recovered gradually after dimensions returned. These results do not establish
-instantaneous or perceptually lossless recovery. The forwarding SFU can pause
-when no received layer fits a child's capacity; it does not create a lower
-encoding for that child.
+It sends a unique message, waits for its confirmed sequence and checks that a
+fresh history response returns it. Independent UDP egresses and an
+advancing H264 picture are what the control exists to prove. It loads the App's
+existing Web/WASM without building another server or changing network
+settings, and keeps only redacted results and the test picture.
 
-The v1.9.2 report of persistent self-hosted degradation has no matched trace,
-codec or confirmed route. Piik already forwards encoded video without server
-decoding/transcoding. An opaque UDP relay changes transport feedback and delivery
-semantics; its reported improvement does not isolate CPU, network or an SFU cause.
-The [queue/probe repairs](./node-local-media-design.md#send-queue-recovery) address
-confirmed mechanisms present in v1.9.2, but this run is candidate acceptance,
-not a matched old/new reproduction of that report. It does not measure a cloud
-server's CPU requirement, H264 behavior, multi-Viewer load or hours-long stability.
+### Results
+
+These are isolated kernel-NAT results, not physical-network success rates.
+Failed controls and exact source closures are in the
+[Native evidence index](../../crates/native/README.md#rtc-dependency).
+
+- **Coordinated preparation.** In a two-Native control with a
+  port-preserving source and a sequential receiver, omitting preparation gave
+  neither SCTP nor a first frame within 20 seconds; with preparation, both
+  RTCs selected the prepared tuples and the receiver decoded VP8, with all
+  STUN responders available and with one silent.
+- **Mapping direction.** Increasing-map playback was retained; the decreasing
+  map failed until the signed-step change and then decoded in both directions
+  and recovered after a 50-second interruption.
+- **Browser through a Native room.** Changing pictures, voice, source sound,
+  confirmed history and a 1 MiB file with a matching digest crossed the
+  ordinary path (`3f52e4a8`). On `8c1c9026` the file downloaded in 402.4 ms on
+  the connection carrying live video, with the same selected ICE pair before
+  and after; the median frame interval rose from 100.0 to 116.7 ms during the
+  download.
+- **Two Native nodes.** With sequential, destination-dependent Native routers,
+  Core required preparation on the Native-to-Native edge; the receiver decoded
+  30 new 640×360 frames over 3.009 seconds while both audio streams advanced.
+  The second Native was a transport/media probe, not a room session.
+- **Outage recovery.** After 50-second UDP outages, the
+  [Browser-relay control](https://github.com/TNTcraftHIM/Piik/actions/runs/41362949305)
+  (`7e85df27`) restored picture and source sound in 21.1 seconds and the
+  [prepared two-Native control](https://github.com/TNTcraftHIM/Piik/actions/runs/41366641152)
+  (`7e146910`) in 9.8 seconds. On `295ad897`, after a blackout and a relay NAT
+  address change, the Native path restored picture and audio in 5.906 seconds
+  and the Browser relay in 2.805 seconds.
+- **Public peer.** The
+  [normal-package control](https://github.com/TNTcraftHIM/Piik/actions/runs/41735189331)
+  (runner `c94ed790`, Android package `5fe433e9`) carried signed history and a
+  confirmed message over UDP between distinct public egresses; H264 advanced
+  by 33 decoded frames at 960 × 540.
+
+Every owned process, namespace and link retired in these controls, and host
+network configuration stayed unchanged.
+
+## Loopback And Core Measurements
+
+The sections below are single or few-run measurements on loopback Chromium,
+Core regressions or one machine. Each states its scope; none is a NAT success
+rate or field latency bound.
+
+### Joining and relay departure under measured loss
+
+With 12% loss and 40–95 ms latency injected through the
+[Chromium P2P network interceptor](https://chromium.googlesource.com/chromium/src/+/main/services/network/throttling/throttling_p2p_network_interceptor.cc),
+a joining viewer reached through the incumbent took 3.72 s to its first frame
+against 2.46 s without loss, and the incumbent kept its direct pair. A relay
+departure took about 950 ms from the last relay frame to sustained direct
+playback in both arms. One control and one conditioned run per scenario
+establish delivery under those conditions; production thresholds need repeated
+trials on independent networks. With direct signaling held closed until the
+sole relay left, both viewers presented frames on new direct paths, and voice
+in another room kept advancing on its original publications.
+
+### Hosted H.264 with two viewers
+
+In three loopback runs on `19948350`, the first viewer's video element measured
+0 × 0 and its frame count stalled at 13–16 while received frames kept rising.
+In one run the relay input matched the RTP writer's 300 consecutive packets,
+and payload digests matched except for five H.264 aggregation packets. The
+cause of the plateaus is unresolved. Opening the foreground player with Watch
+gave a 640 × 254 element that kept advancing. At `8d18463c`, a 640 × 360 H.264
+clock fed two visible players: on a direct route the first viewer kept
+advancing across the second's arrival, and with only a server path both
+viewers kept the same SSRC and reported 20 fps.
+
+### UDP failure with signaling intact
+
+On `d8e86667`, with ordinary TCP signaling and both endpoints silently
+dropping UDP, the browser reported `connectionState: failed` at 15.176 s and
+Piik sent `link_state` 3 ms later, before the 20-second preparation deadline.
+This single control shows prompt propagation of the browser's failure; it does
+not identify the next attempt's timer or a general connection deadline.
+
+### Slow Direct Signaling And Early Relay Preparation
+
+With UUID order `D < A < B < C`, B–C UDP blocked, the writer offering no
+forwarding and A offering one slot, completing the missing A–C pair early cut
+C's first frame from 15.794 s to 1.279 s after its watch request. The selected
+video track, B–A and the writer's binding were retained. A Core regression
+verifies that later necessary work can reclaim an optional attempt without
+retiring necessary connections or renewing its deadline. Endpoint order
+matters: another UUID ordering makes A–C ordinary standby.
+
+On `3c7059b0`, ten loopback runs compared on-demand recovery with preparing
+relays while direct B–C signaling was pending:
+
+| B–C signaling | First frame, on demand | First frame, early preparation | Distinct pair IDs, on demand / early |
+|---|---:|---:|---:|
+| Immediate | 2.083 s | 2.055 s | 1 / 2 |
+| 2 s delay | 3.058 s | 2.895 s | 1 / 3 |
+| 5 s delay | 5.885 s | 6.062 s | 1 / 2 |
+| 10 s delay | 10.862 s | 10.866 s | 1 / 3 |
+| Blackhole | 23.980 s | 23.906 s | 7 / 7 |
+
+On-demand recovery remains the default: early preparation added one or two
+pair attempts when direct signaling succeeded, and the single blackhole
+comparison differed by 74 ms. On `c40d335c`, with every link cold and
+signaling dropped between nonadjacent peers, C's first frame through
+B–A–D–C arrived at 66.099 s; that single run measures neither NAT recovery
+rates nor the effect of shorter timers.
+
+### Moving an incumbent to admit a waiting viewer
+
+At `e04f46a0`, assigning a waiting viewer C to an incumbent A that was itself
+being moved made C depend on the input being replaced, and C displayed nothing.
+Deferring C's first parent assignment during the switch let A report
+`SwitchReady` and C display frames 10.138 s after its request. With the
+candidate video stalled, the switch stayed unapproved. Each condition ran once
+on one fixed graph.
+
+### Screen coverage on five-endpoint graphs
+
+At `b43edf0c`, with every endpoint able to send to one downstream and an empty
+initial tree, the production planner matched the exact largest viewer count
+(by enumerating simple paths) in 1,005 of the $2^{10}=1{,}024$ labeled graphs;
+the regression `confirmed_routes_on_five_nodes_match_simple_path_bounds`
+reproduces it. For edges $(0,1),(0,2),(1,2),(1,3),(1,4),(2,3)$ the planner
+chose 0→1→2→3 while 0→2→3→1→4 serves all four. Trying interior endpoints
+before leaves when coverage is incomplete reached the optimum on 1,012 graphs,
+covered all four viewers in
+`confirmed_chain_reuses_a_publishers_edge_to_the_only_leaf`, and added coverage
+in 19 of 672 paired 20-endpoint fixtures without losing any. Stopping at the
+proven maximum preserved every parent assignment in 6,144 comparisons with
+`579e337c` and cut median cold planning from 125.2 to 6.6 µs with ten source
+slots. At `b079e283`, removing each active relay in turn (2,127 departures)
+always reached the maximum viewer count that keeps the healthy part of the
+path; rebuilding the whole path served one more viewer in 194 cases, each by
+changing a healthy viewer's path. These fixtures use confirmed edges and fixed
+limits. [Delivery tree model](./channel-forwarding-plan.md#selecting-delivery-trees)
+
+### Screen Capacity With An Unreachable First Viewer
+
+At `0fb4f74a`, with media signaling blocked between A and both other peers and
+a room direct limit of one, A's pending request held the only screen slot.
+C, subscribing after A, waited about 20 s for B to select B→C (two runs), and
+about 2.3 s when A cancelled. With two slots C's pair was assigned in a few
+milliseconds while A still had no frames. On the packaged Web UI with an
+existing B–C voice connection, C's first frame took 20,545 ms at `9e3ca608`
+and 889 ms at `9bb55c3e`. These are loopback runs; independent networks remain
+open.
+
+### Concurrent connection admission
+
+In a Core control with 20 rooms, one silent first candidate and reachable peers
+connecting 100 ms after allocation, allowing four channel attempts and two per
+endpoint cut the other rooms' allocation range from 20.0–21.8 s to 0–0.6 s,
+and the existing selected flow kept its pair and flow IDs. These virtual-clock
+timings measure admission, not first picture. The control also verified that
+an untried connection takes a vacated slot before a retry with no earlier
+success. In a four-browser control with only A–C signaling blocked, D decoded
+A's source by 4.570 s, existing voice kept its pair, and at most three attempts
+ran at once. On Windows, a shared netwatch monitor replaced a 1.1–1.2 s
+interface scan before each new pair; one Browse fell from 2,423 to 133 ms in a
+single instrumented comparison.
+
+### Recovery after a screen relay leaves
+
+On Windows loopback, after a relay's hard exit, the first terminal RTC failure
+arrived at 16.034 s and the viewer presented the direct frame 134 ms later.
+Preparing an already confirmed sibling path while the parent was offline
+recovered a Browser leaf in 7.284 s against 16.127 s by default, one sample
+each, with spare forwarding capacity; the incumbent stayed selected until the
+candidate presented.
+
+With signaling alive and one screen's RTP/RTX or all A–C UDP dropped
+(`9a55f859`, one run each), the room selected direct B–C after about 6.6–6.9 s
+and C presented within 70 ms. The 6.009 s between `decoded` and `switch_ready`
+matches three passing two-second quality windows; opening the alternate during
+the fault prevents attribution to stall detection alone.
+[Viewer readiness](../../src/client/channel/media.ts) · [Quality windows](../../src/client/media/candidate-quality-probe.ts)
+
+### File forwarding during a room call
+
+With a relay offering one file slot, the relay refused a second recipient's
+file branch; over the next 725 ms that recipient received no file bytes while
+its voice stream kept delivering. Raising the file limit to two resumed the
+download, which verified all 12,582,929 bytes by SHA-256 (`5493e339`). On a
+shared UDP path shaped to 4 Mbit/s, a 2 MiB transfer verified in 4.86 s and the
+receiver decoded all ten synthetic Opus markers; the first marker interval
+exceeded its spacing by 62–71 ms and the cause and audibility stay open. The
+pinned str0m interface exposes no DataChannel priority setting.
+
+### Idle physical connection cost
+
+On one Windows host, two Chromium 156 instances using the production transport
+adapter reached 64 idle pairs per endpoint, exchanging 7.825 KiB/s of UDP
+payload each; growing from two to 64 pairs added about 26 MiB to each working
+set. Two debug Native drivers at 64 pairs each used about 6% of one logical CPU
+and about 15,100 UDP payload bytes/s. These used local signaling, no business
+payload and same-host ICE; mobile cost and public NAT success need those
+networks.
+
+In a separate four-endpoint ring, one extra confirmed idle pair exchanged
+50 UDP packets and 3,924 payload bytes in 30 seconds with Chrome 156, and
+24 packets and 2,136 bytes with Native. Counts include both directions.
+Removing that pair reduced process-tree private commit by 676 KiB and 152 KiB
+respectively; working-set drift prevents treating either as a fixed per-pair
+memory cost. These small-room controls support retaining established pairs,
+without setting an automatic growth or pressure threshold.
+
+The packaged `49e59f2e2` mixed App/Browser pool grew from two endpoints and one
+pair to four endpoints and six pairs without media grants. In matched roughly
+30-second idle windows, the Native App used 0.172 and 0.422 CPU seconds,
+with working sets around 46.8 and 48.1 MiB. Native UDP endpoints changed from
+two to six, then four after one participant left. The six-pair sample counted
+990 bytes of RTC payload separately from 117 STUN requests and their responses.
+Browser process-tree memory includes loading Piik and shared pages, so it is
+not a per-pair memory measurement. Normal exit released the owned resources.
+This is a small local retained-pool observation, not a permanent node limit,
+long-run memory bound or WAN result.
+
+An owned sequential-NAT control at `dc57b4867` added a Native pair while the
+same runtime kept sending an existing Opus flow. Enhanced preparation completed
+in about 61 ms and both endpoints confirmed the pair after 1.266 s. Over ten
+seconds, the new path used 150 UDP datagrams (14,181 payload bytes) and 16
+Native signaling commands (5,126 bytes, excluding the site envelope). Each
+endpoint held at most 13 additional UDP sockets; three remained at the window's
+end and all were released on shutdown. Both stay and add controls received 500
+consecutive RTP packets; arrival-spacing p95 was 20.780 and 20.803 ms. This
+measures one sequential-mapping handshake and packet delivery, not decoded
+playback, random-mapping Pool/Search or full-graph steady-state cost.
+
+### Physical confirmation notifications
+
+In a separate Core notification control with 32 Full sessions in a roomless
+lobby, confirming the ring's 32 pairs previously emitted 1,024 unchanged
+snapshots totalling 9,720,832 UTF-8 bytes. Reporting only actual peer-plan
+changes reduced that step to zero snapshots. Real SQLite room writers still
+received their inputs and advanced media plans. Their later room outputs can
+still notify an unchanged outside receiver. That broader notification remains:
+room output can also prune other rooms' delivery plans or remove a reader's
+access. Tracking all affected projections would add ownership and copying cost
+that the measured duplicate has not justified.
+This measured encoded control messages with simulated pair confirmations,
+not network throughput or device-side handshake cost.
+
+### First frame on a cold and reused connection
+
+At `f28d8205`, a confirmed idle pair cut first picture from 1,235 to 1,048 ms
+through a Browser relay in kernel NAT, and from 279 to 199 ms through a Server
+Native relay. Each topology ran once; standby budgets and field hit rates need
+more evidence.
+
+### Playable Route Improvement
+
+An independently supplied parent can improve playback. On 2026-12-08 two
+ordinary beta.123 Apps (`19bf1b5d6`) received independent supplies from S
+through linked Browser demand. A served V1 and V2; B held confirmed standby
+pairs. A's two external outputs shared a 916-kbit/s queue, sufficient for one
+measured copy but not both. Actual limitation reports opened B's candidate;
+receiver proof selected it at +25.32 s, then A's old V2 copy retired. The
+selected video elements had a 14.3 ms handoff gap.
+
+In the matched post-selection interval, V2 presented all 331 frames at
+640×360, versus 38 of 330 when staying on A. V1 presented 269 of 327 full-size
+frames, versus none of 330. Both retained about 24 fps. The comparison stops
+at +39 s, before the stay arm opened its own competing candidate. During
+overlap, V2's old route accrued another 199 ms of RTC freeze; that arm had
+already suffered freezes and greater queue backlog before comparison, so
+the extra freeze cannot be attributed to the candidate. No matched-content
+fidelity or end-to-end latency was measured. The Apps forwarded VP8 rather
+than encoding it: their output metrics and real limitation transitions do
+not verify worker CPU attribution or expose numeric encoder grants.
+
+Replaying the current receiver proof against the historical `0babfe65`
+controls approved the continuing edge-limit case and rejected all ten
+observations under a common Viewer downlink limit. It also approved the
+natural-recovery case: staying recovered full-size pictures at the first
+2.26 s sample, ahead of the trial at 14.53 s. Those controls used an
+experimental single-copy trigger, not the current two-copy limitation rule,
+and lack the second flow's clearance time. They do not establish a current
+production miscommit. Requiring strictly greater candidate dimensions would
+also approve the slower recovery, so it does not resolve that question.
+
+A second ordinary-App pair removed the same egress restriction as soon as
+the room writer received the second real limited report. B's candidate decoded
+after 120 ms, but V2 regained full-size pictures on A at +2.38 s. A reported
+clear at +4.002 s; the room withdrew B in the next millisecond, before readiness
+or selection. Both original flows stayed selected through the 28-second
+recovery interval without new RTC freezes, as did the stay arm. The arms
+reached the trigger after different shaped durations, so their recovery times
+do not measure a benefit from opening the candidate. This verifies the existing
+withdrawal in that condition without adding a receiver gate.
+
+The beta.127 recovery control instead waited for the candidate's first actual
+presentation, while it remained unselected and unproved. The same restriction
+ended at +14.566 s in automatic and +14.565 s in stay. V2 recovered full-size
+pictures on A after 3.098 s; A reported clear at +4.881 s and B withdrew two
+milliseconds later, before readiness or selection. Both original routes stayed
+selected. Automatic recorded no new RTC freezes; stay recorded one roughly
+298 ms freeze per viewer much later, outside the candidate overlap. Although
+unshaped delivery and restriction duration matched, the shaped queue and
+receiver histories differed. The pair verifies the existing withdrawal after
+candidate presentation, not a causal recovery or freeze advantage, and gives
+no reason to add another gate.
+
+With a shared source uplink, both Browser and Native alternates have presented
+without obtaining continuous non-regression proof. Changing the share's direct
+limit manually released a copy and repaired playback through Native in about
+half a second. In a separate `02fa7b4c` pair, releasing about two seconds after
+first candidate presentation instead of ten raised the relay's input rate
+while viewer playback fell from 9.75 to 7.50 fps. Alignment by bottleneck onset
+gave the same direction. Both original candidates remained unproved, and the
+manual limit change recovered through a different flow. Encoder scheduling has
+since changed.
+
+The Linux kernel control isolates the source WAN at 2.1 Mbit/s with 720p24
+moving content and a 1.25 Mbit/s encoding target. Local encoder packets stay
+on loopback. The earlier Windows Chromium throttle also queued local encoder
+traffic. At `3fad9a921`, the stable Native tree presented 23.12/23.00 fps at
+640 × 360 over shaped seconds 5–30, versus 8.80/8.96 fps and occasional smaller
+frames over direct paths. Unshaped baselines already differed at 15.65/15.65
+and 23.88/9.98 fps respectively. The stable tree comparison measures an end
+state and leaves the effect of copy removal and the timing of retirement open.
+
+The original automatic Linux handoff selected the proved relay at +13.27 s
+with a 151 ms gap. Both viewers later froze for 1.109 s while Native input
+continued and both outputs stalled. High-layer RTP advanced to a new timestamp
+with consecutive sequence numbers and without an end marker. Native assembly
+used to wait for its one-second expiry. It now retires the unrepairable prefix
+immediately and uses existing
+independent-frame recovery. A sequence hole still allows a late marker. The
+captured boundary and reordering control verified the correction.
+
+With Native rebuilt at `d9a5c8b77` and frozen beta.120 Browser/WASM inputs, the
+60-second WAN fixture admitted comparison at +6.864 s and selected the proved
+relay at +15.347 s with a 217 ms gap. Both viewers presented about 10 fps over
+the remaining 44.65 s, each with a maximum gap of 200 ms. The earlier shared
+stall did not recur. In the final steady interval, Native served V at
+1,300 kbit/s and source→V dropped to residual traffic. Source→Native adapted
+from 824 kbit/s before comparison to 1,640 kbit/s, and the bandwidth-limited high
+layer was supplied at about 10 fps. Both viewers presented 480 × 270. The
+result demonstrates a proved handoff and retirement of one source copy in
+that fixture. It establishes neither a fixed bandwidth saving nor delivery at
+the requested 24 fps.
+
+On 2026-12-08 the 90-second Linux pair used `56d1d4e6d` Native/Server and
+identical frozen Browser/WASM inputs, with congestion relief disabled in the
+control. The first candidate presented at +8.348 s. The source's limited
+state cleared, the candidate withdrew at +22.922 s, and V kept its incumbent.
+Later trials followed new limited episodes. Selected playback during the
+matched first-trial window was:
+
+| Viewer | Presented fps, trial / control | Max frame gap (ms), trial / control | RTC freezes (count / total duration), trial / control |
+|---|---:|---:|---:|
+| V | 9.47 / 9.47 | 284.5 / 216 | 0 / 0 |
+| R | 7.89 / 7.41 | 1,519.7 / 1,189 | 1 in 1.531 s / 2 in 1.687 s |
+
+V presented 138 frames at 480 × 270 per arm. R's measures moved in different
+directions and the arms already differed before the trial. The result supports
+keeping current receiver proof. This single pair provides no basis for early
+release, threshold changes, or a general claim of harmless overlap. Both Linux
+reruns used frozen Browser/WASM inputs outside packaged-candidate acceptance.
+
+### Direct shortcut with a cross-room relay
+
+A four-Browser control on the `dc57b4867` routing implementation kept A's own
+screen playing at B while A relayed D's separate room screen to C. D and C
+already had a confirmed physical connection. Raising D's direct limit from
+one to two invoked the ordinary planner, candidate playback and switch proof;
+neither readiness nor failure was injected. Each condition ran once with the
+relay retained and once with the shortcut, using the same synthetic content.
+
+After A's old output retired, both shortcut runs presented 120 frames at C in
+twelve seconds, against 86 and 87 through the retained relay. Each comparison
+matched 60 distinct content frames; the text-region PSNR gain was about 18.2 dB.
+C received 640×360 directly instead of the relay's 480×270 or 320×180. B kept
+its original flow and about 120 frames in both arms. These results held whether
+all of A's outgoing connections shared the 260-kbit/s queue or only A→B used it.
+The shortcut removed one re-encoding generation and changed the network path;
+the experiment does not separate their contributions. Later controls found
+missing congestion feedback on the reused Browser relay connection. These
+affected runs are not a calibration of healthy relay cost or Auto capacity.
+B recovered without a switch too, so they supply no rule for rejecting C to
+protect B.
+
+The switches committed after 6.222 and 6.301 seconds. C had decoded the new
+input after 211 and 289 ms, then waited another 6.006 and 6.007 seconds for the
+existing three quality windows; the new selected state arrived 5 ms after each
+readiness report. Ordinary first playback in the four arms took 1.58–2.65 s and
+does not use that comparison gate. Decoded frames and dimensions come from
+the real receiving RTP tracks; the player separately proves a composed frame.
+
+An offline comparison retained the three-window rule. A single window accepts
+a half-rate low-frame-rate candidate within its one-frame boundary allowance.
+Even an early window with no deficit accepts an existing regression that is
+equal for two windows and falls behind in the third. A warm receiver could
+qualify about four seconds earlier in one recorded control, but that does not
+establish readiness for its whole branch or the effect of releasing the old
+path earlier. These results justify retaining the current protection, not a
+claim that its duration is optimal.
+
+After the media-retirement and padding-queue repairs, a control on `80d9787e`
+freed a publisher slot by an ordinary viewer unsubscribe. The planner moved
+another leaf from relay to source without stopping the publisher. Both stay
+and switch presented 120 frames at 640×360 over the following twelve seconds,
+with no new freezes at that viewer or the two observed incumbents. The switch
+had a 167 ms handoff gap. This confirms the automatic shortcut and continued
+delivery in that control, not a repeatable picture-quality advantage or a
+general continuous route optimizer.
+
+### Native source replacement
+
+Native retains a compatible external-video sender and its RTP clock when the
+same publication changes source. Readiness follows driver staging; commit
+installs the prepared audio/video batch before reconciling outputs. Each new
+input owns its readers, feedback and failure identity. Incompatible formats
+follow ordinary sender retirement and negotiation.
+
+In the production Windows control, Chrome 156.0.8078.80 presented generated
+640×360/24 H264 red then blue 48.4 ms apart. The directed flow, PeerConnection,
+MID, SSRC and track stayed unchanged, without a Viewer SDP exchange. The 135
+admitted Viewer access units kept contiguous RTP sequence numbers and increasing
+timestamps; the first new timestamp matched the first displayed blue frame.
+Both source generations were staged before their commit acknowledgments.
+Pause held the displayed-frame count and resume advanced it. The browser run
+exercised successor keyframe requests but emitted no Viewer PLI; the focused
+receiver control covers RTCP delivery to the successor, incompatible rebuild,
+and stale versus current output failures.
+
+This establishes same-endpoint source replacement, not a relay-parent move or
+difficult-network continuity. The earlier retirement comparison stopped
+delivering after receiving the successor, but lacked commit and termination
+records, so it does not establish the cause of that stall. Browser's existing
+sender replacement follows the same negotiated-envelope boundary.
+[WebRTC replaceTrack](https://www.w3.org/TR/webrtc/#dom-rtcrtpsender-replacetrack)
+
+### Congestion feedback after media retirement
+
+Chrome 156.0.8078.80 reproduced the failure with two ordinary PeerConnections,
+without Piik, relaying or a traffic shaper. After removing VP8 and negotiating,
+the old media section retained its SSRCs while the receiver became inactive.
+New H264 RTP continued to arrive with transport sequence numbers, and RR/XR
+continued, but TWCC stopped. Stopping only the old transceiver and completing
+negotiation restored TWCC after 244 ms and the estimate rose from 98.7 kbit/s
+to 5.48 Mbit/s. The new media/RTX SSRCs, track, selected ICE path, DTLS and
+data channel did not change.
+
+The Browser correction gives each output its own send-only section and stops
+it when that binding ends. Production Chrome-to-Chrome and Chrome-to-Native
+controls retained simultaneous reverse media and SCTP, retired a separate
+sibling stream and decoded the new H264 picture at 640×360 with matching TWCC.
+A normal same-publication switch continued presenting its new input after the
+old relay output retired. Native-to-Chrome already removed the old SSRCs and
+reused its media section without losing feedback; its retirement was unchanged.
+These controls do not identify the separate field report of Native 16-kbit/s
+allocation or establish every browser engine's behavior.
+
+### Native Desired Capacity
+
+At `dc15472f`, measured original video and both audio flows contributed to
+Native desired demand. In the `2e051685` SDK netem control (20 ms each way,
+100 kB queue), raising desired demand from 2 to 5 Mbps triggered SDK probing;
+the SDK estimate admitted a negotiated 3 Mbps optional flow on a 6 Mbps link
+and withheld it on a 3 Mbps link.
+[str0m probe controller](https://github.com/TNTcraftHIM/str0m/blob/2d0d6eaaf4d19d7530588f695cd631eedf42acf5/src/bwe/probe/control.rs)
+On Windows, the Driver at `ebe92f57` kept selected outputs decoding at injected
+100 kbps feedback and admitted optional video and audio together at 180 kbps;
+these measure admission and decoded delivery under injected feedback.
+
+With the `fb1029f7` Native runtime and pinned SDK, a separate control sent two
+real packet streams over one shaped uplink. The nominal 3/6-Mbit/s arms
+calibrated at 2.889/5.781 Mbit/s UDP payload; each existing copy cost about
+1.255 Mbit/s. Raising only one active pair's desired rate by one measured copy
+was followed by actual Exponential probe clusters at 4.637/4.711 Mbit/s.
+No Allocation-kind event was logged, and those targets exceeded the requested
+2.556/2.609 Mbit/s: this did not prove an exact probe at the requested rate.
+
+After probing, that pair's estimate minus its own actual rate left less than
+one copy in all eleven aligned low-cap windows and more than one in all twelve
+high-cap windows. Taking the highest pair estimate and subtracting total
+endpoint traffic rejected both arms, including the calibrated higher-capacity
+case. Those windows belong to one run per arm, not independent trials. Both
+receivers continued receiving RTP markers; sub-second continuity, decoding and
+an actual third delivery were not established. The result supports using the
+active-path observation and correcting overly conservative aggregate arithmetic,
+without treating either expression as an exact device ceiling.
+
+A later control actually added the third receiver. Its 5.781-Mbit/s arm
+sustained three copies at about 1.240 Mbit/s and 25 RTP markers per second
+each, although all six pre-join samples put the reference pair's spare rate
+below the 1.255-Mbit/s copy cost. The 2.889-Mbit/s arm also predicted no room;
+forcing that third copy reduced two receivers' cadence. Each arm is one run,
+and packet delivery does not establish decoded picture quality. The admission
+estimate can be conservative even with genuine feedback; no empirical
+tolerance or second estimator was introduced from this control.
+
+The integrated Native admission path was also exercised through a real room
+writer, Native Session and RTC endpoints. A constrained uplink calibrated at
+2.889 Mbit/s carried two generated streams, refused the third without sending
+it RTP, then served its unchanged watch after one incumbent unsubscribed.
+The remaining viewer continued receiving. A separate unconstrained control
+admitted the third while both incumbents advanced. These verify admission and
+recovery with actual RTP, not decoded picture quality.
+
+At `9e359a52`, coarse Windows system ticks delayed RTC pump deadlines and
+suppressed bandwidth estimation; a machine with about 1 ms timer resolution
+admitted optional media. One high-resolution timer and stopping event per pump
+cut worker CPU from 187.5 to 62.5 ms over ten seconds against 1 ms sleep slices.
+[Windows timer](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw) · [Wait API](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects)
+
+### Duplicate NACK Feedback
+
+A Windows UDP comparison uses Piik's `Transport.write_au`, real
+SDP/DTLS/SRTP/RTCP and received RTP events, through a proxy adding 25 ms each
+way, holding reverse feedback for 350 ms and delaying repairs by 120 ms. For one
+lost video packet, official str0m `8e0067cc` emits five repairs within its
+measured 53 ms round trip; the
+[patched dependency](../../crates/native/README.md#rtc-dependency)
+emits one and recovers. When the first repair is also lost, it retries after
+68 ms and recovers. The SDK reset regression also clears resend history when
+transmit buffers or the SSRC reset, and Piik's immediate-retirement check keeps
+another sender on the same transport. The adapter holds no
+packet-deduplication state. This exercises encrypted transport repair, not
+decoded picture quality or public-network success.

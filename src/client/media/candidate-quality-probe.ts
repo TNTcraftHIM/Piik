@@ -1,4 +1,4 @@
-import { PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS } from "../../shared/protocol";
+import { CANDIDATE_APPROVED_WINDOWS } from "../../shared/protocol";
 import type { ConnectionMetrics } from "../types";
 
 interface DeliveredVideoSample {
@@ -6,7 +6,6 @@ interface DeliveredVideoSample {
   windowMs: number;
   pixels: number;
   framesDecoded: number;
-  bitrateKbps: number | null;
 }
 
 function deliveredNothingSample(
@@ -16,8 +15,6 @@ function deliveredNothingSample(
   if (
     sampleTimestampMs === null ||
     sampleWindowMs === null ||
-    !Number.isFinite(sampleTimestampMs) ||
-    !Number.isFinite(sampleWindowMs) ||
     sampleWindowMs < 1_000 ||
     sampleWindowMs > 5_000 ||
     intervalFramesDecoded !== 0
@@ -29,7 +26,6 @@ function deliveredNothingSample(
     windowMs: sampleWindowMs,
     pixels: 0,
     framesDecoded: 0,
-    bitrateKbps: 0,
   };
 }
 
@@ -41,7 +37,6 @@ function deliveredVideoSample(
     sampleWindowMs,
     frameWidth,
     frameHeight,
-    bitrateKbps,
     intervalFramesDecoded,
   } = metrics;
   if (
@@ -50,11 +45,6 @@ function deliveredVideoSample(
     frameWidth === null ||
     frameHeight === null ||
     intervalFramesDecoded === null ||
-    !Number.isFinite(sampleTimestampMs) ||
-    !Number.isFinite(sampleWindowMs) ||
-    !Number.isFinite(frameWidth) ||
-    !Number.isFinite(frameHeight) ||
-    !Number.isFinite(intervalFramesDecoded) ||
     frameWidth <= 0 ||
     frameHeight <= 0 ||
     sampleWindowMs < 1_000 ||
@@ -68,12 +58,6 @@ function deliveredVideoSample(
     windowMs: sampleWindowMs,
     pixels: frameWidth * frameHeight,
     framesDecoded: intervalFramesDecoded,
-    bitrateKbps:
-      typeof bitrateKbps === "number" &&
-      Number.isFinite(bitrateKbps) &&
-      bitrateKbps > 0
-        ? bitrateKbps
-        : null,
   };
 }
 
@@ -120,30 +104,6 @@ function frameCountDeficit(
   return Math.round(currentFrames * candidateWindowMs / currentWindowMs) - candidateFrames;
 }
 
-export function sfuCandidateDoesNotRegress(
-  current: ConnectionMetrics,
-  candidate: ConnectionMetrics,
-): boolean | null {
-  const samples = comparableSamples(current, candidate);
-  if (!samples) return null;
-  const [currentVideo, candidateVideo] = samples;
-  if (
-    currentVideo.bitrateKbps === null ||
-    candidateVideo.bitrateKbps === null
-  ) {
-    return null;
-  }
-  return (
-    candidate.intervalFreezeCount === 0 &&
-    candidate.intervalFreezeDurationMs === 0 &&
-    candidate.intervalPauseCount === 0 &&
-    candidate.intervalPauseDurationMs === 0 &&
-    candidateVideo.pixels >= currentVideo.pixels &&
-    frameRateDoesNotRegress(currentVideo, candidateVideo) &&
-    candidateVideo.bitrateKbps >= currentVideo.bitrateKbps
-  );
-}
-
 export function p2pCandidateDoesNotRegress(
   current: ConnectionMetrics,
   candidate: ConnectionMetrics,
@@ -161,29 +121,18 @@ export function p2pCandidateDoesNotRegress(
   );
 }
 
-class ConsecutiveCandidateQualityProbe {
+export class P2pQualityProbe {
   private lastCandidateTimestampMs: number | null = null;
   private lastCurrentTimestampMs: number | null = null;
   private consecutiveApprovedWindows = 0;
-  private consecutiveRejectedWindows = 0;
   private consecutiveFrameDeficit = 0;
-
-  constructor(
-    private readonly compare: (
-      current: ConnectionMetrics,
-      candidate: ConnectionMetrics,
-    ) => boolean | null,
-  ) {}
 
   observe(
     current: ConnectionMetrics | null,
     candidate: ConnectionMetrics,
   ): CandidateQualityProbeResult {
     const candidateTimestampMs = candidate.sampleTimestampMs;
-    if (
-      candidateTimestampMs === null ||
-      !Number.isFinite(candidateTimestampMs)
-    ) {
+    if (candidateTimestampMs === null) {
       this.resetRuns();
       return "pending";
     }
@@ -201,7 +150,6 @@ class ConsecutiveCandidateQualityProbe {
     if (
       !current ||
       current.sampleTimestampMs === null ||
-      !Number.isFinite(current.sampleTimestampMs) ||
       (this.lastCurrentTimestampMs !== null &&
         current.sampleTimestampMs <= this.lastCurrentTimestampMs)
     ) {
@@ -209,7 +157,7 @@ class ConsecutiveCandidateQualityProbe {
       return "pending";
     }
     this.lastCurrentTimestampMs = current.sampleTimestampMs;
-    const approved = this.compare(current, candidate);
+    const approved = p2pCandidateDoesNotRegress(current, candidate);
     if (approved === null) {
       this.resetRuns();
       return "pending";
@@ -225,18 +173,13 @@ class ConsecutiveCandidateQualityProbe {
         return "pending";
       }
       this.consecutiveApprovedWindows += 1;
-      this.consecutiveRejectedWindows = 0;
-      return this.consecutiveApprovedWindows >= PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS
+      return this.consecutiveApprovedWindows >= CANDIDATE_APPROVED_WINDOWS
         ? "approved"
         : "pending";
     }
     this.consecutiveApprovedWindows = 0;
     this.consecutiveFrameDeficit = 0;
-    this.consecutiveRejectedWindows += 1;
-    return this.consecutiveRejectedWindows >=
-      PERSISTENT_NATIVE_EDGE_DEGRADED_WINDOWS
-      ? "rejected"
-      : "pending";
+    return "pending";
   }
 
   reset(): void {
@@ -247,24 +190,10 @@ class ConsecutiveCandidateQualityProbe {
 
   private resetRuns(): void {
     this.consecutiveApprovedWindows = 0;
-    this.consecutiveRejectedWindows = 0;
     this.consecutiveFrameDeficit = 0;
   }
 }
 
 export type CandidateQualityProbeResult =
   | "pending"
-  | "approved"
-  | "rejected";
-
-export class SfuQualityProbe extends ConsecutiveCandidateQualityProbe {
-  constructor() {
-    super(sfuCandidateDoesNotRegress);
-  }
-}
-
-export class P2pQualityProbe extends ConsecutiveCandidateQualityProbe {
-  constructor() {
-    super(p2pCandidateDoesNotRegress);
-  }
-}
+  | "approved";

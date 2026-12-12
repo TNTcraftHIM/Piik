@@ -1,145 +1,131 @@
-# Remote control and playing together
+# Remote control and co-play
 
 English · [简体中文](./remote-control.zh-CN.md) · [Documentation](./README.md)
 
-Let a friend operate your shared computer, or play a local multiplayer game
-together. The Host shares an App window or screen; friends join in their browsers.
+With **Remote control**, you can let a friend operate the computer you're sharing. You share through Piik App; your friend watches and requests control in a browser. To play a local multiplayer game together, see [Co-play](#co-play).
 
-## Start remote control
+## Allow a friend to control your computer
 
-1. On the computer you want to control, share through the desktop Piik App using **Apps / Windows** or **Screens**. On Linux, select a screen through the system picker.
-2. Open **Remote control** below the picture and turn it on. It starts with
-   **Ask each time**.
-3. In the browser, your friend opens the room invitation and hovers over or taps the picture to show the playback bar. They select the mouse icon, then **Request control**. On your sharing page, open **Remote control** and select **Allow** next to their request.
+On the computer you want to share:
 
-When sharing a window, switch back to it after allowing control. Input pauses
-while another window is active and resumes when you return.
+1. In Piik App, start a share using **Apps / Windows** or **Screens**.
+2. Below your own picture, open **Remote control** and turn it on.
+3. Keep **Ask each time** selected.
+4. When your friend's request appears, select **Allow**.
 
-Use an up-to-date App and room site, and refresh the viewing page after updating.
-Viewers need HTTPS or a localhost page for the encrypted input connection.
-Ordinary LAN HTTP can play video but cannot offer remote control. Browser and
-camera capture cannot receive remote input.
+**Warning:** An approved friend can use your computer's keyboard and mouse to open files, operate applications and change things on the computer. The picture's boundary doesn't restrict all keyboard actions. Approve people you trust; you can end control at any time.
 
-## Play together
+**Note:** When sharing a window, return to that window after approving. Input pauses while another window is in front and resumes when you return.
 
-1. Enable **Remote control** as above, then turn on **Allow simultaneous control**.
-   This setting starts off for each source. Changing it ends current requests and
-   control grants; the authorization mode and password stay in place.
-2. Each friend selects **Request control**. Approve them using the same
-   authorization choice as ordinary remote control.
-3. In the game, assign different keyboard bindings to each player, such as
-   WASD and arrow keys. The game must support sharing one keyboard.
+## Request control of a friend's computer
 
-The Host and approved friends share the computer's existing keyboard and mouse.
-Each friend's held keys and mouse buttons are tracked separately, so leaving
-releases only their input. Keyboard and mouse co-play needs no extra driver.
-One approval gives a Viewer remote control through keyboard, mouse and an
-optional supported gamepad. **Allow simultaneous control** counts approved
-Viewers, not their input devices. Text insertion is available with one approved
-Viewer and pauses with two or more; physical keyboard keys remain usable.
-Older clients retain one-controller behavior. Update the Host's App and room
-site to versions that support playing together, then refresh each viewing page.
+1. In the room, select **Watch** on your friend's picture.
+2. While the picture is playing, select **Request control** on its playback bar.
+3. Wait for your friend to allow the request. If the share asks for a control password, enter the password your friend gave you.
 
-Everyone controls the same mouse pointer; movements and clicks from approved
-players apply together. Use the Host's stop action or shortcut to end control.
+When Piik shows **Controlling**, use your mouse and keyboard on the picture. To withdraw a pending request, select **Cancel request**.
 
-Approved participants have a mouse emblem on their couch avatar.
-Both Host and Viewers can see who has joined; ending control removes the marker.
+**Note:** Your viewing page needs HTTPS or a localhost address. A browser or camera share can't receive remote input. Android can control another computer but can't receive remote keyboard or mouse input.
 
-## Gamepads
+## Decline a control request
 
-The Host installs any required external input components from their official
-source. Piik does not bundle, download or install third-party gamepad SDKs or
-drivers on any platform.
+When a request appears on your sharing page, select **Decline**. Your friend can continue watching.
 
-| Host system | Current gamepad support |
+## Stop remote control
+
+Do one of the following:
+
+- **Someone is controlling your computer:** Open **Remote control** and select **End control** for that person, or turn **Remote control** off to end everyone's control.
+- **You are controlling a friend's computer:** Select **End control** on the viewing page.
+
+Changing the source or stopping the share also ends remote control. A lost input connection needs a new request.
+
+**Tip:** On the shared computer, Ctrl+Alt+F10 stops remote input on Windows; Control+Option+F10 does so on macOS. On Linux, use the confirmed system shortcut shown in the control panel. You can change **Stop control shortcut** in the sharer's panel, or **Exit control shortcut** in the viewer's **Remote keyboard → Local controls**.
+
+## Co-play
+
+Co-play uses remote control. By default, one friend can control your share at a time. To let several friends join, turn on **Allow simultaneous control** before approving their requests. For a game that supports a shared keyboard:
+
+1. The sharing person turns on **Remote control**, then **Allow simultaneous control**.
+2. Each friend selects **Request control**.
+3. The sharing person approves each request.
+4. In the game, assign separate keys to each player, such as WASD and arrow keys.
+
+Everyone uses the same computer keyboard and mouse pointer. Keyboard and mouse play needs no additional driver. If you want a separate controller for each player, use the gamepad steps below.
+
+**Note:** Changing **Allow simultaneous control** ends existing approvals and requests. Text insertion from the remote keyboard is available with one controller; with several controllers, use individual keys instead.
+
+## Use a gamepad
+
+A friend's gamepad can appear as a separate Xbox 360 controller on a shared Windows computer.
+
+1. On the shared Windows computer, install the official [ViGEmBus 1.22.0 release](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0) and restart if its installer asks. Reuse an existing installation.
+2. Open Piik App and turn on **Remote control**.
+3. On the viewing device, connect a standard-layout gamepad and press a button so the browser recognizes it.
+4. Request control, then keep the viewing page in front and join as a controller player in the game.
+
+Piik uses the first connected gamepad with the browser's standard mapping. One remote-control approval also covers that gamepad.
+
+**Note:** Virtual gamepads are supported on the shared Windows x64 computer. Linux and macOS don't provide this gamepad output in Piik. Keyboard and mouse control still work without the driver. ViGEmBus is a discontinued project; the linked release is its final installer.
+
+XInput has four controller slots in total, including devices already connected to the shared computer. If they're occupied, disconnect an unused controller or end that friend's control. Use the game's own controls to assign player numbers.
+
+A disconnected gamepad releases that device while your control permission remains. When the viewing page or the shared window loses focus, buttons and sticks return to neutral.
+
+See [The gamepad does not respond](./troubleshooting.md#if-a-gamepad-doesnt-respond) if the game doesn't detect it.
+
+## Use mouse and touch controls
+
+On a computer, use your mouse and keyboard on the controlled picture. For continuous camera movement in a game, turn on **Game mouse**. Press Esc to release the mouse while keeping your control permission.
+
+### Control the picture by touch
+
+On a phone or tablet, use these gestures:
+
+| Gesture | Action |
 | --- | --- |
-| Windows x64 | Install [ViGEmBus 1.22.0](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0); no extra client DLL is needed. |
-| Linux | The prototype uses system uinput; the App's user needs write access to the device. |
-| macOS | Independent gamepads are not available in the current App; the native backend needs Apple authorization. |
+| Tap | Click at that position. |
+| Hold and move | Drag an item. |
+| Tap with two fingers | Right-click. |
+| Swipe with two fingers | Scroll; when zoomed in, pan the picture. |
+| Pinch | Zoom in or out. |
 
-Each remote player can use one browser-recognized controller as a separate
-Xbox 360 controller on a **Windows x64 Host**. Piik transports and maps its input;
-the Host's optional ViGEmBus driver creates the virtual device.
+For a movable pointer, choose **Playback settings → Default touch mode → Trackpad**.
 
-1. On the Host, install the official
-   [ViGEmBus 1.22.0 release](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0)
-   and follow its restart prompt. ViGEm is end-of-life; 1.22.0 is its final
-   installer and removes the old updater. If it is already installed, reuse it.
-2. Extract and open the updated Windows x64 Piik App package, then enable
-   **Remote control**. App detects the installed driver; no DLL
-   copying or SDK configuration is needed.
-3. On each friend's computer, connect a standard-layout gamepad, open the
-   viewing page and press a controller button so the browser recognizes it.
-   Obtain remote-control approval; Piik automatically uses the first connected
-   controller with the browser's standard mapping. No additional approval is needed.
-4. Keep the viewing page focused. In the game, join as a controller player.
+To open a virtual stick, tap its **L** or **R** handle at the picture's edge. Drag the handle to reposition it. In **Keys + mouse**, the left stick presses WASD and the right stick moves the mouse; lifting your finger releases its input.
 
-XInput has four controller slots in total, including controllers already
-connected to the Host. Disconnect an unused controller or end that Viewer's
-remote control to free a slot. Piik does not
-choose the game's player number; use the game's join and assignment controls.
-Each approved Viewer uses their own virtual controller. Disconnecting the
-controller removes that device while remote-control permission remains; ending remote
-control releases all of that Viewer's input. Losing page or shared-window focus
-returns the controller to neutral.
+In **Remote keyboard → Local controls**, do one of the following:
 
-If the gamepad does not respond, check the Host's driver and App support, then
-turn **Remote control** off and on. Keyboard/mouse co-play and ordinary remote control
-remain available without the gamepad driver.
+- **Use analog controller sticks:** Choose **Stick mode → Gamepad**. This option appears when the shared App supports gamepads and no physical controller is connected on your viewing device.
+- **Show the stick thumb only during touch:** Turn on **Show only while touching**.
+- **Remove the virtual sticks and their handles:** Turn off **Virtual joysticks**.
 
-## End control
+**Note:** Keys + mouse maps to keyboard keys and mouse movement. Gamepad maps to a controller's analog sticks; it needs gamepad support on the shared computer.
 
-Either person can choose **End control**. The Host can stop all remote input with
-**Ctrl+Alt+F10** on Windows or **Control+Option+F10** on macOS. Change the function
-key in the Host's **Remote control** panel if it conflicts with another app.
-The Viewer can set a separate **Exit control shortcut** in **Remote keyboard**.
-Shortcut choices are saved per site in this browser.
+### Use the virtual mouse and keyboard
 
-Changing the source or stopping sharing turns control off. After a connection
-interruption, players request control again. The authorization choice is
-remembered, but control never turns on automatically. A remembered **Room Viewers**
-choice needs **Allow Viewers** before it applies again. Passwords are not saved.
+Tap the mini mouse to open its left and right buttons and scroll wheel. Drag its lower shell to move it; hold a mouse button while moving to drag an item. Tap the wheel to middle-click or swipe it to scroll.
 
-## Mouse, touch and permissions
+To tuck the mini mouse away, leave it at the picture's edge. Tap the exposed part to bring it back. With the mouse expanded, two fingers pan or zoom the picture.
 
-For desktop tasks on a phone, tap a visible target or use the trackpad to position the cursor precisely. Both touch modes send positions within the shared picture. For continuous mouse look, use **Game mouse** in a supported desktop browser.
+Open **Remote keyboard** for keys and shortcuts. Hold a key to keep it pressed, or select a modifier such as Ctrl before another key to send a combination. Under **Text**, enter or paste text, then select **Type remotely** to type it at the remote cursor.
 
-After you get control on a touchscreen, tap **L** or **R** to open or close a stick, or drag its handle to move it. Press the pad to steer and lift to center it. In **Remote keyboard → Local controls**, change **Stick mode**, turn on **Show on touch**, or turn off **Virtual joysticks**.
+### Choose who can control
 
-On a phone, touch the picture directly to click and hold to drag, without a
-cursor. Two-finger tap is right-click; two-finger swipe scrolls. Pinch to zoom in
-or out, then use two fingers to pan, including into the blank space around the
-picture. **Playback settings → Default touch mode → Trackpad** keeps the simpler cursor
-mode available.
+The sharing person chooses **Control permission** in the **Remote control** panel:
 
-Drag the mini mouse to reposition it; tap to expand its left and right buttons
-and combined scroll wheel / middle button. The cursor stays above and to the
-left of the mouse and moves with it. The picture pans at the edges to leave room
-for the tool, and the cursor stops at the source picture's edges. With the mouse
-expanded, use two fingers on the picture to pan or zoom while the mouse stays
-in reach. Use its wheel to scroll the Host. Drag the lower shell to move; hold a
-mouse button while moving to drag an item. Tap the wheel to middle-click, swipe
-it to scroll, or hold then
-move for a middle-button drag. The separate minimize button returns it to the mini
-mouse and your selected touch mode. Leave the mini mouse at an edge to tuck it away
-after the same idle delay as the player controls; tap the visible part to expand
-it again. **Remote keyboard** provides keys,
-shortcuts and text entry.
-On a computer, **Game mouse** captures continuous mouse movement;
-press **Esc** to release it.
+- **Ask each time:** Approve each request.
+- **Room Viewers:** Let people watching this share take available control without individual approval. Select **Allow Viewers** to enable it.
+- **Password:** Set a separate **Control password**, then select **Enable** or **Apply**. Friends enter it when requesting control.
 
-**Room Viewers** lets authenticated room members take available control without
-asking each time. **Password** requires a separate control password. Both apply
-only to the current shared source. Keyboard and mouse access can operate the
-computer beyond the video boundary, so authorize people you trust.
+These choices apply to the current source. Piik remembers the choice, but remote control starts off for a new share and control passwords aren't saved.
 
-macOS requires Accessibility permission. Linux requires a supported desktop
-Portal and controls a selected screen rather than an application window.
-System-protected shortcuts and some games do not accept injected input.
+**Note:** On macOS, allow Piik in **System Settings → Privacy & Security → Accessibility** when prompted. On Linux, use a supported desktop portal and choose the screen in the system dialog. Some system shortcuts and games don't accept remote input.
 
-On Windows, remote clicks and keystrokes may stop working in a window running
-as administrator. To control it, the Host should exit Piik App, right-click its
-icon and choose **Run as administrator**, then share and allow control again.
-The Host confirms Windows permission prompts on their own computer. Ordinary
-windows do not need this step.
+On Windows, controlling an administrator window may require restarting Piik App with **Run as administrator**. The sharing person confirms Windows permission prompts locally. Ordinary windows don't require this.
+
+**See also**
+
+- [Share and watch pictures](./sharing.md)
+- [Chat and talk with friends](./room-tools.md)
+- [Troubleshooting](./troubleshooting.md)

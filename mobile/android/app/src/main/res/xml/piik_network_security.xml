@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Piik serves loopback over HTTP and accepts user-entered HTTP or HTTPS channels.
+       This app-wide transport policy also permits the verifier's signed HTTP CRL fetches.
+       Android's default TLS trust anchors and certificate checks apply. -->
+  <base-config cleartextTrafficPermitted="true"/>
+</network-security-config>

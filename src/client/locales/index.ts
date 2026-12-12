@@ -1,22 +1,23 @@
-import { en, enPlayful, enTitleFrames } from "./en";
-import { visualTitleFrames } from "./visual";
-import { zh, zhPlayful, zhTitleFrames } from "./zh";
-import { zhHant } from "./zh-Hant";
-import { ja } from "./ja";
-import { ko } from "./ko";
+import { en, enPlayful } from "./en";
+import { zh, zhPlayful } from "./zh";
+import { zhHant, zhHantPlayful } from "./zh-Hant";
+import { ja, jaPlayful } from "./ja";
+import { ko, koPlayful } from "./ko";
 
-export type { CopyKey, TitleContent, TitleFrameKey, WelcomeEntry } from "./zh";
+export type { CopyKey, WelcomeEntry } from "./zh";
 
 // One registration supplies the menu, browser-language matching and copy.
 export const locales = {
-  zh: { name: "简体中文", short: "中", tag: "zh-CN", copy: zh, titleFrames: zhTitleFrames, playful: zhPlayful },
-  en: { name: "English", short: "EN", tag: "en", copy: en, titleFrames: enTitleFrames, playful: enPlayful },
-  // Partial message catalogs retain the existing English title and playful defaults.
-  "zh-Hant": { name: "繁體中文", short: "繁", tag: "zh-Hant", copy: zhHant, titleFrames: enTitleFrames, playful: enPlayful },
-  ja: { name: "日本語", short: "日", tag: "ja", copy: ja, titleFrames: enTitleFrames, playful: enPlayful },
-  ko: { name: "한국어", short: "한", tag: "ko", copy: ko, titleFrames: enTitleFrames, playful: enPlayful },
+  zh: { name: "简体中文", short: "中", tag: "zh-CN", copy: zh, playful: zhPlayful },
+  en: { name: "English", short: "EN", tag: "en", copy: en, playful: enPlayful },
+  "zh-Hant": { name: "繁體中文", short: "繁", tag: "zh-Hant", copy: zhHant, playful: zhHantPlayful },
+  ja: { name: "日本語", short: "日", tag: "ja", copy: ja, playful: jaPlayful },
+  ko: { name: "한국어", short: "한", tag: "ko", copy: ko, playful: koPlayful },
 };
 export type Lang = keyof typeof locales;
+export const primaryLanguages = ["zh", "en"] as const;
+export const extraLanguages = (Object.keys(locales) as Lang[])
+  .filter(key => !primaryLanguages.some(primary => primary === key));
 
 export function isLang(value: unknown): value is Lang {
   return typeof value === "string" && Object.hasOwn(locales, value);
@@ -39,9 +40,7 @@ export function resolveLang(language?: string): Lang {
   }
 }
 
-// The App console currently translates these three presentations only.
-export function consoleLanguage(lang: Lang, visual: boolean): "zh" | "en" | "vis" {
-  return visual ? "vis" : lang === "zh" ? "zh" : "en";
+// Shared fallback for content available only in Chinese and English.
+export function chineseOrEnglish(lang: Lang): "zh" | "en" {
+  return lang === "zh" || lang === "zh-Hant" ? "zh" : "en";
 }
-
-export { visualTitleFrames };

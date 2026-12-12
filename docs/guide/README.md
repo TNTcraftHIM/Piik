@@ -26,11 +26,11 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 ## Start here
 
 - [Join a friend's room](./getting-started.md#join-a-friends-room)<br>
-  Use an invitation link or a four-digit room code.
-- [Share your screen in a browser](./getting-started.md#share-your-screen-in-a-browser)<br>
-  Open the online site and send friends an invitation link.
+  Open an invitation in your browser and choose a picture to watch.
 - [Share with Piik App](./getting-started.md#share-with-piik-app)<br>
-  Install Piik App and choose a local or public invitation.
+  Open Piik App and share a window or screen with friends.
+- [Invite friends](./getting-started.md#invite-friends)<br>
+  Copy a room link or show a friend the QR code.
 
 </section>
 
@@ -40,16 +40,16 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 
 ## Fix a problem
 
-[All troubleshooting →](./troubleshooting.md)
+[All troubleshooting →](./troubleshooting.md#common-problems)
 
 </header>
 
-- [No picture after joining a room](./no-media-route.md)
-- [I can’t join my friend’s room](./troubleshooting.md#i-cant-join-my-friends-room)
-- [The picture is blurry or keeps freezing](./troubleshooting.md#the-picture-is-blurry-or-keeps-freezing)
-- [I can see the picture but cannot hear the game](./sound-help.md#i-can-see-the-picture-but-cannot-hear-the-game)
-- [My friends cannot hear me](./sound-help.md#my-friends-cannot-hear-me)
-
+- [Picture will not connect](./troubleshooting.md#if-you-cant-watch-a-shared-picture)
+- [Picture is blurry, stutters or stops](./troubleshooting.md#if-the-picture-blurs-freezes-or-stops)
+- [Picture has no sound](./troubleshooting.md#if-the-picture-has-no-sound)
+- [I cannot hear my friends](./troubleshooting.md#if-you-cant-hear-someone-speaking)
+- [Sharing will not start or the picture is black](./troubleshooting.md#if-sharing-doesnt-start-after-you-choose-a-source)
+- [Invitation is not ready or will not open](./troubleshooting.md#if-a-friends-link-wont-open)
 
 If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
@@ -59,23 +59,20 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
 ## In the room
 
-- [Sharing and playback](./sharing.md)
-- [iPhone and iPad screen sharing](./sharing.md#iphone-and-ipad-screen-sharing)
-- [Room voice](./room-tools.md#room-voice)
-- [Play together](./remote-control.md#play-together)
+- [Share and watch pictures](./sharing.md)
+- [Send messages and reactions](./room-tools.md#send-messages-and-reactions)
+- [Join room voice](./room-tools.md#join-and-control-room-voice)
+- [Remote control and co-play](./remote-control.md)
 
 </section>
 
 <section class="help-actions">
 
-## Run your own site
+## Run your own channel
 
-- [Deploy Piik Server](../operations/self-hosting.md)<br>
-  Try it locally or deploy to a LAN or the internet.
-- [Service Management](../operations/service-management.md)<br>
-  Run Piik in the background, update it, and back up room data.
-- [Use frp for a fixed Piik invitation address](./frp.md)<br>
-  Forward your site through an existing frp server.
+- [Start a channel with App](./getting-started.md#choose-an-app-mode)
+- [Deploy a Piik server](../deployment.md)
+- [Use a fixed public address with frp](./frp.md)
 
 </section>
 

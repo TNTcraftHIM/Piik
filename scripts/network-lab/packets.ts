@@ -57,24 +57,3 @@ export function packetFlows(data: Buffer, window?: { startMs: number; endMs: num
 export async function readPacketFlows(path: string, window?: { startMs: number; endMs: number }): Promise<PacketFlow[]> {
   return packetFlows(await readFile(path), window);
 }
-
-export function checkMediaFeedback(flows: PacketFlow[], source: string, destination: string): void {
-  const media = flows.filter(flow => flow.source === source && flow.destination === destination && flow.kind === "rtp" && flow.packets >= 30);
-  if (!media.some(flow => flows.some(reply => reply.kind === "rtcp" && reply.source === destination && reply.destination === source &&
-    reply.sourcePort === flow.destinationPort && reply.destinationPort === flow.sourcePort && reply.packets > 1 && reply.lastMs > flow.firstMs))) {
-    throw new Error(`Missing WAN media/feedback pair: ${source} -> ${destination}`);
-  }
-}
-
-/** A relay is allowed only when every hop has matching reverse feedback. */
-export function checkMediaPath(flows: PacketFlow[], source: string, destination: string, relays: string[] = []): string[] {
-  try { checkMediaFeedback(flows, source, destination); return [source, destination]; } catch {}
-  for (const relay of relays) {
-    try {
-      checkMediaFeedback(flows, source, relay);
-      checkMediaFeedback(flows, relay, destination);
-      return [source, relay, destination];
-    } catch {}
-  }
-  throw new Error(`Missing complete WAN media/feedback path: ${source} -> ${destination}`);
-}

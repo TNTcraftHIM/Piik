@@ -1,164 +1,32 @@
-export const INPUT_CHANNEL = "piik-remote-input-prototype-v1";
 export type InputIdentity = { endpointId: string; secret: string };
-type Packet = { id?: string; epoch?: string; data?: string; closed?: boolean; ready?: boolean };
-export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "send" | "close" | "addEventListener" | "removeEventListener">;
+export type InputPacket = { id?: string; epoch?: string; data?: string; closed?: boolean; ready?: boolean };
+type InputScope = { publicationId: string; pairId: string; flowId: string };
+export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "close" | "addEventListener" | "removeEventListener"> & {
+  send(data: string): void;
+  diagnosticScope?: InputScope;
+};
 
-function packet(data: unknown): Packet | null {
-  if (typeof data !== "string" || data.length > 6144) return null;
-  try {
-    const p = JSON.parse(data) as Packet;
-    return p && (typeof p.ready === "boolean" || typeof p.id === "string" && /^[0-9a-f]{32}$/.test(p.id) &&
-      typeof p.epoch === "string" && /^[0-9a-f]{32}$/.test(p.epoch) && (p.closed === true || typeof p.data === "string")) ? p : null;
-  } catch { return null; }
-}
-function send(channel: RTCDataChannel | null, p: Packet): void {
-  if (channel?.readyState !== "open") return;
-  if (channel.bufferedAmount > 8192) { channel.close(); return; }
-  try { channel.send(JSON.stringify(p)); } catch { channel.close(); }
-}
-
-// One small adapter follows the committed media input and existing relay edges.
-// It selects no route and keeps neither permissions nor input history.
-export class InputRoute {
-  private up: RTCDataChannel | null = null;
-  private ready = false;
-  private endpoint: EncryptedInput | null = null;
-  private identity: InputIdentity | null = null;
-  private counter = { sent: 0n };
-  private register: ((identity: InputIdentity) => boolean) | null = null;
-  private children = new Map<RTCDataChannel, Map<string, Set<string>>>();
-  constructor(private readonly changed: () => void) {}
-  get current(): InputTransport | null { return this.endpoint; }
-
-  enable(register: (identity: InputIdentity) => boolean): void {
-    this.register = register;
-    this.reauthenticate();
-  }
-  reauthenticate(): void {
-    this.retireEndpoint();
-    this.identity = null;
-    this.counter = { sent: 0n };
-    this.refreshEndpoint();
-  }
-  setUpstream(channel: RTCDataChannel | null): void {
-    if (this.up === channel) return;
-    if (this.up) {
-      this.up.removeEventListener("message", this.received);
-      this.up.removeEventListener("close", this.lost);
-      this.up.removeEventListener("open", this.opened);
-      for (const child of this.children.keys()) this.loseChild(child);
-    }
-    this.retireEndpoint();
-    this.ready = false;
-    this.up = channel;
-    this.broadcast({ ready: false });
-    channel?.addEventListener("message", this.received);
-    channel?.addEventListener("close", this.lost);
-    channel?.addEventListener("open", this.opened);
-    if (channel?.readyState === "open") this.opened();
-  }
-  private readonly opened = (): void => send(this.up, { ready: true });
-  private readonly lost = (): void => { this.ready = false; this.retireEndpoint(); this.broadcast({ ready: false }); };
-  private readonly received = (event: MessageEvent): void => {
-    const p = packet(event.data); if (!p) return;
-    if (p.ready !== undefined && p.id) {
-      if (p.ready && p.id === this.identity?.endpointId) this.endpoint?.send(JSON.stringify({ type: "sync" }));
-    } else if (p.ready !== undefined) {
-      this.ready = p.ready;
-      if (!p.ready) this.retireEndpoint(); else this.refreshEndpoint();
-    } else if (p.id === this.identity?.endpointId && p.epoch === this.endpoint?.epoch && p.data) this.endpoint?.receive(p.data);
-    this.broadcast(p);
-  };
-  private broadcast(p: Packet): void { for (const child of this.children.keys()) send(child, p); }
-  private refreshEndpoint(): void {
-    if (this.endpoint || !this.ready || !this.register || !crypto.subtle) return;
-    if (!this.identity) {
-      const identity = { endpointId: crypto.randomUUID().replaceAll("-", ""),
-        secret: Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("") };
-      if (!this.register(identity)) return;
-      this.identity = identity;
-    }
-    const endpoint = new EncryptedInput(this.identity, this.counter, p => send(this.up, p));
-    this.endpoint = endpoint;
-    endpoint.addEventListener("close", () => {
-      if (this.endpoint !== endpoint) return;
-      this.endpoint = null;
-      this.ready = false;
-      this.opened();
-      this.changed();
-    }, { once: true });
-    this.changed();
-  }
-  private retireEndpoint(): void {
-    const endpoint = this.endpoint;
-    this.endpoint = null;
-    endpoint?.close();
-    this.changed();
-  }
-  private loseChild(channel: RTCDataChannel, detach = false): void {
-    const ids = this.children.get(channel);
-    if (!ids) return;
-    if (detach) this.children.delete(channel);
-    for (const [id, epochs] of ids) for (const epoch of epochs) send(this.up, { id, epoch, closed: true });
-    ids.clear();
-  }
-  attachChild(channel: RTCDataChannel, connection: RTCPeerConnection): void {
-    const ids = new Map<string, Set<string>>();
-    this.children.set(channel, ids);
-    connection.addEventListener("connectionstatechange", () => {
-      if (!this.children.has(channel)) return;
-      if (connection.connectionState === "disconnected" || connection.connectionState === "failed" || connection.connectionState === "closed") {
-        this.loseChild(channel);
-      }
-    });
-    channel.addEventListener("open", () => send(channel, { ready: this.ready }));
-    channel.addEventListener("message", event => {
-      const p = packet(event.data); if (!p || !this.children.has(channel)) return;
-      if (p.ready !== undefined) { send(channel, { ready: this.ready }); return; }
-      if (!p.id || !p.epoch) return;
-      const epochs = ids.get(p.id);
-      // Losing upstream readiness makes each Viewer retire its current epoch.
-      if (!this.ready && !(p.closed && epochs?.has(p.epoch))) return;
-      if (p.closed) {
-        epochs?.delete(p.epoch);
-        if (epochs?.size === 0) ids.delete(p.id);
-      } else if (epochs) {
-        epochs.add(p.epoch);
-      } else {
-        if (ids.size >= 20) return;
-        ids.set(p.id, new Set([p.epoch]));
-      }
-      send(this.up, p);
-    });
-    channel.addEventListener("close", () => this.loseChild(channel, true));
-    if (channel.readyState === "open") send(channel, { ready: this.ready });
-  }
-  dispose(): void {
-    this.setUpstream(null);
-    this.identity = null;
-    this.register = null;
-    for (const child of this.children.keys()) child.close();
-    this.children.clear();
-  }
-}
+const MAX_QUEUED_BASE64_CHARS = 8192;
 
 // Keys arrive over authenticated room signaling. An intermediate Viewer/SFU
 // transports ciphertext and cannot impersonate the approved controller.
-class EncryptedInput extends EventTarget implements InputTransport {
-  readonly epoch = crypto.randomUUID().replaceAll("-", "");
+export class EncryptedInput extends EventTarget implements InputTransport {
+  readonly epoch: string;
   readyState: RTCDataChannelState = "open";
   bufferedAmount = 0;
   private received = 0n;
   private readonly key: Promise<CryptoKey>;
   private outbound = Promise.resolve();
   private inbound = Promise.resolve();
-  private incomingBytes = 0;
-  constructor(private readonly identity: InputIdentity, private readonly counter: { sent: bigint }, private readonly transmit: (packet: Packet) => void) {
+  private incomingBase64Chars = 0;
+  constructor(private readonly identity: InputIdentity, private readonly counter: { sent: bigint }, private readonly transmit: (packet: InputPacket) => void,
+    epoch = crypto.randomUUID().replaceAll("-", ""), readonly diagnosticScope?: InputScope) {
     super();
+    this.epoch = epoch;
     this.key = crypto.subtle.importKey("raw", Uint8Array.from(identity.secret.match(/../g)!, b => parseInt(b, 16)), "AES-GCM", false, ["encrypt", "decrypt"]);
   }
-  send(data: string | Blob | ArrayBuffer | ArrayBufferView): void {
-    if (this.readyState !== "open" || typeof data !== "string") return;
+  send(data: string): void {
+    if (this.readyState !== "open") return;
     const plain = new TextEncoder().encode(data);
     this.bufferedAmount += plain.length;
     this.outbound = this.outbound.then(async () => {
@@ -174,9 +42,11 @@ class EncryptedInput extends EventTarget implements InputTransport {
       this.transmit({ id: this.identity.endpointId, epoch: this.epoch, data: btoa(String.fromCharCode(...bytes)) });
     }).catch(() => this.close()).finally(() => { this.bufferedAmount -= plain.length; });
   }
-  receive(data: string): void {
-    if (this.incomingBytes + data.length > 8192) { this.close(); return; }
-    this.incomingBytes += data.length;
+  /** `data` is whatever a peer put in its frame. Anything but text is dropped before it is counted. */
+  receive(data: unknown): void {
+    if (typeof data !== "string") return;
+    if (this.incomingBase64Chars + data.length > MAX_QUEUED_BASE64_CHARS) { this.close(); return; }
+    this.incomingBase64Chars += data.length;
     this.inbound = this.inbound.then(async () => {
       if (this.readyState !== "open") return;
       const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
@@ -189,7 +59,7 @@ class EncryptedInput extends EventTarget implements InputTransport {
       this.received = sequence;
       this.dispatchEvent(new MessageEvent("message", { data: new TextDecoder().decode(plain) }));
     }).catch(() => { /* Unauthenticated relay data has no input meaning. */ })
-      .finally(() => { this.incomingBytes -= data.length; });
+      .finally(() => { this.incomingBase64Chars -= data.length; });
   }
   close(): void {
     if (this.readyState === "closed") return;

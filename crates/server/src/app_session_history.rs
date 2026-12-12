@@ -1,0 +1,465 @@
+//! One App profile owns its two checkpoint files for the duration of the App service.
+use super::{BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
+use piik_native::diagnostics;
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, SystemTime},
+};
+
+const CURRENT: &str = "current-session.json";
+const PREVIOUS: &str = "previous-session.json";
+const MAX_BYTES: usize = 128 * 1024;
+
+pub(super) fn previous(directory: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    let file = match fs::File::open(directory.join(PREVIOUS)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "previous session exceeds checkpoint limit"));
+    }
+    Ok(Some(bytes))
+}
+
+struct Checkpoint {
+    directory: PathBuf,
+    started_at_ms: u128,
+    baseline: u64,
+    sequence: u64,
+    events: Vec<diagnostics::SessionEvent>,
+    trimmed_events: usize,
+}
+
+impl Checkpoint {
+    fn open(directory: PathBuf) -> io::Result<Self> {
+        fs::create_dir_all(&directory)?;
+        match fs::rename(directory.join(CURRENT), directory.join(PREVIOUS)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            result => result?,
+        }
+        let baseline = diagnostics::current_sequence();
+        let mut session = Self {
+            directory,
+            started_at_ms: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis(),
+            baseline,
+            sequence: baseline,
+            events: Vec::new(),
+            trimmed_events: 0,
+        };
+        session.write("unconfirmed_exit", true)?;
+        Ok(session)
+    }
+
+    fn write(&mut self, status: &str, force: bool) -> io::Result<()> {
+        if let Some(events) = diagnostics::session_tail_after(self.baseline, self.sequence) {
+            self.events = events;
+            self.trimmed_events = 0;
+        } else if !force {
+            return Ok(());
+        }
+        if status == "clean" && !self.events.iter().any(diagnostics::SessionEvent::retains_clean_session) {
+            return fs::remove_file(self.directory.join(CURRENT));
+        }
+        let sequence = self.sequence.max(self.events.last().map_or(0, |event| event.sequence));
+        let mut record = serde_json::json!({
+            "version": BUILD_VERSION, "revision": BUILD_REVISION, "packageTarget": PACKAGE_TARGET,
+            "startedAtMs": self.started_at_ms, "outcome": status, "events": [], "maxBytes":MAX_BYTES,
+            "trimmedEvents":self.trimmed_events,"partial":false
+        });
+        let mut sizes = self.events.iter().map(|event| serde_json::to_vec(event).map(|bytes| bytes.len()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut events_size = sizes.iter().sum::<usize>() + self.events.len().saturating_sub(1);
+        loop {
+            record["trimmedEvents"] = self.trimmed_events.into();
+            record["partial"] = (self.trimmed_events > 0 || self.events.iter().any(diagnostics::SessionEvent::message_truncated)).into();
+            if serde_json::to_vec(&record)?.len() + events_size <= MAX_BYTES { break; }
+            let oldest = diagnostics::session_tail_removal_index(&self.events)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Retained session failure exceeds checkpoint limit"))?;
+            events_size -= sizes.remove(oldest) + usize::from(self.events.len() > 1);
+            self.events.remove(oldest);
+            self.trimmed_events += 1;
+        }
+        record["events"] = serde_json::to_value(&self.events)?;
+        let bytes = serde_json::to_vec(&record)?;
+        let temporary = self.directory.join("current-session.tmp");
+        fs::write(&temporary, bytes)?;
+        fs::rename(temporary, self.directory.join(CURRENT))?;
+        self.sequence = sequence;
+        Ok(())
+    }
+}
+
+pub(crate) struct Session {
+    finish: mpsc::Sender<&'static str>,
+    worker: Option<thread::JoinHandle<io::Result<()>>>,
+}
+
+impl Session {
+    pub(crate) fn for_profile(profile: &Path) -> Option<Self> {
+        Self::start(profile)
+            .map_err(|error| eprintln!("Cannot start App session checkpoint: {error}"))
+            .ok()
+    }
+
+    pub(super) fn start(profile: &Path) -> io::Result<Self> {
+        let mut checkpoint = Checkpoint::open(profile.join("diagnostics"))?;
+        let (finish, stop) = mpsc::channel();
+        let mut reported_error = false;
+        let worker = thread::Builder::new()
+            .name("piik-diagnostics".into())
+            .spawn(move || loop {
+                match stop.recv_timeout(Duration::from_secs(1)) {
+                    Ok(outcome) => return checkpoint.write(outcome, true),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Err(error) = checkpoint.write("unconfirmed_exit", false) {
+                            if !reported_error {
+                                eprintln!("Cannot write App session checkpoint: {error}");
+                                reported_error = true;
+                            }
+                        }
+                    }
+                }
+            })?;
+        Ok(Self {
+            finish,
+            worker: Some(worker),
+        })
+    }
+
+    pub(crate) fn finish(mut self, outcome: &'static str) {
+        let _ = self.finish.send(outcome);
+        self.join();
+    }
+
+    fn join(&mut self) {
+        if self
+            .worker
+            .take()
+            .is_some_and(|worker| !matches!(worker.join(), Ok(Ok(()))))
+        {
+            eprintln!("App session checkpoint unavailable");
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.worker.is_some() {
+            let _ = self.finish.send(if thread::panicking() {
+                "owner_panic"
+            } else {
+                "unconfirmed_exit"
+            });
+            self.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_clean_session_keeps_bounded_causes_for_restart_export() -> anyhow::Result<()> {
+        const PROFILE: &str = "PIIK_TEST_FAILURE_CHECKPOINT_PROFILE";
+        const STAGE: &str = "PIIK_TEST_FAILURE_CHECKPOINT_STAGE";
+        const CAUSE: &str = "safeErrorCause provider=synthetic_io errno=5";
+        if let Some(profile) = std::env::var_os(PROFILE) {
+            let profile = PathBuf::from(profile);
+            let records = profile.join("diagnostics");
+            diagnostics::install()?;
+            let session = Session::start(&profile)?;
+            if std::env::var(STAGE)?.as_str() == "failure" {
+                #[cfg(windows)]
+                diagnostics::webview_process_exited("workspace", "render_process_exited");
+                let padding = "p".repeat(MAX_BYTES / 32);
+                for index in 0..150 {
+                    log::warn!(target: "piik.capture", "checkpoint pressure {index}: {padding}");
+                }
+                log::error!(target: "piik.capture", "{CAUSE} token=checkpoint-private-value");
+                log::info!(target: "piik.capture", "ordinary lifecycle information {padding}");
+                session.finish("clean");
+                let bytes = fs::read(records.join(CURRENT))?;
+                assert!(bytes.len() <= MAX_BYTES);
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(text.contains(CAUSE));
+                assert!(!text.contains("checkpoint-private-value"));
+                assert!(!text.contains("ordinary lifecycle information"));
+                let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                assert!(value["trimmedEvents"].as_u64().unwrap() > 0);
+                assert_eq!(value["partial"], true);
+                return Ok(());
+            }
+            let expected = previous(&records)?.unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+            let report = runtime.block_on(super::super::diagnostics::export_to_directory(records.clone()))?;
+            let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+            let metadata: serde_json::Value = serde_json::from_reader(zip.by_name("metadata.json")?)?;
+            assert_eq!(metadata["partial"], true);
+            let mut bytes = Vec::new();
+            zip.by_name(PREVIOUS)?.read_to_end(&mut bytes)?;
+            assert_eq!(bytes, expected);
+            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(value["outcome"], "clean");
+            assert!(value["trimmedEvents"].as_u64().unwrap() > 0);
+            assert!(String::from_utf8_lossy(&bytes).contains(CAUSE));
+            #[cfg(windows)]
+            assert!(value["events"].as_array().unwrap().iter().any(|event| event["detail"]["event"] == "webview_process_exited"));
+            session.finish("clean");
+            assert!(!records.join(CURRENT).exists());
+            assert_eq!(previous(&records)?, Some(expected));
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        for stage in ["failure", "recovery"] {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "app::session_history::tests::failed_clean_session_keeps_bounded_causes_for_restart_export", "--nocapture"])
+                .env(PROFILE, directory.path()).env(STAGE, stage).output()?;
+            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clean_receiver_session_survives_restart_in_export() -> anyhow::Result<()> {
+        use diagnostics::PageReceiverObservation as Observation;
+        let owner = uuid::Uuid::from_u128(1);
+        let pair = uuid::Uuid::from_u128(2);
+        let first = uuid::Uuid::from_u128(3);
+        let second = uuid::Uuid::from_u128(4);
+        let publication = uuid::Uuid::from_u128(5);
+        let upstream = uuid::Uuid::from_u128(6);
+        let voice_flow = uuid::Uuid::from_u128(7);
+        let voice_publication = uuid::Uuid::from_u128(8);
+        let failed_pair = uuid::Uuid::from_u128(9);
+        const CHILD: &str = "PIIK_TEST_CLEAN_RECEIVER_PROFILE";
+        if let Some(profile) = std::env::var_os(CHILD) {
+            diagnostics::install()?;
+            let session = Session::start(Path::new(&profile))?;
+            diagnostics::page_receiver_observed(owner, pair, first, Observation::Assigned { publication_id: publication, input_flow_id: Some(upstream) });
+            diagnostics::page_receiver_observed(owner, pair, first, Observation::Associated);
+            diagnostics::page_receiver_observed(owner, pair, first, Observation::PlaybackError { code: Some(3) });
+            diagnostics::page_receiver_observed(owner, pair, voice_flow, Observation::Assigned {
+                publication_id: voice_publication, input_flow_id: None,
+            });
+            diagnostics::page_receiver_observed(owner, pair, voice_flow, Observation::Associated);
+            for (flow, observation) in [
+                (second, serde_json::json!({"stage":"presented","url":"https://example.invalid/private-capability"})),
+                (voice_flow, serde_json::json!({"stage":"voice_play_rejected","exceptionName":"NotAllowedError",
+                    "message":"https://example.invalid/private-capability"})),
+                (voice_flow, serde_json::json!({"stage":"voice_playing"})),
+            ] {
+                let message = serde_json::json!({"id":"fixture","type":"receiver_observation","pairId":pair,
+                    "flowId":flow,"observation":observation});
+                let request = super::super::control_request(&message.to_string()).unwrap().unwrap();
+                let super::super::Operation::ReceiverObservation { pair_id, flow_id, observation } = request.operation else {
+                    panic!("typed receiver observation expected");
+                };
+                diagnostics::page_receiver_observed(owner, pair_id, flow_id, observation);
+            }
+            diagnostics::page_receiver_observed(owner, pair, second, Observation::InboundStats {
+                kind: diagnostics::ReceiverMediaKind::Video, bytes_received: Some(123), packets_received: None, frames_decoded: Some(0)
+            });
+            diagnostics::rtc_pair_setup_failed(failed_pair);
+            for _ in 0..150 { diagnostics::app_retired(owner, None, "control_closed"); }
+            session.finish("clean");
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::clean_receiver_session_survives_restart_in_export"])
+            .env(CHILD, directory.path()).status()?;
+        assert!(child.success());
+        let session = Session::start(directory.path())?;
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let report = runtime.block_on(super::super::diagnostics::export_to_directory(directory.path().join("diagnostics")))?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+        let record: serde_json::Value = serde_json::from_reader(zip.by_name(PREVIOUS)?)?;
+        assert_eq!(record["outcome"], "clean");
+        assert!(!record.to_string().contains("private-capability"));
+        let pair_failure = record["events"].as_array().unwrap().iter()
+            .map(|row| &row["detail"])
+            .find(|fact| fact["pairId"] == failed_pair.to_string())
+            .expect("typed RTC failure survived routine close churn");
+        assert_eq!(pair_failure["event"], serde_json::json!({"stage":"pair_setup_failed"}));
+        assert_eq!(pair_failure["level"], "WARN");
+        let observed = |flow: uuid::Uuid| record["events"].as_array().unwrap().iter()
+            .map(|row| &row["detail"]).filter(|fact| fact["pairId"] == pair.to_string() && fact["flowId"] == flow.to_string())
+            .map(|fact| fact["observation"].clone()).collect::<Vec<_>>();
+        assert_eq!(observed(first), serde_json::json!([{"stage":"assigned","publicationId":publication,"inputFlowId":upstream},{"stage":"associated"},{"stage":"playback_error","code":3}]).as_array().unwrap().clone());
+        assert_eq!(observed(second), serde_json::json!([{"stage":"presented"},{"stage":"inbound_stats","kind":"video","bytesReceived":123,"packetsReceived":null,"framesDecoded":0}]).as_array().unwrap().clone());
+        assert_eq!(observed(voice_flow), serde_json::json!([
+            {"stage":"assigned","publicationId":voice_publication,"inputFlowId":null},
+            {"stage":"associated"},
+            {"stage":"voice_play_rejected","exceptionName":"NotAllowedError"},
+            {"stage":"voice_playing"}
+        ]).as_array().unwrap().clone());
+        session.finish("clean");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_view_loss_survives_restart_in_export() -> anyhow::Result<()> {
+        const CHILD: &str = "PIIK_TEST_CLEAN_VIEW_LOSS_PROFILE";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let profile = PathBuf::from(path);
+            diagnostics::install()?;
+            let session = Session::start(&profile)?;
+            diagnostics::webview_process_exited("workspace", "render_process_exited");
+            for _ in 0..150 {
+                diagnostics::app_retired(uuid::Uuid::new_v4(), None, "control_closed");
+            }
+            session.finish("clean");
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::clean_view_loss_survives_restart_in_export"])
+            .env(CHILD, directory.path()).status()?;
+        assert!(status.success());
+        let session = Session::start(directory.path())?;
+        let records = directory.path().join("diagnostics");
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let report = runtime.block_on(super::super::diagnostics::export_to_directory(records.clone()))?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+        let record: serde_json::Value = serde_json::from_reader(zip.by_name(PREVIOUS)?)?;
+        assert_eq!(record["outcome"], "clean");
+        let events = record["events"].as_array().unwrap();
+        assert_eq!(events.len(), 128);
+        assert_eq!(events[0]["detail"]["event"], "webview_process_exited");
+        assert_eq!(events[0]["detail"]["role"], "workspace");
+        assert_eq!(events[0]["detail"]["kind"], "render_process_exited");
+        assert_eq!(events[0]["detail"]["level"], "WARN");
+        session.finish("clean");
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_session_survives_restart_and_clean_shutdown() -> anyhow::Result<()> {
+        const PROFILE: &str = "PIIK_TEST_INTERRUPTED_SESSION_CHILD_PROFILE";
+        const STAGE: &str = "PIIK_TEST_INTERRUPTED_SESSION_STAGE";
+        if let Some(directory) = std::env::var_os(PROFILE) {
+            let directory = PathBuf::from(directory);
+            let records = directory.join("diagnostics");
+            if std::env::var(STAGE)?.as_str() == "restart" {
+                let session = Session::start(&directory)?;
+                let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+                let report = runtime.block_on(super::super::diagnostics::export_to_directory(
+                    records.clone(),
+                ))?;
+                let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+                let mut bytes = Vec::new();
+                zip.by_name("previous-session.json")?
+                    .read_to_end(&mut bytes)?;
+                assert!(!String::from_utf8_lossy(&bytes).contains("child-secret-938"));
+                assert!(String::from_utf8_lossy(&bytes).contains("synthetic read failed errno=5"));
+                let record: serde_json::Value = serde_json::from_slice(&bytes)?;
+                assert_eq!(record["outcome"], "unconfirmed_exit");
+                let events = record["events"].as_array().unwrap();
+                assert_eq!(events.len(), 128);
+                assert_eq!(events[126]["detail"]["reason"], "webview_process_exited");
+                assert_eq!(events[127]["detail"]["component"], "piik.capture");
+                session.finish("clean");
+                let session = Session::start(&directory)?;
+                assert_eq!(previous(&records)?, Some(bytes));
+                session.finish("clean");
+                assert!(!records.join(CURRENT).exists());
+                return Ok(());
+            }
+            diagnostics::install()?;
+            let _session = Session::start(&directory)?;
+            let blocked = records.join("current-session.tmp");
+            fs::create_dir(&blocked)?;
+            for _ in 0..150 {
+                diagnostics::app_retired(uuid::Uuid::new_v4(), None, "control_closed");
+            }
+            diagnostics::app_retired(
+                uuid::Uuid::new_v4(),
+                Some(uuid::Uuid::new_v4()),
+                "webview_process_exited",
+            );
+            log::warn!(target: "piik.capture", "synthetic read failed errno=5 token=child-secret-938");
+            // The first scheduled replacement cannot open the temporary path as a file.
+            thread::sleep(Duration::from_millis(1300));
+            let current = records.join(CURRENT);
+            assert!(!fs::read_to_string(&current)?.contains("webview_process_exited"));
+            fs::remove_dir(blocked)?;
+            for _ in 0..100 {
+                if fs::read_to_string(&current)?.contains("webview_process_exited") {
+                    std::process::exit(43);
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            anyhow::bail!("session events were never checkpointed");
+        }
+
+        // Each half is a process of its own. A clean session that recorded a failure keeps its
+        // record, and this binary's other tests record failures in the recorder they share.
+        let directory = tempfile::tempdir()?;
+        let stage = |stage: &str| std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::interrupted_session_survives_restart_and_clean_shutdown"])
+            .env(PROFILE, directory.path()).env(STAGE, stage).status();
+        assert_eq!(stage("interrupt")?.code(), Some(43));
+        assert!(stage("restart")?.success());
+        Ok(())
+    }
+
+    #[test]
+    fn same_pid_restart_isolates_new_session_tail_from_earlier_run() -> anyhow::Result<()> {
+        const CHILD: &str = "PIIK_TEST_SAME_PID_SESSION_ISOLATION";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let profile = PathBuf::from(path);
+            let records = profile.join("diagnostics");
+            diagnostics::install()?;
+
+            // Run 1 records a failure and WebView exit, then ends with service_error.
+            let first = Session::start(&profile)?;
+            diagnostics::webview_process_exited("workspace", "render_process_crashed");
+            log::error!(target: "piik.app", "run1 fatal failure errno=11");
+            first.finish("service_error");
+            assert!(records.join(CURRENT).exists());
+
+            // Run 2 starts in the same PID: Run 1 rotates into previous-session.json,
+            // and a clean Run 2 with only ordinary lifecycle events removes current-session.json.
+            let second = Session::start(&profile)?;
+            let run1_previous = previous(&records)?.expect("run 1 rotated to previous");
+            let run1_text = String::from_utf8_lossy(&run1_previous);
+            assert!(run1_text.contains("run1 fatal failure errno=11"));
+            assert!(run1_text.contains("render_process_crashed"));
+            diagnostics::app_retired(uuid::Uuid::new_v4(), None, "control_closed");
+            second.finish("clean");
+            assert!(!records.join(CURRENT).exists(), "clean run 2 must not inherit run 1 failures");
+            assert_eq!(previous(&records)?, Some(run1_previous.clone()));
+
+            // Run 3 starts in the same PID and records its own warning; it keeps ONLY Run 3's events.
+            let third = Session::start(&profile)?;
+            log::warn!(target: "piik.app", "run3 isolated warning errno=22");
+            third.finish("clean");
+            let run3_current = fs::read(records.join(CURRENT))?;
+            let run3_text = String::from_utf8_lossy(&run3_current);
+            assert!(run3_text.contains("run3 isolated warning errno=22"));
+            assert!(!run3_text.contains("run1 fatal failure errno=11"));
+            assert!(!run3_text.contains("render_process_crashed"));
+            return Ok(());
+        }
+        let directory = tempfile::tempdir()?;
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "app::session_history::tests::same_pid_restart_isolates_new_session_tail_from_earlier_run", "--nocapture"])
+            .env(CHILD, directory.path())
+            .output()?;
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        Ok(())
+    }
+}

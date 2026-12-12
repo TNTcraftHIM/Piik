@@ -20,5 +20,8 @@ describe("browser display audio capture", () => {
     });
     expect(audioInputConstraints(true)).not.toHaveProperty("restrictOwnAudio");
     expect(audioInputConstraints(false)).not.toHaveProperty("restrictOwnAudio");
+    const withoutSystemAudio = displayMediaOptions({}, "exclude");
+    expect(withoutSystemAudio).toMatchObject({ systemAudio: "exclude", windowAudio: "window" });
+    expect(withoutSystemAudio.audio).toEqual(options.audio);
   });
 });

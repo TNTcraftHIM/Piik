@@ -4,6 +4,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { MACOS_MIN_VERSION } from "./app-package-targets.mjs";
+import semver from "semver";
 
 const PNG_SIGNATURE = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -44,6 +46,28 @@ function readPngEntries(iconPath) {
   return entries;
 }
 
+function readMacPngEntries(iconPath, entries) {
+  const macEntries = new Map(entries);
+  for (const size of [512, 1024]) {
+    const pngPath = join(dirname(iconPath), `piik-${size}.png`);
+    const data = readFileSync(pngPath);
+    if (
+      data.length < 24 ||
+      !data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+      data.subarray(12, 16).toString("ascii") !== "IHDR"
+    ) {
+      fail(`PNG payload ${pngPath}`);
+    }
+    const width = data.readUInt32BE(16);
+    const height = data.readUInt32BE(20);
+    if (width !== size || height !== size) {
+      fail(`expected ${size}x${size} in ${pngPath}, got ${width}x${height}`);
+    }
+    macEntries.set(size, data);
+  }
+  return macEntries;
+}
+
 function requireEntry(entries, size) {
   const data = entries.get(size);
   if (!data) fail(`missing ${size}px source`);
@@ -57,6 +81,8 @@ function writeIcns(entries, output) {
     [64, "icp6"],
     [128, "ic07"],
     [256, "ic08"],
+    [512, "ic09"],
+    [1024, "ic10"],
   ];
   const chunks = kinds.map(([size, kind]) => {
     const data = requireEntry(entries, size);
@@ -114,7 +140,8 @@ function writeLinuxAssets(packageRoot, entries) {
 }
 
 function writeMacAssets(packageRoot, version, revision, entries) {
-  const bundleVersion = version === "development" ? "0.0.0" : version.slice(1);
+  const parsed = semver.parse(version);
+  const bundleVersion = parsed ? `${parsed.major}.${parsed.minor}.${parsed.patch}` : "0.0.0";
   const bundleRoot = join(packageRoot, "Piik App.app");
   const contents = join(bundleRoot, "Contents");
   const macos = join(contents, "MacOS");
@@ -137,12 +164,14 @@ function writeMacAssets(packageRoot, version, revision, entries) {
       "<key>CFBundleName</key><string>Piik App</string>",
       "<key>CFBundlePackageType</key><string>APPL</string>",
       `<key>CFBundleShortVersionString</key><string>${bundleVersion}</string>`,
+      `<key>LSMinimumSystemVersion</key><string>${MACOS_MIN_VERSION}</string>`,
+      "<key>NSLocalNetworkUsageDescription</key><string>Connect to devices on your local network for Piik rooms and screen sharing.</string>",
       "<key>NSScreenCaptureUsageDescription</key><string>Share a screen or application selected by you.</string>",
       "<key>NSMicrophoneUsageDescription</key><string>Use your microphone for voice communication.</string>",
-      "<key>NSLocalNetworkUsageDescription</key><string>Connect to devices on your local network for Piik rooms and screen sharing.</string>",
       "<key>NSAudioCaptureUsageDescription</key><string>Share sound from the selected screen or application.</string>",
       `<key>CFBundleVersion</key><string>${bundleVersion}</string>`,
       `<key>PiikSourceRevision</key><string>${revision}</string>`,
+      `<key>PiikProductVersion</key><string>${version}</string>`,
       "</dict></plist>",
       "",
     ].join("\n"),
@@ -159,15 +188,12 @@ export function writeAppPlatformAssets({
 }) {
   const entries = readPngEntries(iconPath);
   if (target.goos === "linux") writeLinuxAssets(packageRoot, entries);
-  if (target.goos === "darwin") writeMacAssets(packageRoot, version, revision, entries);
+  if (target.goos === "darwin") {
+    writeMacAssets(packageRoot, version, revision, readMacPngEntries(iconPath, entries));
+  }
   return target.goos === "linux"
     ? "share/applications/piik-app.desktop"
     : target.goos === "darwin"
       ? "Piik App.app"
       : null;
-}
-
-export function writeAndroidAppIcon(iconPath, outputFile) {
-  mkdirSync(dirname(outputFile), { recursive: true });
-  writeFileSync(outputFile, requireEntry(readPngEntries(iconPath), 256));
 }

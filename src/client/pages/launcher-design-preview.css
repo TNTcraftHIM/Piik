@@ -1,0 +1,3 @@
+.ld-preview-tools { width: fit-content; max-width: calc(100% - 32px); margin: 22px auto; color: var(--muted); font-size: 11px; }
+.ld-preview-tools summary { cursor: pointer; }
+.ld-preview-tools > div { display: flex; gap: 8px; padding-top: 12px; }

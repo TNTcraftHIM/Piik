@@ -1,3 +1,7 @@
+import { playbackOutput } from "./playback-output";
+import { debugTrackSample } from "../lib/debug-webrtc";
+import { debugSample, registerDebugCollector } from "../lib/debug";
+
 export interface ViewerAudioSnapshot {
   level: number;
   muted: boolean;
@@ -8,18 +12,23 @@ export interface ViewerAudioSnapshot {
 export class VoicePlaybackContext {
   private context: AudioContext | null = null;
   private outputs = 0;
+  private detach?: ReturnType<typeof playbackOutput.attach>;
+  get output() { return this.detach; }
 
   acquire(): AudioContext {
-    this.context ??= new AudioContext();
+    if (!this.context) {
+      this.context = new AudioContext();
+      this.detach = playbackOutput.attach(this.context);
+    }
     this.outputs++;
     return this.context;
   }
 
   release(): void {
     if (--this.outputs === 0) {
-      const context = this.context!;
+      this.detach?.();
+      void this.context!.close().catch(() => {});
       this.context = null;
-      void context.close().catch(() => undefined);
     }
   }
 }
@@ -33,23 +42,44 @@ export class ViewerAudio {
   private source: MediaStreamAudioSourceNode | null = null;
   private track: MediaStreamTrack | null = null;
   private disposed = false;
+  private detachElement: ReturnType<typeof playbackOutput.attach>;
+  private detachContext?: ReturnType<typeof playbackOutput.attach>;
   private nativeVolume: number;
   private nativeMuted: boolean;
+  private readonly releaseDebug: () => void;
+  private readonly releaseOutput: () => void;
 
   constructor(
     private readonly video: HTMLMediaElement,
     private readonly onChange: (snapshot: ViewerAudioSnapshot) => void,
     private readonly voiceContext?: VoicePlaybackContext,
     private readonly maxLevel = 2,
+    private readonly onOutputReady?: (ready: boolean) => void,
   ) {
+    this.detachElement = playbackOutput.attach(video);
     this.level = video.volume;
     this.muted = video.muted;
     this.nativeVolume = video.volume;
     this.nativeMuted = video.muted;
+    this.releaseOutput = playbackOutput.subscribe(this.sync);
+    this.releaseDebug = registerDebugCollector("audio-playback", () => {
+      if (this.track) debugTrackSample(this.track, { role: "audio-playback-input" });
+      debugSample("audio", "playback-graph", () => ({ trackId: this.track?.id ?? null,
+        route: this.context?.state === "running" && this.source ? "web-audio" : "native-element",
+        requestedLevel: this.level, muted: this.muted, elementMuted: this.video.muted,
+        contextState: this.context?.state ?? null, sampleRate: this.context?.sampleRate ?? null,
+        sourceNodeChannels: this.source?.channelCount ?? null, sourceNodeCountMode: this.source?.channelCountMode ?? null,
+        gainNodeChannels: this.gain?.channelCount ?? null, gainNodeCountMode: this.gain?.channelCountMode ?? null,
+        gain: this.gain?.gain.value ?? null, destinationNodeChannels: this.context?.destination.channelCount ?? null }));
+    });
     video.addEventListener("play", this.onPlay);
     video.addEventListener("volumechange", this.onNativeVolume);
     for (const event of ["pause", "ended"]) {
       video.addEventListener(event, this.sync);
+    }
+    if (this.detachElement.getWaiting()) {
+      this.sync();
+      void this.detachElement.ready.then(this.sync);
     }
     onChange(this.snapshot);
   }
@@ -73,7 +103,7 @@ export class ViewerAudio {
   }
 
   setLevel(level: number): void {
-    if (this.disposed || !Number.isFinite(level)) return;
+    if (this.disposed) return;
     this.level = Math.max(0, Math.min(this.boostAvailable ? this.maxLevel : 1, level));
     if (this.voiceContext && this.level === 1) this.releaseGraph();
     // iPhone video.volume is system-owned. Explicit adjustment uses the same
@@ -81,6 +111,9 @@ export class ViewerAudio {
     if (this.level !== 1 && this.boostAvailable && !this.context) {
       try {
         this.context = this.voiceContext?.acquire() ?? new AudioContext();
+        if (!this.voiceContext) this.detachContext = playbackOutput.attach(this.context);
+        const output = this.detachContext ?? this.voiceContext?.output;
+        if (output?.getWaiting()) void output.ready.then(this.sync);
         this.gain = this.context.createGain();
         this.gain.gain.value = 0;
         this.gain.connect(this.context.destination);
@@ -127,6 +160,9 @@ export class ViewerAudio {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.releaseOutput();
+    this.detachElement();
+    this.releaseDebug();
     this.video.removeEventListener("play", this.onPlay);
     this.video.removeEventListener("volumechange", this.onNativeVolume);
     for (const event of ["pause", "ended"]) {
@@ -154,7 +190,10 @@ export class ViewerAudio {
 
   private readonly sync = (): void => {
     if (this.disposed) return;
-    const boosted = this.context?.state === "running" && this.source !== null;
+    const output = this.detachContext ?? this.voiceContext?.output;
+    const nativeReady = !this.detachElement.getWaiting() && !playbackOutput.failedFor(this.video);
+    const boosted = !output?.getWaiting() && !playbackOutput.failedFor(this.context)
+      && this.context?.state === "running" && this.source !== null;
     if (this.gain) {
       this.gain.gain.value =
         boosted && !this.muted && !this.video.paused && !this.video.ended
@@ -162,11 +201,12 @@ export class ViewerAudio {
           : 0;
     }
     this.video.volume = Math.min(this.level, 1);
-    this.video.muted = this.muted || this.level === 0 || boosted;
+    this.video.muted = !nativeReady || this.muted || this.level === 0 || boosted;
     // iPhone may ignore volume writes; echoes must match actual native state,
     // while the requested listening level stays owned by the gain graph.
     this.nativeVolume = this.video.volume;
     this.nativeMuted = this.video.muted;
+    this.onOutputReady?.(boosted || nativeReady);
   };
 
   private readonly onPlay = (): void => {
@@ -180,7 +220,7 @@ export class ViewerAudio {
     // Ignore our queued writes, including the native mute while WebAudio plays.
     if (volume === this.nativeVolume && muted === this.nativeMuted) return;
     this.level = volume;
-    // The gain graph mutes the element independently of the user's mute choice.
+    // A volume-only gesture can arrive while output recovery keeps the element muted.
     if (muted !== this.nativeMuted) this.muted = muted;
     // PiP/native controls now own listening intent. Retire the parallel graph
     // before honoring an unmute; later explicit gain adjustment can restore it.
@@ -199,6 +239,7 @@ export class ViewerAudio {
     this.gain = null;
     const context = this.context;
     this.context = null;
+    this.detachContext?.();
     if (context) {
       context.removeEventListener("statechange", this.sync);
       if (this.voiceContext) this.voiceContext.release();

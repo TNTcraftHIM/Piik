@@ -1,0 +1,132 @@
+import { memberName, duplicateMemberNames } from "../member-name";
+import { BackButton, Btn } from "../../components/living/primitives";
+import { useCopy } from "../../ui/copy";
+import type { ChannelController } from "../types";
+import { useProfileDirectory } from "../use-channel";
+import { can, type ChannelUser as User } from "../protocol";
+import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
+import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { useSettingsAction } from "../../ui/use-settings-action";
+import { ChannelUser } from "./ChannelUser";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
+  name: string; busy: boolean; disabled: boolean; onHide(): Promise<void>;
+}) {
+  const { t } = useCopy();
+  const { error, run } = useSettingsAction();
+  const submitted = useRef<{ trigger: HTMLButtonElement; result: Promise<void> } | null>(null);
+  const controlRef = useCallback((control: HTMLDivElement | null) => {
+    if (!control) return;
+    return () => {
+      const action = submitted.current;
+      submitted.current = null;
+      const page = control.ownerDocument;
+      if (!action || page.activeElement !== action.trigger) return;
+      const panel = control.closest<HTMLElement>("#c3-people");
+      if (!panel || panel.inert) return;
+      const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>(".c3-person-hide-control button"));
+      const following = buttons.slice(buttons.indexOf(action.trigger) + 1);
+      // The directory update can remove the row before the server replies.
+      const focus = new AbortController();
+      page.addEventListener("focusin", () => focus.abort(), { once: true, signal: focus.signal });
+      void action.result.then(() => {
+        if (focus.signal.aborted || page.activeElement !== page.body || !panel.isConnected || panel.inert) return;
+        const next = following.find(button => panel.contains(button) && !button.matches(':disabled, [aria-disabled="true"]'));
+        (next ?? panel.querySelector<HTMLElement>("#c3-people-heading"))?.focus();
+      }, () => {}).finally(() => focus.abort());
+    };
+  }, []);
+  // Hiding keeps the member and ends when they return, so it acts at once.
+  return <div ref={controlRef} className="c3-person-hide-control">
+    <Btn icon="eyeOff" size="dense" quiet textTooltip title={{ text: t("channel.people.hideOfflineLabel", { name }) }}
+      busy={busy} disabled={disabled || busy} onClick={event => {
+        const trigger = event?.currentTarget;
+        void run(() => {
+          const result = onHide();
+          if (trigger && trigger.ownerDocument.activeElement === trigger) {
+            const action = { trigger, result };
+            submitted.current = action;
+            void result.catch(() => { if (submitted.current === action) submitted.current = null; });
+          }
+          return result;
+        });
+      }} />
+    <ChannelSettingsError error={error} />
+  </div>;
+}
+
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onBack, notice }: {
+  channel: ChannelController; roomId: string; active: boolean; inert?: boolean; onBack(): void; notice?: ReactNode;
+}) {
+  const { t } = useCopy();
+  const { state, self } = channel;
+  const connected = channel.connection === "connected";
+  const [connectionState, setConnectionState] = useState({ connected, epoch: 0 });
+  if (connectionState.connected !== connected) {
+    setConnectionState({ connected, epoch: connected ? connectionState.epoch + 1 : connectionState.epoch });
+  }
+  const listedUsers = useMemo(() => state?.users.filter(user => !user.unlisted), [state?.users]);
+  const query = useMemo(() => ({}), [state?.channel.id, self?.id, channel.sessionId, state?.channel.directoryVersion, connectionState.epoch]);
+  const directory = useProfileDirectory(channel.queryProfiles, query, active ? listedUsers : undefined);
+  const { loading, failed } = directory;
+  useEffect(() => {
+    if (!active || !connected) return;
+    if (directory.next === undefined) void directory.load();
+    else void channel.loadProfiles(directory.ids).catch(() => {});
+  }, [active, query, connected]);
+  const online = onlineUserIds(state);
+  const sessionUsers = new Set(state?.sessions.map(session => session.userId) ?? []);
+  const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>();
+  const groups: { label: string; users: User[] }[] = [
+    { label: t("channel.people.thisRoom"), users: [] },
+    { label: t("channel.people.online"), users: [] },
+    { label: t("channel.people.offline"), users: [] },
+  ];
+  const ids = new Set([...(listedUsers?.map(user => user.id) ?? []), ...directory.ids]);
+  // A new identity can sort before the last cursor while the panel is closed.
+  const missingAfterLastPage = directory.next === null && ids.size < (state?.channel.userCount ?? 0);
+  for (const id of ids) {
+    const user = state && userProfile(state, channel.profiles, id);
+    if (user) groups[inRoom.has(id) ? 0 : online.has(id) ? 1 : 2].users.push(user);
+  }
+  const listeningUsers = new Set(listeningVoicePublications(state, channel.sessionId, channel.streams).map(publication => publication.userId));
+  const activities = new Map(state ? roomActivityPeople(state, roomId, channel.profiles, channel).map(user => [user.id, user]) : []);
+  const roomOwner = state?.channel.rooms.find(room => room.id === roomId)?.creatorId;
+  const canHideOffline = can(state?.channel, "manage_site");
+  const duplicates = duplicateMemberNames(groups.flatMap(group => group.users));
+  const row = (user: User) => {
+    const isOnline = online.has(user.id);
+    const displayName = memberName(user.id, user.name, duplicates.has(user.name));
+    const hideAction = canHideOffline && !sessionUsers.has(user.id) && !inRoom.has(user.id)
+      && user.id !== state?.channel.ownerId && user.id !== self?.id
+      ? <OfflineMemberHideControl name={displayName}
+        busy={channel.pending.has(`hide-offline:${user.id}`)}
+        disabled={!connected}
+        onHide={() => channel.hideOfflineMember(user.id)} />
+      : undefined;
+    return <ChannelUser key={user.id} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
+      self={user.id === self?.id} owner={user.id === roomOwner} online={isOnline}
+      roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined}
+      actions={hideAction} />;
+  };
+  return <aside id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
+    <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
+      <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
+    </header>
+    <div className="c3-people-body">
+      {notice}
+      {groups.filter(group => group.users.length).map(group => <section className="c3-people-group" key={group.label} aria-label={group.label}>
+        <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
+        <div className="c3-users">{group.users.map(row)}</div>
+      </section>)}
+      {loading && <p role="status">{t("channel.people.loadingPeople")}</p>}
+      {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
+      {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
+        disabled={channel.connection !== "connected"}
+        title={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
+        cap={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
+        onClick={directory.load} />}
+    </div>
+  </aside>;
+});

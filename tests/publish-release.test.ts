@@ -1,10 +1,9 @@
+import { serverReleaseNames, SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
-
-import { SERVER_PACKAGE_TARGETS } from "../scripts/server-package-targets.mjs";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 const { command, notes } = vi.hoisted(() => ({
   command: vi.fn<(program: string, args: string[]) => string>(), notes: vi.fn<() => string>(),
@@ -13,26 +12,26 @@ vi.mock("node:child_process", () => ({ execFileSync: command }));
 vi.mock("../scripts/release-notes.mjs", () => ({ releaseNotes: notes }));
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 
+let activeImport: Promise<unknown> | undefined;
+afterEach(async () => {
+  // Vitest can time out while a script still owns process-wide mocks.
+  // Wait for the fixture's finally block before another case installs mocks.
+  while (activeImport) await activeImport.catch(() => {});
+});
+
 const directory = mkdtempSync(join(tmpdir(), "piik-publisher-"));
 const version = "v1.0.1", revision = "a".repeat(40);
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 for (const target of ["server", "server-linux-arm64", "server-windows-amd64", "windows-amd64", "linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "android-universal"]) {
-  const server = SERVER_PACKAGE_TARGETS.find(value => value.id === target);
-  const stem = server ? `piik-${revision.slice(0, 7)}${server.suffix}` : `piik-app-${target}`;
-  const archive = target === "android-universal" ? "apk" : server && server.goos !== "windows" ? "tar.gz" : "zip";
-  const artifact = `${stem}${server ? "-runtime" : ""}.${archive}`;
-  const mirrorArtifact = target === "android-universal" ? "piik-app-android-universal.zip" : undefined;
-  if (mirrorArtifact) {
-    writeFileSync(join(directory, mirrorArtifact), "wrapped APK");
-    writeFileSync(join(directory, `${mirrorArtifact}.sha256`), `${hash("wrapped APK")}  ${mirrorArtifact}\n`);
-  }
+  const serverTarget = SERVER_PACKAGE_TARGETS.find(candidate => candidate.id === target);
+  const server = serverTarget && serverReleaseNames(serverTarget);
+  const artifact = server?.artifact ?? `piik-app-${target}.${target === "android-universal" ? "apk" : "zip"}`;
   writeFileSync(join(directory, artifact), target);
   writeFileSync(join(directory, `${target}.release.json`), JSON.stringify({
     schema: 2, version, revision, artifact, artifactSha256: hash(target),
-    target, ...(server ? { manifest: `${stem}.manifest.tsv`, manifestSha256: hash("manifest") } : {}),
-    ...(mirrorArtifact ? { mirrorArtifact, mirrorArtifactSha256: hash("wrapped APK") } : {}),
+    target, ...(server ? { manifest: server.manifest, manifestSha256: hash("manifest") } : {}),
   }));
-  if (server) writeFileSync(join(directory, `${stem}.manifest.tsv`), "manifest");
+  if (server) writeFileSync(join(directory, server.manifest), "manifest");
   else writeFileSync(join(directory, `${artifact}.sha256`), `${hash(target)}  ${artifact}\n`);
 }
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -57,7 +56,7 @@ describe("AtomGit mirror publication", () => {
     return { name, size: bytes.length, digest: `sha256:${hash(bytes)}`, state: "uploaded" };
   });
   async function mirror(options: { existing?: "pending" | "published" | "unknown"; corrupt?: boolean;
-    wrongSource?: boolean; wrongDigest?: boolean; missing?: boolean; uploadFailure?: boolean | number;
+    wrongSource?: boolean; sourceDigest?: "different" | "missing"; missing?: boolean; uploadFailure?: boolean | number;
     stale?: boolean; supersededDuringUpload?: boolean;
     downloadFault?: { remaining: number; name: "TimeoutError" | "TypeError" };
     fault?: { method: string; remaining: number; status: number | "timeout" | "body-timeout" } } = {}) {
@@ -76,7 +75,9 @@ describe("AtomGit mirror publication", () => {
     const source = {
       ...release(false), html_url: `https://github.com/TNTcraftHIM/Piik/releases/tag/${version}`,
       target_commitish: options.wrongSource ? "b".repeat(40) : revision,
-      assets: options.wrongDigest ? sourceAssets.map((asset) => ({ ...asset, digest: "sha256:wrong" })) : sourceAssets,
+      assets: options.sourceDigest ? sourceAssets.map(asset => ({
+        ...asset, digest: options.sourceDigest === "different" ? `sha256:${"0".repeat(64)}` : undefined,
+      })) : sourceAssets,
     };
     let latestReads = 0;
     command.mockImplementation((_program, args) => {
@@ -100,7 +101,9 @@ describe("AtomGit mirror publication", () => {
           return interrupted(readFileSync(join(directory, file)), options.downloadFault.name === "TypeError"
             ? new TypeError("terminated") : new DOMException("Timed out", "TimeoutError"));
         }
-        return new Response(options.corrupt ? "corrupt" : readFileSync(join(directory, file)));
+        const bytes = readFileSync(join(directory, file));
+        if (options.corrupt) bytes[0] = bytes[0]! ^ 1;
+        return new Response(bytes);
       }
       if (url.startsWith("https://upload.example/")) {
         const name = url.slice("https://upload.example/".length);
@@ -159,7 +162,8 @@ describe("AtomGit mirror publication", () => {
     let failure: string | undefined;
     try {
       const script = "../scripts/mirror-release.mjs";
-      await import(script);
+      activeImport = import(script);
+      await activeImport;
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     } finally {
@@ -167,6 +171,7 @@ describe("AtomGit mirror publication", () => {
       output.mockRestore();
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
+      activeImport = undefined;
     }
     return { mutations, failure };
   }
@@ -230,12 +235,18 @@ describe("AtomGit mirror publication", () => {
     }
   });
 
-  it.each([{ wrongSource: true }, { wrongDigest: true }, { existing: "unknown" as const }])
+  it.each([{ wrongSource: true }, { existing: "unknown" as const }])
     ("rejects mismatched provenance before mirror writes: %j", async (options) => {
       const result = await mirror(options);
       expect(result.failure).toBeDefined();
       expect(result.mutations).toEqual([]);
     });
+
+  it.each(["different", "missing"] as const)("rejects a %s GitHub digest before mirror writes", async sourceDigest => {
+    const result = await mirror({ sourceDigest });
+    expect(result.failure).toContain("GitHub attachment checksum mismatch or unavailable");
+    expect(result.mutations).toEqual([]);
+  });
 
   it.each([true, 403, 413, 503])("reports safe upload diagnostics without retrying PUT (%s)", async (uploadFailure) => {
     const result = await mirror({ uploadFailure });
@@ -248,7 +259,7 @@ describe("AtomGit mirror publication", () => {
 
   it("does not publish a corrupt upload or repair a published missing file", async () => {
     const corrupt = await mirror({ corrupt: true });
-    expect(corrupt.failure).toMatch(/mismatch/);
+    expect(corrupt.failure).toContain("Mirror attachment checksum mismatch");
     expect(corrupt.mutations).not.toContain(`PATCH /releases/${version}`);
     const incomplete = await mirror({ existing: "published", missing: true });
     expect(incomplete.failure).toContain("corrected new version");
@@ -312,13 +323,15 @@ async function publish(releases: Release[], tag: "absent" | "annotated" | "wrong
   let failure: string | undefined;
   try {
     const script = "../scripts/publish-release.mjs";
-    await import(script);
+    activeImport = import(script);
+    await activeImport;
   } catch (error) {
     if (error !== exited) failure = error instanceof Error ? error.message : String(error);
   } finally {
     process.argv = argv;
     exit.mockRestore();
     output.mockRestore();
+    activeImport = undefined;
     if (notesPath) expect(existsSync(notesPath)).toBe(false);
   }
   return { failure, mutations };
@@ -360,18 +373,9 @@ describe("publisher recovery", () => {
       expect(notes).not.toHaveBeenCalled();
       expect(updated).toBe(reviewed.replace(oldDigest, newDigest));
       expect(updated.match(/piik-build-checksums:start/g)).toHaveLength(1);
-      const stalePublished = await publish([{ ...release(false), body: reviewed }], "annotated");
-      expect(stalePublished).toEqual({
-        failure: "Published release is incomplete; publish a new version instead of modifying it",
-        mutations: [],
-      });
-      const rebuiltAssets = completeAssets.map(asset => {
-        if (!names.includes(asset.name)) return asset;
-        const bytes = readFileSync(join(directory, asset.name));
-        return { ...asset, size: bytes.length, digest: `sha256:${hash(bytes)}` };
-      });
-      const published = await publish([{ ...release(false), body: updated, assets: rebuiltAssets }], "annotated");
-      expect(published).toEqual({ failure: undefined, mutations: [] });
+      const published = await publish([{ ...release(false), body: reviewed }], "annotated");
+      expect(published.failure).toContain("publish a new version");
+      expect(published.mutations).toEqual([]);
     } finally {
       names.forEach((name, index) => writeFileSync(join(directory, name), original[index]!));
     }

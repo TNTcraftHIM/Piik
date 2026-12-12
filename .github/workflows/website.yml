@@ -52,16 +52,24 @@ jobs:
         with:
           path: build/site
           retention-days: 1
-      - name: Keep older runs from replacing the current website
+      - name: Match the current website to the public downloads
         id: current
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --no-tags origin main
-          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
             echo "Skipped an outdated website build. Run Website again for current main." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          major=$(node -p "require('./crates/core/development-version.json').major")
+          if [[ "$release" != "v$major."* ]]; then
+            echo "Kept the existing website. The downloads serve $release. Run Website after publishing v$major.x." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
       - uses: actions/deploy-pages@v4
         if: steps.current.outputs.deploy == 'true'
         id: deployment

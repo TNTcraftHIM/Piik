@@ -1,9 +1,27 @@
 import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 // Test-only UDP bridge. Both ICE descriptions point at it, so the recorded
 // packet counters prove the tested media path crossed the shaping boundary.
 export async function createPoolShaper() {
-    const left = createSocket('udp4'), right = createSocket('udp4');
-    await Promise.all([left, right].map(s => new Promise(r => s.bind(0, '127.0.0.1', r))));
+    const sockets = [];
+    async function bindSocket() {
+        const socket = createSocket('udp4');
+        sockets.push(socket);
+        socket.bind(0, '127.0.0.1');
+        await once(socket, 'listening');
+        return socket;
+    }
+    function closeSockets() {
+        return Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve))));
+    }
+    let left, right;
+    try {
+        left = await bindSocket();
+        right = await bindSocket();
+    } catch (error) {
+        await closeSockets();
+        throw error;
+    }
     let targetLeft = 0, targetRight = 0, rate = 0, next = 0, closed = false, timer = null;
     const queue = [];
     const counters = { forwardedBytes: 0, droppedBytes: 0, packets: 0, reverseBytes: 0, maxQueueBytes: 0 };
@@ -61,6 +79,6 @@ export async function createPoolShaper() {
         } },
         stats() { return { ...counters, queuedBytes, rate }; },
         async close() { closed = true; if (timer)
-            clearTimeout(timer); queue.length = 0; await Promise.all([left, right].map(s => new Promise(r => s.close(r)))); }
+            clearTimeout(timer); queue.length = 0; await closeSockets(); }
     };
 }

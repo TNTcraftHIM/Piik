@@ -24,7 +24,6 @@ button { font-family: inherit; cursor: pointer; touch-action: manipulation; }
 .pk-track { flex: 1; width: 100%; min-width: 24px; height: var(--control-compact-size); padding: 0; margin: 0 4px; accent-color: var(--action); cursor: pointer; }
 .pk-time { flex: none; margin-inline: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; }
 .pk-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--piik-dark-ink); font: 600 13px system-ui, sans-serif; opacity: .8; }
-:host([controls="none"]) .pk-bar { display: none; }
 :host(:not([data-playing]):not([data-ended])) .pk-bar { opacity: 1; pointer-events: auto; transform: none; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .pk-status { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; padding: 10px 14px; background: var(--paper); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; border-radius: 12px; }
@@ -68,7 +67,12 @@ export class PiikPromo extends HTMLElement {
     this.$('.pk-cover').onclick = event => { if (event.target === event.currentTarget) void this.play(); };
     this.$('.pk-pp').onclick = () => this.playing ? this.pause() : void this.play();
     this.$('.pk-snd').onclick = () => { this.muted = !this.muted; };
-    this.$('.pk-lang').onclick = () => this.setAttribute('lang', this.lang2() === 'zh' ? 'en' : 'zh');
+    this.$('.pk-lang').onclick = () => {
+      const lang = this.lang2() === 'zh' ? 'en' : 'zh-CN';
+      if (this.dispatchEvent(new CustomEvent('languagechange', { detail: lang, cancelable: true }))) {
+        this.setAttribute('lang', lang === 'zh-CN' ? 'zh' : 'en');
+      }
+    };
     this.$('.pk-track').oninput = event => this.seek(Number(event.target.value));
     this.$('.pk-fs').onclick = async () => {
       try {
@@ -109,7 +113,7 @@ export class PiikPromo extends HTMLElement {
     this.addEventListener('pointerleave', event => {
       if (event.pointerType !== 'touch') this.hideControls();
     }, options);
-    this._motion.addEventListener('change', () => { if (this._motion.matches) this.pause(); }, options);
+    this._motion.addEventListener('change', () => this.syncEndingMotion(), options);
     this._ro = new ResizeObserver(() => this.fit());
     this._ro.observe(this);
     // A player loads on entry and pauses on exit; resuming always belongs to the visitor.
@@ -150,6 +154,16 @@ export class PiikPromo extends HTMLElement {
   get duration() { return this.film?.duration || 0; }
   get currentTime() { return this.playing ? Math.min(this.duration, this.audio.currentTime) : this.t; }
   set currentTime(value) { this.seek(value); }
+  get reducedMotion() { return this._motion.matches || this._reducedMotion === true; }
+  set reducedMotion(value) {
+    this._reducedMotion = value;
+    this.syncEndingMotion();
+  }
+  syncEndingMotion() {
+    this.film?.stage.toggleAttribute('data-ending-idle',
+      this.hasAttribute('data-ended') && !this.playing && this.isConnected &&
+      this._inView && !document.hidden && !this.reducedMotion);
+  }
   get muted() { return this.audio.muted; }
   set muted(value) { this.audio.muted = !!value; this.sync(); }
   showControls() {
@@ -177,7 +191,7 @@ export class PiikPromo extends HTMLElement {
     const heldEnd = this.meta?.holdEnd && this.duration && this.t >= this.duration;
     this.toggleAttribute('data-ended', !!heldEnd);
     this.$('.pk-cover').hidden = this.playing || !!this._loading || heldEnd;
-    this.film?.stage.toggleAttribute('data-ending-idle', !!heldEnd && !this.playing && this.isConnected && this._inView && !document.hidden);
+    this.syncEndingMotion();
     this.$('.pk-track').disabled = !this.film;
     this.$('.pk-track').max = String(this.duration);
     this.$('.pk-track').value = String(this.currentTime);
@@ -264,7 +278,6 @@ export class PiikPromo extends HTMLElement {
     void loading.then(film => {
       if (!film || !current() || request !== this._request) return;
       if (resume) void this.play();
-      else if (position === null && this.hasAttribute('autoplay') && !this._motion.matches) { this.muted = true; void this.play(); }
     });
     return loading;
   }
@@ -308,7 +321,10 @@ export class PiikPromo extends HTMLElement {
   pause() {
     const was = this.playing;
     if (this._selection) this._selection.resume = false;
-    if (was) this.t = this.currentTime;
+    if (was) {
+      this.t = this.currentTime;
+      this.status('', '');
+    }
     this.playing = false;
     ++this._request;
     this.audio.pause();
@@ -328,7 +344,6 @@ export class PiikPromo extends HTMLElement {
   finish() {
     if (!this.film) return;
     this.pause();
-    if (this.hasAttribute('loop')) { this.seek(0); void this.play(); return; }
     this.t = this.duration;
     this.sync();
     this.draw();
@@ -353,7 +368,7 @@ export class PiikPromo extends HTMLElement {
     if (!this.film) return;
     const t = this.currentTime;
     // The cover is a rendered frame, independent of the actual playback clock.
-    const frame = this._poster ? Number(this.getAttribute('poster') ?? this.meta.poster ?? 0) : t;
+    const frame = this._poster ? Number(this.meta.poster ?? 0) : t;
     this.film.render(Math.min(this.duration - 1e-3, Math.max(0, Number.isFinite(frame) ? frame : 0)));
     this.$('.pk-track').value = String(t);
     const value = fmt(t) + ' / ' + fmt(this.duration);
@@ -365,10 +380,3 @@ export class PiikPromo extends HTMLElement {
   }
 }
 if (!customElements.get('piik-promo')) customElements.define('piik-promo', PiikPromo);
-
-export function mount(container, opts = {}) {
-  const element = document.createElement('piik-promo');
-  for (const [key, value] of Object.entries(opts)) if (value !== false && value != null) element.setAttribute(key, value === true ? '' : value);
-  container.appendChild(element);
-  return element;
-}

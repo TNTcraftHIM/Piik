@@ -1,10 +1,9 @@
 // Film A · Act 2 — the three-step Piik flow: pick a source → copy the invite (calling card) → friends open it in a browser.
-import { h, s, T, ST, O, kf, tw, prog, E, clamp, lerp, rng, noise, shake, show, pulse } from '../../engine/core.js';
-import { C, CAST, mascot, person, icon, burst, focusLines, streaks, halftone, stripes } from '../../engine/art.js';
+import { h, s, T, O, kf, prog, E, lerp, shake, show, pulse } from '../../engine/core.js';
+import { C, CAST, person, icon, burst, focusLines, halftone } from '../../engine/art.js';
 import { ransom, ransomPop } from '../../engine/type.js';
 import { screen, stamp, snap, cursor, callingCard, browser, row, inRow } from './kit.js';
 import { game } from './game.js';
-import { FACE } from './strings.js';
 
 const GRID = 'linear-gradient(rgba(246,242,232,.045) 2px, transparent 2px) 0 0 / 80px 80px, linear-gradient(90deg, rgba(246,242,232,.045) 2px, transparent 2px) 0 0 / 80px 80px';
 
@@ -18,15 +17,13 @@ function header(parent, { n, title, sub, dark = true, lang = 'zh' }) {
   const te = h('div', { class: 'abs hud nowrap', text: sub }, el);
   Object.assign(te.style, { left: '366px', top: '206px', font: '600 28px/1 "Barlow Condensed"', letterSpacing: '.24em', color: dark ? C.yellow : C.ink2 });
   const bar = h('div', { class: 'abs' }, el);
-  Object.assign(bar.style, { left: '366px', top: '196px', width: '120px', height: '6px', background: C.red });
+  Object.assign(bar.style, { left: '366px', top: '256px', width: '120px', height: '6px', background: C.red, transformOrigin: '0 50%' });
   return (t, t0) => {
     const p = E.outExpo(prog(t0, t0 + 0.3, t));
     T(num, { x: (1 - p) * -260, o: p });
     T(tz, { x: (1 - p) * 180, o: prog(t0 + 0.04, t0 + 0.14, t) });
     T(te, { x: (1 - E.outExpo(prog(t0 + 0.08, t0 + 0.38, t))) * 220, o: prog(t0 + 0.08, t0 + 0.2, t) });
     bar.style.transform = `scaleX(${E.outExpo(prog(t0 + 0.1, t0 + 0.4, t))})`;
-    bar.style.transformOrigin = '0 50%';
-    bar.style.top = '256px';
   };
 }
 

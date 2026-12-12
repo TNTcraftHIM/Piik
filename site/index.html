@@ -6,21 +6,47 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Free, open-source screen sharing for private live streams with friends. Share games, watch movies together, or self-host Piik. Viewers join in a browser."
+      content="Your own online living room — free, open-source screen sharing, room voice, chat, watch-together &amp; co-play in a browser."
     />
-    <meta name="theme-color" content="#f4f3ef" />
-    <title>Piik — Free, open-source screen sharing</title>
+    <meta name="theme-color" content="#f3f5f8" />
+    <title>Piik — Your own online living room for voice &amp; screen sharing</title>
     <link rel="canonical" href="https://piik.tv/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Piik" />
+    <meta property="og:title" content="Piik — Your own online living room for voice &amp; screen sharing" />
+    <meta
+      property="og:description"
+      content="Your own online living room — free, open-source screen sharing, room voice, chat, watch-together &amp; co-play in a browser."
+    />
+    <meta property="og:url" content="https://piik.tv/" />
+    <meta property="og:image" content="https://piik.tv/assets/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Piik — Share the good stuff. A room owner shares an RPG while three friends watch from the sofa."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Piik — Your own online living room for voice &amp; screen sharing" />
+    <meta
+      name="twitter:description"
+      content="Your own online living room — free, open-source screen sharing, room voice, chat, watch-together &amp; co-play in a browser."
+    />
+    <meta name="twitter:image" content="https://piik.tv/assets/og-card.png" />
     <link rel="icon" href="./favicon.ico" />
     <link rel="icon" href="./assets/favicon.png" type="image/png" sizes="96x96" />
     <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" sizes="180x180" />
     <script>
       (() => {
         let theme = new URLSearchParams(location.search).get('theme');
         if (theme !== 'system' && theme !== 'light' && theme !== 'dark') {
           try { theme = localStorage.getItem('piik:ui-theme'); } catch {}
         }
-        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        const meta = dark && document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = '#242a34';
       })();
     </script>
     <link rel="stylesheet" href="./styles.css" />
@@ -31,11 +57,11 @@
     <a class="skip-link" href="#main"><span lang="en">Skip to content</span><span lang="zh-CN">跳到正文</span></a>
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <symbol id="tv-mark" viewBox="0 0 32 32">
-        <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m11 4 5 4 5-4" />
-          <rect x="4" y="8" width="24" height="18" rx="4" />
-          <circle cx="11.5" cy="16.5" r="1.25" fill="currentColor" stroke="none" />
-          <path d="M19 17c1.5-1.8 3.2-1.8 4.7 0M10 29l2-3m10 3-2-3" />
+        <g fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.4 3.6 16 7.8 21.6 3.6" />
+          <rect x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4" />
+          <circle cx="11.4" cy="17.5" r="1.85" fill="currentColor" stroke="none" />
+          <path d="M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0M9.8 29.2 12 26m10.2 3.2L20 26" />
         </g>
       </symbol>
       <symbol id="download-mark" viewBox="0 0 24 24">
@@ -57,7 +83,7 @@
         <a href="#demo"><span lang="en">Use online</span><span lang="zh-CN">在线使用</span></a>
         <a href="#faq"><span lang="en">FAQ</span><span lang="zh-CN">常见问题</span></a>
         <a href="#download"><span lang="en">Download</span><span lang="zh-CN">下载</span></a>
-        <a href="./docs/?lang=en" data-doc-page=""><span lang="en">Documentation</span><span lang="zh-CN">文档中心</span></a>
+        <a href="./docs/?lang=en" data-doc-page=""><span lang="en">Docs</span><span lang="zh-CN">文档</span></a>
       </nav>
       <div class="preferences" hidden>
         <span id="language" class="lr-lang" role="group" aria-label="Language">
@@ -74,16 +100,16 @@
       <section class="hero wrap" aria-labelledby="hero-title">
         <div class="hero-copy">
           <p class="eyebrow">
-            <span class="status-dot" aria-hidden="true"></span><span lang="en">Free, open-source screen sharing</span
-            ><span lang="zh-CN">免费开源的屏幕共享</span>
+            <span class="status-dot" aria-hidden="true"></span><span lang="en">Your own online living room</span
+            ><span lang="zh-CN">属于你的线上客厅</span>
           </p>
           <h1 id="hero-title">
             <span lang="en">Share the<br /><span class="highlight">good stuff.</span></span
-            ><span lang="zh-CN">来，看点<br /><span class="highlight">好康的。</span></span>
+            ><span lang="zh-CN">来，看点<br /><span class="highlight">好康的</span>。</span>
           </h1>
           <p class="hero-description">
-            <span lang="en">A great play. A movie night. Photos from your trip.<br />Share your screen and invite your friends.</span
-            ><span lang="zh-CN">游戏高光、周末电影、旅行照片。<br />开个房间，叫朋友来一起看。</span>
+            <span lang="en">A great play. A movie night. Photos from your trip.<br />Free, open-source, self-hosted screen sharing, room voice &amp; co-play.</span
+            ><span lang="zh-CN">游戏高光、周末电影、旅行照片。<br />免费开源、可自托管的屏幕共享、房间语音与多人同乐。</span>
           </p>
           <div class="hero-actions">
             <a class="lr-btn is-primary button" href="#download"
@@ -95,10 +121,10 @@
             >
           </div>
           <p class="hero-note">
-            <span lang="en">One host and up to 20 friends. Watch without installing anything.</span
-            ><span lang="zh-CN">一位房主，最多 20 位朋友。观看无须安装。</span>
+            <span lang="en">Watch screens, talk, chat, and play together in persistent rooms. No accounts, no installs — send a link, join in any browser.</span
+            ><span lang="zh-CN">看画面、开麦聊、一起玩，常驻房间随时回来。免注册、免安装，发个链接，浏览器点开即进。</span>
           </p>
-          <div class="film-actions">
+          <div class="film-actions" hidden>
             <a class="film-link" href="./film/" data-film-link>
               <span class="film-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 9 6-9 6Z" fill="currentColor" /></svg></span>
               <span lang="en">A little film about Piik</span><span lang="zh-CN">用一支短片，认识 Piik</span>
@@ -113,7 +139,7 @@
             width="900"
             height="590"
             fetchpriority="high"
-            alt="A host with a small gold crown shares an RPG, a drawing, travel photos and an animated film. Three friends watch from the sofa."
+            alt="A room owner with a small gold crown shares an RPG, a drawing, travel photos and an animated film. Three friends watch from the sofa."
           />
           <div class="scene-caption">
             <span class="caption-line"></span>
@@ -135,7 +161,7 @@
               <span lang="en"
                 ><span class="phrase">Pick a screen.</span> <span class="phrase">Send a link.</span>
                 <span class="phrase">Watch together.</span></span
-              ><span lang="zh-CN"><span class="phrase">选好画面，</span><span class="phrase">发个邀请。</span></span>
+              ><span lang="zh-CN"><span class="phrase">选好画面，</span><span class="phrase">发个邀请，</span><span class="phrase">沙发上见。</span></span>
             </h2>
           </div>
           <ol class="steps">
@@ -168,8 +194,8 @@
               <p class="step-number">01 <span aria-hidden="true">/</span></p>
               <h3><span lang="en">Choose what to share.</span><span lang="zh-CN">选好画面。</span></h3>
               <p>
-                <span lang="en">Your whole screen or just one window.<br />You choose what to let people see.</span
-                ><span lang="zh-CN">整个屏幕，或只分享一个窗口。<br />分享哪些内容，由你决定。</span>
+                <span lang="en">A whole screen, one window, a webpage video or OBS.<br />Several friends can share in the same room.</span
+                ><span lang="zh-CN">整个屏幕、单个窗口、网页视频或 OBS。<br />同一房间里，多位朋友也能同时分享。</span>
               </p>
             </li>
             <li>
@@ -208,7 +234,7 @@
               <h3><span lang="en">Send a link.</span><span lang="zh-CN">发个邀请。</span></h3>
               <p>
                 <span lang="en">Drop the room link in your group chat.<br />Your friends open it in a browser.</span
-                ><span lang="zh-CN">把邀请链接发给朋友。<br />对方用浏览器打开，就能加入。</span>
+                ><span lang="zh-CN">把房间链接发给朋友。<br />对方用浏览器打开，就能加入。</span>
               </p>
             </li>
             <li>
@@ -242,8 +268,8 @@
               <p class="step-number">03 <span aria-hidden="true">/</span></p>
               <h3><span lang="en">Watch together.</span><span lang="zh-CN">沙发上见。</span></h3>
               <p>
-                <span lang="en">Watch, chat and send reactions.<br />Join room voice to talk along.</span
-                ><span lang="zh-CN">边看边聊，送个表情。<br />也能开麦，一起聊出声。</span>
+                <span lang="en">Watch, chat, share files and send reactions.<br />Join room voice or play together with remote control.</span
+                ><span lang="zh-CN">边看边聊、传文件、发表情。<br />随时加入房间语音，也能开启远程控制一起玩。</span>
               </p>
             </li>
           </ol>
@@ -258,17 +284,17 @@
           </h2>
           <p>
             <span lang="en"
-              >Download the App to start sharing, or open <a href="https://demo.piik.tv">Piik online</a> and use it right in your browser.</span
+              >Download Piik App to host your own channel, or open <a href="https://demo.piik.tv">Piik online</a> right in your browser.</span
             ><span lang="zh-CN"
-              >下载 Piik App，开始分享；也可以直接打开<a href="https://demo.piik.tv">在线版</a>，用浏览器开房间。</span
+              >下载 Piik App 托管自己的频道；也可以直接打开<a href="https://demo.piik.tv">在线版</a>，在浏览器里体验。</span
             >
           </p>
         </div>
         <nav class="guide-links" aria-label="Guides">
           <a href="#demo"><span lang="en">Use online</span><span lang="zh-CN">在线版</span></a
           ><a href="#guide-app"><span lang="en">Piik App</span><span lang="zh-CN">Piik App</span></a
-          ><a href="#guide-web"><span lang="en">Existing site</span><span lang="zh-CN">已有站点</span></a
-          ><a href="#watch"><span lang="en">Join as a viewer</span><span lang="zh-CN">加入房间</span></a>
+          ><a href="#guide-web"><span lang="en">Existing channel</span><span lang="zh-CN">已有频道</span></a
+          ><a href="#watch"><span lang="en">Join a room</span><span lang="zh-CN">加入房间</span></a>
         </nav>
         <div class="guides">
           <details class="guide" id="demo" open>
@@ -278,7 +304,7 @@
                 ><span lang="en">Share online</span><span lang="zh-CN">直接在线分享</span
                 ><small
                   ><span lang="en">Open in your browser and start sharing</span
-                  ><span lang="zh-CN">打开浏览器就能开房间、发邀请</span></small
+                  ><span lang="zh-CN">打开浏览器就能建房、发邀请</span></small
                 ></span
               >
             </summary>
@@ -291,66 +317,64 @@
                   >
                   <p>
                     <span lang="en"
-                      >Visit <a href="https://demo.piik.tv">demo.piik.tv</a> on a computer or phone.
-                      </span
+                      >Visit <a href="https://demo.piik.tv">demo.piik.tv</a> on a computer or phone, then open or create a room.</span
                     ><span lang="zh-CN"
-                      >用电脑或手机浏览器打开 <a href="https://demo.piik.tv">demo.piik.tv</a>。
-                      </span
+                      >用电脑或手机浏览器打开 <a href="https://demo.piik.tv">demo.piik.tv</a>，进入或创建一间房间。</span
                     >
                   </p>
                 </li>
                 <li>
                   <strong
-                    ><span lang="en">Share a screen and copy its invitation.</span
-                    ><span lang="zh-CN">分享画面，复制邀请。</span></strong
+                    ><span lang="en">Share a screen and copy the room link.</span
+                    ><span lang="zh-CN">分享画面，复制房间链接。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >Select <strong>Start sharing</strong>. On a computer, use <strong>Browser</strong> to choose a screen, window or tab.
+                      >Select <strong>Start sharing</strong>. Under <strong>Browser</strong>, share a screen, window or tab on a computer, or choose <strong>Watch together</strong> for a webpage video.
                       You can also choose <strong>Camera</strong> on a supported computer or phone browser.
-                      Once the preview appears, select <strong>Copy</strong> under <strong>Admission</strong>.</span
+                      Open the <a href="./docs/getting-started.html#invite-friends">invitation beside the room title</a> and select <strong>Copy room link</strong>.</span
                     ><span lang="zh-CN"
-                      >点击<strong>开始分享</strong>。电脑上可通过<strong>浏览器</strong>选择屏幕、窗口或标签页；
-                      电脑和手机也可选择<strong>摄像头</strong>（需浏览器支持）。预览出现后，在<strong>准入方式</strong>下点击<strong>复制</strong>。</span
+                      >点击<strong>开始分享</strong>。电脑上可在<strong>浏览器</strong>下选择共享画面（屏幕、窗口或标签页）或<strong>同步观看</strong>网页视频；
+                      电脑和手机也可选择<strong>摄像头</strong>（需浏览器支持）。打开<a href="./docs/zh/getting-started.html#invite-friends">房间标题旁的邀请按钮</a>，点击<strong>复制房间链接</strong>。</span
                     >
                   </p>
                 </li>
                 <li>
                   <strong
-                    ><span lang="en">Send the invitation to your friends.</span
-                    ><span lang="zh-CN">把邀请发给朋友。</span></strong
+                    ><span lang="en">Send the room link to your friends.</span
+                    ><span lang="zh-CN">把房间链接发给朋友。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >Friends can open the link on a phone or computer. Select <strong>Play</strong> if playback does not start automatically.</span
+                      >Friends open the link on a phone or computer and select <strong>Watch</strong> beside any shared picture. If the browser pauses playback, select <strong>Play on this device</strong>. Several people can share in the same room at once.</span
                     ><span lang="zh-CN"
-                      >朋友用手机或电脑打开链接即可观看。如果没有自动播放，点击<strong>播放</strong>。</span
+                      >朋友用手机或电脑打开链接，在想看的画面旁点击<strong>观看</strong>。如果浏览器暂停了播放，点击<strong>在本机播放</strong>。同一房间里，多位朋友可以同时分享。</span
                     >
                   </p>
                 </li>
                 <li>
-                  <strong><span lang="en">End your share.</span><span lang="zh-CN">结束分享。</span></strong>
+                  <strong><span lang="en">Stop sharing when you are done.</span><span lang="zh-CN">结束自己的分享。</span></strong>
                   <p>
                     <span lang="en"
-                      >When you are finished, select <strong>Stop sharing</strong> on the host page.</span
-                    ><span lang="zh-CN">结束时，在房主页面点击<strong>停止分享</strong>。</span>
+                      >When you are finished, select <strong>Stop sharing</strong> on your picture. Chat, room voice and other friends’ shares keep going.</span
+                    ><span lang="zh-CN">结束时，在自己的画面上点击<strong>停止分享</strong>。聊天、房间语音和其他朋友的分享都会继续。</span>
                   </p>
                 </li>
               </ol>
               <aside class="guide-note">
-                <h3><span lang="en">About this online site</span><span lang="zh-CN">在线版说明</span></h3>
+                <h3><span lang="en">About Piik online</span><span lang="zh-CN">在线版说明</span></h3>
                 <p id="demo-status">
                   <span lang="en"
-                    >This site uses direct device-to-device connections (P2P), with media forwarding disabled.
-                    Restrictive networks may open the page but block the video.</span
+                    >This public channel uses P2P media and STUN for address discovery, with server forwarding disabled.
+                    Restrictive networks may open the page but block video, voice or files.</span
                   ><span lang="zh-CN"
-                    >在线版仅使用设备间直连（P2P），未启用媒体转发。
-                    在受限网络下，可能出现页面能打开、画面无法连接的情况。</span
+                    >在线版频道仅使用 P2P 媒体连接，由 STUN 发现地址，未启用服务器转发。
+                    在受限网络下，可能出现页面能打开、画面或语音连不上的情况。</span
                   >
                 </p>
                 <p>
-                  <span lang="en">Self-hosted Piik sites can <a href="./docs/self-hosting.html#optional-media-fallback">enable media forwarding (SFU)</a> as a fallback when a direct connection cannot be established.</span
-                  ><span lang="zh-CN">自行部署的 Piik 站点可以<a href="./docs/zh/self-hosting.html#optional-media-fallback">启用媒体转发（SFU）</a>，为直连失败提供兜底。</span>
+                  <span lang="en">Self-hosted Piik channels can <a href="./docs/network.html?lang=en#campus-networks-and-strict-nat">offer server forwarding</a> as a fallback when a direct connection cannot be established.</span
+                  ><span lang="zh-CN">自行部署的 Piik 频道可以<a href="./docs/zh/network.html#campus-networks-and-strict-nat">启用服务器转发</a>，在直连不通时提供兜底。</span>
                 </p>
                 <a class="lr-btn button download-button" href="https://demo.piik.tv" aria-describedby="demo-status"
                   ><span lang="en">Use Piik online</span><span lang="zh-CN">直接在线使用</span
@@ -365,8 +389,8 @@
               ><span class="guide-heading"
                 ><span lang="en">Share with Piik App</span><span lang="zh-CN">用 Piik App 分享</span
                 ><small
-                  ><span lang="en">Download, open and create a room</span
-                  ><span lang="zh-CN">下载后直接开房间</span></small
+                  ><span lang="en">Host your own channel, rooms and native capture</span
+                  ><span lang="zh-CN">托管频道与房间，支持原生采集与远程控制</span></small
                 ></span
               >
             </summary>
@@ -378,8 +402,8 @@
                     ><span lang="zh-CN">下载 Piik App。</span></strong
                   >
                   <p>
-                    <span lang="en"><a href="#download">Download Piik App</a>. Extract the desktop package or install the Android APK. On iPhone or iPad, <a href="https://demo.piik.tv">open Piik in Safari</a>.</span
-                    ><span lang="zh-CN"><a href="#download">下载 Piik App</a>。电脑上解压后打开，安卓设备安装 APK。iPhone 或 iPad 请<a href="https://demo.piik.tv">用 Safari 打开在线版</a>。</span>
+                    <span lang="en"><a href="#download">Download Piik App for your device</a>. On computers, extract the entire download. On Android, install the APK.</span
+                    ><span lang="zh-CN"><a href="#download">下载适合你设备的 Piik App</a>。电脑上解压整个下载包，Android 安装 APK 后打开。</span>
                   </p>
                   <dl class="launch-files">
                     <div>
@@ -395,21 +419,20 @@
                       <dd><span lang="en">Run </span><span lang="zh-CN">运行 </span><code>./piik-app</code></dd>
                     </div>
                     <div>
-                      <dt><span lang="en">Mobile</span><span lang="zh-CN">手机／平板</span></dt>
-                      <dd><span lang="en">Open Piik after installation</span><span lang="zh-CN">安装后打开 Piik</span></dd>
+                      <dt>Android</dt>
+                      <dd><span lang="en">Open Piik App after installation</span><span lang="zh-CN">安装后打开 Piik App</span></dd>
                     </div>
                   </dl>
                 </li>
                 <li>
                   <strong
-                    ><span lang="en">Choose Public invite, then Open Piik.</span
-                    ><span lang="zh-CN">选择「公网邀请」，点击「进入 Piik」。</span></strong
+                    ><span lang="en">Start your channel and create your first room.</span
+                    ><span lang="zh-CN">启动频道，创建第一间房间。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >The launcher opens in your system browser. Public invite creates a temporary Internet address
-                      for friends outside your network. Choose Local room for the same network; to use an existing site, see guide 03.</span
-                    ><span lang="zh-CN">启动页会在系统浏览器里打开。「公网邀请」会生成临时公网地址，方便不在同一网络的朋友加入。同一局域网可选「本地房间」；搭配已有站点使用见教程 03。</span>
+                      >In Piik App, select <strong>Start</strong>, then select <strong>Create your first room</strong>. Piik opens the room’s invitation right away—select <strong>Copy room link</strong> when the link appears. To switch between <strong>Public address</strong> and <strong>Local network</strong> first, select <strong>Change settings</strong> on the launcher, then <strong>Open Piik</strong>.</span
+                    ><span lang="zh-CN">在 Piik App 中点击<strong>启动</strong>，再点击<strong>创建第一间房间</strong>。Piik 会自动打开邀请窗口，链接出现后点击<strong>复制房间链接</strong>。想先切换<strong>公网地址</strong>或<strong>局域网使用</strong>，可在启动页点击<strong>修改设置</strong>，选好后点击<strong>进入 Piik</strong>。</span>
                   </p>
                 </li>
                 <li>
@@ -419,71 +442,67 @@
                   >
                   <p>
                     <span lang="en"
-                      >Choose <strong>Browser</strong>, <strong>Camera</strong>, <strong>Apps / Windows</strong> or
-                      <strong>Screens</strong> where available. Select the picture and audio you want to share.</span
+                      >In the room, select <strong>Start sharing</strong>. Choose <strong>Apps / Windows</strong>, <strong>Screens</strong>, <strong>Browser</strong> (screen share or <strong>Watch together</strong>), <strong>Camera</strong> or <strong>OBS</strong> where available, and include sound if offered.</span
                     ><span lang="zh-CN"
-                      >按可用选项选择<strong>浏览器</strong>、<strong>摄像头</strong>、<strong>程序 / 窗口</strong
-                      >或<strong>屏幕</strong>，再选择具体画面和声音。</span
+                      >在房间里点击<strong>开始分享</strong>，按可用选项选择<strong>程序 / 窗口</strong>、<strong>屏幕</strong>、<strong>浏览器</strong>（共享画面或<strong>同步观看</strong>）、<strong>摄像头</strong>或 <strong>OBS</strong>，需要时一并开启声音。</span
                     >
                   </p>
                 </li>
                 <li>
                   <strong
-                    ><span lang="en">Copy the invitation and keep the App open.</span
-                    ><span lang="zh-CN">复制邀请，并保持 App 运行。</span></strong
+                    ><span lang="en">Send the link and keep Piik App open.</span
+                    ><span lang="zh-CN">发给朋友，并保持 Piik App 运行。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >Check the preview and select <strong>Copy</strong> under <strong>Admission</strong>. Keep both the App and sharing tab
-                      open until you finish.</span
+                      >Send the room link or QR code to your friends. Keep Piik App open while people are in the room; your rooms and chat history stay saved when you start it again. If an old temporary link stops working after a restart, send a fresh room link.</span
                     ><span lang="zh-CN"
-                      >确认预览后在<strong>准入方式</strong>下点击<strong>复制</strong>。分享期间保持 App
-                      和分享标签页打开，结束时点击<strong>停止分享</strong>。</span
+                      >把房间链接或二维码发给朋友。朋友在房间里时请保持 Piik App 打开；再次启动后，你的房间和聊天记录仍在。如果重启后旧临时链接失效，发给朋友新的房间链接即可。</span
                     >
                   </p>
                 </li>
               </ol>
               <aside class="guide-note">
-                <h3><span lang="en">Which mode should I use?</span><span lang="zh-CN">模式怎么选？</span></h3>
+                <h3><span lang="en">Which App mode should I use?</span><span lang="zh-CN">App 模式怎么选？</span></h3>
                 <dl class="modes">
                   <div>
-                    <dt><span lang="en">Local room</span><span lang="zh-CN">本地房间</span></dt>
+                    <dt><span lang="en">Local network</span><span lang="zh-CN">局域网使用</span></dt>
                     <dd>
-                      <span lang="en">For friends on the same Wi-Fi or local network, such as at home or in the office. If several local invitation addresses appear, choose the network your friends use.</span
-                      ><span lang="zh-CN">适合同一 Wi-Fi 或局域网里的朋友，比如同屋或同办公室。出现多个局域网邀请地址时，选择与朋友相同的网络。</span>
+                      <span lang="en">For friends on the same Wi-Fi, LAN or virtual LAN. If several addresses appear, choose the one your friends can reach.</span
+                      ><span lang="zh-CN">适合同一 Wi-Fi、局域网或虚拟局域网里的朋友。列出多个地址时，选择朋友能访问的那个。</span>
                     </dd>
                   </div>
                   <div>
-                    <dt><span lang="en">Public invite</span><span lang="zh-CN">公网邀请</span></dt>
+                    <dt><span lang="en">Public address</span><span lang="zh-CN">公网地址</span></dt>
                     <dd>
                       <span lang="en"
-                        >For friends on another network, even in another city. Send them a temporary invitation and keep the App running. Closing it ends the room and invitation.</span
-                      ><span lang="zh-CN">朋友在外地、和你不在同一网络时，用临时公网邀请加入。分享期间保持 App 运行，退出后房间和邀请失效。</span>
+                        >Choose <strong>Automatic</strong> for a temporary Internet address that friends on other networks can open, or <strong>Existing address</strong> if you already have your own domain and reverse proxy.</span
+                      ><span lang="zh-CN">选择<strong>自动生成</strong>可为频道准备临时公网地址，方便异地朋友加入；已有域名和反向代理时，可选择<strong>使用已有地址</strong>。</span>
                     </dd>
                   </div>
                 </dl>
                 <p>
-                  <span lang="en">Already have a Piik site? Keep the App running and <a href="#guide-web">connect from the site</a>.</span>
-                  <span lang="zh-CN">已有 Piik 站点？保持 App 运行，<a href="#guide-web">从站点连接即可</a>。</span>
+                  <span lang="en">Already have a Piik channel? Keep the App running and <a href="#guide-web">connect from that channel</a>.</span>
+                  <span lang="zh-CN">已有 Piik 频道？保持 App 运行，<a href="#guide-web">从频道页面连接即可</a>。</span>
                 </p>
                 <p>
                   <span lang="en"
-                    >Public invite relies on P2P media connections, without a media-server fallback. Some networks may
-                    open the page but fail to receive video.</span
+                    >Automatic public addresses rely on P2P media connections without server forwarding. Some networks may
+                    open the page but block video, voice or file transfers.</span
                   ><span lang="zh-CN"
-                    >公网邀请依赖 P2P
-                    媒体连接，不提供媒体服务器转发兜底；部分网络可能出现网页能打开、画面无法连接的情况。</span
+                    >自动公网地址依赖 P2P
+                    媒体连接，没有服务器转发兜底；部分网络可能出现网页能打开，但画面、语音或文件连不上的情况。</span
                   >
                 </p>
                 <p>
                   <span lang="en"
                     >Physical-device coverage for the macOS and Linux apps is still limited. Test reports are welcome on
                     <a href="https://github.com/TNTcraftHIM/Piik/issues">GitHub Issues</a>.
-                    On macOS, native capture requires macOS 13+. On Linux, it needs <a href="https://github.com/TNTcraftHIM/Piik/blob/main/native/capture/linux/README.md">additional system components</a>. Browser capture is also available.</span
+                    On macOS, native capture requires macOS 13+. On Linux, it needs <a href="https://github.com/TNTcraftHIM/Piik/blob/main/crates/native/README.md">additional system components</a>. Browser capture is also available.</span
                   ><span lang="zh-CN"
                     >macOS 和 Linux 版 Piik App 仍需更多实机测试，欢迎有设备的朋友试用并在
                     <a href="https://github.com/TNTcraftHIM/Piik/issues">GitHub Issues</a> 反馈。
-                    macOS 原生采集需要 macOS 13 及以上；Linux 原生采集需要<a href="https://github.com/TNTcraftHIM/Piik/blob/main/native/capture/linux/README.md">额外系统组件</a>。也可以用浏览器采集。</span
+                    macOS 原生采集需要 macOS 13 及以上；Linux 原生采集需要<a href="https://github.com/TNTcraftHIM/Piik/blob/main/crates/native/README.md">额外系统组件</a>。也可以用浏览器采集。</span
                   >
                 </p>
                 <a href="./docs/getting-started.html#share-with-piik-app" lang="en">Full App guide<span aria-hidden="true">&nbsp;↗</span></a>
@@ -495,7 +514,7 @@
             <summary>
               <span class="guide-number">03</span
               ><span class="guide-heading"
-                ><span lang="en">Use your group's Piik site</span><span lang="zh-CN">使用已有的 Piik 站点</span
+                ><span lang="en">Use your group’s Piik channel</span><span lang="zh-CN">使用已有的 Piik 频道</span
                 ><small
                   ><span lang="en">Open in a browser, or connect with Piik App</span
                   ><span lang="zh-CN">浏览器直接用，也能搭配 Piik App</span></small
@@ -506,82 +525,79 @@
               <ol class="guide-steps">
                 <li>
                   <strong
-                    ><span lang="en">Get a Piik site address.</span
-                    ><span lang="zh-CN">准备一个站点地址。</span></strong
+                    ><span lang="en">Open your channel address.</span
+                    ><span lang="zh-CN">打开频道地址。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >A Piik site runs on a server set up by you or someone in your group.
-                      Use its address, or try the public site at <a href="https://demo.piik.tv">https://demo.piik.tv</a>.</span
-                    ><span lang="zh-CN">Piik 站点由你或朋友部署在服务器上。使用你们已有的地址，
-                      也可以先用公开站点 <a href="https://demo.piik.tv">https://demo.piik.tv</a>。</span>
+                      >A Piik channel runs on a server or App hosted by you or someone in your group.
+                      Open its address, or try the public channel at <a href="https://demo.piik.tv">https://demo.piik.tv</a>.</span
+                    ><span lang="zh-CN">Piik 频道由你或朋友部署在服务器或 App 上。打开你们已有的地址，
+                      也可以先试试公开频道 <a href="https://demo.piik.tv">https://demo.piik.tv</a>。</span>
                   </p>
                 </li>
                 <li>
                   <strong
-                    ><span lang="en">Connect Piik App to the site.</span><span lang="zh-CN">用 App 连接站点。</span></strong
+                    ><span lang="en">Connect Piik App to the channel (optional).</span><span lang="zh-CN">将 Piik App 连接到频道（可选）。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >Keep Piik App running and open the site in your browser. Click <strong>App</strong> at the top,
-                      check the address on the local confirmation page, then choose <strong>Allow access</strong>.
-                      Enter any site passphrase on the site itself.</span
+                      >Keep Piik App running and open the channel in your browser. Select <strong>App</strong> at the top right,
+                      open the approval page if prompted, check the web address, then select <strong>Allow access</strong>.</span
                     ><span lang="zh-CN"
-                      >保持 Piik App 运行，在浏览器打开站点，点击顶部的 <strong>App</strong>。
-                      在本机确认页核对网址，点击<strong>允许使用</strong>。如果站点要求口令，在站点页面输入。</span
+                      >保持 Piik App 运行，在浏览器打开频道，点击右上角的 <strong>App</strong>。
+                      按提示打开授权页，核对网页地址，点击<strong>允许使用</strong>。</span
                     >
                   </p>
                   <p>
-                    <span lang="en">The same browser remembers this connection. On later visits, keep the App running;
-                      the page reconnects when you choose what to share.
+                    <span lang="en">Access applies to that exact web address, and the browser reconnects automatically on later visits while the App is running.
                       Allow local-network access if your browser asks.</span>
-                    <span lang="zh-CN">同一浏览器会记住这次连接。之后保持 App 运行，直接访问站点，
-                      选择分享来源时会自动连接 App。
+                    <span lang="zh-CN">每个网页地址单独授权；之后保持 App 运行，再次访问频道时会自动连接。
                       浏览器询问本地网络权限时，请允许访问。</span>
                   </p>
                 </li>
                 <li>
                   <strong
-                    ><span lang="en">Share a picture and invite your friends.</span
-                    ><span lang="zh-CN">选好画面，把邀请发给朋友。</span></strong
+                    ><span lang="en">Enter a room, share and invite your friends.</span
+                    ><span lang="zh-CN">进入房间，分享画面并邀请朋友。</span></strong
                   >
                   <p>
                     <span lang="en"
-                      >Select <strong>Start sharing</strong> and choose a source. Check the preview, then
-                      select <strong>Copy</strong> under <strong>Admission</strong> and send the link to your friends. Keep the App and sharing tab open.</span
+                      >Select a room from <strong>Rooms</strong> (or create one if permitted), select <strong>Start sharing</strong> and pick a source.
+                      Open the invitation beside the room title to copy the room link.</span
                     ><span lang="zh-CN"
-                      >点击<strong>开始分享</strong>并选择来源，确认预览后，在<strong>准入方式</strong>下点击<strong>复制</strong>，再把链接发给朋友。
-                      分享期间保持 App 和分享标签页打开。</span
+                      >从<strong>房间</strong>列表进入一间房间（有权限时也可新建），点击<strong>开始分享</strong>并选择来源。
+                      打开房间标题旁的邀请按钮，即可复制房间链接。</span
                     >
                   </p>
                 </li>
               </ol>
               <aside class="guide-note">
-                <h3><span lang="en">App and site, together</span><span lang="zh-CN">App 与站点，搭配着用</span></h3>
+                <h3><span lang="en">App and channel, together</span><span lang="zh-CN">App 与频道，搭配着用</span></h3>
                 <p>
                   <span lang="en"
-                    >Use the App's window, screen and audio capture with your group's regular Piik address.
-                    Your friends can still watch in a browser.</span
+                    >Use the App’s native window, screen, audio, webpage video, OBS and remote-control features on your group’s regular Piik channel.
+                    Your friends still only need a browser.</span
                   ><span lang="zh-CN"
-                    >用上 App 的窗口、屏幕与声音采集，也保留站点的固定入口。朋友照样用浏览器观看。</span
+                    >在你们常用的固定频道里，用上 App 的原生窗口、屏幕、声音、网页视频、OBS 与远程控制能力。朋友照样只需浏览器就能加入。</span
                   >
                 </p>
                 <p>
-                  <span lang="en">With the site's media forwarding (SFU) enabled and the host's Privacy mode off,
-                    Piik can try this fallback when a direct connection is unavailable.
-                    <strong>demo.piik.tv is P2P-only; this fallback is not enabled there.</strong></span>
-                  <span lang="zh-CN">站点启用媒体转发（SFU）、房主关闭隐私模式后，直连不通时，Piik 会自动尝试这条备用路线。
-                    <strong>demo.piik.tv 仅使用 P2P，未开启 SFU 兜底。</strong></span>
+                  <span lang="en">When a self-hosted Piik Server offers forwarding and the room enables <strong>Use server forwarding</strong> under <strong>Room settings → Network</strong>,
+                    Piik can use it as a fallback if direct P2P cannot connect.
+                    <strong>demo.piik.tv is P2P-only; server forwarding is not enabled there.</strong></span>
+                  <span lang="zh-CN">当自建 Piik Server 提供转发服务，且房主在<strong>房间设置 → 网络</strong>中开启<strong>使用服务器转发</strong>后，直连不通时 Piik 会自动走这条备用路线。
+                    <strong>demo.piik.tv 仅使用 P2P，未开启服务器转发。</strong></span>
                 </p>
                 <p>
-                  <span lang="en">To share using just a browser, open the same site on a computer and select <strong>Start sharing</strong>.
+                  <span lang="en">To share using just a browser, open the channel on a computer and select <strong>Start sharing</strong>.
                     Available sources and audio depend on your browser and system.</span>
-                  <span lang="zh-CN">也可以直接用电脑浏览器打开同一站点，点击<strong>开始分享</strong>。
+                  <span lang="zh-CN">也可以直接用电脑浏览器打开同一频道，点击<strong>开始分享</strong>。
                     可选画面和声音取决于浏览器与系统。</span>
                 </p>
-                <a href="./docs/getting-started.html#share-from-an-existing-site" lang="en">How to share from an existing site<span aria-hidden="true">&nbsp;↗</span></a>
-                <a href="./docs/zh/getting-started.html#share-from-an-existing-site" lang="zh-CN">如何从已有站点分享<span aria-hidden="true">&nbsp;↗</span></a>
-                <a href="#docs"><span lang="en">Host a site of your own</span><span lang="zh-CN">部署自己的站点</span><span aria-hidden="true"> ↓</span></a>
+                <a href="./docs/getting-started.html#share-from-an-existing-site" lang="en">Full usage guide<span aria-hidden="true">&nbsp;↗</span></a>
+                <a href="./docs/zh/getting-started.html#share-from-an-existing-site" lang="zh-CN">完整使用指南<span aria-hidden="true">&nbsp;↗</span></a>
+                <a href="#docs"><span lang="en">Host a channel of your own</span><span lang="zh-CN">部署自己的频道</span><span aria-hidden="true"> ↓</span></a>
               </aside>
             </div>
           </details>
@@ -590,29 +606,28 @@
           <svg aria-hidden="true"><use href="#tv-mark" /></svg>
           <div>
             <h3 id="watch-title">
-              <span lang="en">Here to watch a friend?</span><span lang="zh-CN">来围观朋友的分享？</span>
+              <span lang="en">Here to join a friend’s room?</span><span lang="zh-CN">受邀加入朋友的房间？</span>
             </h3>
             <ol>
               <li>
-                <span lang="en">Open your friend’s invitation in a phone or computer browser.</span
-                ><span lang="zh-CN">用手机或电脑浏览器打开朋友发来的邀请链接。</span>
+                <span lang="en">Open your friend’s room link in a phone or computer browser.</span
+                ><span lang="zh-CN">用手机或电脑浏览器打开朋友发来的房间链接。</span>
               </li>
               <li>
-                <span lang="en">Wait for the picture. If playback does not start, select <strong>Play</strong>.</span
-                ><span lang="zh-CN">等待画面出现；如果没有自动播放，点击<strong>播放</strong>。</span>
+                <span lang="en">Select <strong>Watch</strong> beside any shared picture. If the browser pauses playback, select <strong>Play on this device</strong>.</span
+                ><span lang="zh-CN">在想看的画面旁点击<strong>观看</strong>。如果浏览器暂停了播放，点击<strong>在本机播放</strong>。</span>
               </li>
               <li>
                 <span lang="en"
-                  >Move the pointer over the video or tap it to show volume, fullscreen and other playback
-                  controls.</span
-                ><span lang="zh-CN">将鼠标移到画面上，或轻点画面，显示音量、全屏等播放控件。</span>
+                  >Chat in the room, select <strong>Join voice</strong> to talk along, or move over a picture to show volume, fullscreen and playback controls.</span
+                ><span lang="zh-CN">可以直接在聊天框发消息、点击<strong>加入语音</strong>说话，或在画面上调整音量、全屏和播放设置。</span>
               </li>
             </ol>
             <p>
               <span lang="en"
-                >Only have a four-digit room code? Ask your friend for the site address. Open it, select <strong>Join a room</strong> and enter the code. If the page asks for a passphrase or password, ask the host for it.</span
+                >Have a channel address? Open it and choose a room from <strong>Rooms</strong>. Enter the room password if asked.</span
               ><span lang="zh-CN"
-                >如果朋友只发了四位房间号，先请他发来站点网址。打开网址，选<strong>加入房间</strong>并输入房间号。如果页面要求密码，请向房主索取。</span
+                >收到的是频道地址？打开后从<strong>房间</strong>列表选一间。如果提示输入房间密码，向朋友索取即可。</span
               >
             </p>
           </div>
@@ -621,65 +636,138 @@
 
       <section class="faq-section wrap" id="faq" aria-labelledby="faq-title">
         <div class="faq-intro">
-          <div class="faq-heading">
-            <h2 id="faq-title"><span lang="en">Frequently asked questions</span><span lang="zh-CN">常见问题</span></h2>
-            <svg class="faq-tv" aria-hidden="true"><use href="#tv-mark" /></svg>
-          </div>
-          <nav class="faq-support" id="faq-help-title" aria-labelledby="faq-title">
-            <a href="./docs/?lang=en" data-doc-page="">
-              <template data-faq-glyph="book"></template>
-              <span>
-                <strong><span lang="en">Browse the documentation</span><span lang="zh-CN">查阅文档中心</span></strong>
-                <small lang="en">Learn how to share your screen, invite friends, and use remote control.</small>
-                <small lang="zh-CN">学习分享屏幕、邀请朋友和远程控制。</small>
-              </span>
-            </a>
-            <a href="./docs/troubleshooting.html?lang=en" data-doc-page="troubleshooting.html">
-              <template data-faq-glyph="help"></template>
-              <span>
-                <strong id="faq-support-title"><span lang="en">Troubleshoot a problem</span><span lang="zh-CN">查看疑难解答</span></strong>
-                <small lang="en">Fix invitations that won’t open, missing picture, or missing sound.</small>
-                <small lang="zh-CN">解决邀请打不开、没画面或没声音的问题。</small>
-              </span>
-            </a>
-          </nav>
+          <p class="eyebrow"><span lang="en">FAQ</span><span lang="zh-CN">常见问题</span></p>
+          <h2 id="faq-title">
+            <span lang="en">Good to know.</span><span lang="zh-CN">你可能<br />还想知道。</span>
+          </h2>
+          <svg class="faq-tv" aria-hidden="true"><use href="#tv-mark" /></svg>
         </div>
         <div class="questions">
-          <details id="faq-what">
-            <summary><span lang="en">How do I share my screen with friends?</span><span lang="zh-CN">怎么把我的屏幕分享给朋友？</span></summary>
-            <p lang="en">Open Piik online, select <strong>Start sharing</strong> and choose a window or your whole screen. Once you see your preview, send friends the invitation link. They can watch in their browser without installing the App or creating an account. <a href="./docs/getting-started.html?lang=en#share-your-screen-in-a-browser">Share your screen in a browser</a></p>
-            <p lang="zh-CN">打开 Piik 在线版，点<strong>开始分享</strong>，选一个窗口或整个屏幕。看到预览后，把邀请链接发给朋友。朋友用浏览器打开就能看，无需安装 App 或注册账号。<a href="./docs/zh/getting-started.html#share-your-screen-in-a-browser">用浏览器分享屏幕</a></p>
-          </details>
-          <details id="faq-platforms">
-            <summary><span lang="en">Which devices can I use?</span><span lang="zh-CN">哪些设备可以用 Piik？</span></summary>
-            <p lang="en">Friends can watch on a phone, tablet or computer. Piik App is available for Windows, macOS, Linux and Android. On iPhone and iPad, use Safari. Sharing the device screen requires iOS or iPadOS 27 or later, and game and video audio are unavailable during screen sharing. <a href="./docs/sharing.html?lang=en#iphone-and-ipad-screen-sharing">iPhone and iPad screen sharing</a></p>
-            <p lang="zh-CN">手机、平板和电脑都能用浏览器观看。Windows、macOS、Linux 和 Android 也有 Piik App。iPhone 和 iPad 用 Safari 观看。分享设备屏幕需要 iOS 或 iPadOS 27 及以上版本，分享时观众听不到游戏或视频的声音。<a href="./docs/zh/sharing.html#iphone-and-ipad-screen-sharing">iPhone 与 iPad 屏幕分享</a></p>
+          <details>
+            <summary>
+              <span lang="en">Which platforms are ready?</span><span lang="zh-CN">目前支持哪些平台？</span>
+            </summary>
+            <p>
+              <span lang="en"
+                >Piik App is available for Windows, macOS, Linux and Android. Friends can watch in a computer or phone browser.
+                Physical-device coverage for the macOS and Linux apps is still limited; if you have a device,
+                we'd welcome your test results and <a href="https://github.com/TNTcraftHIM/Piik/issues">feedback</a>.</span
+              ><span lang="zh-CN"
+                >Piik App 提供 Windows、macOS、Linux 和 Android 版本，朋友可使用电脑或手机浏览器观看。
+                macOS 和 Linux 版 Piik App 仍需更多实机测试，欢迎有设备的朋友试用并<a href="https://github.com/TNTcraftHIM/Piik/issues">反馈问题</a>。</span
+              >
+            </p>
           </details>
           <details id="faq-app">
-            <summary><span lang="en">When would I use the App instead of the browser?</span><span lang="zh-CN">有了在线版，什么时候需要 App？</span></summary>
-            <p lang="en">You can share, watch, chat and talk in a browser. Use Piik App to host a room on your device. To let a friend control your computer or share sound from one Windows app on an existing site, start Piik App, select <strong>App</strong> at the top right of the site and approve the connection.</p>
-            <p lang="zh-CN">浏览器里就能分享、观看、聊天和通话。想用自己的设备开房间，可以用 Piik App。在已有站点里，如果想让朋友操作你的电脑，或只分享某个 Windows 程序的声音，先启动 App，再点站点右上角的 <strong>App</strong> 并允许连接。</p>
+            <summary>
+              <span lang="en">Why use the App if Piik works in a browser?</span
+              ><span lang="zh-CN">有了在线版，为什么还要用 App？</span>
+            </summary>
+            <p>
+              <span lang="en"
+                >You can share, watch, chat, exchange files and talk directly in your browser. Piik App lets you host your own channel and rooms,
+                captures application windows, screens and app audio natively, supports OBS WHIP and webpage video forwarding,
+                and lets friends control your computer with your permission.</span
+              ><span lang="zh-CN"
+                >网页版可以直接分享、观看、聊天、传文件和语音。Piik App 能直接托管你自己的频道与房间，支持原生窗口、屏幕与应用声音采集、OBS WHIP 推流与网页视频同步转发，也能让朋友在你允许后远程控制你的电脑。</span
+              >
+            </p>
+            <p>
+              <span lang="en"
+                >Already use a Piik channel? Keep the App running, select <strong>App</strong> at the top right of that channel,
+                then approve the connection to use these features on the same page. Friends still only need a browser.
+                <a href="./docs/getting-started.html#use-app-with-an-existing-site">Connection guide<span aria-hidden="true">&nbsp;↗</span></a></span
+              ><span lang="zh-CN"
+                >如果已有常用的 Piik 频道，也可以联动 App：运行 App，在频道右上角点击 <strong>App</strong> 并授权，就能在原网页使用这些功能。朋友仍只需浏览器。
+                <a href="./docs/zh/getting-started.html#use-app-with-an-existing-site">连接方法<span aria-hidden="true">&nbsp;↗</span></a></span
+              >
+            </p>
           </details>
-          <details id="faq-network-title">
-            <summary><span lang="en">How many friends can join, and how do I invite them?</span><span lang="zh-CN">一个房间能邀请多少人？怎么邀请？</span></summary>
-            <p lang="en">One host can share with up to 20 viewers. Copy the full invitation link or show its QR code. Anyone who receives a password-free invitation can use it. If a friend has only the four-digit room code, send them your site address so they can select <strong>Join a room</strong> there and enter the code.</p>
-            <p lang="zh-CN">一个房间可以有 1 位房主和最多 20 位观众。可以复制完整的邀请链接，也可以让朋友扫邀请二维码。拿到免密邀请的人都能使用它。如果朋友只有四位房间号，再把你使用的站点网址发给他，让他打开后点<strong>加入房间</strong>并输入房间号。</p>
+          <details>
+            <summary>
+              <span lang="en">Can we watch from different places?</span
+              ><span lang="zh-CN">不在同一个地方，也能一起看吗？</span>
+            </summary>
+            <p>
+              <span lang="en"
+                >Yes. Use Piik online, an Internet-accessible Piik channel, or <strong>Public address</strong> in Piik App.
+                An automatic public address is temporary and can change or disconnect; closing the App takes your locally hosted channel offline.
+                The online channel and App automatic addresses use direct P2P media without server forwarding, so some networks
+                may load the page but block video, voice or files. Self-hosted Piik Server channels can offer server forwarding as a fallback.</span
+              ><span lang="zh-CN"
+                >可以。使用在线版、可从外网访问的 Piik 频道，或在 Piik App 中选择<strong>公网地址</strong>。自动生成的公网地址是临时的，可能变化或断开；退出 App 后，本机托管的频道会离线。
+                在线版和 App 自动公网地址走设备间 P2P 直连，没有服务器转发兜底；部分网络可能出现页面能打开、画面或语音连不上的情况。
+                自建 Piik Server 频道可以开启服务器转发兜底。</span
+              >
+            </p>
           </details>
-          <details id="faq-sound">
-            <summary><span lang="en">Can my friends hear the game and talk to me?</span><span lang="zh-CN">朋友能听到游戏声音，也能和我语音聊天吗？</span></summary>
-            <p lang="en">Yes. When choosing a screen or window, turn on the sound option if one is available. For a browser game, share its tab and include tab audio. For a two-way conversation, the host selects <strong>Interact → Voice → Open room voice</strong>. Each speaker joins voice and turns on their microphone. <a href="./docs/sound-help.html?lang=en">Missing game sound, quiet microphones and echo</a></p>
-            <p lang="zh-CN">可以。选屏幕或窗口时，如果有声音开关，把它打开。分享网页游戏时，可以选游戏所在的标签页并勾选分享标签页音频。想边看边聊，房主先在<strong>互动 → 语音</strong>里点<strong>开启房间语音</strong>。想说话的人再加入语音并开麦。<a href="./docs/zh/sound-help.html">游戏没声音、听不到朋友或有回声</a></p>
+          <details>
+            <summary>
+              <span lang="en">How many friends can join?</span><span lang="zh-CN">最多能叫多少朋友？</span>
+            </summary>
+            <p>
+              <span lang="en"
+                >Piik does not set a fixed viewer cap. It is built for private friend groups rather than public broadcasts:
+                several people can share screens in the same room at once, and participants share forwarding load automatically so one device does not carry every stream alone.
+                Practical room size depends on your group’s upload bandwidth, devices and network—or your server if server forwarding is enabled.</span
+              ><span lang="zh-CN"
+                >Piik 不设固定的观众人数上限，但定位仍是熟人小圈子而非公开直播平台：同一房间里可以有多人同时分享画面，参与者也会自动分担转发负载，不必全压在一台设备上。
+                实际能容纳多少人，取决于大家的上传带宽、设备性能与网络条件；开启服务器转发时，也取决于服务器资源。</span
+              >
+            </p>
           </details>
           <details id="faq-coplay">
-            <summary><span lang="en">Can a friend play the game on my computer?</span><span lang="zh-CN">朋友能一起玩我电脑上的游戏吗？</span></summary>
-            <p lang="en">Yes. Share your game from the desktop App, enable <strong>Remote control</strong> and accept your friend’s request. Games with local multiplayer can have several players. <a href="./docs/remote-control.html?lang=en">Remote control and playing together</a></p>
-            <p lang="zh-CN">可以。用电脑上的 Piik App 分享游戏，打开<strong>远程控制</strong>，同意朋友的控制请求。游戏支持本地多人模式时，几位朋友可以一起玩。<a href="./docs/zh/remote-control.html">远程控制与多人同乐</a></p>
+            <summary>
+              <span lang="en">Can friends take control or play together?</span><span lang="zh-CN">朋友能接手操作，或者一起玩吗？</span>
+            </summary>
+            <p>
+              <span lang="en"
+                >Yes. Share a window or screen through Piik App and enable <strong>Remote control</strong>. By default, one friend can control the share at a time.
+                For co-play with several friends, turn on <strong>Allow simultaneous control</strong> before approving requests.
+                See <a href="./docs/remote-control.html?lang=en">Remote control and co-play</a> for local multiplayer games and gamepads.</span
+              ><span lang="zh-CN"
+                >可以。用电脑上的 Piik App 分享窗口或屏幕，开启<strong>远程控制</strong>。默认一次只有一位朋友能操作。
+                想让几位朋友一起玩本地多人游戏，先打开<strong>允许多人同时控制</strong>，再批准他们的请求。
+                操作步骤和手柄配置见<a href="./docs/zh/remote-control.html">远程控制与多人同乐</a>。</span
+              >
+            </p>
           </details>
-          <details id="faq-hosting">
-            <summary><span lang="en">Do I need a server to share with friends elsewhere?</span><span lang="zh-CN">和异地的朋友分享，要自己搭服务器吗？</span></summary>
-            <p lang="en">No. Use Piik online or select <strong>Public invite</strong> in Piik App to get a temporary internet address. For a permanent site for your group, you can host Piik on your own server. <a href="./docs/self-hosting.html?lang=en">Deploy Piik Server</a></p>
-            <p lang="zh-CN">不用。可以使用在线版，也可以在 Piik App 里选<strong>公网邀请</strong>，生成一个临时网址发给朋友。如果想让大家长期使用同一个站点，可以自行部署。<a href="./docs/zh/self-hosting.html">部署 Piik Server</a></p>
+          <details>
+            <summary>
+              <span lang="en">Can I share sound too?</span><span lang="zh-CN">声音也能一起分享吗？</span>
+            </summary>
+            <p>
+              <span lang="en"
+                >Yes, when the selected source and capture method support audio. Turn on the sound option when picking what to share.
+                To talk together, select <strong>Join voice</strong> in the room and allow microphone access—anyone can join at any time.
+                To add commentary to a specific share, open <strong>Share settings → Sound</strong> and turn on <strong>Microphone or virtual audio input</strong>.
+                Viewers may need to select <strong>Play on this device</strong> and unmute the picture.</span
+              ><span lang="zh-CN"
+                >可以，能否采集声音取决于所选画面与采集方式，选源时可打开声音开关。想一起说话，在房间里点击<strong>加入语音</strong>并允许麦克风权限即可，随时都能加入。想给分享的画面加上解说，打开该画面的<strong>分享设置 → 声音</strong>，开启<strong>麦克风或虚拟音频输入</strong>。观众可能需要先点击<strong>在本机播放</strong>，再打开画面声音。</span
+              >
+            </p>
           </details>
+          <details>
+            <summary><span lang="en">Do I need my own server?</span><span lang="zh-CN">需要自己搭服务器吗？</span></summary>
+            <p>
+              <span lang="en">No. Use <a href="#demo">Piik online</a>, or host a channel directly from Piik App with <strong>Public address</strong> or <strong>Local network</strong>. You can also join a channel someone else hosts. For an always-on channel under your own domain, see <a href="#docs">self-hosting below</a>.</span>
+              <span lang="zh-CN">不需要。可以直接用<a href="#demo">在线版</a>，或用 Piik App 的<strong>公网地址</strong>、<strong>局域网使用</strong>在本机托管频道，也可以加入朋友已有的频道。想用自己的域名 24 小时运行常驻频道，再看<a href="#docs">下方的自托管说明</a>。</span>
+            </p>
+          </details>
+          <div class="faq-more">
+            <section aria-labelledby="faq-network-title">
+              <h3 id="faq-network-title"><span lang="en">Why can't I connect to a friend's room?</span><span lang="zh-CN">为什么连不上朋友的房间？</span></h3>
+              <p><span lang="en">Invitation won't open or no picture after joining? Start with the symptom checks.</span><span lang="zh-CN">邀请打不开、进房后没画面？从对应症状开始排查。</span></p>
+              <a class="text-link" lang="en" href="./docs/troubleshooting.html?lang=en#common-problems">Troubleshoot the connection<span aria-hidden="true"> ↗</span></a>
+              <a class="text-link" lang="zh-CN" href="./docs/zh/troubleshooting.html#common-problems">排查连接问题<span aria-hidden="true"> ↗</span></a>
+            </section>
+            <section aria-labelledby="faq-help-title">
+              <h3 id="faq-help-title"><span lang="en">Still stuck after the checks?</span><span lang="zh-CN">排查后仍然没解决？</span></h3>
+              <p><span lang="en">Send your version, system and steps to reproduce the problem.</span><span lang="zh-CN">附上版本、系统和复现步骤，帮助我们定位。</span></p>
+              <a class="text-link" lang="en" href="./docs/troubleshooting.html?lang=en#reporting-a-problem">Report a problem<span aria-hidden="true"> ↗</span></a>
+              <a class="text-link" lang="zh-CN" href="./docs/zh/troubleshooting.html#reporting-a-problem">反馈问题<span aria-hidden="true"> ↗</span></a>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -689,19 +777,39 @@
           <h2 id="download-title"><span lang="en">Get Piik App.</span><span lang="zh-CN">下载 Piik App。</span></h2>
           <p>
             <span lang="en"
-              >Share from your computer or phone. Friends join with a link.</span
-            ><span lang="zh-CN">电脑或手机上开播，朋友点开链接就能加入。</span>
+              >Host your own channel, share natively or connect to an existing channel. Friends join with a link.</span
+            ><span lang="zh-CN">在本机托管频道、使用原生采集与远程控制，或连接已有频道。朋友点开链接就能加入。</span>
           </p>
-          <a class="download-release" href="https://github.com/TNTcraftHIM/Piik/releases/latest">
-            <span class="download-headline" id="download-headline" hidden><span lang="en"><strong></strong><span></span></span><span lang="zh-CN"><strong></strong><span></span></span></span>
-            <span class="download-release-meta">
+          <a class="download-headline" id="download-headline" hidden href="https://github.com/TNTcraftHIM/Piik/releases/latest">
+            <span lang="en"><strong></strong><span></span></span><span lang="zh-CN"><strong></strong><span></span></span>
+          </a>
+          <details class="release-history" id="releases">
+            <summary>
               <span id="download-release" hidden>
                 <span><span lang="en">Latest </span><span lang="zh-CN">最新版本 </span><b></b></span>
                 <time></time>
               </span>
-              <span class="download-release-action"><span lang="en">Release notes</span><span lang="zh-CN">更新内容</span><span aria-hidden="true"> ↗</span></span>
-            </span>
-          </a>
+              <span class="release-toggle"><span lang="en">Version history</span><span lang="zh-CN">版本记录</span></span>
+            </summary>
+            <div class="release-panel">
+              <div class="release-guidance">
+                <span lang="en">Choose the same major version as your channel. <a href="./docs/getting-started.html?lang=en#upgrading">Check compatibility</a></span>
+                <span lang="zh-CN">选择与频道大版本相同的 App。<a href="./docs/zh/getting-started.html#upgrading">如何查看版本</a></span>
+              </div>
+              <div id="release-list"></div>
+              <div class="release-links">
+                <span role="status">
+                  <span id="release-loading" hidden><span lang="en">Loading releases…</span><span lang="zh-CN">正在读取版本记录…</span></span>
+                  <span id="release-error" hidden><span lang="en">Couldn't load all releases.</span><span lang="zh-CN">未能加载全部版本。</span></span>
+                </span>
+                <div class="release-archives">
+                  <span><span lang="en">All releases</span><span lang="zh-CN">全部版本</span></span>
+                  <a href="https://github.com/TNTcraftHIM/Piik/releases">GitHub<span aria-hidden="true"> ↗</span></a>
+                  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases"><span lang="en">AtomGit mirror</span><span lang="zh-CN">AtomGit 国内镜像</span><span aria-hidden="true"> ↗</span></a>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
         <section class="download-platforms" aria-labelledby="download-desktop-title">
           <h3 class="download-group-title" id="download-desktop-title"><span lang="en">Desktop</span><span lang="zh-CN">桌面端</span></h3>
@@ -817,23 +925,24 @@
                 ><span lang="en">Download from AtomGit</span><span lang="zh-CN">AtomGit 国内镜像下载</span></a>
               <p class="download-note"><span lang="en">Android 10 or later.</span><span lang="zh-CN">Android 10 及以上。</span></p>
             </article>
-            <article class="download-card" aria-labelledby="download-ios">
+            <article class="download-card download-card--browser" aria-labelledby="download-ios">
               <div class="platform-mark" aria-hidden="true">
-                <svg viewBox="0 0 32 32">
-                  <text x="16" y="16" dy=".35em" text-anchor="middle" fill="currentColor" font-size="18" font-weight="700">iOS</text>
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="8.5" y="3.5" width="15" height="25" rx="3.2" />
+                  <path d="M14 6.8h4M14.5 25h3" />
                 </svg>
               </div>
               <h4 id="download-ios">iOS</h4>
               <p class="download-variant">iPhone / iPad</p>
               <a class="lr-btn button download-button" href="https://demo.piik.tv"
                 ><span lang="en">Use online</span><span lang="zh-CN">使用在线版</span><span aria-hidden="true">↗</span></a>
-              <p class="download-note"><span lang="en">Screen sharing requires Safari on iOS/iPadOS 27 or later.</span><span lang="zh-CN">屏幕分享需 iOS／iPadOS 27 及以上的 Safari。</span></p>
+              <p class="download-note"><span lang="en">Use Piik in your browser. No installation needed.</span><span lang="zh-CN">无需安装，在浏览器中直接使用。</span></p>
             </article>
           </div>
         </section>
         <div class="download-help">
           <a class="lr-btn button" href="https://github.com/TNTcraftHIM/Piik"><span lang="en">View on GitHub</span><span lang="zh-CN">GitHub 项目</span><span aria-hidden="true"> ↗</span></a>
-          <p><span lang="en">Need help? Start with <a href="./docs/troubleshooting.html?lang=en">Troubleshooting</a>, or <a href="https://github.com/TNTcraftHIM/Piik/issues">report a problem</a>.</span><span lang="zh-CN">遇到问题？先看<a href="./docs/zh/troubleshooting.html">疑难解答</a>，或向我们<a href="https://github.com/TNTcraftHIM/Piik/issues">反馈</a>。</span></p>
+          <p><span lang="en">Found a problem? <a href="https://github.com/TNTcraftHIM/Piik/issues">Let us know</a>.</span><span lang="zh-CN">遇到问题？欢迎<a href="https://github.com/TNTcraftHIM/Piik/issues">反馈</a>。</span></p>
         </div>
       </section>
 
@@ -844,45 +953,35 @@
             <span lang="en">Advanced self-hosting</span><span lang="zh-CN">自托管进阶</span>
           </p>
           <h2 id="docs-title">
-            <span lang="en">A site of your own.</span><span lang="zh-CN">给朋友们搭个站点。</span>
+            <span lang="en">A channel of your own.</span><span lang="zh-CN">给朋友们搭个频道。</span>
           </h2>
           <p>
             <span lang="en"
-              >Run your own Piik site on Windows or Linux.
+              >Run your own always-on Piik Server on Windows or Linux, with optional server forwarding and Docker Compose.
               Windows packages support x64; Linux packages and Docker images support x64 and ARM64.</span
             ><span lang="zh-CN"
-              >在 Windows 或 Linux 上部署自己的 Piik 站点。
+              >在 Windows 或 Linux 上部署 24 小时在线的 Piik Server，支持可选服务器转发与 Docker Compose。
               Windows 程序包支持 x64，Linux 程序包和 Docker 镜像支持 x64／ARM64。</span
             >
           </p>
-          <a class="docs-index" href="./docs/self-hosting.html" lang="en">Deploy Piik Server<span aria-hidden="true"> ↗</span></a>
-          <a class="docs-index" href="./docs/zh/self-hosting.html" lang="zh-CN">部署 Piik Server<span aria-hidden="true"> ↗</span></a>
+          <a class="docs-index" href="./docs/deployment.html" lang="en">Server deployment<span aria-hidden="true"> ↗</span></a>
+          <a class="docs-index" href="./docs/zh/deployment.html" lang="zh-CN">服务端部署指南<span aria-hidden="true"> ↗</span></a>
           <ul class="docs-links">
             <li>
               <a href="./docs/?lang=en" data-doc-page=""><span lang="en">Documentation</span><span lang="zh-CN">文档中心</span><span aria-hidden="true"> ↗</span></a>
               <p>
-                <span lang="en">Join a room, share your screen or troubleshoot a connection.</span
-                ><span lang="zh-CN">加入房间、分享屏幕或排查连接问题。</span>
+                <span lang="en">Usage guides, troubleshooting and development</span
+                ><span lang="zh-CN">使用教程、故障排查与开发指南</span>
               </p>
             </li>
             <li>
-              <a href="https://github.com/TNTcraftHIM/Piik/blob/main/docs/standards/configuration.md"
+              <a href="https://github.com/TNTcraftHIM/Piik/blob/main/crates/server/README.md#run"
                 ><span lang="en">Configuration</span><span lang="zh-CN">配置参考</span
                 ><span aria-hidden="true"> ↗</span></a
               >
               <p>
                 <span lang="en">Access control, network ports and storage</span
                 ><span lang="zh-CN">访问控制、网络端口与存储</span>
-              </p>
-            </li>
-            <li>
-              <a href="./docs/service-management.html" data-doc-page="service-management.html"
-                ><span lang="en">Service Management</span><span lang="zh-CN">服务管理</span
-                ><span aria-hidden="true"> ↗</span></a
-              >
-              <p>
-                <span lang="en">Automatic startup, Docker and server checks</span
-                ><span lang="zh-CN">开机启动、Docker 与运行检查</span>
               </p>
             </li>
           </ul>
@@ -906,7 +1005,7 @@
         <a href="./docs/?lang=en" data-doc-page=""
           ><span lang="en">Documentation</span><span lang="zh-CN">文档中心</span></a
         ><a href="./docs/troubleshooting.html?lang=en" data-doc-page="troubleshooting.html"
-          ><span lang="en">Troubleshooting</span><span lang="zh-CN">疑难解答</span></a
+          ><span lang="en">Troubleshooting</span><span lang="zh-CN">问题排查</span></a
         ><a href="https://github.com/TNTcraftHIM/Piik"
           ><span lang="en">Source on GitHub</span><span lang="zh-CN">GitHub 源码</span
           ><span aria-hidden="true"> ↗</span></a

@@ -1,13 +1,15 @@
+import { acquireUserMedia } from "./capture-stream";
+
 export type CaptureDevice = { id: string; label: string };
 
 /** Choose a camera format without cropping; sender constraints own later scaling. */
 export function cameraCaptureConstraints(size: { width: number; height: number },
-  maxFramerate: number, deviceId = ""): MediaTrackConstraints & { resizeMode: ConstrainDOMString } {
+  frameRate: ConstrainDouble, deviceId = ""): MediaTrackConstraints & { resizeMode: ConstrainDOMString } {
   return {
     ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }),
     resizeMode: { exact: "none" },
     width: { ideal: size.width }, height: { ideal: size.height },
-    frameRate: { ideal: maxFramerate, max: maxFramerate },
+    frameRate,
   };
 }
 
@@ -20,3 +22,15 @@ export async function browserCaptureDevices(kind: "audioinput" | "videoinput"): 
 }
 
 export const browserCameras = () => browserCaptureDevices("videoinput");
+
+/** Some browsers expose audio device details only after microphone access. */
+export async function refreshBrowserAudioDevices(
+  load: (signal?: AbortSignal) => Promise<CaptureDevice[]>, signal: AbortSignal,
+): Promise<CaptureDevice[]> {
+  const devices = await load(signal);
+  if (devices.some(device => device.label)) return devices;
+  const stream = await acquireUserMedia({ audio: true }, signal);
+  stream.getTracks().forEach(track => track.stop());
+  signal.throwIfAborted();
+  return load(signal);
+}

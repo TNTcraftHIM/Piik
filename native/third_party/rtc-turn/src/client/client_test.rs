@@ -1,0 +1,1667 @@
+// Modified by Piik for TURN Refresh stale-nonce retry.
+use super::*;
+use sansio::Protocol;
+use std::collections::HashSet;
+use std::net::UdpSocket;
+
+/// Tests may resolve the built-in provider; library code never does.
+fn test_crypto_provider() -> std::sync::Arc<dyn crypto::RTCCryptoProvider> {
+    crypto::default_provider().expect("a built-in crypto provider must be enabled for tests")
+}
+
+fn create_listening_test_client(rto_in_ms: u64) -> Result<(UdpSocket, Client)> {
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+
+    let client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: String::new(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: String::new(),
+            password: String::new(),
+            realm: String::new(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    Ok((udp_socket, client))
+}
+
+fn create_listening_test_client_with_stun_serv() -> Result<(UdpSocket, Client)> {
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+
+    let client = Client::new(
+        ClientConfig {
+            stun_serv_addr: "stun1.l.google.com:19302".to_owned(),
+            turn_serv_addr: String::new(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: String::new(),
+            password: String::new(),
+            realm: String::new(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    Ok((udp_socket, client))
+}
+
+/// A host demultiplexing STUN on a socket it shares — a STUN gatherer and this client pointed at
+/// one server address — routes a response by transaction id, because nothing else identifies its
+/// owner. See webrtc-rs/webrtc#890.
+#[test]
+fn test_has_transaction_reports_outstanding_requests() -> Result<()> {
+    let (_conn, mut client) = create_listening_test_client(0)?;
+    let server = "127.0.0.1:3478".parse::<std::net::SocketAddr>().unwrap();
+
+    let unknown = TransactionId::new();
+    assert!(
+        !client.has_transaction(&unknown),
+        "a fresh client is waiting on nothing"
+    );
+
+    let tid = client.send_binding_request_to(Instant::now(), server)?;
+    assert!(
+        client.has_transaction(&tid),
+        "the transaction just started is outstanding"
+    );
+    assert!(
+        !client.has_transaction(&unknown),
+        "an id this client never sent is not its own"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn test_client_with_stun_send_binding_request() -> Result<()> {
+    //env_logger::init();
+
+    let (conn, mut client) = create_listening_test_client_with_stun_serv()?;
+    let local_addr = conn.local_addr()?;
+
+    let tid = client.send_binding_request(Instant::now())?;
+
+    while let Some(transmit) = client.poll_write() {
+        conn.send_to(&transmit.message, transmit.transport.peer_addr)?;
+    }
+
+    let mut buffer = vec![0u8; 2048];
+    let (n, peer_addr) = conn.recv_from(&mut buffer)?;
+    client.handle_read(TransportMessage {
+        now: Instant::now(),
+        transport: TransportContext {
+            local_addr,
+            peer_addr,
+            transport_protocol: TransportProtocol::UDP,
+            ecn: None,
+        },
+        message: BytesMut::from(&buffer[..n]),
+    })?;
+
+    if let Some(event) = client.poll_event() {
+        match event {
+            Event::BindingResponse(id, refl_addr) => {
+                assert_eq!(tid, id);
+                debug!("mapped-addr: {}", refl_addr);
+            }
+            _ => assert!(false),
+        }
+    } else {
+        assert!(false);
+    }
+
+    assert_eq!(0, client.tr_map.size(), "should be no transaction left");
+
+    client.close()
+}
+
+#[test]
+fn test_client_with_stun_send_binding_request_to_parallel() -> Result<()> {
+    //env_logger::init();
+
+    let (conn, mut client) = create_listening_test_client(0)?;
+    let local_addr = conn.local_addr()?;
+
+    let to = lookup_host(true, "stun1.l.google.com:19302")?;
+
+    let tid1 = client.send_binding_request_to(Instant::now(), to)?;
+    let tid2 = client.send_binding_request_to(Instant::now(), to)?;
+    while let Some(transmit) = client.poll_write() {
+        conn.send_to(&transmit.message, transmit.transport.peer_addr)?;
+    }
+
+    let mut buffer = vec![0u8; 2048];
+    for _ in 0..2 {
+        let (n, peer_addr) = conn.recv_from(&mut buffer)?;
+        client.handle_read(TransportMessage {
+            now: Instant::now(),
+            transport: TransportContext {
+                local_addr,
+                peer_addr,
+                transport_protocol: TransportProtocol::UDP,
+                ecn: None,
+            },
+            message: BytesMut::from(&buffer[..n]),
+        })?;
+    }
+
+    let mut tids = HashSet::new();
+    while let Some(event) = client.poll_event() {
+        match event {
+            Event::BindingResponse(tid, refl_addr) => {
+                tids.insert(tid);
+                debug!("mapped-addr: {}", refl_addr);
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(2, tids.len());
+    assert!(tids.contains(&tid1));
+    assert!(tids.contains(&tid2));
+
+    client.close()
+}
+
+#[test]
+fn test_client_with_stun_send_binding_request_to_timeout() -> Result<()> {
+    //env_logger::init();
+
+    let (conn, mut client) = create_listening_test_client(10)?;
+
+    let to = lookup_host(true, "127.0.0.1:9")?;
+
+    let tid = client.send_binding_request_to(Instant::now(), to)?;
+    while let Some(transmit) = client.poll_write() {
+        conn.send_to(&transmit.message, transmit.transport.peer_addr)?;
+    }
+
+    while let Some(to) = client.poll_timeout() {
+        client.handle_timeout(to)?;
+    }
+
+    if let Some(event) = client.poll_event() {
+        match event {
+            Event::TransactionTimeout(id) => {
+                assert_eq!(tid, id);
+            }
+            _ => assert!(false),
+        }
+    } else {
+        assert!(false);
+    }
+
+    client.close()
+}
+
+/// The allocation-refresh timer is seeded from the instant passed to `RelayState::new` and
+/// compared against the instant passed to `handle_timeout`, so a refresh can be observed by
+/// arithmetic on a base instant with no wall-clock time passing and no sleeping.
+#[test]
+fn test_relay_refresh_timers_run_on_injected_time() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    // Stand in for a granted allocation, seeded at t(0) with a 10-minute lifetime.
+    let lifetime = Duration::from_secs(600);
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    client.relays.insert(
+        relayed_addr,
+        RelayState::new(
+            t(0),
+            relayed_addr,
+            vec![0u8; 16],
+            Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            lifetime,
+            None,
+        ),
+    );
+
+    // The allocation is refreshed at half its lifetime; permissions sooner, at 120s.
+    assert_eq!(client.relay(relayed_addr)?.poll_timeout(), Some(t(120)));
+
+    // One second before the allocation deadline nothing is sent for it. (The permission
+    // refresh at t(120) has already fired by then, so drain whatever it queued first.)
+    client.relay(relayed_addr)?.handle_timeout(t(120));
+    while client.poll_write().is_some() {}
+    client.relay(relayed_addr)?.handle_timeout(t(299));
+    assert!(
+        client.poll_write().is_none(),
+        "no refresh is due one second before the deadline"
+    );
+
+    // At the deadline the Refresh request goes out, stamped with the caller's instant.
+    client.relay(relayed_addr)?.handle_timeout(t(300));
+    let transmit = client
+        .poll_write()
+        .expect("the allocation must be refreshed at half its lifetime");
+    assert_eq!(
+        transmit.now,
+        t(300),
+        "the request carries the instant the caller supplied, not an ambient reading"
+    );
+
+    let mut msg = Message::new();
+    msg.raw = transmit.message.to_vec();
+    msg.decode()?;
+    assert_eq!(msg.typ.method, METHOD_REFRESH);
+
+    // The late permission refresh at t(299) is rescheduled from the time it was handled, so its
+    // next deadline is t(419). The allocation remains due at t(600).
+    assert_eq!(client.relay(relayed_addr)?.poll_timeout(), Some(t(419)));
+
+    client.relay(relayed_addr)?.handle_timeout(t(600));
+    let transmit = client
+        .poll_write()
+        .expect("the allocation must be refreshed again a half-lifetime later");
+    assert_eq!(transmit.now, t(600));
+
+    client.close()
+}
+
+/// Applications may refresh an otherwise idle allocation more frequently than half its server
+/// lifetime so the client-to-server NAT mapping does not sit idle for several minutes.
+#[test]
+fn test_allocation_refresh_interval_cap_is_applied() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: Some(Duration::from_secs(30)),
+        },
+        test_crypto_provider(),
+    )?;
+
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    let mut response = Message::new();
+    response.build(&[
+        Box::new(TransactionId::new()),
+        Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)),
+        Box::new(RelayedAddress {
+            ip: relayed_addr.ip(),
+            port: relayed_addr.port(),
+        }),
+        Box::new(crate::proto::lifetime::Lifetime(Duration::from_secs(600))),
+    ])?;
+    client.handle_allocate_response(
+        base,
+        response,
+        TransactionType::AllocateRequest {
+            nonce: Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            allocation: TransactionId::new(),
+        },
+    )?;
+
+    for expected_secs in [30, 60, 90, 120, 150, 180] {
+        assert_eq!(
+            client.relay(relayed_addr)?.poll_timeout(),
+            Some(t(expected_secs))
+        );
+        client.relay(relayed_addr)?.handle_timeout(t(expected_secs));
+
+        let transmit = client
+            .poll_write()
+            .expect("the configured cadence must emit an allocation Refresh");
+        let mut message = Message::new();
+        message.raw = transmit.message.to_vec();
+        message.decode()?;
+        assert_eq!(message.typ.method, METHOD_REFRESH);
+    }
+
+    assert_eq!(client.relay(relayed_addr)?.poll_timeout(), Some(t(210)));
+
+    client.close()
+}
+
+/// Handling an overdue relay timer once must put every refreshed deadline back in the future.
+/// A runtime may be suspended for longer than several refresh intervals on a mobile platform;
+/// replaying each missed interval makes a Sans-I/O driver spin through historical deadlines.
+#[test]
+fn test_overdue_relay_refreshes_are_rescheduled_from_now() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    client.relays.insert(
+        relayed_addr,
+        RelayState::new(
+            t(0),
+            relayed_addr,
+            vec![0u8; 16],
+            Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            Duration::from_secs(600),
+            None,
+        ),
+    );
+
+    let resumed_at = t(1000);
+    client.relay(relayed_addr)?.handle_timeout(resumed_at);
+
+    assert_eq!(
+        client.relay(relayed_addr)?.poll_timeout(),
+        Some(t(1120)),
+        "one timeout pass must move the permission and allocation deadlines past now"
+    );
+
+    client.close()
+}
+
+/// A relay whose lifetime has gone to zero must not hand the caller a deadline that never
+/// advances.
+///
+/// This is the root cause behind [webrtc#862](https://github.com/webrtc-rs/webrtc/issues/862).
+/// `Relay::handle_timeout` advances the allocation timer by adding to the timer's **own**
+/// previous value rather than to `now`:
+///
+/// ```ignore
+/// relay.refresh_alloc_timer = relay.refresh_alloc_timer.add(relay.lifetime / 2);
+/// ```
+///
+/// so the step size is `lifetime / 2`. `lifetime` is assigned straight from the server's
+/// LIFETIME attribute on every refresh response, with no floor — and `Relay::close` refreshes
+/// with `LIFETIME=0`, which is how RFC 5766 deallocates. Once the server echoes that back the
+/// step becomes zero, the timer is frozen, and because nothing ever removes the entry from
+/// `client.relays` the relay keeps reporting it forever.
+///
+/// The peer-connection driver treats an expired deadline as "handle it and loop again", so a
+/// frozen expired deadline is an unbounded hot loop — starving the very `Close` that triggered
+/// it. That matches the report: cleanup never completes and the process will not exit.
+#[test]
+fn test_zero_lifetime_relay_does_not_freeze_its_deadline() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    client.relays.insert(
+        relayed_addr,
+        RelayState::new(
+            t(0),
+            relayed_addr,
+            vec![0u8; 16],
+            Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            Duration::from_secs(600),
+            None,
+        ),
+    );
+
+    // What the server's response to `close()`'s LIFETIME=0 refresh does.
+    client.relays.get_mut(&relayed_addr).unwrap().lifetime = Duration::from_secs(0);
+
+    // Drive past both timers, exactly as the driver does: read the deadline, handle it,
+    // read again. The deadline must move, or the caller is told to act on the same instant
+    // forever.
+    let mut previous = client.relay(relayed_addr)?.poll_timeout();
+    for iteration in 0..10 {
+        let now = t(1000 + iteration);
+        client.relay(relayed_addr)?.handle_timeout(now);
+        let next = client.relay(relayed_addr)?.poll_timeout();
+
+        assert!(
+            next != previous || next.is_none(),
+            "iteration {iteration}: deadline did not advance ({previous:?} -> {next:?}) while \
+             `now` is {:?} past it. The driver reads this as a zero delay, calls handle_timeout \
+             and loops — forever.",
+            now.saturating_duration_since(previous.unwrap_or(now)),
+        );
+        previous = next;
+    }
+
+    Ok(())
+}
+
+#[test]
+fn test_refresh_response_reschedules_shorter_lifetime_from_response_time() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    client.relays.insert(
+        relayed_addr,
+        RelayState::new(
+            t(0),
+            relayed_addr,
+            vec![0u8; 16],
+            Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            Duration::from_secs(600),
+            None,
+        ),
+    );
+    assert_eq!(client.relay(relayed_addr)?.poll_timeout(), Some(t(120)));
+
+    let mut response = Message::new();
+    response.build(&[
+        Box::new(TransactionId::new()),
+        Box::new(MessageType::new(METHOD_REFRESH, CLASS_SUCCESS_RESPONSE)),
+        Box::new(crate::proto::lifetime::Lifetime(Duration::from_secs(60))),
+    ])?;
+    client
+        .relay(relayed_addr)?
+        .handle_refresh_allocation_response(t(30), response, None)?;
+
+    assert_eq!(
+        client.relay(relayed_addr)?.poll_timeout(),
+        Some(t(60)),
+        "a shorter server lifetime must move the allocation refresh deadline earlier"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_refresh_response_reschedule_applies_interval_cap() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: Some(Duration::from_secs(20)),
+        },
+        test_crypto_provider(),
+    )?;
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    client.relays.insert(
+        relayed_addr,
+        RelayState::new(
+            t(0),
+            relayed_addr,
+            vec![0u8; 16],
+            Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            Duration::from_secs(600),
+            Some(Duration::from_secs(20)),
+        ),
+    );
+
+    let mut response = Message::new();
+    response.build(&[
+        Box::new(TransactionId::new()),
+        Box::new(MessageType::new(METHOD_REFRESH, CLASS_SUCCESS_RESPONSE)),
+        Box::new(crate::proto::lifetime::Lifetime(Duration::from_secs(60))),
+    ])?;
+    client
+        .relay(relayed_addr)?
+        .handle_refresh_allocation_response(t(30), response, None)?;
+
+    assert_eq!(client.relay(relayed_addr)?.poll_timeout(), Some(t(50)));
+    Ok(())
+}
+
+/// A server confirming deallocation must leave no relay behind.
+///
+/// `close()` refreshes the allocation with `LIFETIME=0`; the server echoes that back to confirm
+/// the allocation is gone. Before the fix for
+/// [webrtc#862](https://github.com/webrtc-rs/webrtc/issues/862) the response handler stored the
+/// zero and nothing else — the entry stayed in `client.relays` forever, still reporting refresh
+/// deadlines for an allocation that no longer existed, and still trying to refresh it.
+///
+/// Flooring the refresh step stops the *hot loop*; only removing the relay stops the dead
+/// allocation. Both are needed, and this covers the second.
+#[test]
+fn test_zero_lifetime_response_drops_the_relay() -> Result<()> {
+    let base = Instant::now();
+    let t = |secs| base + Duration::from_secs(secs);
+
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    let relayed_addr: RelayedAddr = "127.0.0.1:50000".parse().unwrap();
+    client.relays.insert(
+        relayed_addr,
+        RelayState::new(
+            t(0),
+            relayed_addr,
+            vec![0u8; 16],
+            Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            Duration::from_secs(600),
+            None,
+        ),
+    );
+    assert!(client.relay(relayed_addr)?.poll_timeout().is_some());
+
+    // What the TURN server sends back when it honours `close()`'s LIFETIME=0 refresh.
+    let mut res = Message::new();
+    res.build(&[
+        Box::new(TransactionId::new()),
+        Box::new(MessageType::new(METHOD_REFRESH, CLASS_SUCCESS_RESPONSE)),
+        Box::new(crate::proto::lifetime::Lifetime(Duration::from_secs(0))),
+    ])?;
+
+    client
+        .relay(relayed_addr)?
+        .handle_refresh_allocation_response(t(1), res, None)?;
+
+    assert!(
+        !client.relays.contains_key(&relayed_addr),
+        "a deallocated allocation must not stay in the relay map — it would keep reporting \
+         refresh deadlines and keep trying to refresh something that no longer exists"
+    );
+
+    Ok(())
+}
+
+/// An Allocate success response carrying `LIFETIME=0` is rejected, not accepted as a
+/// degenerate allocation.
+///
+/// RFC 5766 §6.2 has the server take `min(client proposed, server maximum)` and fall back to
+/// the *default* lifetime (600 s) whenever that does not exceed it, so a successful Allocate
+/// never returns a lifetime below the default — zero is a protocol violation. Zero is
+/// meaningful only on the Refresh path (§7), where it means the allocation was deleted.
+///
+/// Accepting it would insert a `RelayState` whose `refresh_alloc_timer` is `now.add(0)` —
+/// already expired at construction — for an allocation that does not exist. That relay then
+/// reports an expired refresh deadline forever, which is the hot loop in
+/// [webrtc#862](https://github.com/webrtc-rs/webrtc/issues/862), reached here without any
+/// close being involved.
+#[test]
+fn test_zero_lifetime_allocate_response_is_an_error() -> Result<()> {
+    let base = Instant::now();
+    let udp_socket = UdpSocket::bind("0.0.0.0:0")?;
+    let mut client = Client::new(
+        ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: udp_socket.local_addr()?,
+            transport_protocol: TransportProtocol::UDP,
+            username: "user".to_owned(),
+            password: "pass".to_owned(),
+            realm: "realm".to_owned(),
+            software: "TEST SOFTWARE".to_owned(),
+            rto_in_ms: 0,
+            allocation_refresh_interval_cap: None,
+        },
+        test_crypto_provider(),
+    )?;
+
+    let mut res = Message::new();
+    res.build(&[
+        Box::new(TransactionId::new()),
+        Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)),
+        Box::new(RelayedAddress {
+            ip: "127.0.0.1".parse().unwrap(),
+            port: 50000,
+        }),
+        Box::new(crate::proto::lifetime::Lifetime(Duration::from_secs(0))),
+    ])?;
+
+    client.handle_allocate_response(
+        base,
+        res,
+        TransactionType::AllocateRequest {
+            nonce: Nonce::new(ATTR_NONCE, "nonce".to_owned()),
+            allocation: TransactionId::new(),
+        },
+    )?;
+
+    assert!(
+        client.relays.is_empty(),
+        "a zero-lifetime Allocate response must not create a relay — the allocation does not \
+         exist, and the relay would report an already-expired refresh deadline forever"
+    );
+
+    match client.poll_event() {
+        Some(Event::AllocateError(_, _)) => Ok(()),
+        other => {
+            panic!("expected AllocateError for a zero-lifetime Allocate response, got {other:?}")
+        }
+    }
+}
+
+/// Over a TCP connection to the server the relay is still UDP: `REQUESTED-TRANSPORT` names what
+/// the allocation relays, not how the client reaches the server (RFC 8656 §7.1). Deriving it from
+/// the control transport asks a TCP client's server for an RFC 6062 TCP allocation instead.
+#[test]
+fn test_allocate_over_tcp_requests_a_udp_relay() -> Result<()> {
+    let mut client = Client::new(
+        ClientConfig {
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: "127.0.0.1:50000".parse().unwrap(),
+            transport_protocol: TransportProtocol::TCP,
+            ..Default::default()
+        },
+        test_crypto_provider(),
+    )?;
+    client.allocate(Instant::now())?;
+
+    let transmit = client.poll_write().expect("an Allocate request");
+    assert_eq!(
+        transmit.transport.transport_protocol,
+        TransportProtocol::TCP,
+        "the request itself still travels over TCP"
+    );
+    let mut msg = Message::new();
+    msg.raw = transmit.message.to_vec();
+    msg.decode()?;
+    let mut requested = RequestedTransport::default();
+    requested.get_from(&msg)?;
+    assert_eq!(requested.protocol, PROTO_UDP, "the relay is UDP");
+    Ok(())
+}
+
+/// Over a reliable transport a request is sent once and answered or timed out as a whole: TCP
+/// already retransmits, and repeating the request on top of it only sends the server duplicates
+/// (RFC 8489 §6.2.2). The wait is Ti, 39.5 seconds, not the UDP schedule's ~8.
+#[test]
+fn test_a_request_over_tcp_is_sent_once_and_times_out_at_ti() -> Result<()> {
+    let start = Instant::now();
+    let mut client = Client::new(
+        ClientConfig {
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: "127.0.0.1:50000".parse().unwrap(),
+            transport_protocol: TransportProtocol::TCP,
+            ..Default::default()
+        },
+        test_crypto_provider(),
+    )?;
+    let tid = client.allocate(start)?;
+    assert!(client.poll_write().is_some(), "the request goes out once");
+
+    // Walk every deadline the client asks for, up to just short of Ti.
+    let ti = Duration::from_millis(39_500);
+    let mut sends = 0;
+    while let Some(deadline) = client.poll_timeout() {
+        if deadline >= start + ti {
+            break;
+        }
+        client.handle_timeout(deadline)?;
+        while client.poll_write().is_some() {
+            sends += 1;
+        }
+    }
+    assert_eq!(sends, 0, "nothing is retransmitted over TCP");
+    assert!(
+        client.poll_event().is_none(),
+        "no timeout before Ti has passed"
+    );
+
+    client.handle_timeout(start + ti)?;
+    assert!(client.poll_write().is_none(), "not even at the deadline");
+    assert!(
+        matches!(client.poll_event(), Some(Event::TransactionTimeout(id)) if id == tid),
+        "at Ti the request has timed out, under the id allocate() handed out"
+    );
+    Ok(())
+}
+
+/// UDP keeps its schedule: the first retransmission is due one RTO after the request.
+#[test]
+fn test_a_request_over_udp_is_still_retransmitted() -> Result<()> {
+    let start = Instant::now();
+    let mut client = Client::new(
+        ClientConfig {
+            turn_serv_addr: "127.0.0.1:3478".to_owned(),
+            local_addr: "127.0.0.1:50000".parse().unwrap(),
+            transport_protocol: TransportProtocol::UDP,
+            ..Default::default()
+        },
+        test_crypto_provider(),
+    )?;
+    client.allocate(start)?;
+    assert!(client.poll_write().is_some());
+    let first = client.poll_timeout().expect("a retransmit deadline");
+    assert!(
+        first < start + Duration::from_secs(1),
+        "{:?}",
+        first - start
+    );
+    client.handle_timeout(first)?;
+    assert!(client.poll_write().is_some(), "UDP retransmits");
+    Ok(())
+}
+
+/// A timed-out Allocate is reported under the id [`Client::allocate`] returned — the one the
+/// caller has to match it with. An anonymous Allocate goes out under the id before it, so a
+/// caller that only knows what `allocate()` told it would never recognise the timeout and
+/// could wait on that allocation for ever; the responses already follow this convention.
+#[test]
+fn test_an_allocate_that_is_never_answered_times_out_under_the_id_allocate_returned() -> Result<()>
+{
+    for transport_protocol in [TransportProtocol::UDP, TransportProtocol::TCP] {
+        let start = Instant::now();
+        let mut client = Client::new(
+            ClientConfig {
+                turn_serv_addr: "127.0.0.1:3478".to_owned(),
+                local_addr: "127.0.0.1:50000".parse().unwrap(),
+                transport_protocol,
+                ..Default::default()
+            },
+            test_crypto_provider(),
+        )?;
+        let tid = client.allocate(start)?;
+        while client.poll_write().is_some() {}
+
+        // Every deadline the client asks for, until it has nothing left to wait on.
+        let mut timeout = None;
+        while let Some(deadline) = client.poll_timeout() {
+            client.handle_timeout(deadline)?;
+            while client.poll_write().is_some() {}
+            while let Some(event) = client.poll_event() {
+                if let Event::TransactionTimeout(id) = event {
+                    timeout = Some((id, deadline));
+                }
+            }
+        }
+        let (id, at) = timeout.expect("a server that never answers times the request out");
+        assert_eq!(
+            id, tid,
+            "{transport_protocol:?}: the timeout must name the allocation its caller knows"
+        );
+        assert!(
+            at <= start + Duration::from_millis(39_500),
+            "{transport_protocol:?}: timed out at {:?}",
+            at - start
+        );
+    }
+    Ok(())
+}
+
+/// An error reply to the anonymous Allocate that carries no NONCE, or no REALM — a 400, a 403,
+/// a 486, or a server that simply left the attribute out — is reported as an
+/// [`Event::AllocateError`], and that too has to name the allocation its caller knows: the id
+/// [`Client::allocate`] returned, as a response and now a timeout do. It named the anonymous
+/// request instead, so a caller matching on what `allocate()` told it never saw the error,
+/// and waited on the allocation for ever.
+#[test]
+fn test_an_error_reply_without_a_nonce_is_reported_under_the_id_allocate_returned() -> Result<()> {
+    use stun::error_code::{CODE_BAD_REQUEST, CODE_UNAUTHORIZED, ErrorCode};
+
+    // Neither attribute, and a 401 that remembered the nonce but not the realm.
+    let replies: [(ErrorCode, Option<Nonce>); 2] = [
+        (CODE_BAD_REQUEST, None),
+        (
+            CODE_UNAUTHORIZED,
+            Some(Nonce::new(ATTR_NONCE, "nonce".to_owned())),
+        ),
+    ];
+    for (code, nonce) in replies {
+        let start = Instant::now();
+        let local_addr: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let server_addr: SocketAddr = "127.0.0.1:3478".parse().unwrap();
+        let mut client = Client::new(
+            ClientConfig {
+                turn_serv_addr: server_addr.to_string(),
+                local_addr,
+                transport_protocol: TransportProtocol::UDP,
+                ..Default::default()
+            },
+            test_crypto_provider(),
+        )?;
+        let tid = client.allocate(start)?;
+        let request = client
+            .poll_write()
+            .expect("the anonymous Allocate goes out");
+        let mut sent = Message::new();
+        sent.raw = request.message.to_vec();
+        sent.decode()?;
+
+        let mut attributes: Vec<Box<dyn Setter>> = vec![
+            Box::new(sent.transaction_id),
+            Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
+            Box::new(ErrorCodeAttribute {
+                code,
+                reason: b"no".to_vec(),
+            }),
+        ];
+        if let Some(nonce) = nonce {
+            attributes.push(Box::new(nonce));
+        }
+        attributes.push(Box::new(FINGERPRINT));
+        let mut reply = Message::new();
+        reply.build(&attributes)?;
+
+        client.handle_read(TransportMessage {
+            now: start,
+            transport: TransportContext {
+                local_addr,
+                peer_addr: server_addr,
+                transport_protocol: TransportProtocol::UDP,
+                ecn: None,
+            },
+            message: BytesMut::from(&reply.raw[..]),
+        })?;
+
+        let mut error = None;
+        while let Some(event) = client.poll_event() {
+            if let Event::AllocateError(id, err) = event {
+                error = Some((id, err));
+            }
+        }
+        let (id, _) = error.expect("a reply the client cannot authenticate with is an error");
+        assert_eq!(
+            id, tid,
+            "{}: the error must name the allocation its caller knows",
+            code.0
+        );
+    }
+    Ok(())
+}
+
+/// The authenticated retry after a 401 is a new transaction, and RFC 8489 §6 wants every new
+/// transaction under a fresh, cryptographically random 96-bit id. It used to go out under the
+/// anonymous request's id with its last byte bumped — predictable, and the only reason
+/// `allocate()` had to foretell its own retry. The retry is random now and the client remembers
+/// which allocation it belongs to, so a response, an error and a timeout to the retry still
+/// name the id [`Client::allocate`] returned: what a caller matches on never changes.
+#[test]
+fn test_the_authenticated_retry_carries_a_fresh_id_and_reports_under_the_one_allocate_returned()
+-> Result<()> {
+    use stun::error_code::{CODE_FORBIDDEN, CODE_UNAUTHORIZED};
+
+    #[derive(Debug, Clone, Copy)]
+    enum Answer {
+        Success,
+        Error,
+        Nothing,
+    }
+    for answer in [Answer::Success, Answer::Error, Answer::Nothing] {
+        let start = Instant::now();
+        let local_addr: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let server_addr: SocketAddr = "127.0.0.1:3478".parse().unwrap();
+        let mut client = Client::new(
+            ClientConfig {
+                turn_serv_addr: server_addr.to_string(),
+                local_addr,
+                transport_protocol: TransportProtocol::UDP,
+                username: "user".to_owned(),
+                password: "pass".to_owned(),
+                ..Default::default()
+            },
+            test_crypto_provider(),
+        )?;
+        let from_server = |message: &Message| TransportMessage {
+            now: start,
+            transport: TransportContext {
+                local_addr,
+                peer_addr: server_addr,
+                transport_protocol: TransportProtocol::UDP,
+                ecn: None,
+            },
+            message: BytesMut::from(&message.raw[..]),
+        };
+        let decode = |transmit: TransportMessage<BytesMut>| -> Result<Message> {
+            let mut sent = Message::new();
+            sent.raw = transmit.message.to_vec();
+            sent.decode()?;
+            Ok(sent)
+        };
+
+        let tid = client.allocate(start)?;
+        let anonymous = decode(
+            client
+                .poll_write()
+                .expect("the anonymous Allocate goes out"),
+        )?;
+
+        // The server wants credentials.
+        let mut challenge = Message::new();
+        challenge.build(&[
+            Box::new(anonymous.transaction_id),
+            Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
+            Box::new(ErrorCodeAttribute {
+                code: CODE_UNAUTHORIZED,
+                reason: b"Unauthorized".to_vec(),
+            }),
+            Box::new(Nonce::new(ATTR_NONCE, "nonce".to_owned())),
+            Box::new(Realm::new(ATTR_REALM, "realm".to_owned())),
+            Box::new(FINGERPRINT),
+        ])?;
+        client.handle_read(from_server(&challenge))?;
+
+        let retry = decode(
+            client
+                .poll_write()
+                .expect("the authenticated retry goes out"),
+        )?;
+        assert!(
+            retry.contains(ATTR_MESSAGE_INTEGRITY) && retry.contains(ATTR_NONCE),
+            "{answer:?}: the retry is the authenticated Allocate"
+        );
+        assert_ne!(
+            retry.transaction_id, anonymous.transaction_id,
+            "{answer:?}: a new transaction, a new id"
+        );
+        assert_ne!(
+            retry.transaction_id.0[..TRANSACTION_ID_SIZE - 1],
+            anonymous.transaction_id.0[..TRANSACTION_ID_SIZE - 1],
+            "{answer:?}: a fresh random id, not the anonymous one with its last byte bumped"
+        );
+
+        // Whatever becomes of the retry is reported under the id the caller holds.
+        let reported = match answer {
+            Answer::Success => {
+                let mut success = Message::new();
+                success.build(&[
+                    Box::new(retry.transaction_id),
+                    Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)),
+                    Box::new(RelayedAddress {
+                        ip: "127.0.0.1".parse().unwrap(),
+                        port: 40000,
+                    }),
+                    Box::new(Lifetime(Duration::from_secs(600))),
+                    Box::new(MessageIntegrity::new_long_term_integrity_with_provider(
+                        "user".to_owned(),
+                        "realm".to_owned(),
+                        "pass".to_owned(),
+                        test_crypto_provider().crypto(),
+                    )?),
+                    Box::new(FINGERPRINT),
+                ])?;
+                client.handle_read(from_server(&success))?;
+                match client.poll_event() {
+                    Some(Event::AllocateResponse(id, _)) => id,
+                    other => panic!("{answer:?}: expected AllocateResponse, got {other:?}"),
+                }
+            }
+            Answer::Error => {
+                let mut refusal = Message::new();
+                refusal.build(&[
+                    Box::new(retry.transaction_id),
+                    Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
+                    Box::new(ErrorCodeAttribute {
+                        code: CODE_FORBIDDEN,
+                        reason: b"Forbidden".to_vec(),
+                    }),
+                    Box::new(FINGERPRINT),
+                ])?;
+                client.handle_read(from_server(&refusal))?;
+                match client.poll_event() {
+                    Some(Event::AllocateError(id, _)) => id,
+                    other => panic!("{answer:?}: expected AllocateError, got {other:?}"),
+                }
+            }
+            Answer::Nothing => {
+                let mut timed_out = None;
+                while let Some(deadline) = client.poll_timeout() {
+                    client.handle_timeout(deadline)?;
+                    while client.poll_write().is_some() {}
+                    while let Some(event) = client.poll_event() {
+                        if let Event::TransactionTimeout(id) = event {
+                            timed_out = Some(id);
+                        }
+                    }
+                }
+                timed_out.expect("a retry nobody answers times out")
+            }
+        };
+        assert_eq!(
+            reported, tid,
+            "{answer:?}: the event must name the allocation its caller knows"
+        );
+    }
+    Ok(())
+}
+
+const TURN_SERVER: &str = "192.0.2.1:3478";
+const STUN_SERVER: &str = "192.0.2.2:3478";
+const STRANGER: &str = "192.0.2.3:3478";
+const RELAYED: &str = "192.0.2.1:50000";
+const PEER: &str = "198.51.100.1:6000";
+
+fn addr(addr: &str) -> SocketAddr {
+    addr.parse().unwrap()
+}
+
+/// A client, and what its servers, or others, send to it.
+struct TestClient {
+    now: Instant,
+    client: Client,
+}
+
+impl TestClient {
+    fn new() -> Result<Self> {
+        let client = Client::new(
+            ClientConfig {
+                stun_serv_addr: STUN_SERVER.to_owned(),
+                turn_serv_addr: TURN_SERVER.to_owned(),
+                local_addr: addr("192.0.2.9:50000"),
+                username: "user".to_owned(),
+                password: "pass".to_owned(),
+                ..Default::default()
+            },
+            test_crypto_provider(),
+        )?;
+        Ok(Self {
+            now: Instant::now(),
+            client,
+        })
+    }
+
+    /// With an allocation, a permission for `PEER` and a channel bound to it.
+    fn established() -> Result<Self> {
+        let mut test = Self::new()?;
+        test.client.allocate(test.now)?;
+        test.challenge()?;
+        for _ in 0..3 {
+            // Allocate, CreatePermission and ChannelBind
+            let request = test.request();
+            test.receive(TURN_SERVER, &genuine(&request))?;
+            match request.typ.method {
+                METHOD_ALLOCATE => {
+                    let mut relay = test.client.relay(addr(RELAYED))?;
+                    relay.create_permission(test.now, addr(PEER))?;
+                }
+                METHOD_CREATE_PERMISSION => {
+                    let mut relay = test.client.relay(addr(RELAYED))?;
+                    relay.send_to(test.now, b"binds a channel", addr(PEER))?;
+                }
+                _ => {}
+            }
+        }
+        while test.client.poll_write().is_some() {}
+        while test.client.poll_event().is_some() {}
+        assert_eq!(test.client.tr_map.size(), 0);
+        Ok(test)
+    }
+
+    /// Answers the anonymous Allocate.
+    fn challenge(&mut self) -> Result<()> {
+        let request = self.request();
+        let mut challenge = Message::new();
+        challenge.build(&[
+            Box::new(request.transaction_id),
+            Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_ERROR_RESPONSE)),
+            Box::new(ErrorCodeAttribute {
+                code: stun::error_code::CODE_UNAUTHORIZED,
+                reason: vec![],
+            }),
+            Box::new(Nonce::new(ATTR_NONCE, "nonce".to_owned())),
+            Box::new(Realm::new(ATTR_REALM, "realm".to_owned())),
+        ])?;
+        self.receive(TURN_SERVER, &challenge.raw)
+    }
+
+    /// The next request the client sends.
+    fn request(&mut self) -> Message {
+        while let Some(transmit) = self.client.poll_write() {
+            let mut message = Message::new();
+            message.raw = transmit.message.to_vec();
+            if message.decode().is_ok() && message.typ.class == CLASS_REQUEST {
+                return message;
+            }
+        }
+        panic!("no request was sent");
+    }
+
+    fn receive(&mut self, from: &str, data: &[u8]) -> Result<()> {
+        self.client.handle_read(TransportMessage {
+            now: self.now,
+            transport: TransportContext {
+                local_addr: self.client.local_addr,
+                peer_addr: addr(from),
+                transport_protocol: TransportProtocol::UDP,
+                ecn: None,
+            },
+            message: BytesMut::from(data),
+        })
+    }
+
+    /// Everything a forged response could have changed.
+    fn state(&mut self) -> String {
+        let relays: Vec<_> = self
+            .client
+            .relays
+            .iter()
+            .map(|(relayed, relay)| (*relayed, relay.lifetime, relay.nonce.text.clone()))
+            .collect();
+        let binding = self.client.binding_mgr.find_by_addr(&addr(PEER)).copied();
+        format!("{:?} {relays:?} {binding:?}", self.client.poll_event())
+    }
+}
+
+/// The attributes of a successful response to `request`.
+fn granted(request: &Message, relayed: &str, lifetime: u64) -> Vec<Box<dyn Setter>> {
+    let mut attributes: Vec<Box<dyn Setter>> = vec![
+        Box::new(request.transaction_id),
+        Box::new(MessageType::new(request.typ.method, CLASS_SUCCESS_RESPONSE)),
+    ];
+    if request.typ.method == METHOD_ALLOCATE {
+        attributes.push(Box::new(RelayedAddress {
+            ip: addr(relayed).ip(),
+            port: addr(relayed).port(),
+        }));
+    }
+    if matches!(request.typ.method, METHOD_ALLOCATE | METHOD_REFRESH) {
+        attributes.push(Box::new(Lifetime(Duration::from_secs(lifetime))));
+    }
+    attributes
+}
+
+fn build(attributes: &[Box<dyn Setter>], password: Option<&str>) -> Vec<u8> {
+    let provider = test_crypto_provider();
+    let mut message = Message::new();
+    message.build(attributes).unwrap();
+    if let Some(password) = password {
+        MessageIntegrity::new_long_term_integrity_with_provider(
+            "user".to_owned(),
+            "realm".to_owned(),
+            password.to_owned(),
+            provider.crypto(),
+        )
+        .unwrap()
+        .add_to(&mut message)
+        .unwrap();
+    }
+    FINGERPRINT.add_to(&mut message).unwrap();
+    message.raw
+}
+
+fn genuine(request: &Message) -> Vec<u8> {
+    build(&granted(request, RELAYED, 600), Some("pass"))
+}
+
+/// Starts the request of each kind that is signed.
+fn signed_requests() -> Result<Vec<(TestClient, Message)>> {
+    let mut requests = vec![];
+    for method in [
+        METHOD_ALLOCATE,
+        METHOD_REFRESH,
+        METHOD_CREATE_PERMISSION,
+        METHOD_CHANNEL_BIND,
+    ] {
+        let mut test = if method == METHOD_ALLOCATE {
+            let mut test = TestClient::new()?;
+            test.client.allocate(test.now)?;
+            test.challenge()?;
+            test
+        } else {
+            TestClient::established()?
+        };
+        let now = test.now;
+        match method {
+            METHOD_REFRESH => test.client.refresh_allocations(now)?,
+            METHOD_CREATE_PERMISSION => {
+                let mut relay = test.client.relay(addr(RELAYED))?;
+                relay.create_permission(now, addr("198.51.100.2:6000"))?;
+            }
+            METHOD_CHANNEL_BIND => {
+                // Bind a second port with the same IP-scoped permission.
+                let mut peer = addr(PEER);
+                peer.set_port(peer.port() + 1);
+                test.client.relay(addr(RELAYED))?.send_to(now, b"", peer)?;
+            }
+            _ => {}
+        }
+        let request = test.request();
+        assert_eq!(request.typ.method, method);
+        assert!(request.contains(ATTR_MESSAGE_INTEGRITY));
+        requests.push((test, request));
+    }
+    Ok(requests)
+}
+
+/// A response that grants something is only believed if it is signed with the key of the request.
+/// A forged one leaves the transaction waiting for the genuine one.
+#[test]
+fn test_forged_success_responses_are_discarded() -> Result<()> {
+    for (mut test, request) in signed_requests()? {
+        let method = request.typ.method;
+        let before = test.state();
+
+        let forged = |lifetime| granted(&request, "203.0.113.1:1", lifetime);
+        let mut altered = build(&forged(600), Some("pass"));
+        altered[MESSAGE_HEADER_SIZE + 5] ^= 1;
+        let mut binding = forged(600);
+        binding[1] = Box::new(BINDING_SUCCESS);
+        binding.push(Box::new(XorMappedAddress {
+            ip: addr("203.0.113.1:1").ip(),
+            port: 1,
+        }));
+        let mut binding_error = forged(600);
+        binding_error[1] = Box::new(MessageType::new(METHOD_BINDING, CLASS_ERROR_RESPONSE));
+        for (name, forged) in [
+            ("unsigned", build(&forged(600), None)),
+            ("unsigned, lifetime 0", build(&forged(0), None)),
+            ("signed with another key", build(&forged(600), Some("word"))),
+            ("altered", altered),
+            ("of another method", build(&binding, None)),
+            ("of another method, signed", build(&binding, Some("pass"))),
+            ("error of another method", build(&binding_error, None)),
+        ] {
+            test.receive(TURN_SERVER, &forged)?;
+            assert_eq!(test.state(), before, "{method}: {name}");
+            assert!(
+                test.client.has_transaction(&request.transaction_id),
+                "{method}: {name}"
+            );
+        }
+
+        test.receive(TURN_SERVER, &genuine(&request))?;
+        assert!(!test.client.has_transaction(&request.transaction_id));
+        match method {
+            METHOD_ALLOCATE => assert!(matches!(
+                test.client.poll_event(),
+                Some(Event::AllocateResponse(_, relayed)) if relayed == addr(RELAYED)
+            )),
+            METHOD_CREATE_PERMISSION => assert!(matches!(
+                test.client.poll_event(),
+                Some(Event::CreatePermissionResponse(..))
+            )),
+            METHOD_CHANNEL_BIND => assert_eq!(
+                test.client
+                    .binding_mgr
+                    .find_by_addr(&{
+                        let mut peer = addr(PEER);
+                        peer.set_port(peer.port() + 1);
+                        peer
+                    })
+                    .map(Binding::state),
+                Some(BindingState::Ready)
+            ),
+            _ => assert!(test.client.relays.contains_key(&addr(RELAYED))),
+        }
+    }
+    Ok(())
+}
+
+/// Servers can't sign all of their errors. One that is signed has to be signed right, though.
+#[test]
+fn test_error_responses_may_be_unsigned() -> Result<()> {
+    for (password, accepted) in [(None, true), (Some("pass"), true), (Some("word"), false)] {
+        for (mut test, request) in signed_requests()? {
+            let error = build(
+                &[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(request.typ.method, CLASS_ERROR_RESPONSE)),
+                    Box::new(ErrorCodeAttribute {
+                        code: stun::error_code::CODE_FORBIDDEN,
+                        reason: vec![],
+                    }),
+                ],
+                password,
+            );
+            // A refresh that fails is an error of handle_read as well.
+            let _ = test.receive(TURN_SERVER, &error);
+            assert_eq!(
+                !test.client.has_transaction(&request.transaction_id),
+                accepted,
+                "{} {password:?}",
+                request.typ.method
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Attributes after MESSAGE-INTEGRITY aren't covered by it, and have to be ignored.
+#[test]
+fn test_attributes_after_the_integrity_are_ignored() -> Result<()> {
+    let mut test = TestClient::new()?;
+    test.client.allocate(test.now)?;
+    test.challenge()?;
+    let request = test.request();
+
+    // Without a relayed address, until somebody adds one.
+    let mut attributes = granted(&request, RELAYED, 600);
+    attributes.remove(2);
+    let mut message = Message::new();
+    message.raw = build(&attributes, Some("pass"));
+    message.decode()?;
+    RelayedAddress {
+        ip: addr("203.0.113.1:1").ip(),
+        port: 1,
+    }
+    .add_to(&mut message)?;
+
+    assert!(test.receive(TURN_SERVER, &message.raw).is_err());
+    assert!(test.client.relays.is_empty());
+    assert!(test.client.poll_event().is_none());
+    Ok(())
+}
+
+/// A request that was signed before the credentials were replaced is answered with the key it was
+/// signed with.
+#[test]
+fn test_response_to_a_request_signed_with_replaced_credentials() -> Result<()> {
+    let mut test = TestClient::established()?;
+    test.client.refresh_allocations(test.now)?;
+    let request = test.request();
+    test.client
+        .update_credentials("user".to_owned(), "new".to_owned())?;
+
+    let response = granted(&request, RELAYED, 300);
+    test.receive(TURN_SERVER, &build(&response, Some("new")))?;
+    assert!(test.client.has_transaction(&request.transaction_id));
+    test.receive(TURN_SERVER, &build(&response, Some("pass")))?;
+    assert!(!test.client.has_transaction(&request.transaction_id));
+    assert_eq!(
+        test.client.relays[&addr(RELAYED)].lifetime,
+        Duration::from_secs(300)
+    );
+
+    test.client.refresh_allocations(test.now)?;
+    let request = test.request();
+    let response = granted(&request, RELAYED, 300);
+    test.receive(TURN_SERVER, &build(&response, Some("new")))?;
+    assert!(!test.client.has_transaction(&request.transaction_id));
+    Ok(())
+}
+
+/// Relayed data isn't authenticated, so only the TURN server is believed to relay any.
+#[test]
+fn test_relayed_data_is_only_accepted_from_the_turn_server() -> Result<()> {
+    let mut test = TestClient::established()?;
+    let indication = build(
+        &[
+            Box::new(TransactionId::new()),
+            Box::new(MessageType::new(METHOD_DATA, CLASS_INDICATION)),
+            Box::new(PeerAddress {
+                ip: addr(PEER).ip(),
+                port: addr(PEER).port(),
+            }),
+            Box::new(Data(b"hello".to_vec())),
+        ],
+        None,
+    );
+    let number = test
+        .client
+        .binding_mgr
+        .find_by_addr(&addr(PEER))
+        .unwrap()
+        .number;
+    let mut channel_data = ChannelData {
+        number: ChannelNumber(number),
+        data: b"hello".to_vec(),
+        ..Default::default()
+    };
+    channel_data.encode();
+
+    for data in [&indication, &channel_data.raw] {
+        for (from, accepted) in [
+            (STRANGER, false),
+            (STUN_SERVER, false),
+            ("192.0.2.1:3479", false),
+            (TURN_SERVER, true),
+            // as a dual-stack socket reports it
+            ("[::ffff:192.0.2.1]:3478", true),
+        ] {
+            test.receive(from, data)?;
+            match test.client.poll_event() {
+                Some(Event::DataIndicationOrChannelData(_, peer, data)) => {
+                    assert!(accepted, "from {from}");
+                    assert_eq!((peer, &data[..]), (addr(PEER), &b"hello"[..]));
+                }
+                other => assert!(!accepted && other.is_none(), "from {from}: {other:?}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A multi-homed server may answer from another address. Once it has proved to be the server by
+/// signing a response, what it relays from there is accepted as well.
+#[test]
+fn test_server_may_answer_from_another_address() -> Result<()> {
+    const ALIAS: &str = "192.0.2.5:3478";
+    let indication = build(
+        &[
+            Box::new(TransactionId::new()),
+            Box::new(MessageType::new(METHOD_DATA, CLASS_INDICATION)),
+            Box::new(PeerAddress {
+                ip: addr(PEER).ip(),
+                port: addr(PEER).port(),
+            }),
+            Box::new(Data(b"hello".to_vec())),
+        ],
+        None,
+    );
+    for (mut test, request) in signed_requests()? {
+        let relays = |test: &mut TestClient, from| -> Result<bool> {
+            while test.client.poll_event().is_some() {}
+            test.receive(from, &indication)?;
+            Ok(test.client.poll_event().is_some())
+        };
+        let tid = request.transaction_id;
+
+        // Neither a forged response, nor an unsigned error, is a proof.
+        test.receive(STRANGER, &build(&granted(&request, RELAYED, 600), None))?;
+        test.receive(
+            STRANGER,
+            &build(&granted(&request, RELAYED, 600), Some("word")),
+        )?;
+        assert!(test.client.has_transaction(&tid));
+        assert!(!relays(&mut test, STRANGER)?);
+
+        assert!(!relays(&mut test, ALIAS)?);
+        test.receive(ALIAS, &genuine(&request))?;
+        assert!(!test.client.has_transaction(&tid));
+        assert!(relays(&mut test, ALIAS)?);
+        assert!(relays(&mut test, TURN_SERVER)?);
+        assert!(!relays(&mut test, STRANGER)?);
+
+        // Nor is a repetition of the response.
+        test.receive(STRANGER, &genuine(&request))?;
+        assert!(!relays(&mut test, STRANGER)?);
+    }
+
+    let (mut test, request) = signed_requests()?.swap_remove(1);
+    let error = build(
+        &[
+            Box::new(request.transaction_id),
+            Box::new(MessageType::new(request.typ.method, CLASS_ERROR_RESPONSE)),
+            Box::new(ErrorCodeAttribute {
+                code: stun::error_code::CODE_STALE_NONCE,
+                reason: vec![],
+            }),
+            Box::new(Nonce::new(ATTR_NONCE, "rotated".to_owned())),
+        ],
+        None,
+    );
+    test.receive(STRANGER, &error)?;
+    test.receive(STRANGER, &indication)?;
+    assert!(test.client.poll_event().is_none());
+    Ok(())
+}
+
+/// A response to a request that isn't signed isn't either.
+#[test]
+fn test_unsigned_responses_need_the_transaction() -> Result<()> {
+    let mut test = TestClient::new()?;
+    let tid = test.client.send_binding_request(test.now)?;
+    let binding = |tid| {
+        build(
+            &[
+                Box::new(tid),
+                Box::new(BINDING_SUCCESS),
+                Box::new(XorMappedAddress {
+                    ip: addr("203.0.113.1:1").ip(),
+                    port: 1,
+                }),
+            ],
+            None,
+        )
+    };
+    test.receive(STUN_SERVER, &binding(TransactionId::new()))?;
+    assert!(test.client.poll_event().is_none());
+    test.receive(STUN_SERVER, &binding(tid))?;
+    assert!(matches!(
+        test.client.poll_event(),
+        Some(Event::BindingResponse(id, _)) if id == tid
+    ));
+    Ok(())
+}
+
+/// What a stranger sends is not even an error, which its sender could cause at will.
+#[test]
+fn test_messages_from_strangers_are_silently_discarded() -> Result<()> {
+    let mut test = TestClient::established()?;
+    let mut malformed = build(&[Box::new(BINDING_REQUEST)], None);
+    malformed.pop();
+    let request = build(&[Box::new(BINDING_REQUEST)], None);
+    for data in [&malformed[..], &request, &[0x4f, 0xff, 0, 1, 0, 0, 0, 0]] {
+        assert_eq!(test.receive(STRANGER, data), Ok(()));
+        assert!(test.receive(TURN_SERVER, data).is_err());
+    }
+    assert!(test.client.poll_event().is_none());
+
+    // Who was asked something is no stranger.
+    assert_eq!(test.receive(STUN_SERVER, &malformed), Ok(()));
+    test.client.send_binding_request(test.now)?;
+    assert!(test.receive(STUN_SERVER, &malformed).is_err());
+    Ok(())
+}
+
+#[test]
+fn test_refresh_retries_a_rotated_nonce_with_the_original_lifetime() -> Result<()> {
+    for lifetime in [Duration::from_secs(360), Duration::ZERO] {
+        let mut test = TestClient::established()?;
+        let address = addr(RELAYED);
+        test.client
+            .relay(address)?
+            .refresh_allocation(test.now, lifetime)?;
+        let first = test.request();
+
+        let challenge = |request: &Message| {
+            build(
+                &[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(METHOD_REFRESH, CLASS_ERROR_RESPONSE)),
+                    Box::new(stun::error_code::CODE_STALE_NONCE),
+                    Box::new(Nonce::new(ATTR_NONCE, "rotated".to_owned())),
+                ],
+                Some("pass"),
+            )
+        };
+        test.receive(TURN_SERVER, &challenge(&first))?;
+        let retried = test.request();
+        assert_eq!(retried.typ, first.typ);
+        assert_ne!(retried.transaction_id, first.transaction_id);
+        assert_eq!(Nonce::get_from_as(&retried, ATTR_NONCE)?.text, "rotated");
+        let mut requested = Lifetime::default();
+        requested.get_from(&retried)?;
+        assert_eq!(requested.0, lifetime);
+        test.receive(
+            TURN_SERVER,
+            &build(
+                &granted(&retried, RELAYED, lifetime.as_secs()),
+                Some("pass"),
+            ),
+        )?;
+        assert_eq!(
+            test.client.relays.contains_key(&address),
+            !lifetime.is_zero()
+        );
+    }
+
+    let mut test = TestClient::established()?;
+    test.client.refresh_allocations(test.now)?;
+    for expected in [true, false] {
+        let request = test.request();
+        let challenge = build(
+            &[
+                Box::new(request.transaction_id),
+                Box::new(MessageType::new(METHOD_REFRESH, CLASS_ERROR_RESPONSE)),
+                Box::new(stun::error_code::CODE_STALE_NONCE),
+                Box::new(Nonce::new(ATTR_NONCE, "rotated".to_owned())),
+            ],
+            Some("pass"),
+        );
+        assert_eq!(test.receive(TURN_SERVER, &challenge).is_ok(), expected);
+    }
+    assert!(test.client.poll_write().is_none());
+    Ok(())
+}

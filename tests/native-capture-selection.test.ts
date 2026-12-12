@@ -8,11 +8,11 @@ import { CameraSources } from "../src/client/components/living/CameraSources";
 import { setCopy, t } from "../src/client/ui/copy";
 
 import {
-  defaultNativeCapturePath,
+  audioApplications,
+  audioApplicationKey,
   nativeCaptureTargetKey,
 } from "../src/client/native/capture-selection";
 import type {
-  NativeAdapter,
   NativeCaptureTarget,
 } from "../src/client/native/wire";
 
@@ -31,26 +31,62 @@ function target(
 
 describe("native capture source selection", () => {
   const game = target("My Game", "1");
-  afterEach(() => setCopy({ lang: "en", vis: true }));
+  afterEach(() => setCopy({ lang: "en" }));
 
-  it("offers a saved audio exclusion before choosing a display without selecting a capture source", () => {
-    setCopy({ lang: "en", vis: false });
+  it("groups owned WebView windows by their audio root without merging independent page players", () => {
+    const main = { ...target("Piik", "1"), audioGroup: "20:200" };
+    const popout = { ...target("Room tools", "2"), audioGroup: "20:200" };
+    const player = { ...target("Video page", "3"), audioGroup: "30:300" };
+    const external = { ...target("External browser", "4"), pid: 40 };
+    const externalOtherWindow = { ...external, sourceId: "5" };
+    const grouped = audioApplications([main, popout, player, external, externalOtherWindow]);
+    expect(grouped).toEqual([popout, player, externalOtherWindow]);
+    expect(audioApplicationKey(main)).not.toBe(audioApplicationKey(player));
+    expect(nativeCaptureTargetKey(main)).toBe("window:1:10:123456");
+    const html = renderToStaticMarkup(createElement(AudioExclusionSelect, {
+      sources: [main, player], value: main, onChange() {},
+    }));
+    expect(html).toContain('value="20:200" selected=""');
+    expect(html).toContain('value="30:300"');
+  });
+
+  it("lets a host clear a previous exclusion when the App only offers system audio", () => {
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "ready", sources: [game, { kind: "display", sourceId: "2", title: "Screen" }],
-        processAudio: true, systemAudio: true, processAudioExclusion: true },
+        processAudio: false, systemAudio: true, processAudioExclusion: false },
       initialTab: "display", initialAudio: true, initialExcludeAudio: game,
-      onBrowser() {}, onNative() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
-    expect(html).toMatch(/data-native-source="display:2"[^>]*aria-pressed="false"/);
-    expect(html).not.toContain('data-native-source="window:');
-    expect(html).toMatch(/class="lr-btn is-primary"[^>]*disabled=""/);
-    expect(html).toContain('<option value="10:123456" selected="">My Game</option>');
-    expect(html).not.toContain(t("en", "host.sourcePicker.excludeMissing"));
+    expect(html).toMatch(/data-native-source="display:2"[^>]*disabled=""/);
+    expect(html).toContain(t("en", "host.sourcePicker.excludeNone"));
+    expect(html).toContain(t("en", "host.sourcePicker.excludeMissing"));
   });
+
+  it("offers OBS only with input capability and waits for its explicit connect action", () => {
+    setCopy({ lang: "en" });
+    let preparations = 0;
+    const props = {
+      nativeSources: { kind: "browser" } as const,
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+    };
+    const unavailable = renderToStaticMarkup(createElement(CaptureSourcePicker, props));
+    expect(unavailable).not.toContain('data-source-tab="external"');
+    const supported = { ...props, onExternalInput: () => { preparations++; } };
+    const browser = renderToStaticMarkup(createElement(CaptureSourcePicker, supported));
+    expect(browser).toContain('data-source-tab="external"');
+    expect(browser).not.toContain(t("en", "host.sourcePicker.externalAction"));
+    const external = renderToStaticMarkup(createElement(CaptureSourcePicker, { ...supported, initialTab: "external" }));
+    expect(external).toMatch(/data-source-tab="external"[^>]*aria-selected="true"/);
+    expect(external).toContain(t("en", "host.sourcePicker.externalAction"));
+    expect(external).not.toContain(t("en", "host.sourcePicker.empty"));
+    expect(preparations).toBe(0);
+  });
+
   it("shows one system chooser for picker-only Apps instead of duplicate desktop tabs", () => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true },
+      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true }, systemPicker: true,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
     expect(html).toMatch(/data-source-tab="picker"[^>]*aria-selected="true"/);
@@ -65,7 +101,7 @@ describe("native capture source selection", () => {
 
   it("omits unsupported Browser capture while keeping the system chooser and Camera", () => {
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true },
+      nativeSources: { kind: "ready", sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }], processAudio: false, systemAudio: true }, systemPicker: true,
       browserSupported: false,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
@@ -75,10 +111,9 @@ describe("native capture source selection", () => {
   });
 
   it("keeps an explicitly selected system chooser while refreshing without offering stale sources", () => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
-      nativeSources: { kind: "loading", appDetected: true,
-        sources: [{ kind: "picker", sourceId: "1", title: "Choose on device" }] },
+      nativeSources: { kind: "loading", appDetected: true }, systemPicker: true,
       initialTab: "picker", browserSupported: false,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
@@ -90,11 +125,25 @@ describe("native capture source selection", () => {
     expect(html).not.toContain('data-camera-source=');
   });
 
+  it("keeps the system chooser's error and retry visible after refresh fails", () => {
+    setCopy({ lang: "en" });
+    const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
+      nativeSources: { kind: "failed" }, systemPicker: true, initialTab: "picker",
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+    }));
+    expect(html).toMatch(/data-source-tab="picker"[^>]*aria-selected="true"/);
+    expect(html).toContain(t("en", "host.sourcePicker.failed"));
+    const refresh = html.match(/<button\b[^>]*aria-label="Refresh sharing sources"[^>]*>/)?.[0];
+    expect(refresh).toBeDefined();
+    expect(refresh).not.toContain("disabled");
+    expect(html).not.toContain(t("en", "host.sourcePicker.systemAction"));
+  });
+
   it("shows the existing no-source result when neither Browser API nor App capture is available", () => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "browser" }, browserSupported: false, cameraSupported: false,
-      onBrowser() {}, onNative() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     }));
     expect(html).not.toContain('role="tab"');
     expect(html).not.toContain("is-action");
@@ -113,12 +162,11 @@ describe("native capture source selection", () => {
       .toContain('disabled=""');
   });
 
-  it.each(["en", "zh", "vis"] as const)("keeps Browser capture reachable with an actionable App mismatch in %s", (mode) => {
-    const lang = mode === "zh" ? "zh" : "en";
-    setCopy({ lang, vis: mode === "vis" });
+  it.each(["en", "zh"] as const)("keeps Browser capture reachable with an actionable App mismatch in %s", (lang) => {
+    setCopy({ lang });
     const props = {
       nativeSources: { kind: "incompatible" },
-      onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+      onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
       onRefresh: () => {}, onCancel: () => {},
     } as const;
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, { ...props, initialTab: "browser" }));
@@ -165,7 +213,7 @@ describe("native capture source selection", () => {
   });
 
   it("keeps a missing exclusion selected and distinguishes a restarted process", () => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const restarted = { ...game, creationTime: "654321" };
     const html = renderToStaticMarkup(createElement(AudioExclusionSelect, {
       sources: [restarted, { ...restarted, sourceId: "2" }],
@@ -177,11 +225,10 @@ describe("native capture source selection", () => {
   });
 
   it.each(["unavailable", "unsupported", "failed"] as const)("does not describe %s as an empty list or block Browser capture", (kind) => {
-    for (const mode of ["en", "zh", "vis"] as const) {
-      const lang = mode === "zh" ? "zh" : "en";
-      setCopy({ lang, vis: mode === "vis" });
+    for (const lang of ["en", "zh"] as const) {
+      setCopy({ lang });
       const props = {
-        nativeSources: { kind }, onBrowser: () => {}, onNative: () => {},
+        nativeSources: { kind }, onBrowser: () => {}, onNative: () => {}, onCamera: () => {},
         onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
       };
       const nativeTab = renderToStaticMarkup(createElement(CaptureSourcePicker, props));
@@ -190,7 +237,7 @@ describe("native capture source selection", () => {
         expect(nativeTab).not.toContain('data-source-tab="display"');
         expect(nativeTab).toMatch(/data-source-tab="browser"[^>]*aria-selected="true"/);
       }
-      if (kind === "unavailable") expect(nativeTab).not.toContain('role="status"');
+      if (kind === "unavailable") expect(nativeTab.replaceAll("&#x27;", "'")).toContain(t(lang, "channel.error.appDisconnected"));
       else expect(nativeTab.replaceAll("&#x27;", "'")).toContain(t(lang, `host.sourcePicker.${kind}`));
       expect(nativeTab).not.toContain(t(lang, "host.sourcePicker.empty"));
       expect(nativeTab).not.toMatch(/class="lr-source-picker-refresh"[^>]*disabled=""/);
@@ -203,16 +250,49 @@ describe("native capture source selection", () => {
   });
 
   it.each(["browser", "window"] as const)("keeps Browser and Camera reachable during discovery with initial %s preference", initialTab => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "loading" }, initialTab,
-      onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+      onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
       onRefresh: () => {}, onCancel: () => {},
     }));
     expect(html).toMatch(new RegExp(`data-source-tab="${initialTab}"[^>]*aria-selected="true"`));
     expect(html).not.toMatch(/data-source-tab="browser"[^>]*disabled=""/);
     expect(html).not.toContain("lr-brand-loader");
     expect(html).not.toMatch(/class="lr-source-picker-close"[^>]*disabled=""/);
+  });
+
+  it("shows source refresh on its own tab and retains retry after native sources disappear", () => {
+    const props = {
+      onBrowser: () => {}, onCamera: () => {}, onNative: () => {}, onExternalInput: () => {},
+      onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
+    };
+    const nativeSources = { kind: "failed" } as const;
+    for (const initialTab of ["browser", "external"] as const) {
+      expect(renderToStaticMarkup(createElement(CaptureSourcePicker, { ...props, nativeSources, initialTab })))
+        .not.toContain("lr-source-picker-refresh");
+    }
+    for (const initialTab of ["window", "display", "camera"] as const) {
+      expect(renderToStaticMarkup(createElement(CaptureSourcePicker, { ...props, nativeSources, initialTab })))
+        .toContain("lr-source-picker-refresh");
+    }
+    expect(renderToStaticMarkup(createElement(CaptureSourcePicker, {
+      ...props, nativeSources: { kind: "unavailable" }, initialTab: "window",
+    }))).toContain("lr-source-picker-refresh");
+  });
+
+  it.each([false, true])("keeps system audio independent of application exclusion (%s)", processAudioExclusion => {
+    setCopy({ lang: "en" });
+    const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
+      nativeSources: { kind: "ready", sources: [{ kind: "display", sourceId: "2", title: "Display 1" }],
+        processAudio: false, systemAudio: true, processAudioExclusion },
+      initialTab: "display", initialAudio: true, onBrowser: () => {}, onNative: () => {}, onCamera: () => {},
+      onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
+    }));
+    expect(html).toMatch(/<div class="lr-source-picker-options"[^>]* data-tooltip-controls=/);
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html.includes(t("en", "host.sourcePicker.excludeAudio"))).toBe(processAudioExclusion);
   });
 
   it("separates windows from displays while keeping Browser and Camera switching available", () => {
@@ -223,7 +303,6 @@ describe("native capture source selection", () => {
         processAudio: false,
         systemAudio: true,
       },
-      audioLocked: true,
       onBrowser: () => {},
       onCamera: () => {},
       onNative: () => {},
@@ -234,9 +313,6 @@ describe("native capture source selection", () => {
     expect(html).toContain('data-source-tab="browser"');
     expect(html).not.toMatch(/data-source-tab="browser"[^>]*disabled=""/);
     expect(html).not.toMatch(/data-source-tab="camera"[^>]*disabled=""/);
-    expect(html).toMatch(/data-native-source="window:1:10:123456"[^>]*aria-pressed="false"/);
-    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*disabled=""/);
-    expect(html).toMatch(/aria-label="Start sharing"[^>]*disabled=""/);
     expect(html).not.toContain('data-native-source="display:2"');
     expect(html.match(/role="tab"/g)).toHaveLength(4);
     expect([...html.matchAll(/data-source-tab="([^"]+)"/g)].map((match) => match[1]))
@@ -245,7 +321,7 @@ describe("native capture source selection", () => {
   });
 
   it("offers only Browser and Camera without an App, defaulting to Browser", () => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "browser" }, onBrowser: () => {}, onCamera: () => {},
       onNative: () => {}, onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
@@ -276,6 +352,7 @@ describe("native capture source selection", () => {
         systemAudio: true,
       },
       onBrowser: () => {},
+      onCamera: () => {},
       onNative: () => {},
       onPreview: async () => null,
       onRefresh: () => {},
@@ -286,65 +363,52 @@ describe("native capture source selection", () => {
   });
 
   it.each(["browser", "window"] as const)("blocks %s confirmation during owning page work while retaining cancel", (initialTab) => {
-    setCopy({ lang: "en", vis: false });
+    setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(CaptureSourcePicker, {
       nativeSources: { kind: "ready", sources: [game], processAudio: false, systemAudio: false },
       initialTab, selectionDisabled: true,
-      onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+      onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
       onRefresh: () => {}, onCancel: () => {},
     }));
     expect(html).toMatch(/class="lr-source-option(?: is-action)?"[^>]*disabled=""/);
     expect(html).not.toMatch(/class="lr-source-picker-close"[^>]*disabled=""/);
   });
 
-  it.each(["en", "zh", "vis"] as const)("offers the requested border preference only for supported native capture in %s", (mode) => {
-    const lang = mode === "zh" ? "zh" : "en";
-    setCopy({ lang, vis: mode === "vis" });
+  it.each(["en", "zh"] as const)("offers the requested border preference only for supported native capture in %s", (lang) => {
+    setCopy({ lang });
     const render = (supported: boolean | undefined, initialTab: "window" | "display" | "browser", initialShowCaptureBorder?: boolean) =>
       renderToStaticMarkup(createElement(CaptureSourcePicker, {
         nativeSources: { kind: "ready", sources: [game], processAudio: true, systemAudio: true, captureBorderControl: supported },
         initialTab, initialShowCaptureBorder,
-        onBrowser: () => {}, onNative: () => {}, onPreview: async () => null,
+        onBrowser: () => {}, onNative: () => {}, onCamera: () => {}, onPreview: async () => null,
         onRefresh: () => {}, onCancel: () => {},
       }));
     const label = t(lang, "host.sourcePicker.showCaptureBorder");
     for (const tab of ["window", "display"] as const) {
-      expect(render(true, tab)).toContain(`aria-checked="false" aria-label="${label}"`);
-      expect(render(true, tab, true)).toContain(`aria-checked="true" aria-label="${label}"`);
-      expect(render(true, tab)).toContain(`aria-description="${t(lang, "host.sourcePicker.showCaptureBorderHint")}"`);
+      expect(render(true, tab)).toContain('aria-checked="false" aria-label="' + label);
+      expect(render(true, tab, true)).toContain('aria-checked="true" aria-label="' + label);
+      expect(render(true, tab)).toContain(t(lang, "host.sourcePicker.showCaptureBorderHint"));
       expect(render(false, tab, true)).not.toContain(label);
       expect(render(undefined, tab, true)).not.toContain(label);
     }
     expect(render(true, "browser", true)).not.toContain(label);
   });
-});
-
-describe("native adapter selection", () => {
-  const adapters: NativeAdapter[] = [
-    { index: 0, name: "GPU A", identity: "a", hardwareH264: [] },
-    {
-      index: 1,
-      name: "GPU B",
-      identity: "b",
-      hardwareH264: [{ index: 0, name: "H264", identity: "encoder" }],
-    },
-  ];
-
-  it("selects the first complete hardware path for UI capture", () => {
-    expect(defaultNativeCapturePath(adapters)).toEqual({
-      adapterIndex: 1,
-      encoderIndex: 0,
-    });
-    expect(defaultNativeCapturePath([adapters[0]!])).toBeNull();
-  });
-
-  it("uses software VP8 only when that capture capability exists", () => {
-    expect(defaultNativeCapturePath(adapters, "vp8", true)).toEqual({
-      adapterIndex: 0, encoderIndex: 0,
-    });
-    expect(defaultNativeCapturePath(adapters, "vp8", false)).toBeNull();
-    expect(defaultNativeCapturePath(adapters, "auto", true)?.adapterIndex).toBe(1);
-    expect(defaultNativeCapturePath([adapters[0]!], "auto", true)?.adapterIndex).toBe(0);
-    expect(defaultNativeCapturePath([adapters[0]!], "h264", true)).toBeNull();
+  it.each(["en", "zh"] as const)("shows the active cursor preference only on advertised App display/window capture in %s", lang => {
+    setCopy({ lang });
+    const label = t(lang, "host.sourcePicker.showCursor");
+    const render = (captureCursorControl: boolean | undefined, initialTab: "window" | "display" | "browser" | "picker", initialShowCursor?: boolean) =>
+      renderToStaticMarkup(createElement(CaptureSourcePicker, {
+        nativeSources: { kind: "ready", sources: initialTab === "picker" ? [{ kind: "picker", title: "System picker", sourceId: "0" }] : [game],
+          processAudio: true, systemAudio: true, captureCursorControl },
+        initialTab, initialShowCursor, onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+      }));
+    for (const tab of ["display", "window"] as const) {
+      expect(render(true, tab)).toContain('aria-checked="true" aria-label="' + label + '"');
+      expect(render(true, tab, false)).toContain('aria-checked="false" aria-label="' + label + '"');
+      expect(render(false, tab, true)).not.toContain(label);
+      expect(render(undefined, tab)).not.toContain(label);
+    }
+    expect(render(true, "browser")).not.toContain(label);
+    expect(render(true, "picker")).not.toContain(label);
   });
 });

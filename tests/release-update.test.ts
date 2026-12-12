@@ -1,3 +1,6 @@
+import { act, createElement } from "react";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { useReleaseUpdate } from "../src/client/lib/use-release-update";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -7,6 +10,8 @@ import {
   parseMirrorReleaseMetadata, parseReleaseMetadata, releaseUpdateNotice,
 } from "../src/client/lib/release-update";
 import mirrorReleases from "./fixtures/mirror-releases.json";
+import headlineFixtures from "./fixtures/release-headlines.json";
+import { splitReleaseHeadline } from "../src/shared/release-headline.mjs";
 
 const currentRevision = "a".repeat(40);
 const latestRevision = "b".repeat(40);
@@ -22,6 +27,21 @@ const packageAsset = (target: string, suffix = "") => {
 };
 
 describe("App release update notice", () => {
+  it.each(headlineFixtures)("keeps the shared authored headline across release providers: $body", ({ body, headline }) => {
+    expect(splitReleaseHeadline(body).headline).toEqual(headline);
+    const expected = headline ?? undefined;
+    const github = parseReleaseMetadata({ ...release, body });
+    const mirror = parseMirrorReleaseMetadata({ ...release, prerelease: false,
+      body: `${body}\n\n<!-- piik-source: ${latestRevision} -->` });
+    expect(github?.body).toBe(body);
+    expect(mirror?.body).toBe(`${body}\n\n<!-- piik-source: ${latestRevision} -->`);
+    for (const parsed of [github, mirror]) {
+      expect(parsed?.headline).toEqual(expected);
+      expect(parsed && releaseUpdateNotice({ version: "v1.1.0", revision: currentRevision }, parsed))
+        .toMatchObject({ kind: "update-available", version: release.tag_name, body: parsed?.body });
+    }
+  });
+
   it("reads publication time without making optional metadata an update prerequisite", () => {
     expect(parseReleaseMetadata({ ...release, published_at: "2026-10-01T12:34:56Z" }))
       .toMatchObject({ version: release.tag_name, publishedAt: "2026-10-01T12:34:56.000Z" });
@@ -105,7 +125,7 @@ describe("App release update notice", () => {
       expect(String(input)).toBe(DEFAULT_RELEASE_API_URL);
       expect(init?.credentials).toBe("omit");
       expect(JSON.stringify(init)).not.toContain(currentRevision);
-      expect(JSON.stringify(init)).not.toContain("Authorization");
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
       return new Response(JSON.stringify(release), { status: 200 });
     });
     await expect(checkReleaseUpdate({ version: "v1.1.0", revision: currentRevision }, { fetchImpl }))
@@ -144,6 +164,14 @@ describe("App release update notice", () => {
     expect(releaseUpdateNotice({ version, revision: currentRevision }, latest)?.kind ?? null).toBe(kind);
   });
 
+  it("does not offer 2.x to a 3.0 beta, but offers the final 3.0 release", () => {
+    for (const [version, expected] of [["v2.6.0", null], ["v3.0.0", "update-available"]] as const) {
+      expect(releaseUpdateNotice({ version: "v3.0.0-beta.3", revision: currentRevision }, {
+        version, revision: latestRevision, url: release.html_url, releaseURL: release.html_url,
+      })?.kind ?? null).toBe(expected);
+    }
+  });
+
   it("does not turn branch names, prereleases or malformed metadata into release identity", async () => {
     expect(parseReleaseMetadata({ ...release, target_commitish: "main" })?.revision).toBeNull();
     for (const changed of [
@@ -158,7 +186,7 @@ describe("App release update notice", () => {
     await expect(checkReleaseUpdate({ version: "development", revision: "development" })).resolves.toBeNull();
     await expect(checkReleaseUpdate({ version: "v1.1.0", revision: currentRevision }, {
       fetchImpl: vi.fn<typeof fetch>(async () => new Response("offline", { status: 503 })),
-    })).resolves.toBeNull();
+    })).rejects.toThrow("HTTP 503");
   });
 
   it("uses source provenance and stable precedence when GitHub is unavailable", async () => {
@@ -174,6 +202,7 @@ describe("App release update notice", () => {
       kind: "update-available", version: "v1.10.0", revision: latestRevision,
       url: "https://atomgit.com/TNTcraftHIM/Piik/releases",
       releaseURL: "https://atomgit.com/TNTcraftHIM/Piik/releases",
+      body: mirrorReleases[1].body,
     });
     await expect(checkReleaseUpdate({ ...current, version: "v2.0.0" }, { fetchImpl })).resolves.toBeNull();
   });
@@ -217,6 +246,20 @@ describe("App release update notice", () => {
       .resolves.toMatchObject({ version: "v1.10.0" });
   });
 
+  it("cancels a superseded check without starting its mirror", async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>((_, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }));
+    const result = checkReleaseUpdate({ version: "v1.0.0", revision: currentRevision }, {
+      fetchImpl, signal: controller.signal,
+    });
+    controller.abort();
+    expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await expect(result).resolves.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("finishes mirror pagination and rejects an incomplete list", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       if (String(input) === DEFAULT_RELEASE_API_URL) throw new Error("offline");
@@ -227,7 +270,7 @@ describe("App release update notice", () => {
     await expect(checkReleaseUpdate(current, { fetchImpl })).resolves.toMatchObject({ version: "v1.10.0" });
     fetchImpl.mockImplementation(async (input) => String(input) === DEFAULT_RELEASE_API_URL
       ? new Response(null, { status: 503 }) : Response.json(Array.from({ length: 100 }, () => mirrorReleases[1])));
-    await expect(checkReleaseUpdate(current, { fetchImpl })).resolves.toBeNull();
+    await expect(checkReleaseUpdate(current, { fetchImpl })).rejects.toThrow("HTTP 503");
   });
 
   it("does not query a mirror after a usable primary result, or accept ambiguous provenance", async () => {
@@ -238,4 +281,30 @@ describe("App release update notice", () => {
     expect(parseMirrorReleaseMetadata({ ...mirrorReleases[0], prerelease: undefined })).toBeNull();
     expect(parseMirrorReleaseMetadata({ ...mirrorReleases[0], tag_name: "v1.0.0-beta.1" })).toBeNull();
   });
+});
+
+it("rejects a lookup when both providers answer with invalid JSON shapes", async () => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({}));
+  await expect(checkReleaseUpdate({version: "v1.1.0", revision: currentRevision}, {fetchImpl})).rejects.toThrow();
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a previously displayed release after an unanswered refresh", async () => {
+  const { root, container } = mountReactDOM();
+  const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(release))
+    .mockImplementation(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetchImpl);
+  let refresh!: () => void;
+  function Status() {
+    const current = useReleaseUpdate({ version: "v1.1.0", revision: currentRevision });
+    refresh = current.refresh;
+    return createElement("span", null, current.update?.version ?? "");
+  }
+  try {
+    await act(() => root.render(createElement(Status)));
+    expect(container.textContent).toBe("v1.2.0");
+    await act(() => refresh());
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toBe("v1.2.0");
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

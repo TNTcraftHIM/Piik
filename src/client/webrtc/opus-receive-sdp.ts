@@ -2,18 +2,10 @@ import { parse, parsePayloads, write } from "sdp-transform";
 
 import { OPUS_RECEIVE_MAX_BITRATE } from "../media/quality";
 
-export function preferScreenAudioStereo(
-  answer: RTCSessionDescriptionInit,
-): RTCSessionDescriptionInit {
-  return answer.type === "answer" ? preferOpusReceive(answer, true) : answer;
-}
-
-export function preferRoomVoiceAudio(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
-  return preferOpusReceive(description, false);
-}
-
-function preferOpusReceive(answer: RTCSessionDescriptionInit, stereo: boolean): RTCSessionDescriptionInit {
-  const preferences = { stereo: stereo ? "1" : "0", maxaveragebitrate: String(OPUS_RECEIVE_MAX_BITRATE) };
+/** A shared transport can receive several pictures and voices in either SDP role.
+ * Stereo reception also accepts mono input; it does not configure capture. */
+export function preferOpusStereoReceive(answer: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  const preferences = { stereo: "1", maxaveragebitrate: String(OPUS_RECEIVE_MAX_BITRATE) };
   try {
     if (!answer.sdp?.trim()) {
       return answer;
@@ -30,9 +22,10 @@ function preferOpusReceive(answer: RTCSessionDescriptionInit, stereo: boolean): 
     }
 
     const audioSections = session.media.filter(
-      (media) => media.type === "audio" && media.port !== 0,
+      (media) => media.type === "audio" && media.port !== 0
+        && !["sendonly", "inactive"].includes(media.direction ?? session.direction ?? "sendrecv"),
     );
-    if (!audioSections.length || (stereo && audioSections.length !== 1)) {
+    if (!audioSections.length) {
       return answer;
     }
 

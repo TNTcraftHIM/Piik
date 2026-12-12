@@ -65,6 +65,39 @@ test("permission bootstrap retains its first frame without reopening that camera
   expect(tracks.every(track => track.readyState === "ended")).toBe(true);
 });
 
+test("opening camera previews returns an empty list when no camera is available", async () => {
+  const { publish, getUserMedia, enumerateDevices } = setup({ permission: false });
+  enumerateDevices.mockResolvedValueOnce([{ kind: "videoinput", deviceId: "", label: "" }]);
+  getUserMedia.mockRejectedValueOnce(new DOMException("No camera", "NotFoundError"));
+  await loadCameraPreviews(new AbortController().signal, publish);
+  expect(publish.mock.calls).toEqual([[[]]]);
+  expect(getUserMedia).toHaveBeenCalledOnce();
+});
+
+test.each(["NotAllowedError", "NotReadableError"])("camera preview propagates %s from its first input", async name => {
+  const { publish, getUserMedia } = setup({ permission: false });
+  const error = new DOMException("Unable to open camera", name);
+  getUserMedia.mockRejectedValueOnce(error);
+  await expect(loadCameraPreviews(new AbortController().signal, publish)).rejects.toBe(error);
+  expect(publish).not.toHaveBeenCalled();
+});
+
+test("a retired camera enumeration cannot overwrite the refreshed list or open its devices", async () => {
+  const { devices, enumerateDevices, publish, getUserMedia } = setup();
+  let finishOldList!: (list: typeof devices) => void;
+  enumerateDevices.mockImplementationOnce(() => new Promise(resolve => { finishOldList = resolve; }));
+  const original = new AbortController();
+  const oldList = loadCameraPreviews(original.signal, publish);
+  const cancelled = expect(oldList).rejects.toMatchObject({ name: "AbortError" });
+  original.abort();
+  enumerateDevices.mockResolvedValueOnce([devices[1]!]);
+  await loadCameraPreviews(new AbortController().signal, publish);
+  finishOldList(devices);
+  await cancelled;
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  expect(publish.mock.calls.map(([sources]) => sources.map(source => source.id))).toEqual([["rear"], ["rear"]]);
+});
+
 test("late permission results after cancellation are stopped and never published", async () => {
   const { getUserMedia, stream, tracks, publish } = setup({ permission: false });
   let grant!: (value: MediaStream) => void;
@@ -95,13 +128,27 @@ test("cancelling a frame wait immediately releases it and never opens the next c
   expect(videos[0]!.srcObject).toBeNull();
 });
 
-test("an active camera is borrowed without opening or stopping any camera", async () => {
+test.each(["video", "stream"])("an active camera %s is borrowed without opening or stopping any camera", async source => {
   const { stream, getUserMedia, publish, tracks } = setup();
   const active = { srcObject: stream("front"), readyState: 2, videoWidth: 1280, videoHeight: 720 } as HTMLVideoElement;
-  await loadCameraPreviews(new AbortController().signal, publish, active);
+  await loadCameraPreviews(new AbortController().signal, publish, source === "video" ? active : active.srcObject as MediaStream);
   expect(getUserMedia).not.toHaveBeenCalled();
   expect(tracks[0]!.stop).not.toHaveBeenCalled();
   expect(publish.mock.lastCall?.[0].map(source => !!source.preview)).toEqual([true, false]);
+});
+
+test("cancelling a borrowed stream snapshot leaves its shared camera running", async () => {
+  const { stream, videos, tracks, getUserMedia, publish } = setup({ frames: false });
+  const request = new AbortController();
+  const pending = loadCameraPreviews(request.signal, publish, stream("front"));
+  const cancelled = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  await vi.waitFor(() => expect(videos).toHaveLength(1));
+  request.abort();
+  await cancelled;
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(tracks[0]!.stop).not.toHaveBeenCalled();
+  expect(videos[0]!.srcObject).toBeNull();
+  expect(publish).not.toHaveBeenCalled();
 });
 
 test("a busy camera keeps its identity and does not suppress other choices", async () => {

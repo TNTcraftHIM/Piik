@@ -1,6 +1,6 @@
 import { mascotMarkup } from './brand.js';
 
-// One original RPG scene and score, shared by the film and generated hero SVG.
+// One original RPG scene and score, for the generated hero SVG.
 export const GAME_LOOP = 12;
 const INK = '#203037';
 const round = n => Math.round(n * 100) / 100;
@@ -60,9 +60,4 @@ export function poses(time) {
     lid:`scaleY(${round(1-ease((p-.68)/.035)*(1-ease((p-.86)/.025))*1.7)})`,
     treasure:`translate(1028px,${round(457-105*ease((p-.7)/.08))}px) scale(${round(reveal)})`,
   };
-}
-
-export function createGame(svg,prefix) {
-  const nodes=Object.fromEntries(Object.keys(poses(0)).map(key=>[key,svg.querySelector(`#${prefix}-${key}`)]));
-  return time=>{ for(const [key,transform] of Object.entries(poses(time))) nodes[key].style.transform=transform; };
 }

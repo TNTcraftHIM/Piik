@@ -1,125 +1,117 @@
-import { execFile, spawn } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { parseArgs } from 'node:util';
 
-// Pass the product dev URL, and optionally a built website URL for README captures.
-const list = process.argv[2] === '--list';
-const preview = new URL('/__guide-preview', !list && process.argv[2] || 'http://127.0.0.1:8787');
-const readmePreview = process.argv[3] ? new URL('/film/ui/index.html', process.argv[3]) : null;
+// 3.0 guide images have one source: production components in the dev catalogue.
+// The maintenance branch owns its 2.x screenshots and README film stills.
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { only: { type: 'string' } } });
+const scenes = new Set((values.only ?? 'room,invitation,source,quality').split(','));
+if (positionals.length > 1 || [...scenes].some(scene => !['room', 'invitation', 'source', 'quality'].includes(scene)))
+  throw new Error('Usage: node scripts/update-guide-images.mjs [dev-origin] [--only room,invitation,source,quality]');
+const preview = new URL('/__tooltip-preview', positionals[0] || 'http://127.0.0.1:8787');
+const roomPreview = new URL('?channel-room', preview);
 const output = fileURLToPath(new URL('../docs/assets/guide/', import.meta.url));
 const browser = process.env.AGENT_BROWSER_PATH || (process.platform === 'win32'
   ? join(process.env.APPDATA, 'npm/node_modules/agent-browser/bin/agent-browser-win32-x64.exe')
   : 'agent-browser');
-const session = 'piik-guide-images-' + process.pid;
-const execute = promisify(execFile);
-const root = '[data-guide-capture][data-guide-ready]';
-const sceneControls = {
-  'app-modes': ['.lr-client-modes'],
-  'virtual-lan-address': ['details:has(.lr-client-lan)', 'details:has(.lr-client-lan) > summary'],
-  'invite-copy': ['.cp-guide-invite'],
-  'invite-qr': ['.lr-invite-qr:popover-open', '.lr-invite-field [popovertarget]'],
-  'join-code': [root],
-  'join-password': [root],
-  'share-source': ['.lr-source-picker-panel'],
-  'share-source-confirm': ['.lr-source-picker-panel', '.lr-source-option'],
-  'sharing-settings': ['.lr-sharing-panel'],
-  'room-voice': ['.lr-interaction-panel:has([id$="-voice-tab"][aria-selected=true])', '.lr-scene button[popovertarget]', '.lr-interaction-panel [role="tab"][id$="-voice-tab"]'],
-  'share-failure': ['dialog.lr-share-help[open]', 'button.lr-status-indicator'],
-  'viewer-route-failure': ['.lr-tv-screen'],
+const session = `piik-guide-images-${process.pid}`;
+
+async function execute(command, args, timeout = 30000) {
+  const child = spawn(command, args, { windowsHide: true, timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', bytes => { stdout += bytes; });
+  child.stderr.on('data', bytes => { stderr += bytes; });
+  const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
+  // A newly launched browser daemon can inherit these pipes after its CLI exits.
+  child.stdout.destroy(); child.stderr.destroy();
+  if (code !== 0) throw new Error(stderr || stdout || `${command} exited with ${code}`);
+  return stdout;
+}
+const run = async (...args) => {
+  const result = JSON.parse(await execute(browser, ['--session', session, '--json', ...args]));
+  if (!result.success) throw new Error(result.error);
+  return result.data;
 };
+const evaluate = script => run('eval', '-b', Buffer.from(script).toString('base64'));
 
-function batch(commands) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(browser, ['--session', session, 'batch', '--bail'], {
-      stdio: ['pipe', 'inherit', 'inherit'],
-      windowsHide: true,
-    });
-    child.once('error', reject);
-    child.once('close', code => {
-      if (code === 0) resolve();
-      else reject(new Error('Screenshot batch failed with exit code ' + code));
-    });
-    child.stdin.once('error', reject);
-    child.stdin.end(JSON.stringify(commands));
-  });
-}
-
-function capture(url, selector, directory, filename, actions = []) {
-  const guide = url.pathname === '/__guide-preview' && selector !== root && filename.split('.')[0] !== 'invite-copy';
-  const captureSelector = guide ? '#guide-image-bounds' : selector;
-  const prepare = `(async () => {
+async function capture(selector, name) {
+  await run('wait', selector);
+  await run('mouse', 'move', '1', '1');
+  await evaluate(`(async () => {
     const target = document.querySelector(${JSON.stringify(selector)});
-    if (!target.matches('dialog') && target.contains(document.activeElement) && !target.matches('.lr-tv')) document.activeElement.blur();
-    target.scrollIntoView({ block: 'center', inline: 'center' });
     await document.fonts.ready;
-    await Promise.all(Array.from(target.querySelectorAll('img'), image => image.decode()));
+    await Promise.all(Array.from(target.querySelectorAll('img')).map(img => img.decode()));
+    await Promise.all(target.getAnimations({ subtree: true })
+      .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .map(animation => animation.finished.catch(() => {})));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (${guide}) {
-      const rect = target.getBoundingClientRect();
-      const margin = 12;
-      const left = Math.max(0, rect.left + scrollX - margin);
-      const top = Math.max(0, rect.top + scrollY - margin);
-      const bounds = document.createElement('div');
-      bounds.id = 'guide-image-bounds';
-      bounds.setAttribute('aria-hidden', 'true');
-      Object.assign(bounds.style, {
-        position: 'absolute', pointerEvents: 'none',
-        left: left + 'px',
-        top: top + 'px',
-        width: (rect.width + 2 * margin) + 'px',
-        height: (rect.height + 2 * margin) + 'px',
-      });
-      document.body.append(bounds);
-    }
-  })()`;
-  return [
-    ['open', url.href],
-    ['wait', actions.length ? root : selector],
-    ...actions.flatMap(action => [
-      ['wait', action],
-      ['eval', '-b', Buffer.from('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))').toString('base64')],
-      ['click', action],
-    ]),
-    ['wait', selector],
-    ['mouse', 'move', '1', '1'],
-    ['eval', '-b', Buffer.from(prepare).toString('base64')],
-    ['screenshot', captureSelector, join(directory, filename + '.png')],
-  ];
+  })()`);
+  const isolation = selector === '.c3-room-preview' ? null : (await evaluate(`(() => {
+    const guide = document.querySelector('#channel-guide-preview');
+    const target = document.querySelector(${JSON.stringify(selector)});
+    const previous = [guide, target].map(node => [node.style.getPropertyValue('visibility'), node.style.getPropertyPriority('visibility')]);
+    guide.style.visibility = 'hidden'; target.style.visibility = 'visible';
+    return previous;
+  })()`)).result;
+  try {
+    await run('screenshot', selector, join(output, `${name}.png`));
+  } finally {
+    if (isolation) await evaluate(`(() => {
+      const nodes = [document.querySelector('#channel-guide-preview'), document.querySelector(${JSON.stringify(selector)})];
+      ${JSON.stringify(isolation)}.forEach(([value, priority], index) => nodes[index]?.style.setProperty('visibility', value, priority));
+    })()`);
+  }
+  console.log(`${name}.png`);
 }
 
-if (!list) await execute(process.execPath, [fileURLToPath(import.meta.resolve('tsx/cli')), '--tsconfig',
+if (!values.only) await execute(process.execPath, [fileURLToPath(import.meta.resolve('tsx/cli')), '--tsconfig',
   fileURLToPath(new URL('./tsconfig.json', import.meta.url)),
   fileURLToPath(new URL('./update-guide-diagrams.tsx', import.meta.url))]);
-if (!list) await mkdir(output, { recursive: true });
 try {
+  await run('set', 'viewport', '1280', '900');
   for (const theme of ['light', 'dark']) {
-    const commands = [['set', 'viewport', '1280', '900'], ['set', 'media', theme, 'reduced-motion']];
+    await run('set', 'media', theme, 'reduced-motion');
     for (const [lang, locale] of [['en', 'en'], ['zh', 'zh-CN']]) {
-      const suffix = locale + (theme === 'dark' ? '.dark' : '');
-      for (const [scene, [selector, ...actions]] of Object.entries(sceneControls)) {
-        const url = new URL(preview);
-        url.search = new URLSearchParams({ scene, lang, theme });
-        if (scene === 'room-voice') commands.push(['set', 'viewport', '1280', '440']);
-        commands.push(...capture(url, selector, output, scene + '.' + suffix, actions));
-        if (scene === 'room-voice') commands.push(['set', 'viewport', '1280', '900']);
+      await run('open', preview.href);
+      await run('wait', '#channel-guide-preview');
+      await evaluate(`localStorage.setItem("piik:ui-lang", ${JSON.stringify(lang)}); localStorage.setItem("piik:ui-theme", ${JSON.stringify(theme)})`);
+      await run('reload');
+      await run('wait', '#channel-guide-preview');
+      await run('wait', '--fn', `document.documentElement.dataset.theme === ${JSON.stringify(theme)} && document.querySelector('.c3-guide-title strong')?.textContent === ${JSON.stringify(lang === 'en' ? 'Friday with friends' : '周五小聚')}`);
+      await evaluate(`(() => {
+        const style = document.createElement('style');
+        style.textContent = '.lr-top, .lr-tooltip-preview > :not(#channel-guide-preview), #channel-guide-preview > :not(.c3-guide-room) { display:none !important }';
+        document.head.append(style); scrollTo(0, 0);
+      })()`);
+      const suffix = `${locale}${theme === 'dark' ? '.dark' : ''}`;
+      if (scenes.has('invitation')) {
+        await run('click', '.c3-guide-title .c3-room-invitation-entry button');
+        await run('wait', '.c3-room-invitation:popover-open .c3-invitation-link input');
+        await capture('.c3-room-invitation:popover-open', `channel-invitation.${suffix}`);
+        await run('press', 'Escape');
+      }
+      if (scenes.has('source')) {
+        await run('find', 'role', 'button', 'click', '--name', lang === 'en' ? 'Start sharing' : '开始分享', '--exact');
+        await run('wait', '.c3-share-picker .lr-source-picker-list img');
+        await capture('.c3-share-picker:popover-open', `channel-source.${suffix}`);
+        await run('press', 'Escape');
+      }
+      if (scenes.has('quality')) {
+        await run('find', 'role', 'button', 'click', '--name', lang === 'en' ? 'Share settings' : '分享设置', '--exact');
+        await capture('.c3-quality-picker:popover-open', `channel-quality.${suffix}`);
+      }
+      if (scenes.has('room')) {
+        await run('set', 'viewport', '1280', '760');
+        await run('open', roomPreview.href);
+        await run('wait', '.c3-room-preview .c3-voice-dock-rooms');
+        await run('click', '.c3-room-item[data-selected] .c3-room-lead button[aria-expanded="false"]');
+        await run('click', '#c3-people-trigger');
+        await capture('.c3-room-preview', `channel-room.${suffix}`);
+        await run('set', 'viewport', '1280', '900');
       }
     }
-    if (readmePreview) {
-      commands.push(['set', 'viewport', '1160', '1040']);
-      for (const lang of ['en', 'zh']) {
-        const url = new URL(readmePreview);
-        url.search = new URLSearchParams({ still: 'viewer', lang, theme });
-        commands.push(...capture(url, '.is-still .lr-app', join(output, '..'), 'room-' + lang + '-' + theme));
-      }
-    }
-    if (list) {
-      for (const [action, , path] of commands) if (action === 'screenshot') console.log(path);
-    } else await batch(commands);
   }
 } finally {
-  if (!list) await execute(browser, ['--session', session, 'close'], { timeout: 5000 }).catch(error => {
-    console.warn('Could not close the screenshot browser:', error.message);
-  });
+  await run('close');
 }

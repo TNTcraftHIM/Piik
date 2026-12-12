@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { createContext, useEffect, useRef, useState, type RefObject } from "react";
 import { PLAYER_CONTROLS_IDLE_MS } from "../../ui/control-timing";
+
+type ControlsAttention = "decision" | "feedback" | null;
+export const PlaybackControlsAttention = createContext<((value: ControlsAttention) => void) | null>(null);
 
 export function usePlaybackControlsVisibility(
   videoRef: RefObject<HTMLVideoElement | null>,
@@ -7,6 +10,8 @@ export function usePlaybackControlsVisibility(
   keepVisible: boolean,
 ) {
   const [hidden, setHidden] = useState(false);
+  const [attention, setAttention] = useState<ControlsAttention>(null);
+  const pinned = keepVisible || attention === "decision";
   const pointerType = useRef("");
 
   useEffect(() => {
@@ -14,12 +19,15 @@ export function usePlaybackControlsVisibility(
     const screen = video?.parentElement;
     const controls = controlsRef.current;
     if (!video || !screen || !controls) return;
+    const surface = screen.closest<HTMLElement>("[data-playback-controls-scope]") ?? screen;
+    const controlAreas = [controls, ...surface.querySelectorAll<HTMLElement>("[data-playback-controls]")];
+    const ownsControls = (target: EventTarget | null) => target instanceof Node && controlAreas.some(area => area.contains(target));
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     let timer: number | undefined;
     let lastMove: { x: number; y: number } | undefined;
     let pressed = false;
-    let hoveringControls = pointerType.current !== "touch" && controls.matches(":hover");
+    let hoveringControls = pointerType.current !== "touch" && controlAreas.some(area => area.matches(":hover"));
 
     const clearIdle = () => {
       window.clearTimeout(timer);
@@ -28,10 +36,10 @@ export function usePlaybackControlsVisibility(
     // Other surfaces in the TV (such as remote input) own their keyboard focus;
     // only interaction with playback itself should pin its controls open.
     const owns = (target: EventTarget | null) => target === video ||
-      (target instanceof Node && controls.contains(target));
-    const held = () => keepVisible || pressed || hoveringControls ||
+      ownsControls(target);
+    const held = () => pinned || pressed || hoveringControls ||
       (owns(document.activeElement) && document.activeElement?.matches(":focus-visible")) ||
-      controls.querySelector(":popover-open") !== null;
+      controlAreas.some(area => area.querySelector(":popover-open") !== null);
     const scheduleHide = () => {
       clearIdle();
       if (held()) return;
@@ -50,7 +58,7 @@ export function usePlaybackControlsVisibility(
       show();
     };
 
-    screen.addEventListener("pointermove", (event) => {
+    surface.addEventListener("pointermove", (event) => {
       // Remote input owns picture motion; its bezel pull reveals the controls.
       if (event.pointerType === "touch" || screen.contains(document.pointerLockElement) ||
         (event.target instanceof Element && event.target.closest(".lr-remote-input-surface"))) return;
@@ -59,30 +67,30 @@ export function usePlaybackControlsVisibility(
       lastMove = { x: event.screenX, y: event.screenY };
       show();
     }, options);
-    screen.addEventListener("pointerleave", () => { lastMove = undefined; }, options);
-    screen.addEventListener("pointerdown", (event) => {
+    surface.addEventListener("pointerleave", () => { lastMove = undefined; }, options);
+    surface.addEventListener("pointerdown", (event) => {
       pointerType.current = event.pointerType;
       if (event.pointerType === "touch") hoveringControls = false;
-      if (controls.contains(event.target as Node)) {
+      if (ownsControls(event.target)) {
         pressed = true;
         show();
       }
     }, options);
     // Popovers remain descendants in the top layer; moving between the bar and
     // its controls must not briefly start an idle timeout.
-    controls.addEventListener("pointerover", (event) => {
-      if (event.pointerType !== "touch" && !(event.relatedTarget instanceof Node && controls.contains(event.relatedTarget))) {
+    for (const area of controlAreas) area.addEventListener("pointerover", (event) => {
+      if (event.pointerType !== "touch" && !ownsControls(event.relatedTarget)) {
         hoveringControls = true;
         show();
       }
     }, options);
-    controls.addEventListener("pointerout", (event) => {
-      if (event.pointerType !== "touch" && !(event.relatedTarget instanceof Node && controls.contains(event.relatedTarget))) {
+    for (const area of controlAreas) area.addEventListener("pointerout", (event) => {
+      if (event.pointerType !== "touch" && !ownsControls(event.relatedTarget)) {
         hoveringControls = false;
         scheduleHide();
       }
     }, options);
-    screen.addEventListener("click", (event) => {
+    surface.addEventListener("click", (event) => {
       // Only the picture itself is a local reveal target. Remote input and
       // other tools retain their clicks; the play button owns playback.
       if (event.target === video && pointerType.current === "touch" && !held()) {
@@ -90,17 +98,17 @@ export function usePlaybackControlsVisibility(
         scheduleHide();
       }
     }, options);
-    screen.addEventListener("focusin", event => {
-      // Picture touch owns its click toggle, so only keyboard focus reveals it here.
+    surface.addEventListener("focusin", event => {
+      // Picture touch owns its click toggle; only keyboard focus reveals it here.
       if (owns(event.target) && (event.target !== video || video.matches(":focus-visible"))) show(); else scheduleHide();
     }, options);
-    screen.addEventListener("focusout", scheduleHide, options);
-    screen.addEventListener("keydown", event => {
+    surface.addEventListener("focusout", scheduleHide, options);
+    surface.addEventListener("keydown", event => {
       if (owns(event.target)) show();
     }, options);
     // Popovers retain their DOM parent in the top layer. Their native toggle
     // event resumes idle hiding after a tooltip/long-press has finished.
-    controls.addEventListener("toggle", show, { ...options, capture: true });
+    surface.addEventListener("toggle", show, { ...options, capture: true });
     document.addEventListener("pointerup", release, options);
     document.addEventListener("pointercancel", () => {
       pointerType.current = "";
@@ -111,7 +119,7 @@ export function usePlaybackControlsVisibility(
       clearIdle();
       listeners.abort();
     };
-  }, [videoRef, controlsRef, keepVisible]);
+  }, [videoRef, controlsRef, pinned, attention]);
 
-  return { hidden: keepVisible ? false : hidden };
+  return { hidden: pinned ? false : hidden, setAttention };
 }

@@ -8,6 +8,23 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      channel_native:
+        description: Run Native builds, macOS codec checks and Windows window/input checks
+        required: false
+        default: false
+        type: boolean
+      channel_native_platform:
+        description: Platform for the Native checks
+        required: false
+        default: both
+        type: choice
+        options: [both, windows, macos]
+      channel_network_lab:
+        description: Run one isolated network control (never publishes)
+        required: false
+        default: none
+        type: choice
+        options: [none, ordinary, prepared, recovery, media, browser-relay, public-peer]
       app_checks:
         description: Build and verify App and Server candidates
         required: false
@@ -17,37 +34,271 @@ on:
         description: Optional candidate version (vMAJOR.MINOR.PATCH); never publishes
         required: false
         type: string
-      network_lab:
-        description: Run the isolated Linux network laboratory (never publishes)
-        required: false
-        default: none
-        type: choice
-        options: [none, verify, smoke, full]
-      network_cases:
-        description: Optional comma-separated laboratory cases (empty runs the selected suite)
-        required: false
-        type: string
-      network_prediction:
-        description: NAT enhancement setting (compare runs paired on/off trials)
-        required: false
-        default: 'on'
-        type: choice
-        options: ['on', 'off', compare]
-      network_repeat:
-        description: Repetitions per laboratory case (1..20)
-        required: false
-        default: '1'
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '' && '-network-lab' || '' }}
   cancel-in-progress: false
   queue: max
 
 jobs:
+  channel-network:
+    if: github.event_name == 'workflow_dispatch' && inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '' && inputs.channel_network_lab != 'public-peer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash --noprofile --norc -e -o pipefail {0}
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Install laboratory tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iproute2 nftables conntrack tcpdump
+          npm install --prefix "$RUNNER_TEMP/channel-network-tools" --no-save --package-lock=false agent-browser@0.36.0
+          rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
+          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/channel-network-target" >> "$GITHUB_ENV"
+          echo "AGENT_BROWSER_BIN=$RUNNER_TEMP/channel-network-tools/node_modules/agent-browser/bin/agent-browser-linux-x64" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/channel-network"
+      - name: Build the matching Native process and Browser adapter
+        run: |
+          cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --example network_lab -j2 2>&1 | tee "$RUNNER_TEMP/channel-network/native-build.log"
+          node crates/browser/build.mjs 2>&1 | tee "$RUNNER_TEMP/channel-network/wasm-build.log"
+      - name: Run the selected kernel-NAT control
+        env:
+          CHANNEL_NETWORK_CASE: ${{ inputs.channel_network_lab }}
+          SOURCE_HEAD: ${{ github.sha }}
+          CHROMIUM_BIN: /usr/bin/google-chrome
+        run: |
+          {
+            echo "$SOURCE_HEAD"
+            rustc +1.91.0 --version
+            node --version
+            "$AGENT_BROWSER_BIN" --version
+            "$CHROMIUM_BIN" --version
+            sha256sum "$CARGO_TARGET_DIR/debug/examples/network_lab" crates/browser/pkg/piik_browser_bg.wasm
+          } | tee "$RUNNER_TEMP/channel-network/identity.log"
+          sudo --preserve-env=PATH,CARGO_TARGET_DIR,AGENT_BROWSER_BIN,CHROMIUM_BIN,SOURCE_HEAD "$(command -v node)" --import tsx scripts/network-lab.ts \
+            --case "$CHANNEL_NETWORK_CASE" --output "$RUNNER_TEMP/channel-network/$CHANNEL_NETWORK_CASE" 2>&1 | tee "$RUNNER_TEMP/channel-network/run.log"
+      - name: Save kernel-NAT evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: channel-network-${{ inputs.channel_network_lab }}-${{ github.sha }}
+          path: ${{ runner.temp }}/channel-network/
+          if-no-files-found: warn
+          retention-days: 7
+
+  channel-public-peer:
+    if: github.event_name == 'workflow_dispatch' && inputs.channel_network_lab == 'public-peer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Validate the temporary public LAB contract
+        env:
+          CHANNEL_PUBLIC_LAB: ${{ secrets.CHANNEL_PUBLIC_LAB }}
+        run: node crates/server/browser-public-peer.mjs --check-contract
+      - name: Install the existing browser driver
+        run: npm install --prefix "$RUNNER_TEMP/channel-public-tools" --no-save --package-lock=false agent-browser@0.36.0
+      - name: Confirm the normal Android room and picture
+        env:
+          CHANNEL_PUBLIC_LAB: ${{ secrets.CHANNEL_PUBLIC_LAB }}
+          CHANNEL_ACCEPTANCE_OUTPUT: ${{ runner.temp }}/channel-public-peer
+          AGENT_BROWSER_BIN: ${{ runner.temp }}/channel-public-tools/node_modules/agent-browser/bin/agent-browser-linux-x64
+          AGENT_BROWSER_EXECUTABLE_PATH: /usr/bin/google-chrome
+        run: node crates/server/browser-public-peer.mjs
+      - name: Save redacted public-peer evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: channel-public-peer-${{ github.sha }}
+          path: ${{ runner.temp }}/channel-public-peer/
+          if-no-files-found: warn
+          retention-days: 7
+
+  channel-native:
+    if: github.event_name == 'workflow_dispatch' && inputs.channel_native == true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(inputs.channel_native_platform == 'windows' && '["windows-2025"]' ||
+            inputs.channel_native_platform == 'macos' && '["macos-15"]' || '["macos-15","windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash --noprofile --norc -e -o pipefail {0}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust 1.91.0
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/channel-native-target" >> "$GITHUB_ENV"
+      - name: Prepare libaom build tools
+        if: runner.os == 'macOS'
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v perl >/dev/null || brew install perl
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            command -v nasm >/dev/null || brew install nasm
+          fi
+      - name: Build Rust Server and App with capture
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/channel-native-logs"
+          cargo +1.91.0 build --locked --manifest-path crates/server/Cargo.toml --features capture --bins 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/server-app.log"
+      - name: Compile Native tests without running them
+        if: runner.os == 'macOS'
+        run: cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml --features capture --tests --no-run 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/native-tests.log"
+      - name: Prepare independent AV1 test decoder
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+      - name: Run synthetic VideoToolbox timing and roundtrip tests
+        if: runner.os == 'macOS'
+        timeout-minutes: 2
+        run: >-
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
+          --features capture --lib capture::macos::tests::
+          -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
+      - name: Verify output-specific automatic codec return
+        if: runner.os == 'macOS'
+        run: >-
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
+          --features capture --lib media::video::tests::sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe
+          -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/cpu-return.log"
+      - name: Save macOS build and codec logs
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: channel-native-macos-${{ github.sha }}
+          path: ${{ runner.temp }}/channel-native-logs/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Set up Node.js for Windows capture dependencies
+        if: runner.os == 'Windows'
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Prepare Windows capture dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dependencyPath = Join-Path $env:RUNNER_TEMP 'channel-native-deps'
+          $dependencyJson = node scripts/windows-capture-deps.mjs $dependencyPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dependencies = $dependencyJson | ConvertFrom-Json
+          $dependencies.PSObject.Properties |
+            ForEach-Object { "$($_.Name)=$($_.Value)" } |
+            Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Compile the Windows App library tests
+        id: compile_windows_app
+        if: runner.os == 'Windows'
+        env:
+          # The hosted MSVC linker exceeds its PDB symbol limit for this test binary.
+          _LINK_: '/DEBUG:NONE'
+        run: cargo +1.91.0 test --locked --manifest-path crates/server/Cargo.toml --features capture --lib --no-run
+      - name: Bundle the shared controls for the Windows stage regression
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = Join-Path $env:RUNNER_TEMP 'stage.js'
+          node tests/build-native-stage-window.mjs $bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PIIK_NATIVE_STAGE_BUNDLE=$bundle" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Run the Windows WebView2 window lifecycle regression
+        if: runner.os == 'Windows'
+        env:
+          _LINK_: '/DEBUG:NONE'
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $runtimeKeys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          )
+          $runtimeVersions = Get-ItemPropertyValue -Path $runtimeKeys -Name pv -ErrorAction SilentlyContinue
+          "WebView2 Runtime registry versions: $($runtimeVersions -join ', ')"
+          "Interactive desktop: $([Environment]::UserInteractive)"
+          $manifest = 'crates/server/Cargo.toml'
+          $testName = 'app_windows::page::cancelled_prepare_and_queued_close_release_native_windows'
+          cargo +1.91.0 test --locked --manifest-path $manifest --features capture --lib $testName `
+            -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
+      - name: Verify native webpage source selection
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          _LINK_: '/DEBUG:NONE'
+        run: |
+          $testName = 'app_windows::page::source_matrix::native_source_matrix'
+          cargo +1.91.0 test --locked --manifest-path crates/server/Cargo.toml --features capture --lib $testName `
+            -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
+      - name: Verify the native window menus on the isolated desktop
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          _LINK_: '/DEBUG:NONE'
+          PIIK_ISOLATED_WINDOWS_DESKTOP: '1'
+        run: |
+          if (-not [Environment]::UserInteractive) { throw 'The menu check requires an isolated interactive desktop' }
+          $testName = 'app_windows::reveal::menu_tests::native_system_menu_targets_main_and_permission'
+          cargo +1.91.0 test --locked --manifest-path crates/server/Cargo.toml --features capture --lib $testName `
+            -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
+      - name: Compile the Windows input tests
+        id: compile_windows_input
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_app.outcome == 'success' }}
+        env:
+          _LINK_: '/DEBUG:NONE'
+        run: cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml --features capture --lib --no-run
+      - name: Verify stopping control on the isolated Windows desktop
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.compile_windows_input.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          _LINK_: '/DEBUG:NONE'
+          PIIK_ISOLATED_WINDOWS_DESKTOP: '1'
+        run: |
+          if (-not [Environment]::UserInteractive) { throw 'The input check requires an isolated interactive desktop' }
+          $testName = 'input::tests::windows_stop_shortcut_on_isolated_desktop'
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml --features capture --lib $testName `
+            -- --ignored --exact --test-threads=1 --nocapture | Tee-Object -Variable testOutput
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testOutput -notcontains 'running 1 test') { throw "Expected to run $testName" }
+
   release-notes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -61,12 +312,19 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Validate tracked project state
+        run: sh scripts/check-project-state.sh
+        env:
+          PIIK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - run: npm ci --ignore-scripts
       - name: Validate PR release notes
         run: node scripts/release-notes.mjs --pull-request
 
   validate:
-    if: github.event_name != 'pull_request'
+    if: >-
+      github.event_name != 'pull_request' &&
+      !(github.event_name == 'workflow_dispatch' &&
+        (inputs.channel_native == true || (inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '')))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -76,6 +334,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -84,7 +343,7 @@ jobs:
       - name: Validate tracked project state
         run: sh scripts/check-project-state.sh
         env:
-          PIIK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PIIK_BASE_SHA: ${{ github.event.before }}
       - name: Install dependencies
         run: npm ci
       - name: Check npm dependency advisories
@@ -93,6 +352,7 @@ jobs:
         id: release
         env:
           PIIK_BUILD_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_version || '' }}
+          PIIK_PUSH_BEFORE_SHA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: >-
           node scripts/release-version.mjs
           ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PIIK_RELEASES_ENABLED == 'true' && 'plan' || 'build' }}
@@ -102,82 +362,36 @@ jobs:
         run: node scripts/release-notes.mjs "$PIIK_RELEASE_VERSION" "$GITHUB_SHA" --github-summary
         env:
           PIIK_RELEASE_VERSION: ${{ steps.release.outputs.version }}
-      # The Go build embeds internal/server/webassets/dist, so Vite runs first.
-      - name: Build the Web UI
-        run: npm run build:web
+      - name: Install Rust validation tools
+        if: steps.release.outputs.full_validation != 'false'
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal --target wasm32-unknown-unknown
+          cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/rust-check" >> "$GITHUB_ENV"
+      - name: Install documentation dependencies
+        if: steps.release.outputs.full_validation != 'false'
+        run: npm ci --prefix site/docs
+      - name: Check Rust and the shared Web UI
+        if: steps.release.outputs.full_validation != 'false'
+        run: npm run check
         env:
           PIIK_BUILD_VERSION: ${{ steps.release.outputs.version }}
-          VITE_PIIK_VERSION: ${{ steps.release.outputs.version }}
+          PIIK_BUILD_REVISION: ${{ github.sha }}
           VITE_PIIK_REVISION: ${{ github.sha }}
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: Check reachable Go vulnerabilities
-        run: npm run check:go-vuln
-      - name: Check Go core
-        run: npm run check:go-core
-      - name: Check concurrent resource ownership with the race detector
-        run: npm run check:go-race
-      - name: Type-check and test
-        run: npm run typecheck && npm test
-        env:
-          PIIK_BUILD_VERSION: ${{ steps.release.outputs.version }}
-          VITE_PIIK_VERSION: ${{ steps.release.outputs.version }}
-          VITE_PIIK_REVISION: ${{ github.sha }}
-      - name: Prepare isolated network laboratory
-        if: github.event_name == 'workflow_dispatch' && inputs.network_lab != 'none' && inputs.network_lab != ''
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y nftables iproute2 tcpdump conntrack bison flex libmnl-dev libcap-dev
-          mkdir -p build/network-lab/bin
-          CGO_ENABLED=0 go build -trimpath -o build/network-lab/bin/piik-server ./cmd/piik-server
-          CGO_ENABLED=0 go build -trimpath -o build/network-lab/bin/piik-app ./cmd/piik-app
-          CGO_ENABLED=0 go build -trimpath -o build/network-lab/bin/stun ./scripts/network-lab/stun
-      # The runner's iproute2 6.1 lacks netem's seed parameter. Keep this tool
-      # local to the opt-in lab; do not replace system networking utilities.
-      - name: Check out laboratory traffic-control tool
-        if: github.event_name == 'workflow_dispatch' && inputs.network_lab != 'none' && inputs.network_lab != ''
-        uses: actions/checkout@v6
-        with:
-          repository: iproute2/iproute2
-          ref: d2a8ffe85ac64f91ee2aa7679a5046f321b54127 # v6.17.0
-          path: build/network-lab/iproute2
-          persist-credentials: false
-      - name: Build laboratory traffic-control tool
-        if: github.event_name == 'workflow_dispatch' && inputs.network_lab != 'none' && inputs.network_lab != ''
-        run: |
-          make -C build/network-lab/iproute2 -j2 SUBDIRS='lib tc netem' TC_CONFIG_NO_XT=y
-          echo "$GITHUB_WORKSPACE/build/network-lab/iproute2/tc" >> "$GITHUB_PATH"
-      - name: Run isolated network laboratory
-        id: network_lab
-        if: github.event_name == 'workflow_dispatch' && inputs.network_lab != 'none' && inputs.network_lab != ''
-        # A paired full matrix includes 71 trials plus negative controls.
-        # Individual connection/recovery deadlines stay owned by the runner.
-        timeout-minutes: 60
-        env:
-          CHROME_PATH: /usr/bin/google-chrome
-          TC_LIB_DIR: ${{ github.workspace }}/build/network-lab/iproute2/netem
-          PIIK_NETWORK_LAB_SUITE: ${{ inputs.network_lab }}
-          PIIK_NETWORK_LAB_CASES: ${{ inputs.network_cases }}
-          PIIK_NETWORK_LAB_PREDICTION: ${{ inputs.network_prediction }}
-          PIIK_NETWORK_LAB_REPEAT: ${{ inputs.network_repeat }}
-        run: |
-          if [ "$PIIK_NETWORK_LAB_SUITE" = verify ] || [ "$PIIK_NETWORK_LAB_SUITE" = full ]; then
-            sudo --preserve-env=PATH,CHROME_PATH,TC_LIB_DIR "$(command -v node)" --import tsx scripts/network-lab.ts --verify
-          fi
-          if [ "$PIIK_NETWORK_LAB_SUITE" != verify ]; then
-            sudo --preserve-env=PATH,CHROME_PATH,TC_LIB_DIR "$(command -v node)" --import tsx scripts/network-lab.ts --suite "$PIIK_NETWORK_LAB_SUITE" --cases "$PIIK_NETWORK_LAB_CASES" --prediction "$PIIK_NETWORK_LAB_PREDICTION" --repeat "$PIIK_NETWORK_LAB_REPEAT"
-          fi
-      - name: Save network laboratory evidence
-        if: always() && steps.network_lab.outcome != 'skipped' && github.event_name == 'workflow_dispatch' && inputs.network_lab != 'none' && inputs.network_lab != ''
+      - name: Upload verified shared Web
+        if: >-
+          steps.release.outputs.publish == 'true' ||
+          (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
         uses: actions/upload-artifact@v7
         with:
-          name: network-lab-${{ github.sha }}
-          path: build/network-lab/results/
+          name: piik-web-${{ github.sha }}
+          path: |
+            build/channel-web
+            build/channel-web.build.json
           if-no-files-found: error
-          retention-days: 7
+          compression-level: 0
+          retention-days: 14
 
   release-server:
     needs: validate
@@ -190,53 +404,63 @@ jobs:
         include:
           - os: linux
             arch: amd64
-            runner: ubuntu-latest
-            artifact: piik-server
+            runner: ubuntu-24.04
+            artifact: piik-server-linux-amd64
           - os: linux
             arch: arm64
             runner: ubuntu-24.04-arm
             artifact: piik-server-linux-arm64
-          # Cross-compiled on the same Linux runner; no container recipe and a
-          # ZIP archive instead of the Linux tar.gz.
           - os: windows
             arch: amd64
-            runner: ubuntu-latest
+            runner: windows-latest
             artifact: piik-server-windows-amd64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     env:
       PIIK_BUILD_VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Set up Go
-        uses: actions/setup-go@v6
+      - name: Download verified shared Web
+        uses: actions/download-artifact@v8
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
+          name: piik-web-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-web
+      - name: Install Rust packaging tools
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal
+          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
+      - name: Install static Server toolchain
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools binutils
+          target="$(node --input-type=module -e 'import { SERVER_PACKAGE_TARGETS } from "./scripts/server-package-targets.mjs"; console.log(SERVER_PACKAGE_TARGETS.find(t => t.goos === process.argv[1] && t.goarch === process.argv[2]).rustTarget)' '${{ matrix.os }}' '${{ matrix.arch }}')"
+          rustup target add --toolchain 1.91.0 "$target"
       - name: Install dependencies
         run: npm ci
-      # Only the Windows target writes a ZIP, and the Linux ZIP writer shells
-      # out to the `zip` CLI.
-      - name: Ensure zip is available
-        if: matrix.os == 'windows'
-        run: command -v zip >/dev/null || (sudo apt-get update && sudo apt-get install -y zip)
       - name: Package Server release
         if: matrix.os == 'linux'
         run: >-
           node scripts/package-server-release.mjs "$RUNNER_TEMP/server-release"
           --os "${{ matrix.os }}" --arch "${{ matrix.arch }}"
+          --web "$RUNNER_TEMP/shared-web/channel-web"
           --container-image "piik-candidate:$GITHUB_SHA-${{ matrix.arch }}"
       - name: Package Windows Server release
         if: matrix.os == 'windows'
         run: >-
           node scripts/package-server-release.mjs "$RUNNER_TEMP/server-release"
           --os "${{ matrix.os }}" --arch "${{ matrix.arch }}"
+          --web "$RUNNER_TEMP/shared-web/channel-web"
       - name: Check the container and deployment recipe
         if: matrix.os == 'linux'
         run: npm run check:container -- "piik-candidate:$GITHUB_SHA-${{ matrix.arch }}" "$GITHUB_SHA"
@@ -251,6 +475,18 @@ jobs:
           path: ${{ runner.temp }}/piik-container-${{ matrix.arch }}.tar
           if-no-files-found: error
           retention-days: 14
+      - name: Package the Node text participant SDK once
+        if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: |
+          include_sdk="$(node --input-type=module -e '
+            import { releaseTargetIds } from "./scripts/release-artifacts.mjs";
+            console.log(releaseTargetIds(process.env.PIIK_BUILD_VERSION).includes("text-participant"));
+          ')"
+          if [[ "$include_sdk" == true ]]; then
+            rustup target add --toolchain 1.91.0 wasm32-unknown-unknown
+            cargo +1.91.0 install wasm-bindgen-cli --version 0.2.129 --locked
+            npm run package:text-participant -- "$RUNNER_TEMP/server-release"
+          fi
       - name: Upload Server release
         uses: actions/upload-artifact@v7
         with:
@@ -262,7 +498,6 @@ jobs:
   release-apps:
     needs:
       - validate
-      - release-server
     if: >-
       needs.validate.outputs.publish == 'true' ||
       (github.event_name == 'workflow_dispatch' && inputs.app_checks == true)
@@ -285,52 +520,63 @@ jobs:
           - target: android-universal
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.target == 'android-universal' && 45 || 20 }}
+    timeout-minutes: ${{ (matrix.target == 'android-universal' || matrix.target == 'darwin-amd64') && 45 || 35 }}
     env:
       PIIK_BUILD_VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: npm
       - name: Set up Go
+        if: matrix.target == 'android-universal'
         uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      # scripts/assemble-app.mjs runs `npm run build:web` for the Web
-      # assets the App binary embeds, so Vite and the license inputs must be
-      # installed here too.
+          go-version-file: .go-version
+          cache: false
       - name: Install dependencies
         run: npm ci
+      - name: Download verified shared Web
+        uses: actions/download-artifact@v8
+        with:
+          name: piik-web-${{ github.sha }}
+          path: ${{ runner.temp }}/shared-web
+      - name: Install Rust packaging tools
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal
+          cargo +1.91.0 install cargo-about --version 0.9.3 --locked --features cli
       - name: Install Linux packaging and native capture dependencies
         if: startsWith(matrix.target, 'linux-')
         run: >-
           sudo apt-get update && sudo apt-get install -y
           zip
           unzip
-          libportal-dev
           libgstreamer1.0-dev
           libgstreamer-plugins-base1.0-dev
           gstreamer1.0-pipewire
           gstreamer1.0-plugins-bad
           gstreamer1.0-pulseaudio
-      - name: Download Server release
-        if: matrix.target != 'android-universal'
-        uses: actions/download-artifact@v8
-        with:
-          name: piik-server-${{ github.sha }}
-          path: ${{ runner.temp }}/server-release
+      - name: Prepare libaom build tools
+        if: startsWith(matrix.target, 'darwin-')
+        shell: bash
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v perl >/dev/null || brew install perl
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            command -v nasm >/dev/null || brew install nasm
+          fi
       - name: Build and verify App candidate
         if: matrix.target != 'android-universal'
         run: >-
           node scripts/package-app-candidate.mjs
-          "${{ runner.temp }}/server-release"
           "${{ matrix.target }}"
           "${{ runner.temp }}/app-release"
+          --web "${{ runner.temp }}/shared-web/channel-web"
       - name: Set up Android Java
         if: matrix.target == 'android-universal'
         uses: actions/setup-java@v5
@@ -341,7 +587,7 @@ jobs:
         if: matrix.target == 'android-universal'
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.14.8'
+          gradle-version: '8.11.1'
           cache-provider: basic
       - name: Install pinned Android build tools
         if: matrix.target == 'android-universal'
@@ -349,8 +595,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
           echo "GRADLE_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v gradle)")")")" >> "$GITHUB_ENV"
-          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
-          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20261011034528-197770444867
+          rustup target add --toolchain 1.91.0 aarch64-linux-android x86_64-linux-android
       - name: Prepare Android signing
         if: matrix.target == 'android-universal'
         env:
@@ -379,7 +624,7 @@ jobs:
           PIIK_ANDROID_STORE_PASSWORD: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_STORE_PASSWORD || 'candidate-password' }}
           PIIK_ANDROID_KEY_ALIAS: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_KEY_ALIAS || 'piik-candidate' }}
           PIIK_ANDROID_KEY_PASSWORD: ${{ needs.validate.outputs.publish == 'true' && secrets.PIIK_ANDROID_KEY_PASSWORD || 'candidate-password' }}
-        run: node scripts/build-android.mjs --release --output "$RUNNER_TEMP/app-release"
+        run: node scripts/build-android.mjs --release --output "$RUNNER_TEMP/app-release" --web "$RUNNER_TEMP/shared-web/channel-web"
       - name: Remove temporary Android signing material
         if: always() && matrix.target == 'android-universal'
         run: rm -f -- "$RUNNER_TEMP/piik-android.keystore"
@@ -408,6 +653,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:

@@ -20,13 +20,14 @@ export function audioInputConstraints(voiceProcessing: boolean): BrowserAudioCon
 
 export function displayMediaOptions(
   video: MediaTrackConstraints,
+  systemAudio: "include" | "exclude" = "include",
 ): DisplayMediaStreamOptions {
   // Chromium web display capture otherwise defaults to speech processing.
   return {
     video: { displaySurface: "browser", ...video },
     // Avoid recapturing this page's room voice where the Browser supports it.
     audio: { ...audioInputConstraints(false), restrictOwnAudio: true } as BrowserAudioConstraints,
-    systemAudio: "include",
+    systemAudio,
     windowAudio: "window",
   } as DisplayMediaAudioHints;
 }

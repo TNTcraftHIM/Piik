@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Piik</title>
+<style>
+__PIIK_PALETTE__
+__PIIK_TYPOGRAPHY__
+__PIIK_BUTTONS__
+__PIIK_CHECKBOX__
+__PIIK_PANEL__
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--paper); color: var(--ink); font: var(--type-body-size)/var(--type-body-line) var(--font); }
+button { font-family: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+.c3-settings-dialog { position: static; width: 100%; height: 100%; max-height: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.c3-settings-dialog-heading { align-items: center; padding-block: 8px; user-select: none; touch-action: none; }
+.c3-settings-dialog-heading .lr-btn { flex: none; }
+.permission-brand { display: flex; align-items: center; gap: 8px; font-size: var(--type-body-size); line-height: var(--type-body-line); letter-spacing: -.03em; }
+.permission-brand > svg { width: 28px; height: 28px; }
+.c3-settings-dialog .permission-body { display: flex; flex-direction: column; flex: 1; gap: 12px; }
+.permission-request { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 16px; flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.permission-request > div { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.permission-request h2 { margin: 0 0 8px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
+.permission-origin { overflow-wrap: anywhere; user-select: text; }
+.permission-request .permission-scope { margin: 6px 0 0; }
+.permission-remember { inline-size: fit-content; min-height: var(--control-compact-size); margin-top: 12px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.permission-remember input { inline-size: 18px; block-size: 18px; margin: 0; }
+.permission-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; flex: none; margin-top: auto; }
+.permission-actions .lr-btn { min-width: 96px; }
+#background[hidden] { display: none; }
+.permission-glyph { flex: none; width: 36px; height: 36px; margin-top: 2px; }
+.permission-glyph, #close svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#close svg { width: 18px; height: 18px; }
+</style>
+<dialog open class="c3-settings-dialog" role="alertdialog" aria-modal="true" aria-labelledby="permission-title" aria-describedby="permission-origin">
+  <header class="c3-settings-dialog-heading">
+    <span class="permission-brand">__PIIK_BRAND_MARK__<strong>Piik</strong></span>
+    <button id="close" class="lr-btn is-quiet is-compact" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+  </header>
+  <div class="c3-settings-panels permission-body">
+    <div class="permission-request">
+      <svg class="permission-glyph" viewBox="0 0 24 24" aria-hidden="true"></svg>
+      <div>
+        <h2 id="permission-title"></h2>
+        <div id="permission-origin" class="permission-origin" dir="ltr"></div>
+        <p id="permission-scope" class="permission-scope" hidden></p>
+        <label id="remember-choice" class="c3-check permission-remember" hidden><input id="remember" type="checkbox"><span></span></label>
+      </div>
+    </div>
+    <footer class="permission-actions">
+      <button id="deny" class="lr-btn is-compact" type="button"></button>
+      <button id="background" class="lr-btn is-compact" type="button" hidden></button>
+      <button id="allow" class="lr-btn is-primary is-compact" type="button"></button>
+    </footer>
+  </div>
+</dialog>
+<script type="module">
+const controls = __PIIK_WINDOW_CONTROLS__;
+const request = window.piikPermission;
+const close = document.getElementById('close');
+const deny = document.getElementById('deny');
+const allow = document.getElementById('allow');
+const background = document.getElementById('background');
+const scope = document.getElementById('permission-scope');
+if (!request.filename && !request.quit) {
+  scope.hidden = false;
+  document.querySelector('dialog').setAttribute('aria-describedby', 'permission-origin permission-scope');
+}
+const glyph = document.querySelector('.permission-glyph');
+const icons = [];
+if (request.quit) {
+  close.remove();
+  glyph.remove();
+} else {
+  icons.push([close.querySelector('svg'), 'close'], [glyph, request.filename ? 'folder' : request.camera ? 'camera' : 'microphone']);
+}
+for (const [svg, icon] of icons) {
+  for (const geometry of controls.icons[icon]) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', geometry);
+    svg.append(path);
+  }
+}
+document.getElementById('permission-origin').textContent = request.filename ?? request.origin;
+window.updateAppearance = (theme, language) => {
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  document.documentElement.lang = language;
+  const copy = controls.labels[language];
+  document.getElementById('permission-title').textContent = request.filename ? copy.revealQuestion : request.camera ? copy.camera : copy.microphone;
+  if (!request.filename && !request.quit) scope.textContent = controls.permissionScope[language] ?? controls.permissionScope.en;
+  close.title = copy.permissionClose;
+  close.setAttribute('aria-label', copy.permissionClose);
+  deny.textContent = request.filename ? copy.permissionClose : copy.deny;
+  allow.textContent = request.filename ? copy.reveal : copy.allow;
+  if (request.quit) {
+    const [rooms, sharing] = request.quit;
+    document.getElementById('permission-title').textContent = copy.quitQuestion;
+    document.getElementById('permission-origin').textContent = rooms && sharing ? copy.quitBoth : rooms ? copy.quitRooms : copy.quitSharing;
+    deny.textContent = copy.quitCancel;
+    const rememberChoice = document.getElementById('remember-choice');
+    rememberChoice.hidden = false;
+    rememberChoice.querySelector('span').textContent = copy.rememberQuit;
+    background.hidden = false;
+    background.textContent = copy.quitBackground;
+    allow.textContent = copy.quitPiik;
+  }
+};
+const answer = allowed => window.ipc.postMessage(allowed ? 'allow' : 'deny');
+close.onclick = deny.onclick = () => answer(false);
+const remember = document.getElementById('remember');
+allow.onclick = () => request.quit && remember.checked ? window.ipc.postMessage('remember-quit') : answer(true);
+background.onclick = () => { if (request.quit) window.ipc.postMessage(remember.checked ? "remember-background" : "background"); };
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); answer(false); }
+});
+window.updateAppearance(request.theme, request.language);
+deny.focus({ preventScroll: true });
+// The host moves the window; a CSS drag region would load its window thread.
+const heading = document.querySelector('.c3-settings-dialog-heading');
+__PIIK_CAPTION_TOUCH__
+installCaptionTouch(heading, 'button');
+heading.addEventListener('mousedown', event => {
+  if (event.button !== 0 || event.detail !== 1 || event.target.closest('button')) return;
+  event.preventDefault();
+  window.ipc.postMessage('drag');
+});
+heading.addEventListener('contextmenu', event => {
+  if (event.button !== 2 || event.target.closest('button')) return;
+  event.preventDefault();
+  window.ipc.postMessage('systemmenu');
+});
+window.ipc.postMessage('ready');
+</script>
+</html>

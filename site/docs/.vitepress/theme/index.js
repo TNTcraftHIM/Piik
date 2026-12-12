@@ -61,7 +61,7 @@ export default {
     app.component('HelpSearch', HelpSearch);
     if (import.meta.env.SSR) return;
     const base = import.meta.env.BASE_URL;
-    if (location.pathname === base && initialLanguage() === 'zh-CN') {
+    if ((location.pathname === base || location.pathname === `${base}index.html`) && initialLanguage() === 'zh-CN') {
       location.replace(`${base}zh/${location.search}${location.hash}`);
       return;
     }

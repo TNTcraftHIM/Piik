@@ -6,6 +6,9 @@
   --wall-2: #e5eaf2;
   --paper-rgb: 255 254 251;
   --paper: rgb(var(--paper-rgb));
+  --surface-frame: var(--wall);
+  --surface-room: var(--paper);
+  --surface-room-aside: color-mix(in srgb, var(--surface-room) 55%, var(--surface-frame));
   --paper-translucent: rgb(var(--paper-rgb) / .84);
   --ink: #29374a;
   /* Opaque sRGB roles also work in WebViews without color-mix. */
@@ -18,6 +21,7 @@
   --action-deep: var(--primary);
   --action-ink: var(--primary-ink);
   --action-text: #2055b2;
+  --brand-accent: #e77d38;
   --idle: #8ea3b8;
   --busy: #3478e5;
   /* Live decoration and readable status foreground. */
@@ -27,8 +31,9 @@
   --danger: #d64541;
   --danger-ink: #a52c28;
   --control-hover: #eef3ff;
-  --control-selected: #e5efff;
-  --control-selected-ink: #214c9b;
+  /* Selected, on and open share one quiet fill; the accent outline marks it. */
+  --control-selected: color-mix(in srgb, var(--ink) 10%, transparent);
+  --control-selected-ink: var(--ink);
   --control-edge: rgb(133.02 140.57 150.11);
   --surface-rim: rgb(255 255 255 / .95);
   --surface-shade-rgb: 36 53 78;
@@ -43,6 +48,7 @@
   --piik-dark-paper: rgb(var(--piik-dark-paper-rgb));
   --piik-dark-ink: #f6f3eb;
   --piik-dark-muted: rgb(197.75 198.5 197);
+  --piik-dark-danger-ink: #ffaaa2;
   --piik-dark-line: rgb(91.6 100.6 113.4);
   --piik-dark-control-edge: rgb(145.64 150.44 155.96);
   --piik-dark-surface-rim: rgb(222 234 255 / .12);
@@ -51,13 +57,14 @@
   --piik-dark-surface-glaze: linear-gradient(165deg, rgb(224 237 255 / .06), transparent 65%, rgb(0 0 0 / .035));
   --piik-dark-action: #f6f3eb;
   --piik-dark-action-ink: #29374a;
-  --piik-dark-action-text: var(--piik-dark-action);
+  --piik-dark-action-text: #8ab6ff;
+  --piik-dark-brand-accent: #f29b5e;
   --piik-dark-hover: #414f67;
-  --piik-dark-selected: var(--piik-dark-action);
-  --piik-dark-selected-ink: var(--piik-dark-action-ink);
 }
 :root[data-theme="dark"], :root.dark {
+  color-scheme: dark;
   --wall: var(--piik-dark-wall);
+  --surface-frame: #1b2029;
   --wall-2: var(--piik-dark-wall-2);
   --paper-rgb: var(--piik-dark-paper-rgb);
   --paper: var(--piik-dark-paper);
@@ -69,14 +76,13 @@
   --live-ink: #73dca2;
   --warn: #e8a33d;
   --danger: #e25a52;
-  --danger-ink: #ffaaa2;
+  --danger-ink: var(--piik-dark-danger-ink);
   --action: var(--piik-dark-action);
   --action-deep: var(--piik-dark-action);
   --action-ink: var(--piik-dark-action-ink);
   --action-text: var(--piik-dark-action-text);
+  --brand-accent: var(--piik-dark-brand-accent);
   --control-hover: var(--piik-dark-hover);
-  --control-selected: var(--piik-dark-selected);
-  --control-selected-ink: var(--piik-dark-selected-ink);
   --control-edge: var(--piik-dark-control-edge);
   --surface-rim: var(--piik-dark-surface-rim);
   --surface-shade-rgb: var(--piik-dark-surface-shade-rgb);

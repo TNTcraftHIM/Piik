@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import semver from "semver";
 import { readReleaseArtifacts } from "./release-artifacts.mjs";
 import { releaseNotes } from "./release-notes.mjs";

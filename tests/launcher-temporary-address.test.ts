@@ -1,0 +1,366 @@
+import { act, createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
+import type { TemporaryAddress } from "../src/client/native/temporary-address";
+import { setCopy, t } from "../src/client/ui/copy";
+import { mountReactDOM } from "./fixtures/react-dom";
+
+vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
+
+const origin = "https://weekend-couch-sample.trycloudflare.com";
+// The markup with its apostrophes as a person reads them.
+const show = (address: TemporaryAddress) => renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
+  address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
+})).replaceAll("&#x27;", "'");
+
+test("a temporary address is shown as on its way, there with what asking it found, or gone with the reason", () => {
+  setCopy({ lang: "en" });
+  const acquiring = show({ state: "acquiring", attempt: 1 });
+  expect(acquiring).toContain(t("en", "client.launch.address.acquiring", { attempt: "1" }));
+  expect(acquiring).toContain(t("en", "client.launch.address.cancel"));
+
+  const retrying = show({ state: "acquiring", attempt: 1, retryAt: performance.now() + 1900, lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } });
+  expect(retrying).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "1" }));
+  expect(retrying).toContain(t("en", "client.launch.address.retryIn", { seconds: "2" }));
+  expect(retrying).toContain(t("en", "client.launch.address.rateLimited"));
+  expect(retrying).toContain(t("en", "client.launch.address.cancel"));
+
+  const unchecked = show({ state: "published", origin, reachable: null });
+  expect(unchecked).toContain(`href="${origin}"`);
+  expect(unchecked).toContain(t("en", "common.copy"));
+  expect(unchecked).toContain(t("en", "client.launch.address.check"));
+  expect(unchecked).toContain(t("en", "client.launch.address.replace"));
+  expect(unchecked).not.toContain("data-reachable");
+
+  const answering = show({ state: "published", origin, reachable: true });
+  expect(answering).toContain(`href="${origin}"`);
+  expect(answering).toContain(t("en", "client.launch.address.reachable"));
+  // An address that does not answer from here is still the address: it is shown, with what was found.
+  const silent = show({ state: "published", origin, reachable: false });
+  expect(silent).toContain(`href="${origin}"`);
+  expect(silent).toContain(t("en", "client.launch.address.unreachable"));
+
+  // Allocation, registration, and post-registration disconnects stay distinct in plain language.
+  const allocFailed = show({ state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
+    lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "address-request-failed" } } });
+  expect(allocFailed).toContain(t("en", "client.launch.address.stage.allocation"));
+  const regFailed = show({ state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
+    lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } } });
+  expect(regFailed).toContain(t("en", "client.launch.address.stage.registration"));
+  const dropped = show({ state: "unavailable", reason: "tunnel-exited", status: 3, provider: { stage: "edge-registered" } });
+  expect(dropped).toContain(t("en", "client.launch.address.stage.disconnected"));
+
+  const stopped = show({ state: "unavailable", reason: "tunnel-stopped" });
+  expect(stopped).toContain(t("en", "client.launch.address.stopped"));
+  expect(stopped).toContain(t("en", "client.launch.address.acquire"));
+
+  const gone = show({ state: "unavailable", reason: "tunnel-exited", status: 3 });
+  expect(gone).toContain(t("en", "client.launch.address.unavailable"));
+  expect(gone).toContain(t("en", "client.launch.address.reason.exited", { status: "3" }));
+  expect(gone).not.toContain("trycloudflare");
+  // A reason this page does not know is still said as a failure, not left blank.
+  expect(show({ state: "unavailable", reason: "tunnel-of-tomorrow" })).toContain(t("en", "client.launch.address.reason.other"));
+});
+
+test("the countdown reaches the due state before the App confirms the next attempt", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const render = (address: TemporaryAddress) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+    address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
+  })));
+  try {
+    await render({
+      state: "acquiring", attempt: 1, retryAt: performance.now() + 2000,
+      lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } },
+    });
+    const timer = () => Array.from(dom.container.getElementsByTagName("span"))
+      .find(node => node.getAttribute("role") === "timer")?.textContent;
+    expect(timer()).toBe(t("en", "client.launch.address.retryIn", { seconds: "2" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(timer()).toBe(t("en", "client.launch.address.retryInOne"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(timer()).toBe(t("en", "client.launch.address.retryDue"));
+    expect(dom.container.textContent).not.toContain(t("en", "client.launch.address.acquiring", { attempt: "2" }));
+    await render({ state: "acquiring", attempt: 2 });
+    expect(timer()).toBeUndefined();
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.acquiring", { attempt: "2" }));
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+test("checking is available in diagnostic details, and replacing a working address asks only after it is confirmed", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const onCheck = vi.fn(async () => {}), onReplace = vi.fn(async () => {}), onCancel = vi.fn(async () => {});
+  const button = (key: Parameters<typeof t>[1]) => Array.from(dom.container.getElementsByTagName("button"))
+    .find(candidate => candidate.textContent === t("en", key));
+  try {
+    await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "acquiring", attempt: 1 }, onCheck, onReplace, onCancel,
+    })));
+    await act(async () => dom.dispatch("click", button("client.launch.address.cancel")!));
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onReplace).not.toHaveBeenCalled();
+    await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "published", origin, reachable: true }, onCheck, onReplace, onCancel,
+    })));
+    const diagnostics = dom.container.getElementsByTagName("details")[0]!;
+    expect(show({ state: "published", origin, reachable: true })).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
+    diagnostics.setAttribute("open", "");
+    expect(Array.from(diagnostics.getElementsByTagName("button"))).toContain(button("client.launch.address.check"));
+    await act(async () => dom.dispatch("click", button("client.launch.address.check")!));
+    expect(onCheck).toHaveBeenCalledOnce();
+
+    const openReplacement = () => act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
+    await openReplacement();
+    expect(button("common.cancel")).toBeDefined();
+    await act(async () => dom.dispatch("click", button("common.cancel")!));
+    expect(button("common.cancel")).toBeUndefined();
+    await openReplacement();
+    await act(async () => dom.dispatch("keydown", button("common.cancel")!, "Escape"));
+    expect(button("common.cancel")).toBeUndefined();
+    expect(onReplace).not.toHaveBeenCalled();
+    await openReplacement();
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.replaceNote"));
+    // A reachability check keeps the same confirmation; a different address requires its own.
+    const publish = (address: string, reachable: boolean) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "published", origin: address, reachable }, onCheck, onReplace, onCancel,
+    })));
+    await publish(origin, false);
+    expect(button("common.cancel")).toBeDefined();
+    await publish("https://replacement.example", true);
+    expect(button("common.cancel")).toBeUndefined();
+    await publish(origin, true);
+    expect(button("common.cancel")).toBeUndefined();
+    await act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
+    await act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
+    expect(onReplace).toHaveBeenCalledExactlyOnceWith();
+
+    // With no address there is nothing to lose, so one press asks.
+    await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "unavailable", reason: "tunnel-exited", status: 3 }, onCheck, onReplace, onCancel,
+    })));
+    await act(async () => dom.dispatch("click", button("client.launch.address.acquire")!));
+    expect(onReplace).toHaveBeenCalledTimes(2);
+    expect(onReplace).toHaveBeenLastCalledWith();
+  } finally {
+    await act(() => dom.root.unmount());
+  }
+});
+
+test("an unconfirmed request is shown beside the address until the next request", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const onCheck = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValue();
+  const check = () => Array.from(dom.container.getElementsByTagName("button"))
+    .find(candidate => candidate.textContent === t("en", "client.launch.address.check"))!;
+  const unconfirmed = "Could not confirm the request. Check the current address status before trying again.";
+  try {
+    await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "published", origin, reachable: true }, onCheck, onReplace: async () => {}, onCancel: async () => {},
+    })));
+    expect(dom.container.textContent).not.toContain(unconfirmed);
+    await act(async () => dom.dispatch("click", check()));
+    expect(dom.container.textContent).toContain(unconfirmed);
+    // The address is still the address, with what was last found about it.
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.reachable"));
+    await act(async () => dom.dispatch("click", check()));
+    expect(dom.container.textContent).not.toContain(unconfirmed);
+  } finally {
+    await act(() => dom.root.unmount());
+  }
+});
+
+test("a lost address command reply still reloads the current address", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const localSite = "http://127.0.0.1:8787";
+  const page = new URL("http://127.0.0.1:39731/app");
+  page.searchParams.set("bookmarks", "1");
+  page.hash = new URLSearchParams({ address: localSite }).toString();
+  Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal("location", page);
+  const replacement = "https://replacement.example";
+  const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
+  const fetch = vi.fn(async (url: string) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/address/replace") throw new Error("Response lost");
+    return Response.json({ ...state, invitation: {
+      state: "published",
+      origin: fetch.mock.calls.some(([requested]) => requested === "/api/app-launcher/address/replace") ? replacement : origin,
+      reachable: true,
+    } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
+    await act(async () => dom.root.render(createElement(AppLauncherPage)));
+    const replace = () =>
+      act(async () => dom.dispatch("click", Array.from(dom.container.getElementsByTagName("button"))
+        .find(candidate => candidate.textContent === t("en", "client.launch.address.replace"))!));
+    await replace();
+    await replace();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/app-launcher", "/api/app-launcher/bookmarks", "/api/app-launcher/address/replace", "/api/app-launcher",
+    ]);
+    expect(dom.container.textContent).toContain(replacement);
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.unconfirmed"));
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each([true, false])("the address window matches the requested site to the running App site (%s)", async matches => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const localSite = "http://127.0.0.1:8787";
+  const page = new URL("http://127.0.0.1:39731/app");
+  page.searchParams.set("bookmarks", "1");
+  page.hash = new URLSearchParams({ address: matches ? localSite : "https://friend.example" }).toString();
+  Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal("location", page);
+  const fetch = vi.fn(async (url: RequestInfo | URL) => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : {
+    sites: ["https://friend.example"], startupSite: "", localSite, siteAddress: localSite,
+    sitePort: 8787, revision: "test", invitation: { state: "published", origin, reachable: true },
+  }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
+    await act(async () => dom.root.render(createElement(AppLauncherPage)));
+    const content = dom.container.textContent;
+    expect(content).toContain(t("en", "client.launch.publicAddress"));
+    if (matches) {
+      expect(content).toContain(localSite);
+      expect(content).toContain(origin);
+      expect(content).toContain(t("en", "client.launch.address.replace"));
+    } else {
+      expect(content).toContain(t("en", "client.launch.address.notHostedHere"));
+      expect(content).not.toContain(origin);
+      expect(content).not.toContain(t("en", "client.launch.address.replace"));
+    }
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/app-launcher", "/api/app-launcher/bookmarks"]);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(["acquiring", "published"] as const)("a failed %s poll reports loss then recovers the current address", async initial => {
+  vi.useFakeTimers();
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const localSite = "http://127.0.0.1:8787";
+  const page = new URL("http://127.0.0.1:39731/app");
+  page.searchParams.set("bookmarks", "1");
+  page.hash = new URLSearchParams({ address: localSite }).toString();
+  Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal("location", page);
+  const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
+  const readState = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...state, invitation: initial === "acquiring"
+      ? { state: initial, attempt: 1, lastFailure: { reason: "tunnel-exited", status: 1 }, retryAfterMs: 1900 }
+      : { state: initial, origin, reachable: null } }))
+    .mockRejectedValueOnce(new Error("Connection refused"))
+    .mockResolvedValueOnce(Response.json({ ...state, invitation: { state: "published", origin, reachable: true } }));
+  vi.stubGlobal("fetch", (url: string) => url === "/api/app-launcher/bookmarks" ? Promise.resolve(Response.json({ bookmarks: [] })) : readState());
+  try {
+    const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
+    await act(async () => dom.root.render(createElement(AppLauncherPage)));
+    if (initial === "published") {
+      expect(dom.container.textContent).toContain(origin);
+      expect(dom.container.textContent).toContain(t("en", "common.copy"));
+      expect(dom.container.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
+    } else {
+      expect(dom.container.textContent).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "1" }));
+      expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryIn", { seconds: "2" }));
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(initial === "acquiring" ? 750 : 5000); });
+    expect(dom.container.textContent).toContain(t("en", "client.launch.loadFailed"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(initial === "acquiring" ? 750 : 5000); });
+    expect(dom.container.textContent).not.toContain(t("en", "client.launch.loadFailed"));
+    expect(readState).toHaveBeenCalledTimes(3);
+    expect(dom.container.textContent).toContain(origin);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("ChannelRoomInvitation reuses temporary address status, direct cancel and a separate management route", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const page = new URL("http://127.0.0.1:8787/channel");
+  Object.assign(window, {
+    location: page,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  vi.stubGlobal("location", page);
+  const { ChannelRoomInvitation } = await import("../src/client/channel/components/ChannelRoomInvitation");
+  const cancelTemporaryAddress = vi.fn(async () => {});
+  const room = {
+    id: "friday", name: "Friday", access: "public", hidden: false, hasPassword: false,
+    available: true, reading: true, can: ["manage"], participantSessionIds: [], fileActivity: [],
+  } as unknown as import("../src/client/channel/protocol").ChannelRoom;
+  const baseChannel = {
+    connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
+    canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying" },
+    getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
+    cancelTemporaryAddress,
+  } as unknown as import("../src/client/channel/types").ChannelController;
+
+  const findDialog = () => Array.from(dom.container.getElementsByTagName("div"))
+    .find(node => node.getAttribute("role") === "dialog")!;
+  const openPopover = async (channel: import("../src/client/channel/types").ChannelController) => {
+    await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
+    const dialog = findDialog();
+    const toggle = vi.mocked(dialog.addEventListener).mock.calls.find(([name]) => name === "toggle")?.[1] as ((event: object) => void) | undefined;
+    await act(async () => { toggle?.({ type: "toggle", target: dialog, currentTarget: dialog, newState: "open" }); });
+    return dialog;
+  };
+
+  try {
+    // 1. Retrying acquisition shows attempt, stage reason, countdown, direct cancel and management route.
+    const retryingDialog = await openPopover({
+      ...baseChannel,
+      temporaryAddress: {
+        state: "acquiring", attempt: 3, retryAt: performance.now() + 12_000,
+        lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } },
+      },
+    });
+    expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "3" }));
+    expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.stage.registration"));
+    expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.cancel"));
+    expect(retryingDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
+    const cancelButton = Array.from(retryingDialog.getElementsByTagName("button"))
+      .find(button => button.textContent?.includes(t("en", "client.launch.address.cancel")));
+    await act(async () => { dom.dispatch("click", cancelButton!); });
+    expect(cancelTemporaryAddress).toHaveBeenCalledTimes(1);
+
+    // 2. Published invitations keep the room link and management route. The last device check belongs to management.
+    await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+      channel: {
+        ...baseChannel,
+        siteURL: `${origin}/`,
+        temporaryAddress: { state: "published", origin, reachable: false },
+      },
+      room,
+    })));
+    const publishedDialog = findDialog();
+    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
+    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.check"));
+    expect(publishedDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
+    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
+    expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyLink"));
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

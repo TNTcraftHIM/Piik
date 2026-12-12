@@ -1,0 +1,34 @@
+.c3-profile-editor { display: inline-flex; flex: none; }
+.c3-profile-editor:has(.c3-profile-name) { flex: 1; min-width: 0; }
+.c3-profile-editor > .lr-comic-tip-wrap { max-width: 100%; min-width: 0; }
+.c3-profile-name.lr-btn {
+  grid-template-columns: minmax(0, max-content);
+  justify-content: start;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--button-size);
+  border: 0;
+  padding: 0;
+  text-align: start;
+}
+.c3-profile-label { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.c3-profile-label strong {
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-weight-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c3-profile-label svg { flex: none; color: var(--muted); }
+.c3-profile-form { display: grid; gap: 10px; }
+.c3-profile-status { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-profile-picture > .c3-identity-upload { gap: 8px; margin: 0; }
+.c3-profile-picture .c3-identity-upload-actions { display: grid; justify-items: start; }
+.c3-profile-picture .c3-identity-image-preview { background: var(--profile-color); }
+/* The picture’s preview in the editor. The trigger that shows my figure in the rail is c3-profile-pawn. */
+.c3-profile-preview { display: grid; place-items: center; flex: none; width: 88px; height: 88px; }
+.c3-profile-preview > .lr-person { width: 54px; height: 63px; }

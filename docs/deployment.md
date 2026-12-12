@@ -1,99 +1,230 @@
 # Server Release And Recovery
 
-This file owns routine immutable Server releases. Initial service setup is
-in [self-hosting operations](./operations/self-hosting.md); environment and ports
-are in [configuration reference](./standards/configuration.md). Exact production
-identity is owned by the immutable release descriptor, runtime `REVISION`, and
-deployment record. [Status](./status.md) owns only the compact current product
-and operational snapshot; it is not a per-release ledger.
+English · [简体中文](./deployment.zh-CN.md)
 
-The tracked `release-server.sh` updates an existing Go deployment with embedded
-media, bare-metal nginx (or the [managed Caddy Demo](./operations/website.md)), nftables, and application port 8787. It requires an
-existing running Go release. Another proxy, firewall owner, application port,
-first installation, or initial embedded-media cutover needs its own scoped
+This file owns routine immutable Server releases. The Rust runtime's environment
+is described in [Server startup](../crates/server/README.md#run);
+[systemd](../deploy/systemd/piik.service.example) and
+[container](../deploy/container/compose.yaml) examples consume that configuration. Exact production
+identity is owned by the immutable release descriptor, runtime `REVISION`, and
+deployment record.
+
+This guide covers the 3.0 Server.
+`release-server.sh` updates an existing Rust deployment with bare-metal nginx or Caddy,
+nftables, and application port 8787. Moving from 2.x needs a [separate installation](#keep-2x-and-30-installations-separate).
+Another proxy, firewall owner, application port or first installation needs its own scoped
 bootstrap/updater; do not call this wrapper generic.
 Its firewall check compares the nftables ruleset without traffic counters; it
 does not depend on a particular table name. Coordinate other firewall writers
 outside the cutover window. See [nft output options](https://netfilter.org/projects/nftables/manpage.html).
 
+## Open the channel as its owner
+
+On the Server host, use the command for your deployment. The example systemd service runs as `piik`.
+
+```sh
+sudo -u piik env PIIK_DATA_DIR=/var/lib/piik3 /opt/piik3/current/piik-server owner-link
+```
+
+In the directory containing your 3.0 `compose.yaml` and `.env`, run:
+
+```sh
+docker compose exec piik /app/piik-server owner-link
+```
+
+If you kept the repository layout, you can also run this from its root:
+
+```sh
+docker compose --env-file deploy/container/.env -f deploy/container/compose.yaml exec piik /app/piik-server owner-link
+```
+
+Open the printed link in your owner browser profile. It uses the running
+Server’s Web origin; its time limit and single use are described under
+[Development Server](../crates/server/README.md#development-server).
+
 ## Release Boundary
 
 A routine Server release changes only the built Piik server binary and
-the Browser assets it embeds. It does not change infrastructure,
+its sibling `web/` bundle. It does not change infrastructure,
 service units, proxy/firewall rules, secrets, media listener configuration, or
 persistent room state.
 
-Any task that touches one of those excluded surfaces must first record its exact
-pre-change value and a recovery procedure for that surface. Do not complicate the
-routine Server wrapper with one-off infrastructure branches.
+A task that changes one of those surfaces first records that surface's exact
+pre-change value and defines its recovery, as the
+[durable-state invariant](../AGENTS.md#invariants) requires: a scoped recovery
+can restore only a value that was recorded. The routine wrapper does not take
+one-off infrastructure branches.
 
-The pre-cutover Server release is guaranteed only through bounded health
-and postflight. It has no retention contract afterward and is not a maintained
-backup; Git and immutable artifacts own history.
+The pre-cutover release is guaranteed only through health checks and
+postflight. The wrapper leaves it in place and prints its path, but nothing
+promises to keep it afterward. It is not a maintained backup; Git and immutable
+artifacts own history.
+
+An open page can request a previous build's deferred module after deployment.
+The affected settings action reports its load failure and offers a manual refresh.
+Refreshing follows the page's normal retirement of sharing, playback and voice;
+the user chooses when to do it. This uses
+[Vite's load-error event](https://vite.dev/guide/build.html#load-error-handling)
+and the existing UI failure surface. Protocol and stored-data compatibility
+remain with the [versioning contract](./standards/versioning.md#public-compatibility-promise).
+
+## Managed One-click Hosting
+
+Vercel can serve Web assets, and its
+[WebSocket support is now generally available](https://vercel.com/changelog/websocket-support-is-now-generally-available).
+That does not make the current Piik Server a stateless Function: it owns a live
+channel authority, durable SQLite files and Native UDP transport. Its fixed UDP
+media entry must be reachable separately from HTTP/WebSocket; an accessible
+HTTP tunnel or an offered forwarding capability does not prove media
+connectivity. The [Server startup reference](../crates/server/README.md#public-origin-and-udp)
+owns these listener settings. Functions have
+[bounded invocation lifetimes](https://vercel.com/docs/functions/limitations)
+and a [read-only filesystem with temporary scratch space](https://vercel.com/docs/functions/runtimes).
+The newer [Daemons beta](https://vercel.com/docs/daemons#what-does-the-daemons-beta-support)
+also has ephemeral storage.
+
+A Vercel-hosted frontend would still need an externally running Piik Server
+with matching assets, origin admission and persistent data. A static copy of the
+marketing website is not a Piik deployment. Do not expose a one-click Server
+button until its ordinary room, restart and peer-transfer flows run on the
+chosen hosting model. The existing Server archive and Compose service remain
+the supported starting points; use a persistent host rather than changing the
+room model to fit a hosting badge.
+
+### Fly.io Candidate
+
+The [Fly configuration](../deploy/fly/fly.toml.example) reuses the existing Server
+image with one always-running Machine and one persistent data volume. Its
+acceptance is open [work](./todo.md). The initial CPU, memory and disk sizes are
+starting values, not a capacity guarantee.
+
+[Fly UDP](https://docs.fly.io/networking/udp-and-tcp) requires a dedicated IPv4,
+the `fly-global-services` bind address and equal internal/external ports. The
+template keeps HTTP on `0.0.0.0:8787` and UDP on that alias at port 8787. Server's
+public UDP address is the allocated IPv4 and the same port. HTTPS/WebSocket
+traffic uses Fly's HTTP service; media uses the separate UDP service.
+
+For an authorized isolated trial, copy the template outside the checkout as
+`fly.toml` and configure it using the [Fly reference](https://docs.fly.io/reference/configuration):
+
+1. Choose the app name and region, and pin a matching 3.0 image containing UDP
+   hostname binding support. Keep its digest for recovery; `latest` may still
+   select 2.x. Image publication remains a separate release action.
+2. Create the app with `fly apps create <app-name>`, then allocate its dedicated
+   IPv4 with `fly ips allocate-v4 --app <app-name>`. These create paid resources;
+   account for compute, volume, address and transfer charges for the chosen region.
+   Replace the template's documentation-only IP with that address.
+3. Set the exact public HTTPS origin, normally `https://<app-name>.fly.dev`.
+   Import a private owner seed as `PIIK_OWNER_KEY` using
+   [`fly secrets import --stage --app <app-name>`](https://docs.fly.io/flyctl/cmd/fly_secrets_import)
+   from private stdin, so the credential stays out of the template and shell history.
+   Enable [server forwarding](../crates/server/README.md#server-forwarding)
+   in the trial configuration to verify the Server media path.
+4. Run `fly deploy --config /path/to/fly.toml --ha=false`. This uses the chosen
+   image and creates the configured volume on first deployment. Verify that
+   exactly one Machine has the volume attached. Keep that single authority;
+   extra independent volumes do not replicate a channel. Updates use the ordinary
+   rolling strategy and briefly disconnect the single Machine's participants.
+
+The persistent mount retains the image's `/home/nonroot` data location and
+UID/GID 65532. Fly's writable ephemeral root supplies `/tmp` for backup and
+restore staging; durable data never belongs there. Verify a room backup/restore
+to establish both directories' actual permissions before acceptance.
+[Fly Volumes](https://docs.fly.io/volumes/overview) survive restarts and deployments
+but remain tied to their physical host. Keep private independent backups; provider
+snapshots alone do not establish recovery.
+
+Acceptance requires public health and matching Web assets, an ordinary room with
+conversation and picture/sound or file transfer through the Server's UDP path,
+and retained identity, room policy and history after Machine restart and image
+replacement. Exercise backup/restore as well as reopening the same volume.
+Record the image digest, volume and configuration before replacement; application
+recovery redeploys that image with the same volume and secrets. Data recovery uses
+the separately verified backup procedure below. Local Server checks do not prove
+the provider's mount permissions, UDP ingress or room lifecycle.
 
 ## Build Host
 
-On Windows, build Linux packages with Linux tools in WSL or a VM, using the
-Linux filesystem for the checkout so it can preserve executable modes.
 Start from a clean exact revision using Node from [`.node-version`](../.node-version),
-npm from [`package.json`](../package.json), and Go from [`go.mod`](../go.mod):
+npm from [`package.json`](../package.json), Rust from
+[`rust-toolchain.toml`](../rust-toolchain.toml) with the `wasm32-unknown-unknown`
+target, and the wasm-bindgen CLI and cargo-about versions the
+[CI workflow](../.github/workflows/repository-hygiene.yml) installs:
+
+Linux Server builds also require the matching musl Rust target, a musl C compiler
+and binutils. The Server archive is static; Linux App builds use GNU/GStreamer.
 
 ```sh
 npm ci
+npm ci --prefix site/docs
 npm run check
 node scripts/package-server-release.mjs <output-directory-outside-repository>
 ```
 
 The packager refuses a dirty tree, builds the Browser assets and the
-linux/amd64 server binary (or linux/arm64 with `--arch arm64`) from that exact revision without cgo, records the
+native server binary (or linux/arm64 with `--arch arm64`) from that exact revision, records the
 full revision, emits a runtime archive plus path/size/SHA-256 manifest and release descriptor, and
-extracts its own artifact to verify its contents and the Server executable mode.
-The archive contains exactly
-`piik-server`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and `REVISION`. Upload
-the archive, manifest, and descriptor together to `/opt/piik/uploads`.
-ARM64 file names include `-linux-arm64` after the revision; x64 names stay
-unchanged. The deployment wrapper rejects a package for another host architecture.
+extracts its own artifact to verify it. The archive contains
+`piik-server`, `web/`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and `REVISION`. Upload
+the archive, manifest, and descriptor together to `/opt/piik3/uploads`.
+Linux Server packages use fixed target names: `piik-server-linux-amd64.tar.gz` on x64
+and `piik-server-linux-arm64.tar.gz` on ARM64, with matching `.manifest.tsv` and
+`.release.json` sidecars (`releaseId` and full source SHA remain in the descriptor and
+`REVISION`). The deployment wrapper rejects a package for another host architecture.
 
 `--os windows --arch amd64` packages the same Server core as
-`piik-<revision>-windows-amd64-runtime.zip`, with `piik-server.exe` in place of the
+`piik-server-windows-amd64.zip`, with `piik-server.exe` in place of the
 Linux executable. It uses the same descriptor and checksum inventory; containers
 and `release-server.sh` remain Linux-only. Windows operation follows the
-[self-hosting guide](./operations/self-hosting.md).
+[Rust Server startup reference](../crates/server/README.md#run).
 
 Public Release pages expose the runnable packages and put package checksums in
-the release body. Retain the original complete build output outside the checkout
+the release body.
+Retain the original complete build output outside the checkout
 for later managed deployment or mirror retries: descriptors and manifests are
-available in CI artifacts for 14 days and are not public Release attachments.
+available with the other candidate artifacts in CI for 14 days and are not public Release attachments.
 Do not rebuild an existing published version to replace missing metadata or bytes.
 
-The same Server descriptor is also the App assembly input. On each
-target platform, provide that platform's Go toolchain:
+Server and App share build identity and the frontend builder.
+
+To reuse one frontend across matched targets, build it once with
+`npm run build:web` from the clean revision and chosen `PIIK_BUILD_VERSION`.
+The builder writes `build/channel-web.build.json` beside the Web directory,
+containing that version, revision and every file's path, size and SHA-256.
+Copy the directory and its adjacent receipt together. App assembly, App candidate
+packaging, Server packaging and `build-android.mjs` accept
+`--web /path/to/channel-web`; all use the same complete-tree and linked-asset
+validation. Each packager checks its own copy against the receipt before native
+builds and uses that copy for the package. A mismatched or incomplete input fails
+instead of rebuilding. Inputs overlapping that entry point's replaced build directories are rejected
+before cleanup, including paths reached through links.
+Without `--web`, each entry retains its ordinary build path. Dirty development
+builds remain usable locally but do not receive a reusable receipt. Reusing Web
+bytes does not satisfy the separate Native or package runtime checks.
+
+App assembly runs on its target platform and builds the Rust runtime with
+capture enabled:
 
 ```sh
-PIIK_GO=/path/to/go node scripts/assemble-app.mjs \
-  /outside/repository/server-release/piik-<revision>.release.json \
+node scripts/assemble-app.mjs \
   /outside/repository/piik-app \
   --target windows-amd64 \
-  --capture /path/to/platform-capture \
   --tunnel /path/to/cloudflared
 ```
 
 Assembly refuses a dirty or different revision and emits one directory with the
-App executable, the Browser assets taken from that release and embedded in
-it, the selected sidecars, notices, and matching `REVISION`. Its required target
+App executable, its sibling `web/`, the public-link helper, notices, and matching
+`REVISION`. Its required target
 is one of `windows-amd64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` or `darwin-amd64`; every supplied
-binary input must match it. It does not create an installer, auto-updater,
-release tag, or compatibility bundle.
+binary input must match it. Assembly does not create an installer, release tag or
+compatibility bundle.
 
-Darwin App assembly runs on macOS with its SDK and cgo enabled: the pinned
-LiveKit dependency's [Darwin CPU statistics](https://github.com/mackerelio/go-osstat/blob/v0.2.8/cpu/cpu_darwin_cgo.go)
-call Mach APIs. Windows and Linux
-App builds keep cgo disabled. A core check on those hosts explicitly skips
-the Darwin binaries; macOS build and package verification belong to the existing
-native runner. Server builds for both Linux architectures remain cgo-free.
+macOS App assembly requires its native SDK. Linux App assembly requires the
+distribution's GStreamer development libraries and runtime plugins. The
+forwarding-only Server builds without capture or transcoding dependencies.
 
 The platform package also carries its native presentation metadata: Windows
-embeds the icon in the Go executable, Linux emits a freedesktop desktop entry
+embeds the existing icon resource in the Rust executable, Linux emits a freedesktop desktop entry
 under `share/`, and macOS emits a self-contained `.app` with an ICNS resource.
 The macOS `CFBundleExecutable` names the real Mach-O App binary in
 `Contents/MacOS`; its relative `runtime/`, license notices and `REVISION` live
@@ -108,32 +239,56 @@ native operating system:
 
 ```sh
 node scripts/package-app-candidate.mjs \
-  /outside/repository/server-release \
   windows-amd64 \
   /outside/repository/app-candidate
 ```
 
 The wrapper downloads the pinned public-link sidecar, verifies its digest,
-builds the target App and available capture process, executes every packaged
+builds the target App with its integrated capture adapter, executes every packaged
 runtime from the extracted ZIP, and emits one `.zip` plus its SHA-256 file.
 
+Existing assembled or extracted App directories can be inspected independently:
+
+```sh
+node scripts/check-app-package.mjs static windows-amd64 /path/to/package <version> <full-revision>
+node scripts/check-app-package.mjs runtime windows-amd64 /path/to/package <version> <full-revision>
+```
+
+The static check verifies package contents, executable architecture, notices and
+Web source identity without launching bundled binaries. Its result explicitly
+reports runtime as `not-run`; compiled build identity still needs the runtime
+check. Runtime checking uses an isolated data directory and the same native
+startup/shutdown checks as candidate packaging. Neither independent check writes
+release metadata. The candidate wrapper always requires both before emitting
+its release descriptor; restricted environments may inspect assembly output
+without claiming runtime acceptance.
+
 App ZIPs use ordinary Store/Deflate compression and relative entry names without
-`.` or `..` path segments; include hidden files and preserve executable modes on
-Unix. Windows packaging also checks every entry through Windows Explorer's ZIP
-reader. A successful extraction by the writer's own library does not establish
-compatibility with the user's default archive tool.
+`.` or `..` path segments, because Windows Explorer shows an archive with `./`
+members as empty; they include hidden files and preserve executable modes on
+Unix. Windows packaging also checks every entry through Explorer's ZIP reader,
+since the writer's own library reads archives Explorer cannot.
 
-Retain the descriptor and successful deployment output as release metadata. Do
-not create a follow-up source commit solely to duplicate their revision, asset,
-or hashes.
+Retain the descriptor and successful deployment output as release metadata.
 
-Manual `app_checks=true` dispatch packages both Server architectures and all App
-candidates after validation. Once [automatic publication](./operations/github.md)
+For a local release rehearsal, set `PIIK_BUILD_VERSION` to the intended stable
+version before building the shared Web bundle and keep it identical across
+the registered Server, App and Node SDK package jobs. On each target host run
+the packager commands from the [CI matrix](../.github/workflows/repository-hygiene.yml),
+including `npm run check:container` for Linux Server images. Collect the archives
+and sidecars from all jobs in one directory and check the result with:
+
+```sh
+node scripts/publish-release.mjs /path/to/artifacts VERSION FULL_SOURCE_SHA --dry-run
+```
+
+Manual `app_checks=true` dispatch runs the Server and App target matrices after
+validation. Once [automatic publication](./operations/github.md)
 is explicitly enabled, accepted main merges run that same pipeline and publish
-the verified artifacts. Candidate artifacts are retained for 14 days. Ordinary
-branch pushes stay quiet; PRs run only the read-only release-note check. No
-release-record commit is written back to main.
-The workflow does not deploy into a running application service.
+the verified artifacts. Which other
+events run CI is owned by
+[automatic publication](./standards/versioning.md#automatic-publication). No release-record commit is written back to main: the descriptor and Git own that
+identity. The workflow does not deploy into a running application service.
 
 Do not build or run the full repository check on a constrained production host.
 That host runs only the packaged binary and needs no Node, npm, or dependency
@@ -147,66 +302,86 @@ untagged local candidates use `development`. Schema-2 package descriptors carry
 the same pair and artifact hashes. The [version policy](./standards/versioning.md)
 owns ordering and first-public-release readiness.
 
-The default App launcher starts immediately, then checks GitHub Releases in the
-background. Published binaries still fall back to Gitee if GitHub is unavailable;
-current manual downloads use AtomGit. The
-[release-source policy](./standards/versioning.md#release-sources) owns selection
-and provenance checks. It shows a link only when
-the latest stable release is newer, the same version has a known different source
-SHA, or a development build can choose the official release. These notices are
-distinct; a different SHA alone is not called newer.
-The request sends no current revision, credentials, room data, or media data;
-network errors, private-repository responses, and missing releases are treated
-as no notice. Checking does not download an archive, replace files, or interrupt
-a running share; the user can follow the update link to download the App ZIP.
+The App launcher and channel’s App control check the installed App's identity in the
+background, using GitHub and the AtomGit fallback under the
+[release-source policy](./standards/versioning.md#release-sources). That policy
+owns provenance, version comparison and the distinction between a newer release
+and a different build.
 
-An operator can perform the corresponding read-only Server check:
+The Rust Server provides a [one-shot operator check](../crates/server/README.md#run)
+and one non-blocking startup notice for released builds. Checks fetch metadata
+only; they do not install an update, replace files or interrupt a running share.
 
-```sh
-bash deploy/check-release.sh
-```
+## Keep 2.x And 3.0 Installations Separate
 
-The Server also checks once in the background after startup and logs an available
-release with its download URL. It does not delay startup, periodically poll,
-notify room participants or install anything.
+**Keeping or restoring 2.x.** Some older Compose files use `latest`. Pin the
+installed release before pulling again. If the container keeps restarting
+with `Detected Piik 2.x configuration` or a `rooms.sqlite` warning, the new
+Server stopped before opening the old data. Keep the original project and volumes.
 
-The script runs the deployed binary's `--check-release`, using that binary's
-injected identity, and prints one JSON result with versions, available source
-SHAs and the release URL. Exit `0` means no newer/different official build,
-`10` means `update-available`, `different-build` or `official-release`, and `20`
-means the check is unavailable. It does not accept a separate revision file.
-For a private repository, inject a short-lived `GITHUB_TOKEN`
-through the operator environment; never place it in the repository or command
-line. The command does not mutate files, services, containers, or persistent
-state.
+1. In the original project's `.env`, set `PIIK_IMAGE` to the exact image you
+   previously ran. For example, use `ghcr.io/tntcrafthim/piik:v2.9.0` if you
+   ran v2.9.0. A shell variable or a literal `image:` can override the file.
+2. Run `docker compose config --images` in the original directory. Once the
+   expected tag or digest appears, run `docker compose up -d` and check
+   `docker compose logs piik`. Do not remove the volume.
+
+**Starting fresh on 3.0.** Back up the old installation before switching the
+public address. Use the [3.0 Compose file](../deploy/container/compose.yaml)
+and a [new environment file](../deploy/container/.env.example) in a separate
+directory. Save the template as `.env` beside `compose.yaml`. Set `PIIK_IMAGE`
+to the matching published 3.0 tag or digest, `PIIK_WEB_ORIGIN` to your public
+HTTPS origin and `PIIK_OWNER_KEY` to a private, stable key. After choosing the
+ports below, run `docker compose config --images` in that directory. Confirm
+the 3.0 image before running `docker compose up -d`.
+
+Deleting a database cannot fix incompatible settings. The 3.0
+Compose project is `piik3` and mounts its own volumes. The systemd example
+installs as `piik3.service`, with environment in `/etc/piik3/piik.env`, releases
+under `/opt/piik3`, and data under `/var/lib/piik3`. Both examples default to
+TCP port 8787, so stage on a separate host or choose nonconflicting ports if
+the 2.x service is still running. Set Compose's `PIIK_HOST_HTTP_PORT`, or set
+`PIIK_PORT` in the systemd environment file, and point the 3.0 proxy
+at the selected port. Configure a free `PIIK_UDP_PORT` and verify the
+public UDP address and firewall for that port. Use the documented 3.0 settings
+in a fresh environment file. Startup refuses recognized 2.x settings and a
+`rooms.sqlite` data marker. The atomic wrapper below updates an
+existing 3.0 systemd service after its first installation.
 
 ## Atomic Cutover
 
-The wrapper requires an already running packaged Go release and the service
-layout described above. For a new installation, use the
-[self-hosting guide](./operations/self-hosting.md). Infrastructure changes need
-their own scoped recovery procedure under [CONTRIBUTING](../CONTRIBUTING.md).
+The wrapper requires an already running packaged Rust release and the service
+layout described above. A new installation uses the matching service or container
+example; infrastructure changes follow the [release boundary](#release-boundary).
 
 Run the tracked server entry with the uploaded descriptor:
 
 ```sh
-sudo env PIIK_PUBLIC_ORIGIN=https://share.example.com \
+sudo env PIIK_WEB_ORIGIN=https://share.example.com \
   bash /path/to/repository/deploy/release-server.sh \
-  /opt/piik/uploads/piik-<revision>.release.json
+  /opt/piik3/uploads/piik-server-linux-amd64.release.json
 ```
+
+If the service listens on a different TCP port, include its `PIIK_PORT`
+in the `sudo env` command so the wrapper probes the matching loopback endpoint.
+
+After the Demo is independently installed and serving through `piik3.service`,
+pass `--demo-caddy` before its descriptor. This checks Caddy as the proxy and
+checks that the retired asset is absent from the direct origin. The new asset
+and health checks still run through the public HTTPS origin.
 
 The wrapper:
 
-1. takes a deployment lock and validates the descriptor, revision, archive,
-   manifest, current Go process, Piik and proxy service state, and public origin;
-2. rejects unexpected archive paths, links, file types, or duplicate inodes;
+1. takes a deployment lock, so two cutovers cannot interleave, and validates the descriptor, revision, archive,
+   manifest, current process, Piik and proxy service state, and public origin;
+2. rejects unexpected archive paths, links, file types, or duplicate inodes, so
+   extraction writes only regular files inside the new release;
 3. extracts to a new release directory and verifies every file hash and size;
-4. validates production configuration by running the packaged binary's
-   configuration check as the service user under a bounded runtime;
+4. verifies the executable, bundled frontend and required runtime libraries;
 5. proves the old and new releases share no regular-file inode;
-6. atomically switches `/opt/piik/current`, starts the service, and polls
+6. atomically switches `/opt/piik3/current`, starts the service, and polls
    bounded local/public health; and
-7. restores the exact prior symlink and service when cutover or health fails.
+7. restores the prior service on cutover failure until the new Server start is attempted.
 
 Never hard-link release files or recursively mutate permissions before the
 inode audit: metadata changes would violate both releases. Expected service
@@ -215,48 +390,22 @@ strict-shell error traps.
 
 ## Persistent State
 
-Stable mode stores only room authority at the configured SQLite path. The
-systemd service owns its state directory and file permissions. Application
-restart retains room ownership, invitations, policy and password verifier;
-participants, signaling, routes, SFU state and media reconnect from fresh
-process state.
-
-Lightweight mode has no persistent room state and starts empty. A release does
-not add a migration or compatibility reader for either mode; current exact
-schema validation fails closed before accepting signaling or media admission.
+`PIIK_DATA_DIR` owns the Server's domain catalog and room databases;
+the [room-data model](./research/channel-storage-and-identity.md) owns their
+contents. The systemd service owns that directory and its permissions. These
+files stay outside immutable runtime releases. Restart restores saved identities,
+room policy and confirmed history; live participants, routes and media reconnect.
 
 ## Postflight
 
-Package publication, the website, and running Piik services are separate delivery
-targets. CI publishes packages and the website; it does not update the managed
-Demo or private service. Complete their authorized deployment before reporting
-the release as deployed, and verify each service against the release descriptor:
-
-```sh
-node --env-file=.env.maintenance.demo.local scripts/release-maintenance.mjs server-check --revision FULL_SOURCE_SHA
-node --env-file=.env.maintenance.private.local scripts/release-maintenance.mjs server-check --revision FULL_SOURCE_SHA
-```
-
-The website's latest-version card reads GitHub metadata and cannot establish
-which release either service is running.
-
-Download mirrors have a separate completion check: the AtomGit stable/latest
-release must match the published version and source, and every package must pass
-the mirror publisher's anonymous download and checksum verification. A green
-workflow that skipped its upload step is not mirror completion. Keep a failed
-mirror in the active TODO ledger until recovery and postflight succeed; source
-synchronization alone does not publish download attachments.
-
 Verify only the surfaces relevant to the release:
 
-- local and public `/healthz` return `{"status":"ok"}`;
+- local and public `/healthz` return `piik-channel`;
 - the public HTML references the new immutable main asset;
 - Piik and the selected proxy have expected active/restart state;
-- Piik owns each configured STUN/SFU UDP listener and public reachability
-  matches the configuration;
+- the selected media path completes the release's network smoke;
 - the current symlink and served revision match the descriptor;
-- room creation, Host authentication, one direct Viewer, and configured SFU
-  fallback complete the scoped smoke; and
+- channel identity, room admission/hosting and selected media complete the scoped smoke; and
 - infrastructure, config, secrets, ports, and persistent state not named by the
   task are unchanged.
 
@@ -265,10 +414,13 @@ to [verification status](./verification-status.md), not routine postflight.
 
 ## Recovery
 
-Before cutover, the wrapper keeps the exact prior release path. On failure after
-the switch begins, it stops Piik, restores that path atomically, restarts the
-service, and waits for health. A failed recovery exits distinctly and requires
-operator intervention; it must not silently report the new release as active.
+Before attempting to start the new Server, the wrapper can undo the switch by
+restoring the exact prior release path, restarting the service, and checking health.
+Once startup is attempted, the new Server may have written durable state. A
+startup or postflight failure exits nonzero and keeps the selected release and
+data in place for operator recovery. For a public main-script digest mismatch,
+compare the reported resource and digests with the origin and release manifest
+before choosing a storage-compatible recovery.
 
 Infrastructure or persistent-state recovery is separate and limited to the
 surfaces changed by that task. Do not restore an entire server, old firewall, or
