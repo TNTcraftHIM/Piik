@@ -115,6 +115,19 @@ Delivery readiness and published 2.x verification have separate records.
   but leaves sustained field performance open.
 
 - **Real OBS cadence.** The reported prolonged freezes remain unresolved.
+  In the `53024bec5` Windows package, OBS NVENC H264 High streamed the same
+  generated 4K30 motion to a local Chrome 160 D3D11 viewer. In two roughly
+  19-second CQP29 samples, Chrome rejected four and two delta frames and
+  presentation callback gaps reached 2.67 and 2.59 seconds. The second
+  sample's Reader queued 18 pictures after a 1,740,978-byte picture. Chrome
+  rejected a delta at 15.059 s. The queue was empty by 15.402 s; received
+  pictures reached 480 but the decoded count stayed 356 through 17.028 s.
+  The 8 Mbps CBR control had no decoder error and a 375 ms maximum gap.
+  All three runs used trusted clicks, zero B-frames and zero reported OBS
+  skips. Different encoder outputs do not isolate timing from content.
+  `2e5761049` separately rejects a partial IDR after loss of its first slice.
+  Nothing in these runs establishes that such a loss caused the gaps.
+
   Trusted-click controls on unchanged beta.149 used actual OBS/NVENC High
   4K30 CQP29 and visible generated motion. Ordinary forwarding had one decoder
   error and a 1,363.6 ms maximum callback gap in the 20-second window. A serial
