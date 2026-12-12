@@ -784,12 +784,21 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
         },
         1,
     );
-    assert!(queued
-        .events
-        .iter()
-        .any(|(_, e)| matches!(e, Event::HostInput { .. })));
+    let other = queued.events.iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => match &input.action {
+            HostAction::Command { context, .. } => Some(context),
+            _ => None,
+        },
+        _ => None,
+    }).unwrap();
     host.dispatch(input).unwrap();
     let output = host.finish(None).unwrap();
+    let mut mismatched = output.clone();
+    mismatched.reply.as_mut().unwrap().context = other.clone();
+    let rejected = review_host_turn(&mut core, b, "concurrent-review", mismatched);
+    assert!(rejected.events.iter().any(|(_, event)| matches!(
+        event, Event::Error { code, .. } if code == "invalid_room_reply"
+    )));
     let mut forged_delete = output.clone();
     forged_delete.reply.as_mut().unwrap().result =
         piik_core::host::RoomResult::Deleted { data_removed: true };

@@ -57,7 +57,7 @@ pub(crate) struct HostAcceptance {
     pub state_changed: bool,
     pub repair_input: Option<(Uuid, Event)>,
     pub replies: Vec<RoomReply>,
-    pub deleted_by: Option<Uuid>,
+    pub deletion: Option<(Uuid, RoomReply)>,
 }
 
 pub struct Outcome {
@@ -1456,12 +1456,8 @@ impl Channel {
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
         binding.validate_reply(output.revision, output.reply.as_ref())?;
-        if let Some(reply) = output
-            .reply
-            .as_ref()
-            .filter(|reply| matches!(reply.result, RoomResult::Deleted { .. }))
-        {
-            let Some(ReplyOwner::Request { member, .. }) = self
+        if let Some(RoomReply { result: result @ RoomResult::Deleted { .. }, .. }) = output.reply {
+            let Some(ReplyOwner::Request { member, context, .. }) = self
                 .remote
                 .get_mut(id)
                 .unwrap()
@@ -1472,12 +1468,8 @@ impl Channel {
                 unreachable!()
             };
             return Ok(HostAcceptance {
-                summary_changed: false,
-                deleted_by: Some(member.user_id),
-                projection_applied: false,
-                state_changed: false,
-                repair_input: None,
-                replies: vec![reply.clone()],
+                deletion: Some((member.user_id, RoomReply { context, result })),
+                ..HostAcceptance::default()
             });
         }
         let projection_applied = binding.routes_covered_by(output.revision);
@@ -1914,7 +1906,7 @@ impl Channel {
         });
         HostAcceptance {
             summary_changed: false,
-            deleted_by: None,
+            deletion: None,
             projection_applied,
             state_changed: projection_applied,
             repair_input: None,

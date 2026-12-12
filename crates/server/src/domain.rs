@@ -1169,6 +1169,9 @@ mod tests {
             })
             .unwrap();
         let output = host.dispatch(input).unwrap();
+        // A failed directory checkpoint must not complete the deletion twice or lose a sibling request.
+        hub.request(connection, request(json!({"type":"browse","roomId":id,"active":true,"requestId":"browse"})));
+        assert!(drain(&mut receiver).iter().any(|event| matches!(event, Event::HostInput { .. })));
         let failure = rusqlite::Connection::open(&path).unwrap();
         failure.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
         hub.request(
@@ -1176,7 +1179,9 @@ mod tests {
             request(json!({"type":"host_output","roomId":id,"output":output})),
         );
         let failed = drain(&mut receiver);
+        assert_eq!(failed.iter().filter(|event| matches!(event, Event::Reply { request_id, .. } if request_id == "delete")).count(), 1);
         assert!(failed.iter().any(|event| matches!(event, Event::Reply { result: ReplyResult::Error { code }, request_id, room_id: Some(room_id) } if code == "storage_failed" && request_id == "delete" && room_id == &id)));
+        assert!(failed.iter().any(|event| matches!(event, Event::Reply { result: ReplyResult::Unknown, request_id, .. } if request_id == "browse")));
         assert!(failed.iter().any(|event| matches!(event, Event::State { state } if state.channel.rooms.iter().any(|room| room.id == id && !room.available))));
         assert!(!failed.iter().any(|event| matches!(
             event,

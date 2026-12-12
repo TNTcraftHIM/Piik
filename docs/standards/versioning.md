@@ -123,6 +123,10 @@ The [references](#references) give the sources. The rule:
   and archives are the exception, because nobody is there to be told: content
   their reader does not know is refused before anything is installed, at the
   one place that reads an archive in.
+- **Room confirmations.** The channel owns the pending request for each binding
+  and revision. A writer echoes the original connection, session, request ID
+  and time for correlation. Adding optional context must not require an older
+  writer to echo it. Delivery and recovery use the channel's saved request.
 - **Where an addition goes.** A new action an older receiver must decline uses
   a distinct request. The same applies to a new constraint whose omission
   would widen authority, lifetime, recipients or the operation's target.

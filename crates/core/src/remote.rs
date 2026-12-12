@@ -91,7 +91,7 @@ impl Binding {
     pub(crate) fn validate_reply(&self, revision: u64, reply: Option<&RoomReply>) -> Result<(), &'static str> {
         let valid = match (self.replies.get(&revision), reply) {
             (Some(ReplyOwner::Request { context, completion, delete, .. }), Some(reply)) => {
-                &reply.context == context
+                context.same_request(&reply.context)
                     && completion.is_none()
                     && match reply.result {
                         RoomResult::Deleted { data_removed } => data_removed && *delete,
