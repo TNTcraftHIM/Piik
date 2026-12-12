@@ -1,0 +1,136 @@
+// F-main · style C, 印刷涂鸦 (Riso Doodles), as films/S-c draws it: white paper, a blue ink and a fluorescent pink
+// with a yellow, each laid a few pixels off register; the cast in ink fills with a blue marker line that boils; the
+// room page taped onto the paper; marker doodles that draw themselves on the beat; oblique display type. Copied from
+// S-c/film.js and changed here (S-c keeps rendering as it does); unlike S-c the motion runs at 60 frames.
+import { h, s } from '../../engine/core.js';
+import { clamp, rng, lerp, E } from '../S-kit/kit.js';
+
+export const PAPER = '#FCFCFA', BLUE = '#2D4FB0', PINK = '#FF4FA8', YEL = '#FFE14D';
+export const MIS = 'rgba(255,79,168,.92)'; // the pink plate, off register
+export const F = { say: '"SC Say", "SC Sans", sans-serif', ui: '"SC Sans", sans-serif', brand: '"SC Brand", "SC Sans", sans-serif' };
+export const SAY = { x: 76, y: 50, size: 124, gap: 140 };
+export const PAINTER = { ink: BLUE, line: BLUE, reg: [4, 3] };
+export const DEVLOOK = { bezel: BLUE, deck: '#E8ECF8', deckD: '#C5CEEA' };
+export const SPARKS = [PINK, YEL, BLUE];
+export const COUCH_C = { c: '#FA9A52', cD: '#F27B47' };
+
+/** A full-frame svg. */
+export const frameSvg = (parent, style = '') => s('svg', { width: 1920, height: 1080, viewBox: '0 0 1920 1080', style: `position:absolute;left:0;top:0;overflow:visible;${style}` }, parent);
+
+/** An organic round blob (the printed ink fields), the same for a seed. */
+export function blobPath(cx, cy, r, seed, n = 9) {
+  const R = rng(seed);
+  const pts = Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2, rr = r * (0.92 + 0.14 * R()); return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]; });
+  let d = `M${((pts[0][0] + pts[n - 1][0]) / 2).toFixed(1)} ${((pts[0][1] + pts[n - 1][1]) / 2).toFixed(1)}`;
+  for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; d += `Q${p[0].toFixed(1)} ${p[1].toFixed(1)} ${((p[0] + q[0]) / 2).toFixed(1)} ${((p[1] + q[1]) / 2).toFixed(1)}`; }
+  return d + 'Z';
+}
+
+/** The boil filter for marker doodles in one svg; returns {url, step(t)}. */
+export function boilFilter(svg, id, scale = 6) {
+  const defs = svg.querySelector(':scope > defs') || s('defs', {}, svg);
+  const f = s('filter', { id, x: '-10%', y: '-10%', width: '120%', height: '120%' }, defs);
+  const turb = s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.03, numOctaves: 2, seed: 1, result: 'n' }, f);
+  s('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale, xChannelSelector: 'R', yChannelSelector: 'G' }, f);
+  let last = -1;
+  return { url: `url(#${id})`, step(t) { const n = 1 + (Math.floor(t * 8) % 3); if (n !== last) { turb.setAttribute('seed', n); last = n; } } };
+}
+
+/** A marker line drawn on with dashoffset: draw(t, t0, d, t1) shows it drawn from t0 over d, gone at t1. */
+export function marker(svg, d, { w = 7, col = BLUE, filter } = {}) {
+  const el = s('path', { d, fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', filter, pathLength: 1 }, svg);
+  el.setAttribute('stroke-dasharray', '1 1');
+  return {
+    el,
+    draw(t, t0, dur, t1 = 1e9) {
+      const on = t >= t0 && t < t1;
+      el.style.display = on ? '' : 'none';
+      if (on) el.setAttribute('stroke-dashoffset', (1 - clamp((t - t0) / dur)).toFixed(3));
+    },
+  };
+}
+
+/** A printed paper label (paper or yellow with its pink plate), as the said lines wear. */
+export function labelBox(el, { bg = PAPER, pad = '4px 20px 16px' } = {}) {
+  Object.assign(el.style, { background: bg, padding: pad, borderRadius: '4px 10px 6px 12px', boxShadow: `7px 6px 0 ${MIS}` });
+}
+
+// ---------------------------------------------------------------- impacts at 60 frames
+/**
+ * How long an impact's kick lasts. On twos a pop was one drawing (1/12 s) at full size and then gone; at 60 frames
+ * it decays over POP seconds instead, so it still reads as a hit and never as a held frame.
+ */
+export const POP = 0.16;
+/** 1 at the hit t0, falling to 0 over POP (0 before the hit). */
+export const popK = (t, t0) => (t < t0 ? 0 : 1 - E.out2(clamp((t - t0) / POP)));
+/** A stamp's scale and tilt q seconds after it lands: overshoots, dips below, settles, all within 2 × POP. */
+export const stampK = q => (q < 0 ? 0 : q < POP ? lerp(1.35, 0.94, E.out2(q / POP)) : lerp(0.94, 1, E.io2(clamp((q - POP) / POP))));
+const stampTilt = q => (q < 0 ? 0 : 1 - E.io2(clamp(q / (2 * POP))));
+
+// ---------------------------------------------------------------- the said lines (stamped, on printed labels)
+/** The rhythm of the stamping: a stamp every twelfth of a second. */
+const CHAR_STEP = 1 / 12;
+/** A stepped row moves on to its next group after a list separator (Chinese 、 and ，, the English comma). */
+const LIST_SEP = /[、，,]$/;
+export const SAYLOOK = {
+  slab(row, li) {
+    const sl = h('div', { class: 'abs' }, row);
+    Object.assign(sl.style, { left: '-20px', right: '-30px', top: '6%', bottom: '0%', background: li ? YEL : PAPER, transformOrigin: '0 50%', boxShadow: `9px 8px 0 ${MIS}`, borderRadius: '4px 10px 6px 12px' });
+    sl.rot = li ? 1.4 : -1.6;
+    return sl;
+  },
+  styleRow(row, size = SAY.size) {
+    Object.assign(row.style, { font: `400 ${size}px ${F.say}`, lineHeight: '1.06', color: BLUE, letterSpacing: '0.01em', textShadow: `6px 5px 0 ${MIS}` });
+  },
+  /**
+   * Fills `row` with its stamps and gives each one's offset (s) from the row's time. Chinese stamps two characters at
+   * a time; a language that puts spaces between its words stamps one word at a time, the word with its punctuation,
+   * so a row of three words takes as long as a row of six characters. `groups` (offsets from the row's time) steps the
+   * row: after each list separator its stamping goes on from the next group's time.
+   */
+  stamps(row, txt, lang, groups) {
+    const byWord = lang !== 'zh', per = byWord ? 1 : 2;
+    const spans = [], offs = [];
+    let g = 0, k0 = 0;
+    (byWord ? txt.split(/ +/) : [...txt]).forEach((unit, k) => {
+      // (the space between two words stays plain text: inside a stamp of its own it would collapse to nothing)
+      if (byWord && k) row.append(' ');
+      const sp = h('span', { text: unit }, row);
+      Object.assign(sp.style, { display: 'inline-block', transformOrigin: '50% 80%', position: 'relative' });
+      spans.push(sp);
+      offs.push((groups ? groups[g] : 0) + Math.floor((k - k0) / per) * CHAR_STEP);
+      if (groups && LIST_SEP.test(unit)) { g = Math.min(g + 1, groups.length - 1); k0 = k + 1; }
+    });
+    return { spans, offs };
+  },
+  /** Stamp a row: each stamp at its offset from the row's time, landing big and tilted, the tilt alternating. */
+  animRow(slab, { spans, offs }, lt, outK) {
+    if (slab) { slab.style.transform = `rotate(${slab.rot}deg) scale(${(1 + 0.08 * popK(lt, 0)).toFixed(3)})`; slab.style.opacity = (1 - outK).toFixed(3); }
+    spans.forEach((c, k) => {
+      const q = lt - offs[k];
+      if (q < 0 || outK >= 1) { c.style.opacity = '0'; return; }
+      c.style.opacity = (1 - outK).toFixed(3);
+      c.style.transform = `scale(${stampK(q).toFixed(3)}) rotate(${((k % 2 ? 6 : -6) * stampTilt(q)).toFixed(2)}deg)`;
+    });
+  },
+};
+export const SMALLLOOK = {
+  style(el) {
+    Object.assign(el.style, { left: '70px', font: `400 60px ${F.say}`, color: BLUE, whiteSpace: 'nowrap', transformOrigin: '0 50%', textDecoration: `underline wavy ${PINK} 6px`, textUnderlineOffset: '14px' });
+    labelBox(el);
+  },
+  anim(el, lt, outK) {
+    el.style.transform = `rotate(-1.2deg) scale(${(1 + 0.2 * popK(lt, 0)).toFixed(3)})`;
+    el.style.opacity = (1 - outK).toFixed(3);
+  },
+};
+
+/** Paper grain over everything (a print, not a screen). */
+export function grain(root) {
+  const svg = frameSvg(root, 'mix-blend-mode:multiply;opacity:.16');
+  const f = s('filter', { id: 'fmGrain' }, s('defs', {}, svg));
+  s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.9, numOctaves: 2, seed: 4 }, f);
+  s('feColorMatrix', { type: 'saturate', values: 0 }, f);
+  s('rect', { width: 1920, height: 1080, filter: 'url(#fmGrain)' }, svg);
+  return () => {};
+}

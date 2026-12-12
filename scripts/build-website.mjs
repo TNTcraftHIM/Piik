@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { extname, relative, resolve } from "node:path";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { meta as filmMeta } from "../site/films/external/films/A/film.js";
+import { meta as filmMeta } from "../site/films/external/films/F-main/film.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { tsImport } from "tsx/esm/api";
@@ -66,22 +66,21 @@ async function collect(directory) {
     else runtimeFiles.push(path);
   }
 }
-for (const directory of ['films/A/', 'assets/fonts/subset/A-en/', 'assets/fonts/subset/A-zh/', 'out/A/']) await collect(directory);
-for (const file of ['art.js', 'brand-mark.css', 'cast.js', 'core.js', 'film.css', 'fonts.js', 'icons.js', 'player.js', 'playback-controls.js', 'tex.js', 'type.js']) runtimeFiles.push('engine/' + file);
+const subsets = filmMeta.langs.map(lang => `assets/fonts/subset/${filmMeta.id}-${lang}/`);
+for (const directory of ['films/F-main/', 'films/S-kit/', ...subsets, 'out/F-main/']) await collect(directory);
+for (const file of ['core.js', 'film.css', 'fonts.js', 'player.js', 'playback-controls.js']) runtimeFiles.push('engine/' + file);
 for (const file of await readdir(new URL('assets/fonts/', external))) if (file.endsWith('-OFL.txt')) runtimeFiles.push('assets/fonts/' + file);
 runtimeFiles.push('licenses/Piik-MIT.txt');
 const contents = new Map();
 const hash = createHash('sha256');
 const controls = await buildFilmControls();
 for (const file of runtimeFiles.sort()) {
-  let bytes = file === 'engine/playback-controls.js' ? controls : await readFile(file === 'engine/brand-mark.css'
-    ? new URL('../src/client/components/living/brand-mark.css', import.meta.url)
-    : new URL(file, external));
+  let bytes = file === 'engine/playback-controls.js' ? controls : await readFile(new URL(file, external));
   if (file === 'engine/player.js') {
     const registry = /export const FILMS = \{[\s\S]*?\n\};/;
     const player = bytes.toString();
     if (!registry.test(player)) throw new Error('Selected-film build requires the external player registry.');
-    bytes = Buffer.from(player.replace(registry, "export const FILMS = { A: () => import('../films/A/film.js') };"));
+    bytes = Buffer.from(player.replace(registry, "export const FILMS = { 'F-main': () => import('../films/F-main/film.js') };"));
   }
   contents.set(file, bytes);
   hash.update(file).update(bytes);
@@ -137,4 +136,4 @@ for (const [page, base] of [
   await writeFile(location, html);
 }
 await buildDocumentation();
-console.log("Website built in build/site (selected film A).");
+console.log("Website built in build/site (selected film F-main).");
