@@ -49,6 +49,12 @@ still require correction before release.
 
 ### Engineering and delivery
 
+- [ ] **Windows send pressure during sharing.** Repeat the matched Windows to
+  Android run with the current Auto codec policy and UDP buffer change. Compare
+  selected-path send errors, per-layer rates, incoming loss and visible freezes
+  through a route change. A larger OS buffer absorbed a synthetic burst. The
+  sustained case still needs an end-to-end measurement.
+  [Evidence](./verification-status.md#current-evidence)
 - [ ] **Diagnostic field coverage.** Extend the
   [matched local lifecycle](./verification-status.md#current-evidence) to
   retained preparation grants and independent network paths.

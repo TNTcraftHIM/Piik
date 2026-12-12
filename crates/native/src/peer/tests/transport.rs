@@ -2503,7 +2503,7 @@ async fn whole_au_admission_and_immediate_retirement_preserve_other_senders() ->
     Ok(())
 }
 #[tokio::test]
-async fn receive_buffer_request_raises_small_and_retains_larger_supplied_values() -> Result<()> {
+async fn udp_buffers_raise_small_and_retain_larger_supplied_values() -> Result<()> {
     for bind in ["127.0.0.1:0", "[::1]:0"] {
         let reference = std::net::UdpSocket::bind(bind)?;
         let reference_ref = socket2::SockRef::from(&reference);
@@ -2511,17 +2511,25 @@ async fn receive_buffer_request_raises_small_and_retains_larger_supplied_values(
         let expected = reference_ref.recv_buffer_size()?;
         let small = std::net::UdpSocket::bind(bind)?;
         socket2::SockRef::from(&small).set_recv_buffer_size(4096)?;
+        #[cfg(windows)]
+        socket2::SockRef::from(&small).set_send_buffer_size(4096)?;
         small.set_nonblocking(true)?;
         let owner = UdpIo::new(UdpSocket::from_std(small)?)?;
+        #[cfg(windows)]
+        ensure!(owner.state.send_buffer_size((&owner.socket).into())? >= 256 * 1024);
         ensure!(
             owner.state.recv_buffer_size((&owner.socket).into())? >= expected,
             "small receive buffer was not raised to the OS-accepted request"
         );
         let large = std::net::UdpSocket::bind(bind)?;
         socket2::SockRef::from(&large).set_recv_buffer_size(4 * 1024 * 1024)?;
+        #[cfg(windows)]
+        socket2::SockRef::from(&large).set_send_buffer_size(512 * 1024)?;
         let supplied = socket2::SockRef::from(&large).recv_buffer_size()?;
         large.set_nonblocking(true)?;
         let owner = UdpIo::new(UdpSocket::from_std(large)?)?;
+        #[cfg(windows)]
+        ensure!(owner.state.send_buffer_size((&owner.socket).into())? >= 512 * 1024);
         ensure!(
             owner.state.recv_buffer_size((&owner.socket).into())? >= supplied,
             "larger caller receive buffer was reduced"

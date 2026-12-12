@@ -93,6 +93,17 @@ Delivery readiness and published 2.x verification have separate records.
   The earlier Chrome timestamp warnings omitted the SSRC, so their source and
   any connection to the OBS decoder rejection remain unconfirmed.
 
+- **Windows to Android screen share.** Matched beta.139 reports show 48 freezes
+  totalling 108.298 s. The final Native receive sample showed 40% and 56% video
+  loss on the two H264 layers and 69% audio loss. The local presentation hop
+  recorded zero lost packets. Windows recorded repeated WSAEWOULDBLOCK on the
+  selected path with both address families, starting before the first family
+  change. Send failures count operations, not unique dropped packets. On Windows
+  loopback, simultaneous 8192-byte sends to a draining receiver reproduced the
+  error with a 64 KiB send buffer. Both 256 KiB and 2 MiB avoided it. Ordinary
+  1200-byte loopback sends did not reproduce it. This supports a burst mitigation
+  but leaves sustained field performance open.
+
 - **Real OBS cadence.** The reported prolonged freezes remain unresolved.
   Trusted-click controls on unchanged beta.149 used actual OBS/NVENC High
   4K30 CQP29 and visible generated motion. Ordinary forwarding had one decoder
@@ -126,6 +137,14 @@ Delivery readiness and published 2.x verification have separate records.
   Native spans share one monotonic clock; Browser association uses RTP identity.
   UDP success is kernel acceptance, not wire departure. The temporary observer
   remains outside product source.
+
+  A subsequent 4K30 High CQP29 control at `5f05dfd09` traced 42,743
+  sequential video datagrams into 1,299 complete AUs. Six deltas covering
+  200 ms of video arrived within 6 ms after a large IDR. Median assembly
+  took 3.51 ms. The first outgoing IDR occupied about 2 s of pacing. These
+  observations distinguish a burst already present at ingress from subsequent
+  send delay. The first seven deltas were published ahead of the initial IDR,
+  with no proof a viewer received them in that order.
 
   Earlier exact-RTP controls likewise located 14–16-AU batches at successful
   UDP submission before receiver decode. Pinned Chrome 160 analysis attributes

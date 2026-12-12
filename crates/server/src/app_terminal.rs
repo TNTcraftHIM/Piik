@@ -999,12 +999,9 @@ fn render(
     let rule = style.dim(&"─".repeat(width));
     let mut lines = vec![format!(
         "{}  {version}  {}",
-        style.brand("Piik"),
+        style.brand("Piik App"),
         style.dim(&format!("[{short}]"))
     )];
-    for part in wrap_text("Browser companion / 浏览器伴侣", width) {
-        lines.push(style.dim(&part));
-    }
     lines.push(rule.clone());
     lines.push(String::new());
     lines.push(style.heading("Status / 状态"));
@@ -1172,6 +1169,7 @@ mod tests {
             64,
             false,
         );
+        assert!(view.contains("Piik App"));
         assert!(view.contains("Channel ready"));
         assert!(view.contains("Local entry / 本机入口\n    http://127.0.0.1:8787"));
         assert!(view.contains("Channel address / 频道地址\n    https://192.0.2.1:8787/"));
@@ -1323,7 +1321,7 @@ mod tests {
             64,
             false,
         );
-        assert!(failed.contains("Piik  3.0.0"));
+        assert!(failed.contains("Piik App  3.0.0"));
         assert!(failed.contains("Launcher status unavailable"));
         assert!(failed.contains("Settings temporarily unavailable"));
         assert!(failed.contains("http://127.0.0.1:39721/app"));

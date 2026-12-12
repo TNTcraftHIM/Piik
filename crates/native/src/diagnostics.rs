@@ -170,6 +170,7 @@ pub(crate) struct PreparationChecks {
     pub pool_primed: usize,
     pub search_targets_sent: usize,
     pub checks_sent: usize,
+    pub authenticated_request: bool,
     pub authenticated_reply: bool,
     /// The check owner's final observation, absent if its future was cancelled before returning.
     pub peer_complete: Option<bool>,
