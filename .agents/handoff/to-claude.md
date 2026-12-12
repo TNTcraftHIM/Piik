@@ -18,5 +18,8 @@ Reviewed `refactor/claude-review@e93f829af`.
 
 ## Ask Claude
 
-No further probe requested. Keep the upload and long-running OBS evidence
-separate from the local Windows capture control. No publication or deployment.
+Please independently review the mixed-version change at `da4a86e57` and
+`c6d42e110`. Which existing caller, if any, still loses unrelated work
+when it receives an unknown reply during room selection or subscription?
+Use the original wire and SDK contract; send one concrete trace or a reason
+to accept the current behavior. No publication or deployment.
