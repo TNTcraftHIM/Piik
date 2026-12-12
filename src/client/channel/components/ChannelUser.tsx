@@ -29,6 +29,9 @@ export function personVoiceLabel(voice: PawnVoice, { t, lang }: Copy) {
 interface ActivityBadge {
   icon: GlyphName;
   label: string;
+  title?: string;
+  subs?: readonly { text: string; tone?: "warn" }[];
+  tone?: "live" | "bad" | "busy";
   viewing?: ParticipantViewing;
   status?: GlyphName;
 }
@@ -37,26 +40,55 @@ interface ActivityBadge {
 export function personActivityBadges({ voice, controlling, sharing, viewing, failedPictures, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
   const { t } = copy;
   const badges: ActivityBadge[] = [];
-  if (voice) badges.push({
-    icon: voice.deafened ? "headphonesOff" : voice.microphone ? "microphone" : "microphoneOff",
-    label: personVoiceLabel(voice, copy),
-  });
-  if (controlling) badges.push({ icon: "mouse", label: t("remote.participant.control") });
-  if (sharing) badges.push({ icon: "cast", label: t("channel.roomParticipants.sharing") });
+  if (voice) {
+    const subs: { text: string; tone?: "warn" }[] = [
+      { text: t(voice.microphone ? "voice.microphoneActive" : "voice.microphoneInactive"), tone: voice.microphone ? undefined : "warn" },
+    ];
+    if (voice.deafened) subs.push({ text: t("voice.listeningPaused"), tone: "warn" });
+    badges.push({
+      icon: voice.deafened ? "headphonesOff" : voice.microphone ? "microphone" : "microphoneOff",
+      label: personVoiceLabel(voice, copy),
+      title: t("voice.details.joined"),
+      subs,
+      tone: voice.microphone && !voice.deafened ? "live" : undefined,
+    });
+  }
+  if (controlling) badges.push({ icon: "mouse", label: t("remote.participant.control"), tone: "busy" });
+  if (sharing) badges.push({ icon: "cast", label: t("channel.roomParticipants.sharing"), tone: "live" });
   const file = sendingFiles && receivingFiles ? fileBadges.both : sendingFiles ? fileBadges.sending : receivingFiles ? fileBadges.receiving : undefined;
-  if (file) badges.push({ icon: file.icon, label: t(file.label) });
+  if (file) badges.push({ icon: file.icon, label: t(file.label), tone: "busy" });
   if (viewing && viewing !== "failed") {
     const appearance = viewingAppearance[viewing];
     const status = viewing === "preparing" ? appearance.icon : undefined;
-    badges.push({ icon: status ? "eye" : appearance.icon, label: participantViewingLabel(viewing, t), viewing, status });
+    badges.push({
+      icon: status ? "eye" : appearance.icon,
+      label: participantViewingLabel(viewing, t),
+      viewing,
+      status,
+      tone: viewing === "preparing" ? "busy" : undefined,
+    });
   }
   if (viewing === "failed" || failedPictures?.length) {
     const alert = viewingAppearance.failed.icon;
     const label = failedPictures?.length ? joinSentences(copy.lang, failedPictures.map(picture => t("screen.namedPictureFailed", picture)))
       : participantViewingLabel("failed", t);
-    badges.push({ icon: viewing === "failed" ? "eye" : alert, status: viewing === "failed" ? alert : undefined, viewing: "failed", label });
+    badges.push({ icon: viewing === "failed" ? "eye" : alert, status: viewing === "failed" ? alert : undefined, viewing: "failed", label, tone: "bad" });
   }
   return badges;
+}
+
+/** Shared structured tooltip body for participant presence and couch seats — scannable rows with no dotted/semicolon wall of text. */
+export function ActivityTooltipContent({ badges }: { badges: readonly ActivityBadge[] }) {
+  if (!badges.length) return null;
+  return <span className="lr-tip-list">
+    {badges.map(badge => <span key={badge.viewing ?? badge.icon} className="lr-tip-row" data-tone={badge.tone}>
+      <Glyph name={badge.icon} size={14} />
+      <span className="lr-tip-row-body">
+        <span>{badge.title ?? badge.label}</span>
+        {badge.subs?.map(sub => <span key={sub.text} className="lr-tip-sub" data-tone={sub.tone}>{sub.text}</span>)}
+      </span>
+    </span>)}
+  </span>;
 }
 
 export function ViewingGlyph({ state, size }: { state: AudiencePerson["state"]; size: number }) {
@@ -69,7 +101,7 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   const badges = personActivityBadges(activity, copy);
   if (!badges.length) return null;
   const labels = badges.map(badge => badge.label);
-  return <Tooltip toggleOnClick text={labels.join("\n")}>
+  return <Tooltip toggleOnClick content={<ActivityTooltipContent badges={badges} />}>
     <button type="button" className="c3-participant-status" aria-label={joinSentences(copy.lang, labels)}>
       <span className="c3-participant-activity" aria-hidden="true">
         {badges.map(({ icon, viewing, status }) => <span key={viewing ?? icon} data-viewing={viewing}>

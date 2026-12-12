@@ -12,7 +12,7 @@ import { useElementWidth } from "../../lib/use-element-width";
 import { joinSentences, useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelUser, personActivityBadges, personVoiceLabel } from "./ChannelUser";
+import { ActivityTooltipContent, ChannelUser, personActivityBadges } from "./ChannelUser";
 import type { ParticipantActivity } from "../presentation";
 import { ChannelImageDialog } from "./ChannelImageDialog";
 import "./channel-couch.css";
@@ -45,6 +45,7 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
   const [offset, setOffset] = useState(0);
   const area = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState<{ userId: string; trigger: HTMLButtonElement } | null>(null);
+  const dismissedByPointer = useRef<string | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<{ userId: string; trigger: HTMLButtonElement } | null>(null);
   const pickerId = useId();
   const self = people.find(person => person.userId === selfUserId);
@@ -83,27 +84,35 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
     const active = target?.userId === person.userId;
     const action = t(person.userId === selfUserId ? "interaction.express" : "interaction.withPerson", { name });
     const { voice, controlling, ...activity } = person;
-    const badges = personActivityBadges(activity, copy);
-    const primary = badges[0];
-    const hiddenFailure = (controlling || primary?.viewing !== "failed") && badges.some(badge => badge.viewing === "failed");
-    const labels = badges.map(badge => badge.label);
-    if (controlling) labels.unshift(t("remote.participant.control"));
-    if (voice) labels.unshift(personVoiceLabel(voice, copy));
+    const allBadges = personActivityBadges({ ...activity, voice, controlling }, copy);
+    const nonVoiceBadges = allBadges.filter(badge => badge.icon !== "headphonesOff" && badge.icon !== "microphone" && badge.icon !== "microphoneOff");
+    const emblemBadges = nonVoiceBadges.filter(badge => badge.icon !== "mouse");
+    const primary = emblemBadges[0];
+    const hiddenFailure = (controlling || primary?.viewing !== "failed") && emblemBadges.some(badge => badge.viewing === "failed");
+    const labels = allBadges.map(badge => badge.label);
     const details = labels.length ? joinSentences(copy.lang, labels) : undefined;
     const inner = <>
       <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
         avatar={person.avatar} voice={voice} collaboration={controlling} activity={primary?.status ?? primary?.icon}
-        additionalActivity={hiddenFailure ? "alert" : badges.length > (controlling ? 0 : 1) ? "plus" : undefined} />
+        additionalActivity={hiddenFailure ? "alert" : emblemBadges.length > (controlling ? 0 : 1) ? "plus" : undefined} />
       <span className="lr-pawn-name">{name}</span>
     </>;
     const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
     const overflow = { text: name, selector: ".lr-pawn-name" };
-    const statusText = labels.length ? labels.join("\n") : undefined;
+    const structuredContent = allBadges.length ? <ActivityTooltipContent badges={allBadges} /> : undefined;
+    const fallbackText = !structuredContent && session ? action : undefined;
     return <span key={person.userId} className="c3-couch-seat" data-room-peer={person.userId} data-pawn-clipped={clipped || undefined}>
-      <Tooltip text={statusText} overflow={overflow} disabled={active} toggleOnClick={!session && !!details}>
+      <Tooltip content={structuredContent} text={fallbackText} overflow={overflow} disabled={active} toggleOnClick={!session && !!details}>
         {session ? <button type="button" className={pawnClass} aria-label={action} aria-description={details}
           aria-expanded={active} aria-controls={pickerId}
-          onClick={event => setTarget({ userId: person.userId, trigger: event.currentTarget })}>{inner}</button>
+          onPointerDown={() => { dismissedByPointer.current = active ? person.userId : null; }}
+          onClick={event => {
+            if (dismissedByPointer.current === person.userId) {
+              dismissedByPointer.current = null;
+              return;
+            }
+            setTarget(current => current?.userId === person.userId ? null : { userId: person.userId, trigger: event.currentTarget });
+          }}>{inner}</button>
           : details ? <button type="button" className={pawnClass} aria-label={name} aria-description={details}>{inner}</button>
             : <span className={pawnClass}>{inner}</span>}
       </Tooltip>
