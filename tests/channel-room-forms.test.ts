@@ -7,7 +7,7 @@ import { BackupControls } from "../src/client/channel/components/BackupControls"
 import * as downloads from "../src/client/lib/download";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
 import { LanguageControl } from "../src/client/components/living/LanguageControl";
-import { ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
+import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { memberName } from "../src/client/channel/member-name";
@@ -141,6 +141,24 @@ test("unlisted admission keeps its form mounted and hidden while the room opens"
   expect(submitButton(opening)).toHaveLength(1);
   expect(submitButton(opening)?.[0]).toContain("disabled");
   expect(render(new Set())).not.toContain('<form hidden=""');
+});
+
+test.each(["listed", "unlisted"])("a %s room offers invitation retry alongside password admission", async kind => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const room = { id: "first", hasPassword: true, available: true } as ChannelRoom;
+  const retry = vi.fn();
+  const channel = { connection: "connected", pending: new Set(),
+    retryInvitation: { current: (id: string) => id === room.id, retry } } as unknown as ChannelController;
+  try {
+    await act(() => root.render(kind === "listed" ? createElement(ChannelRoomEntry, { channel, room })
+      : createElement(ChannelUnlistedRoomEntry, { channel, roomId: room.id, onBack() {} })));
+    const button = Array.from(container.getElementsByTagName("button")).find(node => node.textContent === "Try the invitation again");
+    expect(container.getElementsByTagName("input")).toHaveLength(1);
+    expect(retry).not.toHaveBeenCalled();
+    await act(() => { dispatch("click", button!); });
+    expect(retry).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
 test("a submitted room backup keeps its result through creator admission", async () => {

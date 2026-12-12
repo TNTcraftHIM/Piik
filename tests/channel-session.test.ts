@@ -1650,6 +1650,7 @@ test.each(["refused", "refused-without-history", "busy"] as const)("only a retry
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "error", code } });
     await refused;
     expect(session.getSnapshot().refusedInvitation).toBe(final ? "first" : undefined);
+    expect(!!session.getSnapshot().retryInvitation).toBe(!final);
     expect(session.getSnapshot().error).toBe(final ? null : code);
     expect(location.hash).toBe(outcome === "refused" ? "#room=first" : "#room=first&invite=initial");
     const state = session.getSnapshot().state!;
@@ -1670,6 +1671,37 @@ test.each(["refused", "refused-without-history", "busy"] as const)("only a retry
       await following;
     }
   } finally { session.close(); }
+});
+
+test("an invitation timeout offers one manual retry only for the same live link", async () => {
+  const { session, socket } = await setup(1000, false, "");
+  vi.useFakeTimers();
+  try {
+    location.hash = "room=first&invite=initial";
+    const failed = expect(session.acceptInvitation()).rejects.toThrow("request_timeout");
+    await vi.advanceTimersByTimeAsync(10_001);
+    await failed;
+    const entries = () => socket.sent.filter(command => command.type === "enter_room");
+    expect(entries()).toHaveLength(1);
+    const action = session.getSnapshot().retryInvitation!;
+    expect(action.current("first")).toBe(true);
+    expect(action.current("second")).toBe(false);
+    location.hash = "room=first";
+    expect(action.current("first")).toBe(false);
+    action.retry();
+    location.hash = "room=first&invite=other";
+    action.retry();
+    expect(entries()).toHaveLength(1);
+    location.hash = "room=first&invite=initial";
+    action.retry();
+    action.retry();
+    expect(entries().map(entry => entry.inviteKey)).toEqual(["initial", "initial"]);
+    expect(session.getSnapshot().retryInvitation).toBeUndefined();
+    socket.receive({ type: "reply", requestId: entries()[1].requestId, result: { type: "done" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(location.hash).toBe("#room=first");
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); vi.useRealTimers(); }
 });
 
 test("an old invitation rejection leaves the new room's admission feedback intact", async () => {
@@ -15688,6 +15720,30 @@ test.each([{ state: "missing" }, { state: "available", key: "private-room-key" }
     await expect(reading).resolves.toEqual(invitation.state === "available"
       ? { state: "available", url: "https://channel.test/#room=first&invite=private-room-key" } : invitation);
     expect(socket.sent.some(command => command.type === "room_invite")).toBe(false);
+  } finally { session.close(); }
+});
+
+test("only the active Browser writer reads an invitation locally and a rebind retires the read", async () => {
+  const { session, socket, host } = await setupRoomBackup();
+  const invitationKey = vi.fn(async () => "current-key");
+  Object.assign(host, { invitationKey });
+  const state = structuredClone(session.getSnapshot().state!);
+  const room = state.channel.rooms[0];
+  room.access = "private";
+  socket.receive({ type: "state", state });
+  try {
+    await expect(session.getRoomInvite("first")).resolves.toEqual({ state: "available", url: "https://channel.test/#room=first&invite=current-key" });
+    expect(invitationKey).toHaveBeenCalledWith("binding", "self");
+    const reading = session.getRoomInvite("first");
+    room.delivery = { hostSessionId: "native", bindingId: "other" };
+    socket.receive({ type: "state", state });
+    await expect(reading).rejects.toThrow("stale_room_host");
+    expect(socket.sent.some(command => command.type === "get_room_invite" || command.type === "room_invite")).toBe(false);
+    const remote = session.getRoomInvite("first");
+    const request = socket.sent.at(-1)!;
+    expect(request.type).toBe("get_room_invite");
+    socket.receive({ type: "reply", roomId: "first", requestId: request.requestId, result: { type: "invite_state", invitation: { state: "missing" } } });
+    await expect(remote).resolves.toEqual({ state: "missing" });
   } finally { session.close(); }
 });
 

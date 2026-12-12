@@ -81,6 +81,20 @@ A new Server channel with `invite_only` starts empty. With `ordinary` or
 Studio and Quiet corner. The channel's hosting mode assigns the host for rooms
 created in the page. Hosting determines where room settings and history are stored.
 
+### Peer preconnection
+
+Set `PIIK_STANDBY_SCOPE` at Server startup to choose when peers prepare
+connections. The setting applies to existing channels as well as new ones.
+
+| Scope | When peers connect |
+| --- | --- |
+| `channel` (default) | Gradually prepare links across the channel. Suitable for a small group of friends. |
+| `room` | Prepare links within a room. Use this for a public channel with many unrelated groups. |
+| `activity` | Connect on demand. Starting an activity may take longer. |
+
+All three scopes allow delivery and recovery for active sessions.
+Server forwarding is configured separately.
+
 ### Server forwarding
 
 Set `PIIK_SERVICE_TRANSIT` when starting or restarting Piik Server. It

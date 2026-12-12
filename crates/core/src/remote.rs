@@ -17,6 +17,7 @@ pub(crate) struct Binding {
     // A failed link retires routes. A new binding or scope update also retires the previous participant set.
     projection_floor: u64,
     scope_floor: u64,
+    retired_through: u64,
     // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     applied_revision: u64,
@@ -33,8 +34,12 @@ impl Binding {
     }
 
     pub(crate) fn invalidate_scope(&mut self) {
-        self.projection_floor = self.revision;
-        self.scope_floor = self.revision;
+        self.invalidate_scope_at(self.revision);
+    }
+
+    fn invalidate_scope_at(&mut self, revision: u64) {
+        self.projection_floor = revision;
+        self.scope_floor = revision;
     }
 
     // What the applied output is current for. A reader asks by the name of what it needs, so the
@@ -113,6 +118,11 @@ impl Binding {
     /// The input at this revision asked for a read policy that no output has covered yet.
     pub(crate) fn needs_read_policy(&self, revision: u64) -> bool {
         revision == self.read_floor && !self.read_policy_current()
+    }
+
+    /// A turn issued before a departure may have admitted that session for the first time.
+    pub(crate) fn predates_departure(&self, revision: u64) -> bool {
+        revision <= self.retired_through
     }
 
     /// An output at this revision carries routes that no failed link has retired.
@@ -218,6 +228,7 @@ impl Binding {
             revision,
             projection_floor: applied_revision,
             scope_floor: applied_revision,
+            retired_through: 0,
             read_floor: applied_revision,
             applied_revision,
             replies: Default::default(),
@@ -692,6 +703,7 @@ impl RemoteRoom {
                 revision: 0,
                 projection_floor: 0,
                 scope_floor: 0,
+                retired_through: 0,
                 read_floor: 0,
                 applied_revision: 0,
                 replies: BTreeMap::new(),
@@ -711,6 +723,13 @@ impl RemoteRoom {
             return self.pause();
         }
         if let Some(binding) = &mut self.binding {
+            // Only a room that projected this session must wait for the next Sync.
+            // Otherwise repeated departures can indefinitely postpone unrelated replies.
+            binding.retired_through = binding.revision;
+            if self.projection.as_ref().is_some_and(|p|
+                p.views.contains_key(&session) || p.relay_session_ids.contains(&session)) {
+                binding.invalidate_scope_at(binding.revision + 1);
+            }
             // A pending deletion still authorizes the directory change after the writer commits.
             binding.replies.retain(|_, owner| !matches!(owner,
                 ReplyOwner::Request { context, delete, completion, .. }

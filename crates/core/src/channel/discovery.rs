@@ -1,5 +1,6 @@
 //! Select room-authorized connections and retain in-progress paths until delivery takes over.
 use super::Channel;
+use crate::StandbyScope;
 use crate::host::{RoomProjection, TransitPolicy};
 use crate::routes::{ConfirmedTails, DeliveryFrontier, PairDemand, TransitMode};
 use crate::identity::{Endpoint, Identity};
@@ -270,6 +271,21 @@ impl Discovery<'_> {
             let rank = self.rank(&edge, prefix.len());
             Some((rank, edge, prefix.clone(), to, terminal))
         })
+    }
+
+    // Keep proven paths beyond the sparse standby graph, and let eligible
+    // attempts finish. Neither operation starts a new attempt.
+    fn retain_existing(&self, within: impl Fn(Pair) -> bool, interest: Interest, plan: &mut DiscoveryPlan) {
+        for &pair in &self.confirmed {
+            if within(pair) {
+                plan.keep(self.proposal(pair), interest);
+            }
+        }
+        for edge in self.transports.pending_edges() {
+            if within(edge.endpoints) && self.current(edge) {
+                plan.keep(edge.clone(), Interest::Idle);
+            }
+        }
     }
 
     fn standby(
@@ -682,12 +698,10 @@ impl Channel {
             .filter_map(|(&id, endpoint)| endpoint.online_peer().then_some(id))
             .collect();
         let peer_standby = self.transit_policy != TransitPolicy::uniform(TransitMode::Required);
-        if peer_standby {
-            for &(a, b) in &discovery.confirmed {
-                if online.contains(&a) && online.contains(&b) {
-                    plan.keep(discovery.proposal((a, b)), Interest::Channel);
-                }
-            }
+        let channel_standby = peer_standby && self.standby_scope == StandbyScope::Channel;
+        let both_online = |(a, b): Pair| online.contains(&a) && online.contains(&b);
+        if channel_standby {
+            discovery.retain_existing(both_online, Interest::Channel, &mut plan);
             discovery.standby(&online, &discovery.confirmed, Interest::Channel, &mut plan);
         }
         for room in self
@@ -732,7 +746,19 @@ impl Channel {
                 .copied()
                 .filter(|(a, b)| scope.contains(a) && scope.contains(b))
                 .collect();
-            if peer_standby {
+            // A suspended projection can retain in-flight delivery but cannot open new links.
+            if peer_standby && self.standby_scope == StandbyScope::Room {
+                let retained = room.binding().filter(|_| scope.is_empty())
+                    .map(|binding| RemoteRoom::projected_sessions(binding, projection, service, None));
+                let peers = retained.as_ref().unwrap_or(&scope);
+                discovery.retain_existing(|pair @ (a, b)| {
+                    both_online(pair) && peers.contains(&a) && peers.contains(&b)
+                }, Interest::Room, &mut plan);
+            } else if scope.is_empty() && self.standby_scope == StandbyScope::Activity {
+                discovery.retain_existing(|pair| both_online(pair) && demand.contains(&pair),
+                    Interest::Delivery, &mut plan);
+            }
+            if peer_standby && self.standby_scope != StandbyScope::Activity {
                 discovery.standby(&scope, &graph, Interest::Room, &mut plan);
             }
             for &pair in graph.intersection(&demand) {
@@ -749,11 +775,8 @@ impl Channel {
             discovery.ordinary(&scope, &graph, &demand, &mut plan);
         }
         if peer_standby {
-            let eligible = |edge: &DiscoveryEdge| discovery.current(edge)
-                && online.contains(&edge.endpoints.0) && online.contains(&edge.endpoints.1);
-            for edge in self.transports.pending_edges().filter(|edge| eligible(edge)) {
-                plan.keep(edge.clone(), Interest::Idle);
-            }
+            let eligible = |edge: &DiscoveryEdge| discovery.current(edge) && both_online(edge.endpoints);
+            // Remember rejected socket generations independently of permission to start new attempts.
             plan.relevant_failures.extend(self.transports.failures().filter(|edge| eligible(edge)).cloned());
         }
         self.repairs.retain(|key, _| plan.retained.contains(key));
@@ -804,7 +827,7 @@ impl Channel {
                 self.transports.try_completion(&missing, &segments, Interest::Spare, now, &mut changed);
             }
         }
-        if peer_standby {
+        if channel_standby {
             self.transports.grow_idle(&online, &self.identity, &mut changed);
         }
         changed

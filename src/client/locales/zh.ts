@@ -259,6 +259,7 @@ export const zh = {
   "room.entry.privateTitle": "这是一间私密房间",
   "room.entry.passwordNote": "在下方输入房间密码，或向房主索取邀请链接。",
   "room.entry.invitationRejected": "这个邀请已经打不开房间了，请向房主要一个新的。",
+  "room.entry.retryInvitation": "重试邀请链接",
   "room.entry.passwordRejected": "这个密码没能打开房间，请检查后重试。",
   "room.entry.invitationNote": "请向房主索取邀请链接。",
   "room.entry.open": "打开房间",

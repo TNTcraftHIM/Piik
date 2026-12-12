@@ -139,6 +139,16 @@ impl Effects {
     }
 }
 
+/// Where the authority may prepare peer connections ahead of demand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandbyScope {
+    #[default]
+    Channel,
+    Room,
+    Activity,
+}
+
 #[derive(Clone)]
 pub struct Authority {
     channel: Channel,
@@ -340,6 +350,15 @@ impl Authority {
     /// The channel and its owner's user ID, available before any endpoint joins.
     pub fn identity(&self) -> (Uuid, Uuid) {
         self.channel.identity()
+    }
+
+    /// Applies on the next transport reconciliation.
+    pub fn set_standby_scope(&mut self, scope: StandbyScope) {
+        self.channel.standby_scope = scope;
+    }
+
+    pub fn standby_scope(&self) -> StandbyScope {
+        self.channel.standby_scope
     }
 
     pub fn set_transit_policy(&mut self, policy: host::TransitPolicy) {
@@ -678,7 +697,7 @@ impl Authority {
                     self.deliver(recipient, event, &mut effects);
                 }
                 if sync_hosts {
-                    self.sync_hosts(&mut effects, true, now);
+                    self.sync_hosts(&mut effects, false, now);
                 }
                 if outcome.broadcast {
                     self.broadcast(None, &mut effects);
@@ -734,7 +753,7 @@ impl Authority {
             self.room_reply(&room, reply, &mut effects);
         }
         if expired {
-            self.sync_hosts(&mut effects, true, now);
+            self.sync_hosts(&mut effects, false, now);
         }
         if self.channel.retry_due_connections(now) || expired {
             self.broadcast(None, &mut effects);

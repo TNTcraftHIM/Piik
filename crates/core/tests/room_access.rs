@@ -2123,3 +2123,71 @@ fn conversation_snapshot_follows_current_connection_and_room_authority() {
     assert_eq!(frames[1], json!({"type":"reply","requestId":"leave","result":{"type":"done"}}));
     assert!(effects.events.iter().any(|(target, event)| *target == writer && matches!(event, Event::State { .. })));
 }
+
+#[test]
+fn hidden_room_replies_wait_only_for_departures_in_their_projection() {
+    use piik_core::{wire::Request, RECOVERY_MS};
+
+    for departure in ["outsider", "joining", "member"] {
+        let mut network = core();
+        let creator = Uuid::new_v4();
+        let guest = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        for connection in [creator, guest, other] {
+            admit(&mut network, connection, json!({"type":"join","name":"Guest"}));
+        }
+        let id = room(&mut network, creator, "private", true);
+        let key = invite(&mut network, creator, &id);
+        if departure == "member" {
+            command(&mut network, other, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+        }
+        let enter = json!({"type":"enter_room","roomId":id,"inviteKey":key,"requestId":"enter"});
+        if departure == "joining" {
+            // Access was granted by the host but has not yet been projected at the domain.
+            let effects = network.authority.handle(other, Request::parse(&enter.to_string()).unwrap(), 100);
+            for (_, event) in effects.events {
+                if let Event::HostInput { input, .. } = event {
+                    network.host_turn(&id, input);
+                }
+            }
+        }
+        let disconnected = network.authority.disconnect(other, 101);
+        for (_, event) in disconnected.events {
+            if let Event::HostInput { input, .. } = event {
+                network.host_turn(&id, input);
+            }
+        }
+
+        let mut pending = Vec::new();
+        for (connection, request) in [
+            (guest, enter),
+            (creator, json!({"type":"get_room_invite","roomId":id,"requestId":"lookup"})),
+        ] {
+            let effects = network.authority.handle(connection, Request::parse(&request.to_string()).unwrap(), RECOVERY_MS);
+            let input = effects.events.into_iter().find_map(|(_, event)| match event {
+                Event::HostInput { input, .. } => Some(input),
+                _ => None,
+            }).unwrap();
+            pending.push(network.host_turn(&id, input));
+        }
+        let expired = network.authority.expire(RECOVERY_MS + 101);
+        let mut replies = Vec::new();
+        for output in pending {
+            let effects = network.command_at(creator,
+                json!({"type":"host_output","roomId":id,"output":output}), RECOVERY_MS + 101);
+            assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })), "{departure}");
+            replies.extend(effects.events);
+        }
+        let matched = |events: &[(Uuid, Event)]| events.iter().filter(|(target, event)| match event {
+            Event::Reply { room_id: Some(room), request_id, result } if room == &id => match result {
+                ReplyResult::InviteState { .. } => *target == creator && request_id == "lookup",
+                ReplyResult::Done => *target == guest && request_id == "enter",
+                _ => false,
+            },
+            _ => false,
+        }).count();
+        assert_eq!(matched(&replies), if departure == "outsider" { 2 } else { 0 }, "{departure}");
+        replies.extend(network.deliver(expired).events);
+        assert_eq!(matched(&replies), 2, "{departure}");
+    }
+}

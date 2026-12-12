@@ -619,6 +619,7 @@ export class ChannelSession {
       const { state, sessionId } = this.view;
       debugSample("channel", "session-snapshot", () => ({
         sessionId, connection: this.view.connection, receivedProjection: !!state,
+        socketBufferedBytes: this.socket?.bufferedAmount,
         retainedWatchPlayers: [...this.watchPlayers()].flatMap(([activityId, player]) => {
           if (!this.stages.get(player.roomId)?.watchReadmission(player)
             || state?.watchActivities.some(activity => activity.id === activityId)) return [];
@@ -1368,7 +1369,8 @@ export class ChannelSession {
         this.write({ ...command, requestId });
       }
     }).catch((error: unknown) => {
-      const details = { requestId, commandKind: command.type, roomId, bindingId: replyBinding };
+      const details = { requestId, commandKind: command.type, roomId, bindingId: replyBinding,
+        socketBufferedBytes: socket?.bufferedAmount };
       if (error instanceof DOMException && error.name === "AbortError") debugEvent("channel", "command-cancelled", details);
       else debugError("channel", "command-failed", error, details);
       throw error;
@@ -1904,6 +1906,7 @@ export class ChannelSession {
   private refusedInvite?: { roomId: string; key: string };
 
   acceptInvitation = async (): Promise<string | null> => {
+    if (this.view.retryInvitation) this.patch({ retryInvitation: undefined });
     const { room: roomId, invite: key } = roomAddress(location.hash);
     if (!key || !roomId || this.view.connection !== "connected") return roomId || null;
     const sessionId = this.view.sessionId;
@@ -1946,6 +1949,16 @@ export class ChannelSession {
       catch (error) {
         if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
           retire(currentInvitation());
+        else if (currentInvitation() && error instanceof Error && [
+          "request_timeout", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
+        ].includes(error.message)) {
+          const retry = () => {
+            if (this.view.retryInvitation?.retry !== retry || this.pendingActions.has(entry)
+              || this.view.connection !== "connected" || !currentInvitation()) return;
+            void this.acceptInvitation().catch(() => {});
+          };
+          this.patch({ retryInvitation: { current: id => id === roomId && !!currentInvitation(), retry } });
+        }
         throw error;
       }
       const current = currentInvitation();
@@ -2887,6 +2900,24 @@ export class ChannelSession {
     return url.href;
   }
   getRoomInvite = async (roomId: string): Promise<RoomInvitationState> => {
+    const localWriter = () => {
+      const { state, sessionId, self } = this.view;
+      const room = state?.channel.rooms.find(room => room.id === roomId);
+      if (!room?.available || room.access !== "private" || !can(room, "manage") || !self
+        || !room.delivery || room.delivery.hostSessionId !== sessionId) return;
+      const { bindingId } = room.delivery;
+      const host = this.hosting.host(roomId, bindingId);
+      if (host) return { host, bindingId, userId: self.id };
+    };
+    const writer = localWriter();
+    if (writer) {
+      const current = this.sessionContext();
+      const key = await writer.host.invitationKey(writer.bindingId, writer.userId);
+      current();
+      const active = localWriter();
+      if (active?.host !== writer.host || active.bindingId !== writer.bindingId) throw new Error("stale_room_host");
+      return key ? { state: "available", url: this.roomInvitationURL(roomId, key) } : { state: "missing" };
+    }
     let invitation: RoomInvitationState | undefined;
     await this.request({ type: "get_room_invite", roomId }, event => {
       if (event.type !== "invite_state") throw new Error("invalid_response");
@@ -4713,6 +4744,6 @@ export class ChannelSession {
     this.releaseApp();
     this.conversation.close();
     this.profileLoads.clear(); this.missingProfiles.clear();
-    this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined, ...(error !== undefined && { error }) });
+    this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined, retryInvitation: undefined, ...(error !== undefined && { error }) });
   }
 }

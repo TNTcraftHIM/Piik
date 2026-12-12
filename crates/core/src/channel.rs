@@ -40,6 +40,7 @@ pub struct Channel {
     input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
     ice_servers: Vec<Value>,
     directory_version: u64,
+    pub(crate) standby_scope: crate::StandbyScope,
     pub(crate) transit_policy: crate::host::TransitPolicy,
     pub(crate) service_transit: Option<crate::host::ServiceEndpoint>,
 }
@@ -233,6 +234,7 @@ impl Channel {
             input_presence: BTreeMap::new(),
             ice_servers,
             directory_version: 0,
+            standby_scope: Default::default(),
             transit_policy: Default::default(),
             service_transit: None,
         }
@@ -1221,13 +1223,13 @@ impl Channel {
         action: HostAction,
         now: u64,
     ) -> Result<(Uuid, Event), &'static str> {
-        let mut endpoints = self.identity.endpoints();
-        for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
-            endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
-        }
         let remote = self.remote.get_mut(id).ok_or("room_unavailable")?;
         if !Self::host_online(&self.identity, remote) {
             return Err("room_host_offline");
+        }
+        let mut endpoints = self.identity.endpoints();
+        for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
+            endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
         }
         let (session, input) = remote.input(
             self.hosting_mode,
@@ -1480,12 +1482,15 @@ impl Channel {
                 ..HostAcceptance::default()
             });
         }
-        let projection_applied = binding.routes_covered_by(output.revision);
+        let projection = &output.projection;
         let room = &self.remote[id];
-        if !projection_applied {
+        if !binding.routes_covered_by(output.revision)
+            || binding.predates_departure(output.revision)
+                && projection.views.keys().chain(&projection.relay_session_ids)
+                    .any(|s| !self.identity.sessions.contains_key(s))
+        {
             return Ok(self.finish_host_output(id, output.revision, output.reply, false));
         }
-        let projection = &output.projection;
         self.check_room_policy(&projection.summary)?;
         if room.installation != Some(projection.history_lineage)
             || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ

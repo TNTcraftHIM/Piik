@@ -246,6 +246,7 @@ export const zhHant = {
   "room.unopened.installationMismatch": "頻道尚未確認這份房間存檔。",
   "room.entry.passwordNote": "在下方輸入房間密碼，或向房主索取邀請連結。",
   "room.entry.invitationRejected": "這個邀請已經打不開房間了，請向房主要一個新的。",
+  "room.entry.retryInvitation": "重試邀請連結",
   "room.unopened.openOrRestore": "請房主開啟上次確認的存檔，或在「房間設定 → 記錄」中還原備份。",
   "room.unopened.unreadable": "這台裝置無法讀取這間房間儲存的資料，所以無法在這裡開啟。",
   "room.entry.password": "房間密碼",

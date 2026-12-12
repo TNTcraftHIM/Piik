@@ -581,8 +581,10 @@ fn screen_pause_is_authoritative_and_retains_voice_and_transport() {
 
 #[test]
 fn required_physical_repair_renews_only_retired_transport() {
-    {
+    use piik_core::StandbyScope;
+    for scope in [StandbyScope::Channel, StandbyScope::Room, StandbyScope::Activity] {
         let mut network = RoomNetwork::new();
+        network.authority.set_standby_scope(scope);
         let host = Uuid::new_v4();
         let viewer = Uuid::new_v4();
         let (source, _) = join(&mut network, host, None);

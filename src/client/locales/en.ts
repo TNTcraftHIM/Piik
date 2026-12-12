@@ -261,6 +261,7 @@ export const en: Record<CopyKey, string> = {
   "room.entry.privateTitle": "This room is private",
   "room.entry.passwordNote": "Enter the room password below, or ask the room owner for an invitation link.",
   "room.entry.invitationRejected": "This invitation no longer opens the room. Ask the owner for a new one.",
+  "room.entry.retryInvitation": "Try the invitation again",
   "room.entry.passwordRejected": "That password didn't open the room. Check it and try again.",
   "room.entry.invitationNote": "Ask the room owner for an invitation.",
   "room.entry.open": "Open room",

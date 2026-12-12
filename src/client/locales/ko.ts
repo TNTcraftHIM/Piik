@@ -246,6 +246,7 @@ export const ko = {
   "room.unopened.installationMismatch": "채널에서 아직 이 방의 저장본을 확인하지 못했어요.",
   "room.entry.passwordNote": "아래에 방 비밀번호를 입력하거나 방 소유자에게 초대 링크를 요청하세요.",
   "room.entry.invitationRejected": "이 초대로는 더 이상 방을 열 수 없어요. 방 소유자에게 새 초대를 요청하세요.",
+  "room.entry.retryInvitation": "초대 링크 다시 열기",
   "room.unopened.openOrRestore": "방장이 마지막으로 확인한 저장본을 열거나 방 설정 → 기록에서 백업을 복원할 수 있어요.",
   "room.unopened.unreadable": "이 기기에서 이 방의 저장된 데이터를 읽을 수 없어 여기서 열 수 없어요.",
   "room.entry.password": "방 비밀번호",

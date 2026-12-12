@@ -108,7 +108,14 @@ impl Client {
 impl Delivery {
     pub(crate) async fn wait(self) {
         if let Some(received) = self.0 {
+            let start = Instant::now();
             let _ = received.await;
+            let elapsed = start.elapsed();
+            if elapsed >= Duration::from_secs(5) {
+                log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                    "event": "slow_channel_queue", "waitMs": elapsed.as_millis(),
+                }));
+            }
         }
     }
 }
@@ -601,22 +608,25 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
                 tokio::select! {
                     _ = closing.changed() => {
                         if budget.is_closed() { break; }
-                        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                        let drained = tokio::time::timeout(Duration::from_secs(5), async {
                             while let Ok(batch) = queue.try_recv() {
-                                if !send_batch(&mut writer, batch).await { break; }
+                                if !send_batch(&mut writer, batch).await { return false; }
                             }
+                            true
                         }).await;
+                        if !matches!(drained, Ok(true)) { return; }
                         break;
                     }
                     item = queue.recv() => {
                         let Some(item) = item else { break; };
-                        if !send_batch(&mut writer, item).await { break; }
+                        if !send_batch(&mut writer, item).await { return; }
                     }
                     _ = heartbeat.tick() => {
-                        if !send_frame(&mut writer, Message::Ping(Vec::new().into())).await { break; }
+                        if !send_frame(&mut writer, Message::Ping(Vec::new().into())).await { return; }
                     }
                 }
             }
+            // A failed write must release the binding without waiting on another write.
             send_frame(&mut writer, Message::Close(None)).await;
         }));
         let reading = async {
@@ -773,6 +783,10 @@ impl Domain {
         self.hub.lock().unwrap().authority.set_transit_policy(policy);
     }
 
+    pub fn set_standby_scope(&self, scope: piik_core::StandbyScope) {
+        self.hub.lock().unwrap().authority.set_standby_scope(scope);
+    }
+
     pub(crate) fn has_online_rooms(&self) -> bool {
         self.hub.lock().unwrap().authority.has_online_rooms()
     }
@@ -851,6 +865,7 @@ impl Domain {
             .replace(&authority)
             .map_err(anyhow::Error::from_boxed)?;
         authority.set_transit_policy(hub.authority.transit_policy());
+        authority.set_standby_scope(hub.authority.standby_scope());
         hub.generation = hub.generation.wrapping_add(1);
         hub.authority = authority;
         hub.launch_tickets.clear();

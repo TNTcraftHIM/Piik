@@ -307,7 +307,7 @@ fn expiry_restores_only_changed_room_views_after_a_late_sync() {
         delivered.extend(sent);
         assert_eq!(delivered, states(&core.announce()));
     }
-    assert_eq!(frames, 3, "the manager's two rooms and the public reader's required relay");
+    assert_eq!(frames, 2, "only the public room lost a recipient and must restore its relay");
 }
 
 #[test]

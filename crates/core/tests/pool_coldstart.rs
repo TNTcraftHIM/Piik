@@ -13,11 +13,19 @@ use piik_core::{
     history::HistoryResult,
 
     wire::{Event, FlowBinding, PairInfo, RoomAccess},
-    AttachmentDescriptor,
+    AttachmentDescriptor, StandbyScope,
 };
 use serde_json::{json, Value};
 use support::RoomNetwork;
 use uuid::Uuid;
+
+fn each_standby_scope(check: fn(RoomNetwork)) {
+    for scope in [StandbyScope::Channel, StandbyScope::Room, StandbyScope::Activity] {
+        let mut net = RoomNetwork::new();
+        net.authority.set_standby_scope(scope);
+        check(net);
+    }
+}
 
 fn command(net: &mut RoomNetwork, connection: Uuid, request: Value) {
     let effects = net.command(connection, request);
@@ -287,7 +295,10 @@ fn first_screen_subscription_prepares_after_link_confirmation() {
 
 #[test]
 fn first_voice_receiver_keeps_subscribed_until_the_link_is_confirmed() {
-    let mut net = RoomNetwork::new();
+    each_standby_scope(check_voice_start);
+}
+
+fn check_voice_start(mut net: RoomNetwork) {
     let [owner, receiver] = [(); 2].map(|_| Uuid::new_v4());
     let source = join(&mut net, owner, "Speaker");
     join(&mut net, receiver, "Listener");
@@ -351,7 +362,10 @@ fn first_file_request_waits_for_both_endpoints_and_wakes_the_room() {
 
 #[test]
 fn first_forwarded_byte_request_connects_the_provider_to_the_receiver() {
-    let mut net = RoomNetwork::new();
+    each_standby_scope(check_watch_start);
+}
+
+fn check_watch_start(mut net: RoomNetwork) {
     let [owner, receiver] = [(); 2].map(|_| Uuid::new_v4());
     let source = join(&mut net, owner, "Provider");
     let recipient = join(&mut net, receiver, "Viewer");
@@ -480,7 +494,10 @@ fn cancelling_a_waiting_file_keeps_lobby_pair_and_recovery_needs_current_proof()
 
 #[test]
 fn cold_screen_direct_failure_discovers_a_room_reader_before_media_failure() {
-    let mut net = RoomNetwork::new();
+    each_standby_scope(check_cold_repair);
+}
+
+fn check_cold_repair(mut net: RoomNetwork) {
     let [owner, receiver, helper, lobby] = [(); 4].map(|_| Uuid::new_v4());
     let source = join(&mut net, owner, "Source");
     let viewer = join(&mut net, receiver, "Viewer");
@@ -545,4 +562,40 @@ fn cold_screen_direct_failure_discovers_a_room_reader_before_media_failure() {
     no_payload_grants(&net, lobby);
     assert!(net.state(receiver).subscriptions.contains(&screen));
     assert!(!net.failed_screens(receiver).contains(&screen));
+}
+
+#[test]
+fn restricted_standby_keeps_room_paths_and_starts_file_delivery_on_demand() {
+    for scope in [StandbyScope::Room, StandbyScope::Activity] {
+        let mut net = RoomNetwork::new();
+        assert_eq!(net.authority.standby_scope(), StandbyScope::Channel);
+        net.authority.set_standby_scope(scope);
+        let [owner, receiver, other, lobby] = [(); 4].map(|_| Uuid::new_v4());
+        let source = join(&mut net, owner, "Source");
+        join(&mut net, receiver, "Reader");
+        join(&mut net, other, "Other room");
+        join(&mut net, lobby, "Lobby");
+        let room = net.create(owner, RoomAccess::Public, false);
+        net.create(other, RoomAccess::Public, false);
+        assert!(net.state(receiver).pairs.is_empty());
+        command(&mut net, receiver, json!({"type":"browse","roomId":room,"active":true}));
+        assert_eq!(net.state(receiver).pairs.len(), usize::from(scope == StandbyScope::Room));
+
+        let file = offer_file(&mut net, owner, &room);
+        command(&mut net, receiver, file_receive(&room, file, true));
+        let id = pair(&net, receiver, source).id;
+        link_connected(&mut net, owner, id);
+        link_connected(&mut net, receiver, id);
+        assert_eq!(net.state(receiver).files[0].upstream, Some(source));
+        command(&mut net, receiver, file_receive(&room, file, false));
+        if scope == StandbyScope::Room {
+            assert_eq!(pair(&net, receiver, source).id, id);
+        } else {
+            assert!(net.state(receiver).pairs.is_empty());
+        }
+        command(&mut net, receiver, json!({"type":"browse","roomId":room,"active":false}));
+        for socket in [owner, receiver, other, lobby] {
+            assert!(net.state(socket).pairs.is_empty());
+        }
+    }
 }

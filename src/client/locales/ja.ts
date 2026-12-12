@@ -246,6 +246,7 @@ export const ja = {
   "room.unopened.installationMismatch": "このルームの保存データはチャンネルでまだ確認されていません。",
   "room.entry.passwordNote": "下にルームのパスワードを入力するか、ルームの所有者に招待リンクを依頼してください。",
   "room.entry.invitationRejected": "この招待ではもうルームを開けません。所有者に新しい招待を依頼してください。",
+  "room.entry.retryInvitation": "招待リンクをもう一度開く",
   "room.unopened.openOrRestore": "ルームのオーナーが前回確認したデータを開くか、「ルーム設定 → 記録」からバックアップを復元してください。",
   "room.unopened.unreadable": "このデバイスではこのルームの保存データを読み込めないため、ここでは開けません。",
   "room.entry.password": "ルームのパスワード",
