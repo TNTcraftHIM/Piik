@@ -1049,7 +1049,7 @@ export const ko = {
   "client.launch.existingAddressHint": "이 HTTPS 주소를 위의 로컬 대상으로 전달하세요.",
   "client.launch.forwardTarget": "로컬 전달 대상",
   "client.launch.forwardPortHint": "포트를 바꾸면 프록시의 전달 대상도 업데이트하세요.",
-  "client.launcher.eyebrow": "친구들과 함께하는 무료 오픈 소스 음성·화면 공유 채널",
+  "client.launcher.eyebrow": "나만의 온라인 거실",
   "client.launcher.headlineFirst": "좋은 건",
   "client.launcher.headlineLast": "함께 봐요.",
   "client.launcher.description": "방을 열어 친구들과 이야기하고 화면을 공유해 보세요.",

@@ -1063,7 +1063,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.existingAddressHint": "Forward this HTTPS address to the local target above.",
   "client.launch.forwardTarget": "Local forwarding target",
   "client.launch.forwardPortHint": "After changing the port, update your proxy’s forwarding target too.",
-  "client.launcher.eyebrow": "Free, open-source voice & screen sharing for friends",
+  "client.launcher.eyebrow": "Your own online living room",
   "client.launcher.headlineFirst": "Share the",
   "client.launcher.headlineLast": "good stuff.",
   "client.launcher.description": "Open a room to talk, chat and share your screen.",

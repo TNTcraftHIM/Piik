@@ -1,6 +1,6 @@
 <p align="center"><img src="./src/client/ui/brand-mark.svg" width="64" height="64" alt="Piik mascot"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>Share the good stuff.</strong><br>Open-source, self-hosted group chat &amp; screen sharing for friends.</p>
+<p align="center"><strong>Share the good stuff.</strong><br>Your own online living room — free, open-source screen sharing, room voice &amp; co-play.</p>
 <p align="center">
   <a href="https://piik.tv">Website</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">Download</a> ·
@@ -15,10 +15,10 @@
 </p>
 <p align="center">English · <a href="./README.zh-CN.md">简体中文</a></p>
 
-Piik is a free, open-source group chat and screen-sharing space you host for
-your friends. Run persistent rooms for voice, multi-screen sharing, chat,
-watch-together, and co-play from **Piik App** or **Piik Server** — send a link,
-and friends join right in their browsers with no accounts or installs.
+Piik is your own online living room — free, open-source, and self-hosted.
+Run persistent rooms for voice, multi-screen sharing, chat, watch-together,
+and co-play from **Piik App** or **Piik Server** — send a link, and friends
+join right in their browsers with no accounts or installs.
 
 <details open>
 <summary>A little room · Show / hide animation</summary>

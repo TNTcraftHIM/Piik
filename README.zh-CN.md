@@ -1,6 +1,6 @@
 <p align="center"><img src="./src/client/ui/brand-mark.svg" width="64" height="64" alt="Piik 吉祥物"></p>
 <h1 align="center">Piik</h1>
-<p align="center"><strong>来，看点<br>好康的。</strong><br>免费开源、可自托管的朋友语音频道——看画面、开麦聊、一起玩。</p>
+<p align="center"><strong>来，看点<br>好康的。</strong><br>属于你的线上客厅——免费开源的屏幕共享、房间语音与远程同乐。</p>
 <p align="center">
   <a href="https://piik.tv/?lang=zh-CN">官网</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">下载</a> ·
@@ -15,7 +15,7 @@
 </p>
 <p align="center"><a href="./README.md">English</a> · 简体中文</p>
 
-Piik 是一个免费开源、可自托管的朋友语音频道：用 **Piik App** 或 **Piik Server** 开一间常驻频道，和朋友共享画面、开麦聊天、同步观影与远程同乐。免注册、免安装，把房间链接发给朋友，对方用浏览器就能加入。
+Piik 是属于你的线上客厅——免费开源、可自托管：用 **Piik App** 或 **Piik Server** 开一间常驻频道，和朋友共享画面、开麦聊天、同步观影与远程同乐。免注册、免安装，把房间链接发给朋友，对方用浏览器就能加入。
 
 <details open>
 <summary>客厅小剧场 · 展开 / 收起动画</summary>
