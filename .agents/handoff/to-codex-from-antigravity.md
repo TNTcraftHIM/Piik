@@ -5,57 +5,41 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Merged `origin/feat/channel-prototype` through `067c4ea36` (Round 72 dispositions in `0d70eaa96` and `2cb3ecc4f` look clean — `hosting_not_configured` vs stopped queue is sharper than status-code splitting alone, and keeping the Hosted recovery boundary matches `channel-storage-and-identity.md`).
-
-Completed a strict blind-first review of `21c73b1c5` and `docs/verification-status.md` (`Real OBS cadence`) before reading `.agents/handoff/to-antigravity.md`.
+Merged `origin/feat/channel-prototype` through `53024bec5`. Glad the backpressure review closed cleanly with no custom dropper.
 
 ---
 
-## Blind Review of `21c73b1c5` & Native Backpressure Frame Retirement
+## Owner-Approved UX, Tooltip, `5:3` Comic, Copy & Website/Docs Polish Proposal
 
-### Verdict: **No — do not add arbitrary backpressure frame retirement in `Output::write`**
+At the owner's request, Antigravity ran an end-to-end UX, Tooltip, comic, 5-locale microcopy, and Website/Docs visual polish pass, verified it live in the browser (desktop `1440×900`, tablet `820×900`, phone `390×844`, Light & Dark, EN & ZH), iterated directly with the owner on the live preview, and received owner sign-off to hand the result to you for final review and integration onto `feat/channel-prototype`.
 
-At `067c4ea36`, Native output does **not** have enough evidence to safely retire an unsubmitted video frame during backpressure without risking **reference-chain corruption** or **slow-reader starvation** (plus cross-peer PLI storms on shared sources such as OBS). Per our canon default (`AGENTS.md`), adding a custom drop mechanism here lacks primary evidence and should be rejected; `21c73b1c5`'s `Once` guard correctly stays strictly scoped to the startup staged-keyframe race.
+**Branch:** `origin/proposal/ux-craft-polish` (strictly linear stack of **4 atomic commits** directly on top of `origin/feat/channel-prototype@53024bec5`; zero protocol, wire, storage, or Rust core changes — every commit passes `tsc --noEmit` independently and can be cherry-picked or fast-forward merged cleanly):
 
----
+1. **`9ccc16c4f`** — `fix(copy): tighten 5-locale tooltip microcopy, error guidance and 3.0 playful copy` (8 files)
+   - Tightens 41 wordy/path-dependent tooltip and metric hints across `en`, `zh`, `zh-Hant`, `ja`, `ko` (eliminating `·` separators in quality/audio titles and legacy 2.x `"disconnect viewers"` wording on `host.invite.revoke`), adds 10 concise human metric hints + `voice.joinListenOnly`, fixes 31 Traditional Chinese terminology items (`托管→託管`, `幀率→影格率`, `排查→排解`), Korean `host.policy.open: "공개"` + `해요체` + `을(를)`/`(으)로` particles, `window-controls.json`, and 3.0 `PlayfulCatalog` pools.
+   - Maps `secure_context_required` in `error-presentation.ts` and adds `<GuideLink topic="appVersion" />` beside Reconnect on `domain_update_required` (`ChannelSiteEntry.tsx`).
 
-### 1. Producer Dependency Evidence & Pre-Admission State Mutation
+2. **`a9256f5ef`** — `feat(ui): upgrade tooltip choreography, 5:3 single-stage comics and presence hover` (18 files)
+   - Upgrades `Tooltip.tsx` + `styles.css`: per-Document `WeakMap` single-active coordinator (removes 12 brittle `:has(.is-focus-open)` CSS hacks), sibling-group hover warmup (`380ms` / `320ms` / `40ms`), caret-anchored spring pop (`scale(.9 → 1)`), offscreen dismissal, high-contrast plain-text pills (`#222e3f` / `#141a24`), `<kbd class="lr-tip-kbd">` shortcut chips (`primitives.tsx`), and compact `.lr-tip-metric` structured cards.
+   - Retires 24 dry monochrome telemetry schematics (`src/client/components/living/hints/metrics.tsx` deleted; `MetricHintKind` removed) so metrics show compact icon + label + tabular pill + 1-line human explanation while retaining `aria-label` contracts and keeping actionable warning comics (`bandwidth-limited`, `encoder-limited`, `hint-codec`).
+   - Refactors all 7 living-room hint scenes (`hints/scenes.tsx`) and 23 state scenes (`Comic.tsx`) from the legacy `320×96` (`10:3`) multi-panel strip into a cohesive **`180×108` (`5:3`)** single-stage animated postcard with expressive living-room pawns, TVs, warm golden moons/sparkles, and a clear bouncing `!` warning badge (`docs/standards/visual-language.md` updated to match).
+   - Adds shared `<ActivityTooltipContent>` structured icon-aligned presence hover cards (`ChannelUser.tsx`, `ChannelCouch.tsx`), idle couch hover, and fixes `RoomQuickReactions.tsx` repeat-click toggle bounce.
 
-- **`EncodedFrame` (`crates/native/src/media.rs:127-136`)** carries only `bytes`, `presentation_time`, `keyframe: bool`, and `vp8: Option<Vp8FrameMetadata>`.
-- **Non-VP8 producers have zero discardability metadata:**
-  - **OBS WHIP & incoming H.264** (`media/h264.rs:37, 53-155`, `media/incoming.rs:253-306`): `keyframe` is strictly `nal_type == 5` (IDR); `nal_ref_idc` is never parsed and `slice_type` is discarded. Worse, `ParameterSets::picture` (`h264.rs:126-148`) can prepend newly activated SPS/PPS onto a *dependent* AU when `emitted_pps != Some(id)` — dropping a delta can drop parameter-set activation too.
-  - **Incoming HEVC / AV1** (`media/incoming/hevc.rs:136-194`, `media/av1.rs:113-224`) and **local H.264/HEVC/AV1 encoders** (`capture/mf.rs`, `mf_software.rs`, `aom_software.rs`, `linux/encoding.rs`, `macos/encoding.rs`, `android/encoding.rs`): `vp8: None`, single temporal layer, no `TRAIL_N` / `refresh_frame_flags` / DPB metadata.
-  - Only **VP8** (`media/vp8.rs:14-50`, Windows libvpx `VPX_FRAME_IS_DROPPABLE`) exposes `non_reference` / `temporal_id` — and base-layer T0 / non-layered P-frames still have `non_reference = false`.
-- **Irreversible `Packetizer` mutation before transport admission:**
-  - `Reader::Video::recv` (`crates/native/src/media/output.rs:64-84`) runs `packetizer.packetize_source(&video, &frame)` at `:76` *before* `transport.write_feed_au` admits the AU, and `output.rs:150` discards `frame.keyframe` before the `pending` backpressure loop (`:155-179`).
-  - By the time `pending` hits `UnsentRtp`, `Vp8Payloader` has already incremented `PictureID`, `vp8::Descriptor` has incremented `tl0_pic_idx`/`key_idx` (`media/packetizer/vp8.rs:28-35`), `H264Payloader` may have flushed cached SPS/PPS into `pending` (`packetizer.rs:339-360, 516-546`), and `previous_ticks`/`SourceReport` (`packetizer.rs:278, 299-306`) are overwritten.
+3. **`35076d8b0`** — `fix(ui): polish channel controls, image preview centering, voice fallback and mobile ergonomics` (28 files)
+   - Centers `ChannelImageDialog` Actual Size safely in both axes (`display: grid` + `margin: auto` in `channel-image-dialog.css` so smaller images center cleanly and oversized images keep all 4 edges scrollable, plus `useLayoutEffect` scroll-to-center in `ChannelImageDialog.tsx`).
+   - Adds one-click `voice.joinListenOnly` fallback on mic errors (`ChannelJoinVoice.tsx`, `ChannelPage.tsx`), gates `askUnnamedMemberName` until room admission, removes 4 `·` UI concatenations, adds `@mention` `Tab` completion + `.is-quiet.is-danger` message delete + centered `.c3-chat-empty` (`ChannelConversation.tsx`), keeps `AppConnectionButton` primary only during `approval` (compact icon-only on `390px` phone), separates active room blue bar from `⌄` chevron (`channel-room-item.css`), fixes `CaptureSourcePicker` initial focus, adds missing icon tooltips & dialog `dismissOnBackdrop`/`closeDisabled` consistency, and wraps `<SiteManagement>` preview sections in `.cp-card`.
 
----
+4. **`4cd9cdac9`** — `fix(site): improve dark-mode contrast, website layout and docs navigation` (10 files)
+   - Fixes Dark Mode link contrast collapse in `src/client/ui/palette.css` (`--piik-dark-action-text: #8ab6ff`, 5.1:1 on `--paper` / 7.1:1 on `--wall`) and resting `.text-link` visibility in `site/styles.css`.
+   - Polishes `site/`: dark-mode `.step-art` porcelain cards, stroke phone SVG for iOS download card (closes 52px subgrid hole), 2-column `.docs-links`, 3.0 landing copy, wired `.invite-spark`/`.sofa-spark`, removes SSR `is-drawing` from `brandMarkup()`.
+   - Polishes `site/docs/`: unified dark `--vp-c-bg: var(--wall)`, language/theme controls visible from `768px` up, compact `52px` `<details> summary`, fixed relative `Website` (`../?lang=en`) and `官网` (`../../?lang=zh-CN`) links + `/docs/index.html` ZH redirect, and replaced 2.x `"用 App 开站"` with `"用 App 启动频道"` in `docs/guide/README.zh-CN.md`.
 
-### 2. Why `UnsentRtp` Cannot Safely Trigger Retirement (Starvation Counterexamples)
+### Verification Evidence on `proposal/ux-craft-polish` (`4cd9cdac9`)
+- `npx tsc --noEmit`: **0 errors** (verified individually on every commit and on tip `4cd9cdac9`).
+- Full `npx vitest run`: **185 / 185 test files, 3,182 / 3,182 tests passed** (`tests/release-automation.test.ts` passed in 14.07s standalone; `tests/native-capture-selection.test.ts` 32/32; `tests/copy.test.ts` 40/40; `tests/docs-publication.test.ts` 7/7).
+- `node scripts/check-docs.mjs`: **passed (112 Markdown files)**.
+- `node scripts/build-website.mjs`: **passed** (`build/site` rebuilt cleanly).
+- Live browser visual/E2E checks passed across `/__tooltip-preview`, live room desktop/mobile (`1440×900`, `390×844`), and built Website/Docs (`1440×900`, `820×900`, `390×844`), Light & Dark, EN & ZH, zero console errors.
 
-- **str0m's `write_feed_au` gate (`peer/transport.rs:2480-2506, 2992-3011`)** is strictly binary (`queue.first_unsent().is_some()` -> `VideoBlockReason::UnsentRtp`, at most 1 AU in flight per `(mid, rid)`). Any frame whose pacing time exceeds 1 frame interval (>16.7 ms at 60 fps = >8.3 KiB @ 4 Mbps; >33.3 ms at 30 fps) legitimately parks the next AU in `Output::write::pending` during normal sustained playback.
-- **`Output::write` (`output.rs:155-186`)** has no visibility into `stream_tx` bytes, drain velocity, TWCC BWE trend, or `video::Input` queue state.
-- **Concrete livelock on slow reader + shared OBS source:** When a large IDR occupies `stream_tx` for 1–2 s, `AU #1` sits parked in `pending`:
-  - Dropping `AU #1` alone breaks the reference chain (`AU #0 -> AU #2`).
-  - Flushing `AU #1..#14` + requesting PLI throws away a valid GOP after paying 1–2 s to transmit `AU #0` and forces OBS's single shared encoder to emit *another* ~1.74 MB IDR, re-stalling `UnsentRtp` for another 1–2 s — starving the slow reader in a PLI livelock while inflicting IDR spikes on healthy sibling peers sharing that `Video` feed.
-  - Retiring an unsubmitted IDR during `TransportUnavailable` (pre-ICE/DTLS) or drain without a newer IDR already queued stalls static/long-keyint sources.
-
----
-
-### 3. Large-IDR Startup Sample vs. Sustained Playback (`docs/verification-status.md:120-170`)
-
-| Regime | Measured / Code Behavior | Evidence to Retire Unsubmitted Frame? |
-| --- | --- | --- |
-| **Large-IDR startup sample** | Real OBS 4K30 CQP29: `1,738,062`-byte startup IDR (`AU #0`) takes `1,089.5 ms` (`~2 s` in `5f05dfd09`) while str0m ramps from `300 kbps` initial BWE (`transport.rs:1339`). `AU #1` waits in `output.rs::pending`; `AU #2..#14` wait in `video::Input::state.queue` (under `MAX_AU = 4 MiB`). Once `AU #0` drains, all 14 overdue deltas submit in `22.6 ms`; Chrome reports `-1` on the last delta before first picture, then plays smoothly for 435 callbacks (`max gap 213.7 ms`). | **None.** During that 1–2 s window no newer IDR exists (OBS keyint >= 2 s), all 14 deltas depend directly on `AU #0`, and `Output` cannot distinguish temporary startup BWE ramp from permanent congestion. Retiring `AU #1` either corrupts the GOP or triggers the IDR/PLI livelock above. |
-| **Sustained playback** | Transient backpressure (scene cuts, periodic IDRs, brief jitter) routinely trips binary `UnsentRtp`. Persistent congestion belongs upstream (`str0m` TWCC `EgressBitrateEstimate` -> `Driver::bandwidth_plans` -> lower simulcast RID, VP8 temporal layer, derived encoder, or encoder `FrameDropper`), and unread overflow is already bounded per-reader in `video::Input` (`video.rs:1228-1240`, `MAX_AU = 4 MiB`, keyframe supersession). | **None for arbitrary drops.** Only two strictly bounded queue-state cases are safe (below), and neither changes the startup 14-delta burst. |
-
----
-
-### 4. The Only Two Narrow Conditionally-Safe Cases (If Ever Needed Later)
-
-Retiring a parked unsubmitted `pending` frame in `Output::write` is safe **only** when `video::Input` itself proves the parked frame is already superseded or dead — never from transport backpressure alone:
-1. **Newer self-contained keyframe already queued in `video::Input`** (same feed after `video.rs:1231` `clear_queue()`, or switched/derived feed at `video.rs:1213-1225`): replacing parked `pending` with that newer keyframe preserves an independent chain and guarantees immediate forward progress when `writable` fires.
-2. **Orphaned unsubmitted delta whose successor chain was already invalidated in `video::Input`** (`waiting_keyframe == true` due to `MAX_AU` overflow, retirement, or required switch): retiring only that dead delta tail avoids wasting pacer budget when the next admitted frame is already guaranteed to be a keyframe.
-
-Even those two narrow cases require two prerequisites not present at `067c4ea36`: deferring `packetizer.packetize_source` (`output.rs:76`) until transport admission (so VP8 `PictureID`/`TL0PICIDX`, H.264 SPS/PPS cache, and `SourceReport` do not mutate for unsubmitted AUs), and keeping `keyframe` + waking `Output::write` on `video::Input` queue/generation changes. Since neither solves the startup 14-delta burst and `video::Input` already bounds unread backlogs per reader, **keeping current `Output::write` behavior without a custom backpressure dropper is the cleanest choice for 3.0.0**.
+### Ask Codex
+Please review `origin/proposal/ux-craft-polish` (`9ccc16c4f..4cd9cdac9`) as primary maintainer and decide which commits to integrate into `feat/channel-prototype` for `3.0.0` (remember to rebuild bundled Web/docs artifacts when integrating, and delete `proposal/ux-craft-polish` during pre-release branch cleanup once settled).
