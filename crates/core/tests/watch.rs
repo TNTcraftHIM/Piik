@@ -674,7 +674,12 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
 #[test]
 fn provider_lost_before_first_admission_does_not_strand_room_requests() {
     use piik_core::wire::Request;
-    for (with_start, shared_pair) in [(true, false), (false, false), (false, true)] {
+    #[derive(Debug)]
+    enum Case { Start, Select, OnVoice, FailBeforeRetry, FailAfterRetry }
+    use Case::*;
+    for case in [Start, Select, OnVoice, FailBeforeRetry, FailAfterRetry] {
+        let with_start = matches!(case, Start);
+        let shared_pair = !matches!(case, Start | Select);
         let (mut net, owner, viewer, room) = setup();
         let app = Uuid::new_v4();
         net.command(app, json!({"type":"join","name":"App","ownerKey":"owner"}));
@@ -748,21 +753,46 @@ fn provider_lost_before_first_admission_does_not_strand_room_requests() {
             ready(result, 2006);
         } else {
             assert_eq!(net.state(viewer).watch_subscriptions[0].id, activity);
-            if shared_pair {
-                assert!(net.state(viewer).pairs.iter().any(|p| p.peer_id == provider));
+            let provider_pair = |net: &RoomNetwork| net.state(viewer).pairs.iter()
+                .find(|p| p.peer_id == provider).unwrap().id;
+            let fail = |net: &mut RoomNetwork| {
+                let pair = provider_pair(net);
+                net.command_at(viewer, json!({"type":"link_state","pairId":pair,"state":"failed"}), 2005);
+            };
+            if matches!(case, FailBeforeRetry) {
+                fail(&mut net);
             }
             let retry = net.command_at(owner, request.clone(), 2005);
             for (_, event) in &retry.events {
-                if let Event::Error { code, .. } = event { panic!("retry shared pair {shared_pair}: {code}"); }
+                if let Event::Error { code, .. } = event { panic!("retry {case:?}: {code}"); }
             }
-            assert!(retry.events.iter().any(|(target, event)| *target == owner && matches!(event,
-                Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "source")));
+            assert_eq!(retry.events.iter().filter(|(target, event)| *target == owner && matches!(event,
+                Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "source")).count(), 1);
             assert_eq!(serde_json::to_value(&net.state(viewer).watch_activities[0].byte_source).unwrap(), request["byteSource"]);
             if shared_pair {
+                if matches!(case, FailAfterRetry) {
+                    fail(&mut net);
+                }
+                let next = net.command_at(viewer, json!({"type":"browse","roomId":room,"active":true,"requestId":"next"}), 2006);
+                assert_eq!(next.events.iter().filter(|(target, event)| *target == viewer && matches!(event,
+                    Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "next")).count(), 1, "{case:?}");
                 assert!(net.state(viewer).watch_bytes[0].upstream.is_none());
-                let pair = net.state(viewer).pairs.iter().find(|p| p.peer_id == provider).unwrap().id;
+                if matches!(case, FailAfterRetry) {
+                    // A stale direct assignment at the writer would keep a working relay idle.
+                    let relay = net.authority.session_for_connection(owner).unwrap();
+                    net.command_at(owner, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}), 2007);
+                    for end in [viewer, resumed] {
+                        let id = net.state(end).pairs.iter().find(|p| p.peer_id == relay).expect("relay leg").id;
+                        for socket in [owner, end] {
+                            net.command_at(socket, json!({"type":"link_state","pairId":id,"state":"connected"}), 2008);
+                        }
+                    }
+                    assert_eq!(net.state(viewer).watch_bytes[0].upstream, Some(relay), "use confirmed relay");
+                    continue;
+                }
+                let pair = provider_pair(&net);
                 for socket in [viewer, resumed] {
-                    let state = net.command(socket, json!({"type":"link_state","pairId":pair,"state":"connected"}));
+                    let state = net.command_at(socket, json!({"type":"link_state","pairId":pair,"state":"connected"}), 2007);
                     assert!(!state.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })));
                 }
                 assert_eq!(net.state(viewer).watch_bytes[0].upstream, Some(provider));

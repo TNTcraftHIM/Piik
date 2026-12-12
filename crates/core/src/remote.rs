@@ -175,8 +175,7 @@ impl Binding {
     ) -> bool {
         if self.connection_updates.is_empty() || revision <= self.applied_revision { return false; }
         let retired = |peer| self.connection_updates.get(&peer).is_some_and(|&update| revision < update);
-        projection.flows.iter().map(|flow| pair(flow.sender, flow.receiver))
-            .chain(projection.byte_pairs())
+        projection.route_pairs()
             // A late failure report can remove the old pair before the writer answers.
             .any(|edge| (retired(edge.0) || retired(edge.1)) && !transports.is_confirmed(edge, identity))
     }
@@ -202,6 +201,13 @@ impl Binding {
 
     pub(crate) fn pair_failed(&self, pair: (Uuid, Uuid)) -> bool {
         self.failed_pairs.contains_key(&pair)
+    }
+
+    // Keep the invalidation until the writer acknowledges a covering input,
+    // even when its signaling socket cannot currently receive that input.
+    pub(crate) fn retire_pair(&mut self, edge: (Uuid, Uuid)) {
+        let revision = self.retire_routes();
+        self.failed_pairs.insert(edge, revision);
     }
 
     /// What a registration asks for: the previous participant set is retired, as in
@@ -469,11 +475,19 @@ pub(crate) fn local_helper_pair(viewer: Uuid, helper: Uuid, endpoints: &BTreeMap
 }
 
 impl RoomProjection {
-    pub(crate) fn retire_watch_edges(&mut self, stale: &BTreeSet<(Uuid, Uuid, Uuid)>) {
+    // The writer retains assigned parents across signaling interruptions. Tell
+    // it to release a detached pair only if no other activity still uses it.
+    pub(crate) fn retire_watch_edges(&mut self, stale: &BTreeSet<(Uuid, Uuid, Uuid)>) -> BTreeSet<(Uuid, Uuid)> {
+        if stale.is_empty() { return BTreeSet::new(); }
         retire_byte_branches(self, |activity, _, _, parent, child| match activity {
             ByteActivity::Watch(id) => !stale.contains(&(id, parent, child)),
             ByteActivity::File(..) => true,
         });
+        let mut detached: BTreeSet<_> = stale.iter().map(|&(_, a, b)| pair(a, b)).collect();
+        for live in self.route_pairs() {
+            detached.remove(&live);
+        }
+        detached
     }
 }
 
@@ -637,12 +651,7 @@ impl RemoteRoom {
         if !lost_byte_edge && !lost_flow {
             return false;
         }
-        // Keep the invalidation until this binding acknowledges a covering input,
-        // including when its signaling socket cannot currently receive that input.
-        let revision = binding.retire_routes();
-        binding
-            .failed_pairs
-            .insert(pair(first, second), revision);
+        binding.retire_pair(pair(first, second));
         true
     }
 

@@ -176,7 +176,11 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
 }
 
 impl crate::host::RoomProjection {
-    pub(crate) fn byte_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+    pub(crate) fn route_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+        self.flows.iter().map(|flow| pair(flow.sender, flow.receiver)).chain(self.byte_pairs())
+    }
+
+    fn byte_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.views.iter().flat_map(|(&session, view)| {
             view.files
                 .iter()
@@ -1845,15 +1849,13 @@ impl Channel {
                 if discarded { return true; }
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
                 if confirmed_or_retired { return true; }
-                if !admitted { return false; }
-                if previous_view(child).is_some_and(|v| v.watch_bytes.iter().any(|old| {
+                if admitted && previous_view(child).is_some_and(|v| v.watch_bytes.iter().any(|old| {
                     old.activity_id == *activity && old.upstream == Some(parent)
                         && projection.watch_activities.iter().any(|a|
                             a.id == *activity && a.byte_source.as_ref() == Some(&old.source))
                 })) { return true; }
-                // A writer can retain a branch the channel never granted.
-                // Keep the viewer waiting for fresh confirmation after reselecting.
-                if !self.transports.recovering(pair(parent, child), &self.identity) { return false; }
+                // The writer's tree can outlive a link the channel never granted
+                // to this activity. Keep the demand, but publish no route until confirmed.
                 stale_watch_edges.insert((*activity, parent, child));
                 true
             }) {
@@ -1959,9 +1961,7 @@ impl Channel {
                 if unadmitted.contains_key(&activity.id) { activity.byte_source = None; }
             }
         }
-        if !stale_watch_edges.is_empty() {
-            output.projection.retire_watch_edges(&stale_watch_edges);
-        }
+        let detached = output.projection.retire_watch_edges(&stale_watch_edges);
         if !unadmitted.is_empty() || !stale_watch_edges.is_empty() {
             output.projection.retain_waiting_frontiers(policy, service);
         }
@@ -1983,8 +1983,15 @@ impl Channel {
                     else { HostStateChange::None };
             }
         }
-        // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
+        let binding = room.binding_mut().unwrap();
+        for edge in detached {
+            if !binding.pair_failed(edge) {
+                binding.retire_pair(edge);
+                invalidated = true;
+            }
+        }
+        // A room can project a lease after another activity exhausted this edge.
         for (first, second) in retired {
             invalidated |= room.failed_pair(first, second);
         }
