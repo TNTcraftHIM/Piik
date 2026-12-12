@@ -939,9 +939,13 @@ The couch has a back, seat, arms and feet. In the compact 3.0 presence strip,
 seats adapt to the available width; crowded rooms page through guests while
 keeping the local person visible. Space is reserved for the shared paging
 controls instead of shrinking their targets or covering names. In short
-workspaces, scenery yields before conversation and pictures. Topology preserves
-each participant and actual parent edge at a readable scale; it reduces spare
-spacing, then uses a vertical outline when depth exceeds the available width.
+workspaces, scenery yields before conversation and pictures. Room connections
+put people around the perimeter with their names outside the links. Media
+paths follow the source through each actual parent, using a vertical outline
+when depth exceeds the available width. Draw direct links where clear and
+keep each participant's separate connections in the details. See
+[circular layouts](https://graphviz.org/docs/layouts/circo/) and
+[layered directed graphs](https://graphviz.org/docs/layouts/dot/).
 
 Couch upholstery uses the fixed warm orange/yellow `--couch` / `--couch-dark`
 palette, never the participant palette or a per-room random choice. Fixed

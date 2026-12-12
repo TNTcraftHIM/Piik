@@ -232,7 +232,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
     setCreation(previous => previous.imageBusy === imageBusy ? previous : { ...previous, imageBusy }), []);
   const connected = channel.connection === "connected";
   const inviteOnly = creationPolicy === "invite_only";
-  const canRestore = creationPolicy !== "owner_only" && channel.state?.channel.hostingMode !== "hosted";
+  const canRestore = creationPolicy !== "owner_only";
   const busy = channel.pending.has("create-room");
   const backupBusy = channel.pending.has("room-backup");
   const canLoadCopy = connected && !busy && !backupBusy && !creation.inspecting && !creation.creating && !creation.imageBusy;
@@ -422,7 +422,7 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteErr
     if (task === "data" && can(room, "manage")) void channel.roomBackupAvailable(room.id).then(value => {
       if (!current) return;
       setBackupAvailable(value);
-      if (value) void channel.attachments.limits().then(limits => { if (current) setFileLimits(limits); }).catch(() => {});
+      if (value && room.available) void channel.attachments.limits().then(limits => { if (current) setFileLimits(limits); }).catch(() => {});
     });
     return () => { current = false; };
   }, [task, room.id, can(room, "manage"), room.available, room.delivery?.bindingId, channel.sessionId, channel.appConnected, channel.connection, channel.roomBackupAvailable, channel.attachments]);

@@ -21,7 +21,7 @@ pub(super) fn builder(
 }
 
 #[derive(Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub(super) enum Message {
     Panel { width: f64, height: f64 },
 }
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn panel_requires_its_explicit_kind_and_valid_content_geometry() {
         let message: Message =
-            serde_json::from_str(r#"{"kind":"panel","width":304,"height":346}"#).unwrap();
+            serde_json::from_str(r#"{"kind":"panel","width":304,"height":346,"future":true}"#).unwrap();
         assert_eq!(message.panel_size(), Some(LogicalSize::new(304.0, 346.0)));
         assert!(
             serde_json::from_str::<Message>(r#"{"kind":"login","width":304,"height":346}"#)

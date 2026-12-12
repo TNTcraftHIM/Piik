@@ -18,7 +18,7 @@ export interface BackupVisitor {
   content(digest: string, file: File): void | Promise<void>;
 }
 type HostedArchiveTarget =
-  | { kind: "room"; domainId: string; roomId: string }
+  | { kind: "room"; domainId: string; roomId?: string }
   | { kind: "room_copy"; settings: Extract<ChannelCommand, { type: "create_room" }> };
 
 type Runtime = Awaited<ReturnType<typeof loadRoomHosting>>;
@@ -54,7 +54,7 @@ export async function prepareHostedRoomArchive(blob: Blob, target: HostedArchive
       current();
       if (target.kind === "room_copy") {
         if (value.kind !== "room_copy") throw new Error("expected_room_copy");
-      } else if (value.kind !== "room" || value.domainId !== target.domainId || value.policy.id !== target.roomId) {
+      } else if (value.kind !== "room" || value.domainId !== target.domainId || (target.roomId !== undefined && value.policy.id !== target.roomId)) {
         throw new Error("backup_room_mismatch");
       }
     },

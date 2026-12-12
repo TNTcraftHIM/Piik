@@ -3,7 +3,7 @@
 This page states what the internal 3.0 evidence covers and where it stops.
 Delivery readiness and published 2.x verification have separate records.
 [3.0 status](./status.md#30-internal-beta) ·
-[2.x verification](https://github.com/TNTcraftHIM/Piik/blob/v2.8.2/docs/verification-status.md)
+[2.x verification](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/verification-status.md)
 
 ## Current Evidence
 
@@ -92,6 +92,16 @@ Delivery readiness and published 2.x verification have separate records.
   audio, keyframe feedback and clock continuity through a warm route switch.
   The earlier Chrome timestamp warnings omitted the SSRC, so their source and
   any connection to the OBS decoder rejection remain unconfirmed.
+
+- **Windows capture cadence.** Two local beta.150 Apps delivered the selected
+  animated window to Chrome 160. In 20.0 s the test window repainted 427 times
+  and the viewer presented 77 frames. The sender recorded 90 Windows Graphics
+  Capture callbacks and 90 raw frames in 24.3 s including setup. A beta.149
+  control behaved similarly. Outside Piik the same API delivered 38 frames in
+  10 s for both 214 WinForms paints and 298 independent D3D11 presentations.
+  This isolates a slow capture source on this machine. Both local Apps showed
+  no UDP send refusal. Neither this control nor zero browser drops establishes
+  smooth delivery on other devices.
 
 - **Windows to Android screen share.** Matched beta.139 reports show 48 freezes
   totalling 108.298 s. The final Native receive sample showed 40% and 56% video
@@ -192,7 +202,7 @@ Delivery readiness and published 2.x verification have separate records.
   also settled below 1080p60; the field freeze remains unresolved.
 
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
-  beta.149 packages share frozen revision `25642f59c` and one Web bundle. Final-package
+  beta.150 packages share revision `36e42e875` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,
   served resources and normal exit, and Android startup, App link, room creation,
   message submission, the same message after WebView reload, and normal stop on
@@ -202,9 +212,12 @@ Delivery readiness and published 2.x verification have separate records.
   "Piik is ready" and Stop joined the runtime. The earlier beta.148 synthetic
   startup failure exposed copyable cause
   and build details; restoring the test path and selecting Restart returned to
-  Ready. ARM64 passed package checks only. Core, Native, Server and platform
-  entry points rebuilt from this source; the unchanged pinned SDK reused its
-  existing cache where available.
+  Ready. ARM64 passed package checks only.
+  Windows reopened beta.149 data with the same ports and browser profiles.
+  The room identifier, creator, password policy, guest authorization and first
+  message survived. The returning guest read the old and new messages.
+  This checks a forward upgrade of the current format. It does not test a
+  database downgrade or migration from a different format.
   The package checks do not extend the focused traversal and SDK controls above
   into independent-network or real OBS field acceptance. Earlier media controls
   retain their stated revisions and scope below.
@@ -285,14 +298,14 @@ Delivery readiness and published 2.x verification have separate records.
   passed both directions through window capture, Viewer playback and explicit
   Stop against the baseline Domain. These used headless Apps and local origins.
   Published Windows v2.0.0 and v2.9.0 Apps and their bundled pages were also
-  paired with beta.144 in both directions. All four cases received the opposing
+  paired with beta.150 in both directions. All four cases received the opposing
   App's actual discovery response and refused pairing before approval or control.
   The 3.0 page identified the older App and offered upgrade guidance. The old
   pages rejected the new discovery shape with their generic retry/download
   message; they did not display a connected App. These checks cover local App
   discovery, not cross-major room or media interoperability.
-  Public entry, in-place storage upgrade and the first public baseline remain
-  open. [Open work](./todo.md#now)
+  Repeat the relevant controls on the final public baseline when the owning
+  contracts change. [Open work](./todo.md#first-public-30-release)
 - **Separate major-version startup.** The beta.141 Linux archive refused a 2.x
   setting before creating its data directory and refused a synthetic
   `rooms.sqlite` without changing that directory or file. A non-root instance

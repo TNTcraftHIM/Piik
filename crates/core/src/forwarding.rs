@@ -638,7 +638,7 @@ impl ForwardingBudget {
                     _ => ScreenCheck::Reference(pending),
                 })
             }
-            None => None,
+            Some(ScreenCopyCheck::Unknown) | None => None,
         };
         let (check_id, answer) = match self.screen_check {
             Some(ScreenCheck::Candidate(pending, Some(result))) => {

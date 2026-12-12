@@ -2273,24 +2273,35 @@ export class ChannelSession {
     return metrics;
   };
 
-  /** Who holds a room's backup. The site keeps a Hosted room's data whether or not the room is live and holds a
-   *  restore to the room's creator, so a restore reaches a Hosted room that is not live; a snapshot needs the live room. */
+  /** Snapshots require a live binding. An offline room can be restored by its creator
+   *  through the server writer, or from the creator's device in a lightweight channel. */
   private async backupOwner(roomId: string, restoring = false) {
     const check = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     const room = state.channel.rooms.find(room => room.id === roomId), delivery = room?.delivery;
     const hosted = state.channel.hostingMode === "hosted";
-    if (!room || !(room.available && delivery) && !(hosted && restoring)) throw new Error("room_unavailable");
+    if (!room || (!restoring && !(room.available && delivery))) throw new Error("room_unavailable");
     if (room.creatorId !== self.id) throw new Error("room_host_unavailable");
     const current = () => {
       check();
-      const next = this.view.state?.channel.rooms.find(room => room.id === roomId)?.delivery;
-      if (next?.bindingId !== delivery?.bindingId || next?.hostSessionId !== delivery?.hostSessionId) throw new Error("room_host_conflict");
+      const next = this.view.state?.channel.rooms.find(room => room.id === roomId);
+      if (next?.creatorId !== self.id || next.available !== room.available
+        || next.delivery?.bindingId !== delivery?.bindingId || next.delivery?.hostSessionId !== delivery?.hostSessionId) throw new Error("room_host_conflict");
     };
-    if (hosted) {
+    if (hosted || (!room.available && can(state.channel, "manage_site"))) {
       if (!this.credential) throw new Error("room_host_unavailable");
-      const native = new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${this.credential}` });
-      return { current, native: { snapshot: (signal?: AbortSignal) => native.snapshot(roomId, signal), restore: (blob: Blob) => native.restore(blob, roomId) } };
+      const native = new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${this.credential}` }, "/channel/hosting");
+      // Lightweight servers can own an operator's room, but an App-hosted
+      // channel has no embedded room service. Confirm it before choosing a writer.
+      const description = hosted ? undefined : await native.describe(undefined, roomId).catch(error => {
+        if (!(error instanceof Error && error.message === "hosting_unavailable")) throw error;
+        return undefined;
+      });
+      current();
+      if (hosted || description?.roomIds.includes(roomId) || description?.unavailable?.some(entry => entry.roomId === roomId)) {
+        return { current, native: { snapshot: (signal?: AbortSignal) => native.snapshot(roomId, signal), restore: (blob: Blob) => native.restore(blob, roomId) } };
+      }
     }
+    if (!room.available) return { current };
     if (!delivery) throw new Error("room_unavailable");
     const host = this.hosting.host(roomId, delivery.bindingId);
     if (host && delivery.hostSessionId === this.view.sessionId) return { current, snapshot: (signal?: AbortSignal) => host.snapshot(signal) };
@@ -2640,13 +2651,25 @@ export class ChannelSession {
   private async restoreRoomArchive(archive: Blob, roomId: string | undefined, restoreAsCreator: RestoreAsCreator): Promise<RestoredRoom> {
     const initial = this.sessionContext(), owner = roomId ? await this.backupOwner(roomId, true) : undefined;
     initial();
-    if (this.view.state!.channel.hostingMode === "hosted" && !owner?.native) throw new Error("room_host_unavailable");
-    if (roomId && owner?.native) {
+    if (owner?.native || this.view.state!.channel.hostingMode === "hosted") {
       const target = { kind: "room" as const, domainId: this.view.state!.channel.id, roomId };
-      const prepared = await prepareHostedRoomArchive(archive, target, initial);
-      owner.current();
-      if (prepared.metadata.kind !== "room") throw new Error("invalid_backup");
-      return this.installRoomHistory(prepared.metadata, prepared.contents, { kind: "restore", archive: prepared.archive, owner });
+      const { metadata, contents, archive: history } = await prepareHostedRoomArchive(archive, target, initial);
+      if (metadata.kind !== "room") throw new Error("invalid_backup");
+      const source = { kind: "restore" as const, archive: history, owner };
+      if (owner) return this.installRoomHistory(metadata, contents, source);
+
+      // A new browser may not see the offline room until it rejoins as its creator.
+      const creator = await this.archivedCreator(metadata);
+      initial();
+      const recover = async (receiver: ChannelSession, retainCreator?: () => void) => {
+        const channel = receiver.view.state!.channel;
+        const room = channel.rooms.find(entry => entry.id === metadata.policy.id);
+        if (channel.hostingMode !== "hosted" || !room) throw new Error("backup_room_not_admitted");
+        if (room.available) throw new Error("room_host_conflict");
+        const writer = await receiver.backupOwner(room.id, true);
+        return receiver.installRoomHistory(metadata, contents, { ...source, owner: writer }, retainCreator);
+      };
+      return creator ? restoreAsCreator(creator, recover) : recover(this);
     }
     let stage: BrowserRoomStage | undefined;
     const contents = new Map<string, File>();
@@ -2663,7 +2686,7 @@ export class ChannelSession {
       });
       initial(); owner?.current();
       if (metadata.kind !== "room") throw new Error("invalid_backup");
-      const source = { kind: "restore" as const, archive, stage, owner };
+      const source = { kind: "restore" as const, archive, stage, owner: owner?.snapshot ? owner : undefined };
       if (!owner && this.view.state!.channel.rooms.some(room => room.id === metadata.policy.id && room.available)) throw new Error("room_host_conflict");
       if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");
       const creator = await this.archivedCreator(metadata);
@@ -2679,6 +2702,7 @@ export class ChannelSession {
 
   private async installRoomHistory(metadata: RoomBackupMetadata, contents: ReadonlyMap<string, File>, source: RoomHistorySource, retainCreator?: () => void): Promise<RestoredRoom> {
     const owner = source.kind === "restore" ? source.owner : undefined;
+    owner?.current();
     const target = metadata.policy.id;
     if (!owner && this.view.state!.channel.rooms.some(room => room.id === target && room.available)) throw new Error("room_host_conflict");
     if (owner && metadata.policy.creatorId !== this.view.self!.id) throw new Error("backup_identity_required");

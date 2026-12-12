@@ -235,7 +235,7 @@ pub enum Command {
         room_id: String,
         id: Uuid,
         mode: WatchMode,
-        state: WatchViewing,
+        state: WatchViewingState,
     },
     JoinWatch {
         room_id: String,
@@ -324,6 +324,9 @@ pub enum Command {
 impl Command {
     pub(crate) fn is_unsupported(&self) -> bool {
         matches!(self, Self::Unknown
+            | Self::ReportWatchViewing { state: WatchViewingState::Other(_), .. }
+            | Self::ScreenCopyChecked { answer: ScreenCopyAnswer::Unknown, .. }
+            | Self::Signal { payload: Signal { picture: Some(PictureSignal { state: PictureState::Unknown, .. }), .. }, .. }
             | Self::ByteBranchRefused { target: ByteBranchTarget::Unknown, .. }
             | Self::LinkState { state: LinkState::Unknown, .. }
             | Self::FlowState { state: FlowState::Unknown, .. })
@@ -741,7 +744,11 @@ pub struct PictureSignal {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PictureState { Offered, Accepted, Presented, Failed }
+pub enum PictureState {
+    Offered, Accepted, Presented, Failed,
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -772,6 +779,7 @@ impl Signal {
                 PictureState::Offered => Some("offer"),
                 PictureState::Accepted => Some("answer"),
                 PictureState::Presented | PictureState::Failed => None,
+                PictureState::Unknown => return false,
             };
             if self.description.as_ref().map(|d| d.kind.as_str()) != matches ||
                 matches.is_some() && self.exchange_id != Some(picture.exchange_id) ||
@@ -1641,6 +1649,8 @@ pub struct LinkedScreenAdmission {
 pub enum ScreenCopyCheck {
     Candidate { flow_id: Uuid, check_id: Uuid },
     Reference { check_id: Uuid, cost_bps: u64 },
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -1650,6 +1660,8 @@ pub enum ScreenCopyAnswer {
     NeedsReference { pair_id: Uuid, flow_id: Uuid, cost_bps: u64 },
     Unavailable { pair_id: Uuid, flow_id: Uuid },
     Reference { fits: Option<bool> },
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -2028,15 +2040,6 @@ pub struct WatchActivity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub byte_source: Option<WatchByteSource>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WatchViewing {
-    Joined,
-    Preparing,
-    Active,
-    Failed,
-}
-
 /// A watch viewer's observed playback state, projected alongside the activity.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(try_from = "String", rename_all = "snake_case")]
@@ -2047,17 +2050,6 @@ pub enum WatchViewingState {
     Failed,
     #[serde(untagged)]
     Other(String),
-}
-
-impl From<WatchViewing> for WatchViewingState {
-    fn from(value: WatchViewing) -> Self {
-        match value {
-            WatchViewing::Joined => Self::Joined,
-            WatchViewing::Preparing => Self::Preparing,
-            WatchViewing::Active => Self::Active,
-            WatchViewing::Failed => Self::Failed,
-        }
-    }
 }
 
 impl TryFrom<String> for WatchViewingState {

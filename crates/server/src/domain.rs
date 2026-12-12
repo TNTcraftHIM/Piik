@@ -846,7 +846,7 @@ impl Domain {
             .map_err(anyhow::Error::msg)?;
         let mut hub = self.hub.lock().unwrap();
         anyhow::ensure!(hub.authority.is_owner_credential(credential), "forbidden");
-        authority.retain_room_installations_from(&hub.authority);
+        authority.retain_room_storage_from(&hub.authority).map_err(anyhow::Error::msg)?;
         hub.storage
             .replace(&authority)
             .map_err(anyhow::Error::from_boxed)?;

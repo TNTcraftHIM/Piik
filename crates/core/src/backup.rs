@@ -22,6 +22,28 @@ pub enum Metadata {
 }
 
 impl Metadata {
+    pub fn parse(input: &[u8]) -> Result<Self, &'static str> {
+        if input.len() > RECORD_BYTES {
+            return Err("backup_record_too_large");
+        }
+        // Recognize a future format before enforcing today's strict fields.
+        #[derive(Deserialize)]
+        struct Header {
+            kind: String,
+            version: u32,
+        }
+        let header: Header = serde_json::from_slice(input).map_err(|_| "invalid_backup")?;
+        match (header.kind.as_str(), header.version) {
+            ("domain", DomainArchiveMetadata::VERSION)
+            | ("room", RoomMetadata::VERSION)
+            | ("room_copy", RoomCopyMetadata::VERSION) => {}
+            _ => return Err("unsupported_backup_version"),
+        }
+        let metadata: Self = serde_json::from_slice(input).map_err(|_| "invalid_backup")?;
+        metadata.validate()?;
+        Ok(metadata)
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {
             Self::Domain(metadata) => metadata.validate(),
@@ -54,8 +76,10 @@ pub struct RoomCopyMetadata {
 }
 
 impl RoomCopyMetadata {
+    const VERSION: u32 = 2;
+
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.version != 2 {
+        if self.version != Self::VERSION {
             return Err("unsupported_backup_version");
         }
         if self.room_info.as_ref().is_some_and(|info| {
