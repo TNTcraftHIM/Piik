@@ -655,10 +655,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   interactions in chat, lists and on the couch. Separate self edits and common
   actions from room and channel moderation. Before offering removal, identify
   the affected person and scope and distinguish it from hiding an offline row.
-- [ ] **Channel navigation.** Make leaving a room, leaving a channel and
-  returning to the App launcher easy to distinguish.
-  Separate channel management from device settings; the TV icon alone does
-  not explain either action.
+- [ ] **Channel navigation.** Check that Windows users can find the launcher
+  from a friend's channel and can tell which activities end when leaving.
+  Test with an active voice call and a room hosted by the App.
 - [ ] **Demo lifetime.** Decide when a guest-created room should expire after
   its host leaves. Keep transient reconnects distinct from leaving, and check
   what guest profiles are visible outside shared rooms. Channel records and
