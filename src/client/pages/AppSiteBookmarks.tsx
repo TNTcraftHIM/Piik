@@ -49,6 +49,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [openError, setOpenError] = useState<CopyKey>();
   const [opening, setOpening] = useState(false);
   const openRequest = useRef<AbortController | null>(null);
+  const launcherReturn = useRef<HTMLDivElement>(null);
   const promptId = useId();
   const originId = useId();
   const externalTitleId = useId();
@@ -217,7 +218,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const editor = <>
     {loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
     {bookmarks ? <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks} initialOrigin={management?.origin} adding={management?.adding}
-      addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; } } : undefined}
+      addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
+        returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
       currentOrigin={activeSite}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />
       : !loadError && <p role="status">{t("common.loading")}</p>}
@@ -266,7 +268,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
         <div className="lr-site-bookmark-body">
-          {canReturn && !addressOrigin && <div className="lr-site-launcher-return">
+          {canReturn && !addressOrigin && <div ref={launcherReturn} className="lr-site-launcher-return">
             <Btn icon="arrowLeft" size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
               disabled={busy || opening} onClick={() => { setOpenError(undefined); setPending("launcher"); }} />
           </div>}

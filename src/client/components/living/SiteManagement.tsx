@@ -59,13 +59,13 @@ export interface SiteManagementProps {
 /** One site identity, with independent bookmark, device-consent and startup effects. */
 export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, adding, startupSite, ownedStartup, ownedSites, localSite,
   temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onStartup, onResetWebsitePermissions, onOpen
-}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; addressEntry?: { origin: string; back(): void } }) {
+}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
   const accessStatus = useRef<HTMLSpanElement>(null);
   const origins = [...new Set([...bookmarks.map(site => site.origin), ...sites, ...(localSite ? [localSite] : [])])];
-  const focusReturn = useRef<{ origin?: string; index: number } | null>(initialOrigin
+  const focusReturn = useRef<{ origin?: string; index: number; target?(): HTMLElement | null } | null>(initialOrigin
     ? { origin: initialOrigin, index: origins.indexOf(initialOrigin) } : adding ? { index: -1 } : null);
   const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft; fromAddress?: boolean } | undefined>(() =>
     initialOrigin ? { origin: initialOrigin, draft: bookmarks.find(site => site.origin === initialOrigin) ?? { name: "", origin: initialOrigin } } : adding ? { draft: { name: "", origin: currentOrigin ?? "" } } : undefined);
@@ -89,13 +89,13 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   }, [addressEntry?.origin, localSite, Boolean(temporaryAddress)]);
   useLayoutEffect(() => {
     if (detail || addressEntry) {
-      if (addressEntry && !detail) focusReturn.current = { origin: selected, index: origins.indexOf(addressEntry.origin) };
+      if (addressEntry && !detail) focusReturn.current = { origin: selected, index: origins.indexOf(addressEntry.origin), target: addressEntry.returnFocus };
       panel.current?.querySelector<HTMLElement>(addressEntry ? "[data-address-heading]" : ".lr-site-detail-heading")?.focus();
     } else if (focusReturn.current) {
       const previous = focusReturn.current;
       focusReturn.current = null;
       const index = previous.origin && origins.includes(previous.origin) ? origins.indexOf(previous.origin) : Math.min(previous.index, origins.length - 1);
-      panel.current?.querySelector<HTMLElement>(index >= 0 ? `[data-site-index="${index}"] .lr-site-row-manage` : "[data-site-add] button")?.focus();
+      (previous.target?.() ?? panel.current?.querySelector<HTMLElement>(index >= 0 ? `[data-site-index="${index}"] .lr-site-row-manage` : "[data-site-add] button"))?.focus();
     }
   }, [Boolean(detail), addressEntry?.origin]);
   function edit(origin?: string, fromAddress = false) {
