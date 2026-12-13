@@ -437,7 +437,8 @@ async fn publish(
             }
         }
     }
-    {
+    // The interactive terminal renders this same state with its prompt.
+    if !app.terminal_active() {
         let shown = state.borrow();
         let said = shown.as_ref().map(|shown| std::mem::discriminant(shown))
             == Some(std::mem::discriminant(&address)) && previous.as_deref() == address.origin();
@@ -648,7 +649,9 @@ where
 {
     tokio::spawn(async move {
         log::info!(target: "piik.app", "{}", json!({"event":"site_starting","mode":mode}));
-        console.starting(!matches!(mode, Mode::Local));
+        if !owner.terminal_active() {
+            console.starting(!matches!(mode, Mode::Local));
+        }
         let port = owner.port;
         let inner_result = tokio::spawn(inner).await;
         let retired = retire_site(&owner, &site, &address_state, &mode).await;
@@ -661,9 +664,11 @@ where
             }
         };
         if let Some(failure) = failure {
-            eprintln!("App startup {}: {}", failure.reason, failure.display_detail());
             log::error!(target: "piik.app", "{}", failure.diagnostic());
-            console.failed(port);
+            if !owner.terminal_active() {
+                eprintln!("App startup {}: {}", failure.reason, failure.display_detail());
+                console.failed(port);
+            }
             progress.send_replace(Progress::Failed(failure));
         }
     })
@@ -771,9 +776,6 @@ async fn run(
         https.as_ref(),
         domain.clone(),
     );
-    if let Some(certificate) = &ready.local_certificate {
-        eprintln!("Local invitation entry: {}", certificate.origin);
-    }
     let permission = Arc::new(Permission::new(namespace));
     let (commands, mut restores) = mpsc::channel::<crate::domain::RestoreDomain>(1);
     let (stop_domain, mut domain_stopped) = watch::channel(false);
@@ -837,7 +839,9 @@ async fn run(
             address: matches!(request.mode, Mode::Link).then_some(control),
         });
     }
-    console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
+    if !app.terminal_active() {
+        console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
+    }
     // The site is up. Its temporary address is a carrier it outlives, acquired from here on.
     // Keep the Link in OwnedSite so any loop exit or panic retires it through Link::close().
     if matches!(request.mode, Mode::Link) {
@@ -962,8 +966,9 @@ mod tests {
         use super::super::{CaptureTargetReader, Config, Desktop, Registry};
         use std::collections::BTreeMap;
         use tokio::sync::Mutex;
-    Arc::new(App {
-        quit_settings: false,
+        Arc::new(App {
+            quit_settings: false,
+            terminal_active: Default::default(),
             trust: Default::default(),
             config: Config {
                 data_root: data.into(),

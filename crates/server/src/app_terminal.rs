@@ -1,5 +1,5 @@
 //! Interactive terminal presentation. The App launcher remains the only service-state owner.
-use super::console::{is_dumb_term, supports_color};
+use super::console::{address_failure, is_dumb_term, supports_color};
 #[cfg(not(unix))]
 use crossterm::event::{self, Event};
 #[cfg(any(not(unix), test))]
@@ -448,8 +448,17 @@ impl Terminal {
         if force || frame != self.last {
             // Append only changed views. Existing errors remain observable in scrollback;
             // no cursor rewrites, alternate screen, log parser or duplicate history store.
+            // Sample the countdown only when printing an already requested update.
+            let mut retry = String::new();
+            if let Some(ms) = state["invitation"]["retryAfterMs"].as_u64().filter(|ms| *ms > 0) {
+                let seconds = ms.div_ceil(1000);
+                for line in wrap_text(&format!("Retry in {seconds}s / {seconds} 秒后重试"), width) {
+                    retry.push_str(&line);
+                    retry.push('\n');
+                }
+            }
             write_stderr(&format!(
-                "\n{frame}\n{}",
+                "\n{frame}\n{retry}{}",
                 prompt(confirming_quit, self.color)
             ));
             self.last = frame;
@@ -844,7 +853,7 @@ fn push_actions(
     style: Style,
 ) {
     let title = "Actions / 操作";
-    let hint = "(key + Enter / 输入按键后按回车)";
+    let hint = "(key + Enter / 按键后回车)";
     if display_width(title) + 2 + display_width(hint) <= width {
         lines.push(format!("{}  {}", style.heading(title), style.dim(hint)));
     } else {
@@ -885,8 +894,10 @@ fn invitation_status(state: &Value) -> Option<StatusRow> {
                 .get("attempt")
                 .and_then(Value::as_u64)
                 .unwrap_or(1);
-            let retrying = attempt > 1 || invitation.contains_key("lastFailure");
-            let value = if retrying {
+            let value = if let Some(failure) = invitation.get("lastFailure") {
+                let reason = address_failure(None, &failure["provider"]);
+                format!("Attempt {attempt} failed, will retry / 第 {attempt} 次申请失败，将自动重试。 {reason}")
+            } else if attempt > 1 {
                 format!("Retrying (attempt {attempt})… / 正在重试获取公网地址（第 {attempt} 次）…")
             } else {
                 "Requesting… / 正在获取公网地址…".into()
@@ -1022,14 +1033,18 @@ fn render(
         &revision
     };
     let rule = style.dim(&"─".repeat(width));
+    let title = format!("Piik App  {version}  [{short}]");
+    let brand = if display_width(&title) + 7 <= width {
+        "[o_o]  Piik App"
+    } else {
+        "Piik App"
+    };
     let mut lines = vec![format!(
         "{}  {version}  {}",
-        style.brand("Piik App"),
+        style.brand(brand),
         style.dim(&format!("[{short}]"))
     )];
     lines.push(rule.clone());
-    lines.push(String::new());
-    lines.push(style.heading("Status / 状态"));
 
     let site_failed = state["reason"].is_string();
     let channel_ready = state["target"].is_string();
@@ -1039,25 +1054,25 @@ fn render(
             Tone::Err,
         )
     } else if state["starting"].as_bool() == Some(true) {
-        ("Channel starting / 频道正在启动", Tone::Warn)
+        ("Starting / 频道正在启动", Tone::Warn)
     } else if site_failed {
-        ("Channel unavailable / 频道暂不可用", Tone::Err)
+        ("Unavailable / 频道暂不可用", Tone::Err)
     } else if channel_ready {
-        ("Channel ready / 频道已就绪", Tone::Ok)
+        ("Ready / 频道已就绪", Tone::Ok)
     } else {
         ("Standby / 待命", Tone::Dim)
     };
 
     let mut status_rows = vec![
         StatusRow {
-            label: "App service",
-            value: "Ready / 连接服务已就绪".into(),
-            tone: Tone::Ok,
-        },
-        StatusRow {
             label: "Channel",
             value: channel_status.into(),
             tone: channel_tone,
+        },
+        StatusRow {
+            label: "App service",
+            value: "Ready / 连接服务已就绪".into(),
+            tone: Tone::Dim,
         },
     ];
     match (activity.rooms, activity.sharing) {
@@ -1134,7 +1149,6 @@ fn render(
     }
     if !addresses.is_empty() {
         lines.push(String::new());
-        lines.push(style.heading("Addresses / 地址"));
         let label_limit = width.saturating_sub(2).max(1);
         for (label, url) in addresses {
             for part in wrap_text(label, label_limit) {
@@ -1144,7 +1158,6 @@ fn render(
         }
     }
 
-    lines.push(String::new());
     lines.push(rule);
     push_actions(&mut lines, channel_ready, site_failed, width, style);
     lines.join("\n")
@@ -1194,8 +1207,8 @@ mod tests {
             64,
             false,
         );
-        assert!(view.contains("Piik App"));
-        assert!(view.contains("Channel ready"));
+        assert!(view.contains("[o_o]  Piik App"));
+        assert!(view.contains("Ready / 频道已就绪"));
         assert!(view.contains("Local entry / 本机入口\n    http://127.0.0.1:8787"));
         assert!(view.contains("Channel address / 频道地址\n    https://192.0.2.1:8787/"));
         assert_eq!(view.matches("http://127.0.0.1:8787").count(), 1);
@@ -1215,7 +1228,7 @@ mod tests {
             40,
             false,
         );
-        assert!(starting.contains("Channel starting"));
+        assert!(starting.contains("Starting / 频道正在启动"));
         assert!(!starting.contains("[S]"));
 
         let failed = render(
@@ -1265,7 +1278,7 @@ mod tests {
             "invitation": {
                 "state": "acquiring",
                 "attempt": 2,
-                "lastFailure": {"reason": "tunnel-failed"},
+                "lastFailure": {"reason": "tunnel-failed", "provider": {"stage":"allocation-http-status","httpStatus":429}},
                 "retryAfterMs": 14000
             }
         });
@@ -1273,8 +1286,17 @@ mod tests {
         retrying_b["invitation"]["retryAfterMs"] = json!(13000);
         let frame_a = render(&retrying_a, QuitImpact::default(), None, None, 72, false);
         let frame_b = render(&retrying_b, QuitImpact::default(), None, None, 72, false);
-        assert!(frame_a.contains("Retrying (attempt 2)"));
+        assert!(frame_a.contains("Attempt 2 failed") && invitation_status(&retrying_a).unwrap().value.contains("HTTP 429"));
         assert_eq!(frame_a, frame_b, "countdown ticks must not force redraw spam");
+
+        retrying_b["invitation"]["lastFailure"]["provider"]["httpStatus"] = json!(503);
+        let other = invitation_status(&retrying_b).unwrap().value;
+        assert!(other.contains("HTTP 503") && !other.contains("rate limit"));
+        retrying_b["invitation"]["lastFailure"]["provider"] = json!({"stage":"awaiting-edge-registration"});
+        assert!(invitation_status(&retrying_b).unwrap().value.contains("隧道未能连通"));
+        retrying_b["invitation"]["lastFailure"] = json!({"status":429,"reason":"raw failure"});
+        let unknown = invitation_status(&retrying_b).unwrap().value;
+        assert!(unknown.contains("诊断报告") && !unknown.contains("429") && !unknown.contains("raw failure"));
 
         let published = json!({
             "target": "http://127.0.0.1:8787/#piik-app=1",

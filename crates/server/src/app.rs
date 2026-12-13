@@ -271,6 +271,7 @@ struct CaptureTargetReader {
 struct App {
     config: Config,
     quit_settings: bool,
+    terminal_active: std::sync::atomic::AtomicBool,
     trust: app_tls::Trust,
     port: u16,
     token: String,
@@ -381,6 +382,10 @@ async fn catalog_reply(pending: &mut Option<(String, CaptureTargets)>) -> Value 
 }
 
 impl App {
+    fn terminal_active(&self) -> bool {
+        self.terminal_active.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn new(config: Config, port: u16, sites: sites::Sites, quit_settings: bool, trust: SiteTrust) -> Result<Self> {
         let approvals = sites
             .approved()?
@@ -396,6 +401,7 @@ impl App {
             trust,
             config,
             quit_settings,
+            terminal_active: Default::default(),
             port,
             token: Uuid::new_v4().to_string(),
             host_creation: Default::default(),
@@ -741,6 +747,7 @@ pub(crate) async fn serve_owned(
         web::static_files(ServeDir::new(&config.assets).fallback(web::document(index.clone())));
     let mut terminal = terminal::Terminal::start(terminal_enabled, address.port(), terminal_notice.as_deref());
     let app = Arc::new(App::new(config, address.port(), sites, quit.is_some() || terminal.is_some(), trust)?);
+    app.terminal_active.store(terminal.is_some(), std::sync::atomic::Ordering::Relaxed);
     if let Some(quit) = quit { let _ = quit.0.set((Arc::downgrade(&app), tokio::runtime::Handle::current())); }
     // A site that has never started has no record, and so nothing to start with the App.
     if matches!(startup_intent, sites::StartupIntent::Owned) {
@@ -795,8 +802,8 @@ pub(crate) async fn serve_owned(
         if let Some(notice) = &terminal_notice {
             eprintln!("{notice}");
         }
+        eprintln!("App room socket listening on {address}");
     }
-    eprintln!("App room socket listening on {address}");
     if let Some(ready) = ready {
         let _ = ready.send(entry.clone());
     }
@@ -850,6 +857,7 @@ pub(crate) async fn serve_owned(
                     terminal::Command::InputClosed => {
                         refreshing.shutdown().await;
                         terminal.take().unwrap().input_closed();
+                        app.terminal_active.store(false, std::sync::atomic::Ordering::Relaxed);
                     }
                     terminal::Command::Quit => {
                         let view = terminal.as_ref().unwrap();

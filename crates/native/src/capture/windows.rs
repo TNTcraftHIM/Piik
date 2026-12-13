@@ -224,6 +224,24 @@ fn display_targets() -> Result<Vec<Target>> {
 impl TryInto<windows_capture::settings::GraphicsCaptureItemType> for Target {
     type Error = anyhow::Error;
     fn try_into(self) -> Result<windows_capture::settings::GraphicsCaptureItemType> {
+        // windows-capture collapses every conversion error into ItemConvertFailed.
+        // Record only the operation and HRESULT before the worker loses that detail.
+        let kind = self.kind;
+        let mut stage = "validate_source";
+        self.capture_item(&mut stage).inspect_err(|error| {
+            let code = error.downcast_ref::<windows::core::Error>().map(|e| e.code())
+                .or_else(|| match error.downcast_ref::<windows_capture::monitor::Error>()? {
+                    windows_capture::monitor::Error::WindowsError(e) => Some(e.code()),
+                    _ => None,
+                });
+            let hresult = code.map_or_else(|| "none".to_owned(), |hr| format!("0x{:08X}", hr.0));
+            log::warn!(target: "piik.capture", "WGC item failed kind={kind:?} stage={stage} hresult={hresult}");
+        })
+    }
+}
+
+impl Target {
+    fn capture_item(self, stage: &mut &'static str) -> Result<windows_capture::settings::GraphicsCaptureItemType> {
         let target = self;
         let id = target
             .source_id
@@ -233,6 +251,7 @@ impl TryInto<windows_capture::settings::GraphicsCaptureItemType> for Target {
         match target.kind {
             TargetKind::Picker => Err(anyhow!("system picker target unavailable")),
             TargetKind::Window => {
+                *stage = "window_identity";
                 unsafe {
                     ensure!(
                         IsWindow(Some(HWND(id as _))).as_bool(),
@@ -254,13 +273,16 @@ impl TryInto<windows_capture::settings::GraphicsCaptureItemType> for Target {
                     creation_time(target.pid)? == created,
                     "capture window process replaced"
                 );
+                *stage = "create_window_item";
                 Ok(Window::from_raw_hwnd(id as _).try_into()?)
             }
             TargetKind::Display => {
+                *stage = "resolve_monitor";
                 let monitor = Monitor::enumerate()?
                     .into_iter()
                     .find(|m| m.as_raw_hmonitor() as usize == id)
                     .ok_or_else(|| anyhow!("capture display removed"))?;
+                *stage = "create_monitor_item";
                 Ok(monitor.try_into()?)
             }
         }

@@ -58,6 +58,7 @@ impl Fixture {
         };
         let app = Arc::new(App {
             quit_settings: false,
+            terminal_active: Default::default(),
             trust: Default::default(),
             config: Config {
                 data_root: directory.path().into(),
