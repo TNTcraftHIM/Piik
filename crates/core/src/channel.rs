@@ -81,7 +81,7 @@ pub(crate) enum ConversationDelivery {
 pub(crate) enum HostStateChange {
     #[default]
     None,
-    Readers,
+    Readers { reading_changed: BTreeSet<Uuid> },
     ServiceRelay,
     All,
 }
@@ -195,6 +195,39 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
 }
 
 impl crate::host::RoomProjection {
+    /// Presence, voice and artwork belong to this room's readers. Text clients
+    /// only see their own reading flag. Any other change, including a grant or
+    /// a new field, still requires the channel-wide comparison.
+    fn state_change(&self, mut previous: Self, restoring_routes: bool) -> HostStateChange {
+        if previous == *self {
+            return if restoring_routes { HostStateChange::ServiceRelay } else { HostStateChange::None };
+        }
+        if previous.summary != self.summary || previous.views.len() != self.views.len() {
+            return HostStateChange::All;
+        }
+        let mut reading_changed = BTreeSet::new();
+        for ((session, view), (id, next)) in previous.views.iter_mut().zip(&self.views) {
+            if session != id { return HostStateChange::All; }
+            if view.reading != next.reading {
+                reading_changed.insert(*session);
+                view.reading = next.reading;
+            }
+            if view.file_availability != next.file_availability {
+                view.file_availability.clone_from(&next.file_availability);
+            }
+            if view != next { return HostStateChange::All; }
+        }
+        if previous.voice != self.voice { previous.voice.clone_from(&self.voice); }
+        if previous.participant_session_ids != self.participant_session_ids {
+            previous.participant_session_ids.clone_from(&self.participant_session_ids);
+        }
+        if previous.relay_session_ids != self.relay_session_ids {
+            previous.relay_session_ids.clone_from(&self.relay_session_ids);
+        }
+        if previous.picture != self.picture { previous.picture.clone_from(&self.picture); }
+        if previous == *self { HostStateChange::Readers { reading_changed } } else { HostStateChange::All }
+    }
+
     pub(crate) fn route_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.flows.iter().map(|flow| pair(flow.sender, flow.receiver)).chain(self.byte_pairs())
     }
@@ -2010,19 +2043,8 @@ impl Channel {
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
         let previous = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
-        // Voice is visible to every reader, including people who are not in the call.
-        // Compare the rest of the projection as a whole so new fields default to a full update.
-        let mut change = HostStateChange::All;
-        if let Some(mut previous) = previous {
-            let next = room.projection().unwrap();
-            let voice_changed = previous.voice != next.voice;
-            if voice_changed { previous.voice.clone_from(&next.voice); }
-            if previous == *next {
-                change = if voice_changed { HostStateChange::Readers }
-                    else if restoring_routes { HostStateChange::ServiceRelay }
-                    else { HostStateChange::None };
-            }
-        }
+        let change = previous.map_or(HostStateChange::All, |previous|
+            room.projection().unwrap().state_change(previous, restoring_routes));
         let mut invalidated = false;
         let binding = room.binding_mut().unwrap();
         for edge in detached {
@@ -2040,15 +2062,16 @@ impl Channel {
         let shared = (!matches!(change, HostStateChange::All) && !invalidated).then(|| (
             self.transports.clone(),
             self.shared_forwarding.clone(),
-            self.remote.values().map(|room| room.projection().cloned()).collect::<Vec<_>>(),
+            self.remote.values().filter_map(RemoteRoom::projection).cloned().collect::<Vec<_>>(),
         ));
         self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.summary_changed = summary_changed;
         let changed = shared.as_ref().is_none_or(|(transports, groups, projections)| {
-            transports != &self.transports
+            self.service_transit != service_endpoint
+                || transports != &self.transports
                 || groups != &self.shared_forwarding
-                || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
+                || self.remote.values().filter_map(RemoteRoom::projection).ne(projections)
         });
         accepted.state_change = if changed { HostStateChange::All } else { change };
         // A room output can grant access to an already confirmed pair in another room.

@@ -54,6 +54,7 @@ use channel::{Channel, HostSync};
 use host::{RequestContext, RoomReply};
 use identity::{Admission, PeerCapabilities};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 use wire::{Command, Event, ProfileId, ReplyResult, Request, SnapshotForm};
 
@@ -463,7 +464,7 @@ impl Authority {
                     if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
                         // Full snapshots carry the history head for every reader, even outside the room.
                         self.publish_input_states(&mut effects);
-                        self.broadcast_readers(&room_id, &mut effects);
+                        self.broadcast_readers(&room_id, &BTreeSet::new(), &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -952,7 +953,8 @@ impl Authority {
             self.publish_input_states(effects);
             match accepted.state_change {
                 channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
-                channel::HostStateChange::Readers => self.broadcast_readers(room_id, effects),
+                channel::HostStateChange::Readers { reading_changed } =>
+                    self.broadcast_readers(room_id, &reading_changed, effects),
                 channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
                     matches!(session.snapshot_form, SnapshotForm::Full)
                         && channel.remote[room_id].projection().is_some_and(|room|
@@ -993,12 +995,12 @@ impl Authority {
         self.broadcast_state(|_, session| Some(session.id) != except, effects);
     }
 
-    fn broadcast_readers(&mut self, room_id: &str, effects: &mut Effects) {
-        self.broadcast_state(|channel, session| {
-            matches!(session.snapshot_form, SnapshotForm::Full)
-                && channel.remote[room_id].projection()
-                    .and_then(|room| room.views.get(&session.id))
-                    .is_some_and(RoomRecipient::reads)
+    fn broadcast_readers(&mut self, room_id: &str, reading_changed: &BTreeSet<Uuid>, effects: &mut Effects) {
+        self.broadcast_state(|channel, session| match session.snapshot_form {
+            SnapshotForm::Full => channel.remote[room_id].projection()
+                .and_then(|room| room.views.get(&session.id))
+                .is_some_and(RoomRecipient::reads),
+            SnapshotForm::Conversation => reading_changed.contains(&session.id),
         }, effects);
     }
 
