@@ -760,6 +760,7 @@ export const zh = {
   "channel.error.sessionExpired": "上一次连接已超时。",
   "channel.error.forbidden": "当前身份或设备无权执行此操作。",
   "channel.error.deviceAccessDenied": "设备访问未获允许，请检查浏览器或系统设置。",
+  "channel.error.requestTimeout": "等待回复超时。",
   "channel.error.roomCommunicationFailed": "房间通信未能完成，请重试。",
   "channel.error.incompleteHistory": "聊天记录接收不完整，请重新加载。",
   "channel.error.messageUnavailable": "原消息已不可用。",

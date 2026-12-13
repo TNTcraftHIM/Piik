@@ -29,8 +29,8 @@ describe("diagnosis using the current operation", () => {
   it.each([
     [["credential", "unauthorized", "join_required", "CredentialDenied"], "channel.error.identityUnverified"],
     [["watch_path_unavailable", "room_path_unavailable", "room_delivery_unavailable", "room_control_busy",
-      "peer_data_unavailable", "data_channel_unavailable", "data_channel_busy", "request_timeout",
-      "request_timeout_camera_unavailable"], "channel.error.roomCommunicationFailed", true],
+      "peer_data_unavailable", "data_channel_unavailable", "data_channel_busy"], "channel.error.roomCommunicationFailed", true],
+    [["request_timeout", "request_timeout_camera_unavailable"], "channel.error.requestTimeout", true],
     [["capture_unavailable", "camera_unavailable", "microphone_unavailable", "source_audio_unavailable",
       "NotFoundError", "NotReadableError", "CAMERA_UNAVAILABLE_OFFLINE"], "channel.error.deviceUnavailable"],
     [["disconnect", "disconnected", "closed", "offline", "TransportClosed"], "channel.error.disconnected", true],
