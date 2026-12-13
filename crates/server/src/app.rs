@@ -96,14 +96,25 @@ pub type WebsitePermissionReset =
 
 pub type NavigationReply = oneshot::Sender<std::result::Result<(), ()>>;
 
+#[derive(Clone)]
 pub struct WindowNavigation {
-    latest: std::sync::Mutex<u64>,
-    dispatch: Box<dyn Fn(String, bool, NavigationReply) -> bool + Send + Sync>,
+    // None retires the embedded destination, including any pending site checks.
+    latest: Arc<std::sync::Mutex<Option<u64>>>,
+    dispatch: Arc<dyn Fn(String, bool, NavigationReply) -> bool + Send + Sync>,
 }
 
 impl WindowNavigation {
     pub fn new(dispatch: impl Fn(String, bool, NavigationReply) -> bool + Send + Sync + 'static) -> Self {
-        Self { latest: std::sync::Mutex::new(0), dispatch: Box::new(dispatch) }
+        Self { latest: Arc::new(std::sync::Mutex::new(Some(0))), dispatch: Arc::new(dispatch) }
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.latest.lock().unwrap().is_some()
+    }
+
+    #[cfg(any(test, all(target_os = "windows", feature = "capture")))]
+    pub(crate) fn use_browser(&self) {
+        *self.latest.lock().unwrap() = None;
     }
 }
 
@@ -567,6 +578,10 @@ impl App {
 
     fn launcher_url(&self) -> String {
         format!("http://127.0.0.1:{}/app", self.port)
+    }
+
+    fn window_navigation_available(&self) -> bool {
+        self.config.window_navigation.as_ref().is_some_and(WindowNavigation::available)
     }
 
     fn supports_quit_background(&self) -> bool {
@@ -1234,13 +1249,13 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
 async fn discovery(State(app): State<Arc<App>>) -> Json<Value> {
     Json(
         json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,
-        "windowNavigation":app.config.window_navigation.is_some(),"connectURL":app.launcher_url()}),
+        "windowNavigation":app.window_navigation_available(),"connectURL":app.launcher_url()}),
     )
 }
 async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> {
     let mut state = json!({"service":SERVICE,"major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"port":app.port,"token":app.token,
         "version":BUILD_VERSION,"revision":BUILD_REVISION,"packageTarget":PACKAGE_TARGET,
-        "windowNavigation":app.config.window_navigation.is_some()});
+        "windowNavigation":app.window_navigation_available()});
     if let Some(site) = request_origin(&headers) {
         if app.registry.lock().await.can_manage_site_address(&site) {
             state["canManageSiteAddress"] = json!(true);
@@ -1323,7 +1338,7 @@ async fn launcher_view(app: &App) -> anyhow::Result<Value> {
         if app.quit_settings { state["quitPreference"] = json!(app.effective_quit_preference(&registry.sites)?); }
         state
     };
-    state["windowNavigation"] = json!(app.config.window_navigation.is_some());
+    state["windowNavigation"] = json!(app.window_navigation_available());
     state["quitBackgroundSupported"] = json!(app.supports_quit_background());
     state["websitePermissionReset"] = json!(app.config.website_permission_reset.is_some());
     hosted::describe(app, &mut state).await?;
@@ -1767,10 +1782,11 @@ async fn open_window(
         return Err(invalid_request("Invalid channel address"));
     }
     let origin = url.origin().ascii_serialization();
-    let navigation = app.config.window_navigation.as_ref().map(|navigation| {
+    let navigation = app.config.window_navigation.as_ref().and_then(|navigation| {
         let mut latest = navigation.latest.lock().unwrap();
+        let latest = latest.as_mut()?;
         *latest = latest.wrapping_add(1);
-        (navigation, *latest)
+        Some((navigation, *latest))
     });
     let Some((navigation, intent)) = navigation else {
         verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
@@ -1793,7 +1809,7 @@ async fn open_window(
         let returning = request.url == launcher;
         if returning || is_local_origin(&registry, &origin) && registry.permission(&origin).is_some() {
             let latest = navigation.latest.lock().unwrap();
-            if *latest != intent {
+            if *latest != Some(intent) {
                 return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
             }
             let target = if returning { launcher } else { request.url.clone() };
@@ -1809,7 +1825,7 @@ async fn open_window(
         let mut registry = app.registry.lock().await;
         let local = is_local_origin(&registry, &origin);
         let latest = navigation.latest.lock().unwrap();
-        if *latest != intent {
+        if *latest != Some(intent) {
             return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
         }
         // Opening a verified site in the App is the user's approval of that exact origin.
@@ -4807,6 +4823,16 @@ mod lifecycle_tests {
             assert_eq!(response.status(), StatusCode::OK);
         }
         assert_eq!(navigations.lock().unwrap().last(), Some(&lan_origin));
+        // An invitation opened from the fallback browser must stay there.
+        let shell = app.config.window_navigation.as_ref().unwrap().clone();
+        let dispatched = navigations.lock().unwrap().len();
+        shell.use_browser();
+        assert_eq!(discovery(State(app.clone())).await.0["windowNavigation"], false);
+        assert_eq!(launcher_view(&app).await.unwrap()["windowNavigation"], false);
+        let opened = select(&invitation).send().await.unwrap();
+        assert_eq!(opened.status(), StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&opened.bytes().await.unwrap()).unwrap(), json!({"opened":false}));
+        assert_eq!(navigations.lock().unwrap().len(), dispatched);
         use tokio_tungstenite::{
             connect_async,
             tungstenite::{client::IntoClientRequest, Message},

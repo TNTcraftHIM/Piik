@@ -826,10 +826,38 @@ fn docs_paths_open_in_system_browser_from_main_and_popup_windows() {
     }
 }
 
-fn workspace_navigation(view: &WebView, origins: Rc<RefCell<WorkspaceOrigins>>) -> Result<()> {
+fn browser_launcher(origins: &WorkspaceOrigins, current: &str) -> Option<String> {
+    let page = url::Url::parse(current).ok()?;
+    let origin = origins.launcher.as_ref()?;
+    if &page.origin() != origin || !matches!(page.path(), "/app" | "/app/") {
+        return None;
+    }
+    // Only the local launcher can request this handoff. Never forward page parameters.
+    Some(format!("{}/app", origin.ascii_serialization()))
+}
+
+#[cfg(test)]
+#[test]
+fn browser_handoff_opens_only_the_plain_local_launcher() {
+    let launcher = "http://127.0.0.1:19883/app";
+    let origins = WorkspaceOrigins {
+        launcher: Some(url::Url::parse(launcher).unwrap().origin()),
+        ..Default::default()
+    };
+    assert_eq!(browser_launcher(&origins, &format!("{launcher}/?start=1#open=demo")).as_deref(), Some(launcher));
+    for page in ["http://127.0.0.1:19884/app", "https://site.example/app", "http://127.0.0.1:19883/"] {
+        assert!(browser_launcher(&origins, page).is_none());
+    }
+}
+
+fn workspace_navigation(
+    view: &WebView,
+    origins: Rc<RefCell<WorkspaceOrigins>>,
+    navigation: Option<app::WindowNavigation>,
+) -> Result<()> {
     unsafe {
         view.webview().add_NavigationStarting(
-            &webview2_com::NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            &webview2_com::NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut uri = windows_core::PWSTR::null();
                 args.Uri(&mut uri)?;
@@ -837,9 +865,22 @@ fn workspace_navigation(view: &WebView, origins: Rc<RefCell<WorkspaceOrigins>>) 
                 args.IsRedirected(&mut redirected)?;
                 let mut user_initiated = Default::default();
                 args.IsUserInitiated(&mut user_initiated)?;
-                let allowed = origins.borrow().handles(
-                    &webview2_com::take_pwstr(uri), user_initiated.as_bool() && !redirected.as_bool(),
-                );
+                let address = webview2_com::take_pwstr(uri);
+                let external = user_initiated.as_bool() && !redirected.as_bool();
+                if address == "piik://open-browser" {
+                    args.SetCancel(true)?;
+                    if let (true, Some(sender), Some(navigation)) = (external, sender, &navigation) {
+                        let mut current = windows_core::PWSTR::null();
+                        sender.Source(&mut current)?;
+                        let launcher = browser_launcher(&origins.borrow(), &webview2_com::take_pwstr(current));
+                        if let Some(launcher) = launcher {
+                            navigation.use_browser();
+                            open_external_url(&launcher);
+                        }
+                    }
+                    return Ok(());
+                }
+                let allowed = origins.borrow().handles(&address, external);
                 args.SetCancel(!allowed)
             })),
             &mut Default::default(),
@@ -912,7 +953,7 @@ impl PopupWindow {
         })?;
         disable_drag_regions(&webview);
         let download_events = events.clone();
-        workspace_navigation(&webview, origins)?;
+        workspace_navigation(&webview, origins, None)?;
         download::install(&webview, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
         })), None)?;
@@ -1090,6 +1131,7 @@ fn install_site_trust(view: &WebView, trust: crate::app_tls::Trust) -> Result<()
 // Fields drop in this order: both WebViews retire before their native owner.
 struct MainWindow {
     origins: Rc<RefCell<WorkspaceOrigins>>,
+    navigation: app::WindowNavigation,
     receipts: Rc<download::ReceiptBook>,
     document: Rc<std::cell::Cell<u64>>,
     caption: caption::Caption,
@@ -1217,7 +1259,13 @@ impl MainWindow {
         })?;
         disable_drag_regions(&content);
         let download_events = events.clone();
-        workspace_navigation(&content, origins.clone())?;
+        let target = events.clone();
+        let navigation = app::WindowNavigation::new(move |url, local, reply| {
+            target.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
+                Some((url, local, reply)),
+            )))).is_ok()
+        });
+        workspace_navigation(&content, origins.clone(), Some(navigation.clone()))?;
         install_site_trust(&content, trust).context("Register WebView2 certificate events")?;
         download::install(&content, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
@@ -1245,7 +1293,7 @@ impl MainWindow {
         let caption = caption::Caption::new(&window, &content, events, controls, false)
             .context("Create WebView2 window controls")?;
         let result = Self {
-            receipts, document, origins,
+            receipts, document, origins, navigation,
             caption,
             content,
             window,
@@ -1423,14 +1471,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 .is_ok()
         }) as app::WebsitePermissionReset
     });
-    let navigation = events.create_proxy();
-    config.window_navigation = window.as_ref().map(|_| {
-        app::WindowNavigation::new(move |url, local, reply| {
-            navigation.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
-                Some((url, local, reply)),
-            )))).is_ok()
-        })
-    });
+    config.window_navigation = window.as_ref().map(|main| main.navigation.clone());
     let page_events = events.create_proxy();
     config.page_player = window.as_ref().map(|_| {
         std::sync::Arc::new(move |command| {
@@ -1835,6 +1876,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::Navigate(command)) => {
                 let Some((url, local, reply)) = command.lock().unwrap().take() else { return };
                 let Some(main) = &window else { return };
+                if !main.navigation.available() { return; }
                 let current = main.content.url().ok();
                 let room = current.as_ref().and_then(|current| {
                     main.origins.borrow().room_navigation(current, &url)
