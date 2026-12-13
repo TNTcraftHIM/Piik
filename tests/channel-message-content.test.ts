@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelMessageContent } from "../src/client/channel/components/ChannelMessageContent";
 import { setCopy } from "../src/client/ui/copy";
 
-const users = [{ id: "bo", name: "Bo", version: "0".repeat(64) }];
+const users = new Map([["bo", { id: "bo", name: "Bo", version: "0".repeat(64) }]]);
 function render(text: string, mentions: { userId: string; start: number; end: number }[] = []) {
   setCopy({ lang: "en" });
   return renderToStaticMarkup(createElement(ChannelMessageContent, { message: { text, mentions }, users, selfUserId: "bo" }));

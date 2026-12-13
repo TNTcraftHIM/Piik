@@ -27,7 +27,7 @@ function CodeBlock({ text }: { text: string }) {
 
 /** Raw messages stay unchanged. Only confirmed identity ranges become mention marks. */
 export function ChannelMessageContent({ message, users, selfUserId }: {
-  message: Pick<ChannelMessage, "text" | "mentions">; users: readonly ChannelUserSummary[]; selfUserId?: string | null;
+  message: Pick<ChannelMessage, "text" | "mentions">; users: ReadonlyMap<string, ChannelUserSummary>; selfUserId?: string | null;
 }) {
   const { marker, references, tokens } = useMemo(() => {
     // Markdown also decodes entities; neither raw nor decoded text may forge a reference.
@@ -52,7 +52,7 @@ export function ChannelMessageContent({ message, users, selfUserId }: {
     if (index % 2 === 0) return part;
     const reference = references[Number(part)];
     if (!reference || String(Number(part)) !== part) return marker + part + (index < parts.length - 1 ? marker : "");
-    const user = users.find(user => user.id === reference.mention.userId);
+    const user = users.get(reference.mention.userId);
     return <mark key={index} className={`c3-message-mention${reference.mention.userId === selfUserId ? " is-self" : ""}`}
       title={user && memberName(user.id, user.name)}>{reference.text}</mark>;
   });

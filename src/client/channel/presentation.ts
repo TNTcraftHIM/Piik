@@ -60,8 +60,14 @@ export function firstUnreadMessageId(messages: readonly Pick<ChannelMessage, "id
   return after === undefined ? undefined : messages.find(message => message.seq > after && message.userId !== selfUserId)?.id;
 }
 
-export function messageAuthorName(message: Pick<ChannelMessage, "userId" | "archivedAuthorName">, users: readonly Pick<ChannelUser, "id" | "name">[]): string {
-  return memberName(message.userId, message.archivedAuthorName ?? users.find(user => user.id === message.userId)?.name);
+export function messageUsers<T extends Pick<ChannelUser, "id" | "name">>(summaries: readonly T[], profiles?: ReadonlyMap<string, T>) {
+  const users = new Map(profiles);
+  for (const summary of summaries) users.set(summary.id, summary);
+  return users;
+}
+
+export function messageAuthorName(message: Pick<ChannelMessage, "userId" | "archivedAuthorName">, users: ReadonlyMap<string, Pick<ChannelUser, "name">>): string {
+  return memberName(message.userId, message.archivedAuthorName ?? users.get(message.userId)?.name);
 }
 
 export function userProfile(state: ChannelSnapshot | null, profiles: ReadonlyMap<string, ChannelUser>, id: string): ChannelUser | undefined {
