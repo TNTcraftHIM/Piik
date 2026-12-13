@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCopy } from "../../ui/copy";
+import { withBrowserDebug } from "../../lib/debug";
 import { useLongWait } from "../../ui/long-wait";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { PageStatus } from "../../components/living/PageStatus";
@@ -12,7 +13,7 @@ import { Btn } from "../../components/living/primitives";
 import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
 
-export function SiteConnectionHelp({ checkSite, defaultOpen = false, children }: { checkSite: boolean; defaultOpen?: boolean; children?: React.ReactNode }) {
+export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSite: boolean; defaultOpen?: boolean }) {
   const { t } = useCopy();
   const [responded, setResponded] = useState<boolean | null>(null);
   const check = useRef<AbortController | null>(null);
@@ -48,15 +49,14 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false, children }:
         : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
       <GuideLink topic="site" />
     </>}
-    {children}
   </details>;
 }
 
 /** Site connection precedes Welcome; room access stays with the room entry. */
-export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, diagnosticControl, restoring = false }: {
+export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, fromRoom, restoring = false }: {
   restoring?: boolean;
   diagnosticAppPort?: number;
-  diagnosticControl?: React.ReactNode;
+  fromRoom?: boolean;
   channel: Pick<ChannelController, "connection" | "error" | "reconnect">;
   failure: ChannelErrorPresentation;
 }) {
@@ -77,14 +77,13 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, diagnost
   const nonNetworkError = reloadRequired || browserBlocked
     || updateRequired || channel.error === "invalid_credential";
   const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
-  const report = diagnosticControl === undefined
-    ? <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />
-    : diagnosticControl;
   return <main className="c3-site-entry" aria-labelledby="c3-site-entry-title">
     <PageStatus titleId="c3-site-entry-title" title={title} scene={!connecting && nonNetworkError ? "warning" : "signal-failed"} waiting={connecting ? <WaitingGame /> : undefined}
-      help={showConnectionHelp ? <SiteConnectionHelp key={`${checkSite}:${!connecting}`} checkSite={checkSite} defaultOpen={!connecting && checkSite}>
-        {report}
-      </SiteConnectionHelp> : !connecting && report}>
+      help={<>
+        {showConnectionHelp && <SiteConnectionHelp key={`${checkSite}:${!connecting}`} checkSite={checkSite} defaultOpen={!connecting && checkSite} />}
+        {!connecting && fromRoom && <a href={withBrowserDebug("/")}>{t("room.entry.back")}</a>}
+        {(!connecting || slow || retried) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
+      </>}>
       <p className="c3-site-entry-address">{location.host}</p>
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
       {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>

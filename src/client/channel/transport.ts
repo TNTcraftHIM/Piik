@@ -39,6 +39,15 @@ import { waitForConnectionOperation } from "../webrtc/connection-operation";
 const STARTUP_FRAME_SAMPLE_MS = 500;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
+// Prefer the smaller audio section. If only video offers absolute send time,
+// negotiate it there before a crossed video offer can reuse an audio extension ID.
+function initialBundleKind(): "audio" | "video" {
+  const offersSendTime = (kind: string) => RTCRtpSender.getCapabilities?.(kind)?.headerExtensions
+    ?.some(extension => extension.uri === "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time");
+  return typeof RTCRtpSender !== "undefined" && !offersSendTime("audio") && offersSendTime("video")
+    ? "video" : "audio";
+}
+
 export type ReplayCandidates = (sdp: string, completed: boolean) => void;
 
 export interface OutgoingMedia {
@@ -1387,6 +1396,12 @@ export class ChannelTransport {
       const channel = this.channel, bulk = this.bulk;
       try {
         const signal = this.lifetime.signal;
+        // Agree on bundled RTP extension IDs before the two peers can race
+        // audio-only and video-only offers. No track is sent or requested.
+        if (!this.pc.localDescription && !this.pc.remoteDescription && (channel || bulk || this.input)
+          && !this.pc.getTransceivers().length) {
+          this.pc.addTransceiver(initialBundleKind(), { direction: "inactive" });
+        }
         const offer = preferOpusStereoReceive(await waitForConnectionOperation(signal, () => this.pc.createOffer()));
         await waitForConnectionOperation(signal, () => this.pc.setLocalDescription({ ...offer, sdp: normalizeVideoOfferSdp(offer.sdp!) }));
       } catch (error) {
@@ -1567,8 +1582,8 @@ export class ChannelTransport {
             });
           }
           if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
-          this.offerChangedTracks(tracks);
-        } else this.offerChangedTracks(offered!.payload.tracks!);
+          this.offerChangedTracks(tracks, senders);
+        } else this.offerChangedTracks(offered!.payload.tracks!, offered!.senders);
         if (!this.closed) this.recordNegotiation(description.type, payload);
         this.reviewPicture();
       } else if (payload.picture) {
@@ -1645,7 +1660,11 @@ export class ChannelTransport {
     });
   }
 
-  private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>): void {
+  private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>, senders: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): void {
+    // Screen audio can join an already negotiated video stream without changing its manifest.
+    for (const output of this.sending.values()) {
+      if (!output.failed && output.senders.some(({ sender }) => !senders.has(sender))) return this.offer();
+    }
     const current = this.outgoingTracks();
     if (current.length !== tracks.length || current.some(track => !tracks.some(previous =>
       previous.flowId === track.flowId && previous.streamId === track.streamId))) this.offer();

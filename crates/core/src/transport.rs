@@ -60,6 +60,12 @@ impl Pair {
             self.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
         })
     }
+
+    fn recovering_for(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
+        self.was_confirmed && [key.0, key.1].into_iter().all(|id|
+            identity.sessions.get(&id).is_some_and(|s| s.capabilities.can_use_peer_transport))
+            && !self.confirmed_for(key, identity)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -228,18 +234,7 @@ impl TransportBook {
     ) -> BTreeSet<(Uuid, Uuid)> {
         self.pairs
             .iter()
-            .filter_map(|(&key @ (a, b), pair)| {
-                let first = identity.sessions.get(&a)?;
-                let second = identity.sessions.get(&b)?;
-                if !first.capabilities.can_use_peer_transport
-                    || !second.capabilities.can_use_peer_transport
-                {
-                    return None;
-                }
-                let sockets = [first.connection, second.connection];
-                (pair.was_confirmed && (sockets.contains(&None) || sockets != pair.confirmed_by))
-                    .then_some(key)
-            })
+            .filter_map(|(&key, pair)| pair.recovering_for(key, identity).then_some(key))
             .collect()
     }
 

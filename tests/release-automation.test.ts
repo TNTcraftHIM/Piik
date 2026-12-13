@@ -152,14 +152,20 @@ describe("release automation", () => {
       expect(notes).not.toContain("redesign");
       const omitted = commit("fix: reconnect\n\n## Release notes\n- Reconnect reliably.");
       const plain = releaseNotes(root, "v1.1.0", omitted, "fixture/Piik");
-      expect(splitReleaseHeadline(plain).headline).toBeNull();
+      expect(plain.startsWith(opening)).toBe(true);
       expect(plain).toContain("- Playback resumes after reconnecting.\n\n- Choose a window to share.\n\n- Reconnect reliably.");
       git("tag", "v1.1.0", next);
       expect(releaseNotes(root, "v1.1.0", next, "fixture/Piik")).toBe(notes);
+      const maintenance = releaseNotes(root, "v1.1.1", omitted, "fixture/Piik");
+      expect(maintenance.startsWith(opening + "\n\n- Reconnect reliably.")).toBe(true);
+      expect(maintenance).not.toContain("Choose a window");
+      git("tag", "v1.1.1", omitted);
+      const retry = commit("fix: retry playback\n\n## Release notes\n- Retry playback.");
+      expect(releaseNotes(root, "v1.2.0", retry, "fixture/Piik").startsWith(opening + "\n\n- Retry playback.")).toBe(true);
       // A checkout may have advanced; generation still uses the requested SHA.
       expect(releaseNotes(root, "v1.0.0", launch, "fixture/Piik")).toBe(first);
       const invalid = commit("chore: maintenance");
-      expect(() => releaseNotes(root, "v1.1.1", invalid, "fixture/Piik")).toThrow(`Commit ${invalid} needs one nonempty`);
+      expect(() => releaseNotes(root, "v1.1.2", invalid, "fixture/Piik")).toThrow(`Commit ${invalid} needs one nonempty`);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 15_000); // Real Git subprocesses share the runner with the rest of the suite.
 

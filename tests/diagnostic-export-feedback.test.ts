@@ -234,7 +234,7 @@ test.each([false, true])("page-only fallback records whether the linked report w
   ]);
 });
 
-test("the report dialog presents address consent before its explicit export action", async () => {
+test.each([true, false])("the report dialog hides addresses by default and honors redaction (%s)", async redact => {
   const { root, container } = mountReactDOM();
   const download = downloader();
   try {
@@ -243,12 +243,12 @@ test("the report dialog presents address consent before its explicit export acti
     })));
     await act(() => { control("debug.export").onClick?.({} as never); });
     expect(container.getElementsByTagName("dialog").length).toBe(1);
-    expect(controls.option.mock.lastCall?.[0].checked).toBe(false);
+    expect(controls.option.mock.lastCall?.[0].checked).toBe(true);
     expect(controls.button.mock.calls.some(([props]) => props.popoverTarget)).toBe(false);
     expect(controls.collect).not.toHaveBeenCalled();
-    await act(() => controls.option.mock.lastCall![0].onChange(true));
+    if (!redact) await act(() => controls.option.mock.lastCall![0].onChange(false));
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
-    expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses: true });
+    expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses: !redact });
     expect(download).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); }
 });
@@ -260,8 +260,8 @@ test("slow App keeps the main action stable and offers page-only separately, wit
   try {
     await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, { launcher: true })));
     await act(() => { control("debug.export").onClick?.({} as never); });
-    expect(controls.option.mock.lastCall?.[0].checked).toBe(false);
-    await act(() => { controls.option.mock.lastCall![0].onChange(true); });
+    expect(controls.option.mock.lastCall?.[0].checked).toBe(true);
+    await act(() => { controls.option.mock.lastCall![0].onChange(false); });
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
     await act(() => { vi.advanceTimersByTime(LONG_WAIT_MS); });
     expect(control("debug.exportAction").disabled).toBe(true);expect(control("debug.pageOnly").disabled).toBeFalsy();

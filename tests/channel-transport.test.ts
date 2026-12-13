@@ -910,6 +910,39 @@ test("a polite answer names only associated streams and offers the rolled-back a
   } finally { transport.close(); }
 });
 
+test("a polite answer keeps the screen's stream and reoffers its rolled-back audio sender", async () => {
+  const { add, send, transport } = setup(true);
+  const pc = transport.pc as unknown as { signalingState: string; setRemoteDescription(): Promise<void> };
+  const stream = new MediaStream([track("video")]);
+  const outgoing = new Map([["screen", { kind: "screen", stream } as const]]);
+  try {
+    transport.setOutgoing(outgoing);
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const tracks = send.mock.calls[0][0].tracks;
+    expect(tracks).toEqual([{ flowId: "screen", streamId: expect.any(String) }]);
+    transport.signal({ exchangeId: send.mock.calls[0][0].exchangeId, description: { type: "answer", sdp: "video" }, tracks: [] });
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    stream.addTrack(track("audio"));
+    transport.setOutgoing(outgoing);
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    const audio = add.mock.results[1].value;
+    expect(audio.mid).not.toBeNull();
+    pc.signalingState = "have-local-offer";
+    pc.setRemoteDescription = async () => {
+      Object.assign(audio, { mid: null, currentDirection: null });
+      pc.signalingState = "stable";
+    };
+    transport.signal({ exchangeId: "crossing", description: { type: "offer", sdp: "video" }, tracks: [] });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(4));
+    expect(send.mock.calls[2][0]).toMatchObject({ description: { type: "answer" }, tracks });
+    expect(send.mock.calls[3][0]).toMatchObject({ description: { type: "offer" }, tracks });
+    expect(audio.mid).not.toBeNull();
+  } finally { transport.close(); }
+});
+
 test("a better picture whose offer this side gives way on is withdrawn and offered anew", async () => {
   const { add, transport, offer, candidate } = await offeredPicture();
   const pc = transport.pc as unknown as { signalingState: string; setRemoteDescription(): Promise<void> };

@@ -2,7 +2,7 @@ import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { useRoomOrder } from "../channel/room-order";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { AppHeader, HeaderControls, LedStrip } from "../components/living/Header";
+import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
@@ -532,6 +532,21 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       canEditChat(id, message.seq, message.id, text, mentions)
     : undefined, [canEditChat]);
   const visibleCompanion = companionVisible && (companionPane === "people" || chatAside) ? companionPane : "none";
+  useLayoutEffect(() => {
+    if (visibleCompanion === "none") return;
+    const details = chatPanel.current?.parentElement?.querySelector<HTMLElement>(".c3-connections:popover-open");
+    if (!details) return;
+    const pane = visibleCompanion === "people" ? ownerDocument?.getElementById("c3-people") : chatPanel.current;
+    if (!pane?.offsetParent) return;
+    // Layout offsets ignore the drawer's slide-in translation. Leave a palette moved clear of it open.
+    const parent = pane.offsetParent;
+    const origin = parent.getBoundingClientRect();
+    const left = origin.left + parent.clientLeft + pane.offsetLeft - parent.scrollLeft;
+    const top = origin.top + parent.clientTop + pane.offsetTop - parent.scrollTop;
+    const rect = details.getBoundingClientRect();
+    if (rect.right > left && rect.left < left + pane.offsetWidth &&
+        rect.bottom > top && rect.top < top + pane.offsetHeight) details.hidePopover();
+  }, [visibleCompanion, ownerDocument]);
   const peopleCoverRoom = phone && visibleCompanion === "people";
   const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen && (theaterVisible || peopleCoverRoom || !(mainChatOpen || chatAside)));
   useLayoutEffect(() => {
@@ -842,10 +857,9 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   </div>;
   if (!state) {
     return <div className="lr-app c3-app">
-      <AppHeader appControl={appControl} previewControls={previewOptions}
-        diagnosticControl={{ appPort: diagnosticAppPort }} />
+      {ownerDocument?.defaultView?.piikNativeWindow === "integrated" && <div className="lr-top" aria-hidden="true" />}
       <ChannelSiteEntry channel={channel} restoring={pending.has("domain-backup") || pending.has("room-backup")}
-        failure={failure} diagnosticControl={null} />
+        failure={failure} diagnosticAppPort={diagnosticAppPort} fromRoom={!!selected} />
     </div>;
   }
   return <div className="lr-app c3-app c3-living-app-frame">
@@ -1052,7 +1066,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
                     else { focusRoomListOnOpen.current = true; toggleRoomList(); }
                   }} />}
                 <ChannelSettingsError error={quickStart.error} /></div>
-            </div></StageTv></div> : rooms.length ? <div className="c3-overview-rooms">{rooms.map(value => <ChannelRoomListItem key={value.id} overview={!phone && !minimal}
+            </div></StageTv></div> : rooms.length ? <div className="c3-overview-rooms">{rooms.map(value => <ChannelRoomListItem key={value.id} overview
               channel={channel} room={value} selected={false} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
               onSelect={() => openRoomChat(value.id)} onManage={() => setManagedSettings({ id: value.id })} />)}</div>
               : <div className="c3-first-room"><span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>

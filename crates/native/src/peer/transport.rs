@@ -320,20 +320,29 @@ impl EventTarget {
     }
 }
 fn transport_codecs(local_input: bool, can_derive_h264: bool) -> str0m::format::CodecConfig {
-    let mut codecs = crate::media::h264_codecs().clone();
-    if !local_input && !can_derive_h264 {
+    let h264 = crate::media::h264_codecs();
+    let mut codecs = if local_input {
+        h264.clone()
+    } else {
         // A transit peer without conversion must receive the common format
         // before it can forward to a child that only negotiates that format.
         let baseline = RtpCodec::h264([0x42, 0xe0, 0x1f]);
-        codecs = str0m::format::CodecConfig::new_from_payload_params(
-            codecs
+        str0m::format::CodecConfig::new_from_payload_params(
+            h264
                 .params()
                 .iter()
-                .filter(|params| crate::media::compatible(&baseline, &codec(params).rtp_codec))
-                .copied()
+                .filter(|params| can_derive_h264 || crate::media::compatible(&baseline, &codec(params).rtp_codec))
+                .map(|params| {
+                    // Firefox can offer Opus on 109 when adding voice to bundled video.
+                    if params.resend() == Some(109.into()) {
+                        PayloadParams::new(params.pt(), Some(37.into()), params.spec())
+                    } else {
+                        *params
+                    }
+                })
                 .collect(),
-        );
-    }
+        )
+    };
     codecs.enable_vp8(!local_input);
     if !local_input {
         // This peer receives encoded Main-profile AUs. Its bounded relay parser
@@ -1742,6 +1751,11 @@ impl Transport {
             }
             for channel in e.channels.values_mut().filter(|c| c.id.is_none()) {
                 channel.id = Some(changes.add_channel_with_config(channel.config.clone()));
+            }
+            // Match the Browser's initial data offer. Agree on bundled RTP
+            // extension IDs before audio and video can be offered concurrently.
+            if !e.remote && !e.events.local() && !e.channels.is_empty() && e.outputs.is_empty() {
+                changes.add_media(MediaKind::Audio, Direction::Inactive, None, None, None);
             }
             for output in e.outputs.values_mut() {
                 if let Some(mid) = output.mid {
@@ -3218,9 +3232,11 @@ impl Engine {
                 if previous_path != selected {
                     self.send_since = stats.timestamp;
                     self.source_error = None;
-                    if let Some((_, local, _)) = selected {
+                    if let Some((_, local, remote)) = selected {
                         self.trace_pair(RtcPairEvent::SelectedPair {
                             ipv6: local.is_ipv6(),
+                            local_address: local,
+                            remote_address: remote,
                         });
                     }
                 }

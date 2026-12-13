@@ -64,7 +64,11 @@ async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
     let partial = settings_store.get("collectorError").is_some()
         || domain.as_ref().is_some_and(|site| site["storage"].get("collectorError").is_some())
         || writers.iter().any(|writer| writer.get("collectorError").is_some() || writer["session"]["partial"] == true);
-    local_snapshot(&app.config.data_root.join("diagnostics")).with_app_state(json!({
+    let directory = app.config.data_root.join("diagnostics");
+    let local_export = scope.is_none();
+    let snapshot = tokio::task::spawn_blocking(move || local_snapshot(&directory, local_export)).await
+        .unwrap_or_else(|_| diagnostics::snapshot().with_collector_error("previous-session", "collector stopped"));
+    snapshot.with_app_state(json!({
         "launch":if scope.is_none() || domain.is_some() {Some(launch)} else {None},
         "domain":domain,"settingsStore":settings_store,"nativeHosts":writers,"partial":partial
     }))
@@ -112,16 +116,20 @@ pub(super) async fn export_runtime(app: Arc<App>) -> anyhow::Result<std::path::P
 
 #[cfg(test)]
 pub(super) async fn export_to_directory(directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
-    let snapshot = local_snapshot(&directory);
+    let snapshot = local_snapshot(&directory, true);
     tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, ExportOptions::default())).await?
 }
 
-fn local_snapshot(directory: &std::path::Path) -> diagnostics::Snapshot {
-    let snapshot = diagnostics::snapshot();
-    match super::session_history::previous(directory) {
-        Ok(record) => snapshot.with_previous_session(record),
-        Err(error) => snapshot.with_collector_error("previous-session", &error.to_string()),
+fn local_snapshot(directory: &std::path::Path, local_export: bool) -> diagnostics::Snapshot {
+    let mut snapshot = diagnostics::snapshot();
+    for (index, record) in super::session_history::history(directory, local_export).enumerate() {
+        let slot = index + 1;
+        snapshot = match record {
+            Ok(bytes) => snapshot.with_session_at(slot, bytes),
+            Err(error) => snapshot.with_collector_error("previous-session", &format!("slot {slot}: {error}")),
+        };
     }
+    snapshot
 }
 
 fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf, options: ExportOptions) -> anyhow::Result<std::path::PathBuf> {

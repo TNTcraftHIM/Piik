@@ -750,7 +750,7 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["connected&picture-peer=friend", "Connected. Waiting for picture · Forwarded by Dora", "已连接，正在等待画面 · 由 Dora 转发", "connecting-p2p"],
       ["connected&picture-peer=site", "Connected. Waiting for picture · Server forwarding", "已连接，正在等待画面 · 服务器转发", "connecting-sfu"],
       ["slow", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
-      ["failed", "Picture delivery failed. Retrying.", "画面传输失败，正在重试。", "recovering"],
+      ["failed", "Couldn’t receive the shared screen.", "未能接收共享画面。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));

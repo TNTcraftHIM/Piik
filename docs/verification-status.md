@@ -7,6 +7,18 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Concurrent first media offers.** Two Chrome 160 sessions on the Demo
+  held their first voice and silent screen offers until both were pending.
+  Audio energy and rendered frames then grew on the original connection.
+  This used synthetic sources with the screen mixer unavailable. Local
+  Browser tests covered Chrome 160 and Firefox 155 in both roles and a
+  3.0.1 Chrome responder. An older initiator can still leave extension
+  IDs in conflict. Native and Chrome loopback checks included Native RTP
+  receipt but did not measure Native decoding. With the updated Native
+  offer, Firefox 155 renegotiated voice without a payload type collision.
+  There was no matching local ICE path in this fixture, so this last
+  result covers signaling only. [Open checks](./todo.md#30-maintenance)
+
 - **Launcher read authority.** At `c5a34298c`, the rebuilt Windows App rejects
   launcher state and bookmark reads without same-origin browser request metadata.
   Two focused HTTP lifecycle controls passed. Stock Chrome 160's normal launcher

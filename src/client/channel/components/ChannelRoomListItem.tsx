@@ -25,11 +25,12 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
   const id = useId();
   const state = channel.state;
   const voices = state?.voice.filter(voice => voice.roomId === room.id) ?? [];
-  const present = state && !ordering && can(room, "read") && room.available
+  const canListPeople = !ordering && can(room, "read") && room.available;
+  const present = state && canListPeople
     ? roomPeople(state, room.id, channel.profiles, channel) : [];
-  const duplicates = duplicateMemberNames(present);
+  const duplicates = peopleOpen && !overview ? duplicateMemberNames(present) : undefined;
   const shownFaces = Math.min(present.length, MAX_FACES);
-  const showPeople = !compact && present.length > 0;
+  const showPeople = !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
   const screens = state?.publications.filter(source => source.roomId === room.id && source.kind === "screen") ?? [];
   const watches = state?.watchActivities.filter(source => source.roomId === room.id) ?? [];
   const [over, setOver] = useState(false);
@@ -69,19 +70,20 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
         <Tooltip text={t("room.order.down", { name: room.name })}><button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === ordering.total - 1} aria-label={t("room.order.down", { name: room.name })}
           onClick={event => step(1, event.currentTarget)}><Glyph name="arrowDown" size={16} /></button></Tooltip></>}
         unread={roomHasUnread(room, channel.readByRoom[room.id])} unopened={unopened}
-        compact={compact} participantCount={compact ? present.length : undefined}
+        compact={compact} participantCount={(compact || overview) && state && canListPeople ? present.length : undefined}
         participantDisclosure={showPeople ? { open: peopleOpen, count: present.length, controls: id, onToggle: () => setPeopleOpen(value => !value) } : undefined}
-        peopleFaces={present.length > 0 ? <span className="c3-room-faces" aria-hidden="true">
+        peopleFaces={present.length > 0 || showPeople ? <span className="c3-room-faces" aria-hidden="true">
           {present.slice(0, shownFaces).map(person => <PawnSvg key={person.userId} centered color={participantColor(person.userId)}
             identity={person.userId} avatar={person.avatar} voice={person.voice && { microphone: person.voice.microphone }} />)}
-          {present.length > shownFaces && <span>+{present.length - shownFaces}</span>}
+          {!overview && present.length > shownFaces && <span>+{present.length - shownFaces}</span>}
         </span> : undefined}
         voice={voices.some(voice => voice.sessionId === channel.sessionId)} sourceCount={screens.length + watches.length}
         sharing={screens.some(source => channel.ownedScreens.has(source.id)) || watches.some(source => source.sessionId === channel.sessionId)}
         viewing={state && can(room, "read") && room.available ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
         onSelect={onSelect} onManage={onManage} />
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
-      {peopleOpen && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
+      {!present.length && <span>{t("room.item.presentCount", { count: "0" })}</span>}
+      {duplicates && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
         self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person} />)}
     </div>}
   </div>;

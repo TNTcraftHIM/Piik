@@ -13,7 +13,7 @@ html[data-piik-native-window="system"] .lr-app > main > .lr-site-bookmark-manage
 }
 html[data-piik-native-window="system"] .lr-site-bookmark-manager > header { display: none; }
 .lr-site-bookmark-manager > .lr-launcher-profile { padding: 10px var(--floating-inset); }
-.lr-site-launcher-return { padding: 14px var(--floating-inset) 0; }
+.lr-site-launcher-return { padding: 14px var(--floating-inset) 6px; }
 html[data-piik-native-window="system"] .lr-site-bookmark-body {
   display: block;
   overflow-y: auto;

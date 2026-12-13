@@ -48,7 +48,8 @@ If the room is offline, ask the host to bring it back online. If the [invitation
 If you’re both in the room but the picture won’t connect, try connecting Piik App on both the sharer’s and the viewer’s devices. This can help Piik establish a direct connection.
 
 - A green check beside **App** means you’re connected. An update arrow can appear in its place.
-- If you have Piik App, open it and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel). Otherwise, [download Piik App](https://piik.tv/#download) or, for a beta channel, ask the person who invited you for the matching build.
+- Open Piik App and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel).
+- [Download Piik App](https://piik.tv/#download). Choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
 
 If you’re already connected or staying in the browser, continue below. Select **Retry picture** if it appears.
 
@@ -474,10 +475,12 @@ and select **Export diagnostic report**. When a connected App responds, Piik inc
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
 
-For connection problems, turn on **Include network addresses** before exporting.
-Leave it off for other reports. The
-standard report already includes system and device details, codecs, errors, and
-what Piik was doing. Reports exclude credentials, chat, and file contents and stay
+After restarting the App, export a report from the launcher. It automatically
+includes recent App activity. Browser reports cover the current page only.
+
+**Hide network addresses** is on by default. The report keeps connection types,
+timing and errors. Turn it off to compare exact IP addresses, hostnames and
+ports. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.
 
 When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues), describe

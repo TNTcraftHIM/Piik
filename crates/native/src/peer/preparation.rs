@@ -950,11 +950,13 @@ impl Survey {
         if is_pool && !optional_pool {
             preparation.exchange.send(commands, UdpSignal::Ready {}).await?;
             checks.ready_sent = true;
+            preparation.exchange.step(PreparationStep::Ready);
         } else if is_search && !early {
             // No clock here: the peer's pool may itself be waiting for its sockets.
             ensure!(matches!(incoming.recv().await, Some(UdpSignal::Ready {})), "expected peer pool readiness");
             checks.ready_received = true;
             deadline = Some(Instant::now() + PHASE_BOUND);
+            preparation.exchange.step(PreparationStep::Ready);
         }
         let mut reads: FuturesUnordered<_> = sockets.iter().enumerate()
             .map(|(index, socket)| receive_owned(index, socket.clone())).collect();
@@ -1083,6 +1085,7 @@ impl Survey {
                         permit?.send(preparation.exchange.signal(UdpSignal::Ready {}));
                         checks.ready_sent = true;
                         next_send = Instant::now();
+                        preparation.exchange.step(PreparationStep::Ready);
                     },
                     _ = sleep_until((start + Duration::from_millis(round * 100)).into()),
                         if early_target.is_some() && requests_left > 0 => {
@@ -1143,10 +1146,14 @@ impl Survey {
                             checks.ready_received = true;
                             next_send = Instant::now();
                             deadline = Some(next_send + PHASE_BOUND);
+                            preparation.exchange.step(PreparationStep::Ready);
+                        } else {
+                            checks.peer_complete = Some(true);
                         }
                     },
                     Some((index, received)) = reads.next() => {
                         let (bytes, peer) = check_io!(received, Some(index));
+                        checks.datagrams_received += 1;
                         reads.push(receive_owned(index, sockets[index].clone()));
                         let SocketAddr::V4(peer) = peer else { continue; };
                         let exact_path = early && plan.observed_on_retained(index, peer);
@@ -1879,6 +1886,7 @@ pub(super) mod tests {
         let [pool, search] = complete(pool, search).await?;
         assert!(pool.checks.ready_sent && pool.checks.authenticated_reply);
         assert!(search.checks.ready_received && search.checks.authenticated_reply);
+        assert!(pool.checks.datagrams_received > 0 && search.checks.datagrams_received > 0);
         assert!(pool.checks.authenticated_request && search.checks.authenticated_request);
         assert_eq!((pool.checks.peer_complete, search.checks.peer_complete), (Some(true), Some(true)));
         assert_eq!((pool.checks.socket_count, search.checks.socket_count), (RANDOM_PORTS, 1));
@@ -2423,6 +2431,7 @@ pub(super) mod tests {
                 "pool_primed": 0,
                 "search_targets_sent": 0,
                 "checks_sent": 0,
+                "datagrams_received": 0,
                 "authenticated_request": false,
                 "authenticated_reply": false,
                 "peer_complete": null,

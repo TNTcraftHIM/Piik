@@ -32,28 +32,31 @@
 .c3-first-room { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: min(100%, 440px); margin: auto; padding-block: 24px; }
 .c3-first-room h2 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; }
 .c3-first-room p { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
-.c3-overview-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); align-items: start; gap: 16px; }
-.c3-overview-rooms .c3-room-faces > .lr-person { width: 28px; height: 28px; }
-.c3-overview-rooms .c3-room-activity > svg { width: 18px; height: 18px; }
-.c3-overview-rooms .c3-room-list-item > .c3-room-item { border: 1px solid var(--line); border-radius: var(--c3-surface-radius); padding: 12px; }
-.c3-site-overview:has(.c3-overview-enter) { flex: 1; display: flex; scrollbar-gutter: stable both-edges; }
-.c3-overview-rooms:has(.c3-overview-enter) {
-  display: flex; flex-wrap: wrap; justify-content: center; align-items: start; align-content: start; width: 100%;
-  > .c3-room-list-item { flex: 0 1 320px; min-width: 0; }
+.c3-site-overview:has(.c3-overview-rooms) { flex: 1; scrollbar-gutter: stable both-edges; }
+.c3-overview-rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+  > .c3-room-list-item { min-width: 0; }
+  > .c3-room-list-item:only-child { width: min(100%, 360px); justify-self: center; }
   .c3-room-list-item > .c3-room-item {
-    grid-template-columns: 32px minmax(0, 1fr) 32px; grid-template-rows: 1fr;
-    padding: 20px 12px; background: var(--surface-frame);
+    grid-template-columns: 32px minmax(0, 1fr) var(--room-line);
+    grid-template-rows: max(32px, var(--room-line)) 1fr;
+    gap: 12px; height: 100%; padding: 16px;
+    border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--surface-frame);
   }
   .c3-room-item:is(:hover, :focus-within) { border-color: var(--action); }
-  .c3-room-list-item > .c3-room-item > .c3-room-label { grid-column: 2; }
-  .c3-room-list-item .c3-room-link.lr-btn { display: flex; flex-direction: column; gap: 12px; color: var(--ink); }
-  .c3-room-link > :is(strong, .c3-room-activity) { max-width: 100%; padding-inline-start: 0; }
-  .c3-room-link strong { font-size: var(--type-title-size); line-height: var(--type-title-line); }
-  .c3-room-manage { grid-column: 3; align-self: start; }
-  .c3-room-lead { justify-content: center; }
-  .c3-room-activity { display: flex; min-height: 28px; flex-wrap: wrap; justify-content: center; }
+  .c3-room-list-item > .c3-room-item > .c3-room-label { grid-column: 1 / -1; }
+  .c3-room-list-item .c3-room-link.lr-btn { gap: 12px; color: var(--ink); }
+  .c3-room-link > strong { padding-inline-start: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+  .c3-room-manage { grid-column: 3; align-self: center; }
+  .c3-room-link > .c3-room-activity {
+    grid-column: 1 / -1; min-height: 28px; padding-inline-start: 0; gap: 8px; flex-wrap: wrap;
+  }
+  .c3-room-faces { --face-size: 26px; }
+  .c3-room-count { font-variant-numeric: tabular-nums; }
+  .c3-overview-enter { margin-inline-start: auto; color: var(--action); font-size: var(--type-label-size); }
 }
-.c3-overview-enter { display: inline-flex; align-items: center; gap: 6px; color: var(--action); font-size: var(--type-label-size); }
 .c3-site-identity .lr-leds-label { display: none; }
 .c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
 .c3-room-list-heading { flex: none; }
@@ -187,7 +190,8 @@
 .c3-person-hide-control { display: grid; gap: 4px; justify-items: end; min-width: 0; }
 .c3-person-hide-control:has(> .c3-settings-error) { width: 100%; }
 .c3-person strong { display: flex; align-items: baseline; gap: 6px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-person small { display: block; margin-top: 3px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+:is(.c3-person, .lr-quick-reactions-heading) { --person-role-gap: 3px; }
+.c3-person small { display: block; margin-top: var(--person-role-gap); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-you { flex: none; font-weight: var(--type-weight-regular); color: var(--muted); }
 .c3-user.is-offline .c3-person-identity > svg, .c3-user.is-offline .c3-avatar-preview > svg { opacity: .5; }
 /* Collapsing navigation is a layout preference, not a change of activity. */
@@ -629,6 +633,11 @@
 /* The divider separates the room's tools from the channel's; with no room tool there is nothing to separate. */
 [data-layout="living"] .c3-site-bar:not(:has(.c3-room-tools button)) .c3-global-tools::before { content: none; }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
+
+/* The divider follows the side panel. App and More stay together at the end. */
+[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-bar:has(.c3-room-tools button) .c3-global-tools {
+  min-inline-size: var(--room-companion);
+}
 
 /* Keep room identity and site actions together until the name needs a line of its own. */
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {

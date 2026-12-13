@@ -672,6 +672,136 @@ fn watch_byte_source_and_mode_cross_the_real_room_projection() {
 }
 
 #[test]
+fn provider_lost_before_first_admission_does_not_strand_room_requests() {
+    use piik_core::wire::Request;
+    #[derive(Debug)]
+    enum Case { Start, Select, OnVoice, FailBeforeRetry, FailAfterRetry }
+    use Case::*;
+    for case in [Start, Select, OnVoice, FailBeforeRetry, FailAfterRetry] {
+        let with_start = matches!(case, Start);
+        let shared_pair = !matches!(case, Start | Select);
+        let (mut net, owner, viewer, room) = setup();
+        let app = Uuid::new_v4();
+        net.command(app, json!({"type":"join","name":"App","ownerKey":"owner"}));
+        let provider = net.authority.session_for_connection(app).unwrap();
+        let activity = Uuid::new_v4();
+        if shared_pair {
+            // A new video can use a connection that already carries a call.
+            for socket in [app, viewer] {
+                net.command(socket, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}));
+            }
+            let pair = net.state(viewer).pairs.iter().find(|p| p.peer_id == provider).unwrap().id;
+            for socket in [app, viewer] {
+                net.command(socket, json!({"type":"link_state","pairId":pair,"state":"connected"}));
+            }
+        }
+        let mut request = start(&room, activity);
+        if !with_start {
+            ready(net.command_at(owner, request, 1000), 1000);
+            ready(net.command_at(viewer, json!({"type":"join_watch","roomId":room,"id":activity,"mode":"peer"}), 1100), 1100);
+            request = json!({"type":"set_watch_byte_source","roomId":room,"id":activity,"requestId":"source"});
+        }
+        request["byteSource"] = json!({"sessionId":provider,"resourceId":Uuid::new_v4(),"format":"file"});
+        let issued = net.authority.handle(owner, Request::parse(&request.to_string()).unwrap(), 2000);
+        let input = issued.events.into_iter().find_map(|(_, e)| match e {
+            Event::HostInput { input, .. } => Some(input), _ => None,
+        }).unwrap();
+        let output = net.host_turn(&room, input);
+        assert!(output.projection.watch_activities[0].byte_source.is_some());
+        assert_eq!(output.projection.views.values().any(|v|
+            v.watch_bytes.iter().any(|p| p.upstream == Some(provider))), shared_pair);
+        let covering = net.authority.disconnect(app, 2001);
+        let early = net.command_at(owner, json!({"type":"host_output","roomId":room,"output":output}), 2002);
+        let settled = net.deliver(covering);
+        let browse = net.command_at(viewer, json!({"type":"browse","roomId":room,"active":true,"requestId":"browse"}), 2003);
+        let events = early.events.iter().chain(&settled.events).chain(&browse.events);
+        for (_, event) in events.clone() {
+            if let Event::Error { code, .. } = event { panic!("shared pair {shared_pair}: {code}"); }
+        }
+        assert!(net.state(viewer).watch_activities.iter().all(|a| a.byte_source.is_none()));
+        assert!(net.state(viewer).watch_bytes.is_empty());
+        assert_eq!(events.clone().filter(|(target, event)| *target == owner && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Unknown, .. } if request_id == request["requestId"].as_str().unwrap())).count(), 1);
+        assert!(browse.events.iter().any(|(target, event)| *target == viewer && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "browse")));
+        let resumed = Uuid::new_v4();
+        net.command_at(resumed, json!({"type":"join","name":"App","ownerKey":"owner","sessionId":provider}), 2004);
+        assert_eq!(net.authority.current_connection(provider), Some(resumed));
+        assert!(net.state(viewer).watch_activities.iter().all(|a| a.byte_source.is_none()));
+        if with_start {
+            let mut conflict = request.clone();
+            conflict["source"]["url"] = json!("https://example.com/different.mp4");
+            error(net.command(owner, conflict), "watch_identity_conflict");
+            assert!(net.state(viewer).watch_activities[0].byte_source.is_none());
+            // Retrying StartWatch preserves the existing settings, even after the App returns.
+            net.command(owner, request.clone());
+            assert!(net.state(viewer).watch_activities[0].byte_source.is_none());
+            // A real stop followed by a fresh start is not a retry. Queue both
+            // outputs behind a scope change so the writer's next Sync covers them.
+            let other = Uuid::new_v4();
+            net.command(other, json!({"type":"join","name":"Other"}));
+            let mut inputs = Vec::new();
+            for (socket, command) in [
+                (owner, json!({"type":"stop_watch","roomId":room,"id":activity,"requestId":"stop"})),
+                (owner, request.clone()),
+                (other, json!({"type":"leave"})),
+            ] {
+                inputs.extend(net.authority.handle(socket, Request::parse(&command.to_string()).unwrap(), 2006).events);
+            }
+            let result = net.deliver(piik_core::Effects { events: inputs, ..Default::default() });
+            assert_eq!(serde_json::to_value(&net.state(viewer).watch_activities[0].byte_source).unwrap(), request["byteSource"]);
+            ready(result, 2006);
+        } else {
+            assert_eq!(net.state(viewer).watch_subscriptions[0].id, activity);
+            let provider_pair = |net: &RoomNetwork| net.state(viewer).pairs.iter()
+                .find(|p| p.peer_id == provider).unwrap().id;
+            let fail = |net: &mut RoomNetwork| {
+                let pair = provider_pair(net);
+                net.command_at(viewer, json!({"type":"link_state","pairId":pair,"state":"failed"}), 2005);
+            };
+            if matches!(case, FailBeforeRetry) {
+                fail(&mut net);
+            }
+            let retry = net.command_at(owner, request.clone(), 2005);
+            for (_, event) in &retry.events {
+                if let Event::Error { code, .. } = event { panic!("retry {case:?}: {code}"); }
+            }
+            assert_eq!(retry.events.iter().filter(|(target, event)| *target == owner && matches!(event,
+                Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "source")).count(), 1);
+            assert_eq!(serde_json::to_value(&net.state(viewer).watch_activities[0].byte_source).unwrap(), request["byteSource"]);
+            if shared_pair {
+                if matches!(case, FailAfterRetry) {
+                    fail(&mut net);
+                }
+                let next = net.command_at(viewer, json!({"type":"browse","roomId":room,"active":true,"requestId":"next"}), 2006);
+                assert_eq!(next.events.iter().filter(|(target, event)| *target == viewer && matches!(event,
+                    Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "next")).count(), 1, "{case:?}");
+                assert!(net.state(viewer).watch_bytes[0].upstream.is_none());
+                if matches!(case, FailAfterRetry) {
+                    // A stale direct assignment at the writer would keep a working relay idle.
+                    let relay = net.authority.session_for_connection(owner).unwrap();
+                    net.command_at(owner, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}), 2007);
+                    for end in [viewer, resumed] {
+                        let id = net.state(end).pairs.iter().find(|p| p.peer_id == relay).expect("relay leg").id;
+                        for socket in [owner, end] {
+                            net.command_at(socket, json!({"type":"link_state","pairId":id,"state":"connected"}), 2008);
+                        }
+                    }
+                    assert_eq!(net.state(viewer).watch_bytes[0].upstream, Some(relay), "use confirmed relay");
+                    continue;
+                }
+                let pair = provider_pair(&net);
+                for socket in [viewer, resumed] {
+                    let state = net.command_at(socket, json!({"type":"link_state","pairId":pair,"state":"connected"}), 2007);
+                    assert!(!state.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })));
+                }
+                assert_eq!(net.state(viewer).watch_bytes[0].upstream, Some(provider));
+            }
+        }
+    }
+}
+
+#[test]
 fn offline_provider_keeps_only_its_previously_admitted_source() {
     let (mut net, owner, viewer, room) = setup();
     let provider = Uuid::new_v4();

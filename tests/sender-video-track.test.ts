@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../src/client/media/sender-video-track";
 import { applyVideoCaptureProfile, configureVideoSender, QUALITY_PROFILES } from "../src/client/media/quality";
 import { captureMetrics } from "../src/client/webrtc/stats";
+import { preferredVideoCodecForTrack } from "../src/client/webrtc/video-codec-preflight";
 
 class Track extends EventTarget {
   readonly kind = "video";
@@ -51,6 +52,34 @@ function clone(source: Track, onEnded = vi.fn(), hint = "motion") {
 }
 
 describe("sender display-frame ownership", () => {
+  it.each(["cancel", "input failure"])("isolates the codec probe and releases both tracks on %s", async reason => {
+    const p = platform(), source = new Track(), abort = new AbortController();
+    const attach = vi.fn(() => ({ setCodecPreferences() {} })), close = vi.fn();
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", sdpFmtpLine: "packetization-mode=1" }] }) });
+    vi.stubGlobal("RTCPeerConnection", class {
+      addTransceiver = attach;
+      close = close;
+      createOffer() { return new Promise<RTCSessionDescriptionInit>(() => {}); }
+    });
+    const selecting = preferredVideoCodecForTrack(asTrack(source), abort.signal, "detail");
+    await flush();
+    if (reason === "cancel") {
+      abort.abort();
+      await expect(selecting).rejects.toMatchObject({ name: "AbortError" });
+      expect(p.cancel).toHaveBeenCalledOnce();
+    } else {
+      p.frames().error(new Error("capture ended"));
+      await expect(selecting).resolves.toBe("vp8");
+    }
+    const output = p.Generator.instances[0]!;
+    expect(attach).toHaveBeenCalledExactlyOnceWith(output, { direction: "sendonly" });
+    expect(output.contentHint).toBe("detail");
+    expect(output.readyState).toBe("ended");
+    expect(source.clone.mock.results[0]!.value.readyState).toBe("ended");
+    expect(source.readyState).toBe("live");
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
   it("cancels the processor when a sender retires during initial capture constraints", async () => {
     const p = platform(), source = new Track(), input = new Track(), ended = vi.fn();
     let finish!: () => void;

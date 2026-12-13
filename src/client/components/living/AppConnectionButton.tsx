@@ -11,7 +11,7 @@ import { LoadingStatus } from "./WaitingStatus";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { androidAppIntent, hasAndroidPickerHandoff } from "../../native/activation";
 import type { AppDiscovery } from "../../native/discovery";
-import { webRelease, webVersion, type AppReleaseIdentity } from "../../lib/release-update";
+import { webRelease, type AppReleaseIdentity } from "../../lib/release-update";
 import { useReleaseUpdate } from "../../lib/use-release-update";
 import { AppReleaseNotice } from "./AppReleaseNotice";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
@@ -343,7 +343,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       }} disabled={!available}>
       <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
-      <span className="lr-cap">{ready ? "App" : action}</span>
+      <span className="lr-cap">{ready || (inApp && !approval) ? "App" : action}</span>
     </button>
   </Tooltip>
     {ready && managementURL && !inApp && <Tooltip text={t("client.sites.title")} place="below">
@@ -384,17 +384,16 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         {(state === "discovering" || state === "unavailable") && !inApp && wakeURL && <a className="lr-btn" href={wakeURL} onClick={event => { event.preventDefault(); void connect(true); }}>
           <Glyph name="window" size={16} /><span>{t("client.connect.wakeApp")}</span>
         </a>}
+        {openInClient && <OpenInClient
+          discovery={discovery} targetURL={targetURL} active={helpOpen} disabled={busy} onIssue={setNavigationIssue}
+          onOpen={state === "discovering" ? retireDiscovery : undefined} />}
       </div>
-      {openInClient && <OpenInClient
-        discovery={discovery} targetURL={targetURL} active={helpOpen} disabled={busy} onIssue={setNavigationIssue}
-        onOpen={state === "discovering" ? retireDiscovery : undefined} />}
       {navigationMessage && navigationMessage !== diagnosis?.message && <p role="status">{t(navigationMessage)}</p>}
       {helpOpen && helpDiagnosis && <ChannelDiagnosisHelp diagnosis={helpDiagnosis} />}
-      {state === "unavailable" && !verifiedAppSeen.current && canSuggestApp() && <p className="lr-app-connect-install">
-        {webRelease ? <a href={webRelease} target="_blank" rel="noopener noreferrer">{t("client.connect.download", { version: webVersion })}</a>
-          : t("client.connect.previewApp")}
+      {(state === "app-update" || (state === "unavailable" && !verifiedAppSeen.current)) && canSuggestApp() && <p className="lr-app-connect-install">
+        <a href={webRelease ?? "https://piik.tv/#download"} target="_blank" rel="noopener noreferrer">{t("client.connect.download")}</a>
       </p>}
-      {state !== "ready" && <p className="lr-app-connect-optional">{t("client.connect.browserHint")}</p>}
+      {failed && !inApp && <p className="lr-app-connect-optional">{t("client.connect.browserHint")}</p>}
     </div>
   </>;
 }

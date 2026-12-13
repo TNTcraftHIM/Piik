@@ -463,12 +463,7 @@ impl Authority {
                     if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
                         // Full snapshots carry the history head for every reader, even outside the room.
                         self.publish_input_states(&mut effects);
-                        self.broadcast_state(|channel, session| {
-                            matches!(session.snapshot_form, SnapshotForm::Full)
-                                && channel.remote[&room_id].projection()
-                                    .and_then(|room| room.views.get(&session.id))
-                                    .is_some_and(RoomRecipient::reads)
-                        }, &mut effects);
+                        self.broadcast_readers(&room_id, &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -741,7 +736,7 @@ impl Authority {
                 .identity
                 .disconnect(session_id, connection, now);
             self.channel.reconcile(now);
-            self.sync_hosts(&mut effects, HostSync::Endpoint(session_id), false, now);
+            self.sync_hosts(&mut effects, HostSync::ConnectionRetired(session_id), false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -836,10 +831,13 @@ impl Authority {
             now,
         ) {
             Ok(admitted) => {
-                if let Some(old) = admitted.replaced_connection {
-                    effects.close.push(old);
-                }
                 let session_id = admitted.session_id;
+                let cause = if let Some(old) = admitted.replaced_connection {
+                    effects.close.push(old);
+                    HostSync::ConnectionRetired(session_id)
+                } else {
+                    HostSync::Endpoint(session_id)
+                };
                 let user_id = self.channel.identity.sessions[&session_id].user_id;
                 effects.checkpoint = before.map(|rollback| Checkpoint::User(user_id, rollback));
                 let welcome = match snapshot_form {
@@ -861,7 +859,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.invalidate_projection, now);
+                self.sync_hosts(effects, cause, admitted.invalidate_projection, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -933,6 +931,7 @@ impl Authority {
             self.publish_input_states(effects);
             match accepted.state_change {
                 channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
+                channel::HostStateChange::Readers => self.broadcast_readers(room_id, effects),
                 channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
                     matches!(session.snapshot_form, SnapshotForm::Full)
                         && channel.remote[room_id].projection().is_some_and(|room|
@@ -971,6 +970,15 @@ impl Authority {
     fn broadcast(&mut self, except: Option<Uuid>, effects: &mut Effects) {
         self.publish_input_states(effects);
         self.broadcast_state(|_, session| Some(session.id) != except, effects);
+    }
+
+    fn broadcast_readers(&mut self, room_id: &str, effects: &mut Effects) {
+        self.broadcast_state(|channel, session| {
+            matches!(session.snapshot_form, SnapshotForm::Full)
+                && channel.remote[room_id].projection()
+                    .and_then(|room| room.views.get(&session.id))
+                    .is_some_and(RoomRecipient::reads)
+        }, effects);
     }
 
     fn broadcast_state(&mut self, include: impl Fn(&Channel, &identity::Session) -> bool, effects: &mut Effects) {

@@ -605,17 +605,19 @@ and Android. Restarting the service in the same process preserves it. Choose
 The terminal also provides App export. The ZIP includes build metadata, recent
 events and the latest stages of up to 256 connection pairs.
 
-Desktop Apps keep a checkpoint under the profile's `diagnostics` directory.
+The App keeps session checkpoints under the profile's `diagnostics` directory.
 It contains the build, start time and most recent 128 connection stages, capture
 configuration changes, capture catalog failures, encoder process exit codes,
 page/control retirements and sanitized warning/error causes with their source locations.
 Updates run once a second when these facts change. Each checkpoint fits in
 128 KiB; older entries are trimmed with an explicit count while the retained
-WebView exit and latest failure remain. Clean shutdown removes the current
-checkpoint only when no warning/error or WebView exit was recorded. The next
-start in the same profile rotates a retained checkpoint to `previous-session.json`
-and includes it in manual ZIP exports. A later retained session replaces it;
-exporting does not delete it. Changing `PIIK_APP_DATA_DIR` selects an
+WebView exit, latest failure, selected path and connection success remain.
+Clean runs with no relevant events are discarded. The next start rotates
+the checkpoint to `previous-session.json`, included by default in the ZIP.
+The local launcher and terminal automatically include up to nine previous
+runs. Linked exports retain the latest run only. The current and retained checkpoints total
+at most 1.25 MiB. Selected endpoint addresses stay local unless the user
+turns off **Hide network addresses**. Changing `PIIK_APP_DATA_DIR` selects an
 independent history: return to the original profile to export its record.
 The recorded outcome distinguishes a service or window error, an observed
 panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the

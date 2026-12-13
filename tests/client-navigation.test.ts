@@ -71,8 +71,9 @@ test("one click hands the original invitation to local confirmation without appr
   hooks.cleanups.splice(0).forEach(cleanup => cleanup());
   expect(page.popup.close).not.toHaveBeenCalled();
   // Subsequent opens have a real href, with the same visible action.
-  const link = page.render().props.children;
+  const link = page.render();
   expect(link.type).toBe("a");
+  expect(link.props.href).toBe(destination.href);
   expect(link.props.target).toBe("_blank");
   expect(page.onOpen).toHaveBeenCalledOnce();
   link.props.onClick();

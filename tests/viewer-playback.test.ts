@@ -235,7 +235,7 @@ describe("Screen delivery result", () => {
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
       onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
-    expect(failed).toContain("Picture delivery failed. Retrying.");
+    expect(failed).toContain(en["screen.deliveryRetry"]);
     expect(failed).toContain('aria-label="Trouble connecting?"');
     expect(failed).not.toContain("Connecting picture");
     expect(failed).toContain('aria-label="Stop watching Shared screen"');
@@ -253,10 +253,10 @@ describe("Screen delivery result", () => {
     const stream = { id: "retained", getAudioTracks: () => [] } as unknown as MediaStream;
     const retained = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, stream }] }));
     expect(retained).toContain("<video");
-    expect(retained).not.toContain("Picture delivery failed");
+    expect(retained).not.toContain(en["screen.deliveryRetry"]);
     expect(retained).toContain('aria-label="Stop watching Shared screen"');
     const paused = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, paused: true }] }));
-    expect(paused).not.toContain("Picture delivery failed");
+    expect(paused).not.toContain(en["screen.deliveryRetry"]);
     expect(paused).not.toMatch(helpEntry);
     const pausedWithStream = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, stream, paused: true }] }));
     expect(pausedWithStream).toContain(en["host.pauseNotice"]);

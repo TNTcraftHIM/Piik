@@ -9,19 +9,26 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### 3.0 maintenance
 
-- [ ] **Room communication under load.** Monitor invitation, creation and
-  voice alongside a running share. Separate server queue age, host response,
-  media negotiation and actual playback. Exercise a busy shared room on a
-  slow connection as well as independent private rooms. Preserve grants and
-  message order when reducing repeated work.
-- [ ] **Concurrent media setup.** Verify the first simultaneous audio-only
-  and video-only offers on an established data connection. Chromium can
-  reject conflicting RTP extension assignments. Recheck on mixed App and
-  Browser peers without removing congestion feedback.
-- [ ] **Distribution.** Verify the Linux ARM64 Server package and container
-  publication on the next complete build. Check all downloads against
-  the published manifest. Retry the mirror with the original artifacts
-  after its Git synchronization. Ending 2.x maintenance is not decided.
+- [ ] **Room communication under load.** Monitor creation, invitations and
+  voice during sharing. Include simultaneous private-room joins and changes
+  to access during a share. Separate server queue age, the lightweight host's
+  response and actual playback. Measure repeated member data within one
+  busy room before changing its delivery. Keep baseline clients, permission
+  changes, replies and empty-list clears working.
+- [ ] **Concurrent media setup.** Check WebKit on a device with WebRTC.
+  Verify two-way delivery on a connected Firefox and Native pair when
+  Firefox adds voice after a Native video offer. Record the initial offerer.
+  [Current coverage](./verification-status.md#current-evidence)
+- [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
+  release pages and in the website history. Reconcile the repository
+  descriptions with the public introduction. Ending 2.x maintenance is not decided.
+- [ ] **Recovery reports.** Check a restart after a normal call and after
+  a process exit on physical Android and Windows devices. Verify automatic
+  history inclusion and address redaction in the downloaded report.
+- [ ] **Room interface.** Check the first join, an open side panel, the App
+  prompt and the member card with long names, roles and active media.
+  Compare narrow layouts and desktop text scaling. Check the divider against
+  the panel edge when the App toolbar shows the full authorization action.
 
 ### Engineering and delivery
 
@@ -267,6 +274,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Windows process exit.** Retest the corrected child-output reads with
   physical capture on the reporting setup. If the exit recurs, restart and
   export the previous session to identify its last recorded failure.
+  For the reported AMD setup, distinguish opening the window list and
+  generating thumbnails from selecting a source and starting capture.
   The overnight sharing failure is a separate
   report: identify which live resource stopped.
 - [ ] **iOS synchronized playback.** Verify ManagedMediaSource admission on the
@@ -288,7 +297,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
   after explicit certificate confirmation, including the Native connection.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
-  on the affected network.
+  on the affected network. For error 1033 after sharing starts, correlate
+  the connector's last registration and exit with capture and room state.
   Field-test the shared creation retry backoff and establish the cause of
   frequent Quick Tunnel HTTP 429s on the reporting networks.
   Prepare matching final 2.x packages for the next maintenance release, including
@@ -646,22 +656,44 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Non-blocking interface refinement
 
+- [ ] **Browser tab icon.** During the interface review after 3.0.2,
+  compare the current icon with transparent versions of the mascot with
+  and without feet. Review actual tab sizes in light and dark themes with
+  the owner before switching.
 - [ ] **Announcements and pinned messages.** Support more than one pin
   without crowding the conversation. Distinguish a channel announcement
   from a room pin, including who may post, dismiss or remove it.
+- [ ] **Public notices and private feedback.** Evaluate a hosted room where
+  only designated moderators publish announcements. A visitor and those
+  moderators can read and reply to the visitor's feedback. State the audience
+  before sending. Enforce it in live delivery, history, quotes, attachments,
+  reactions and notifications. Keep visitor media publishing off. Check
+  moderation access, revocation and retention before a public trial.
 - [ ] **Member discovery and actions.** Search the permitted member directory
   beyond the loaded page. Use the same visibility rules for results, mentions
   and profiles. Specify when an avatar opens a profile, a larger picture, or
   interactions in chat, lists and on the couch. Separate self edits and common
   actions from room and channel moderation. Before offering removal, identify
   the affected person and scope and distinguish it from hiding an offline row.
-- [ ] **Channel navigation.** Check that Windows users can find the launcher
-  from a friend's channel and can tell which activities end when leaving.
-  Test with an active voice call and a room hosted by the App.
+- [ ] **Channel navigation.** Give App users a visible way back to the
+  launcher after choosing the wrong channel, including while a connection
+  stalls. Keep the channel's room overview distinct from the App's home.
+  Test expired temporary links separately from saved channels. Distinguish
+  closing the window, staying in the tray, returning to the launcher and
+  quitting the App.
+  Test with an active voice call and a room hosted by the App. Include an
+  already open channel-details window and Windows text scaling.
+- [ ] **Navigation and panels.** Review the behavior of invitations, connection
+  details, member lists and the App menu together. Check how users find the
+  online list after closing it. Compare a right-edge member control paired
+  with visible online status to the current header trigger. Check where each
+  action opens, how to switch tasks and where focus returns. Compare keyboard
+  and touch with a narrow window.
 - [ ] **Demo lifetime.** Decide when a guest-created room should expire after
   its host leaves. Keep transient reconnects distinct from leaving, and check
-  what guest profiles are visible outside shared rooms. Channel records and
-  invitations are not disposable file cache.
+  what guest profiles are visible outside shared rooms. Track the size of
+  profiles, avatars, room metadata and server-hosted media separately. Keep
+  historical attribution and live grants intact when reclaiming unused data.
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.

@@ -62,6 +62,7 @@ pub(crate) enum ConversationDelivery {
 pub(crate) enum HostStateChange {
     #[default]
     None,
+    Readers,
     ServiceRelay,
     All,
 }
@@ -80,6 +81,7 @@ pub(crate) struct HostAcceptance {
 pub(crate) enum HostSync {
     All,
     Endpoint(Uuid),
+    ConnectionRetired(Uuid),
     Retired,
 }
 
@@ -102,7 +104,7 @@ fn valid_byte_tree(
     branches: &BTreeMap<Uuid, ByteBranch<'_>>,
     path: crate::routes::ActivityPath,
     helpers: &BTreeMap<Uuid, Uuid>,
-    admitted: impl Fn(Uuid, Uuid) -> bool,
+    mut admitted: impl FnMut(Uuid, Uuid) -> bool,
 ) -> bool {
     let source = branches.values().next().and_then(|branch| branch.source);
     let receivers = branches.iter().filter_map(|(&id, branch)| branch.receiving.then_some(id)).collect();
@@ -174,7 +176,11 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
 }
 
 impl crate::host::RoomProjection {
-    pub(crate) fn byte_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+    pub(crate) fn route_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+        self.flows.iter().map(|flow| pair(flow.sender, flow.receiver)).chain(self.byte_pairs())
+    }
+
+    fn byte_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.views.iter().flat_map(|(&session, view)| {
             view.files
                 .iter()
@@ -594,15 +600,19 @@ impl Channel {
     }
 
     pub(crate) fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
-        self.identity.sessions.remove(&session_id);
+        let removed = self.identity.sessions.remove(&session_id).expect("retiring an admitted session");
+        let mut unlinked = removed.helper_session_id.is_some();
         for session in self.identity.sessions.values_mut() {
-            if session.helper_session_id == Some(session_id) { session.helper_session_id = None; }
+            if session.helper_session_id == Some(session_id) {
+                session.helper_session_id = None;
+                unlinked = true;
+            }
         }
         self.remote
             .retain(|_, room| !room.reserved_by(session_id));
         let mut replies = Vec::new();
         for remote in self.remote.values_mut() {
-            replies.extend(remote.retire_session(session_id));
+            replies.extend(remote.retire_session(session_id, unlinked.then_some(removed.user_id)));
         }
         replies
     }
@@ -1426,18 +1436,15 @@ impl Channel {
     }
 
     pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
-        let disconnected = match cause {
-            HostSync::Endpoint(id) if self.identity.sessions[&id].connection.is_none() => Some(id),
-            _ => None,
-        };
         let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
             if !Self::host_online(&self.identity, room) { return false; }
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
-                HostSync::Endpoint(id) => {
+                HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) => {
                     let endpoint = &self.identity.sessions[&id];
                     room.writer_tracks(id, endpoint.user_id, self.service_transit)
+                        || room.binding().is_some_and(|b| b.pending_member(endpoint.user_id))
                         || endpoint.helper_session_id.is_some_and(|app|
                             room.writer_tracks(app, endpoint.user_id, self.service_transit))
                 }
@@ -1447,15 +1454,11 @@ impl Channel {
         ids.into_iter()
             .filter_map(|id| {
                 let event = self.host_input(&id, HostAction::Sync, now).ok()?;
-                // A pending request could have planned a new lease on a pair
-                // that lost its proof when this participant disconnected.
-                let room = &self.remote[&id];
-                if invalidate_projection || disconnected.is_some_and(|peer|
-                    room.binding().is_some_and(Binding::request_pending)
-                        && room.planning_sessions(self.service_transit, None).contains(&peer))
-                {
-                    let binding = self.remote.get_mut(&id).unwrap().binding_mut().unwrap();
+                let binding = self.remote.get_mut(&id).unwrap().binding_mut().unwrap();
+                if invalidate_projection {
                     binding.invalidate_scope();
+                } else if let HostSync::ConnectionRetired(peer) = cause {
+                    binding.cover_connection_loss(peer);
                 }
                 Some(event)
             })
@@ -1517,7 +1520,7 @@ impl Channel {
         id: &str,
         session: Uuid,
         connection: Uuid,
-        output: HostOutput,
+        mut output: HostOutput,
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
@@ -1541,6 +1544,7 @@ impl Channel {
         let projection = &output.projection;
         let room = &self.remote[id];
         if !binding.routes_covered_by(output.revision)
+            || binding.lost_confirmation(output.revision, projection, &self.transports, &self.identity)
             || binding.predates_departure(output.revision)
                 && projection.views.keys().chain(&projection.relay_session_ids)
                     .any(|s| !self.identity.sessions.contains_key(s))
@@ -1602,6 +1606,7 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         let mut watch_ids = BTreeSet::new();
+        let mut unadmitted = BTreeMap::new();
         for activity in &projection.watch_activities {
             let viewers: BTreeSet<_> = activity.viewers.iter().map(|viewer| viewer.session_id).collect();
             let subscribed: BTreeSet<_> = projection
@@ -1640,10 +1645,20 @@ impl Channel {
                             && previous.byte_source.as_ref() == Some(source)
                     })
                 });
-                if !endpoints.get(&source.session_id).is_some_and(|endpoint| {
-                    endpoint.can_use_peer_transport && endpoint.member.user_id == activity.user_id && (endpoint.connected || retained)
-                }) || !participant(&source.session_id) {
+                let provider = endpoints.get(&source.session_id).ok_or("invalid_room_projection")?;
+                if !provider.can_use_peer_transport || provider.member.user_id != activity.user_id || !participant(&source.session_id) {
                     return Err("invalid_room_projection");
+                }
+                if !retained && (!provider.connected || !binding.unadmitted.is_empty()) {
+                    let key = (activity.session_id, source.clone());
+                    let pending = binding.unadmitted.get(&activity.id) == Some(&key);
+                    let selected = binding.selected_source(&output, activity.session_id, activity.id, source);
+                    if !provider.connected && !selected && !pending {
+                        return Err("invalid_room_projection");
+                    }
+                    if !provider.connected || pending && !selected {
+                        unadmitted.insert(activity.id, key);
+                    }
                 }
             }
         }
@@ -1825,21 +1840,24 @@ impl Channel {
                 return Err("invalid_room_projection");
             }
         }
+        let mut stale_watch_edges = BTreeSet::new();
         for (activity, tree) in &watch_trees {
+            // Keep validating the tree's shape. A discarded source grants no
+            // route, so it cannot require a still-live link to settle its reply.
+            let discarded = unadmitted.contains_key(activity);
             if !valid_byte_tree(tree, policy.files.path(service), &local_helpers, |parent, child| {
+                if discarded { return true; }
                 let (confirmed_or_retired, admitted) = current_pair(parent, child);
-                confirmed_or_retired
-                    || admitted
-                        && previous_view(child).is_some_and(|v| {
-                            v.watch_bytes.iter().any(|old| {
-                                old.activity_id == *activity
-                                    && old.upstream == Some(parent)
-                                    && projection.watch_activities.iter().any(|a| {
-                                        a.id == *activity
-                                            && a.byte_source.as_ref() == Some(&old.source)
-                                    })
-                            })
-                        })
+                if confirmed_or_retired { return true; }
+                if admitted && previous_view(child).is_some_and(|v| v.watch_bytes.iter().any(|old| {
+                    old.activity_id == *activity && old.upstream == Some(parent)
+                        && projection.watch_activities.iter().any(|a|
+                            a.id == *activity && a.byte_source.as_ref() == Some(&old.source))
+                })) { return true; }
+                // The writer's tree can outlive a link the channel never granted
+                // to this activity. Keep the demand, but publish no route until confirmed.
+                stale_watch_edges.insert((*activity, parent, child));
+                true
             }) {
                 return Err("invalid_room_projection");
             }
@@ -1919,29 +1937,67 @@ impl Channel {
         if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
             return Err("invalid_room_projection");
         }
-        // A restored writer first sees the creator. Its own grant list tells us
-        // which other online sessions to supply on the next turn.
-        let scoped = self.room_scoped_presence() && room.hidden_private();
-        let refresh_members = scoped && {
+        // The creation policy can change while a creator-only turn is in flight.
+        // Restore missing sessions from the writer's grants, not today's policy.
+        let hidden_private = room.hidden_private();
+        let refresh_members = hidden_private && {
             let grants = projection.views.get(&session).and_then(|v| v.members.as_deref());
-            !projection.summary.hidden || projection.summary.access != RoomAccess::Private
-                || grants != room.writer_grants() && grants.is_some_and(|users|
+            if !projection.summary.hidden || projection.summary.access != RoomAccess::Private {
+                self.identity.sessions.keys().any(|id| !projection.views.contains_key(id))
+            } else {
+                grants != room.writer_grants() && grants.is_some_and(|users|
                     self.identity.sessions.values().any(|s|
                         !projection.views.contains_key(&s.id) && users.contains(&s.user_id)))
+            }
         };
         let restoring_routes = !binding.routes_current();
+        // Keep the rest of the writer's turn, but never project an unadmitted
+        // source or any branch of its byte tree.
+        if !unadmitted.is_empty() {
+            for view in output.projection.views.values_mut() {
+                view.watch_bytes.retain(|plan| !unadmitted.contains_key(&plan.activity_id));
+            }
+            for activity in &mut output.projection.watch_activities {
+                if unadmitted.contains_key(&activity.id) { activity.byte_source = None; }
+            }
+        }
+        let detached = output.projection.retire_watch_edges(&stale_watch_edges);
+        if !unadmitted.is_empty() || !stale_watch_edges.is_empty() {
+            output.projection.retain_waiting_frontiers(policy, service);
+        }
         let room = self.remote.get_mut(id).unwrap();
+        room.binding_mut().unwrap().unadmitted = unadmitted;
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        let unchanged_projection = room.apply_output(output.revision, output.projection, scoped.then_some(&self.identity));
-        // A room can project a lease after another activity exhausted this edge.
+        let previous = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
+        // Voice is visible to every reader, including people who are not in the call.
+        // Compare the rest of the projection as a whole so new fields default to a full update.
+        let mut change = HostStateChange::All;
+        if let Some(mut previous) = previous {
+            let next = room.projection().unwrap();
+            let voice_changed = previous.voice != next.voice;
+            if voice_changed { previous.voice.clone_from(&next.voice); }
+            if previous == *next {
+                change = if voice_changed { HostStateChange::Readers }
+                    else if restoring_routes { HostStateChange::ServiceRelay }
+                    else { HostStateChange::None };
+            }
+        }
         let mut invalidated = false;
+        let binding = room.binding_mut().unwrap();
+        for edge in detached {
+            if !binding.pair_failed(edge) {
+                binding.retire_pair(edge);
+                invalidated = true;
+            }
+        }
+        // A room can project a lease after another activity exhausted this edge.
         for (first, second) in retired {
             invalidated |= room.failed_pair(first, second);
         }
         // Even an unchanged writer projection must reconcile: other room views
         // and the shared connection plan may still advance in this turn.
-        let unchanged = (unchanged_projection && !invalidated).then(|| (
+        let shared = (!matches!(change, HostStateChange::All) && !invalidated).then(|| (
             self.transports.clone(),
             self.shared_forwarding.clone(),
             self.remote.values().map(|room| room.projection().cloned()).collect::<Vec<_>>(),
@@ -1949,20 +2005,12 @@ impl Channel {
         self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.summary_changed = summary_changed;
-        let changed = unchanged.as_ref().is_none_or(|(transports, groups, projections)| {
+        let changed = shared.as_ref().is_none_or(|(transports, groups, projections)| {
             transports != &self.transports
                 || groups != &self.shared_forwarding
                 || self.remote.values().map(|room| room.projection()).ne(projections.iter().map(Option::as_ref))
         });
-        // With the same projection and shared plan, restoring routes only
-        // restores the service relay field in the reader's full snapshot.
-        accepted.state_change = if changed {
-            HostStateChange::All
-        } else if restoring_routes {
-            HostStateChange::ServiceRelay
-        } else {
-            HostStateChange::None
-        };
+        accepted.state_change = if changed { HostStateChange::All } else { change };
         // A room output can grant access to an already confirmed pair in another room.
         // A suspended planning scope likewise becomes visible on its covering output.
         let current_scope = self.remote[id]

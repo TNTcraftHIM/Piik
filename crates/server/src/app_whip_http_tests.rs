@@ -426,7 +426,12 @@ async fn post_and_delete_keep_existing_authenticated_page_requests_and_expose_on
 #[tokio::test]
 async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_exact_scope() {
     const OTHER: &str = "https://another-site.example";
-    let (_dir, router, _permit, _snapshot, _requests) = fixture_with_diagnostic_hosts(&[ORIGIN, OTHER]);
+    let (dir, router, _permit, _snapshot, _requests) = fixture_with_diagnostic_hosts(&[ORIGIN, OTHER]);
+    let records = dir.path().join("diagnostics");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join("previous-session.json"), br#"{"startedAtMs":2}"#).unwrap();
+    std::fs::write(records.join("previous-session-2.json"),
+        br#"{"startedAtMs":1,"remote_address":"192.0.2.7:7000","token":"private"}"#).unwrap();
     let path = "/api/app-launcher/debug/export";
     let report = |source| json!({"source":source,"page":{"partial":true},"options":{"includeNetworkAddresses":true}}).to_string();
     let linked = report(json!({"mode":"linked","scope":ORIGIN}));
@@ -449,7 +454,10 @@ async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_ex
     let oversized = " ".repeat(MAX_PAGE_REPORT_BYTES + 1);
     assert_eq!(call(&router, "POST", path, &headers, &oversized).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
 
-    for (body, expected) in [(linked, vec![ORIGIN]), (report(json!({"mode":"local"})), vec![OTHER, ORIGIN])] {
+    for (body, expected, older) in [
+        (linked, vec![ORIGIN], false),
+        (report(json!({"mode":"local"})), vec![OTHER, ORIGIN], true),
+    ] {
         let response = call(&router, "POST", path, &headers, &body).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["x-piik-diagnostic-partial"], "true");
@@ -457,6 +465,13 @@ async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_ex
         let bytes = to_bytes(response.into_body(), MAX_PAGE_REPORT_BYTES).await.unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         assert_eq!(serde_json::from_reader::<_, Value>(archive.by_name("page-report.json").unwrap()).unwrap(), json!({"partial":true}));
+        assert!(archive.by_name("previous-session.json").is_ok());
+        if older {
+            let run: Value = serde_json::from_reader(archive.by_name("previous-session-2.json").unwrap()).unwrap();
+            assert_eq!(run, json!({"startedAtMs":1,"remote_address":"192.0.2.7:7000"}));
+        } else {
+            assert!(archive.by_name("previous-session-2.json").is_err());
+        }
         let state: Value = serde_json::from_reader(archive.by_name("app-state.json").unwrap()).unwrap();
         let mut origins: Vec<_> = state["nativeHosts"].as_array().unwrap().iter()
             .map(|host| url::Url::parse(host["origin"].as_str().unwrap()).unwrap().origin().ascii_serialization())
@@ -464,4 +479,14 @@ async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_ex
         origins.sort_unstable();
         assert_eq!(origins, expected);
     }
+    // A broken newest record cannot rename or suppress an older run.
+    std::fs::write(records.join("previous-session.json"), b"{").unwrap();
+    let body = json!({"source":{"mode":"local"},"page":{},"options":{}}).to_string();
+    let response = call(&router, "POST", path, &headers, &body).await;
+    assert_eq!(response.headers()["x-piik-diagnostic-partial"], "true");
+    let bytes = to_bytes(response.into_body(), MAX_PAGE_REPORT_BYTES).await.unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert!(archive.by_name("previous-session.json").is_err());
+    let projected: Value = serde_json::from_reader(archive.by_name("previous-session-2.json").unwrap()).unwrap();
+    assert_eq!(projected, json!({"startedAtMs":1}));
 }

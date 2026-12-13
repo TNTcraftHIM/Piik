@@ -702,6 +702,16 @@ media input. Stream ownership includes the actual object as well as its signaled
 The combined physical graph may contain cycles while each forwarding plan
 remains acyclic and each publication has one committed input at a receiver.
 
+When a pair starts with data channels alone, the initiator includes one
+[inactive media section](https://www.rfc-editor.org/rfc/rfc3264.html#section-6).
+This lets the peers agree on shared RTP extension IDs before voice and
+screen offers can cross. The smaller audio section suffices unless only
+video advertises absolute send time in the Browser's
+[sender capabilities](https://www.w3.org/TR/webrtc/#dom-rtcrtpsender-getcapabilities).
+The section requests no capture and [carries no RTP](https://www.w3.org/TR/webrtc/#dom-rtcrtptransceiverdirection-inactive).
+The [RTC implementation](https://www.rfc-editor.org/rfc/rfc9429.html#section-5.4)
+chooses the IDs. An initial offer with media needs no extra section.
+
 Each Browser output binding owns a send-only transceiver. Ending the binding
 releases its encoding-pool reference and stops that media section through normal
 negotiation, while the physical connection, incoming media and sibling outputs

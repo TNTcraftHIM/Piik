@@ -5,8 +5,9 @@ use super::{
 };
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event_loop::EventLoopProxy,
     window::Window,
 };
@@ -14,6 +15,7 @@ use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtWindows, 
 
 pub(super) struct Caption {
     pub(super) view: WebView,
+    scale: Rc<Cell<Option<f64>>>,
     appearance: RefCell<Appearance>,
     title: RefCell<String>,
     panel: Cell<bool>,
@@ -58,6 +60,8 @@ impl Caption {
     ) -> Result<Self> {
         let id = window.id();
         let initial = Cell::new(true);
+        let scale = Rc::new(Cell::new(None));
+        let reported_scale = scale.clone();
         let view = WebViewBuilder::new()
             .with_focused(false)
             .with_environment(content.environment())
@@ -87,7 +91,8 @@ impl Caption {
                         if let Some(value) = other.strip_prefix("scale:") {
                             let Ok(scale) = value.parse::<f64>() else { return };
                             if !scale.is_finite() || scale <= 0.0 { return; }
-                            ServiceEvent::CaptionScale(id, scale)
+                            reported_scale.set(Some(scale));
+                            ServiceEvent::CaptionScale(id)
                         } else {
                             let Ok(motion) = serde_json::from_str(other) else { return };
                             ServiceEvent::Caption(id, WindowAction::Motion(motion))
@@ -109,6 +114,7 @@ impl Caption {
         )?;
         Ok(Self {
             view,
+            scale,
             appearance: RefCell::default(),
             title: RefCell::new(String::new()),
             panel: Cell::new(false),
@@ -161,22 +167,31 @@ impl Caption {
             .evaluate_script(&format!("window.updateTitle({})", serde_json::json!(title)));
     }
 
+    // WebView2's CSS scale can include Windows text scaling in addition to HWND DPI.
+    pub(super) fn scale(&self, window: &Window) -> f64 {
+        self.scale.get().unwrap_or_else(|| window.scale_factor())
+    }
+
     pub(super) fn layout(&self, window: &Window, content: &WebView, controls: &WindowControls) {
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-        let height = controls.height.min(size.height);
+        let size = window.inner_size();
+        let height = caption_height(controls, self.scale(window), size.height);
         let _ = self.view.set_bounds(wry::Rect {
-            position: LogicalPosition::new(0.0, 0.0).into(),
-            size: LogicalSize::new(size.width, height).into(),
+            position: PhysicalPosition::new(0, 0).into(),
+            size: PhysicalSize::new(size.width, height).into(),
         });
         let _ = content.set_bounds(wry::Rect {
-            position: LogicalPosition::new(0.0, height).into(),
-            size: LogicalSize::new(size.width, (size.height - height).max(0.0)).into(),
+            position: PhysicalPosition::new(0, height as i32).into(),
+            size: PhysicalSize::new(size.width, size.height - height).into(),
         });
         let _ = self.view.evaluate_script(&format!(
             "window.updateMaximized({})",
             window.is_maximized()
         ));
     }
+}
+
+fn caption_height(controls: &WindowControls, scale: f64, available: u32) -> u32 {
+    controls.size().to_physical::<u32>(scale).height.min(available)
 }
 
 pub(super) fn window_size(
@@ -261,6 +276,14 @@ fn show_system_menu(window: &Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_caption_uses_the_webview_scale_within_the_client_height() {
+        let controls = WindowControls { width: 176.0, height: 58.0 };
+        assert_eq!(caption_height(&controls, 1.25, 400), 73);
+        assert_eq!(caption_height(&controls, 2.25, 400), 131);
+        assert_eq!(caption_height(&controls, 2.25, 20), 20);
+    }
 
     #[test]
     fn replacing_the_document_clears_modal_material_from_delivery_and_ready_replay() {

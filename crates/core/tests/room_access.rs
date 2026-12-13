@@ -2201,21 +2201,67 @@ fn presence_follows_current_read_access_across_devices_and_directory_queries() {
 }
 
 #[test]
-fn only_a_disconnected_room_peer_delays_a_pending_voice_publication() {
+fn voice_updates_reach_every_reader_without_rebuilding_unrelated_snapshots() {
+    use piik_core::{wire::RoomCreationPolicy, StandbyScope};
+    use std::collections::BTreeSet;
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    let [writer, reader, outsider, text] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+    let (_, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    admit(&mut net, outsider, json!({"type":"join","name":"Visitor"}));
+    command(&mut net, text, json!({"type":"join","name":"Text","credential":credential,
+        "snapshotForm":"conversation","canUsePeerTransport":false}));
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    command(&mut net, writer, json!({"type":"browse","roomId":id,"active":true}));
+    let mut voice = |joined, muted| command(&mut net, writer, json!({
+        "type":"voice","roomId":id,"joined":joined,"muted":muted,"deafened":false,"requestId":"voice"
+    }));
+    voice(true, false);
+    for joined in [true, false] {
+        let update = voice(joined, true);
+        let mut recipients = BTreeSet::new();
+        for (to, event) in &update.events {
+            match event {
+                Event::State { state } => {
+                    assert_eq!(state.voice.len(), usize::from(joined));
+                    assert!(state.voice.iter().all(|v| v.muted));
+                    recipients.insert(*to);
+                }
+                Event::ConversationState { .. } => panic!("conversation snapshots carry no voice"),
+                _ => {}
+            }
+        }
+        assert_eq!(recipients, BTreeSet::from([writer, reader]));
+        assert_eq!(update.events.iter().filter(|(to, event)| *to == writer && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "voice")).count(), 1);
+    }
+}
+
+#[test]
+fn only_losing_a_confirmed_pair_delays_a_pending_voice_publication() {
     use piik_core::wire::Request;
-    for participating in [false, true] {
+    for (participating, confirmed, replace, fail) in [
+        (false, true, false, false), (true, true, false, false),
+        (false, true, true, false), (true, true, true, false),
+        (true, false, false, false), (false, true, false, true), (true, true, false, true),
+    ] {
         let mut net = core();
         let [writer, listener, visitor] = [(); 3].map(|_| Uuid::new_v4());
-        for client in [writer, listener] {
-            admit(&mut net, client, json!({"type":"join","name":"Member"}));
-        }
+        admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+        let listener_account = admit(&mut net, listener, json!({"type":"join","name":"Listener"}));
         let room = room(&mut net, writer, "public", false);
         for client in [writer, listener] {
             net.command(client, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}));
         }
         let pair = net.state(writer).pairs[0].id;
-        connect_pair(&mut net, [writer, listener], pair);
-        admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
+        if confirmed { connect_pair(&mut net, [writer, listener], pair); }
+        let visitor_account = admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
 
         let publication = Uuid::new_v4();
         let publish = json!({"type":"publish","requestId":"publish",
@@ -2225,9 +2271,26 @@ fn only_a_disconnected_room_peer_delays_a_pending_voice_publication() {
             Event::HostInput { input, .. } => Some(input), _ => None,
         }).unwrap();
         let output = net.host_turn(&room, input);
-        assert_eq!(output.projection.flows.len(), 1);
-        let mut covering = net.authority.disconnect(if participating { listener } else { visitor }, 102);
-        // Only the writer's next turn is pending. Deliver the disconnect state in order.
+        assert_eq!(output.projection.flows.len(), usize::from(confirmed));
+        let (socket, (session, credential, _)) = if participating { (listener, listener_account) } else { (visitor, visitor_account) };
+        let mut covering = if replace {
+            let resume = json!({"type":"join","name":"Member","sessionId":session,"credential":credential,
+                "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,"canUsePeerTransport":true});
+            let replacement = Uuid::new_v4();
+            let effects = net.authority.handle(replacement, Request::parse(&resume.to_string()).unwrap(), 102);
+            assert_eq!(effects.close, [socket]);
+            assert_eq!(net.authority.current_connection(session), Some(replacement));
+            effects
+        } else {
+            net.authority.disconnect(socket, 102)
+        };
+        if fail {
+            let failed = json!({"type":"link_state","pairId":pair,"state":"failed"});
+            let loss = net.authority.handle(writer, Request::parse(&failed.to_string()).unwrap(), 102);
+            assert!(!loss.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
+            covering.events.extend(loss.events);
+        }
+        // Only the writer's next turn is pending. Deliver the connection state in order.
         let (inputs, events) = covering.events.into_iter().partition(|(_, event)| matches!(event, Event::HostInput { .. }));
         net.deliver(Effects { events, ..Default::default() });
         covering.events = inputs;
@@ -2236,11 +2299,48 @@ fn only_a_disconnected_room_peer_delays_a_pending_voice_publication() {
         let answers = |effects: &Effects| effects.events.iter().filter(|(to, event)| {
             *to == writer && matches!(event, Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "publish")
         }).count();
-        assert_eq!((answers(&early), answers(&settled)), if participating { (0, 1) } else { (1, 0) });
+        assert!(!early.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })),
+            "participating={participating} confirmed={confirmed} replace={replace} fail={fail}");
+        assert_eq!((answers(&early), answers(&settled)), if participating && confirmed { (0, 1) } else { (1, 0) },
+            "participating={participating} confirmed={confirmed} replace={replace}");
         let state = net.state(writer);
         assert!(state.publications.iter().any(|p| p.id == publication));
-        assert_eq!(state.pairs.iter().any(|pair| !pair.outgoing.is_empty()), !participating);
+        assert_eq!(state.pairs.iter().any(|pair| !pair.outgoing.is_empty()), confirmed && !participating && !fail);
     }
+}
+
+#[test]
+fn disconnect_while_the_writer_plans_voice_on_a_newly_confirmed_link() {
+    use piik_core::wire::Request;
+    let mut net = core();
+    let [writer, listener] = [(); 2].map(|_| Uuid::new_v4());
+    for client in [writer, listener] {
+        admit(&mut net, client, json!({"type":"join","name":"Member"}));
+    }
+    let room = room(&mut net, writer, "public", false);
+    for client in [writer, listener] {
+        net.command(client, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}));
+    }
+    let publication = Uuid::new_v4();
+    net.command(writer, json!({"type":"publish","publication":{"id":publication,"roomId":room,"kind":"voice"}}));
+    let pair = net.state(writer).pairs[0].id;
+    let connected = json!({"type":"link_state","pairId":pair,"state":"connected"});
+    net.command(writer, connected.clone());
+    let issued = net.authority.handle(listener, Request::parse(&connected.to_string()).unwrap(), 101);
+    let input = issued.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input), _ => None,
+    }).unwrap();
+    assert_eq!(input.confirmed_pairs.len(), 1);
+    let output = net.host_turn(&room, input);
+    assert!(output.reply.is_none());
+    assert_eq!(output.projection.flows.len(), 1);
+    let covering = net.authority.disconnect(listener, 102);
+    let early = net.command_at(writer, json!({"type":"host_output","roomId":room,"output":output}), 103);
+    for (_, event) in early.events {
+        if let Event::Error { code, .. } = event { panic!("late Sync: {code}"); }
+    }
+    net.deliver(covering);
+    assert!(net.state(writer).pairs.iter().all(|p| p.outgoing.is_empty()));
 }
 
 #[test]
@@ -2426,5 +2526,86 @@ fn only_scoped_invite_only_writers_skip_outsider_presence() {
         for events in [joined, disconnected, expired] {
             assert_eq!(events.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })), !(enabled && invite_only));
         }
+    }
+}
+
+#[test]
+fn a_rebinding_private_room_recovers_its_grants_across_a_policy_change() {
+    use piik_core::wire::{Command, Request, RoomCreationPolicy};
+
+    for next in ["ordinary", "owner_only"] {
+        let mut net = core();
+        net.authority.set_room_scoped_presence(true);
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        let [owner, guest] = [(); 2].map(|_| Uuid::new_v4());
+        let (host, _, _) = admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+        let (reader, _, state_before) = admit(&mut net, guest, json!({"type":"join","name":"Guest"}));
+        let user = state_before.sessions.iter().find(|s| s.id == reader).unwrap().user_id;
+        let id = room(&mut net, owner, "private", true);
+        let other = room(&mut net, owner, "private", true);
+        let key = invite(&mut net, owner, &id);
+        command(&mut net, guest, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+        let binding = net.state(guest).channel.rooms.iter().find(|r| r.id == id).unwrap()
+            .delivery.as_ref().unwrap().binding_id;
+        command(&mut net, owner, json!({"type":"host_stop","roomId":id,"bindingId":binding}));
+
+        let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+        let issue = |net: &mut RoomNetwork, value| {
+            net.authority.handle(owner, request(value), 102).events.into_iter().find_map(|(_, event)| match event {
+                Event::HostInput { input, .. } => Some(input),
+                _ => None,
+            }).unwrap()
+        };
+        let finish = |net: &mut RoomNetwork, output| net.authority.handle(owner, Request {
+            request_id: None, command: Command::HostOutput { room_id: id.clone(), output },
+        }, 104);
+        let register = json!({"type":"host_register","installation":net.installation(&id),
+            "room":piik_core::host::RoomSummary::from_policy(&net.policy(&id))});
+        let first = issue(&mut net, register);
+        assert!(first.endpoints.keys().copied().eq([host]));
+        let output = net.host_turn(&id, first);
+        let change = request(json!({"type":"set_room_creation_policy","policy":next,"requestId":"policy"}));
+        let switch = net.authority.handle(owner, change, 103);
+        assert!(switch.events.iter().any(|(_, e)| matches!(e,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "policy")));
+        assert!(!switch.events.iter().any(|(_, e)| matches!(e, Event::HostInput { room_id, .. } if room_id == &other)));
+        net.deliver(switch);
+        let partial = finish(&mut net, output);
+        let pending = state(net.authority.announce(), guest);
+        let row = pending.channel.rooms.iter().find(|r| r.id == id).expect("known room");
+        assert!(!row.available && row.can.is_empty() && row.delivery.is_none());
+        net.deliver(partial);
+        assert!(net.state(guest).channel.rooms.iter().any(|r| r.id == id && r.available && r.reads()));
+
+        let revoke = issue(&mut net, json!({"type":"revoke_room_access","roomId":id,"userId":user,"requestId":"rev"}));
+        let output = net.host_turn(&id, revoke);
+        let revoked = finish(&mut net, output);
+        assert!(!revoked.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+        assert!(!state(net.authority.announce(), guest).channel.rooms.iter().any(|r| r.id == id));
+    }
+}
+
+#[test]
+fn a_full_writer_view_needs_no_extra_sync_when_a_hidden_room_opens() {
+    use piik_core::wire::{Command, Request};
+    for (hidden, access) in [(false, "private"), (true, "public"), (false, "public")] {
+        let mut net = core();
+        let [owner, outsider] = [(); 2].map(|_| Uuid::new_v4());
+        admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+        admit(&mut net, outsider, json!({"type":"join","name":"Outsider"}));
+        let id = room(&mut net, owner, "private", true);
+        let update = json!({"type":"update_room","roomId":id,"hidden":hidden,"access":access,"requestId":"update"});
+        let effects = net.authority.handle(owner, Request::parse(&update.to_string()).unwrap(), 101);
+        let input = effects.events.into_iter().find_map(|(_, e)| match e {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        let output = net.host_turn(&id, input);
+        let applied = net.authority.handle(owner, Request {
+            request_id: None, command: Command::HostOutput { room_id: id.clone(), output },
+        }, 102);
+        assert!(!applied.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+        net.deliver(applied);
+        assert!(net.state(outsider).channel.rooms.iter().any(|r| r.id == id));
     }
 }

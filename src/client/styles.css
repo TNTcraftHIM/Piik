@@ -667,6 +667,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-scene { width: min(192px, 100%); aspect-ratio: 5 / 3; margin-inline: auto; }
 .lr-app-connect-scene > svg { width: 100% !important; }
 .lr-app-connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.lr-app-connect-actions:not(:empty) + .c3-diagnosis-help { margin-block-start: 12px; }
 .lr-app-connect-help .lr-app-connect-optional { color: var(--muted); font-size: 12px; margin-bottom: 0; }
 [popover].lr-phone-sheet {
   box-sizing: border-box;
@@ -1214,9 +1215,8 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   place-items: center;
   padding: 24px 16px 72px;
 }
-/* Reserve the same header track before and after the page loads. The game
-   needs space above Piika to jump, even when the status below has to scroll. */
-.lr-app:has(> :is(.lr-join, .lr-client-launch, .lr-top + .c3-site-entry) .lr-page-status .lr-brand-loader) {
+/* Keep Piika at the same height as bootstrap, with room to jump. */
+.lr-app:has(> :is(.lr-join, .lr-client-launch, .c3-site-entry) .lr-page-status .lr-brand-loader) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(max-content, max(64px, 50dvh - 132px)) minmax(0, 1fr);

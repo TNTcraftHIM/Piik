@@ -1598,10 +1598,17 @@ fn transit_without_derivation_advertises_cb_while_local_input_keeps_all_profiles
         let mut opus = false;
         let mut hevc = false;
         let mut av1 = false;
+        let mut assigned = HashSet::new();
         for params in offer.media_lines.iter().flat_map(|line| line.rtp_params()) {
+            for pt in [Some(params.pt()), params.resend()].into_iter().flatten() {
+                ensure!(assigned.insert(pt), "duplicate bundled PT {pt}");
+            }
             match params.spec().codec {
                 Codec::H264 => {
                     ensure!(params.spec().format.packetization_mode == Some(1));
+                    ensure!(params.resend().is_some() && params.fb_nack() && params.fb_transport_cc());
+                    // The peer can add Firefox voice on PT 109 after receiving this video.
+                    ensure!(local_input || params.resend() != Some(109.into()));
                     profiles.push(
                         params
                             .spec()
