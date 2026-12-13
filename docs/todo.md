@@ -19,6 +19,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Verify two-way delivery on a connected Firefox and Native pair when
   Firefox adds voice after a Native video offer. Record the initial offerer.
   [Current coverage](./verification-status.md#current-evidence)
+- [ ] **Mobile entry and viewing.** On an affected iPad, separate HTML delivery,
+  script startup, browser support and channel admission. Check the first
+  picture and message history independently on iOS browsers after reconnecting.
+  On the 2.9 maintenance line, trace an Android viewer whose App connects to
+  the page while the upstream remains in preparation without media.
 - [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
   descriptions with the public introduction. Ending 2.x maintenance is not decided.
