@@ -32,20 +32,17 @@
 .c3-first-room { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: min(100%, 440px); margin: auto; padding-block: 24px; }
 .c3-first-room h2 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; }
 .c3-first-room p { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
-.c3-site-overview:has(.c3-overview-rooms) {
-  flex: 1; container: room-directory / size; scrollbar-gutter: stable both-edges;
-  display: flex; flex-direction: column;
-}
+.c3-site-overview:has(.c3-overview-rooms) { flex: 1; scrollbar-gutter: stable both-edges; }
 .c3-overview-rooms {
-  flex: none;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
-  > .c3-room-list-item { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  > .c3-room-list-item { min-width: 0; }
+  > .c3-room-list-item:only-child { width: min(100%, 360px); justify-self: center; }
   .c3-room-list-item > .c3-room-item {
     grid-template-columns: 32px minmax(0, 1fr) var(--room-line);
     grid-template-rows: max(32px, var(--room-line)) 1fr;
-    gap: 12px; padding: 16px;
+    gap: 12px; height: 100%; padding: 16px;
     border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--surface-frame);
   }
   .c3-room-item:is(:hover, :focus-within) { border-color: var(--action); }
@@ -59,30 +56,6 @@
   .c3-room-faces { --face-size: 26px; }
   .c3-room-count { font-variant-numeric: tabular-nums; }
   .c3-overview-enter { margin-inline-start: auto; color: var(--action); font-size: var(--type-label-size); }
-  .c3-overview-scene { display: contents; }
-  .c3-overview-scene > :is(.c3-couch-bench, svg) { display: none; }
-}
-/* A small group sits together. Keep the same seats and footer as people come and go. */
-.c3-overview-rooms:has(.c3-overview-scene) {
-  display: flex; flex-wrap: wrap; justify-content: center; margin-block: auto;
-  > .c3-room-list-item { flex: 1 1 280px; max-width: 360px; }
-  > .c3-room-list-item:only-child { max-width: 440px; }
-}
-@container room-directory (height >= 320px) {
-  .c3-overview-rooms .c3-room-activity > .c3-overview-scene {
-    order: -1; flex: 0 0 100%; display: grid; place-items: center; height: 120px;
-    > :is(.c3-couch-bench, svg) { display: block; grid-area: 1 / 1; }
-    .c3-couch-bench { width: min(100%, 216px); }
-    .c3-room-faces { grid-area: 1 / 1; align-self: start; margin-top: 20px; --face-size: 50px; }
-    .lr-person + .lr-person { margin-inline-start: 0; }
-  }
-}
-@container room-directory (width < 576px) {
-  .c3-overview-rooms:has(> :nth-child(3)) .c3-room-activity > .c3-overview-scene {
-    height: 72px;
-    .c3-couch-bench { width: 128px; margin-block-start: 8px; }
-    .c3-room-faces { --face-size: 30px; margin-top: 12px; }
-  }
 }
 .c3-site-identity .lr-leds-label { display: none; }
 .c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
