@@ -77,8 +77,19 @@ interface RoomReading {
   reader: RoomReader;
   socket: WebSocket | null;
   ready: Promise<void>;
+  awaitingReply?: boolean;
   history?: Promise<void>;
 }
+
+interface BrowseRetry {
+  bindingId: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+const roomRequestTimeout = 10_000;
+const canRetryRoomRequest = (error: unknown) => error instanceof Error && [
+  "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
+].includes(error.message);
 
 type RoomBackupMetadata = Extract<BackupMetadata, { kind: "room" }>;
 type RoomHistorySource =
@@ -280,6 +291,7 @@ export class ChannelSession {
   private historyOwner: string | undefined;
   private readers = new Map<string, RoomReader>();
   private readings = new Map<string, RoomReading>();
+  private browseRetries = new Map<string, BrowseRetry>();
   private get reading(): RoomReading | undefined { return this.readings.get(this.roomId); }
   private readingRooms = new Set<string>();
   private outgoingMessages = new Map<string, {
@@ -1371,7 +1383,7 @@ export class ChannelSession {
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<void>((resolve, reject) => {
       // Room allocation can wait behind directory updates before the writer can register.
-      const timeout = conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : 10_000;
+      const timeout = conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : roomRequestTimeout;
       timer = setTimeout(() => { this.retireRequest(requestId); reject(new Error("request_timeout")); }, timeout);
       this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, writerResult: conversation?.result,
         result: event => {
@@ -1804,6 +1816,7 @@ export class ChannelSession {
 
   browse = (roomId: string): void => {
     this.roomId = roomId;
+    this.cancelBrowseRetry(roomId);
     const wanted = this.wantedReadings();
     for (const [id, { reader }] of this.readings) if (!wanted.has(id)) reader.close();
     this.browseRooms();
@@ -1838,9 +1851,33 @@ export class ChannelSession {
     return rooms;
   }
 
-  private browseRooms(): void {
+  private cancelBrowseRetry(id: string): void {
+    const retry = this.browseRetries.get(id);
+    if (!retry) return;
+    clearTimeout(retry.timer);
+    this.browseRetries.delete(id);
+  }
+
+  private deferBrowse(id: string, bindingId: string, error: unknown, floor: number): void {
+    if (!this.wantedReadings().has(id) || this.conversationBinding(id) !== bindingId) return;
+    // A lost reply does not withdraw the user's reading intent. Keep it
+    // until they leave, and do not retry on unrelated channel updates.
+    const retry: BrowseRetry = { bindingId };
+    this.browseRetries.set(id, retry);
+    if (!canRetryRoomRequest(error)) return;
+    retry.timer = setTimeout(() => {
+      if (this.browseRetries.get(id) !== retry) return;
+      this.browseRetries.delete(id);
+      this.browseRooms(id, Math.min(floor * 2, 4 * roomRequestTimeout));
+    }, floor * (1 + Math.random()));
+  }
+
+  private browseRooms(retryId?: string, retryDelay = roomRequestTimeout): void {
     if (this.view.connection !== "connected") return;
     const wanted = this.wantedReadings();
+    for (const [id, retry] of this.browseRetries) {
+      if (!wanted.has(id) || this.conversationBinding(id) !== retry.bindingId) this.cancelBrowseRetry(id);
+    }
     for (const [id, reading] of this.readings) {
       const room = this.view.state?.channel.rooms.find(room => room.id === id);
       if (!room || !can(room, "read") || !room.available || room.delivery?.bindingId !== reading.reader.bindingId || reading.socket !== this.socket && !wanted.has(id)) {
@@ -1848,6 +1885,7 @@ export class ChannelSession {
       }
     }
     for (const id of wanted) {
+      if (this.browseRetries.has(id)) continue;
       const room = this.view.state?.channel.rooms.find(room => room.id === id && can(room, "read") && room.available);
       if (!room?.delivery) continue;
       let reading = this.readings.get(id);
@@ -1858,7 +1896,11 @@ export class ChannelSession {
         this.readings.set(id, reading);
       }
       const current = reading;
+      // One completion for an in-flight request, even during a burst of State events.
+      if (current.awaitingReply) continue;
+      current.awaitingReply = true;
       void current.ready.then(() => {
+        current.awaitingReply = false;
         if (this.readings.get(id) !== current || this.socket !== current.socket || !this.wantedReadings().has(id)) return;
         this.retireReadings();
         if (this.view.self && this.conversationBinding(id) === current.reader.bindingId) current.reader.admit(this.view.self.id);
@@ -1890,6 +1932,7 @@ export class ChannelSession {
       }, error => {
         if (this.readings.get(id) === current && this.socket === current.socket && this.view.connection === "connected") {
           current.reader.close(); this.readings.delete(id);
+          this.deferBrowse(id, current.reader.bindingId, error, id === retryId ? retryDelay : roomRequestTimeout);
           this.retireReadings();
           this.patch({ error: error instanceof Error ? error.message : "operation_failed" });
         }
@@ -1910,7 +1953,7 @@ export class ChannelSession {
       this.patch(this.historyView([id]));
     }
     for (const id of this.readingRooms) {
-      if (keep.has(id) && this.readings.has(id)) continue;
+      if (keep.has(id) && (this.readings.has(id) || this.browseRetries.get(id)?.timer !== undefined)) continue;
       if ([...this.requests.values()].some(request => request.roomId === id && request.kind === "browse")) continue;
       this.stopBrowsing(id);
     }
@@ -1924,6 +1967,7 @@ export class ChannelSession {
   }
 
   private clearReadings(): void {
+    for (const id of this.browseRetries.keys()) this.cancelBrowseRetry(id);
     for (const { reader } of this.readings.values()) reader.close();
     this.readings.clear();
   }
@@ -1984,9 +2028,7 @@ export class ChannelSession {
       catch (error) {
         if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
           retire(currentInvitation());
-        else if (currentInvitation() && error instanceof Error && [
-          "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
-        ].includes(error.message)) {
+        else if (currentInvitation() && canRetryRoomRequest(error)) {
           const retry = () => {
             if (this.view.retryInvitation?.retry !== retry || this.pendingActions.has(entry)
               || this.view.connection !== "connected" || !currentInvitation()) return;
@@ -2083,6 +2125,10 @@ export class ChannelSession {
     return read();
   }
   private navigateHistory(roomId: string, before?: number): Promise<void> {
+    if (this.browseRetries.has(roomId)) {
+      this.cancelBrowseRetry(roomId);
+      this.browseRooms();
+    }
     return this.afterHistoryFollow(roomId, () => this.requestHistory(roomId, before));
   }
   loadMessage = (roomId: string, seq: number): Promise<void> =>
@@ -4758,6 +4804,7 @@ export class ChannelSession {
   }
 
   private beginRecovery(): void {
+    for (const id of this.browseRetries.keys()) this.cancelBrowseRetry(id);
     this.cancelScreenCopyRead();
     clearTimeout(this.limitedWatch?.timer);
     this.limitedWatch = undefined;

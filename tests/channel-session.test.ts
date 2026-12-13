@@ -14283,6 +14283,85 @@ test.each(["before", "after"])("rapid browsing retires unprojected intents only 
   } finally { session.close(); }
 });
 
+test("an uncertain browse keeps the selected room, ignores unrelated updates and stops retrying on leave", async () => {
+  const { session, socket } = await setup();
+  vi.useFakeTimers();
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    session.browse("second");
+    const commands = () => socket.sent.filter(c => c.type === "browse" && c.roomId === "second").map(c => c.active);
+    const state = structuredClone(session.getSnapshot().state!);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(session.getSnapshot().error).toBe("request_timeout");
+    for (let i = 0; i < 12; i++) {
+      state.channel.name = "New name " + i;
+      socket.receive({ type: "state", state });
+    }
+    expect(commands()).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(commands()).toEqual([true, true]);
+    const retry = socket.sent.findLast(c => c.type === "browse" && c.roomId === "second")!;
+    socket.receive({ type: "reply", requestId: retry.requestId, result: { type: "unknown_outcome" } });
+    await vi.advanceTimersByTimeAsync(0);
+    session.browse("");
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(commands()).toEqual([true, true, false]);
+  } finally { random.mockRestore(); session.close(); vi.useRealTimers(); }
+});
+
+test("manual history retry takes over a timed out browse without a second read or a delayed retry", async () => {
+  const { session, socket, peer } = await setup();
+  vi.useFakeTimers();
+  try {
+    session.browse("second");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(session.getSnapshot().error).toBe("request_timeout");
+    const start = socket.sent.length;
+    const loading = session.loadLatestHistory("second");
+    const next = socket.sent.at(-1)!;
+    expect(next).toMatchObject({ type: "browse", roomId: "second", active: true });
+    socket.receive({ type: "reply", requestId: next.requestId, result: { type: "done" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peer.sent).toHaveLength(1);
+    peer.page(peer.sent[0], [], false, null);
+    await loading;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.sent.slice(start).filter(c => c.type === "browse")).toEqual([next]);
+    expect(peer.sent).toHaveLength(1);
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each(["manual", "rebound", "online"])("a failed browse waits for a meaningful retry (%s)", async recovery => {
+  const { session, socket, peer } = await setup();
+  try {
+    session.browse("second");
+    const state = structuredClone(session.getSnapshot().state!);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId,
+      result: { type: "error", code: "room_forbidden" } });
+    await vi.waitFor(() => expect(session.getSnapshot().error).toBe("room_forbidden"));
+    const start = socket.sent.length;
+    socket.receive({ type: "state", state });
+    expect(socket.sent.slice(start).filter(c => c.type === "browse")).toEqual([]);
+    if (recovery === "manual") session.browse("second");
+    else {
+      if (recovery === "rebound") state.channel.rooms[1].delivery!.bindingId = "next";
+      else {
+        state.channel.rooms[1].available = false;
+        socket.receive({ type: "state", state });
+        state.channel.rooms[1].available = true;
+      }
+      socket.receive({ type: "state", state });
+    }
+    const calls = socket.sent.slice(start).filter(c => c.type === "browse" && c.active);
+    expect(calls).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: calls[0].requestId, result: { type: "done" } });
+    const history = await peer.next();
+    expect(history.roomId).toBe("second");
+    peer.page(history, [], false, null, state.channel.rooms[1].delivery!.bindingId);
+  } finally { session.close(); }
+});
+
 test.each(["error", "unavailable", "unauthorized"])("failed browse acquisition releases old read intent without reviving late replies (%s)", async failure => {
   const { session, socket, peer } = await setup();
   try {
