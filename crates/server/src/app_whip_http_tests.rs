@@ -456,9 +456,7 @@ async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_ex
 
     for (body, expected, older) in [
         (linked, vec![ORIGIN], false),
-        (report(json!({"mode":"linked","scope":ORIGIN,"includeHistory":true})), vec![ORIGIN], false),
-        (report(json!({"mode":"local"})), vec![OTHER, ORIGIN], false),
-        (report(json!({"mode":"local","includeHistory":true})), vec![OTHER, ORIGIN], true),
+        (report(json!({"mode":"local"})), vec![OTHER, ORIGIN], true),
     ] {
         let response = call(&router, "POST", path, &headers, &body).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -483,7 +481,7 @@ async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_ex
     }
     // A broken newest record cannot rename or suppress an older run.
     std::fs::write(records.join("previous-session.json"), b"{").unwrap();
-    let body = json!({"source":{"mode":"local","includeHistory":true},"page":{},"options":{}}).to_string();
+    let body = json!({"source":{"mode":"local"},"page":{},"options":{}}).to_string();
     let response = call(&router, "POST", path, &headers, &body).await;
     assert_eq!(response.headers()["x-piik-diagnostic-partial"], "true");
     let bytes = to_bytes(response.into_body(), MAX_PAGE_REPORT_BYTES).await.unwrap();

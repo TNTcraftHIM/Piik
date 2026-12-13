@@ -175,9 +175,9 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 
 On the launcher or the affected page, open **More options → Diagnostic report**.
 A report from the affected page includes App records when the App
-responds. If it keeps you waiting, choose **Save page report only**. For
-connection problems, turn on **Include network addresses** in the dialog before
-selecting **Export diagnostic report**.
+responds. If it keeps you waiting, choose **Save page report only**.
+**Hide network addresses** is on by default. Turn it off before exporting
+if you need to compare exact addresses.
 [Reporting steps](../../docs/guide/troubleshooting.md#reporting-a-problem)
 
 ## Configuration And Developer Reference

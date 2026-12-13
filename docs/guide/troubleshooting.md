@@ -475,14 +475,12 @@ and select **Export diagnostic report**. When a connected App responds, Piik inc
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
 
-After restarting the App, export a report from the launcher. It includes the
-last saved session. Select **Include earlier App logs** for up to nine previous
-sessions on this device. Browser reports cover the current page only.
+After restarting the App, export a report from the launcher. It automatically
+includes recent App activity. Browser reports cover the current page only.
 
-For connection problems, turn on **Include network addresses** before exporting.
-Leave it off for other reports. The
-standard report already includes system and device details, codecs, errors, and
-what Piik was doing. Reports exclude credentials, chat, and file contents and stay
+**Hide network addresses** is on by default. The report keeps connection types,
+timing and errors. Turn it off to compare exact IP addresses, hostnames and
+ports. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.
 
 When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues), describe

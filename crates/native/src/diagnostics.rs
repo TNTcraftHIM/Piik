@@ -118,6 +118,7 @@ pub(crate) enum PreparationStep {
     Survey,
     PeerObservation,
     Checks,
+    Ready,
 }
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,9 +171,10 @@ pub(crate) struct PreparationChecks {
     pub pool_primed: usize,
     pub search_targets_sent: usize,
     pub checks_sent: usize,
+    pub datagrams_received: usize,
     pub authenticated_request: bool,
     pub authenticated_reply: bool,
-    /// The check owner's final observation, absent if its future was cancelled before returning.
+    /// A received Complete survives cancellation. No conclusion is drawn from a cancelled wait.
     pub peer_complete: Option<bool>,
     pub ready_sent: bool,
     pub ready_received: bool,

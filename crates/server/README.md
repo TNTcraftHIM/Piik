@@ -614,10 +614,10 @@ Updates run once a second when these facts change. Each checkpoint fits in
 WebView exit, latest failure, selected path and connection success remain.
 Clean runs with no relevant events are discarded. The next start rotates
 the checkpoint to `previous-session.json`, included by default in the ZIP.
-The local launcher's **Include earlier App logs** option adds older runs,
-up to nine previous runs in all. The current and retained checkpoints total
+The local launcher and terminal automatically include up to nine previous
+runs. Linked exports retain the latest run only. The current and retained checkpoints total
 at most 1.25 MiB. Selected endpoint addresses stay local unless the user
-enables **Include network addresses**. Changing `PIIK_APP_DATA_DIR` selects an
+turns off **Hide network addresses**. Changing `PIIK_APP_DATA_DIR` selects an
 independent history: return to the original profile to export its record.
 The recorded outcome distinguishes a service or window error, an observed
 panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the

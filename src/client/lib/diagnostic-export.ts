@@ -5,14 +5,14 @@ import { launcherPost } from "./launcher-request";
 import { openLinkedDiagnostic, type AppDiagnosticFailure, type PageDiagnostic } from "./linked-diagnostic";
 
 export type DiagnosticExportOutcome = DownloadOutcome | "app-pending";
-export type DiagnosticExportOptions = NonNullable<Parameters<typeof exportBrowserDebug>[0]> & { includeHistory?: boolean };
+export type DiagnosticExportOptions = NonNullable<Parameters<typeof exportBrowserDebug>[0]>;
 export interface DiagnosticExportCoverage {
   app: "included" | "not_connected" | "unavailable" | "skipped";
   partial: boolean;
 }
 
 export async function downloadAppDiagnostic(
-  report: PageDiagnostic, source: { mode: "local"; includeHistory?: boolean } | { mode: "linked"; scope: string },
+  report: PageDiagnostic, source: { mode: "local" } | { mode: "linked"; scope: string },
   signal: AbortSignal, outcome: (state: DownloadOutcome) => void, coverage: (partial: boolean) => void,
 ): Promise<AppDiagnosticFailure | undefined> {
   let stage: "request" | "archive-body" = "request";
@@ -63,7 +63,7 @@ export async function exportDiagnostics(
     let failure: object | undefined;
     if (!pageOnly && launcher) {
       outcome("app-pending");
-      failure = await downloadAppDiagnostic(report, { mode: "local", includeHistory: options.includeHistory || undefined }, signal, outcome,
+      failure = await downloadAppDiagnostic(report, { mode: "local" }, signal, outcome,
         partial => coverage({ app: "included", partial }));
       if (!failure) return;
     } else if (!pageOnly && port !== null) {

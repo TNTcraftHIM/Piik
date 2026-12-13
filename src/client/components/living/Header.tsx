@@ -57,11 +57,11 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const [coverage, setCoverage] = useState<DiagnosticExportCoverage | null>(null);
-  const [includeNetworkAddresses, setIncludeNetworkAddresses] = useState(false);
-  const [includeHistory, setIncludeHistory] = useState(false);
+  const [redactAddresses, setRedactAddresses] = useState(true);
   const [open, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   function openReport() {
+    setRedactAddresses(true);
     returnFocus.current = owner?.activeElement?.closest<HTMLElement>("button, a[href]") ?? null;
     setOpen(true);
   }
@@ -81,19 +81,15 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     void exportDiagnostics(appPort, launcher, controller.signal, state => {
       if (controller.signal.aborted) return;
       setDebugExport(state);
-    }, value => { if (!controller.signal.aborted) setCoverage(value); }, pageOnly, { includeNetworkAddresses, includeHistory }).catch((error) => {
+    }, value => { if (!controller.signal.aborted) setCoverage(value); }, pageOnly, { includeNetworkAddresses: !redactAddresses }).catch((error) => {
       if (controller.signal.aborted) return;
       debugError("export", "collector-failed", error, { collector: "download" });
       setDebugExport("failed");
     });
   }
   const reportOptions = <>
-    {launcher && <>
-      <SwitchItem checked={includeHistory} onChange={setIncludeHistory} label={t("debug.includeHistory")} disabled={busy} />
-      <p>{t("debug.historyHint")}</p>
-    </>}
-    <SwitchItem checked={includeNetworkAddresses} onChange={setIncludeNetworkAddresses} label={t("debug.includeNetworkAddresses")} disabled={busy} />
-    <p>{t("debug.networkAddressesHint")}</p>
+    <SwitchItem checked={redactAddresses} onChange={setRedactAddresses} label={t("debug.redactAddresses")} disabled={busy} />
+    <p>{t("debug.redactAddressesHint")}</p>
     <p>{t("debug.privateContentExcluded")}</p>
   </>;
   const exportAction = <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}

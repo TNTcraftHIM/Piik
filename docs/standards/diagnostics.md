@@ -54,11 +54,11 @@ runs in the local profile, at most 128 KiB per run. A clean exit without
 relevant events does not displace an earlier record. The recorder keeps
 observed endpoint addresses locally. It writes changed state once a second
 and on shutdown, so an abrupt exit can lose the most recent changes.
-The ordinary report includes the latest checkpoint. The local launcher
-can also include earlier runs through **Include earlier App logs**.
+Local launcher and terminal exports include recent checkpoints automatically.
+Linked pages keep their existing limit of one previous checkpoint.
 
-**Include network addresses** is off by default at export.
-Enabling it includes observed endpoint IPs, hostnames and ports used by Piik.
+**Hide network addresses** is on by default for each export.
+Turning it off includes observed endpoint IPs, hostnames and ports used by Piik.
 Both modes retain path type, address family, protocol and connection relationships.
 The option is independent of developer probes and does not start new measurements.
 Apply it consistently to history, current snapshots and combined App exports.
