@@ -1785,9 +1785,16 @@ test("Join waits for the conversation runtime to initialize", async () => {
   } finally { release(); session.close(); }
 });
 
-test("a browser without WebAssembly reports its capability failure before joining", async () => {
+test.each([
+  ["a browser without WebAssembly", undefined, "webassembly_unavailable"],
+  ["unsupported WebAssembly instructions", new WebAssembly.CompileError(), "webassembly_unavailable"],
+  ["an interrupted runtime download", new TypeError("fetch failed"), "room_runtime_unavailable"],
+] as const)("%s reports the appropriate recovery before joining", async (_, error, expected) => {
   vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
-  vi.stubGlobal("WebAssembly", undefined);
+  if (error) vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => { throw error; },
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  else vi.stubGlobal("WebAssembly", undefined);
   vi.stubGlobal("location", new URL("https://channel.test/"));
   vi.stubGlobal("WebSocket", ChannelSocket);
   const session = new ChannelSession();
@@ -1795,7 +1802,7 @@ test("a browser without WebAssembly reports its capability failure before joinin
     session.start();
     const socket = ChannelSocket.current;
     await socket.onopen?.();
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "webassembly_unavailable" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: expected });
     expect(socket.sent.some(command => command.type === "join")).toBe(false);
     expect(socket.readyState).toBe(3);
   } finally { session.close(); }

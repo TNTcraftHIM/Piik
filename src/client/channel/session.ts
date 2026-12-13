@@ -697,7 +697,15 @@ export class ChannelSession {
     socket.onopen = async () => {
       try {
         await this.conversation.initialize();
+      } catch (error) {
         if (this.socket !== socket || this.closed) return;
+        debugError("channel", "room-runtime-failed", error);
+        const unsupported = typeof WebAssembly === "undefined" || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError;
+        this.closeConnection(unsupported ? "webassembly_unavailable" : "room_runtime_unavailable");
+        return;
+      }
+      if (this.socket !== socket || this.closed) return;
+      try {
         let joinName = savedName, joinAvatar: string | undefined;
         // A retry must send Join even if the App outlasted the Domain's first-frame
         // deadline. An untouched guest can still adopt the profile after Welcome.
@@ -726,8 +734,7 @@ export class ChannelSession {
       } catch (error) {
         if (this.socket === socket && !this.closed) {
           debugError("channel", "join-initialization-failed", error);
-          this.closeConnection();
-          this.patch({ error: error instanceof Error ? error.message : "room_runtime_unavailable" });
+          this.closeConnection(error instanceof Error ? error.message : "disconnected");
         }
       }
     };

@@ -33,11 +33,7 @@ export class ChannelConversation {
       // A failed load is not an initialized runtime; the next attempt loads again.
       const initialization: Promise<Runtime> = (async () => {
         const runtime = await loadRoomHosting();
-        try { await runtime.initializeRuntime(); }
-        catch (error) {
-          const unsupported = error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError;
-          throw new Error(unsupported ? "webassembly_unavailable" : "room_runtime_unavailable", { cause: error });
-        }
+        await runtime.initializeRuntime();
         return runtime;
       })().catch((error) => {
         if (this.initialization === initialization) this.initialization = undefined;
