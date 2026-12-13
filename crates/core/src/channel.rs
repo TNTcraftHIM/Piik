@@ -52,6 +52,25 @@ pub(crate) struct Presence {
     pub users: BTreeSet<Uuid>,
 }
 
+/// Borrowed for one broadcast. The room still decides every recipient's
+/// access. A dormant room need only be considered for its creator and site owner.
+#[derive(Default)]
+pub(crate) struct BroadcastDirectory<'a> {
+    shared: Vec<&'a RemoteRoom>,
+    by_creator: BTreeMap<Uuid, Vec<&'a RemoteRoom>>,
+}
+
+impl<'a> BroadcastDirectory<'a> {
+    fn for_user(&self, user: Uuid) -> std::borrow::Cow<'_, [&'a RemoteRoom]> {
+        let Some(own) = self.by_creator.get(&user) else { return self.shared.as_slice().into() };
+        if self.shared.is_empty() { return own.as_slice().into(); }
+        let mut rooms = self.shared.clone();
+        rooms.extend_from_slice(own);
+        rooms.sort_unstable_by_key(|r| &r.summary().id);
+        rooms.into()
+    }
+}
+
 pub(crate) enum ConversationDelivery {
     ToWriter,
     ToReader,
@@ -2194,13 +2213,17 @@ impl Channel {
     }
 
     pub(crate) fn presence(&self, session_id: Uuid) -> Option<Presence> {
+        self.presence_in(session_id, self.remote.values())
+    }
+
+    fn presence_in<'a>(&self, session_id: Uuid, rooms: impl Iterator<Item = &'a RemoteRoom>) -> Option<Presence> {
         if !self.room_scoped_presence() { return None; }
         let mut visible = Presence::default();
         let Some(member) = self.snapshot_member(session_id) else { return Some(visible); };
         // The Browser and its App must find each other before binding a helper.
         visible.sessions.extend(self.identity.sessions.values()
             .filter(|s| s.user_id == member.user_id).map(|s| s.id));
-        for room in self.directory_rooms(member) {
+        for room in rooms.filter(|room| self.in_directory(member, room)) {
             let Some((binding, projection)) = room.projected_binding() else { continue; };
             if room.online_read_access(member, session_id) != Some(true) { continue; }
             visible.sessions.insert(binding.session());
@@ -2220,11 +2243,37 @@ impl Channel {
         self.identity.member(session.user_id).ok()
     }
 
-    fn directory_rooms(&self, member: crate::identity::Member) -> impl Iterator<Item = &RemoteRoom> {
-        self.remote.values().filter(move |room| {
-            !room.is_reserved() && (member.user_id == room.summary().creator_id
-                || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary()))
-        })
+    fn in_directory(&self, member: crate::identity::Member, room: &RemoteRoom) -> bool {
+        !room.is_reserved() && (member.user_id == room.summary().creator_id
+            || self.room_creation_policy.permits(Some(self.identity.owner_id), room.summary()))
+    }
+
+    pub(crate) fn broadcast_directory(&self) -> BroadcastDirectory<'_> {
+        let mut directory = BroadcastDirectory::default();
+        for room in self.remote.values().filter(|room| !room.is_reserved()) {
+            if room.creator_only() {
+                directory.by_creator.entry(room.summary().creator_id).or_default().push(room);
+            } else {
+                directory.shared.push(room);
+            }
+        }
+        directory
+    }
+
+    pub(crate) fn broadcast_event(&self, session: &crate::identity::Session, directory: &BroadcastDirectory<'_>) -> Event {
+        // The site owner can remove other people's unlisted rooms.
+        if self.manages_site(session.user_id) {
+            return self.state_event(session.id, session.snapshot_form, self.remote.values());
+        }
+        let rooms = directory.for_user(session.user_id);
+        self.state_event(session.id, session.snapshot_form, rooms.iter().copied())
+    }
+
+    pub(crate) fn state_event<'a>(&self, session: Uuid, form: SnapshotForm, rooms: impl Iterator<Item = &'a RemoteRoom> + Clone) -> Event {
+        match form {
+            SnapshotForm::Full => Event::State { state: self.snapshot_in(session, rooms) },
+            SnapshotForm::Conversation => Event::ConversationState { state: self.conversation_in(session, rooms) },
+        }
     }
 
     /// A removed room that can be restored has no current creator grant.
@@ -2234,12 +2283,12 @@ impl Channel {
 
     /// Every binding the removal command would accept from this viewer and no row
     /// shows them: its identifier, and the name and icon where the site holds a summary.
-    fn removable_rooms(&self, member: crate::identity::Member, rows: &[Room]) -> Vec<RemovableRoom> {
+    fn removable_rooms<'a>(&self, member: crate::identity::Member, rows: &[Room], rooms: impl Iterator<Item = &'a RemoteRoom>) -> Vec<RemovableRoom> {
         // Use the creator already in hand. Looking up the session, user and room
         // again for every directory entry multiplies the cost of every broadcast.
-        let summarized = self.remote.iter()
-            .filter(|(_, room)| !room.is_reserved() && self.removal(member, Some(room.summary().creator_id)).is_some())
-            .map(|(id, room)| (id, Some(room.listed_summary())));
+        let summarized = rooms
+            .filter(|room| !room.is_reserved() && self.removal(member, Some(room.summary().creator_id)).is_some())
+            .map(|room| (&room.summary().id, Some(room.listed_summary())));
         let restorable = self.removal(member, None).into_iter().flat_map(|_| self.restorable_rooms.keys());
         let pending = self.pending_room_deletions.iter().filter_map(|(id, creator)|
             self.removal(member, Some(*creator)).map(|_| id));
@@ -2256,9 +2305,13 @@ impl Channel {
     }
 
     pub(crate) fn conversation_snapshot(&self, session_id: Uuid) -> ConversationSnapshot {
-        let presence = self.presence(session_id);
+        self.conversation_in(session_id, self.remote.values())
+    }
+
+    fn conversation_in<'a>(&self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone) -> ConversationSnapshot {
+        let presence = self.presence_in(session_id, candidates.clone());
         let rooms = self.snapshot_member(session_id).into_iter().flat_map(|member| {
-            self.directory_rooms(member).filter_map(move |room| {
+            candidates.clone().filter(move |room| self.in_directory(member, room)).filter_map(move |room| {
                 let mut row = room.conversation_snapshot(member, session_id, Self::host_online(&self.identity, room))?;
                 row.can.extend(self.removal(member, Some(room.summary().creator_id)));
                 Some(row)
@@ -2276,6 +2329,10 @@ impl Channel {
     }
 
     pub fn snapshot(&self, session_id: Uuid) -> Snapshot {
+        self.snapshot_in(session_id, self.remote.values())
+    }
+
+    fn snapshot_in<'a>(&self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone) -> Snapshot {
         let member = self.snapshot_member(session_id);
         let mut rooms = Vec::new();
         let mut publications = Vec::new();
@@ -2287,7 +2344,7 @@ impl Channel {
         let mut linked_outputs = crate::wire::LinkedOutputs::default();
         let mut subscriptions = BTreeSet::new();
         if let Some(member) = member {
-            for room in self.directory_rooms(member) {
+            for room in candidates.clone().filter(|room| self.in_directory(member, room)) {
                 if let Some(projection) =
                     room.projection().filter(|_| room.is_bound())
                 {
@@ -2353,7 +2410,7 @@ impl Channel {
                 });
             }
         }
-        let presence = self.presence(session_id);
+        let presence = self.presence_in(session_id, candidates.clone());
         let channel_users;
         let user_ids = if let Some(scope) = &presence {
             &scope.users
@@ -2408,7 +2465,7 @@ impl Channel {
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,
                 can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
-                removable_rooms: member.map_or_else(Vec::new, |m| self.removable_rooms(m, &rooms)),
+                removable_rooms: member.map_or_else(Vec::new, |m| self.removable_rooms(m, &rooms, candidates)),
                 managed_room_ids: if member.is_some_and(|member| self.manages_site(member.user_id)) {
                     self.remote
                         .keys()

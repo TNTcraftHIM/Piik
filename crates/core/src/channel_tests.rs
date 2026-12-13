@@ -2,6 +2,50 @@ use crate::identity::PeerCapabilities;
 use super::*;
 
 #[test]
+fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() {
+    use serde_json::json;
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    authority.set_hosting_mode(HostingMode::Lightweight);
+    authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    let sessions = [Some("owner"), None, None].map(|key| {
+        let connection = Uuid::new_v4();
+        let request = json!({"type":"join","name":"Friend","major":crate::PRODUCT_VERSION.major,
+            "minor":crate::PRODUCT_VERSION.minor,"ownerKey":key,"canUsePeerTransport":true});
+        authority.handle(connection, Request::parse(&request.to_string()).unwrap(), 0);
+        authority.channel.identity.session_for_connection(connection).unwrap()
+    });
+    let channel = &mut authority.channel;
+    let [owner, creator, reader] = sessions;
+    for (id, session) in [("a", creator), ("b", owner), ("c", reader), ("d", creator), ("e", reader)] {
+        let summary = RoomSummary {
+            id: id.into(), name: id.into(), icon: RoomIcon::default(),
+            creator_id: channel.identity.sessions[&session].user_id,
+            access: RoomAccess::Private, hidden: true, has_password: false,
+            voice_bitrate: crate::DEFAULT_VOICE_BITRATE, relay_capacity: None,
+        };
+        let mut room = RemoteRoom::restored(summary.clone());
+        if id == "c" {
+            room.bind(session, channel.identity.sessions[&session].connection.unwrap(), summary, None);
+        }
+        if id == "e" { room.reserve_for(session); }
+        channel.remote.insert(id.into(), room);
+    }
+    for scoped in [true, false] {
+        channel.room_scoped_presence = scoped;
+        let directory = channel.broadcast_directory();
+        for session in channel.identity.sessions.values() {
+            for form in [SnapshotForm::Full, SnapshotForm::Conversation] {
+                let mut recipient = session.clone();
+                recipient.snapshot_form = form;
+                let direct = channel.state_event(session.id, form, channel.remote.values());
+                assert_eq!(serde_json::to_vec(&channel.broadcast_event(&recipient, &directory)).unwrap(),
+                    serde_json::to_vec(&direct).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
 fn malformed_confirmation_replies_to_the_readers_request() {
     use serde_json::json;
     let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();

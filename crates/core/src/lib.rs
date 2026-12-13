@@ -714,7 +714,7 @@ impl Authority {
                     self.broadcast(None, &mut effects);
                 }
                 if outcome.leave {
-                    effects.events.push((connection, self.state_event(session_id, snapshot_form)));
+                    effects.events.push((connection, self.channel.state_event(session_id, snapshot_form, self.channel.remote.values())));
                 }
                 effects.done(connection, request.request_id);
                 if outcome.leave {
@@ -1006,23 +1006,21 @@ impl Authority {
         for (writer, event) in self.channel.take_screen_refusals() {
             self.deliver(writer, event, effects);
         }
-        for session in self
+        let mut recipients = self
             .channel
             .identity
             .sessions
             .values()
             .filter(|session| session.connection.is_some() && include(&self.channel, session))
-        {
-            self.deliver(session.id, self.state_event(session.id, session.snapshot_form), effects);
+            .peekable();
+        let Some(first) = recipients.next() else { return };
+        if recipients.peek().is_none() {
+            self.deliver(first.id, self.channel.state_event(first.id, first.snapshot_form, self.channel.remote.values()), effects);
+            return;
         }
-    }
-
-    fn state_event(&self, session: Uuid, form: SnapshotForm) -> Event {
-        match form {
-            SnapshotForm::Full => Event::State { state: self.channel.snapshot(session) },
-            SnapshotForm::Conversation => Event::ConversationState {
-                state: self.channel.conversation_snapshot(session),
-            },
+        let directory = self.channel.broadcast_directory();
+        for session in std::iter::once(first).chain(recipients) {
+            self.deliver(session.id, self.channel.broadcast_event(session, &directory), effects);
         }
     }
 }

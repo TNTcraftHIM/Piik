@@ -758,6 +758,12 @@ impl RemoteRoom {
         self.binding.is_some()
     }
 
+    /// Without a writer, only a former reader with a retained view can
+    /// have a directory row alongside the creator. See directory_view.
+    pub(crate) fn creator_only(&self) -> bool {
+        self.binding.is_none() && (self.projection.is_none() || self.known_sessions.is_empty())
+    }
+
     fn hosted_by(&self, session: Uuid) -> bool {
         self.binding
             .as_ref()
