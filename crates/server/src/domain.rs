@@ -72,7 +72,7 @@ impl Client {
         Self { events, close, images: Default::default(), last_state: None, budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
     }
 
-    fn enqueue(&mut self, events: Vec<Event>, create_request: Option<Uuid>) {
+    fn enqueue(&mut self, events: Vec<Event>, create_request: Option<Uuid>, mut shared: Option<&mut BTreeMap<usize, Utf8Bytes>>) {
         if *self.close.borrow() { return; }
         let reply_queued_at = events.iter().any(|event| matches!(event, Event::Reply { .. })).then(Instant::now);
         let mut frames = Vec::with_capacity(events.len());
@@ -83,11 +83,20 @@ impl Client {
                     room_creation_reply = Some((frames.len(), id));
                 }
             }
-            let text = Utf8Bytes::from(self.images.encode(&event).expect("typed channel event"));
+            let mut text = Utf8Bytes::from(self.images.encode(&event).expect("typed channel event"));
             // Unrelated presence changes can leave this recipient's entire view unchanged.
             // Never replace an earlier state across a different frame or a command reply.
             if matches!(event, Event::State { .. } | Event::ConversationState { .. }) {
                 if self.last_state.as_ref() == Some(&text) { continue; }
+                // Each connection advances its own image baseline. Share only identical
+                // final bytes, with an independent permit for every recipient.
+                if let Some(states) = shared.as_deref_mut() {
+                    if let Some(previous) = states.get(&text.len()).filter(|prior| *prior == &text) {
+                        text = previous.clone();
+                    } else {
+                        states.insert(text.len(), text.clone());
+                    }
+                }
                 self.last_state = Some(text.clone());
             } else {
                 self.last_state = None;
@@ -242,10 +251,12 @@ impl Hub {
             }
             batches.entry(target).or_default().push(event);
         }
+        // One candidate per encoded length for this dispatch only. Size is a lookup hint.
+        let mut shared = (batches.len() > 1).then(BTreeMap::new);
         for (target, events) in batches {
             if let Some(client) = self.clients.get_mut(&target) {
                 let request = creation.filter(|(sender, _)| target == *sender).map(|(_, id)| id);
-                client.enqueue(events, request);
+                client.enqueue(events, request, shared.as_mut());
             }
         }
         for connection in effects.close {

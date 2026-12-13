@@ -4399,6 +4399,34 @@ fn unchanged_room_scoped_presence_does_not_queue_channel_churn() {
 }
 
 #[test]
+fn matching_broadcasts_share_bytes_but_charge_each_writer_until_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let domain = Domain::open(dir.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    domain.set_standby_scope(piik_core::StandbyScope::Activity);
+    let mut hub = domain.hub.lock().unwrap();
+    let mut author = Endpoint::join(&mut hub, "owner");
+    let mut first = Endpoint::join(&mut hub, "invite");
+    let mut second = Endpoint::join(&mut hub, "invite");
+    author.drain();
+    first.drain();
+    second.drain();
+    author.request(&mut hub, json!({"type":"set_profile","name":"Updated","requestId":"change"}));
+    let a = first.events.try_recv().unwrap();
+    let b = second.events.try_recv().unwrap();
+    let owner = author.events.try_recv().unwrap();
+    assert_eq!(a.frames.len(), 1);
+    assert_eq!(b.frames.len(), 1);
+    assert_ne!(a.frames[0].0, owner.frames[0].0);
+    assert_eq!(a.frames[0].0, b.frames[0].0);
+    assert!(std::ptr::eq(a.frames[0].0.as_str(), b.frames[0].0.as_str()));
+    let remaining = |id| hub.clients[&id].budget.available_permits();
+    let charged = PENDING_BYTES - a.frames[0].0.len();
+    assert_eq!((remaining(first.id), remaining(second.id)), (charged, charged));
+    drop(a);
+    assert_eq!((remaining(first.id), remaining(second.id)), (PENDING_BYTES, charged));
+}
+
+#[test]
 fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let event = || Event::Error { code: "test".into(), room_id: None };
     let size = serde_json::to_vec(&event()).unwrap().len();
@@ -4411,12 +4439,12 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let (mut slow, mut slow_queue) = client();
     let (mut healthy, mut healthy_queue) = client();
     for peer in [&mut slow, &mut healthy] {
-        peer.enqueue(vec![event(), event()], None);
+        peer.enqueue(vec![event(), event()], None, None);
     }
     let in_flight = slow_queue.try_recv().unwrap();
     drop(healthy_queue.try_recv().unwrap());
-    slow.enqueue(vec![event()], None);
-    healthy.enqueue(vec![event()], None);
+    slow.enqueue(vec![event()], None, None);
+    healthy.enqueue(vec![event()], None, None);
     assert!(*slow.close.borrow() && !*healthy.close.borrow());
     assert_eq!(healthy_queue.try_recv().unwrap().frames.len(), 1);
     assert_eq!(slow.budget.available_permits(), 0);
