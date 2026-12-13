@@ -600,10 +600,12 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
             let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
             heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                if budget.is_closed() { break; }
+                // A full queue aborts the socket. Only a graceful close drains
+                // accepted frames and attempts a final WebSocket close frame.
+                if budget.is_closed() { return; }
                 tokio::select! {
                     _ = closing.changed() => {
-                        if budget.is_closed() { break; }
+                        if budget.is_closed() { return; }
                         let drained = tokio::time::timeout(Duration::from_secs(5), async {
                             while let Ok(batch) = queue.try_recv() {
                                 if !send_batch(&mut writer, batch).await { return false; }
