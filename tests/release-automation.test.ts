@@ -64,6 +64,19 @@ describe("release automation", () => {
     }
   });
 
+  it("unfolds squash-wrapped headline descriptions without rewriting the release details", () => {
+    const opening = "**Living room**\n\nTalk and share\ntheir screens.\n\n**一起玩**\n\n大家可以用浏览器加入。";
+    const details = "### English\n\nFirst\nparagraph.\n\nSecond.\n\n### 中文\n\n改动详情。";
+    const section = releaseNotesSection("## Release notes\n" + opening + "\n\n" + details, "commit");
+    expect(splitReleaseHeadline(section)).toEqual({
+      headline: {
+        en: { title: "Living room", description: "Talk and share their screens." },
+        "zh-CN": { title: "一起玩", description: "大家可以用浏览器加入。" },
+      },
+      notes: details,
+    });
+  });
+
   it("validates the PR body against its net product diff before the squash", () => {
     const root = mkdtempSync(join(tmpdir(), "piik-pr-notes-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();

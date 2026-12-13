@@ -7,9 +7,18 @@ import { splitReleaseHeadline } from "../src/shared/release-headline.mjs";
 function notesBody(message) {
   const sections = message.replace(/\r\n/g, "\n").split(/^## /m).slice(1)
     .filter((section) => section.split("\n", 1)[0].trim() === "Release notes");
-  return sections.length === 1
+  const body = sections.length === 1
     ? sections[0].split("\n").slice(1).join("\n").replace(/<!--[\s\S]*?-->/g, "").trim()
     : "";
+  // GitHub can hard-wrap a squash message. Unfold only the two explanation
+  // paragraphs of a recognized opening, leaving all later Markdown intact.
+  if (splitReleaseHeadline(body).headline) return body;
+  const parts = body.split(/(\n(?:[ \t]*\n)+)/, 7);
+  if (parts.length < 7) return body;
+  const rest = body.slice(parts.join("").length);
+  for (const index of [2, 6]) parts[index] = parts[index].replace(/[ \t]*\n[ \t]*/g, " ");
+  const opening = parts.join("");
+  return splitReleaseHeadline(opening).headline ? opening + rest : body;
 }
 
 export function releaseNotesSection(message, source) {
