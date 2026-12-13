@@ -1,6 +1,8 @@
 import { memberName } from "../channel/member-name";
 import { canWatchInBrowser, originalWatchURL } from "../channel/watch-embed-source";
 import { useRoomOrder } from "../channel/room-order";
+import { hasPeerTransport } from "../webrtc/availability";
+import { GuideLink } from "../components/GuideLink";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
@@ -335,6 +337,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     if (home && home.ownerDocument.activeElement === home.ownerDocument.body) home.focus();
   }, [state?.channel.id, managedRoomId, managedRoom?.id, managedRemovableRoom?.id]);
   const connected = connection === "connected";
+  const liveMedia = hasPeerTransport();
+  const [mediaNoticeDismissed, dismissMediaNotice] = useState(false);
   const offerApp = connected && !channel.appConnected && !channel.appControlConnected && canSuggestApp();
   const chooseInitialLayout = (value: RoomLayout) => {
     onLayoutChange(value);
@@ -361,7 +365,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const operation = creatingRoom.current = {};
     await quickStart.run(async () => {
       try {
-        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"));
+        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"),
+          () => creatingRoom.current === operation);
         if (after === "share") rememberSimpleShareRoom(simpleShareKey, id);
         if (creatingRoom.current === operation) openCreatedRoom(id, after);
       } catch (error) {
@@ -583,7 +588,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   // A join reports here, not in a slot: membership arrives before the join settles and the slot moves with the room tool.
   const voiceJoin = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId, roomId]));
   const joinVoice = room && can(room, "read") && (!joined || busy("voice", roomId) || voiceJoin.error) ? <ChannelJoinVoice joined={joined && !busy("voice", roomId)}
-    disabled={joined || !connected || !room.available} busy={busy("voice", roomId)}
+    disabled={joined || !connected || !room.available || !liveMedia} busy={busy("voice", roomId)}
     error={voiceJoin.error}
     onJoin={() => { void voiceJoin.run(() => channel.joinVoice(roomId, false, false), () => setVoiceFocus(roomId)); }}
     onJoinListenOnly={() => { void voiceJoin.run(() => channel.joinVoice(roomId, true, false), () => setVoiceFocus(roomId)); }} /> : null;
@@ -1001,6 +1006,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
       {connectionNotice && !peopleCoverRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
       <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
         <div className="c3-main-body">
+        {connected && room?.available && !liveMedia && !mediaNoticeDismissed &&
+          <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)}>
+            <span className="lr-notice-message">{t("channel.mediaUnavailable")}</span>
+            <GuideLink topic="webrtcBlocked" />
+          </Notice>}
         {channel.hostingRestoreFailure && <Notice bar tone="bad" icon="alert" role="group">
           <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
         </Notice>}

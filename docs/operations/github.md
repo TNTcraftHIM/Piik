@@ -102,8 +102,12 @@ Its repository Actions secret is `ATOMGIT_TOKEN`; GitHub publication keeps its
 scoped token.
 
 AtomGit's Pull-mirror repository rejects new-tag creation with an
-`image repository` error. The platform's immediate-sync action supplies that
-tag, after which package publication resumes. Provider-generated source archives are not the canonical source linked in the mirrored release body.
+`image repository` error. During the first six hours after GitHub publication,
+automatic runs report `waiting_tag` only when that HTTP 400 occurs on release
+creation and Git confirms the exact tag is absent. The next scheduled run
+retries preparation. Manual runs, inconclusive checks and other failures
+still surface the error. Provider-generated source archives are not the
+canonical source linked in the mirrored release body.
 
 After a completed main-push CI run, the workflow checks the current stable GitHub
 release and finds its original publishing CI run, even when the triggering run
@@ -116,10 +120,10 @@ is owned by [release sources](../standards/versioning.md#release-sources).
 Every three hours the same workflow also checks the latest GitHub release's mirror
 metadata. A stable mirror with the matching source marker and complete package
 inventory of uploaded attachments needs no further work; provider-generated source
-archives do not count as packages. A missing or incomplete prerelease resumes
-publication from original artifacts without reading mirrored commits or tags.
-Completed mirrors use a sparse tools-only checkout and skip dependency installation
-and artifact downloads. API failures or conflicting source identities remain failures.
+archives do not count as packages. An existing prerelease resumes publication
+from original artifacts without checking tags. Completed mirrors and runs
+waiting for a tag skip dependency installation and artifact downloads.
+Conflicting source identities always fail.
 
 Recovery locates the completed main-push CI run for that exact source, downloads
 its original artifacts and resumes the existing publisher; it never builds

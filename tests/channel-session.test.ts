@@ -1684,13 +1684,14 @@ test.each(["refused", "refused-without-history", "busy"] as const)("only a retry
   } finally { session.close(); }
 });
 
-test("an invitation timeout offers one manual retry only for the same live link", async () => {
+test.each(["request_timeout", "unknown_outcome"])("an interrupted invitation offers one manual retry only for the same live link (%s)", async code => {
   const { session, socket } = await setup(1000, false, "");
   vi.useFakeTimers();
   try {
     location.hash = "room=first&invite=initial";
-    const failed = expect(session.acceptInvitation()).rejects.toThrow("request_timeout");
-    await vi.advanceTimersByTimeAsync(10_001);
+    const failed = expect(session.acceptInvitation()).rejects.toThrow(code);
+    if (code === "request_timeout") await vi.advanceTimersByTimeAsync(10_001);
+    else socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, roomId: "first", result: { type: "unknown_outcome" } });
     await failed;
     const entries = () => socket.sent.filter(command => command.type === "enter_room");
     expect(entries()).toHaveLength(1);
@@ -1784,9 +1785,16 @@ test("Join waits for the conversation runtime to initialize", async () => {
   } finally { release(); session.close(); }
 });
 
-test("a browser without WebAssembly reports its capability failure before joining", async () => {
+test.each([
+  ["a browser without WebAssembly", undefined, "webassembly_unavailable"],
+  ["unsupported WebAssembly instructions", new WebAssembly.CompileError(), "webassembly_unavailable"],
+  ["an interrupted runtime download", new TypeError("fetch failed"), "room_runtime_unavailable"],
+] as const)("%s reports the appropriate recovery before joining", async (_, error, expected) => {
   vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
-  vi.stubGlobal("WebAssembly", undefined);
+  if (error) vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: async () => { throw error; },
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  else vi.stubGlobal("WebAssembly", undefined);
   vi.stubGlobal("location", new URL("https://channel.test/"));
   vi.stubGlobal("WebSocket", ChannelSocket);
   const session = new ChannelSession();
@@ -1794,7 +1802,7 @@ test("a browser without WebAssembly reports its capability failure before joinin
     session.start();
     const socket = ChannelSocket.current;
     await socket.onopen?.();
-    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: "webassembly_unavailable" });
+    expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: expected });
     expect(socket.sent.some(command => command.type === "join")).toBe(false);
     expect(socket.readyState).toBe(3);
   } finally { session.close(); }
@@ -3132,7 +3140,8 @@ test.each([{ error: "hosting_unavailable" }, { result: { sessionId: "invalid" } 
   } finally { session.close(); }
 });
 
-test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local-source lookup follows %s cancellation without trapping the watch", async ending => {
+test.each(["session", "capture", "app", "unwatch", "retirement", "legacy-capture"])("pending local-source lookup follows %s cancellation without trapping the watch", async ending => {
+  if (ending === "legacy-capture") omitNativeSignalComposition();
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
@@ -3154,7 +3163,7 @@ test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local
     expect(socket.sent.some(command => command.type === "subscribe")).toBe(false);
     let stopping: Promise<unknown> | undefined;
     if (ending === "session") session.close();
-    else if (ending === "capture") cancel.abort();
+    else if (ending === "capture" || ending === "legacy-capture") cancel.abort();
     else if (ending === "unwatch") stopping = session.unwatch("screen").catch(error => error);
     else if (ending === "retirement") socket.receive({ type: "state", state: { ...state, publications: [] } });
     else app.close();
@@ -8048,6 +8057,48 @@ test.each(["settings", "registration", "disconnect", "unknown_tag", "malformed_r
   } finally { session.close(); }
 });
 
+test.each(["opening", "dismissed", "failed"])("first room creation keeps the browse until handoff or termination (%s)", async outcome => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup(1000, false, "");
+  const initial = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...initial, channel: { ...initial.channel, rooms: [] } } });
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+
+    let openingRoom = true;
+    const creating = session.createRoom({ name: "First App room", icon: "couch", access: "private", hidden: true }, () => openingRoom);
+    acceptCreatedRoom(socket);
+    await vi.waitFor(() => expect(app.sent.some(request => request.type === "open")).toBe(true));
+    const opening = app.sent.find(request => request.type === "open")!;
+    const summary = { ...roomDefaults, ...opening.room as RoomSettings, id: "domain-created-room", creatorId: "self", hasPassword: false };
+    // Server broadcasts pre-projection State (available: false) on HostRegister before first writer output.
+    const base = session.getSnapshot().state!;
+    socket.receive({ type: "state", state: { ...base, channel: { ...base.channel, rooms: [
+      { ...summary, can: ["read", "manage"], available: false, reading: false, lastMessageSeq: 0, participantSessionIds: [], fileActivity: [], capabilities: { attachments: true } },
+    ] } } });
+    app.receive({ id: opening.id, result: { type: "opened", room: summary } });
+
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "browse" && command.roomId === "domain-created-room" && command.active)).toBe(true));
+    const browse = socket.sent.find(command => command.type === "browse" && command.roomId === "domain-created-room" && command.active)!;
+    // Server broadcasts post-projection State (available: true, reading: true) BEFORE browse Reply(Done).
+    socket.receive({ type: "state", state: { ...base, channel: { ...base.channel, rooms: [
+      { ...summary, can: ["read", "manage"], available: true, reading: true, lastMessageSeq: 0, participantSessionIds: [], fileActivity: [],
+        capabilities: { attachments: true }, delivery: { hostSessionId: "app-session", bindingId: "b1" } },
+    ] } } });
+    const released = () => socket.sent.filter(command => command.type === "browse" && command.roomId === summary.id && !command.active);
+    expect(released()).toHaveLength(0);
+    openingRoom = outcome !== "dismissed";
+    socket.receive({ type: "reply", requestId: browse.requestId, roomId: summary.id,
+      result: outcome === "failed" ? { type: "error", code: "room_unavailable" } : { type: "done" } });
+    if (outcome === "failed") await expect(creating).rejects.toBeInstanceOf(RoomCreationInterrupted);
+    else expect(await creating).toBe(summary.id);
+    expect(released()).toHaveLength(outcome === "opening" ? 0 : 1);
+  } finally { session.close(); }
+});
+
 test("host binding precedes its first input and a failed binding retires that host", async () => {
   const host = {
     roomId: "",
@@ -8962,9 +9013,8 @@ test("an unread jump started after a send keeps the history window while the see
   } finally { session.close(); }
 });
 
-test.each(["storage_failed", "browser_update_required"])("a historical read failure leaves the send confirmed (%s)", async failure => {
-  const requiresUpdate = failure === "browser_update_required";
-  if (requiresUpdate) omitNativeSignalComposition();
+test.each(["storage_failed", "legacy"])("a confirmed send survives the follow-up history read (%s)", async mode => {
+  if (mode === "legacy") omitNativeSignalComposition();
   const { session, peer } = await setup(1);
   try {
     await peer.history([message(2)], true);
@@ -8974,22 +9024,18 @@ test.each(["storage_failed", "browser_update_required"])("a historical read fail
     const request = await peer.next();
     peer.reply(request, { type: "confirmed", message: message(3), inserted: true });
     await sending;
-    if (!requiresUpdate) {
-      const latest = await peer.next();
-      expect(latest.type).toBe("history");
-      expect(latest).not.toHaveProperty("before");
-      peer.reply(latest, { type: "error", code: failure });
-    }
-    await vi.waitFor(() => expect(session.getSnapshot().error).toBe(failure));
-    expect(session.getSnapshot().pending.has("chat:first")).toBe(false);
-    expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
-    if (requiresUpdate) {
-      expect(peer.sent.at(-1)).toBe(request);
-      const loading = session.loadLatestHistory("first"), latest = await peer.next();
+    const latest = await peer.next();
+    expect(latest.type).toBe("history");
+    expect(latest).not.toHaveProperty("before");
+    if (mode === "legacy") {
       peer.page(latest, [message(3)], true);
-      await loading;
-      expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(true);
+      await vi.waitFor(() => expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(true));
+    } else {
+      peer.reply(latest, { type: "error", code: mode });
+      await vi.waitFor(() => expect(session.getSnapshot().error).toBe(mode));
+      expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
     }
+    expect(session.getSnapshot().pending.has("chat:first")).toBe(false);
   } finally { session.close(); }
 });
 
@@ -18852,10 +18898,10 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
   } finally { session.close(); }
 });
 
-test("missing signal composition rejects browser Watch before acquiring media or subscribing and keeps the original page", async () => {
+test("missing frame callbacks keep the original page when switching players without native signal composition", async () => {
   const { session, socket } = await setup(1000, false);
   const url = "https://video.test/film", id = "original-watch", candidate = crypto.randomUUID();
-  const createElement = vi.fn();
+  const createElement = vi.fn(() => Object.assign(new WatchTestVideo(), { cancelVideoFrameCallback: undefined }));
   vi.stubGlobal("document", { documentElement: { moveBefore() {} }, createElement });
   const sample = { position: 0, paused: false, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [] };
   const command = vi.fn(async () => sample), dispose = vi.fn();
@@ -18883,7 +18929,7 @@ test("missing signal composition rejects browser Watch before acquiring media or
     await vi.waitFor(() => expect(socket.sent).toContainEqual({ type: "report_watch_viewing", roomId: "first", id, mode: "direct", state: "active" }));
     const start = socket.sent.length, pageCommands = command.mock.calls.length;
     await expect(session.joinWatch(id)).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    expect(createElement).not.toHaveBeenCalled();
+    expect(createElement).toHaveBeenCalledOnce();
     expect(connect).toHaveBeenCalledOnce();
     expect(command).toHaveBeenCalledTimes(pageCommands);
     expect(socket.sent.slice(start)).toEqual([]);

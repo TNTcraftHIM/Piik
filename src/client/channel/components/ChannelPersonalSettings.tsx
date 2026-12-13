@@ -1,3 +1,4 @@
+import { elementVisible } from "../../ui/element-visible";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { AppearanceSettings } from "../../components/living/AppearanceSettings";
 import { clientLaunchURL } from "../../lib/app-launch";
@@ -51,7 +52,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     owner?.defaultView?.requestAnimationFrame(() => {
       const trigger = entry.trigger.isConnected ? entry.trigger : entry.trigger.ownerDocument.getElementById(entry.trigger.id);
       const returnToInvoker = owner.defaultView?.piikNativeWindow !== "integrated" || trigger?.ownerDocument === owner;
-      const target = returnToInvoker && trigger?.checkVisibility({ visibilityProperty: true }) && !trigger.closest("[inert]")
+      const target = returnToInvoker && elementVisible(trigger, { visibilityProperty: true }) && !trigger.closest("[inert]")
         ? trigger : owner.querySelector<HTMLButtonElement>(".lr-header-more button");
       target?.ownerDocument.defaultView?.focus();
       target?.focus({ preventScroll: true });

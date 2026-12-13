@@ -70,7 +70,7 @@
   width: min(320px, calc(100vw - 16px));
   overflow: auto;
 }
-.c3-share-list:popover-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.c3-share-list:is(:popover-open, .\:popover-open) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .c3-share-list .c3-share-actions { justify-content: start; }
 .c3-share-list > .c3-share-feedback[data-share-row]:has(~ .c3-share-feedback[data-share-row]) { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .c3-share-dock .c3-share-feedback[data-share-row] .c3-share-wait { margin: 0; }
@@ -103,7 +103,7 @@
   padding: 0;
   overflow: hidden;
 }
-.c3-share-picker:popover-open { display: grid; grid-template-rows: minmax(0, 1fr); }
+.c3-share-picker:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: minmax(0, 1fr); }
 .c3-share-picker > .lr-source-picker {
   position: relative;
   inset: auto;

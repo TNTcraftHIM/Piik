@@ -286,7 +286,9 @@ lightweight Demo alongside that saved data, initialize the Demo in a separate
 empty data directory using the drop-in.
 
 Set `PIIK_WEB_ORIGIN` to the exact HTTPS origin users will open.
-Terminate HTTPS at your reverse proxy and forward HTTP/WebSocket traffic to the
+Point the channel domain at your reverse proxy. Install a certificate that matches
+the domain and is trusted by visitors’ devices, and enable automatic renewal.
+Terminate HTTPS at the proxy and forward HTTP/WebSocket traffic to the
 Server; the [nginx example](../../deploy/nginx/piik.conf.example) uses
 `127.0.0.1:8787`, matching the standalone Server, Compose and systemd defaults.
 Use `PIIK_PORT` when you need a different HTTP port, and keep the proxy-facing
@@ -398,10 +400,11 @@ hostname pattern. This preference grants no access to the web address or capture
 its launcher checkbox clears it, as does revoking its current origin.
 The shared launcher offers **Local network** and **Public address**. Local uses a
 temporary certificate on the selected IPv4 or IPv6 address, including a virtual-LAN
-adapter; its fingerprint is printed locally. Follow the existing
-[LAN HTTPS instructions](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning) before
-accepting that certificate on another device. Public address uses Cloudflare Quick
-Tunnel by default. **Public address → Existing address** accepts an HTTPS
+adapter. See [browser certificate warnings](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning) for LAN invitations.
+To join a friend’s channel, paste the full link into **Open a channel or invitation**.
+
+Public address uses Cloudflare Quick
+Tunnel by default. **Public address → Your own address** accepts an HTTPS
 web origin for an already configured reverse proxy, such as frp. Forward that
 proxy's HTTP and WebSocket traffic to the displayed **Local forwarding target**,
 not the separate App management port. The address must be a web origin without

@@ -29,7 +29,7 @@ On Piik 3.x, use frp to give a desktop Piik App or a privately hosted Piik Serve
 
 ### Desktop App
 
-In the launcher, select **Change settings → Public address → Existing address** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Open Piik**.
+In the launcher, select **Change settings → Public address → Your own address** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Open Piik**.
 
 ### Existing Server
 

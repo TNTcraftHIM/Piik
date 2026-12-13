@@ -188,7 +188,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   font: var(--type-weight-strong) var(--control-label-size)/var(--control-label-line) var(--font);
   transform-origin: top right;
 }
-.lr-menu:popover-open { display: grid; grid-auto-rows: 1fr; gap: 4px; animation: lr-menu-open var(--motion-surface) var(--spring); }
+.lr-menu:is(:popover-open, .\:popover-open) { display: grid; grid-auto-rows: 1fr; gap: 4px; animation: lr-menu-open var(--motion-surface) var(--spring); }
 .lr-menu.is-above { transform-origin: bottom right; --menu-offset: 5px; }
 @keyframes lr-menu-open { from { opacity: 0; transform: translateY(var(--menu-offset, -5px)) scale(.97); } }
 .lr-choice-menu-item {
@@ -640,7 +640,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   overflow: auto; overscroll-behavior: contain;
 }
 .lr-anchored-card.lr-anchored-dialog { padding: 0; overflow: hidden; }
-.lr-anchored-dialog:popover-open { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.lr-anchored-dialog:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 /* A titled card's header: its title on the line of its actions and close control, at the card's 16 px inset, with no rule below. */
 .lr-anchored-dialog > header { padding: var(--floating-inset) var(--floating-inset) 0; }
 .lr-anchored-dialog-heading { display: flex; align-items: center; gap: 12px; }
@@ -661,7 +661,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-status > .lr-brand-mark { flex: none; }
 .lr-app-connect-help.is-compact-status > .lr-app-connect-version { margin-top: 4px; }
 .lr-app-connect-help .lr-client-release { margin-block: 12px; }
-.lr-anchored-card:popover-open { animation: lr-menu-open var(--motion-surface) var(--spring); }
+.lr-anchored-card:is(:popover-open, .\:popover-open) { animation: lr-menu-open var(--motion-surface) var(--spring); }
 .lr-anchored-card.is-above { --menu-offset: 5px; }
 .lr-app-connect-head { display: grid; justify-items: center; }
 .lr-app-connect-scene { width: min(192px, 100%); aspect-ratio: 5 / 3; margin-inline: auto; }
@@ -681,7 +681,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-phone-sheet .lr-sheet-close { position: absolute; inset: 4px 4px auto auto; }
 /* A sheet that closes on an outside tap dims what it covers, as a modal bottom sheet does. */
 [popover="auto"].lr-phone-sheet::backdrop { background: var(--modal-backdrop-surface); }
-@media (prefers-reduced-motion: reduce) { .lr-anchored-card:popover-open { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .lr-anchored-card:is(:popover-open, .\:popover-open) { animation: none; } }
 .lr-cap { font-size: var(--control-label-size); line-height: var(--control-label-line); font-weight: var(--type-weight-strong); color: inherit; white-space: nowrap; }
 
 .lr-chip {
@@ -1204,10 +1204,9 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-disclosure-summary:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .c3-settings-value { min-width: 0; overflow-wrap: anywhere; margin-inline-start: auto; color: var(--muted); font-weight: var(--type-weight-regular); }
 .lr-client-access-hint { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.lr-client-certificate { width: min(460px, 100%); }
-.lr-client-certificate > div { display: grid; justify-items: start; gap: 10px; padding: 16px 0 0; text-align: start; font-size: 12px; line-height: 1.6; }
-.lr-client-certificate p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
-.lr-client-certificate code { width: 100%; font: 12px/1.8 var(--mono); user-select: text; }
+.lr-client-local-address { width: min(460px, 100%); }
+.lr-client-local-address > div { display: grid; justify-items: start; gap: 10px; padding: 16px 0 0; text-align: start; font-size: 12px; line-height: 1.6; }
+.lr-client-local-address p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 
 .lr-join {
   flex: 1;
@@ -1397,7 +1396,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-audio-settings { min-width: 0; gap: 6px; }
 .lr-audio-volume-menu { display: inline-flex; flex: none; }
 .lr-audio-volume-popover { position: fixed; inset: auto; margin: 0; width: 224px; }
-.lr-audio-volume-popover:popover-open { display: grid; }
+.lr-audio-volume-popover:is(:popover-open, .\:popover-open) { display: grid; }
 .lr-audio-volume-popover > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .lr-audio-settings .lr-capture-device { padding: 0; }
 .lr-source-audio-settings .lr-capture-device { padding: 0; }

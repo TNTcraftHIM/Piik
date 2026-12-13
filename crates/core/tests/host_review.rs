@@ -476,6 +476,18 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                     .publications
                     .iter()
                     .any(|p| p.id == publication && p.audience.contains(&failed)));
+                let grace_replies: Vec<_> = grace
+                    .events
+                    .iter()
+                    .filter(|(_, event)| matches!(event,
+                        Event::Reply { room_id: Some(_), request_id: id, .. } if id == "preflight-enter"))
+                    .collect();
+                assert_eq!(grace_replies.len(), 1, "disconnect must settle in-flight room request immediately");
+                assert!(matches!(
+                    grace_replies[0],
+                    (target, Event::Reply { room_id: Some(id), result: ReplyResult::Unknown, .. })
+                        if *target == reader && id == room_id
+                ));
                 core.expire(RECOVERY_MS + 2)
             }
             "rebind" | "resume" => core.handle(
@@ -524,10 +536,10 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
             Event::Reply { room_id: Some(_), request_id: id, .. } if id == "preflight-enter")
             })
             .collect();
-        if case == "requester-replaced" {
+        if case == "requester-replaced" || case == "expire" {
             assert!(
                 replies.is_empty(),
-                "retired request was redirected to a new connection"
+                "{case} must not emit a duplicate or redirected reply"
             );
         } else {
             assert_eq!(replies.len(), 1, "{case} left its room request pending");

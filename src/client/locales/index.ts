@@ -20,7 +20,7 @@ export const extraLanguages = (Object.keys(locales) as Lang[])
   .filter(key => !primaryLanguages.some(primary => primary === key));
 
 export function isLang(value: unknown): value is Lang {
-  return typeof value === "string" && Object.hasOwn(locales, value);
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(locales, value);
 }
 
 export function resolveLang(language?: string): Lang {

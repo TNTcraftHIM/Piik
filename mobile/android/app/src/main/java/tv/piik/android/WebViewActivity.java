@@ -133,7 +133,7 @@ public final class WebViewActivity extends Activity {
     if (runtime == null || loadedRuntime == runtime) return;
     closeBrowser();
     try {
-      browser = new AppWebView(this, content, this::webViewFailed);
+      browser = new AppWebView(this, content, runtime, this::webViewFailed);
       browser.open(runtime.entryURL(), history != null && history.runtime() == runtime ? history.state() : null);
       history = null;
       loadedRuntime = runtime;

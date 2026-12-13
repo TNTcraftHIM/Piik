@@ -84,15 +84,23 @@ final class NativeRuntime implements AutoCloseable {
   // Called by the runtime thread, including failures before start returns.
   private void runtimeStopped(String reason) { stopped.complete(reason); }
 
+  synchronized boolean matchesSiteCertificate(String url, byte[] leaf) {
+    return handle != 0 && nativeMatchesSiteCertificate(handle, url, leaf);
+  }
+
   @Override public void close() {
-    long retired = handle;
-    handle = 0;
+    long retired;
+    synchronized (this) {
+      retired = handle;
+      handle = 0;
+    }
     if (retired != 0) nativeStop(retired);
   }
 
   private native long nativeStart(Context application, String data, String cache, String frontend,
       String helper, String manufacturer, String model, String release, int sdk);
   private static native String nativeEntryURL(long handle);
+  private static native boolean nativeMatchesSiteCertificate(long handle, String url, byte[] leaf);
   private static native void nativeStop(long handle);
   static native void nativeWebViewExited(String role, String kind);
   static native void nativeWebViewSslError(int primaryError, boolean mainFrame);

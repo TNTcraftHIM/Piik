@@ -645,6 +645,43 @@ fn exact_service_lease_carries_assigned_media_and_bytes_without_room_read() {
 }
 
 #[test]
+fn service_disconnect_settles_an_in_flight_browse_without_reviving_the_relay() {
+    let mut net = RoomNetwork::new();
+    let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+    join(&mut net, host, false);
+    join(&mut net, viewer, false);
+    let relay = join(&mut net, service, true);
+    let room = private_room(&mut net, host, viewer);
+    let registered = register_service(&mut net, Some(relay)).unwrap();
+    accepted(net.deliver(registered));
+
+    let browse = json!({"type":"browse","roomId":room,"active":true,"requestId":"req-svc"});
+    let held = net.authority.handle(viewer, piik_core::wire::Request::parse(&browse.to_string()).unwrap(), 101);
+    let input = held.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    let output = net.host_turn(&room, input);
+    assert!(output.projection.relay_session_ids.contains(&relay));
+
+    let sync = net.authority.disconnect(service, 102);
+    assert!(sync.events.iter().any(|(_, event)| matches!(event,
+        Event::HostInput { input, .. } if matches!(input.action, piik_core::host::HostAction::Sync))));
+    let delayed = net.command_at(host, json!({"type":"host_output","roomId":room,"output":output}), 103);
+    let settled = net.deliver(sync);
+    let mut replies = 0;
+    for effects in [delayed, settled] {
+        replies += effects.events.iter().filter(|(target, event)| *target == viewer && matches!(event,
+            Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "req-svc")).count();
+        accepted(effects);
+    }
+    assert_eq!(replies, 1);
+    let row = net.state(host).channel.rooms.iter().find(|row| row.id == room).unwrap();
+    assert!(!row.service_relay.as_ref().unwrap().available);
+    assert!(topology(&mut net, host, &room).transit_session.is_none());
+}
+
+#[test]
 fn public_owner_opt_in_readback_distinguishes_availability_selection_and_work() {
     let mut net = RoomNetwork::new();
     let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());

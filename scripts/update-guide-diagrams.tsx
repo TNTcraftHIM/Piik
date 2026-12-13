@@ -67,11 +67,11 @@ function VirtualLanSteps({ english }: { english: boolean }) {
   const steps: { icon: GlyphName; title: string; detail: string }[] = english ? [
     { icon: "network", title: "Join the same virtual LAN", detail: "Keep the tool running on both sides." },
     { icon: "window", title: "Choose the virtual address", detail: `${locales.en.copy["client.launch.local"]} → select the virtual IP` },
-    { icon: "link", title: "Send the complete invitation", detail: "Confirm the certificate and join." },
+    { icon: "link", title: "Send the complete invitation", detail: "Open the invitation to join." },
   ] : [
     { icon: "network", title: "加入同一虚拟网络", detail: "两边都保持组网工具运行" },
     { icon: "window", title: "选择虚拟地址", detail: `${locales.zh.copy["client.launch.local"]} → ${locales.zh.copy["client.launch.lanAddress"]}` },
-    { icon: "link", title: "发送完整邀请链接", detail: "朋友核对本地证书，进入房间" },
+    { icon: "link", title: "发送完整邀请链接", detail: "朋友打开邀请，进入房间" },
   ];
   return <svg xmlns="http://www.w3.org/2000/svg" width="600" height="380" viewBox="0 0 600 380" role="img" aria-labelledby="title desc">
     <title id="title">{english ? "Use Piik over a virtual LAN" : "通过虚拟局域网使用 Piik"}</title>

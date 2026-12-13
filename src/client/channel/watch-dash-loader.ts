@@ -127,7 +127,8 @@ export function attachWatchDashReader(
         clearTimeout(timer);
         requests.delete(controller);
       }
-    })().catch(error => { throw passing(signal.aborted ? signal.reason : error, uri, type); });
+    })().catch(error => { throw passing(signal.aborted ? signal.reason : error, uri, type); })
+      .finally(() => controller.abort());
     return new library.util.AbortableOperation(work, () => {
       controller.abort();
       return work.then(

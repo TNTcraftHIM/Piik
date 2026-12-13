@@ -386,7 +386,7 @@ fn worker_finishes_after_headless_close() -> Result<()> {
         ice_servers: vec![],
     };
     let mut events = EventLoopBuilder::with_user_event().with_any_thread(true).build();
-    let mut core = Core::start(config, Some(0), events.create_proxy(), false)?;
+    let mut core = Core::start(config, Some(0), events.create_proxy(), false, Default::default())?;
     let mut ready = false;
     let mut finished = false;
     events.run_return(|event, _, flow| {
@@ -475,6 +475,7 @@ impl Core {
         port: Option<u16>,
         events: EventLoopProxy<ServiceEvent>,
         has_window: bool,
+        site_trust: app::SiteTrust,
     ) -> Result<Self> {
         let (stop, stopped) = oneshot::channel();
         let quit = app::QuitCheck::default();
@@ -489,7 +490,7 @@ impl Core {
                     let (ready, entry) = oneshot::channel();
                     let service = app::serve_owned(listener, config, async {
                         tokio::select! { _ = stopped => {}, _ = signal => {} }
-                    }, Some(ready), has_window.then_some(worker_quit));
+                    }, Some(ready), has_window.then_some(worker_quit), site_trust);
                     let service = async {
                         tokio::pin!(service);
                         tokio::select! {
@@ -1052,21 +1053,29 @@ fn install_site_trust(view: &WebView, trust: crate::app_tls::Trust) -> Result<()
     };
     // SAFETY: the live WebView is owned by this UI thread for the handler's lifetime.
     unsafe {
-        view.webview().cast::<ICoreWebView2_14>()?.add_ServerCertificateErrorDetected(
+        // The certificate event was added after ordinary HTTPS navigation.
+        // Older runtimes can still load the launcher and trusted channels.
+        let certificates = match view.webview().cast::<ICoreWebView2_14>() {
+            Ok(view) => view,
+            Err(error) if error.code() == windows::Win32::Foundation::E_NOINTERFACE => {
+                log::warn!(target: "piik.app", "WebView2 lacks ICoreWebView2_14, using system certificate handling");
+                return Ok(());
+            }
+            Err(error) => return Err(error).context("Query WebView2 certificate support"),
+        };
+        certificates.add_ServerCertificateErrorDetected(
             &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()); };
                 let mut uri = windows_core::PWSTR::null();
                 args.RequestUri(&mut uri)?;
-                let Ok(url) = url::Url::parse(&webview2_com::take_pwstr(uri)) else { return Ok(()); };
-                let Some(host) = crate::app_tls::tls_host(&url) else { return Ok(()); };
-                if !trust.knows_host(host) { return Ok(()); }
+                let url = webview2_com::take_pwstr(uri);
                 let mut status = Default::default();
                 args.ErrorStatus(&mut status)?;
                 if status == COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID {
                     let mut pem = windows_core::PWSTR::null();
                     args.ServerCertificate()?.ToPemEncoding(&mut pem)?;
                     let pem = webview2_com::take_pwstr(pem);
-                    if CertificateDer::from_pem_slice(pem.as_bytes()).is_ok_and(|cert| trust.contains(host, &cert)) {
+                    if CertificateDer::from_pem_slice(pem.as_bytes()).is_ok_and(|cert| trust.matches(&url, cert.as_ref())) {
                         return args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW);
                     }
                 }
@@ -1199,7 +1208,7 @@ impl MainWindow {
                 })
             })
             .with_bounds(wry::Rect { position: LogicalPosition::new(0.0, 0.0).into(), size: window.inner_size().into() })
-            .build_as_child(window.as_ref())?;
+            .build_as_child(window.as_ref()).context("Create the WebView2 workspace")?;
         let failed_document = document.clone();
         let failures = events.clone();
         on_process_exit(&content, "workspace", move || {
@@ -1209,10 +1218,10 @@ impl MainWindow {
         disable_drag_regions(&content);
         let download_events = events.clone();
         workspace_navigation(&content, origins.clone())?;
-        install_site_trust(&content, trust)?;
+        install_site_trust(&content, trust).context("Register WebView2 certificate events")?;
         download::install(&content, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
-        })), Some(receipts.clone()))?;
+        })), Some(receipts.clone())).context("Register WebView2 download events")?;
         permissions(&content, id, document.clone(), pending, events.clone())?;
         let fullscreen_events = events.clone();
         unsafe {
@@ -1233,7 +1242,8 @@ impl MainWindow {
         }
 
         activity::install(&window, events.clone(), true)?;
-        let caption = caption::Caption::new(&window, &content, events, controls, false)?;
+        let caption = caption::Caption::new(&window, &content, events, controls, false)
+            .context("Create WebView2 window controls")?;
         let result = Self {
             receipts, document, origins,
             caption,
@@ -1370,6 +1380,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let pending: PendingPermissions = Rc::default();
     let popups: Popups = Rc::default();
     let mut context = WebContext::new(Some(config.data_root.join("webview")));
+    if let Ok(version) = wry::webview_version() {
+        log::info!(target: "piik.app", "WebView2 Runtime {version}");
+    }
     let mut pages = page::Pages::new(config.data_root.join("web-player"));
     let site_trust = crate::app_tls::Trust::default();
     let window = match MainWindow::new(
@@ -1388,7 +1401,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         },
         Err(error) => {
             log::warn!(target: "piik.app", "main window creation failed: {error:#}");
-            let mut notice = format!("System WebView unavailable: {error:#}");
+            let mut notice = format!("Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / 已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 ({error:#})");
             if let Err(error) = attach_console(true) {
                 notice.push_str(&format!(". Could not open the fallback App terminal: {error}"));
             }
@@ -1412,13 +1425,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     });
     let navigation = events.create_proxy();
     config.window_navigation = window.as_ref().map(|_| {
-        let mut owner = app::WindowNavigation::new(move |url, local, reply| {
+        app::WindowNavigation::new(move |url, local, reply| {
             navigation.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
                 Some((url, local, reply)),
             )))).is_ok()
-        });
-        owner.trust = site_trust;
-        owner
+        })
     });
     let page_events = events.create_proxy();
     config.page_player = window.as_ref().map(|_| {
@@ -1430,7 +1441,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 .is_ok()
         }) as crate::app::page::Dispatcher
     });
-    let mut core = Core::start(config, port, events.create_proxy(), window.is_some())?;
+    let mut core = Core::start(config, port, events.create_proxy(), window.is_some(), site_trust)?;
     let mut result = Ok(());
     let mut language = Language::En;
     let mut theme = Theme::Light;

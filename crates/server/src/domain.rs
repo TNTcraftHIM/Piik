@@ -263,6 +263,8 @@ impl Hub {
 
 #[derive(Clone)]
 pub struct Domain {
+    // A reverse proxy should reach this listener, even if another channel has the same backup.
+    pub(crate) address_check: Uuid,
     hub: Arc<Mutex<Hub>>,
     room_restore: Arc<Semaphore>,
     closing: watch::Sender<bool>,
@@ -747,6 +749,7 @@ impl Domain {
             closing: watch::channel(false).0,
             tasks: tokio_util::task::TaskTracker::new(),
             origin,
+            address_check: Uuid::new_v4(),
             restores: None,
             ice_servers,
             bootstrap_public_rooms: created && initial_policy != RoomCreationPolicy::InviteOnly,
@@ -928,8 +931,17 @@ impl Domain {
         routes: Router,
         stop: impl Future<Output = ()>,
     ) -> anyhow::Result<()> {
+        let address_check = self.address_check;
         let app = Router::new()
-            .route("/healthz", get(|| async { ([(header::CACHE_CONTROL, "no-store")], HEALTH_MARKER) }))
+            .route("/healthz", get(move |uri: axum::http::Uri| async move {
+                let headers = [(header::CACHE_CONTROL, "no-store")];
+                if uri.query().and_then(|q| q.strip_prefix("piik-check="))
+                    .and_then(|id| Uuid::parse_str(id).ok()) == Some(address_check)
+                {
+                    return (StatusCode::NO_CONTENT, headers).into_response();
+                }
+                (headers, HEALTH_MARKER).into_response()
+            }))
             .route("/channel", get(upgrade))
             .route("/channel/identity", get(identify))
             .route(

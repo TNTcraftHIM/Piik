@@ -1,6 +1,5 @@
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
-import { CertificateFingerprint, fingerprintBytes } from "./CertificateFingerprint";
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill } from "./primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -13,18 +12,13 @@ import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
 import "./launcher-form.css";
 
-export interface LocalCertificate { origin: string; sha256Fingerprint: string }
-
-export function LocalConnectionDetails({ certificate }: { certificate: LocalCertificate }) {
+export function LocalConnectionDetails({ origin }: { origin: string }) {
   const { t } = useCopy();
-  const bytes = fingerprintBytes(certificate.sha256Fingerprint);
-  const clipboard = useClipboardResult(`${certificate.origin}\nSHA-256 ${bytes.join(":")}`);
-  const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "client.launch.copyCertificate";
-  return <details className="lr-client-access-options lr-client-certificate">
+  const clipboard = useClipboardResult(origin);
+  const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
+  return <details className="lr-client-access-options lr-client-local-address">
     <DisclosureSummary><span>{t("client.launch.localDetails")}</span></DisclosureSummary>
-    <div><p>{certificate.origin}</p><p>{t("client.launch.certificateHint")}</p>
-      <strong>{t("client.launch.certificate")}</strong>
-      <CertificateFingerprint bytes={bytes} />
+    <div><p dir="ltr">{origin}</p>
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} title={label} cap={label}
         size="dense" quiet onClick={clipboard.copy} />
       <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(label)}</span>
@@ -173,7 +167,7 @@ export interface SiteStartControlsProps {
     onChange(next: { existing: boolean; origin: string }): void;
   };
   target?: string;
-  localCertificate?: LocalCertificate;
+  localOrigin?: string;
   onOpen?: (event: MouseEvent<HTMLAnchorElement>) => void;
   entryURL?: (target: string) => string;
   lan?: {
@@ -186,7 +180,7 @@ export interface SiteStartControlsProps {
 
 // The caller owns submission; controls work in the launcher and its startup dialog.
 export function SiteStartControls({
-  mode, onModeChange, port, publicEntry, target, localCertificate, onOpen,
+  mode, onModeChange, port, publicEntry, target, localOrigin, onOpen,
   entryURL = target => target, lan, roomError,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
@@ -198,7 +192,7 @@ export function SiteStartControls({
   return <>
       {target ? <>{roomError}<a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
         <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.launch.go")}</span>
-      </a>{localCertificate && <LocalConnectionDetails certificate={localCertificate} />}</> : <>
+      </a>{localOrigin && <LocalConnectionDetails origin={localOrigin} />}</> : <>
       <div className="lr-site-start-fields">
       {roomError && <div>{roomError}</div>}
       <div
@@ -284,9 +278,6 @@ export function SiteStartControls({
           </div>}
       </div>}
 
-      {mode === "local" && <p className="lr-client-access-hint">
-        {t("client.launch.localHTTPS")}
-      </p>}
       {port && <details className="lr-client-access-options lr-client-port-options">
         <DisclosureSummary><span>{t("client.launch.sitePort")}</span>
           <span className="c3-settings-value">{port.value}</span></DisclosureSummary>

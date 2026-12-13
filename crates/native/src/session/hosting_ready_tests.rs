@@ -330,3 +330,264 @@ async fn check_readmission(room_in_domain: bool) -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn linked_app_restore_completes_reserved_room_copy_against_real_authority() -> Result<()> {
+    use piik_core::{backup::RoomMetadata, RoomBackup};
+    use serde_json::json;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}", listener.local_addr()?);
+    let (client, server) = tokio::join!(tokio_tungstenite::connect_async(&url), async {
+        tokio_tungstenite::accept_async(listener.accept().await?.0).await
+    });
+    let (mut socket, _) = client?;
+    let mut remote = server?;
+
+    let mut authority = Authority::new("owner-key".into(), vec![]).map_err(anyhow::Error::msg)?;
+    let (domain_id, _) = authority.identity();
+    let (browser_conn, app_conn) = (Uuid::new_v4(), Uuid::new_v4());
+    let join_browser = authority.handle(
+        browser_conn,
+        Request::parse(&json!({
+            "type":"join","name":"Creator","requestId":"j1",
+            "major": piik_core::PRODUCT_VERSION.major, "minor": piik_core::PRODUCT_VERSION.minor,
+            "canUsePeerTransport": true
+        }).to_string()).unwrap(),
+        0,
+    );
+    let (mut browser_state, credential) = join_browser
+        .events
+        .into_iter()
+        .find_map(|(c, e)| match e {
+            Event::Welcome { state, credential, .. } if c == browser_conn => Some((state, credential)),
+            _ => None,
+        })
+        .unwrap();
+    let join_app = authority.handle(
+        app_conn,
+        Request::parse(&json!({
+            "type":"join","name":"Creator","credential":credential,"requestId":"j2",
+            "major": piik_core::PRODUCT_VERSION.major, "minor": piik_core::PRODUCT_VERSION.minor,
+            "canUsePeerTransport": true
+        }).to_string()).unwrap(),
+        1,
+    );
+    let app_welcome = join_app
+        .events
+        .into_iter()
+        .find_map(|(c, e)| (c == app_conn && matches!(e, Event::Welcome { .. })).then_some(e))
+        .unwrap();
+    let (app_session, creator_id) = match &app_welcome {
+        Event::Welcome { session_id, state, .. } => (
+            *session_id,
+            state.sessions.iter().find(|s| s.id == *session_id).unwrap().user_id,
+        ),
+        _ => unreachable!(),
+    };
+
+    let directory = tempfile::tempdir()?;
+    let (_commands, received) = mpsc::channel(4);
+    let mut session = Session {
+        release_error: None,
+        ingress: signaling_budget(),
+        turn: None,
+        local_slots: None,
+        forwarding_limit: None,
+        forwarding_seq: 0,
+        last_decrease_seq: 0,
+        min_valid_seq: 0,
+        service_admission: None,
+        starting_service: false,
+        config: Config {
+            url,
+            origin: "http://127.0.0.1".into(),
+            name: "Creator".into(),
+            owner_key: None,
+            credential: Some(credential),
+            server_udp: None,
+        },
+        files: vec![],
+        live: None,
+        hosting: Some(Hosting {
+            preparation: None,
+            relay_capacity: None,
+            directory: directory.path().into(),
+            identity: (domain_id, creator_id),
+            commands: received,
+            ready: watch::channel(None).0,
+            desktop: None,
+        }),
+        opening: BTreeMap::new(),
+        #[cfg(feature = "capture")]
+        retained: Default::default(),
+        pending_captures: BTreeMap::new(),
+        snapshot_jobs: Vec::new(),
+        room_discovery: None,
+    };
+    session.event(app_welcome, &mut socket).await?;
+    session.flush_tests(&mut socket).await?;
+
+    // Browser allocates a room reservation (exact path used by importRoomCopy).
+    let created = authority.handle(
+        browser_conn,
+        Request::parse(&json!({
+            "type": "create_room",
+            "room": {"name": "Copied", "icon": "couch", "access": "private", "hidden": true},
+            "hasPassword": false,
+            "requestId": "reserve-copy"
+        }).to_string()).unwrap(),
+        2,
+    );
+    let reserved = created
+        .events
+        .into_iter()
+        .find_map(|(c, e)| match e {
+            Event::Reply { result: ReplyResult::RoomCreated { room }, .. } if c == browser_conn => Some(room),
+            _ => None,
+        })
+        .unwrap();
+    ensure!(
+        !session.live.as_ref().unwrap().room.snapshot.borrow().as_ref().unwrap().channel.rooms.iter().any(|r| r.id == reserved.id),
+        "reserved rooms stay hidden from channel.rooms until HostRegister"
+    );
+
+    // App restores a room backup staged for that reserved room ID.
+    let staging = tempfile::tempdir()?;
+    let policy = reserved.new_policy(None, None, None).map_err(anyhow::Error::msg)?;
+    let backup = RoomBackup::stage(
+        &staging.path().join("room.sqlite"),
+        RoomMetadata {
+            version: RoomMetadata::VERSION,
+            domain_id,
+            policy,
+            own_credential: None,
+            retained_files: vec![],
+        },
+        std::iter::empty(),
+    )
+    .map_err(anyhow::Error::from_boxed)?;
+    let (result, mut response) = oneshot::channel();
+    session
+        .restore_room(
+            RestoreRoom {
+                accept_installation: None,
+                scratch: None,
+                existing: None,
+                snapshot: RoomSnapshot {
+                    room: backup,
+                    directory: staging,
+                },
+                result,
+            },
+            &mut socket,
+        )
+        .await?;
+
+    // Pump commands between Native Session and real Authority until restore completes
+    // and the first writer HostOutput makes the room available to Browser.
+    let mut now = 3u64;
+    let mut restored_summary = None;
+    for _ in 0..16 {
+        session.flush_tests(&mut socket).await?;
+        if let Ok(outcome) = response.try_recv() {
+            restored_summary = Some(outcome.map_err(|e| anyhow!("restore failed: {}", e.reason()))?);
+        }
+        let browser_ready = browser_state
+            .channel
+            .rooms
+            .iter()
+            .any(|r| {
+                r.id == reserved.id
+                    && r.available
+                    && r.delivery.as_ref().is_some_and(|d| d.host_session_id == app_session)
+            });
+        if restored_summary.is_some() && browser_ready {
+            break;
+        }
+        let frame = time::timeout(Duration::from_secs(2), remote.next())
+            .await?
+            .ok_or_else(|| anyhow!("native socket closed before restore completed"))??;
+        let request = Request::parse(frame.to_text()?).map_err(|e| anyhow!("{e:?}"))?;
+        let effects = authority.handle(app_conn, request, now);
+        now += 1;
+        for (recipient, event) in effects.events {
+            if recipient == app_conn {
+                session.event(event, &mut socket).await?;
+            } else if recipient == browser_conn {
+                if let Event::State { state } = event {
+                    browser_state = state;
+                }
+            }
+        }
+    }
+    let summary = restored_summary.ok_or_else(|| anyhow!("restore never resolved"))?;
+    ensure!(summary.id == reserved.id);
+    ensure!(
+        browser_state.channel.rooms.iter().any(|r| {
+            r.id == reserved.id
+                && r.available
+                && r.delivery.as_ref().is_some_and(|d| d.host_session_id == app_session)
+        }),
+        "restored copy must become live and hosted by the linked App session"
+    );
+
+    // An unreserved, unknown room ID for the same non-owner still fails via AdmitRoom without writing disk.
+    let unknown_id = Uuid::new_v4().to_string();
+    let unknown_staging = tempfile::tempdir()?;
+    let unknown_policy = RoomState::new(
+        unknown_id.clone(),
+        "Unknown".into(),
+        Default::default(),
+        creator_id,
+        RoomAccess::Private,
+        true,
+        None,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let unknown_backup = RoomBackup::stage(
+        &unknown_staging.path().join("room.sqlite"),
+        RoomMetadata {
+            version: RoomMetadata::VERSION,
+            domain_id,
+            policy: unknown_policy,
+            own_credential: None,
+            retained_files: vec![],
+        },
+        std::iter::empty(),
+    )
+    .map_err(anyhow::Error::from_boxed)?;
+    let (result, mut rejected) = oneshot::channel();
+    session
+        .restore_room(
+            RestoreRoom {
+                accept_installation: None,
+                scratch: None,
+                existing: None,
+                snapshot: RoomSnapshot {
+                    room: unknown_backup,
+                    directory: unknown_staging,
+                },
+                result,
+            },
+            &mut socket,
+        )
+        .await?;
+    session.flush_tests(&mut socket).await?;
+    let frame = time::timeout(Duration::from_secs(2), remote.next())
+        .await?
+        .ok_or_else(|| anyhow!("missing AdmitRoom for unknown room"))??;
+    let request = Request::parse(frame.to_text()?).map_err(|e| anyhow!("{e:?}"))?;
+    ensure!(matches!(request.command, Command::AdmitRoom { .. }));
+    let effects = authority.handle(app_conn, request, now);
+    for (recipient, event) in effects.events {
+        if recipient == app_conn {
+            session.event(event, &mut socket).await?;
+        }
+    }
+    let denied = rejected.try_recv()?.err().context("expected unknown room denial")?;
+    ensure!(denied.reason() == "room_not_in_domain", "got {}", denied.reason());
+    ensure!(!stored_rooms(directory.path())?.contains_key(&unknown_id));
+    session.release().await?;
+    Ok(())
+}

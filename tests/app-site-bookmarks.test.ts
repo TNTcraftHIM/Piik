@@ -118,7 +118,7 @@ test("canceling Open leaves a newer attempt in charge of Browser navigation", as
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
-test("bookmark writes wait for the invitation request to release its certificate prompt", async () => {
+test("canceling an invitation check re-enables bookmark writes", async () => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const events = new EventTarget();

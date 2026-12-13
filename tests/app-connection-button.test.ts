@@ -42,6 +42,19 @@ describe("App connection entry", () => {
     return { render, container, button, click, popup, open, close: () => act(async () => root.unmount()) };
   }
 
+  it("offers to open a connected site in the App only outside its Android WebView", async () => {
+    const discovery = { health: async () => ({}), connect: async () => null, compatibilityIssue: () => null };
+    const props = { discovery, connected: true, targetURL: "https://site.example/", onConnected: async () => undefined };
+    const page = await mount(props);
+    try {
+      expect(page.container.textContent).toContain(t("en", "client.connect.openInClient"));
+      Object.assign(window, { top: window, piikAndroidPickerHandoff: {} });
+      await page.render(props);
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+      expect(page.container.textContent).not.toContain(t("en", "client.connect.openInClient"));
+    } finally { await page.close(); }
+  });
+
   it("rechecks an already approved App on return after its first control handshake fails", async () => {
     const url = "http://127.0.0.1:39721/app";
     const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };

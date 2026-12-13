@@ -1,3 +1,4 @@
+import { elementVisible } from "../../ui/element-visible";
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import { observePopover } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -41,7 +42,7 @@ export function useAnchoredPopover(
       const rect = anchor.getBoundingClientRect();
       const bounds = surfaceViewport(menu.ownerDocument);
       const workspace = side === "viewport" ? null : roomWorkspace(anchor);
-      const room = workspace?.checkVisibility({ visibilityProperty: true }) ? workspace.getBoundingClientRect() : bounds;
+      const room = elementVisible(workspace, { visibilityProperty: true }) ? workspace.getBoundingClientRect() : bounds;
       const left = Math.max(bounds.left, room.left) + 8, top = Math.max(bounds.top, room.top) + 8;
       const right = Math.min(bounds.right, room.right) - 8, bottom = Math.min(bounds.bottom, room.bottom) - 8;
       // Placement insets do not make a visible anchor offscreen.
@@ -112,7 +113,7 @@ export function useAnchoredPopover(
         const { activeElement, body } = menu.ownerDocument;
         if (focusWasInside && (activeElement === body || menu.contains(activeElement))) {
           const target = returnFocus?.();
-          if (target?.checkVisibility()) target.focus({ preventScroll: true });
+          if (elementVisible(target)) target.focus({ preventScroll: true });
         }
         focusWasInside = false;
         return;

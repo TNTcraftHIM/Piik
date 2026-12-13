@@ -131,14 +131,15 @@ impl Console {
                     &format!("正在第 {attempt} 次申请公网地址"),
                 ))
             ),
-            Address::Waiting { attempt, retry_at, .. } => {
+            Address::Waiting { attempt, retry_at, failure } => {
+                let reason = address_failure(self.language, &failure.provider().unwrap_or_default());
                 let remaining = retry_at.saturating_duration_since(tokio::time::Instant::now());
                 let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);
                 eprintln!(
                     "\n {}",
                     self.paint(34, &self.text(
-                        &format!("Public address request {attempt} failed. Retrying in {seconds}s."),
-                        &format!("第 {attempt} 次公网地址申请失败，{seconds} 秒后重试。"),
+                        &format!("Public address request {attempt} failed. {reason} Retrying in {seconds}s."),
+                        &format!("第 {attempt} 次公网地址申请失败。{reason}{seconds} 秒后重试。"),
                     ))
                 );
             }
@@ -182,6 +183,22 @@ fn text(language: Option<&str>, english: &str, chinese: &str) -> String {
         Some("en") => english.into(),
         Some("zh") => chinese.into(),
         _ => format!("{english} / {chinese}"),
+    }
+}
+
+pub(super) fn address_failure(language: Option<&str>, provider: &serde_json::Value) -> String {
+    match provider["stage"].as_str() {
+        Some("allocation-http-status") => match provider["httpStatus"].as_u64() {
+            Some(429) => text(language, "Cloudflare rate limit (HTTP 429).", "Cloudflare 限流（HTTP 429）。"),
+            Some(status @ 100..=599) => format!("HTTP {status}."),
+            _ => text(language, "Address request failed.", "未能获取地址。"),
+        },
+        Some("requesting-address" | "address-request-failed" | "address-response-invalid" | "address-rejected") =>
+            text(language, "Could not get an address from Cloudflare.", "未能从 Cloudflare 获取地址。"),
+        Some("awaiting-edge-registration") =>
+            text(language, "Address assigned, but the tunnel could not connect.", "已获取地址，但隧道未能连通。"),
+        Some("edge-registered") => text(language, "Tunnel disconnected.", "隧道已断开。"),
+        _ => text(language, "Check the diagnostic report.", "请查看诊断报告。"),
     }
 }
 

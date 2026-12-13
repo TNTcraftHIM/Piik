@@ -49,6 +49,7 @@ export function windowWatchReads<L extends number | null>(read: WatchByteReader<
       throw error;
     } finally {
       clearTimeout(timer);
+      expiry?.abort();
       active--;
       const next = waiting.values().next().value;
       if (next) { waiting.delete(next); next(); }

@@ -22,6 +22,7 @@ export async function mountApp(loadPage: () => Promise<ComponentType | StartupRe
   </StartupBoundary></StrictMode>);
 
   render(loading);
+  document.getElementById("entry-failure")?.remove();
   try {
     const Page = await loadPage();
     render(typeof Page === "string" ? <StartupFailure requirement={Page} /> : <Page />);

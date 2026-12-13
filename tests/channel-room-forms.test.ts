@@ -201,7 +201,7 @@ test.each(["failed", "created", "interrupted"])("dismissed create hands off only
   const { root, container, dispatch } = mountReactDOM();
   const onCreated = vi.fn(), onClose = vi.fn(), onClosedOutcome = vi.fn();
   let resolve!: (id: string) => void, reject!: (error: Error) => void;
-  const createRoom = vi.fn(() => new Promise<string>((done, fail) => { resolve = done; reject = fail; }));
+  const createRoom = vi.fn((_settings: unknown, _stillOpening: () => boolean) => new Promise<string>((done, fail) => { resolve = done; reject = fail; }));
   const channel = { connection: "connected", pending: new Set(), createRoom } as unknown as ChannelController;
   const render = (name: string) => act(() => root.render(createElement(ChannelRoomCreateDialog, {
     key: name, channel, creationPolicy: "ordinary", onClose, onCreated, onClosedOutcome,
@@ -211,12 +211,13 @@ test.each(["failed", "created", "interrupted"])("dismissed create hands off only
     const name = Array.from(container.getElementsByTagName("input")).find(input => input.hasAttribute("required"))!;
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Garden" })));
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
-    expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ name: "Garden" }));
+    expect(createRoom).toHaveBeenCalledWith(expect.objectContaining({ name: "Garden" }), expect.any(Function));
     const close = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("common.close"));
     expect(close).toBeDefined();
     await act(() => dispatch("click", close));
     expect(onClose).toHaveBeenCalledOnce();
     await render("Terrace");
+    expect(createRoom.mock.calls[0][1]()).toBe(false);
     const problem = outcome === "interrupted" ? new RoomCreationInterrupted("garden", true) : new Error("room_unavailable");
     await act(async () => { if (outcome === "created") resolve("garden"); else reject(problem); });
     if (outcome === "created") expect(onClosedOutcome).not.toHaveBeenCalled();
@@ -476,7 +477,7 @@ test("room creation decodes, crops and submits a room picture without aborting",
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
     expect(createRoom).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       name: "Garden", picture: "data:image/png;base64,aWNvbg==",
-    }));
+    }), expect.any(Function));
     expect(onCreated).toHaveBeenCalledExactlyOnceWith("garden");
     expect(onClose).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }

@@ -1,4 +1,6 @@
-import { anySignal, BrowserUpdateRequired, requireAbortSignalAny } from "../lib/abort-signal";
+import { anySignal, BrowserUpdateRequired } from "../lib/abort-signal";
+import { absoluteURL } from "../lib/absolute-url";
+import { hasPeerTransport } from "../webrtc/availability";
 import { isDocumentActive } from "../ui/document-active";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { RoomCreationInterrupted } from "./room-creation";
@@ -695,7 +697,15 @@ export class ChannelSession {
     socket.onopen = async () => {
       try {
         await this.conversation.initialize();
+      } catch (error) {
         if (this.socket !== socket || this.closed) return;
+        debugError("channel", "room-runtime-failed", error);
+        const unsupported = typeof WebAssembly === "undefined" || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError;
+        this.closeConnection(unsupported ? "webassembly_unavailable" : "room_runtime_unavailable");
+        return;
+      }
+      if (this.socket !== socket || this.closed) return;
+      try {
         let joinName = savedName, joinAvatar: string | undefined;
         // A retry must send Join even if the App outlasted the Domain's first-frame
         // deadline. An untouched guest can still adopt the profile after Welcome.
@@ -720,11 +730,11 @@ export class ChannelSession {
         if (this.socket !== socket || this.closed) return;
         sentBootstrap = this.ownerBootstrap;
         this.canAdoptAppDefault = !credential && !sentBootstrap && !this.view.sessionId && !joinName && !joinAvatar;
-        this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: typeof RTCPeerConnection === "function", name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
+        this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
       } catch (error) {
         if (this.socket === socket && !this.closed) {
-          this.closeConnection();
-          this.patch({ error: error instanceof Error ? error.message : "room_runtime_unavailable" });
+          debugError("channel", "join-initialization-failed", error);
+          this.closeConnection(error instanceof Error ? error.message : "disconnected");
         }
       }
     };
@@ -1896,12 +1906,18 @@ export class ChannelSession {
     }
     for (const id of this.readingRooms) {
       if (keep.has(id) && this.readings.has(id)) continue;
-      const room = this.view.state?.channel.rooms.find(room => room.id === id);
-      if (room && can(room, "read") && !room.available) continue;
-      if (can(room, "read")) this.write({ type: "browse", roomId: id, active: false });
-      this.readingRooms.delete(id);
+      if ([...this.requests.values()].some(request => request.roomId === id && request.kind === "browse")) continue;
+      this.stopBrowsing(id);
     }
   }
+
+  private stopBrowsing(id: string): void {
+    const room = this.view.state?.channel.rooms.find(room => room.id === id);
+    if (room && can(room, "read") && !room.available) return;
+    if (can(room, "read")) this.write({ type: "browse", roomId: id, active: false });
+    this.readingRooms.delete(id);
+  }
+
   private clearReadings(): void {
     for (const { reader } of this.readings.values()) reader.close();
     this.readings.clear();
@@ -1964,7 +1980,7 @@ export class ChannelSession {
         if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
           retire(currentInvitation());
         else if (currentInvitation() && error instanceof Error && [
-          "request_timeout", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
+          "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
         ].includes(error.message)) {
           const retry = () => {
             if (this.view.retryInvitation?.retry !== retry || this.pendingActions.has(entry)
@@ -2206,14 +2222,26 @@ export class ChannelSession {
       if (this.socket === socket) this.write({ type: "cancel_room_creation", roomId });
     } };
   }
-  createRoom = (settings: RoomSettings): Promise<string> => this.action("create-room", async () => {
+  createRoom = (settings: RoomSettings, stillOpening = () => true): Promise<string> => this.action("create-room", async () => {
+    const open = async (roomId: string) => {
+      const socket = this.socket;
+      let admitted = false;
+      try {
+        await this.request({ type: "browse", roomId, active: true });
+        admitted = true;
+        return roomId;
+      } finally {
+        // The page takes over on navigation. A dismissed form still creates the room.
+        if ((!admitted || !stillOpening()) && this.socket === socket && this.readingRooms.has(roomId)
+          && !this.wantedReadings().has(roomId)) this.stopBrowsing(roomId);
+      }
+    };
     const app = this.app?.admittedEndpoint ? this.app : undefined;
     const current = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     const { room, cancel } = await this.allocateRoom(settings);
     if (state.channel.hostingMode === "hosted") {
-      try { await this.request({ type: "browse", roomId: room.id, active: true }); }
+      try { return await open(room.id); }
       catch { throw new RoomCreationInterrupted(room.id, true); }
-      return room.id;
     }
     let creation: "reserved" | "dispatched" | "committed" = "reserved";
     try {
@@ -2224,8 +2252,7 @@ export class ChannelSession {
         const opened = await app.open({ ...settings, id: room.id });
         creation = "committed";
         current();
-        await this.request({ type: "browse", roomId: opened.id, active: true });
-        return opened.id;
+        return await open(opened.id);
       }
       const runtime = await loadRoomHosting();
       const policy = await runtime.createRoomPolicy({ ...settings, id: room.id, creatorId: self.id });
@@ -2236,8 +2263,7 @@ export class ChannelSession {
       creation = "committed";
       requestBrowserRoomPersistence();
       await this.hosting.register(room.id, host, current);
-      await this.request({ type: "browse", roomId: room.id, active: true });
-      return room.id;
+      return await open(room.id);
     } catch (error) {
       if (creation === "reserved" || (creation === "dispatched" && error instanceof RoomSettingsRejected)) { cancel(); throw error; }
       throw new RoomCreationInterrupted(room.id, creation === "committed");
@@ -3277,7 +3303,6 @@ export class ChannelSession {
     if (!canMoveWatchEmbed()) throw new Error("watch_media_unsupported");
     const embed = watchEmbed(rawURL);
     if (!embed) throw new Error("invalid_watch_url");
-    requireAbortSignalAny();
     const selection = this.stage(roomId).selectSource(target);
     const media = embed.provider === "youtube"
       ? new YouTubeMedia(embed.id, youtubeStartSeconds(rawURL)) : new PeerTubeMedia(embed.id);
@@ -3289,7 +3314,6 @@ export class ChannelSession {
   }, false);
   startWatch = (roomId: string, target: SourceTarget, rawURL: string): Promise<"started" | "choosing"> => this.action(sourceActionKey(roomId, target), async () => {
     const source = watchMediaSource(rawURL);
-    requireAbortSignalAny();
     const selection = this.stage(roomId).selectSource(target);
     this.patch({});
     const format = directWatchFormat(new URL(source.url));
@@ -3318,7 +3342,8 @@ export class ChannelSession {
     const url = rawURL.trim();
     if (canMoveWatchEmbed() && watchEmbed(url))
       return this.prepareWatchEmbed(roomId, target, url).then(() => "choosing" as const);
-    const page = URL.canParse(url) && directWatchFormat(new URL(url)) === undefined && this.view.appConnected && this.view.pagePlayer;
+    const address = absoluteURL(url);
+    const page = address && directWatchFormat(address) === undefined && this.view.appConnected && this.view.pagePlayer;
     return page ? this.prepareWatchPage(roomId, target, url).then(() => "choosing" as const)
       : this.startWatch(roomId, target, url);
   };
@@ -3368,7 +3393,6 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection(target), page = selection?.page;
     const candidate = page?.candidates.find(value => value.id === candidateId);
     if (!selection || !page || !candidate) throw new Error("watch_page_unavailable");
-    if (mode !== "original-page") requireAbortSignalAny();
     if (selection.prepared) await releasePreparedWatch(selection);
     selection.controller.signal.throwIfAborted();
     selection.discovery?.unsubscribe();
@@ -3444,7 +3468,6 @@ export class ChannelSession {
     if (!selection || !page || !sources || !page.candidates.some(value => value.id === sources.candidateId)) throw new Error("watch_page_unavailable");
     const signal = selection.controller.signal, candidateId = selection.pendingCandidateId;
     signal.throwIfAborted();
-    if (offer.kind !== "website") requireAbortSignalAny();
     if (selection.prepared) await releasePreparedWatch(selection);
     signal.throwIfAborted();
     switch (offer.kind) {
@@ -3521,7 +3544,6 @@ export class ChannelSession {
   selectWatchMpdSource = (roomId: string, target: SourceTarget, selected: NativePageMpdSelection): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     const selection = this.stages.get(roomId)?.sourceSelection(target), page = selection?.page;
     if (!selection || !page || !selection.watchSources?.mpd.some(choice => choice.catalog?.sourceId === selected.sourceId)) throw new Error("watch_page_unavailable");
-    requireAbortSignalAny();
     if (selection.prepared) await releasePreparedWatch(selection);
     selection.controller.signal.throwIfAborted();
     const byteSource = await page.prepareMedia(selected, selection.controller.signal, selection.pendingCandidateId);
@@ -3947,7 +3969,6 @@ export class ChannelSession {
   private async joinWatchMedia(id: string, createMedia: () => WatchMedia, mode: WatchMode, manual: boolean, onAdmitted?: () => void): Promise<WatchPlayer> {
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
-    requireAbortSignalAny();
     const media = createMedia();
     onAdmitted?.();
     const previous = this.watchPlayer(id);
@@ -4301,7 +4322,6 @@ export class ChannelSession {
     });
   };
   startExternalScreen = (roomId: string, target: SourceTarget): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
-    requireAbortSignalAny();
     const { share, selection, current } = this.stage(roomId).selectScreen(target, this.screenDefaults());
     try {
       const app = await this.connectApp(selection.controller.signal);
@@ -4409,7 +4429,6 @@ export class ChannelSession {
   setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> =>
     this.screenStage(publicationId)?.setSourceAudio(publicationId, settings) ?? Promise.reject(new Error("capture_unavailable"));
   startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, showCursor, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
-    requireAbortSignalAny();
     const stage = this.stage(roomId);
     const { share, selection, current } = stage.selectScreen(sourceTarget, this.screenDefaults(), "native");
     const signal = selection.controller.signal;

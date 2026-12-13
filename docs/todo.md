@@ -19,6 +19,18 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Verify two-way delivery on a connected Firefox and Native pair when
   Firefox adds voice after a Native video offer. Record the initial offerer.
   [Current coverage](./verification-status.md#current-evidence)
+- [ ] **Mobile entry and viewing.** On an affected iPad, separate HTML delivery,
+  script startup, browser support and channel admission. Check the first
+  picture and message history independently on iOS browsers after reconnecting.
+  On the 2.9 maintenance line, trace an Android viewer whose App connects to
+  the page while the upstream remains in preparation without media.
+- [ ] **Windows startup and capture.** Retest on a machine reporting
+  `E_NOINTERFACE` at startup and failing to create capture items for both
+  displays and windows. Compare the WebView2 version and the capture
+  operation's HRESULT with the corresponding Windows event, if available.
+- [ ] **Two irregular mappings.** Compare both endpoints' preparation results,
+  received datagrams and selected media path on separate networks. Distinguish
+  working local preview connections from a successful remote picture.
 - [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
   descriptions with the public introduction. Ending 2.x maintenance is not decided.
@@ -294,8 +306,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   error. The source probe's five-second timeout does not cover the whole launcher
   operation; correlate the saved Open timing, Browser timing and the same
   device's ordinary-browser result. The error alone does not establish expiry.
-  Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
-  after explicit certificate confirmation, including the Native connection.
+  Field-test direct entry after host and App restarts for self-signed HTTPS IP
+  invitations on the reporting devices, including the Native connection.
+  Field-test external addresses behind reverse proxies without NAT loopback
+  or with custom health check routing.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. For error 1033 after sharing starts, correlate
   the connector's last registration and exit with capture and room state.

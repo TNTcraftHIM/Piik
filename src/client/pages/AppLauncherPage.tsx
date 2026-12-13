@@ -30,7 +30,6 @@ import { appDefaultProfileSchema } from "../channel/app-link";
 import type { ProfileUpdate } from "../channel/protocol";
 import { confirmTemporaryAddressAction, temporaryAddressSchema, type TemporaryAddressAction } from "../native/temporary-address";
 
-const localCertificateSchema = z.object({ origin: z.string().url(), sha256Fingerprint: z.string().regex(/^[A-Fa-f0-9]{64}$/) });
 const knownStartupModeSchema = z.enum(["local", "link", "external", ""]);
 const knownPublicationModeSchema = z.enum(["local", "link", "external"]);
 const launcherStateSchema = z.object({
@@ -44,7 +43,7 @@ const launcherStateSchema = z.object({
   publication: z.object({ mode: z.string().min(1).transform(mode => knownPublicationModeSchema.safeParse(mode).data),
     publicOrigin: z.string().url().optional(), lanAddress: z.string().optional() }).optional(),
   target: z.string().optional(),
-  localCertificate: localCertificateSchema.optional(),
+  localCertificate: z.object({ origin: z.string().url() }).optional(),
   // The temporary public address of a running site: on its way, there, or gone, said by the App.
   invitation: temporaryAddressSchema,
   starting: z.boolean().optional(),
@@ -65,7 +64,7 @@ const launcherStateSchema = z.object({
     selected: z.string(),
   }).optional(),
 });
-const launcherResultSchema = z.object({ target: z.string().url(), localCertificate: localCertificateSchema.optional() });
+const launcherResultSchema = z.object({ target: z.string().url() });
 const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
 
 export function AppLauncherPage() {
@@ -521,7 +520,7 @@ export function AppLauncherPage() {
         >
             {panel !== "launch" && roomError}
             {localCertificate && <>
-              <LocalConnectionDetails certificate={localCertificate} />
+              <LocalConnectionDetails origin={localCertificate.origin} />
               <a href={diagnosisGuide("localAccess", lang)} target="_blank" rel="noopener noreferrer">
                 {t("client.launch.localAccessHelp")}
               </a>
@@ -544,7 +543,7 @@ export function AppLauncherPage() {
         }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
           <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
-            target={target && "/app?enter=1"} localCertificate={localCertificate}
+            target={target && "/app?enter=1"} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,

@@ -316,14 +316,15 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   const helpDiagnosis = incompatible ? diagnosis : navigationDiagnosis ?? diagnosis;
   const update = ready ? release : null;
   const availableUpdate = update?.kind === "update-available" || update?.kind === "major-update";
-  const inApp = typeof window !== "undefined" && window.piikNativeWindow === "integrated";
+  const nativeWindow = typeof window !== "undefined" && window.piikNativeWindow;
+  const inApp = nativeWindow === "integrated" || hasAndroidPickerHandoff();
   const approval = state === "approval";
   const controlLabel = approval ? t("client.connect.reviewAccess")
     : inApp && state === "idle" ? t("client.connect.thisSite") : label;
   const message = state === "discovering" ? t("client.connect.permissionHint")
     : state === "busy" ? undefined : approval && !inApp ? label : controlLabel;
   const action = t("client.connect.action");
-  const openInClient = targetURL && !(typeof window !== "undefined" && window.piikNativeWindow);
+  const openInClient = targetURL && !inApp && nativeWindow !== "system";
   const compactStatus = ready && !update && !openInClient && !navigationMessage && !helpDiagnosis;
   const showCard = ready || failed || hasControl;
   const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;

@@ -36,6 +36,7 @@ final class AppWebView implements AutoCloseable {
   private static final int WEB_MEDIA = 41;
 
   private final WebViewActivity activity;
+  private final NativeRuntime runtime;
   private final FrameLayout content;
   private final Runnable rendererFailed;
   private final List<Page> pages = new ArrayList<>();
@@ -81,8 +82,9 @@ final class AppWebView implements AutoCloseable {
     }
   }
 
-  AppWebView(WebViewActivity activity, FrameLayout content, Runnable rendererFailed) {
+  AppWebView(WebViewActivity activity, FrameLayout content, NativeRuntime runtime, Runnable rendererFailed) {
     this.activity = activity;
+    this.runtime = runtime;
     this.content = content;
     this.rendererFailed = rendererFailed;
   }
@@ -90,6 +92,7 @@ final class AppWebView implements AutoCloseable {
   void open(String entry, Bundle history) {
     content.removeAllViews();
     Page initial = addPage();
+    if (history == null) initial.view.clearSslPreferences();
     if (history == null || initial.view.restoreState(history) == null) initial.view.loadUrl(entry);
   }
 
@@ -250,6 +253,7 @@ final class AppWebView implements AutoCloseable {
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
       Uri uri = request.getUrl();
+      if (request.isForMainFrame() && webAddress(uri)) page.loadingUrl = uri.toString();
       if (webAddress(uri) || uri.toString().equals("about:blank")) return false;
       if (page != active() || !request.isForMainFrame()) return true;
       if (uri.toString().equals("piik://open-browser")) {
@@ -274,11 +278,17 @@ final class AppWebView implements AutoCloseable {
 
     @Override
     public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-      handler.cancel();
       String url = error.getUrl();
-      boolean mainFrame = url != null && url.equals(page.loadingUrl);
+      Uri target = page.loadingUrl == null ? null : Uri.parse(page.loadingUrl);
+      // Network errors can omit the invitation fragment. Never give an iframe the top-level prompt.
+      boolean mainFrame = url != null && target != null && target.buildUpon().fragment(null).build()
+          .equals(Uri.parse(url).buildUpon().fragment(null).build());
+      if (!closed && pages.contains(page) && url != null && matchesVerifiedSite(url, error)) {
+        handler.proceed();
+        return;
+      }
+      handler.cancel();
       if (!closed) NativeRuntime.nativeWebViewSslError(error.getPrimaryError(), mainFrame);
-      Uri target = url == null ? null : Uri.parse(url);
       if (page != active() || !webAddress(target) || !mainFrame || tlsError != null) return;
       tlsError = new AlertDialog.Builder(activity)
           .setMessage(R.string.webview_certificate_error)
@@ -290,6 +300,20 @@ final class AppWebView implements AutoCloseable {
           .create();
       tlsError.setOnDismissListener(dialog -> tlsError = null);
       tlsError.show();
+    }
+
+    private boolean matchesVerifiedSite(String url, SslError error) {
+      if (error.getPrimaryError() != SslError.SSL_UNTRUSTED || error.hasError(SslError.SSL_IDMISMATCH)
+          || error.hasError(SslError.SSL_EXPIRED) || error.hasError(SslError.SSL_NOTYETVALID)
+          || error.getCertificate() == null) return false;
+      var leaf = error.getCertificate().getX509Certificate();
+      if (leaf == null) return false;
+      try {
+        leaf.checkValidity();
+        return runtime.matchesSiteCertificate(url, leaf.getEncoded());
+      } catch (java.security.cert.CertificateException invalid) {
+        return false;
+      }
     }
 
     @Override

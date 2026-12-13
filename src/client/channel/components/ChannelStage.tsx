@@ -1,3 +1,5 @@
+import { elementVisible } from "../../ui/element-visible";
+import { hasPeerTransport } from "../../webrtc/availability";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
@@ -279,7 +281,7 @@ function SourceOfferAction({ source, disabled, onWatch }: {
     }
   }
   return <ChannelAction icon="eye" label={t("screen.watch")}
-    disabled={disabled} busy={source.pending} onClick={join} />;
+    disabled={disabled || (source.kind === "screen" && !hasPeerTransport())} busy={source.pending} onClick={join} />;
 }
 
 const audienceHeadings = [
@@ -499,9 +501,9 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       const main = tiles.querySelector<HTMLElement>(".c3-monitor-tile.is-focused");
       if (!main) return;
       const player = main.querySelector<HTMLVideoElement>('video[data-selected="true"]');
-      const target = player?.checkVisibility({ visibilityProperty: true }) ? player
+      const target = elementVisible(player, { visibilityProperty: true }) ? player
         : [...main.querySelectorAll<HTMLButtonElement>("button:enabled")].find(button =>
-          button.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !button.closest("[inert]"));
+          elementVisible(button, { opacityProperty: true, visibilityProperty: true }) && !button.closest("[inert]"));
       target?.focus({ preventScroll: true });
       if (document.activeElement === target) return;
       main.tabIndex = -1;

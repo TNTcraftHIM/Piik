@@ -68,7 +68,7 @@ Access applies to the exact web address. The channel at an approved address can 
 
 On the launcher, select **Change settings** before starting your channel. **Public address** with **Automatic** gives you a temporary address for friends on other networks. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
 
-If a friend sees a certificate warning on the LAN, use **Local connection details** on the launcher to [verify the certificate fingerprint](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning).
+Friends can open the invitation directly. If their browser shows a [local certificate warning](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning), they can open the link in Piik App on Android or Windows.
 
 ### Use an existing public address
 

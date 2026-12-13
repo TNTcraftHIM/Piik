@@ -209,7 +209,7 @@ impl Authority {
     }
 
     pub fn accept_room_installation(&mut self, creator: Uuid, room_id: &str, installation: Uuid, now: u64) -> Result<Effects, &'static str> {
-        let replies = self.channel.accept_room_installation(creator, room_id, installation)?;
+        let replies = self.channel.accept_room_installation(None, creator, room_id, installation)?;
         let mut effects = Effects::default();
         for (room, reply) in replies { self.room_reply(&room, reply, &mut effects); }
         self.channel.reconcile(now);
@@ -610,7 +610,7 @@ impl Authority {
             Command::AcceptRoomInstallation { room_id, installation } => {
                 let before = Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None);
                 let creator = self.channel.identity.sessions[&session_id].user_id;
-                match self.channel.accept_room_installation(creator, room_id, *installation) {
+                match self.channel.accept_room_installation(Some(session_id), creator, room_id, *installation) {
                     Ok(replies) => {
                         effects.checkpoint = Some(Checkpoint::Header(before));
                         for (room, reply) in replies { self.room_reply(&room, reply, &mut effects); }
@@ -696,7 +696,7 @@ impl Authority {
             }
             return effects;
         }
-        let sync_hosts = matches!(request.command, Command::Leave);
+        let service = self.channel.service_transit;
         let snapshot_form = self.channel.identity.sessions[&session_id].snapshot_form;
         match self.channel.handle(&context, request.command, &effects) {
             Ok(outcome) => {
@@ -707,8 +707,8 @@ impl Authority {
                 for (recipient, event) in outcome.events {
                     self.deliver(recipient, event, &mut effects);
                 }
-                if sync_hosts {
-                    self.sync_hosts(&mut effects, HostSync::Retired, false, now);
+                if outcome.leave {
+                    self.sync_after_connection_change(&mut effects, HostSync::Retired, false, service, now);
                 }
                 if outcome.broadcast {
                     self.broadcast(None, &mut effects);
@@ -732,11 +732,15 @@ impl Authority {
     pub fn disconnect(&mut self, connection: Uuid, now: u64) -> Effects {
         let mut effects = Effects::default();
         if let Some(session_id) = self.channel.identity.session_for_connection(connection) {
+            let service = self.channel.service_transit;
             self.channel
                 .identity
                 .disconnect(session_id, connection, now);
+            for (room, reply) in self.channel.retire_host_connection_replies(connection) {
+                self.room_reply(&room, reply, &mut effects);
+            }
             self.channel.reconcile(now);
-            self.sync_hosts(&mut effects, HostSync::ConnectionRetired(session_id), false, now);
+            self.sync_after_connection_change(&mut effects, HostSync::ConnectionRetired(session_id), false, service, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -809,6 +813,7 @@ impl Authority {
         }
         let before = self.channel.identity.admission_changes_user(credential.as_deref(), owner_key.as_deref())
             .then(|| Rollback::new(&self.channel, effects, connection, None, None));
+        let service = self.channel.service_transit;
         match self.channel.join(
             Admission {
                 app_forwarding_limit,
@@ -834,6 +839,9 @@ impl Authority {
                 let session_id = admitted.session_id;
                 let cause = if let Some(old) = admitted.replaced_connection {
                     effects.close.push(old);
+                    for (room, reply) in self.channel.retire_host_connection_replies(old) {
+                        self.room_reply(&room, reply, effects);
+                    }
                     HostSync::ConnectionRetired(session_id)
                 } else {
                     HostSync::Endpoint(session_id)
@@ -859,7 +867,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(effects, cause, admitted.invalidate_projection, now);
+                self.sync_after_connection_change(effects, cause, admitted.invalidate_projection, service, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -892,6 +900,19 @@ impl Authority {
             connection,
             Event::completion(request_id, None, ReplyResult::Error { code: code.into() }),
         ));
+    }
+
+    fn sync_after_connection_change(
+        &mut self, effects: &mut Effects, cause: HostSync, invalidate: bool,
+        previous: Option<host::ServiceEndpoint>, now: u64,
+    ) {
+        // Losing the relay socket withdraws the service just like an explicit
+        // endpoint change. Even a private room may have work on that socket.
+        if self.channel.service_transit != previous {
+            self.sync_hosts(effects, HostSync::All, true, now);
+        } else {
+            self.sync_hosts(effects, cause, invalidate, now);
+        }
     }
 
     fn sync_hosts(&mut self, effects: &mut Effects, cause: HostSync, invalidate_projection: bool, now: u64) {
