@@ -1495,6 +1495,34 @@ test.each(["reconnect", "rejected credential", "first entry"])("a member's %s ke
   } finally { member.close(); owner?.close(); }
 });
 
+test("channel retries back off until Welcome and manual reconnect cancels the pending retry", async () => {
+  const { session } = await setup(3, false, "");
+  vi.useFakeTimers();
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    const retry = async (delay: number) => {
+      const socket = ChannelSocket.current;
+      socket.close();
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(ChannelSocket.current).toBe(socket);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ChannelSocket.current).not.toBe(socket);
+      await ChannelSocket.current.onopen?.();
+    };
+    for (const delay of [750, 1500, 3000, 6000, 6000]) await retry(delay);
+    const failed = ChannelSocket.current;
+    failed.close();
+    session.reconnect();
+    const manual = ChannelSocket.current;
+    expect(manual).not.toBe(failed);
+    await manual.onopen?.();
+    manual.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(ChannelSocket.current).toBe(manual);
+    await retry(750);
+  } finally { random.mockRestore(); session.close(); }
+});
+
 test("reconnecting an open tab does not restore a cleared credential", async () => {
   const { session } = await setup(3, false, "");
   try {

@@ -642,8 +642,12 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let mut hub = state.hub.lock().unwrap();
     if hub.generation == generation {
         hub.clients.remove(&connection);
-        let effects = hub.authority.disconnect(connection, now());
-        hub.apply(effects);
+        // close_clients seals every outbound queue under this same lock.
+        // Only queued frames can drain while the domain retires.
+        if !*state.closing.borrow() {
+            let effects = hub.authority.disconnect(connection, now());
+            hub.apply(effects);
+        }
     }
 }
 

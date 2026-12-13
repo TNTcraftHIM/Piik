@@ -590,6 +590,7 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        signaling_retry: Duration::from_secs(1),
         starting_service: false,
         config: Config {
             url: "ws://owned.invalid".into(),

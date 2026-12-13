@@ -109,6 +109,14 @@ async fn read_budgeted(
 const SIGNALING_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const SIGNALING_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
+// Spread reconnects after a channel outage (RFC 6455 section 7.2.3).
+fn signaling_retry_delay(window: &mut Duration) -> Duration {
+    let current = *window;
+    *window = (current * 2).min(Duration::from_secs(8));
+    let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
+    current.mul_f64(0.5 + random * 0.5)
+}
+
 #[cfg(test)]
 mod composition_tests;
 #[cfg(test)]
@@ -353,6 +361,7 @@ struct Session {
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
+    signaling_retry: Duration,
     starting_service: bool,
     files: Vec<RoomFile>,
     live: Option<Live>,
@@ -1028,6 +1037,7 @@ pub async fn run_host(
         last_decrease_seq: 0,
         min_valid_seq: 0,
         config,
+        signaling_retry: Duration::from_secs(1),
         // Only the Server accepts work before its own first connection is ready.
         starting_service: service_admission.is_some(),
         service_admission,
@@ -1347,7 +1357,8 @@ impl Session {
             }
             // A failed attempt releases queued work. Reconnects report unavailable normally.
             self.starting_service = false;
-            if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
+            let delay = signaling_retry_delay(&mut self.signaling_retry);
+            if self.wait_unadmitted(time::sleep(delay), stop).await?.is_none() {
                 return Ok(());
             }
         }
@@ -2251,6 +2262,7 @@ impl Session {
                     live.await_peer(&self.pending_captures, socket, |peers| peers.resumed()).await?;
                 }
                 self.state(state, socket, retired).await?;
+                self.signaling_retry = Duration::from_secs(1);
                 if let Some(admission) = &self.service_admission {
                     let (ack, registered) = oneshot::channel();
                     admission

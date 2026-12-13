@@ -245,6 +245,7 @@ export class ChannelSession {
   private limitedWatch?: { timer?: ReturnType<typeof setTimeout> };
   private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; controller: AbortController };
   private roomSnapshot: ChannelSnapshot | undefined;
+  private retryFloorMs = 500;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private closed = true;
   private provisionalCreator = false;
@@ -781,6 +782,7 @@ export class ChannelSession {
           acceptWelcome = undefined;
           sentBootstrap = undefined;
           this.receive(event, skipRoom, bootstrap);
+          this.retryFloorMs = 500;
         } else this.receive(event);
       } catch (error) {
         debugError("channel", "message-receive-failed", error, { type: event.type });
@@ -797,9 +799,10 @@ export class ChannelSession {
       const state = this.view.state;
       this.patch({ connection: "reconnecting", state: state ? withoutRoomPictures(state) : null });
       this.beginRecovery();
-      // Spread the retries of everyone a restarting site dropped at the same instant
-      // (RFC 6455 section 7.2.3). No later than the second it has always been.
-      this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, 500 + Math.random() * 500);
+      // Keep the first retry fast, then spread repeated failures until a valid Welcome (RFC 6455 section 7.2.3).
+      const delay = this.retryFloorMs * (1 + Math.random());
+      this.retryFloorMs = Math.min(this.retryFloorMs * 2, 4_000);
+      this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, delay);
     };
     socket.onerror = () => { /* The close event owns retry. */ };
   }

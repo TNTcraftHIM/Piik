@@ -1279,6 +1279,7 @@ async fn capture_projection_session() -> (
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        signaling_retry: Duration::from_secs(1),
         starting_service: false,
         config: Config {
             url,
@@ -1693,6 +1694,7 @@ async fn capture_command_completes_only_on_the_correlated_room_reply() {
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        signaling_retry: Duration::from_secs(1),
         starting_service: false,
         config: Config {
             url,
@@ -1831,6 +1833,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
             let mut session = Session {
                 release_error:None, ingress:signaling_budget(),turn:None,local_slots:None, forwarding_limit: None, forwarding_seq: 0, last_decrease_seq: 0, min_valid_seq: 0,
                 service_admission: None,
+                signaling_retry: Duration::from_secs(1),
                 starting_service: false,
                 config: Config {
                     url,
