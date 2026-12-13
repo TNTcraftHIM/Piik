@@ -19,18 +19,16 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Verify two-way delivery on a connected Firefox and Native pair when
   Firefox adds voice after a Native video offer. Record the initial offerer.
   [Current coverage](./verification-status.md#current-evidence)
-- [ ] **Distribution.** Retry the mirror with the original artifacts
-  after its Git synchronization. Ending 2.x maintenance is not decided.
-  Check that the maintenance release retains the feature headline on both
+- [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
-  descriptions with the public introduction.
+  descriptions with the public introduction. Ending 2.x maintenance is not decided.
 - [ ] **Recovery reports.** Check a restart after a normal call and after
   a process exit on physical Android and Windows devices. Verify automatic
   history inclusion and address redaction in the downloaded report.
 - [ ] **Room interface.** Check the first join, an open side panel, the App
   prompt and the member card with long names, roles and active media.
-  Compare narrow layouts and desktop text scaling. Review transparent tab
-  icons at actual size in light and dark browser themes before switching.
+  Compare narrow layouts and desktop text scaling. Check the divider against
+  the panel edge when the App toolbar shows the full authorization action.
 
 ### Engineering and delivery
 
@@ -658,6 +656,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Non-blocking interface refinement
 
+- [ ] **Browser tab icon.** During the interface review after 3.0.2,
+  compare the current icon with transparent versions of the mascot with
+  and without feet. Review actual tab sizes in light and dark themes with
+  the owner before switching.
 - [ ] **Announcements and pinned messages.** Support more than one pin
   without crowding the conversation. Distinguish a channel announcement
   from a room pin, including who may post, dismiss or remove it.
