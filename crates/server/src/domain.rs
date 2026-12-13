@@ -182,11 +182,7 @@ impl Hub {
         use piik_core::Checkpoint;
         let mut effects = self.authority.handle(connection, request, now());
         if let Some(checkpoint) = effects.checkpoint.take() {
-            let saved = match &checkpoint {
-                Checkpoint::User(user_id, _) => self.storage.save_user(&self.authority, *user_id),
-                Checkpoint::Header(_) | Checkpoint::HostedSummary => self.storage.save_header(&self.authority),
-            };
-            if let Err(error) = saved {
+            if let Err(error) = self.storage.save_checkpoint(&self.authority, &checkpoint) {
                 storage::report_storage_error("save-checkpoint", "domain-store", error.as_ref());
                 match checkpoint {
                     Checkpoint::User(_, rollback) | Checkpoint::Header(rollback) => {

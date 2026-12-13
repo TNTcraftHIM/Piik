@@ -208,13 +208,19 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
     {
         let mut hub = domain.hub.lock().unwrap();
         let mut owner = Endpoint::join(&mut hub, "owner");
+        // The directory has been saved. Joining and editing a profile should
+        // only touch member rows, even if directory writes are unavailable.
+        let failure = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+        failure.execute_batch("CREATE TRIGGER reject_header BEFORE INSERT ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+        owner.request(&mut hub, json!({"type":"update_domain","name":"Rejected","requestId":"rename"}));
+        assert!(owner.drain().iter().any(|event| event["requestId"] == "rename"
+            && event["result"]["code"] == "storage_failed"));
         let mut observer = Endpoint::join(&mut hub, "invite");
         user = owner.user;
         owner.drain();
         observer.drain();
         let initial_profile = read_profile(&mut hub, &mut owner, user);
         let saved = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
-        let failure = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
         failure.execute_batch("CREATE TRIGGER reject_profile BEFORE UPDATE ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
         owner.request(&mut hub, json!({"type":"set_profile", "name":"New profile", "avatar":avatar, "requestId":"profile"}));
         let failed = owner.drain();
@@ -258,6 +264,7 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
         assert_eq!(committed_profile["name"], "New profile");
         assert_eq!(committed_profile["avatar"], avatar);
         assert_eq!(committed_profile["version"], summary["version"]);
+        failure.execute_batch("DROP TRIGGER reject_header").unwrap();
     }
     drop(domain);
     let reopened =
@@ -628,6 +635,9 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     assert_eq!(reply["roomId"], "hosted");
     assert_eq!(reply["result"]["type"], "invite");
     let invitation = reply["result"]["key"].clone();
+    // Reading the persisted directory must not acknowledge the failed update.
+    let stale = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
+    assert_eq!(stale["state"]["hostedRooms"]["hosted"]["summary"]["access"], "public");
     let mut failed = Endpoint::connect(&mut hub);
     failed.request(
         &mut hub,
