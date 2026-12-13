@@ -168,7 +168,7 @@ Use static HTML, CSS, SVG and small scripts for the homepage and film; no router
 CMS, translation dependency or new application backend. The documentation section
 uses VitePress's standard navigation and search with Piik's colours and mascot.
 It compiles existing Markdown; [website operations](../operations/website.md#documentation-build)
-owns its publication list and build boundary. The selected public film A uses
+owns its publication list and build boundary. The selected public film (`F-main`) uses
 authored artwork; its pictured interfaces require deliberate updates when the
 product changes.
 Use real components for current product screenshots; distinguish authored film

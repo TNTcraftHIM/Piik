@@ -96,8 +96,9 @@ npm run preview:website
 ```
 
 Open `http://127.0.0.1:18890`. Rebuild after editing source. The homepage loads
-film A when opened and unloads it when closed; its authored artwork depicts the
-product, so it changes when product changes affect the scenes.
+the main film (`F-main`, **快看！ / Look!**) when opened and unloads it when
+closed; its authored artwork depicts the product, so it changes when product
+changes affect the scenes.
 Preview the built output, not `site/index.html`: the source is a template whose
 shared theme controls and welcome text are filled in by the website build.
 Publish the static `build/site/` output. Vite preview supports HTTP byte ranges
@@ -106,11 +107,11 @@ domain and GitHub's `/Piik/` project path work. For a nested deployment, set
 `PIIK_DOCS_BASE=/Piik/docs/` when building; ordinary custom-domain builds use `/docs/`.
 
 The [public-film source](../../site/film/README.md) owns the selected artwork and
-its runtime. The ordinary build includes only A's required runtime, fonts, audio
-and notices.
+its runtime. The ordinary build includes only `F-main`'s required runtime, fonts,
+audio and notices.
 
 The homepage and film use content-hashed script/style
-bundles; A's relative runtime tree also has one content-hashed directory.
+bundles; `F-main`'s relative runtime tree also has one content-hashed directory.
 Their HTML references come from the same build, including imported
 dependencies; fixed filenames must not mix a new page with cached old controls
 or styles. Publish the complete output together.
@@ -135,7 +136,9 @@ override when a stable upstream release supplies a maintained version directly.
 The explicit list in `site/docs/pages.mjs` maps original Markdown files to public
 routes and sidebar labels. `build.mjs` stages only those files under ignored
 `build/docs-source/`, then emits `build/site/docs/` as part of `build:website`.
-Edit the original Markdown, never a staged copy. Relative links between published
+`site/docs/agent-docs.mjs` also generates `/llms.txt`, `/llms-full.txt`, paired
+Markdown mirrors under `/docs/`, `/sitemap.xml` and `/robots.txt` from the same
+list and its referenced guide images. Edit the original Markdown, never a staged copy. Relative links between published
 pages become local web links; references outside the list continue to GitHub.
 Published section links use English heading IDs in both languages, so one link
 reaches the same section in either; map translated headings in
