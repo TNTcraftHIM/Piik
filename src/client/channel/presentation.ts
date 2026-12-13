@@ -1,7 +1,7 @@
 import { memberName } from "./member-name";
 import { say, type Copy, type CopyKey } from "../ui/copy";
 import type { GlyphName } from "../ui/icons";
-import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
+import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ChannelUserSummary, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
 
@@ -64,9 +64,12 @@ export function messageAuthorName(message: Pick<ChannelMessage, "userId" | "arch
   return memberName(message.userId, message.archivedAuthorName ?? users.find(user => user.id === message.userId)?.name);
 }
 
-/** Snapshot names are current; avatars display only at their matching profile version. */
 export function userProfile(state: ChannelSnapshot | null, profiles: ReadonlyMap<string, ChannelUser>, id: string): ChannelUser | undefined {
-  const summary = state?.users.find(user => user.id === id), profile = profiles.get(id);
+  return displayProfile(state?.users.find(user => user.id === id), profiles.get(id));
+}
+
+/** Snapshot names are current; avatars display only at their matching profile version. */
+export function displayProfile(summary: ChannelUserSummary | undefined, profile: ChannelUser | undefined): ChannelUser | undefined {
   return summary ? { ...summary, avatar: profileAvatar(summary, profile) } : profile;
 }
 

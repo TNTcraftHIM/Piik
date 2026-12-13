@@ -184,10 +184,12 @@ describe("Offline-list directory cleanup", () => {
       const loadProfiles = vi.spyOn(member, "loadProfiles");
       member.profiles = new Map(allProfiles.filter(user => user.id !== onlineId && user.id !== unlistedCreatorId).map(user => [user.id, user]));
       member.queryProfiles = async () => ({ profiles: [allProfiles[0], allProfiles[2]], total: 3, nextCursor: offlineId });
+      const directoryRequests = vi.spyOn(member, "queryProfiles");
       const show = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
         channel: member, roomId: "room-1", active, onBack: () => {},
       })));
       await show(false);
+      expect(container.textContent).not.toContain("OnlineFriend");
       expect(loadProfiles).not.toHaveBeenCalled();
       await show(true);
       expect(loadProfiles).toHaveBeenCalledWith([onlineId]);
@@ -195,6 +197,11 @@ describe("Offline-list directory cleanup", () => {
       expect(container.textContent).toContain("OfflineFriend");
       expect(container.textContent).not.toContain("HiddenCreator");
       expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
+      await show(false);
+      expect(container.textContent).not.toContain("OfflineFriend");
+      await show(true);
+      expect(container.textContent).toContain("OfflineFriend");
+      expect(directoryRequests).toHaveBeenCalledTimes(1);
 
       // Manager sees hide button ONLY on OfflineFriend (never Owner or OnlineFriend).
       await act(async () => {
@@ -217,6 +224,8 @@ describe("Offline-list directory cleanup", () => {
       Object.assign(control, { closest: () => panel });
       Object.assign(panel, { isConnected: true, querySelectorAll: () => [trigger], querySelector: () => heading });
       const headingFocus = vi.spyOn(heading, "focus");
+      const list = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class") === "c3-people-body")!;
+      Object.assign(list, { scrollTop: 160 });
       let acknowledgeHide!: () => void;
       const reply = new Promise<void>(resolve => { acknowledgeHide = resolve; });
       hideOfflineMember.mockImplementationOnce(() => { hidden = true; return reply; });
@@ -236,6 +245,7 @@ describe("Offline-list directory cleanup", () => {
       });
       expect(container.textContent).not.toContain("OfflineFriend");
       expect(container.textContent).toContain("Users2");
+      expect(Reflect.get(list, "scrollTop")).toBe(160);
       expect(headingFocus).not.toHaveBeenCalled();
       Object.assign(document, { activeElement: body });
       await act(async () => { acknowledgeHide(); });

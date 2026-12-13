@@ -28,9 +28,11 @@ export function useProfileDirectory(queryProfiles: ChannelController["queryProfi
     request.current = null;
   }, [query]);
   function merge(users: readonly { id: string }[], next?: string | null) {
-    setDirectory(previous => next === undefined && users.every(user => previous.ids.includes(user.id)) ? previous : {
-      ...previous, ids: [...new Set([...previous.ids, ...users.map(user => user.id)])],
-      ...(next !== undefined && { next, status: undefined }),
+    setDirectory(previous => {
+      const ids = new Set(previous.ids);
+      for (const user of users) ids.add(user.id);
+      if (next === undefined && ids.size === previous.ids.length) return previous;
+      return { ...previous, ids: [...ids], ...(next !== undefined && { next, status: undefined }) };
     });
   }
   useEffect(() => { if (known?.length) merge(known); }, [query, known]);
