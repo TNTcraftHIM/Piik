@@ -1,3 +1,4 @@
+import { elementVisible } from "../../ui/element-visible";
 import { createPortal } from "react-dom";
 import { floorVideoCodecs, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
 import { PrivateWatchPreview } from "./PrivateWatchPreview";
@@ -226,7 +227,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   // The inner grid scrolls independently, so its clipped outer scrollHeight cannot size placement.
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
-  const returnPickerFocus = useCallback(() => openedFrom.current?.checkVisibility() ? openedFrom.current : sourceButton(), [sourceButton]);
+  const returnPickerFocus = useCallback(() => elementVisible(openedFrom.current) ? openedFrom.current : sourceButton(), [sourceButton]);
   const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
   const dockStart = !!variant && !row && !target;
   const split = dockStart && (variant === "split" || !!captureRequest);
@@ -320,7 +321,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         const focused = actionsHost.ownerDocument.activeElement;
         (target as HTMLElement).append(actionsHost);
         if (focused instanceof HTMLElement && actionsHost.contains(focused)) {
-          (focused.checkVisibility() ? focused : settingsTrigger.current?.querySelector("button"))?.focus({ preventScroll: true });
+          (elementVisible(focused) ? focused : settingsTrigger.current?.querySelector("button"))?.focus({ preventScroll: true });
         }
       }
     };
@@ -356,7 +357,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         if (!actionTarget) return;
         const restoreFocus = focusAfterShareAction(event?.currentTarget, () => {
           const source = sourceButton();
-          return source?.checkVisibility() ? source : settingsTrigger.current?.querySelector("button");
+          return elementVisible(source) ? source : settingsTrigger.current?.querySelector("button");
         });
         void channel.cancelScreenSelection(roomId, actionTarget).catch(() => {}).finally(restoreFocus);
       }} />;
@@ -525,13 +526,13 @@ export function focusAfterShareAction(button?: HTMLButtonElement, sourceButton?:
   return () => doc?.defaultView?.requestAnimationFrame(() => {
     if (doc.activeElement !== doc.body && doc.activeElement !== button) return;
     const source = sourceButton?.();
-    if (source?.checkVisibility() && !source.disabled) {
+    if (elementVisible(source) && !source.disabled) {
       source.focus({ preventScroll: true });
       return;
     }
     if (watchKey && region) {
       const successor = region.querySelector<HTMLButtonElement>(`[data-watch-predecessor="${CSS.escape(watchKey)}"] button[aria-haspopup="dialog"]:enabled`);
-      if (successor?.checkVisibility() && !successor.closest("[inert]")) {
+      if (elementVisible(successor) && !successor.closest("[inert]")) {
         successor.focus({ preventScroll: true });
         return;
       }
@@ -539,7 +540,7 @@ export function focusAfterShareAction(button?: HTMLButtonElement, sourceButton?:
     if (button?.isConnected || !dock?.isConnected) return;
     const home = list?.matches(":popover-open") ? list : dock;
     const next = Array.from(home.querySelectorAll<HTMLButtonElement>(".c3-share-actions button:not(:disabled), .c3-share-list-trigger button"))
-      .find(control => control.checkVisibility());
+      .find(control => elementVisible(control));
     next?.focus({ preventScroll: true });
   });
 }
@@ -634,7 +635,7 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
         doc.defaultView?.requestAnimationFrame(() => {
           if (doc.activeElement !== doc.body) return;
           const button = Array.from(dock?.querySelectorAll<HTMLButtonElement>(".c3-share-actions button") ?? [])
-            .find(control => !control.matches(':disabled, [aria-disabled="true"]') && control.checkVisibility());
+            .find(control => !control.matches(':disabled, [aria-disabled="true"]') && elementVisible(control));
           button?.focus({ preventScroll: true });
         });
       }}>

@@ -3133,7 +3133,8 @@ test.each([{ error: "hosting_unavailable" }, { result: { sessionId: "invalid" } 
   } finally { session.close(); }
 });
 
-test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local-source lookup follows %s cancellation without trapping the watch", async ending => {
+test.each(["session", "capture", "app", "unwatch", "retirement", "legacy-capture"])("pending local-source lookup follows %s cancellation without trapping the watch", async ending => {
+  if (ending === "legacy-capture") omitNativeSignalComposition();
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const state = { ...session.getSnapshot().state!, publications: [
@@ -3155,7 +3156,7 @@ test.each(["session", "capture", "app", "unwatch", "retirement"])("pending local
     expect(socket.sent.some(command => command.type === "subscribe")).toBe(false);
     let stopping: Promise<unknown> | undefined;
     if (ending === "session") session.close();
-    else if (ending === "capture") cancel.abort();
+    else if (ending === "capture" || ending === "legacy-capture") cancel.abort();
     else if (ending === "unwatch") stopping = session.unwatch("screen").catch(error => error);
     else if (ending === "retirement") socket.receive({ type: "state", state: { ...state, publications: [] } });
     else app.close();
@@ -9005,9 +9006,8 @@ test("an unread jump started after a send keeps the history window while the see
   } finally { session.close(); }
 });
 
-test.each(["storage_failed", "browser_update_required"])("a historical read failure leaves the send confirmed (%s)", async failure => {
-  const requiresUpdate = failure === "browser_update_required";
-  if (requiresUpdate) omitNativeSignalComposition();
+test.each(["storage_failed", "legacy"])("a confirmed send survives the follow-up history read (%s)", async mode => {
+  if (mode === "legacy") omitNativeSignalComposition();
   const { session, peer } = await setup(1);
   try {
     await peer.history([message(2)], true);
@@ -9017,22 +9017,18 @@ test.each(["storage_failed", "browser_update_required"])("a historical read fail
     const request = await peer.next();
     peer.reply(request, { type: "confirmed", message: message(3), inserted: true });
     await sending;
-    if (!requiresUpdate) {
-      const latest = await peer.next();
-      expect(latest.type).toBe("history");
-      expect(latest).not.toHaveProperty("before");
-      peer.reply(latest, { type: "error", code: failure });
-    }
-    await vi.waitFor(() => expect(session.getSnapshot().error).toBe(failure));
-    expect(session.getSnapshot().pending.has("chat:first")).toBe(false);
-    expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
-    if (requiresUpdate) {
-      expect(peer.sent.at(-1)).toBe(request);
-      const loading = session.loadLatestHistory("first"), latest = await peer.next();
+    const latest = await peer.next();
+    expect(latest.type).toBe("history");
+    expect(latest).not.toHaveProperty("before");
+    if (mode === "legacy") {
       peer.page(latest, [message(3)], true);
-      await loading;
-      expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(true);
+      await vi.waitFor(() => expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(true));
+    } else {
+      peer.reply(latest, { type: "error", code: mode });
+      await vi.waitFor(() => expect(session.getSnapshot().error).toBe(mode));
+      expect(session.getSnapshot().historyByRoom.first.atLatest).toBe(false);
     }
+    expect(session.getSnapshot().pending.has("chat:first")).toBe(false);
   } finally { session.close(); }
 });
 
@@ -18895,10 +18891,10 @@ test.each([true, false])("App to browser embed handoff with moveBefore support %
   } finally { session.close(); }
 });
 
-test("missing signal composition rejects browser Watch before acquiring media or subscribing and keeps the original page", async () => {
+test("missing frame callbacks keep the original page when switching players without native signal composition", async () => {
   const { session, socket } = await setup(1000, false);
   const url = "https://video.test/film", id = "original-watch", candidate = crypto.randomUUID();
-  const createElement = vi.fn();
+  const createElement = vi.fn(() => Object.assign(new WatchTestVideo(), { cancelVideoFrameCallback: undefined }));
   vi.stubGlobal("document", { documentElement: { moveBefore() {} }, createElement });
   const sample = { position: 0, paused: false, rate: 1, duration: 60, readyState: 4, ended: false, buffered: [] };
   const command = vi.fn(async () => sample), dispose = vi.fn();
@@ -18926,7 +18922,7 @@ test("missing signal composition rejects browser Watch before acquiring media or
     await vi.waitFor(() => expect(socket.sent).toContainEqual({ type: "report_watch_viewing", roomId: "first", id, mode: "direct", state: "active" }));
     const start = socket.sent.length, pageCommands = command.mock.calls.length;
     await expect(session.joinWatch(id)).rejects.toBeInstanceOf(BrowserUpdateRequired);
-    expect(createElement).not.toHaveBeenCalled();
+    expect(createElement).toHaveBeenCalledOnce();
     expect(connect).toHaveBeenCalledOnce();
     expect(command).toHaveBeenCalledTimes(pageCommands);
     expect(socket.sent.slice(start)).toEqual([]);

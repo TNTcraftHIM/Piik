@@ -621,7 +621,10 @@ export class VoiceParticipation {
         request.context = null;
         throw error;
       }
-    })().finally(() => { if (this.microphoneRequest === request) this.microphoneRequest = null; });
+    })().finally(() => {
+      if (this.microphoneRequest === request) this.microphoneRequest = null;
+      controller.abort();
+    });
     this.microphoneRequest = request;
     return request.promise;
   }

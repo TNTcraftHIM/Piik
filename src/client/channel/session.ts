@@ -1,4 +1,4 @@
-import { anySignal, BrowserUpdateRequired, requireAbortSignalAny } from "../lib/abort-signal";
+import { anySignal, BrowserUpdateRequired } from "../lib/abort-signal";
 import { isDocumentActive } from "../ui/document-active";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { RoomCreationInterrupted } from "./room-creation";
@@ -3293,7 +3293,6 @@ export class ChannelSession {
     if (!canMoveWatchEmbed()) throw new Error("watch_media_unsupported");
     const embed = watchEmbed(rawURL);
     if (!embed) throw new Error("invalid_watch_url");
-    requireAbortSignalAny();
     const selection = this.stage(roomId).selectSource(target);
     const media = embed.provider === "youtube"
       ? new YouTubeMedia(embed.id, youtubeStartSeconds(rawURL)) : new PeerTubeMedia(embed.id);
@@ -3305,7 +3304,6 @@ export class ChannelSession {
   }, false);
   startWatch = (roomId: string, target: SourceTarget, rawURL: string): Promise<"started" | "choosing"> => this.action(sourceActionKey(roomId, target), async () => {
     const source = watchMediaSource(rawURL);
-    requireAbortSignalAny();
     const selection = this.stage(roomId).selectSource(target);
     this.patch({});
     const format = directWatchFormat(new URL(source.url));
@@ -3384,7 +3382,6 @@ export class ChannelSession {
     const selection = this.stages.get(roomId)?.sourceSelection(target), page = selection?.page;
     const candidate = page?.candidates.find(value => value.id === candidateId);
     if (!selection || !page || !candidate) throw new Error("watch_page_unavailable");
-    if (mode !== "original-page") requireAbortSignalAny();
     if (selection.prepared) await releasePreparedWatch(selection);
     selection.controller.signal.throwIfAborted();
     selection.discovery?.unsubscribe();
@@ -3460,7 +3457,6 @@ export class ChannelSession {
     if (!selection || !page || !sources || !page.candidates.some(value => value.id === sources.candidateId)) throw new Error("watch_page_unavailable");
     const signal = selection.controller.signal, candidateId = selection.pendingCandidateId;
     signal.throwIfAborted();
-    if (offer.kind !== "website") requireAbortSignalAny();
     if (selection.prepared) await releasePreparedWatch(selection);
     signal.throwIfAborted();
     switch (offer.kind) {
@@ -3537,7 +3533,6 @@ export class ChannelSession {
   selectWatchMpdSource = (roomId: string, target: SourceTarget, selected: NativePageMpdSelection): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
     const selection = this.stages.get(roomId)?.sourceSelection(target), page = selection?.page;
     if (!selection || !page || !selection.watchSources?.mpd.some(choice => choice.catalog?.sourceId === selected.sourceId)) throw new Error("watch_page_unavailable");
-    requireAbortSignalAny();
     if (selection.prepared) await releasePreparedWatch(selection);
     selection.controller.signal.throwIfAborted();
     const byteSource = await page.prepareMedia(selected, selection.controller.signal, selection.pendingCandidateId);
@@ -3963,7 +3958,6 @@ export class ChannelSession {
   private async joinWatchMedia(id: string, createMedia: () => WatchMedia, mode: WatchMode, manual: boolean, onAdmitted?: () => void): Promise<WatchPlayer> {
     const activity = this.view.state?.watchActivities.find(value => value.id === id);
     if (!activity) throw new Error("watch_unavailable");
-    requireAbortSignalAny();
     const media = createMedia();
     onAdmitted?.();
     const previous = this.watchPlayer(id);
@@ -4317,7 +4311,6 @@ export class ChannelSession {
     });
   };
   startExternalScreen = (roomId: string, target: SourceTarget): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
-    requireAbortSignalAny();
     const { share, selection, current } = this.stage(roomId).selectScreen(target, this.screenDefaults());
     try {
       const app = await this.connectApp(selection.controller.signal);
@@ -4425,7 +4418,6 @@ export class ChannelSession {
   setSourceAudio = (publicationId: string, settings: { bitrate?: number; level?: number; muted?: boolean }): Promise<void> =>
     this.screenStage(publicationId)?.setSourceAudio(publicationId, settings) ?? Promise.reject(new Error("capture_unavailable"));
   startNativeScreen = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, showCursor, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.action(sourceActionKey(roomId, sourceTarget), async () => {
-    requireAbortSignalAny();
     const stage = this.stage(roomId);
     const { share, selection, current } = stage.selectScreen(sourceTarget, this.screenDefaults(), "native");
     const signal = selection.controller.signal;

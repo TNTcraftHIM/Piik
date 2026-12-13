@@ -42,6 +42,7 @@ export class RoomReader {
     } finally {
       finish();
       lifetime.removeEventListener("abort", finish);
+      controller.abort();
     }
   }
 

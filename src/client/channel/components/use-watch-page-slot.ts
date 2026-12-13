@@ -1,3 +1,4 @@
+import { elementVisible } from "../../ui/element-visible";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -39,7 +40,7 @@ export function useWatchPageSlot(pageId: string | undefined) {
       }
       left = Math.ceil(left); top = Math.ceil(top);
       right = Math.floor(right); bottom = Math.floor(bottom);
-      const visible = document.visibilityState === "visible" && node.checkVisibility() && !node.closest("[inert]")
+      const visible = document.visibilityState === "visible" && elementVisible(node) && !node.closest("[inert]")
         && !document.querySelector("dialog[open], :popover-open");
       const bounds = visible && right > left && bottom > top
         ? { x: left, y: top, width: right - left, height: bottom - top } : null;

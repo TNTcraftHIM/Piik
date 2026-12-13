@@ -1,3 +1,4 @@
+import { elementVisible } from "../../ui/element-visible";
 import { ChoiceMenu } from "../../components/living/ChoiceMenu";
 import { Glyph } from "../../ui/icons";
 import { useCallback, useId, useRef, useState } from "react";
@@ -27,7 +28,7 @@ export function ChannelInterfaceMenu({ value, onChange, narrow, fallbackFocus, o
   const [open, setOpen] = useState(false);
   const returnFocus = useCallback(() => {
     const button = trigger.current?.querySelector("button");
-    return button?.checkVisibility({ visibilityProperty: true }) && !button.closest("[inert]") ? button : fallbackFocus();
+    return elementVisible(button, { visibilityProperty: true }) && !button.closest("[inert]") ? button : fallbackFocus();
   }, [fallbackFocus]);
   const panelRef = useAnchoredPopover(trigger, panel, { returnFocus });
   const dismiss = () => {

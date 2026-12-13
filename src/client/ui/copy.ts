@@ -104,7 +104,7 @@ export function applyLaunchCopy(next: Partial<CopyPrefs>, explicitChoice: boolea
 }
 
 export function isCopyKey(value: string): value is CopyKey {
-  return Object.hasOwn(locales.zh.copy, value);
+  return Object.prototype.hasOwnProperty.call(locales.zh.copy, value);
 }
 
 export function t(lang: Lang, key: CopyKey, vars?: Record<string, string>): string {
