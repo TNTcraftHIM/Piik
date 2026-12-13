@@ -1,14 +1,13 @@
 import { debugEvent, debugOperation } from "./debug";
 import { launcherPost } from "./launcher-request";
+import { absoluteURL } from "./absolute-url";
 export type SiteBookmark = { id: string; name: string; origin: string };
 
 /** Explicit HTTP(S) entries may include an invitation path, query and fragment. */
 export function siteEntryURL(value: string): URL | null {
-  try {
-    const address = value.trim();
-    const url = new URL(address.includes("://") ? address : `https://${address}`);
-    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url : null;
-  } catch { return null; }
+  const address = value.trim();
+  const url = absoluteURL(address.includes("://") ? address : `https://${address}`);
+  return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url : null;
 }
 
 /** Show the default scheme after editing without rewriting an explicit invitation. */

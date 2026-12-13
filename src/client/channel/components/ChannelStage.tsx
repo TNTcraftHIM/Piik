@@ -1,4 +1,5 @@
 import { elementVisible } from "../../ui/element-visible";
+import { hasPeerTransport } from "../../webrtc/availability";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
@@ -280,7 +281,7 @@ function SourceOfferAction({ source, disabled, onWatch }: {
     }
   }
   return <ChannelAction icon="eye" label={t("screen.watch")}
-    disabled={disabled} busy={source.pending} onClick={join} />;
+    disabled={disabled || (source.kind === "screen" && !hasPeerTransport())} busy={source.pending} onClick={join} />;
 }
 
 const audienceHeadings = [

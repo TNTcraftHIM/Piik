@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { absoluteURL } from "../lib/absolute-url";
 import { productVersionSchema, type ProductVersion } from "./product-version";
 import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
@@ -130,7 +131,7 @@ export const sharableWatchURL = (url: string) => utf8.encode(url).byteLength <= 
   && watchURLSchema.safeParse(url).success;
 /** The media source an address a person entered names, in canonical form. */
 export function watchMediaSource(rawURL: string): Extract<WatchSource, { kind: "media" }> {
-  const url = URL.canParse(rawURL) ? new URL(rawURL).href : "";
+  const url = absoluteURL(rawURL)?.href ?? "";
   if (!sharableWatchURL(url)) throw new Error("invalid_watch_url");
   return { kind: "media", url };
 }

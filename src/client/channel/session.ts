@@ -1,4 +1,6 @@
 import { anySignal, BrowserUpdateRequired } from "../lib/abort-signal";
+import { absoluteURL } from "../lib/absolute-url";
+import { hasPeerTransport } from "../webrtc/availability";
 import { isDocumentActive } from "../ui/document-active";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { RoomCreationInterrupted } from "./room-creation";
@@ -720,9 +722,10 @@ export class ChannelSession {
         if (this.socket !== socket || this.closed) return;
         sentBootstrap = this.ownerBootstrap;
         this.canAdoptAppDefault = !credential && !sentBootstrap && !this.view.sessionId && !joinName && !joinAvatar;
-        this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: typeof RTCPeerConnection === "function", name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
+        this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
       } catch (error) {
         if (this.socket === socket && !this.closed) {
+          debugError("channel", "join-initialization-failed", error);
           this.closeConnection();
           this.patch({ error: error instanceof Error ? error.message : "room_runtime_unavailable" });
         }
@@ -3332,7 +3335,8 @@ export class ChannelSession {
     const url = rawURL.trim();
     if (canMoveWatchEmbed() && watchEmbed(url))
       return this.prepareWatchEmbed(roomId, target, url).then(() => "choosing" as const);
-    const page = URL.canParse(url) && directWatchFormat(new URL(url)) === undefined && this.view.appConnected && this.view.pagePlayer;
+    const address = absoluteURL(url);
+    const page = address && directWatchFormat(address) === undefined && this.view.appConnected && this.view.pagePlayer;
     return page ? this.prepareWatchPage(roomId, target, url).then(() => "choosing" as const)
       : this.startWatch(roomId, target, url);
   };

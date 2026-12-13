@@ -16,9 +16,9 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
   if (typeof HTMLElement.prototype.showPopover !== "function" ||
       typeof HTMLElement.prototype.hidePopover !== "function") {
     // The compatibility layer supplies popovers only. The shared UI also
-    // needs native dialogs, URL parsing and cancellable operations.
+    // needs native dialogs and cancellable operations.
     if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function"
-        || typeof URL.canParse !== "function" || typeof AbortSignal.prototype.throwIfAborted !== "function") {
+        || typeof AbortSignal.prototype.throwIfAborted !== "function") {
       if (hasAndroidPickerHandoff()) return "updateAndroidWebView";
       if (window.piikNativeWindow) return "updateWindowsWebView";
       return "updateBrowser";

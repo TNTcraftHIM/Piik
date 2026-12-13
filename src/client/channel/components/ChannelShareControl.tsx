@@ -1,4 +1,6 @@
 import { elementVisible } from "../../ui/element-visible";
+import { absoluteURL } from "../../lib/absolute-url";
+import { hasPeerTransport } from "../../webrtc/availability";
 import { createPortal } from "react-dom";
 import { floorVideoCodecs, sendableBetterVideoCodecs } from "../../webrtc/video-codec";
 import { PrivateWatchPreview } from "./PrivateWatchPreview";
@@ -144,8 +146,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sources, setSources] = useState<Exclude<NativeSourceList, { kind: "ready" }> | ({ kind: "ready" } & NativeCaptureSources)>({ kind: "browser" });
   const { appConnected, nativeSources, startNativeScreen, startScreen } = channel;
-  const browserSupported = typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
-  const cameraSupported = typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
+  const browserSupported = hasPeerTransport() && typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
+  const cameraSupported = hasPeerTransport() && typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
   const actionTarget = target ?? chooser.current;
   const captureRequest = actionTarget ? channel.nativeCaptureRequest(roomId, actionTarget) : undefined;
   const selectedNative = actionTarget ? channel.nativeCaptureSelection(roomId, actionTarget) : undefined;
@@ -766,7 +768,7 @@ export function WatchSourceDialog({ channel, roomId, target, initialURL = "", op
   const preview = sourceTarget ? channel.watchPreview(roomId, sourceTarget) : undefined;
   const closeAfterPublish = () => { if (sourceTarget && !channel.watchPreview(roomId, sourceTarget) && !channel.watchPage(roomId, sourceTarget)?.watchSources) onClose(); };
   const portableEmbed = canMoveWatchEmbed() && !!watchEmbed(url.trim());
-  const mediaURL = URL.canParse(url.trim()) ? new URL(url.trim()) : null;
+  const mediaURL = absoluteURL(url.trim());
   const validURL = mediaURL !== null && sharableWatchURL(mediaURL.href);
   const directFile = validURL && directWatchFormat(mediaURL) !== undefined;
   const addressAction = channel.pagePlayer && validURL && !portableEmbed && !directFile ? "watch.openPage" : confirmLabel;

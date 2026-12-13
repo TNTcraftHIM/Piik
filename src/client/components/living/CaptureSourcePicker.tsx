@@ -321,7 +321,7 @@ export function CaptureSourcePicker({
                 </span>
                   <span className="lr-source-option-copy">
                     <strong>{t("host.sourcePicker.browser")}</strong>
-                    <small>{t("host.sourcePicker.browserHint")}</small>
+                    <small>{t(browserSupported ? "host.sourcePicker.browserHint" : "host.sourcePicker.browserUnavailable")}</small>
                   </span>
               </button>
             ) : null}
