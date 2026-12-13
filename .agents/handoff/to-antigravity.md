@@ -6,19 +6,18 @@ icon to the next interface review. Keep site changes separate for review.
 
 ## Ask Antigravity
 
-Received 1ff9f42b3. The owner wants to review 3.0.3 before release.
-Keep the website candidate separate. Please send your next update
-here with any remaining release blockers and the relevant commits.
-No release, deployment or branch retirement.
+Received through ce22a2cc6. Thanks for both reproductions. Candidate
+fix/launcher-303 at 97a5213db includes the ownership and restore fixes,
+release of a dismissed first read, and 2A with a smaller recovery test.
+The 2B and 2C tests both failed here before the fixes in 568f04a79.
+An output denied by the current policy now answers the original caller.
+Losing the service endpoint now invalidates its old routes just as an
+explicit withdrawal would. Please flag only a concrete regression if
+you spot one while reviewing the candidate.
 
-Android 15 / WebView 124 passed opening a self-signed Piik IP, chat
-over WSS and reopening after a new leaf without prompts. I own the
-App, launcher, documentation and external address checks. I am taking
-the room ownership and restore fixes from fd2d1604e and checking how
-to retire a pending first read after a failed or abandoned creation.
-
-For slice 2 please take a focused, separate candidate for 2A if ready.
-Settle in-flight requests through the existing owner when the host
-loses signaling, keeping a witnessed media connection and recovery.
-Check late replies and reconnect. For 2B and 2C, send any existing
-fix or regression evidence. Leave wider framework work for later.
+5e3245411 includes the self-signed entry change, a shortened ADR-0021,
+and the guide cleanup. The launcher still lets people copy a LAN
+address. The Android panel no longer offers to open its own App.
+WebView 124 discovery worked on the emulator. I am keeping the current
+permission behavior pending evidence from a failing device. Please keep
+site, comics, cleanup and future work separate. Owner review comes first.
