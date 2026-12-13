@@ -112,14 +112,86 @@ export function ChannelPage() {
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
 }
 
-/** Session and App connection owners supply data; this view keeps one set of room slots. */
-export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appControl, layout, offerLayout = false, onLayoutChange, previewOptions }: {
+type RoomPageProps = {
   channel: ChannelController; selected: string; onSelect(id: string): void; appControl: ReactNode;
   restoreRoom?: (id: string) => void;
   layout: RoomLayout; offerLayout?: boolean;
   onLayoutChange(value: RoomLayout): void;
   previewOptions?: ReactNode;
-}) {
+};
+
+type SourceFocus = { roomId: string; focusedId: string | null } | { roomId: string; chat: true } | null;
+type WaitingSource = Omit<WaitingStageSource, "onClose" | "hidden"> & { roomId: string };
+
+/** Track source replacements in order without rendering the workspace twice per snapshot. */
+export function ChannelRoomPage(props: RoomPageProps) {
+  const { t } = useCopy();
+  const { channel, selected } = props;
+  const { state, sessionId } = channel;
+  const [sourceView, setView] = useState<{
+    focus: SourceFocus;
+    snapshot: ChannelController["state"]; sessionId: string | null;
+    ownedPreviews: ChannelPublication[];
+    waitingWatches: ChannelController["waitingWatchPages"];
+    waiting: WaitingSource[];
+  }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
+  const activeFocus = sourceView.focus && sourceView.focus.roomId !== selected ? null : sourceView.focus;
+  const old = sourceView.snapshot;
+  const sameSession = old && state && old.channel.id === state.channel.id && sourceView.sessionId === sessionId;
+  // AppControl can retire a preview before the room removes its subscribed publication.
+  const ownedPreviews = state?.publications.filter(p => p.kind === "screen" && (channel.ownedScreens.has(p.id)
+    || sameSession && sourceView.ownedPreviews.some(prior => prior.id === p.id && prior.roomId === p.roomId && prior.sessionId === p.sessionId))) ?? [];
+  if (old !== state || sourceView.sessionId !== sessionId || sourceView.waitingWatches !== channel.waitingWatchPages
+    || ownedPreviews.length !== sourceView.ownedPreviews.length) {
+    // Until this viewer joins a successor, the room names the source it last joined, so the
+    // replacement of a pending successor names the same predecessor as that successor did.
+    const successorOf = (roomId: string, id: string) => {
+      const prior = [...old?.watchActivities ?? [], ...old?.publications.filter(p => p.kind === "screen") ?? []].find(s => s.id === id)?.predecessor?.id;
+      const names = (live: { id: string; roomId: string; predecessor?: { id: string } }) => live.id !== id && live.roomId === roomId
+        && !!live.predecessor && (live.predecessor.id === id || live.predecessor.id === prior);
+      return state?.watchActivities.find(names) ?? state?.publications.find(p => p.kind === "screen" && names(p));
+    };
+    const waiting = sourceView.waiting.flatMap(source => {
+      if (channel.recoveringViews?.get(source.id)?.roomId === source.roomId) return [{ ...source, recovering: true }];
+      return !source.recovering && sameSession && state.channel.rooms.some(room => room.id === source.roomId && can(room, "read"))
+      && !(state.publications.some(live => live.id === source.id && live.roomId === source.roomId) && state.subscriptions.includes(source.id))
+      && !(state.watchActivities.some(live => live.id === source.id && live.roomId === source.roomId) && (state.watchSubscriptions.some(sub => sub.id === source.id) || channel.waitingWatchPages?.has(source.id))) ? [source] : [];
+    });
+    if (old && state && old.channel.id === state.channel.id) {
+      let previousTitles: ReturnType<typeof shareTitles> | undefined;
+      const viewed = [...old.publications.filter(p => p.kind === "screen").filter(p => old.subscriptions.includes(p.id) && !sourceView.ownedPreviews.includes(p)),
+        ...old.watchActivities.filter(w => sourceView.waitingWatches?.has(w.id) || old.watchSubscriptions.some(s => s.id === w.id))];
+      for (const source of viewed) {
+        const recovering = channel.recoveringViews?.get(source.id)?.roomId === source.roomId;
+        if ((!sameSession && !recovering) || waiting.some(w => w.id === source.id)) continue;
+        const room = state.channel.rooms.find(r => r.id === source.roomId && can(r, "read"))
+          ?? (recovering ? old.channel.rooms.find(r => r.id === source.roomId) : undefined);
+        if (!room || source.sessionId === sessionId || [...state.publications, ...state.watchActivities].some(live => live.id === source.id)) continue;
+        const next = successorOf(room.id, source.id);
+        if (next && (channel.waitingWatchPages?.has(next.id) || state.watchSubscriptions.some(sub => sub.id === next.id) || state.subscriptions.includes(next.id))) continue;
+        previousTitles ??= shareTitles(old, t);
+        const displayTitle = previousTitles.get(shareTitleKey("playback" in source ? "watch" : "screen", source.id))!;
+        waiting.push({ kind: "waiting", recovering, id: recovering ? source.id : next?.id ?? source.id, userId: source.userId, roomId: room.id, roomName: room.name,
+          name: memberName(source.userId, old.users.find(u => u.id === source.userId)?.name),
+          title: displayTitle.text, displayTitle,
+          avatar: userProfile(old, channel.profiles, source.userId)?.avatar ?? undefined });
+      }
+    }
+    const successor = activeFocus && "focusedId" in activeFocus && activeFocus.focusedId && successorOf(activeFocus.roomId, activeFocus.focusedId);
+    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : activeFocus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
+  } else if (activeFocus !== sourceView.focus) {
+    setView({ ...sourceView, focus: activeFocus });
+  }
+  const setSourceView = useCallback((focus: SourceFocus) => setView(previous => ({ ...previous, focus })), []);
+  return <RoomWorkspace {...props} activeFocus={activeFocus} waiting={sourceView.waiting} setSourceView={setSourceView}
+    dismissWaiting={id => setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }))} />;
+}
+
+function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, layout, offerLayout = false, onLayoutChange, previewOptions,
+  activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
+    activeFocus: SourceFocus; waiting: WaitingSource[];
+    setSourceView(focus: SourceFocus): void; dismissWaiting(id: string): void;
+  }) {
   const { t, lang } = useCopy();
   const [lastAppPort, setLastAppPort] = useState(channel.appPort);
   if (channel.appPort !== undefined && channel.appPort !== lastAppPort) setLastAppPort(channel.appPort);
@@ -141,11 +213,11 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   };
   const creatingRoom = useRef<object | null>(null);
   const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
-  const selectRoom = useCallback((id: string, focus: typeof sourceView.focus = null) => {
+  const selectRoom = useCallback((id: string, focus: SourceFocus = null) => {
     creatingRoom.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(focus); setMobilePane("room", id);
     void channel.reopenRoom(id).catch(() => {});
-  }, [onSelect, setMobilePane, channel.reopenRoom]);
+  }, [onSelect, setSourceView, setMobilePane, channel.reopenRoom]);
   const { watchSource, setWatchSource, openWatchSource } = useWatchSourceDialog(channel.cancelScreenSelection, selectRoom);
   const watchRoomId = watchSource?.roomId;
   const watchTarget = watchSource?.target;
@@ -215,66 +287,12 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const voiceShortcuts = useChannelVoiceShortcuts(channel, toolSurface.open ? toolSurface.document ?? undefined : undefined);
   useLayoutEffect(() => { setToolSurface({ open: false, document: null }); }, [state?.channel.id, sessionId]);
   const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
-  const [sourceView, setView] = useState<{
-    focus: { roomId: string; focusedId: string | null } | { roomId: string; chat: true } | null;
-    snapshot: ChannelController["state"]; sessionId: string | null;
-    ownedPreviews: ChannelPublication[];
-    waitingWatches: ChannelController["waitingWatchPages"];
-    waiting: Array<Omit<WaitingStageSource, "onClose" | "hidden"> & { roomId: string }>;
-  }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
-  const activeFocus = sourceView.focus && sourceView.focus.roomId !== selected ? null : sourceView.focus;
-  function setSourceView(focus: typeof sourceView.focus) { setView(previous => ({ ...previous, focus })); }
   function closeWaiting(id: string) {
     const recovering = channel.recoveringViews?.get(id);
     if (recovering?.kind === "screen") attemptPicture(id, () => channel.unwatch(id));
     else if (recovering?.kind === "watch" || channel.watchPlayers.has(id) || channel.waitingWatchPages?.has(id)) watchAction(id, () => channel.leaveWatch(id));
     else if (state?.publications.some(p => p.id === id && p.kind === "screen") && channel.pending.has(`watch:${id}`)) attemptPicture(id, () => channel.unwatch(id));
-    setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }));
-  }
-  const old = sourceView.snapshot;
-  const sameSession = old && state && old.channel.id === state.channel.id && sourceView.sessionId === sessionId;
-  // AppControl can retire a preview before the room removes its subscribed publication.
-  const ownedPreviews = state?.publications.filter(p => p.kind === "screen" && (channel.ownedScreens.has(p.id)
-    || sameSession && sourceView.ownedPreviews.some(prior => prior.id === p.id && prior.roomId === p.roomId && prior.sessionId === p.sessionId))) ?? [];
-  if (old !== state || sourceView.sessionId !== sessionId || sourceView.waitingWatches !== channel.waitingWatchPages
-    || ownedPreviews.length !== sourceView.ownedPreviews.length) {
-    // Until this viewer joins a successor, the room names the source it last joined, so the
-    // replacement of a pending successor names the same predecessor as that successor did.
-    const successorOf = (roomId: string, id: string) => {
-      const prior = [...old?.watchActivities ?? [], ...old?.publications.filter(p => p.kind === "screen") ?? []].find(s => s.id === id)?.predecessor?.id;
-      const names = (live: { id: string; roomId: string; predecessor?: { id: string } }) => live.id !== id && live.roomId === roomId
-        && !!live.predecessor && (live.predecessor.id === id || live.predecessor.id === prior);
-      return state?.watchActivities.find(names) ?? state?.publications.find(p => p.kind === "screen" && names(p));
-    };
-    const waiting = sourceView.waiting.flatMap(source => {
-      if (channel.recoveringViews?.get(source.id)?.roomId === source.roomId) return [{ ...source, recovering: true }];
-      return !source.recovering && sameSession && state.channel.rooms.some(room => room.id === source.roomId && can(room, "read"))
-      && !(state.publications.some(live => live.id === source.id && live.roomId === source.roomId) && state.subscriptions.includes(source.id))
-      && !(state.watchActivities.some(live => live.id === source.id && live.roomId === source.roomId) && (state.watchSubscriptions.some(sub => sub.id === source.id) || channel.waitingWatchPages?.has(source.id))) ? [source] : [];
-    });
-    if (old && state && old.channel.id === state.channel.id) {
-      const previousTitles = shareTitles(old, t);
-      const viewed = [...old.publications.filter(p => p.kind === "screen").filter(p => old.subscriptions.includes(p.id) && !sourceView.ownedPreviews.includes(p)),
-        ...old.watchActivities.filter(w => sourceView.waitingWatches?.has(w.id) || old.watchSubscriptions.some(s => s.id === w.id))];
-      for (const source of viewed) {
-        const recovering = channel.recoveringViews?.get(source.id)?.roomId === source.roomId;
-        if ((!sameSession && !recovering) || waiting.some(w => w.id === source.id)) continue;
-        const room = state.channel.rooms.find(r => r.id === source.roomId && can(r, "read"))
-          ?? (recovering ? old.channel.rooms.find(r => r.id === source.roomId) : undefined);
-        if (!room || source.sessionId === sessionId || [...state.publications, ...state.watchActivities].some(live => live.id === source.id)) continue;
-        const next = successorOf(room.id, source.id);
-        if (next && (channel.waitingWatchPages?.has(next.id) || state.watchSubscriptions.some(sub => sub.id === next.id) || state.subscriptions.includes(next.id))) continue;
-        const displayTitle = previousTitles.get(shareTitleKey("playback" in source ? "watch" : "screen", source.id))!;
-        waiting.push({ kind: "waiting", recovering, id: recovering ? source.id : next?.id ?? source.id, userId: source.userId, roomId: room.id, roomName: room.name,
-          name: memberName(source.userId, old.users.find(u => u.id === source.userId)?.name),
-          title: displayTitle.text, displayTitle,
-          avatar: userProfile(old, channel.profiles, source.userId)?.avatar ?? undefined });
-      }
-    }
-    const successor = activeFocus && "focusedId" in activeFocus && activeFocus.focusedId && successorOf(activeFocus.roomId, activeFocus.focusedId);
-    setView({ ...sourceView, focus: successor ? { roomId: successor.roomId, focusedId: successor.id } : activeFocus, snapshot: state, sessionId, ownedPreviews, waitingWatches: channel.waitingWatchPages, waiting });
-  } else if (activeFocus !== sourceView.focus) {
-    setView({ ...sourceView, focus: activeFocus });
+    dismissWaiting(id);
   }
   const previousOwnedScreens = useRef<ReadonlySet<string>>(new Set(channel.ownedScreens));
   const [voiceFocus, setVoiceFocus] = useState("");
@@ -406,7 +424,7 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
   const ownsWatch = (id: string) => watches.some(activity => activity.id === id && activity.sessionId === sessionId);
   const activeWatches = watches.filter(activity => ownsWatch(activity.id) || channel.waitingWatchPages?.has(activity.id) || state?.watchSubscriptions.some(value => value.id === activity.id));
   const sharesIn = (id: string) => mine.some(source => source.roomId === id) || activeWatches.some(source => source.roomId === id && ownsWatch(source.id));
-  const waitingSources = sourceView.waiting.filter(source => !channel.waitingWatchPages?.has(source.id) && screenStages.get(source.id)?.step !== "requesting");
+  const waitingSources = waiting.filter(source => !channel.waitingWatchPages?.has(source.id) && screenStages.get(source.id)?.step !== "requesting");
   const activeSources = [...activeScreens, ...activeWatches, ...waitingSources];
   // Returning to chat keeps the players mounted, just like visiting another room.
   const stageRoom = activeFocus && "chat" in activeFocus ? null : roomId;
