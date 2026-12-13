@@ -2354,7 +2354,7 @@ fn browsing_updates_room_readers_and_only_the_text_session_that_switched() {
     net.authority.set_standby_scope(StandbyScope::Room);
     let [writer, reader, outsider, text, other_text] = [(); 5].map(|_| Uuid::new_v4());
     admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
-    let (_, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader","canUsePeerTransport":false}));
+    let (_, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
     admit(&mut net, outsider, json!({"type":"join","name":"Visitor"}));
     for client in [text, other_text] {
         command(&mut net, client, json!({"type":"join","name":"Text","credential":credential,
@@ -2373,6 +2373,7 @@ fn browsing_updates_room_readers_and_only_the_text_session_that_switched() {
                     assert!(!replied);
                     let row = state.channel.rooms.iter().find(|r| r.id == id).expect("only readers");
                     assert_eq!(row.participant_session_ids.len(), count);
+                    assert_eq!(state.pairs.len(), usize::from(count > 0));
                     recipients.insert(to);
                 }
                 Event::ConversationState { state } => {

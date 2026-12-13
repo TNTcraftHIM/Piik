@@ -997,9 +997,7 @@ impl Authority {
 
     fn broadcast_readers(&mut self, room_id: &str, reading_changed: &BTreeSet<Uuid>, effects: &mut Effects) {
         self.broadcast_state(|channel, session| match session.snapshot_form {
-            SnapshotForm::Full => channel.remote[room_id].projection()
-                .and_then(|room| room.views.get(&session.id))
-                .is_some_and(RoomRecipient::reads),
+            SnapshotForm::Full => channel.remote[room_id].projection().is_some_and(|room| room.has_reader(session.id)),
             SnapshotForm::Conversation => reading_changed.contains(&session.id),
         }, effects);
     }

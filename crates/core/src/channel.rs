@@ -195,6 +195,10 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
 }
 
 impl crate::host::RoomProjection {
+    pub(crate) fn has_reader(&self, session: Uuid) -> bool {
+        self.views.get(&session).is_some_and(crate::RoomRecipient::reads)
+    }
+
     /// Presence, voice and artwork belong to this room's readers. Text clients
     /// only see their own reading flag. Any other change, including a grant or
     /// a new field, still requires the channel-wide comparison.
@@ -691,7 +695,7 @@ impl Channel {
         (true, replies)
     }
 
-    pub(crate) fn reconcile(&mut self, now: u64) {
+    pub(crate) fn reconcile(&mut self, now: u64) -> BTreeSet<(Uuid, Uuid)> {
         let endpoints = self.identity.endpoints();
         self.service_transit = self.service_transit.filter(|service| {
             self.identity
@@ -703,11 +707,12 @@ impl Channel {
         for room in self.remote.values_mut() {
             room.prune_projection(&endpoints, self.service_transit, self.transit_policy, |pair| transports.has_pair(pair));
         }
-        self.reconcile_transports(&endpoints, now);
+        let changed_pairs = self.reconcile_transports(&endpoints, now);
         let rejected = self.shared_forwarding.reconcile(&self.identity, self.remote.values(), &self.transports);
         for lease in rejected {
             self.reject_screen_copy(lease, now);
         }
+        changed_pairs
     }
 
     fn reject_screen_copy(&mut self, lease: shared_screen::CopyLease, now: u64) {
@@ -2060,16 +2065,19 @@ impl Channel {
         // Even an unchanged writer projection must reconcile: other room views
         // and the shared connection plan may still advance in this turn.
         let shared = (!matches!(change, HostStateChange::All) && !invalidated).then(|| (
-            self.transports.clone(),
             self.shared_forwarding.clone(),
             self.remote.values().filter_map(RemoteRoom::projection).cloned().collect::<Vec<_>>(),
         ));
-        self.reconcile(now);
+        let changed_pairs = self.reconcile(now);
         let mut accepted = self.finish_host_output(id, output.revision, output.reply, true);
         accepted.summary_changed = summary_changed;
-        let changed = shared.as_ref().is_none_or(|(transports, groups, projections)| {
+        let changed = shared.as_ref().is_none_or(|(groups, projections)| {
+            // A peer pair is visible only to its endpoints. Room standby often
+            // adds or removes pairs between readers on the same browse turn.
+            let readers = self.remote[id].projection()
+                .filter(|_| matches!(change, HostStateChange::Readers { .. }));
             self.service_transit != service_endpoint
-                || transports != &self.transports
+                || changed_pairs.iter().any(|&(a, b)| readers.is_none_or(|room| !room.has_reader(a) || !room.has_reader(b)))
                 || groups != &self.shared_forwarding
                 || self.remote.values().filter_map(RemoteRoom::projection).ne(projections)
         });
