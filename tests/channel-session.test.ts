@@ -1684,13 +1684,14 @@ test.each(["refused", "refused-without-history", "busy"] as const)("only a retry
   } finally { session.close(); }
 });
 
-test("an invitation timeout offers one manual retry only for the same live link", async () => {
+test.each(["request_timeout", "unknown_outcome"])("an interrupted invitation offers one manual retry only for the same live link (%s)", async code => {
   const { session, socket } = await setup(1000, false, "");
   vi.useFakeTimers();
   try {
     location.hash = "room=first&invite=initial";
-    const failed = expect(session.acceptInvitation()).rejects.toThrow("request_timeout");
-    await vi.advanceTimersByTimeAsync(10_001);
+    const failed = expect(session.acceptInvitation()).rejects.toThrow(code);
+    if (code === "request_timeout") await vi.advanceTimersByTimeAsync(10_001);
+    else socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, roomId: "first", result: { type: "unknown_outcome" } });
     await failed;
     const entries = () => socket.sent.filter(command => command.type === "enter_room");
     expect(entries()).toHaveLength(1);

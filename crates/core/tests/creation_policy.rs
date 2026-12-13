@@ -340,6 +340,39 @@ fn guest_policy_applies_at_every_directory_write_and_survives_restart() {
 }
 
 #[test]
+fn invite_only_settles_an_in_flight_public_update_and_followup() {
+    let mut site = RoomNetwork::new();
+    let owner = Uuid::new_v4();
+    let guest = Uuid::new_v4();
+    let visitor = Uuid::new_v4();
+    site.command(owner, json!({"type":"join","name":"Operator","ownerKey":"owner"}));
+    site.command(guest, json!({"type":"join","name":"Guest"}));
+    site.command(visitor, json!({"type":"join","name":"Visitor"}));
+    let room = site.create(guest, RoomAccess::Private, true);
+    let update = json!({"type":"update_room","roomId":room,"name":"Guest room","icon":"couch",
+        "access":"public","hidden":false,"requestId":"update"});
+    let turn = site.authority.handle(guest, Request::parse(&update.to_string()).unwrap(), 100);
+    let input = turn.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    let output = site.host_turn(&room, input);
+    assert!(output.projection.summary.access == RoomAccess::Public);
+    assert!(!output.projection.summary.hidden);
+
+    site.command(owner, json!({"type":"set_room_creation_policy","policy":"invite_only"}));
+    let update = site.command(guest, json!({"type":"host_output","roomId":room,"output":output}));
+    assert!(!site.state(visitor).channel.rooms.iter().any(|r| r.id == room));
+    let browse = site.command(guest, json!({"type":"browse","roomId":room,"active":true,"requestId":"browse"}));
+    for (effects, id) in [(update, "update"), (browse, "browse")] {
+        assert_eq!(effects.events.iter().filter(|(recipient, event)| *recipient == guest
+            && matches!(event, Event::Reply { request_id, result: ReplyResult::Error { code }, .. }
+                if request_id == id && code == "room_creation_restricted")).count(), 1, "{id}");
+    }
+    assert!(!site.state(visitor).channel.rooms.iter().any(|r| r.id == room));
+}
+
+#[test]
 fn only_creating_session_can_cancel_an_unbound_room() {
     let mut site = RoomNetwork::new();
     let [creator, sibling, stranger] = [(); 3].map(|_| Uuid::new_v4());

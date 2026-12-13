@@ -1254,6 +1254,18 @@ impl Channel {
         replies
     }
 
+    /// Settle in-flight room requests whose writer binding belonged to a lost
+    /// signaling connection, keeping the binding and any witnessed recovery alive.
+    pub(crate) fn retire_host_connection_replies(&mut self, connection: Uuid) -> Vec<RetiredRoomReply> {
+        let mut replies = Vec::new();
+        for room in self.remote.values_mut() {
+            if room.binding().is_some_and(|binding| binding.connection() == connection) {
+                replies.extend(room.drain_replies());
+            }
+        }
+        replies
+    }
+
     pub(crate) fn host_input(
         &mut self,
         id: &str,
@@ -1559,13 +1571,19 @@ impl Channel {
         {
             return Ok(self.finish_host_output(id, output.revision, output.reply, false));
         }
-        self.check_room_policy(&projection.summary)?;
         if room.installation != Some(projection.history_lineage)
             || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ
             || projection.summary.id != id
             || projection.summary.creator_id != room.summary().creator_id
         {
             return Err("invalid_room_projection");
+        }
+        if let Err(code) = self.check_room_policy(&projection.summary) {
+            // The channel policy can change after forwarding a request. Answer
+            // its original caller without publishing the now-forbidden state.
+            let Some(mut reply) = output.reply else { return Err(code); };
+            reply.result = RoomResult::Error { code: code.into() };
+            return Ok(self.finish_host_output(id, output.revision, Some(reply), false));
         }
         // Check its transport leases at the domain boundary, never trust a host to name another room's flows.
         let endpoints = self.identity.endpoints();

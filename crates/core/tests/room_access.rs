@@ -2453,6 +2453,70 @@ fn only_losing_a_confirmed_pair_delays_a_pending_voice_publication() {
 }
 
 #[test]
+fn losing_host_signaling_settles_the_request_once_and_preserves_confirmed_voice() {
+    use piik_core::{wire::Request, RECOVERY_MS};
+
+    for replace in [false, true] {
+        let mut net = core();
+        let [host, listener, resumed, voice] = [(); 4].map(|_| Uuid::new_v4());
+        let (session, credential, _) = admit(&mut net, host, json!({"type":"join","name":"Host","ownerKey":"owner"}));
+        admit(&mut net, listener, json!({"type":"join","name":"Listener"}));
+        let id = room(&mut net, host, "public", false);
+        for client in [host, listener] {
+            net.command(client, json!({"type":"voice","roomId":id,"joined":true,"muted":false,"deafened":false}));
+        }
+        net.command(host, json!({"type":"publish","publication":{"id":voice,"roomId":id,"kind":"voice"}}));
+        let pair = net.state(listener).pairs[0].id;
+        connect_pair(&mut net, [host, listener], pair);
+        let live = |net: &RoomNetwork| net.state(listener).pairs.iter().any(|p|
+            p.id == pair && p.incoming.iter().any(|flow| flow.publication_id == voice));
+        assert!(live(&net));
+        let binding = net.state(listener).channel.rooms[0].delivery.as_ref().unwrap().binding_id;
+
+        // Hold the writer's answer until the original binding has resumed.
+        let request = json!({"type":"browse","roomId":id,"active":true,"requestId":"pending"});
+        let issued = net.authority.handle(listener, Request::parse(&request.to_string()).unwrap(), 101);
+        let input = issued.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input), _ => None,
+        }).unwrap();
+        let delayed = net.host_turn(&id, input);
+        let replies = |effects: Effects| effects.events.into_iter().filter_map(|(to, event)| match event {
+            Event::Reply { request_id, room_id, result } if request_id == "pending" => {
+                assert_eq!((to, room_id.as_deref()), (listener, Some(id.as_str())));
+                assert!(matches!(result, ReplyResult::Unknown));
+                Some(())
+            }
+            _ => None,
+        }).count();
+        let mut now = 102;
+        if !replace {
+            let lost = net.authority.disconnect(host, now);
+            assert_eq!(replies(net.deliver(lost)), 1);
+            now += RECOVERY_MS * 2;
+            let expired = net.authority.expire(now);
+            assert_eq!(replies(net.deliver(expired)), 0);
+            assert!(live(&net));
+        }
+        let join = json!({"type":"join","name":"Host","credential":credential,"sessionId":session});
+        let joined = net.command_at(resumed, join, now);
+        assert_eq!(replies(joined), usize::from(replace));
+        assert!(net.authority.disconnect(host, now).events.is_empty());
+        assert!(live(&net));
+        let confirmed = net.command_at(resumed, json!({"type":"link_state","pairId":pair,"state":"connected"}), now);
+        assert_eq!(replies(confirmed), 0);
+        net.host_connection(&id, resumed);
+        let register = json!({"type":"host_register","installation":net.installation(&id),
+            "room":piik_core::host::RoomSummary::from_policy(&net.policy(&id)),"resumeBinding":binding});
+        assert_eq!(replies(net.command_at(resumed, register, now)), 0);
+        let restored = &net.state(listener).channel.rooms[0];
+        assert!(restored.available && restored.delivery.as_ref().unwrap().binding_id == binding);
+        let late = json!({"type":"host_output","roomId":id,"output":delayed});
+        assert_eq!(replies(net.command_at(resumed, late, now)), 0);
+        assert!(live(&net));
+    }
+}
+
+#[test]
 fn disconnect_while_the_writer_plans_voice_on_a_newly_confirmed_link() {
     use piik_core::wire::Request;
     let mut net = core();

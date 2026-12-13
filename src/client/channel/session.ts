@@ -1970,7 +1970,7 @@ export class ChannelSession {
         if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
           retire(currentInvitation());
         else if (currentInvitation() && error instanceof Error && [
-          "request_timeout", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
+          "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
         ].includes(error.message)) {
           const retry = () => {
             if (this.view.retryInvitation?.retry !== retry || this.pendingActions.has(entry)
