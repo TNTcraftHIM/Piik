@@ -1495,7 +1495,7 @@ test.each(["reconnect", "rejected credential", "first entry"])("a member's %s ke
   } finally { member.close(); owner?.close(); }
 });
 
-test("channel retries back off until Welcome and manual reconnect cancels the pending retry", async () => {
+test("channel retries back off through short welcomes and manual reconnect stays immediate", async () => {
   const { session } = await setup(3, false, "");
   vi.useFakeTimers();
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
@@ -1509,7 +1509,13 @@ test("channel retries back off until Welcome and manual reconnect cancels the pe
       expect(ChannelSocket.current).not.toBe(socket);
       await ChannelSocket.current.onopen?.();
     };
-    for (const delay of [750, 1500, 3000, 6000, 6000]) await retry(delay);
+    await retry(750);
+    await retry(1500);
+    for (const delay of [3000, 6000, 6000]) {
+      ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
+      await vi.advanceTimersByTimeAsync(4999);
+      await retry(delay);
+    }
     const failed = ChannelSocket.current;
     failed.close();
     session.reconnect();

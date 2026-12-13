@@ -9,6 +9,15 @@ fn signaling_retries_spread_and_stay_capped() {
     }
 }
 
+#[test]
+fn signaling_stability_excludes_handshake_and_drain() {
+    let welcome = Instant::now();
+    assert!(!stable_signaling(None, welcome));
+    assert!(!stable_signaling(Some(welcome), welcome + Duration::from_millis(4999)));
+    assert!(stable_signaling(Some(welcome), welcome + Duration::from_secs(5)));
+    assert!(!stable_signaling(Some(welcome + Duration::from_secs(6)), welcome));
+}
+
 #[tokio::test]
 async fn reader_preserves_rejection_and_malformed_frame_before_close() {
     use tokio_tungstenite::tungstenite::protocol::Role;

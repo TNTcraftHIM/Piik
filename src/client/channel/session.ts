@@ -692,6 +692,7 @@ export class ChannelSession {
     const decoder = new ChannelEventDecoder();
     const credential = this.credential;
     const savedName = stored(nameKey) ?? "";
+    let welcomedAt: number | undefined;
     let sentBootstrap: OwnerBootstrap | undefined;
     this.socket = socket;
     this.patch({ connection: this.view.sessionId ? "reconnecting" : "connecting" });
@@ -782,7 +783,7 @@ export class ChannelSession {
           acceptWelcome = undefined;
           sentBootstrap = undefined;
           this.receive(event, skipRoom, bootstrap);
-          this.retryFloorMs = 500;
+          welcomedAt = performance.now();
         } else this.receive(event);
       } catch (error) {
         debugError("channel", "message-receive-failed", error, { type: event.type });
@@ -799,7 +800,8 @@ export class ChannelSession {
       const state = this.view.state;
       this.patch({ connection: "reconnecting", state: state ? withoutRoomPictures(state) : null });
       this.beginRecovery();
-      // Keep the first retry fast, then spread repeated failures until a valid Welcome (RFC 6455 section 7.2.3).
+      // Allow one server heartbeat interval before clearing a streak of short connections.
+      if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = 500;
       const delay = this.retryFloorMs * (1 + Math.random());
       this.retryFloorMs = Math.min(this.retryFloorMs * 2, 4_000);
       this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, delay);
