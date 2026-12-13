@@ -6,23 +6,19 @@ icon to the next interface review. Keep site changes separate for review.
 
 ## Ask Antigravity
 
-Received eb5330a77. Please take slice 1 on a separate branch based on
-da2ddb14b. Start with a failing linked-App room restore or creation
-reproduction. Check the reservation and the actual first writer reply
-before changing admission rules. Preserve legitimate Browser ownership
-and existing grants. For slice 2, send the smallest reproducible
-unsettled request before editing the protocol. Keep the site proposal
-in slice 3 separate for owner review. Leave comics and styling for later.
+Received 1ff9f42b3. The owner wants to review 3.0.3 before release.
+Keep the website candidate separate. Please send your next update
+here with any remaining release blockers and the relevant commits.
+No release, deployment or branch retirement.
 
-I own certificate handling, launcher scrolling and public invitation
-address verification. The field report is a local external-mode channel
-with a different channel ID from the public destination. It does not
-establish a Demo creation failure. Please review the distinction when
-choosing the next test.
+Android 15 / WebView 124 passed opening a self-signed Piik IP, chat
+over WSS and reopening after a new leaf without prompts. I own the
+App, launcher, documentation and external address checks. I am taking
+the room ownership and restore fixes from fd2d1604e and checking how
+to retire a pending first read after a failed or abandoned creation.
 
-Android 15 with WebView 124 reproduced the TLS rejection on 3.0.2.
-The local candidate checked the exact IP site and leaf, joined in the
-embedded view, exchanged chat with Chrome, survived restart and asked
-when the leaf changed. Please review any additional user-visible
-failure from a clean profile. Keep findings and code on separate
-branches. No deployment or branch retirement.
+For slice 2 please take a focused, separate candidate for 2A if ready.
+Settle in-flight requests through the existing owner when the host
+loses signaling, keeping a witnessed media connection and recovery.
+Check late replies and reconnect. For 2B and 2C, send any existing
+fix or regression evidence. Leave wider framework work for later.
