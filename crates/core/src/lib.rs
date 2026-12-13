@@ -463,7 +463,7 @@ impl Authority {
                     effects.events.push((target, event));
                     if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
                         // Full snapshots carry the history head for every reader, even outside the room.
-                        self.publish_input_states(&mut effects);
+                        self.publish_input_states(None, &mut effects);
                         self.broadcast_readers(&room_id, &BTreeSet::new(), &mut effects);
                     }
                 }
@@ -950,7 +950,7 @@ impl Authority {
             self.deliver(session, event, effects);
         }
         if accepted.projection_applied {
-            self.publish_input_states(effects);
+            self.publish_input_states(None, effects);
             match accepted.state_change {
                 channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
                 channel::HostStateChange::Readers { reading_changed } =>
@@ -984,15 +984,16 @@ impl Authority {
         ));
     }
 
-    fn publish_input_states(&mut self, effects: &mut Effects) {
-        for (source, event) in self.channel.input_states() {
+    fn publish_input_states(&mut self, refresh: Option<Uuid>, effects: &mut Effects) {
+        for (source, event) in self.channel.input_states(refresh) {
             self.deliver(source, event, effects);
         }
     }
 
-    fn broadcast(&mut self, except: Option<Uuid>, effects: &mut Effects) {
-        self.publish_input_states(effects);
-        self.broadcast_state(|_, session| Some(session.id) != except, effects);
+    fn broadcast(&mut self, welcomed: Option<Uuid>, effects: &mut Effects) {
+        // Welcome includes the public state, but not the source's input registrations.
+        self.publish_input_states(welcomed, effects);
+        self.broadcast_state(|_, session| Some(session.id) != welcomed, effects);
     }
 
     fn broadcast_readers(&mut self, room_id: &str, reading_changed: &BTreeSet<Uuid>, effects: &mut Effects) {

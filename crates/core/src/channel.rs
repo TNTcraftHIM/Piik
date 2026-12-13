@@ -533,7 +533,7 @@ impl Channel {
                     flow_id,
                     secret,
                 });
-                events.extend(self.input_states());
+                events.extend(self.input_states(Some(source)));
             }
             Command::InputPresence { publication_id, mut controllers } => {
                 let publication = self.remote.values().filter_map(|room| room.projection())
@@ -657,6 +657,7 @@ impl Channel {
 
     pub(crate) fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
         let removed = self.identity.sessions.remove(&session_id).expect("retiring an admitted session");
+        self.input_registrations.remove(&session_id);
         let mut unlinked = removed.helper_session_id.is_some();
         for session in self.identity.sessions.values_mut() {
             if session.helper_session_id == Some(session_id) {
@@ -792,23 +793,24 @@ impl Channel {
 
     // Secrets have only this private source-directed event, never room-host work,
     // public snapshots or the durable directory.
-    pub(crate) fn input_states(&mut self) -> Vec<(Uuid, Event)> {
+    pub(crate) fn input_states(&mut self, refresh: Option<Uuid>) -> Vec<(Uuid, Event)> {
         let mut events = Vec::new();
-        for (source, mut registrations) in std::mem::take(&mut self.input_registrations) {
+        let mut sources = std::mem::take(&mut self.input_registrations);
+        for (&source, registrations) in &mut sources {
+            let previous = registrations.len();
             registrations.retain(|r| {
                 self.input_source(r.controller_session_id, r.publication_id, r.flow_id)
                     == Some(source)
             });
-            events.push((
-                source,
-                Event::InputState {
-                    registrations: registrations.clone(),
-                },
-            ));
-            if !registrations.is_empty() {
-                self.input_registrations.insert(source, registrations);
+            if previous != registrations.len() || refresh == Some(source) {
+                events.push((source, Event::InputState { registrations: registrations.clone() }));
             }
+            // A resuming source may have missed the final removal. Retain an
+            // empty list until the session retires, without holding its buffer.
+            if registrations.is_empty() { *registrations = Vec::new(); }
         }
+        self.input_registrations = sources;
+        if self.input_presence.is_empty() { return events; }
         let paused: BTreeSet<_> = self.remote.values().filter_map(|room| room.projection())
             .flat_map(|projection| &projection.publications).filter(|publication| publication.paused)
             .map(|publication| publication.id).collect();
