@@ -1,4 +1,4 @@
-//! One App profile owns its two checkpoint files for the duration of the App service.
+//! One App profile owns the active checkpoint and nine earlier runs.
 use super::{BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
 use piik_native::diagnostics;
 use std::{
@@ -14,9 +14,48 @@ const CURRENT: &str = "current-session.json";
 const PREVIOUS: &str = "previous-session.json";
 const MAX_BYTES: usize = 128 * 1024;
 
-pub(super) fn previous(directory: &Path) -> io::Result<Option<Vec<u8>>> {
+#[cfg(test)]
+fn previous(directory: &Path) -> io::Result<Option<Vec<u8>>> {
+    read_checkpoint(&directory.join(PREVIOUS))
+}
+
+const HISTORY: [&str; 9] = [
+    PREVIOUS,
+    "previous-session-2.json",
+    "previous-session-3.json",
+    "previous-session-4.json",
+    "previous-session-5.json",
+    "previous-session-6.json",
+    "previous-session-7.json",
+    "previous-session-8.json",
+    "previous-session-9.json",
+];
+
+/// A damaged checkpoint must not hide earlier runs from the exporter.
+pub(super) fn history(directory: &Path, include_history: bool) -> impl Iterator<Item = io::Result<Option<Vec<u8>>>> + '_ {
+    let slots = if include_history { &HISTORY[..] } else { &HISTORY[..1] };
+    slots.iter().map(|name| read_checkpoint(&directory.join(name)))
+}
+
+fn rotate(directory: &Path) -> io::Result<()> {
+    let current = directory.join(CURRENT);
+    if !current.try_exists()? {
+        return Ok(());
+    }
+    // Stop at the first free slot, including a gap left by an interrupted rotation.
+    let mut last = 0;
+    while last + 1 < HISTORY.len() && directory.join(HISTORY[last]).try_exists()? {
+        last += 1;
+    }
+    for index in (1..=last).rev() {
+        fs::rename(directory.join(HISTORY[index - 1]), directory.join(HISTORY[index]))?;
+    }
+    fs::rename(current, directory.join(PREVIOUS))
+}
+
+fn read_checkpoint(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    let file = match fs::File::open(directory.join(PREVIOUS)) {
+    let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -40,10 +79,7 @@ struct Checkpoint {
 impl Checkpoint {
     fn open(directory: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&directory)?;
-        match fs::rename(directory.join(CURRENT), directory.join(PREVIOUS)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            result => result?,
-        }
+        rotate(&directory)?;
         let baseline = diagnostics::current_sequence();
         let mut session = Self {
             directory,
@@ -169,6 +205,30 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_keeps_nine_runs_across_empty_restarts_and_isolates_read_errors() -> anyhow::Result<()> {
+        let profile = tempfile::tempdir()?;
+        let dir = profile.path();
+        fs::write(dir.join(PREVIOUS), b"legacy")?;
+        fs::write(dir.join("other.json"), b"unrelated")?;
+        for run in 1..=11u8 {
+            fs::write(dir.join(CURRENT), [run])?;
+            rotate(dir)?;
+            rotate(dir)?;
+        }
+        fs::write(dir.join(CURRENT), b"active")?;
+        let runs = history(dir, true).filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(runs, (3..=11u8).rev().map(|run| vec![run]).collect::<Vec<_>>());
+        assert_eq!(previous(dir)?, Some(vec![11]));
+        assert_eq!(fs::read(dir.join("other.json"))?, b"unrelated");
+
+        fs::write(dir.join("previous-session-2.json"), vec![0; MAX_BYTES + 1])?;
+        let runs = history(dir, true).filter_map(Result::transpose).collect::<Vec<_>>();
+        assert_eq!(runs[1].as_ref().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(runs[2].as_ref().unwrap(), &vec![9]);
+        Ok(())
+    }
 
     #[test]
     fn failed_clean_session_keeps_bounded_causes_for_restart_export() -> anyhow::Result<()> {
@@ -473,6 +533,10 @@ mod tests {
             assert!(run3_text.contains("run3 isolated warning errno=22"));
             assert!(!run3_text.contains("run1 fatal failure errno=11"));
             assert!(!run3_text.contains("render_process_crashed"));
+            let fourth = Session::start(&profile)?;
+            let runs = history(&records, true).filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?;
+            assert_eq!(runs, vec![run3_current, run1_previous]);
+            fourth.finish("clean");
             return Ok(());
         }
         let directory = tempfile::tempdir()?;

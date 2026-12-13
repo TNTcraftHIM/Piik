@@ -11,7 +11,10 @@ use axum::{http::HeaderValue, response::Response};
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 enum ReportSource {
-    Local,
+    Local {
+        #[serde(default, rename = "includeHistory")]
+        include_history: bool,
+    },
     Linked { scope: String },
 }
 
@@ -22,7 +25,7 @@ struct ReportRequest {
     options: ExportOptions,
 }
 
-async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
+async fn app_snapshot(app: &App, scope: Option<&str>, include_history: bool) -> diagnostics::Snapshot {
     let launch = super::hosted::diagnostic_state(app).await;
     let registry = app.registry.lock().await;
     let local = registry.local.as_ref().filter(|site| scope.is_none_or(|origin| site.domain.allows_origin(origin)));
@@ -64,7 +67,10 @@ async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
     let partial = settings_store.get("collectorError").is_some()
         || domain.as_ref().is_some_and(|site| site["storage"].get("collectorError").is_some())
         || writers.iter().any(|writer| writer.get("collectorError").is_some() || writer["session"]["partial"] == true);
-    local_snapshot(&app.config.data_root.join("diagnostics")).with_app_state(json!({
+    let directory = app.config.data_root.join("diagnostics");
+    let snapshot = tokio::task::spawn_blocking(move || local_snapshot(&directory, include_history)).await
+        .unwrap_or_else(|_| diagnostics::snapshot().with_collector_error("previous-session", "collector stopped"));
+    snapshot.with_app_state(json!({
         "launch":if scope.is_none() || domain.is_some() {Some(launch)} else {None},
         "domain":domain,"settingsStore":settings_store,"nativeHosts":writers,"partial":partial
     }))
@@ -81,16 +87,16 @@ fn report_response(mut response: Response, partial: bool) -> Response {
 pub(super) async fn export(State(app): State<Arc<App>>, body: axum::body::Bytes) -> crate::backup::ApiResult {
     let ReportRequest { source, page, options } = serde_json::from_slice(&body)
         .map_err(|_| crate::backup::error(StatusCode::BAD_REQUEST, "invalid_diagnostic_request"))?;
-    let scope = match source {
-        ReportSource::Local => None,
+    let (scope, include_history) = match source {
+        ReportSource::Local { include_history } => (None, include_history),
         ReportSource::Linked { scope } => {
             let denied = || crate::backup::error(StatusCode::FORBIDDEN, "site_access_denied");
             let scope = super::web::origin(&scope).map_err(|_| denied())?;
             if app.registry.lock().await.permission(&scope).is_none() { return Err(denied()); }
-            Some(scope)
+            (Some(scope), false)
         }
     };
-    let snapshot = app_snapshot(&app, scope.as_deref()).await.with_page_report(Value::Object(page));
+    let snapshot = app_snapshot(&app, scope.as_deref(), include_history).await.with_page_report(Value::Object(page));
     let partial = snapshot.partial();
     // The snapshot releases the recorder lock before ZIP serialization begins.
     Ok(report_response(crate::backup::archive(
@@ -105,23 +111,27 @@ fn report_filename() -> String {
 
 /// The terminal borrows the same recorder and ZIP writer as the local launcher.
 pub(super) async fn export_runtime(app: Arc<App>) -> anyhow::Result<std::path::PathBuf> {
-    let snapshot = app_snapshot(&app, None).await;
+    let snapshot = app_snapshot(&app, None, false).await;
     let directory = app.config.data_root.join("diagnostics");
     tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, ExportOptions::default())).await?
 }
 
 #[cfg(test)]
 pub(super) async fn export_to_directory(directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
-    let snapshot = local_snapshot(&directory);
+    let snapshot = local_snapshot(&directory, false);
     tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, ExportOptions::default())).await?
 }
 
-fn local_snapshot(directory: &std::path::Path) -> diagnostics::Snapshot {
-    let snapshot = diagnostics::snapshot();
-    match super::session_history::previous(directory) {
-        Ok(record) => snapshot.with_previous_session(record),
-        Err(error) => snapshot.with_collector_error("previous-session", &error.to_string()),
+fn local_snapshot(directory: &std::path::Path, include_history: bool) -> diagnostics::Snapshot {
+    let mut snapshot = diagnostics::snapshot();
+    for (index, record) in super::session_history::history(directory, include_history).enumerate() {
+        let slot = index + 1;
+        snapshot = match record {
+            Ok(bytes) => snapshot.with_session_at(slot, bytes),
+            Err(error) => snapshot.with_collector_error("previous-session", &format!("slot {slot}: {error}")),
+        };
     }
+    snapshot
 }
 
 fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf, options: ExportOptions) -> anyhow::Result<std::path::PathBuf> {

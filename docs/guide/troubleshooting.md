@@ -48,7 +48,8 @@ If the room is offline, ask the host to bring it back online. If the [invitation
 If you’re both in the room but the picture won’t connect, try connecting Piik App on both the sharer’s and the viewer’s devices. This can help Piik establish a direct connection.
 
 - A green check beside **App** means you’re connected. An update arrow can appear in its place.
-- If you have Piik App, open it and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel). Otherwise, [download Piik App](https://piik.tv/#download) or, for a beta channel, ask the person who invited you for the matching build.
+- Open Piik App and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel).
+- [Download Piik App](https://piik.tv/#download). Choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
 
 If you’re already connected or staying in the browser, continue below. Select **Retry picture** if it appears.
 
@@ -473,6 +474,10 @@ Before refreshing or closing the affected page, open **More options → Diagnost
 and select **Export diagnostic report**. When a connected App responds, Piik includes its records in the ZIP.
 If no App is available, Piik can still save a page report. If the App is taking a
 while to respond, choose **Save page report only**.
+
+After restarting the App, export a report from the launcher. It includes the
+last saved session. Select **Include earlier App logs** for up to nine previous
+sessions on this device. Browser reports cover the current page only.
 
 For connection problems, turn on **Include network addresses** before exporting.
 Leave it off for other reports. The

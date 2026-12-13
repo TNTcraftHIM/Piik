@@ -3232,9 +3232,11 @@ impl Engine {
                 if previous_path != selected {
                     self.send_since = stats.timestamp;
                     self.source_error = None;
-                    if let Some((_, local, _)) = selected {
+                    if let Some((_, local, remote)) = selected {
                         self.trace_pair(RtcPairEvent::SelectedPair {
                             ipv6: local.is_ipv6(),
+                            local_address: local,
+                            remote_address: remote,
                         });
                     }
                 }

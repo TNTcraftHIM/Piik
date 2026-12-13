@@ -64,10 +64,8 @@ export function OpenInClient({ discovery, targetURL, active, disabled, onIssue, 
     }
   }
 
-  return <div className="lr-app-connect-actions">
-    {managementURL && !disabled ? <a className="lr-btn" href={clientNavigationURL(managementURL, targetURL)} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
-      <Glyph name="window" size={19} /><Cap k="client.connect.openInClient" />
-    </a> : <Btn icon="window" title="client.connect.openInClient" cap="client.connect.openInClient"
-      disabled={disabled || busy} busy={busy} onClick={() => void open()} />}
-  </div>;
+  return managementURL && !disabled ? <a className="lr-btn" href={clientNavigationURL(managementURL, targetURL)} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
+    <Glyph name="window" size={19} /><Cap k="client.connect.openInClient" />
+  </a> : <Btn icon="window" title="client.connect.openInClient" cap="client.connect.openInClient"
+    disabled={disabled || busy} busy={busy} onClick={() => void open()} />;
 }

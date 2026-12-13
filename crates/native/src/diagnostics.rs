@@ -263,6 +263,8 @@ pub(crate) enum RtcPairEvent {
     TransportClosed,
     SelectedPair {
         ipv6: bool,
+        local_address: std::net::SocketAddr,
+        remote_address: std::net::SocketAddr,
     },
 }
 
@@ -684,23 +686,28 @@ impl SessionEvent {
         match self.detail["event"].as_str() {
             Some("page_receiver_observed" | "retired_stream_sample") => true,
             Some("retired_connection_sample") => !self.detail["sampleTimestampMs"].is_null() || !self.detail["bweBps"].is_null(),
+            None => match self.detail["event"]["stage"].as_str() {
+                Some("selected_pair" | "transport_connected") => true,
+                Some("preparation_finished") => self.detail["event"]["outcome"] == "succeeded",
+                _ => false,
+            },
             _ => false,
         }
     }
     pub fn message_truncated(&self) -> bool { self.detail["truncated"] == true }
 }
 
-/// Both session limits retain the latest view-loss fact, latest ERROR, and latest WARN/ERROR.
+/// Both limits preserve the last failure and the evidence that a path came up later.
 /// Evict routine non-failure/non-media entries first, then non-failure media outcomes,
 /// then older unprotected failures.
 pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
     let view = events.iter().rposition(SessionEvent::is_webview_exit);
     let error = events.iter().rposition(SessionEvent::is_error);
     let failure = events.iter().rposition(SessionEvent::is_failure);
-    let protected = |index: usize| {
-        Some(index) == view || Some(index) == error || Some(index) == failure
-    };
-    let eligible = (0..events.len()).filter(|&index| !protected(index));
+    let selected = events.iter().rposition(|e| e.detail["event"]["stage"] == "selected_pair");
+    let connected = events.iter().rposition(|e| e.detail["event"]["stage"] == "transport_connected");
+    let protected = [view, error, failure, selected, connected];
+    let eligible = (0..events.len()).filter(|&index| !protected.contains(&Some(index)));
     eligible
         .clone()
         .find(|&i| !events[i].is_failure() && !events[i].is_media_outcome())
@@ -1002,7 +1009,7 @@ impl Recorder {
         let state = self.lock();
         let buffer = state.buffer.as_ref();
         Snapshot {
-            previous_session: None,
+            previous_sessions: Vec::new(),
             page_report: None,
             collector_errors: Vec::new(),
             app_state: None,
@@ -1133,7 +1140,7 @@ impl fmt::Write for LimitedText {
     }
 }
 pub struct Snapshot {
-    previous_session: Option<serde_json::Value>,
+    previous_sessions: Vec<(usize, serde_json::Value)>,
     page_report: Option<serde_json::Value>,
     collector_errors: Vec<serde_json::Value>,
     app_state: Option<serde_json::Value>,
@@ -1149,16 +1156,18 @@ pub struct Snapshot {
     pairs: Vec<(Uuid, Vec<PairFact>)>,
 }
 impl Snapshot {
-    pub fn with_previous_session(mut self, previous: Option<Vec<u8>>) -> Self {
-        self.previous_session = previous.and_then(|bytes| match serde_json::from_slice(&bytes) {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.collector_errors.push(serde_json::json!({
-                    "collector":"previous-session", "reason":"invalid_json", "error":error.to_string()
-                }));
-                None
+    pub fn with_previous_session(self, previous: Option<Vec<u8>>) -> Self {
+        self.with_session_at(1, previous)
+    }
+    pub fn with_session_at(mut self, slot: usize, previous: Option<Vec<u8>>) -> Self {
+        if let Some(bytes) = previous {
+            match serde_json::from_slice(&bytes) {
+                Ok(value) => self.previous_sessions.push((slot, value)),
+                Err(error) => self.collector_errors.push(serde_json::json!({
+                    "collector":"previous-session", "slot":slot, "reason":"invalid_json", "error":error.to_string()
+                })),
             }
-        });
+        }
         self
     }
     pub fn with_page_report(mut self, page: serde_json::Value) -> Self { self.page_report = Some(page); self }
@@ -1169,7 +1178,7 @@ impl Snapshot {
     }
     pub fn partial(&self) -> bool {
         self.evicted > 0 || self.truncated > 0 || !self.collector_errors.is_empty()
-            || self.previous_session.as_ref().is_some_and(|v| v["partial"] == true)
+            || self.previous_sessions.iter().any(|(_, v)| v["partial"] == true)
             || self.page_report.as_ref().is_some_and(|v| v["partial"] == true)
             || self.app_state.as_ref().is_some_and(|v| v["partial"] == true)
     }
@@ -1204,7 +1213,11 @@ impl Snapshot {
         }
         #[cfg(all(feature = "capture", windows))]
         if !self.capture_sources.is_empty() { sections.insert("capture-frames.json".into(), serde_json::to_value(self.capture_sources)?); }
-        if let Some(value) = self.previous_session { sections.insert("previous-session.json".into(), value); }
+        for (slot, value) in self.previous_sessions {
+            let name = if slot == 1 { "previous-session.json".into() }
+                else { format!("previous-session-{slot}.json") };
+            sections.insert(name, value);
+        }
         if let Some(value) = self.page_report { sections.insert("page-report.json".into(), value); }
         if let Some(value) = self.app_state { sections.insert("app-state.json".into(), value); }
         let projected = project_report(Value::Object(sections), options);
@@ -1348,6 +1361,33 @@ mod tests {
         assert!(session.iter().all(SessionEvent::is_failure));
         assert!(session.iter().any(|e| e.is_error() && e.detail["message"].as_str().unwrap().contains("earlier fatal cause errno=42")));
         assert!(session.back().unwrap().detail["message"].as_str().unwrap().contains(&format!("warning burst {}", SESSION_EVENTS + 9)));
+    }
+
+    #[test]
+    fn recovery_survives_a_session_full_of_warnings() {
+        let recorder = Recorder::new();
+        recorder.lock().buffer = Some(Buffer::new());
+        let pair = Uuid::new_v4();
+        let flood = || {
+            for _ in 0..SESSION_EVENTS {
+                recorder.log(&Record::builder().target("piik.rtc").level(log::Level::Warn)
+                    .args(format_args!("binding failed")).build());
+            }
+        };
+        flood();
+        recorder.rtc_pair(pair, RtcPairEvent::SelectedPair {
+            ipv6: false,
+            local_address: "192.0.2.1:1234".parse().unwrap(),
+            remote_address: "192.0.2.2:5678".parse().unwrap(),
+        });
+        recorder.rtc_pair(pair, RtcPairEvent::TransportConnected);
+        flood();
+        let state = recorder.lock();
+        let session = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(session.len(), SESSION_EVENTS);
+        assert!(session.iter().any(|e| e.detail["event"]["remote_address"] == "192.0.2.2:5678"));
+        assert!(session.iter().any(|e| e.detail["event"]["stage"] == "transport_connected"));
+        assert!(session.back().unwrap().is_failure());
     }
 
     #[test]
@@ -1680,7 +1720,11 @@ mod tests {
             },
             1,
         );
-        pairs.note(first, RtcPairEvent::SelectedPair { ipv6: false }, 1);
+        pairs.note(first, RtcPairEvent::SelectedPair {
+            ipv6: false,
+            local_address: "192.0.2.1:1234".parse().unwrap(),
+            remote_address: "192.0.2.2:5678".parse().unwrap(),
+        }, 1);
         pairs.note(first, RtcPairEvent::PreparedPathSelected { connection_id: first, selected: true }, 1);
         let state = assert_monotonic_fact_timestamps(serde_json::to_value(&pairs.snapshot()[0].1).unwrap());
         assert_eq!(
@@ -1689,7 +1733,7 @@ mod tests {
                 {"stage":"preparation_started","initiator":true,"connection_id":first,"grant_id":first,"session_id":session,"peer_id":peer},
                 {"stage":"mappings","connection_id":first,"grant_id":first,"local":"stable","remote":"irregular"},
                 {"stage":"preparation_finished","connection_id":first,"grant_id":first,"outcome":"succeeded"},
-                {"stage":"selected_pair","ipv6":false},
+                {"stage":"selected_pair","ipv6":false,"local_address":"192.0.2.1:1234","remote_address":"192.0.2.2:5678"},
                 {"stage":"prepared_path_selected","connection_id":first,"selected":true},
             ])
         );
@@ -1875,7 +1919,11 @@ mod tests {
             },
         );
         recorder.rtc_pair(first, RtcPairEvent::GatewayCandidateAdmitted);
-        recorder.rtc_pair(first, RtcPairEvent::SelectedPair { ipv6: true });
+        recorder.rtc_pair(first, RtcPairEvent::SelectedPair {
+            ipv6: true,
+            local_address: "[2001:db8::1]:1234".parse().unwrap(),
+            remote_address: "[2001:db8::2]:5678".parse().unwrap(),
+        });
         recorder.rtc_pair(first, RtcPairEvent::TransportConnected);
         recorder.rtc_pair(
             second,
@@ -1948,13 +1996,21 @@ mod tests {
         for (index, (event, fact)) in events.iter().zip(session).enumerate() {
             let level = if index == 2 || (10..15).contains(&index) { "WARN" } else { "INFO" };
             assert_eq!(event["level"], level);
-            assert_eq!(fact.retains_clean_session(), level == "WARN");
+            assert_eq!(fact.retains_clean_session(), level == "WARN" || (6..=8).contains(&index));
             assert_eq!(event["at_ms"], fact.at_ms);
         }
         let timeout = state.pairs.facts[&first].iter().find(|fact| {
             matches!(fact.event, RtcPairEvent::PreparationFinished { .. })
         }).unwrap();
         assert_eq!(timeout.at_ms, session[2].at_ms);
+        for include_network_addresses in [false, true] {
+            let projected = project_report(serde_json::to_value(session).unwrap(), ExportOptions { include_network_addresses });
+            let selected = &projected[6]["detail"]["event"];
+            assert_eq!(selected["ipv6"], true);
+            for (name, address) in [("local_address", "[2001:db8::1]:1234"), ("remote_address", "[2001:db8::2]:5678")] {
+                assert_eq!(selected[name].as_str(), include_network_addresses.then_some(address));
+            }
+        }
         drop(state);
         let details: Vec<serde_json::Value> = events
             .iter()

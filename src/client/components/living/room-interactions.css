@@ -5,6 +5,10 @@
 .lr-quick-reactions-heading > .lr-person-menu-target { display: block; flex: 1; min-width: 0; margin: 0; }
 .lr-quick-reactions:not(.is-expanded) .lr-person-menu-target { order: -1; }
 .lr-quick-reactions-heading > .lr-comic-tip-wrap { flex: none; }
+/* Keep the actions on the name line when a role is shown underneath. */
+.lr-quick-reactions-heading:has(.c3-person-copy > small) {
+  > .lr-comic-tip-wrap, .c3-person-actions { margin-block-end: calc(var(--type-caption-line) + var(--person-role-gap)); }
+}
 .lr-reaction-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; justify-items: center; }
 .lr-reaction-grid.is-compact { display: flex; align-items: center; }
 .lr-reaction-grid > .lr-comic-tip-wrap { display: flex; align-items: center; justify-content: center; }

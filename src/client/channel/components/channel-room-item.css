@@ -65,12 +65,16 @@
 .c3-room-list-item .c3-room-activity { min-height: var(--type-caption-line); }
 .c3-room-activity > .c3-room-faces { margin-inline-start: 4px; gap: 0; }
 .c3-room-activity > .c3-room-faces:first-child { margin-inline-start: 0; }
-.c3-room-faces { display: flex; align-items: center; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
-.c3-room-faces > .lr-person { width: 22px; height: 22px; flex: none; }
+.c3-room-faces { --face-size: 22px; display: flex; align-items: center; min-height: var(--face-size); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
+.c3-room-faces > .lr-person { width: var(--face-size); height: var(--face-size); flex: none; }
 .c3-room-faces > .lr-person + .lr-person { margin-inline-start: -4px; }
 .c3-room-faces > span { margin-inline-start: 4px; }
-/* Expanded people use the same mark and name columns as the room. */
-.c3-room-people { padding-block: 4px 8px; padding-inline: var(--room-disclosure-width) var(--room-end-inset); }
+/* Keep adjacent rooms in place as people enter and leave an expanded list. */
+.c3-room-people {
+  height: calc(3 * var(--room-line)); overflow-y: auto; scrollbar-width: thin;
+  margin-block: 4px 8px; padding-inline: var(--room-disclosure-width) var(--room-end-inset);
+}
+.c3-room-people > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--room-line); }
 .c3-room-people .c3-user { padding: 0; }
 .c3-room-people .c3-person { min-height: 28px; }
 .c3-room-people .c3-person-identity { display: grid; flex-basis: 0; grid-template-columns: var(--room-icon-size) minmax(0, 1fr); gap: var(--room-content-gap); }
@@ -85,7 +89,7 @@
 .c3-room-list-item[data-drop] { outline: 2px solid var(--ink); outline-offset: -2px; }
 /* A finger gets the larger target; a mouse beside a touch screen does not pay for it. */
 @media (pointer: coarse) {
-  .c3-room-navigation { --room-line: var(--control-compact-size); --room-disclosure-width: var(--control-compact-size); }
+  :is(.c3-room-navigation, .c3-overview-rooms) { --room-line: var(--control-compact-size); --room-disclosure-width: var(--control-compact-size); }
 }
 @media (hover: hover) and (pointer: fine) {
   .c3-room-manage { visibility: hidden; }

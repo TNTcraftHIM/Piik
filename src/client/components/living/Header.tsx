@@ -58,6 +58,7 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
   useEffect(() => () => request.current?.abort(), []);
   const [coverage, setCoverage] = useState<DiagnosticExportCoverage | null>(null);
   const [includeNetworkAddresses, setIncludeNetworkAddresses] = useState(false);
+  const [includeHistory, setIncludeHistory] = useState(false);
   const [open, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   function openReport() {
@@ -80,13 +81,17 @@ export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigge
     void exportDiagnostics(appPort, launcher, controller.signal, state => {
       if (controller.signal.aborted) return;
       setDebugExport(state);
-    }, value => { if (!controller.signal.aborted) setCoverage(value); }, pageOnly, { includeNetworkAddresses }).catch((error) => {
+    }, value => { if (!controller.signal.aborted) setCoverage(value); }, pageOnly, { includeNetworkAddresses, includeHistory }).catch((error) => {
       if (controller.signal.aborted) return;
       debugError("export", "collector-failed", error, { collector: "download" });
       setDebugExport("failed");
     });
   }
   const reportOptions = <>
+    {launcher && <>
+      <SwitchItem checked={includeHistory} onChange={setIncludeHistory} label={t("debug.includeHistory")} disabled={busy} />
+      <p>{t("debug.historyHint")}</p>
+    </>}
     <SwitchItem checked={includeNetworkAddresses} onChange={setIncludeNetworkAddresses} label={t("debug.includeNetworkAddresses")} disabled={busy} />
     <p>{t("debug.networkAddressesHint")}</p>
     <p>{t("debug.privateContentExcluded")}</p>

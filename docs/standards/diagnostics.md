@@ -49,7 +49,15 @@ Already available origin-scoped media device IDs and group IDs may correlate
 selection and hotplug events; they are not hardware serial numbers. Export must
 not request new capture permission or enumerate otherwise inaccessible devices.
 
-The export offers one option, **Include network addresses**, off by default.
+The App keeps a bounded checkpoint of the current run and up to nine previous
+runs in the local profile, at most 128 KiB per run. A clean exit without
+relevant events does not displace an earlier record. The recorder keeps
+observed endpoint addresses locally. It writes changed state once a second
+and on shutdown, so an abrupt exit can lose the most recent changes.
+The ordinary report includes the latest checkpoint. The local launcher
+can also include earlier runs through **Include earlier App logs**.
+
+**Include network addresses** is off by default at export.
 Enabling it includes observed endpoint IPs, hostnames and ports used by Piik.
 Both modes retain path type, address family, protocol and connection relationships.
 The option is independent of developer probes and does not start new measurements.

@@ -130,7 +130,7 @@ it("stops reading a response as soon as it differs from the site marker", async 
   expect(cancel).toHaveBeenCalledOnce();
 });
 
-it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsButton while waiting and on failure", async () => {
+it("keeps a single App diagnostic export available from a slow join through failure", async () => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   vi.stubGlobal("location", new URL("https://site.invalid/"));
@@ -169,7 +169,10 @@ it("pre-Welcome shell mounts strictly one diagnosticAppPort-aware DiagnosticsBut
     }));
   });
   try {
-    // Waiting state: single port-aware DiagnosticsButton in AppHeader.
+    await render("connecting", null);
+    expect(container.getElementsByTagName("header")).toHaveLength(0);
+    expect(exportButtons()).toHaveLength(0);
+    longWait.reached = true;
     await render("connecting", null);
     expect(exportButtons()).toHaveLength(1);
     const waitingButton = exportButtons()[0];
