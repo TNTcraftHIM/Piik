@@ -4254,7 +4254,14 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
         }).to_string().into())).await.unwrap();
     }
     socket.flush().await.unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(5), async {
+    let health = async {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = client.get(format!("http://{address}/healthz")).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), HEALTH_MARKER);
+    };
+    let registrations = async {
         let mut acknowledgements = Vec::new();
         loop {
             match socket.next().await {
@@ -4275,6 +4282,9 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
             }
         }
         acknowledgements
+    };
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(health, registrations).1
     }).await;
     let _ = socket.close(None).await;
     stop.send(()).unwrap();

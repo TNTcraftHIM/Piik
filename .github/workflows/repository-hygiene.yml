@@ -191,12 +191,14 @@ jobs:
           cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
           --features capture --lib capture::macos::tests::
           -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
-      - name: Verify output-specific automatic codec return
+      - name: Verify video handoff at an independent frame
         if: runner.os == 'macOS'
-        run: >-
-          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
-          --features capture --lib media::video::tests::sustained_cpu_returns_only_the_presented_reader_at_a_current_h264_keyframe
-          -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/cpu-return.log"
+        run: |
+          test_name=media::video::tests::a_carrier_return_commits_only_a_new_independent_floor_frame
+          test_log="$RUNNER_TEMP/channel-native-logs/video-return.log"
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml \
+            --features capture --lib "$test_name" -- --exact --nocapture 2>&1 | tee "$test_log"
+          grep -q '^test result: ok\. 1 passed;' "$test_log"
       - name: Save macOS build and codec logs
         if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@v7

@@ -13,11 +13,15 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   voice during sharing. Include simultaneous private-room joins and changes
   to access during a share. Separate server queue age, the lightweight host's
   response and actual playback. Measure repeated member data within one
-  busy room before changing its delivery. Keep baseline clients, permission
+  busy room before changing its delivery. Measure queued bytes across
+  connections, runtime scheduling delay and the cost of saving a new profile
+  as the number of offline rooms grows. Keep baseline clients, permission
   changes, replies and empty-list clears working.
 - [ ] **Restart under load.** Measure shutdown, admission and health checks
   on one CPU with hundreds of returning sessions and a populated directory.
-  Compare cold starts with a live writer reconnecting during a call. Check
+  Compare cold starts with a live writer reconnecting during a call. Include
+  repeated disconnects under steady load while checking both HTTP health
+  and room replies from outside the server process. Check
   that each viewer retains exactly their room access and that repeated
   connection failures spread out without delaying a manual retry.
 - [ ] **Concurrent media setup.** Check WebKit on a device with WebRTC.
