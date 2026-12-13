@@ -757,6 +757,31 @@ test("profile reads batch and deduplicate missing IDs without deleting retained 
   } finally { session.close(); }
 });
 
+test("a burst of room arrivals shares one profile read and follows the latest visible participants", async () => {
+  const { session, socket } = await setup(1000, false);
+  socket.autoProfiles = false;
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const room = state.channel.rooms[0];
+    const requests = () => socket.sent.filter(command => command.type === "profiles");
+    for (const id of ["one", "gone", "two", "three"]) {
+      state.users.push({ id, name: id, version: profileVersion });
+      state.channel.userCount++;
+      state.sessions.push({ ...state.sessions[0], id, userId: id });
+      room.participantSessionIds.push(id);
+      socket.receive({ type: "state", state });
+      await Promise.resolve();
+    }
+    room.participantSessionIds = room.participantSessionIds.filter(id => id !== "gone");
+    socket.receive({ type: "state", state });
+    expect(requests().map(command => command.ids)).toEqual([["one"]]);
+    socket.receive({ type: "reply", requestId: requests()[0].requestId, result: {
+      type: "profiles", profiles: [socket.profiles.get("one")], total: 1, nextCursor: null,
+    } });
+    await vi.waitFor(() => expect(requests().map(command => command.ids)).toEqual([["one"], ["two", "three"]]));
+  } finally { session.close(); }
+});
+
 test("large offline profile demands keep only one bounded batch in flight", async () => {
   const { session, socket } = await setup(1000, false); socket.autoProfiles = false;
   let current = 0, maximum = 0;
@@ -798,7 +823,14 @@ test("profile versions refresh names and clear avatars while a new Welcome reset
     next.channel.rooms[1].participantSessionIds = [];
     next.voice = [{ roomId: "second", sessionId: "friend-endpoint", muted: false, deafened: false }];
     socket.receive({ type: "state", state: next });
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...next.users[1], avatar: null }], total: 1, nextCursor: null } });
+    expect(session.getSnapshot().profiles.has("friend")).toBe(false);
+    const refresh = await vi.waitFor(() => {
+      const reads = socket.sent.filter(command => command.type === "profiles");
+      expect(reads).toHaveLength(2);
+      return reads[1];
+    });
+    expect(refresh.ids).toEqual(["friend"]);
+    socket.receive({ type: "reply", requestId: refresh.requestId, result: { type: "profiles", profiles: [{ ...next.users[1], avatar: null }], total: 1, nextCursor: null } });
     expect(session.getSnapshot().profiles.get("friend")).toEqual({ ...next.users[1], avatar: null });
     const resumed = structuredClone(next); resumed.users = [resumed.users[0]];
     resumed.sessions.pop(); resumed.voice = [];

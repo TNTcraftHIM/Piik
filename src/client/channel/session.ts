@@ -249,6 +249,7 @@ export class ChannelSession {
   private listeners = new Set<() => void>();
   private profileLoads = new Map<string, Promise<void>>();
   private missingProfiles = new Set<string>();
+  private roomProfileRead?: { refresh: boolean };
   private readonly readMarkers = new RoomReadMarkers();
   private socket: WebSocket | null = null;
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
@@ -428,6 +429,27 @@ export class ChannelSession {
     return page;
   }
   queryProfiles = (query: { after?: string; query?: string }, signal?: AbortSignal): Promise<ProfilePage> => this.readProfiles(query, signal);
+
+  /** Fold arrivals during a profile read into the next page, using the latest room membership. */
+  private refreshRoomProfiles(): void {
+    const { state, sessionId } = this.view;
+    if (!state || !sessionId) return;
+    if (this.roomProfileRead) {
+      this.roomProfileRead.refresh = true;
+      return;
+    }
+    const history = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
+    // applyState has already evicted cached profiles with an older version.
+    const ids = [...roomProfileIds(state, sessionId), ...history].filter(id => !this.view.profiles.has(id));
+    if (!ids.length) return;
+    const read = this.roomProfileRead = { refresh: false };
+    void this.loadProfiles(ids).catch(() => {}).finally(() => {
+      if (this.roomProfileRead !== read) return;
+      this.roomProfileRead = undefined;
+      if (read.refresh) this.refreshRoomProfiles();
+    });
+  }
+
   loadProfiles = async (requested: readonly string[]): Promise<ChannelUser[]> => {
     const ids = [...new Set(requested)];
     for (let offset = 0; offset < ids.length; offset += PROFILE_PAGE_SIZE) {
@@ -850,6 +872,7 @@ export class ChannelSession {
           }
         }
       }
+      this.roomProfileRead = undefined;
       this.profileLoads.clear(); this.missingProfiles.clear();
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
       this.forwardingBudget ??= this.conversation.forwardingBudget();
@@ -1109,8 +1132,7 @@ export class ChannelSession {
         if (this.socket === socket && !this.watching.has(next.id)) this.declineSuccessor(next.roomId, { kind: "screen", id: next.id });
       });
     }
-    const historyProfiles = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
-    void this.loadProfiles([...roomProfileIds(visible, sessionId), ...historyProfiles]).catch(() => {});
+    this.refreshRoomProfiles();
     if (refreshHelper) this.syncAppHelper();
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
@@ -4670,6 +4692,7 @@ export class ChannelSession {
   };
 
   private rejectRequests(message: string): void {
+    this.roomProfileRead = undefined;
     for (const [requestId, request] of this.requests) { this.retireRequest(requestId); request.reject(new Error(message)); }
   }
 
