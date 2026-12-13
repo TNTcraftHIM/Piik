@@ -385,10 +385,21 @@ async fn send_frame(
     socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin),
     frame: Message,
 ) -> bool {
-    matches!(
-        tokio::time::timeout(Duration::from_secs(5), socket.send(frame)).await,
-        Ok(Ok(()))
-    )
+    let kind = match &frame {
+        Message::Text(_) => "text",
+        Message::Ping(_) => "ping",
+        Message::Close(_) => "close",
+        _ => "other",
+    };
+    match tokio::time::timeout(Duration::from_secs(5), socket.send(frame)).await {
+        Ok(result) => result.is_ok(),
+        Err(_) => {
+            log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                "event": "channel_write_timeout", "frame": kind,
+            }));
+            false
+        }
+    }
 }
 
 async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
