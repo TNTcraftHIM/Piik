@@ -8048,6 +8048,48 @@ test.each(["settings", "registration", "disconnect", "unknown_tag", "malformed_r
   } finally { session.close(); }
 });
 
+test.each(["opening", "dismissed", "failed"])("first room creation keeps the browse until handoff or termination (%s)", async outcome => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup(1000, false, "");
+  const initial = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...initial, channel: { ...initial.channel, rooms: [] } } });
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+
+    let openingRoom = true;
+    const creating = session.createRoom({ name: "First App room", icon: "couch", access: "private", hidden: true }, () => openingRoom);
+    acceptCreatedRoom(socket);
+    await vi.waitFor(() => expect(app.sent.some(request => request.type === "open")).toBe(true));
+    const opening = app.sent.find(request => request.type === "open")!;
+    const summary = { ...roomDefaults, ...opening.room as RoomSettings, id: "domain-created-room", creatorId: "self", hasPassword: false };
+    // Server broadcasts pre-projection State (available: false) on HostRegister before first writer output.
+    const base = session.getSnapshot().state!;
+    socket.receive({ type: "state", state: { ...base, channel: { ...base.channel, rooms: [
+      { ...summary, can: ["read", "manage"], available: false, reading: false, lastMessageSeq: 0, participantSessionIds: [], fileActivity: [], capabilities: { attachments: true } },
+    ] } } });
+    app.receive({ id: opening.id, result: { type: "opened", room: summary } });
+
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "browse" && command.roomId === "domain-created-room" && command.active)).toBe(true));
+    const browse = socket.sent.find(command => command.type === "browse" && command.roomId === "domain-created-room" && command.active)!;
+    // Server broadcasts post-projection State (available: true, reading: true) BEFORE browse Reply(Done).
+    socket.receive({ type: "state", state: { ...base, channel: { ...base.channel, rooms: [
+      { ...summary, can: ["read", "manage"], available: true, reading: true, lastMessageSeq: 0, participantSessionIds: [], fileActivity: [],
+        capabilities: { attachments: true }, delivery: { hostSessionId: "app-session", bindingId: "b1" } },
+    ] } } });
+    const released = () => socket.sent.filter(command => command.type === "browse" && command.roomId === summary.id && !command.active);
+    expect(released()).toHaveLength(0);
+    openingRoom = outcome !== "dismissed";
+    socket.receive({ type: "reply", requestId: browse.requestId, roomId: summary.id,
+      result: outcome === "failed" ? { type: "error", code: "room_unavailable" } : { type: "done" } });
+    if (outcome === "failed") await expect(creating).rejects.toBeInstanceOf(RoomCreationInterrupted);
+    else expect(await creating).toBe(summary.id);
+    expect(released()).toHaveLength(outcome === "opening" ? 0 : 1);
+  } finally { session.close(); }
+});
+
 test("host binding precedes its first input and a failed binding retires that host", async () => {
   const host = {
     roomId: "",

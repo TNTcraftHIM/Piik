@@ -267,7 +267,7 @@ export interface ChannelActions {
   clearHostMedia(target: HostMediaTarget): Promise<import("./hosting-api").MediaClearResult>;
   exportDomainBackup(signal?: AbortSignal): Promise<Blob>;
   restoreDomainBackup(archive: Blob): Promise<DomainSettings>;
-  createRoom(settings: RoomSettings): Promise<string>;
+  createRoom(settings: RoomSettings, stillOpening?: () => boolean): Promise<string>;
   updateRoom(roomId: string, settings: Partial<RoomSettings>): Promise<void>;
   deleteRoom(roomId: string, deleteData: boolean, localResult?: AbortSignal): Promise<{ dataRemoved: boolean }>;
   setForwardingLimit(capacity: number): void;

@@ -917,14 +917,7 @@ impl Channel {
             return Err("room_installation_mismatch");
         }
         // A live owner in another page is not displaced by opening its local data.
-        if remote.binding().is_some_and(|binding| {
-            binding.session() != session
-                && self
-                    .identity
-                    .sessions
-                    .get(&binding.session())
-                    .is_some_and(|s| s.connection.is_some())
-        }) {
+        if Self::hosted_by_other_online_session(&self.identity, remote, session) {
             return Err("room_already_hosted");
         }
         if creating { remote.installation = Some(installation); }
@@ -1036,11 +1029,13 @@ impl Channel {
         }
         self.check_room_policy(&room)?;
         if let Some(current) = self.remote.get(&room.id) {
-            return if current.summary().creator_id == room.creator_id {
-                Ok(())
-            } else {
-                Err("forbidden")
-            };
+            if current.summary().creator_id != room.creator_id {
+                return Err("forbidden");
+            }
+            if Self::hosted_by_other_online_session(&self.identity, current, session) {
+                return Err("room_host_conflict");
+            }
+            return Ok(());
         }
         if member.user_id != self.identity.owner_id
             && self.restorable_rooms.get(&room.id) != Some(&member.user_id)
@@ -1051,10 +1046,13 @@ impl Channel {
     }
 
     pub(crate) fn accept_room_installation(
-        &mut self, creator: Uuid, id: &str, installation: Uuid,
+        &mut self, session: Option<Uuid>, creator: Uuid, id: &str, installation: Uuid,
     ) -> Result<Vec<RetiredRoomReply>, &'static str> {
         let room = self.remote.get(id).ok_or("room_not_in_domain")?;
         if room.summary().creator_id != creator { return Err("forbidden"); }
+        if session.is_some_and(|session| Self::hosted_by_other_online_session(&self.identity, room, session)) {
+            return Err("room_host_conflict");
+        }
         // The directory can still describe the replaced copy. Admission and
         // registration check the incoming settings against the current policy.
         self.check_room_creator(creator)?;
@@ -1064,6 +1062,16 @@ impl Channel {
         let replies = room.pause_and_drop_projection();
         room.known_installation_changed(installation);
         Ok(replies)
+    }
+
+    fn hosted_by_other_online_session(identity: &Identity, room: &RemoteRoom, session: Uuid) -> bool {
+        room.binding().is_some_and(|binding| {
+            binding.session() != session
+                && identity
+                    .sessions
+                    .get(&binding.session())
+                    .is_some_and(|s| s.connection.is_some())
+        })
     }
 
     fn insert_validated_room(&mut self, room: RoomSummary) -> Result<(), &'static str> {

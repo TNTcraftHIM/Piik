@@ -3505,13 +3505,22 @@ impl Session {
                 }
                 target.creator
             } else {
-                let room = channel.rooms.iter()
+                // Command::AdmitRoom already verified domain membership and policy; a pending
+                // creation reservation stays hidden from channel.rooms until HostRegister.
+                if let Some(room) = channel
+                    .rooms
+                    .iter()
                     .find(|r| r.id == id && r.creator_id == hosting.identity.1)
-                    .ok_or_else(|| anyhow!("room_not_in_domain"))?;
-                if request.accept_installation.is_none() && room.available
-                    && room.delivery.as_ref().is_none_or(|delivery| delivery.host_session_id != live.session)
                 {
-                    bail!("room_host_conflict")
+                    if request.accept_installation.is_none()
+                        && room.available
+                        && room
+                            .delivery
+                            .as_ref()
+                            .is_none_or(|delivery| delivery.host_session_id != live.session)
+                    {
+                        bail!("room_host_conflict")
+                    }
                 }
                 hosting.identity.1
             };

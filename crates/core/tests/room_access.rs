@@ -725,6 +725,149 @@ fn the_creators_other_session_completes_a_creation_its_page_reserved() {
     }
 }
 
+#[test]
+fn live_browser_ownership_and_grants_survive_other_session_restore_before_and_after_first_output() {
+    // Phase A: Browser registers a private room, BEFORE Browser's first HostOutput(rev=1) arrives.
+    {
+        let mut site = RoomNetwork::new();
+        let (browser, app) = (Uuid::new_v4(), Uuid::new_v4());
+        let (browser_session, credential, _) = admit(&mut site, browser, json!({"type":"join","name":"Creator"}));
+        let (_, _, _) = admit(&mut site, app, json!({"type":"join","name":"Creator","credential":credential}));
+
+        let settings = json!({"name":"Owned","icon":"couch","access":"private","hidden":true});
+        let reserved = command(&mut site, browser, json!({"type":"create_room","room":settings,"requestId":"create"}))
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room),
+                _ => None,
+            }).unwrap();
+        let policy = reserved.new_policy(None, None, None).unwrap();
+        let mut host = piik_core::StoredRoomHost::create(std::path::Path::new(":memory:"), policy).unwrap();
+        let original_installation = host.installation();
+        let summary = host.summary();
+
+        // Send raw HostRegister directly to Authority so we hold Browser's first HostOutput(rev=1).
+        let registered = site.authority.handle(
+            browser,
+            piik_core::wire::Request::parse(&json!({
+                "type": "host_register",
+                "installation": original_installation,
+                "room": summary,
+                "requestId": "reg"
+            }).to_string()).unwrap(),
+            10,
+        );
+        let mut first_input = None;
+        let mut app_saw_unavailable = false;
+        for (recipient, event) in registered.events {
+            if recipient == browser {
+                if let Event::HostInput { input, .. } = event {
+                    first_input = Some(input);
+                }
+            } else if recipient == app {
+                if let Event::State { state } = event {
+                    app_saw_unavailable = state.channel.rooms.iter().any(|r| r.id == reserved.id && !r.available);
+                }
+            }
+        }
+        let first_input = first_input.expect("initial Sync HostInput");
+        assert!(app_saw_unavailable, "room appears unavailable before first writer output");
+
+        // Another online session of the same creator must not admit or replace installation over the bound Browser.
+        for (req_id, payload) in [
+            ("admit-pre", json!({"type":"admit_room","room":summary,"requestId":"admit-pre"})),
+            ("accept-pre", json!({"type":"accept_room_installation","roomId":reserved.id,"installation":Uuid::new_v4(),"requestId":"accept-pre"})),
+        ] {
+            let effects = site.authority.handle(app, piik_core::wire::Request::parse(&payload.to_string()).unwrap(), 11);
+            assert!(
+                effects.events.iter().any(|(c, e)| *c == app && matches!(
+                    e,
+                    Event::Reply { request_id, result: ReplyResult::Error { code }, .. }
+                        if request_id == req_id && code == "room_host_conflict"
+                )),
+                "expected room_host_conflict for {req_id}"
+            );
+        }
+
+        // Browser's first HostOutput(rev=1) still succeeds and establishes Browser as the live host.
+        let first_output = host.dispatch(first_input).unwrap();
+        let applied = site.authority.handle(
+            browser,
+            piik_core::wire::Request::parse(&json!({
+                "type": "host_output",
+                "roomId": reserved.id,
+                "output": first_output
+            }).to_string()).unwrap(),
+            12,
+        );
+        assert!(
+            applied.events.iter().any(|(_, e)| matches!(
+                e,
+                Event::State { state } if state.channel.rooms.iter().any(|r| {
+                    r.id == reserved.id
+                        && r.available
+                        && r.delivery.as_ref().is_some_and(|d| d.host_session_id == browser_session)
+                })
+            )),
+            "Browser first writer output must stand"
+        );
+    }
+
+    // Phase B: After first writer output AND private room grant to Guest, App still cannot displace Browser or wipe grants.
+    {
+        let mut site = RoomNetwork::new();
+        let (browser, app, guest) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (browser_session, credential, _) = admit(&mut site, browser, json!({"type":"join","name":"Creator"}));
+        let (_, _, _) = admit(&mut site, app, json!({"type":"join","name":"Creator","credential":credential}));
+        let (_, _, _) = admit(&mut site, guest, json!({"type":"join","name":"Guest"}));
+
+        let id = room(&mut site, browser, "private", true);
+        let original_installation = site.installation(&id);
+        let room_entry = site.state(browser).channel.rooms.iter().find(|r| r.id == id).unwrap().clone();
+        let summary = piik_core::host::RoomSummary {
+            id: room_entry.id,
+            name: room_entry.name,
+            icon: room_entry.icon,
+            creator_id: room_entry.creator_id,
+            access: room_entry.access,
+            hidden: room_entry.hidden,
+            has_password: room_entry.has_password,
+            voice_bitrate: room_entry.voice_bitrate,
+            relay_capacity: room_entry.relay_capacity,
+        };
+
+        let key = invite(&mut site, browser, &id);
+        let entered = command(&mut site, guest, json!({"type":"enter_room","roomId":id,"inviteKey":key,"requestId":"enter"}));
+        assert!(entered.events.iter().any(|(c, e)| *c == guest && matches!(
+            e, Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "enter"
+        )));
+        assert!(site.state(guest).channel.rooms.iter().any(|r| r.id == id && r.reads()));
+
+        for (req_id, payload) in [
+            ("admit-post", json!({"type":"admit_room","room":summary,"requestId":"admit-post"})),
+            ("accept-post", json!({"type":"accept_room_installation","roomId":id,"installation":Uuid::new_v4(),"requestId":"accept-post"})),
+        ] {
+            let effects = command(&mut site, app, payload);
+            assert!(
+                effects.events.iter().any(|(c, e)| *c == app && matches!(
+                    e,
+                    Event::Reply { request_id, result: ReplyResult::Error { code }, .. }
+                        if request_id == req_id && code == "room_host_conflict"
+                )),
+                "expected room_host_conflict for {req_id}"
+            );
+        }
+
+        // Legitimate Browser ownership, installation, and existing Guest grant remain untouched.
+        assert_eq!(site.installation(&id), original_installation);
+        assert!(site.state(browser).channel.rooms.iter().any(|r| {
+            r.id == id
+                && r.available
+                && r.delivery.as_ref().is_some_and(|d| d.host_session_id == browser_session)
+        }));
+        assert!(site.state(guest).channel.rooms.iter().any(|r| r.id == id && r.reads() && r.available));
+    }
+}
+
 fn command(core: &mut RoomNetwork, connection: Uuid, value: Value) -> Effects {
     core.command(connection, value)
 }

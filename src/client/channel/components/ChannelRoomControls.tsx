@@ -287,7 +287,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
               try {
                 return await formResult.submit(settings.name, async () => file
                   ? channel.importRoomCopy(file, settings)
-                  : { roomId: await channel.createRoom(settings), cached: true },
+                  : { roomId: await channel.createRoom(settings, () => !signal.aborted), cached: true },
                   result => result.cached ? undefined : "room.create.createdUncached");
               } catch (error) {
                 const recovery = error instanceof RoomCreationInterrupted ? error : file && roomRestoreRecovery(error);

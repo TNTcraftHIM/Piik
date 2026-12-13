@@ -361,7 +361,8 @@ export function ChannelRoomPage({ channel, selected, onSelect, restoreRoom, appC
     const operation = creatingRoom.current = {};
     await quickStart.run(async () => {
       try {
-        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"));
+        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"),
+          () => creatingRoom.current === operation);
         if (after === "share") rememberSimpleShareRoom(simpleShareKey, id);
         if (creatingRoom.current === operation) openCreatedRoom(id, after);
       } catch (error) {

@@ -209,7 +209,7 @@ impl Authority {
     }
 
     pub fn accept_room_installation(&mut self, creator: Uuid, room_id: &str, installation: Uuid, now: u64) -> Result<Effects, &'static str> {
-        let replies = self.channel.accept_room_installation(creator, room_id, installation)?;
+        let replies = self.channel.accept_room_installation(None, creator, room_id, installation)?;
         let mut effects = Effects::default();
         for (room, reply) in replies { self.room_reply(&room, reply, &mut effects); }
         self.channel.reconcile(now);
@@ -610,7 +610,7 @@ impl Authority {
             Command::AcceptRoomInstallation { room_id, installation } => {
                 let before = Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None);
                 let creator = self.channel.identity.sessions[&session_id].user_id;
-                match self.channel.accept_room_installation(creator, room_id, *installation) {
+                match self.channel.accept_room_installation(Some(session_id), creator, room_id, *installation) {
                     Ok(replies) => {
                         effects.checkpoint = Some(Checkpoint::Header(before));
                         for (room, reply) in replies { self.room_reply(&room, reply, &mut effects); }

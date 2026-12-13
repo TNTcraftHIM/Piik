@@ -1896,12 +1896,18 @@ export class ChannelSession {
     }
     for (const id of this.readingRooms) {
       if (keep.has(id) && this.readings.has(id)) continue;
-      const room = this.view.state?.channel.rooms.find(room => room.id === id);
-      if (room && can(room, "read") && !room.available) continue;
-      if (can(room, "read")) this.write({ type: "browse", roomId: id, active: false });
-      this.readingRooms.delete(id);
+      if ([...this.requests.values()].some(request => request.roomId === id && request.kind === "browse")) continue;
+      this.stopBrowsing(id);
     }
   }
+
+  private stopBrowsing(id: string): void {
+    const room = this.view.state?.channel.rooms.find(room => room.id === id);
+    if (room && can(room, "read") && !room.available) return;
+    if (can(room, "read")) this.write({ type: "browse", roomId: id, active: false });
+    this.readingRooms.delete(id);
+  }
+
   private clearReadings(): void {
     for (const { reader } of this.readings.values()) reader.close();
     this.readings.clear();
@@ -2206,14 +2212,26 @@ export class ChannelSession {
       if (this.socket === socket) this.write({ type: "cancel_room_creation", roomId });
     } };
   }
-  createRoom = (settings: RoomSettings): Promise<string> => this.action("create-room", async () => {
+  createRoom = (settings: RoomSettings, stillOpening = () => true): Promise<string> => this.action("create-room", async () => {
+    const open = async (roomId: string) => {
+      const socket = this.socket;
+      let admitted = false;
+      try {
+        await this.request({ type: "browse", roomId, active: true });
+        admitted = true;
+        return roomId;
+      } finally {
+        // The page takes over on navigation. A dismissed form still creates the room.
+        if ((!admitted || !stillOpening()) && this.socket === socket && this.readingRooms.has(roomId)
+          && !this.wantedReadings().has(roomId)) this.stopBrowsing(roomId);
+      }
+    };
     const app = this.app?.admittedEndpoint ? this.app : undefined;
     const current = this.sessionContext(), state = this.view.state!, self = this.view.self!;
     const { room, cancel } = await this.allocateRoom(settings);
     if (state.channel.hostingMode === "hosted") {
-      try { await this.request({ type: "browse", roomId: room.id, active: true }); }
+      try { return await open(room.id); }
       catch { throw new RoomCreationInterrupted(room.id, true); }
-      return room.id;
     }
     let creation: "reserved" | "dispatched" | "committed" = "reserved";
     try {
@@ -2224,8 +2242,7 @@ export class ChannelSession {
         const opened = await app.open({ ...settings, id: room.id });
         creation = "committed";
         current();
-        await this.request({ type: "browse", roomId: opened.id, active: true });
-        return opened.id;
+        return await open(opened.id);
       }
       const runtime = await loadRoomHosting();
       const policy = await runtime.createRoomPolicy({ ...settings, id: room.id, creatorId: self.id });
@@ -2236,8 +2253,7 @@ export class ChannelSession {
       creation = "committed";
       requestBrowserRoomPersistence();
       await this.hosting.register(room.id, host, current);
-      await this.request({ type: "browse", roomId: room.id, active: true });
-      return room.id;
+      return await open(room.id);
     } catch (error) {
       if (creation === "reserved" || (creation === "dispatched" && error instanceof RoomSettingsRejected)) { cancel(); throw error; }
       throw new RoomCreationInterrupted(room.id, creation === "committed");
