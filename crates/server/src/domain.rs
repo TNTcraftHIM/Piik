@@ -95,6 +95,10 @@ impl Client {
             let permit = u32::try_from(text.len()).ok()
                 .and_then(|size| self.budget.clone().try_acquire_many_owned(size).ok());
             let Some(permit) = permit else {
+                log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                    "event": "channel_queue_full", "availableBytes": self.budget.available_permits(),
+                    "frameBytes": text.len(),
+                }));
                 self.budget.close();
                 self.close.send_replace(true);
                 return;
@@ -583,6 +587,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         // Only this task writes to the socket. A slow peer must still be able to send HostOutput.
         let writing = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 if budget.is_closed() { break; }
                 tokio::select! {
@@ -978,9 +983,31 @@ impl Domain {
         }
         let expiry = async {
             let mut timer = tokio::time::interval(Duration::from_secs(1));
+            // Expiry uses the current time. Replaying missed checks after a stall
+            // competes with the same connections that are trying to recover.
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                timer.tick().await;
-                self.hub.lock().unwrap().expire();
+                let scheduled = timer.tick().await;
+                let wake = scheduled.elapsed();
+                let mut hub = self.hub.lock().unwrap();
+                let delay = scheduled.elapsed();
+                // Payload permits include in-flight frames. Sample only after a missed
+                // interval, and release the channel lock before writing diagnostics.
+                let pressure = (delay >= timer.period()).then(|| {
+                    let bytes = hub.clients.values()
+                        .map(|client| PENDING_BYTES.saturating_sub(client.budget.available_permits()) as u64)
+                        .sum::<u64>();
+                    (hub.clients.len(), bytes)
+                });
+                hub.expire();
+                drop(hub);
+                if let Some((clients, pending)) = pressure {
+                    log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                        "event": "slow_channel_tick", "wakeDelayMs": wake.as_millis(),
+                        "lockWaitMs": (delay - wake).as_millis(), "pendingBytes": pending,
+                        "connections": clients,
+                    }));
+                }
             }
         };
         tokio::pin!(expiry, stop);
