@@ -4,12 +4,16 @@ import semver from "semver";
 import { hasProductChanges, isReleaseVersion, releaseCommits, stableTags } from "./release-version.mjs";
 import { splitReleaseHeadline } from "../src/shared/release-headline.mjs";
 
-export function releaseNotesSection(message, source) {
+function notesBody(message) {
   const sections = message.replace(/\r\n/g, "\n").split(/^## /m).slice(1)
     .filter((section) => section.split("\n", 1)[0].trim() === "Release notes");
-  const body = sections.length === 1
+  return sections.length === 1
     ? sections[0].split("\n").slice(1).join("\n").replace(/<!--[\s\S]*?-->/g, "").trim()
     : "";
+}
+
+export function releaseNotesSection(message, source) {
+  const body = notesBody(message);
   const { notes } = splitReleaseHeadline(body);
   if (!notes || !notes.split("\n").some((line) => line.trim() && !/^#{1,6}(\s|$)/.test(line))) {
     throw new Error(`${source} needs one nonempty ## Release notes section`);
@@ -35,19 +39,26 @@ export function releaseNotes(root, version, revision, repository, { allowEmpty =
     throw new Error("Release notes require a stable version, full SHA and owner/repository");
   }
   // Exclude this release's tag so retrying after publication keeps the same range.
-  const previous = stableTags(root, "--merged", revision).find((tag) => semver.lt(tag, version));
+  const history = stableTags(root, "--merged", revision).filter((tag) => semver.lt(tag, version));
+  const previous = history[0];
   const bodies = [];
   let headline = null;
   for (const commit of releaseCommits(root, revision, previous)) {
     const section = splitReleaseHeadline(releaseNotesSection(commit.message, `Commit ${commit.revision}`));
-    // The final product PR is the editorial decision for this release, including
-    // deliberate omission. Earlier PRs retain all their actual update details.
-    headline = section.headline;
+    headline = section.headline ?? headline;
     bodies.push(section.notes);
   }
   if (!bodies.length) {
     if (allowEmpty) return "";
     throw new Error("No release changes found");
+  }
+  // A maintenance release can follow several others without a new opening.
+  // Read only reviewed product copy, stopping at the first public release.
+  for (let i = 0; !headline && i < history.length; i++) {
+    for (const commit of releaseCommits(root, history[i], history[i + 1]).reverse()) {
+      headline = splitReleaseHeadline(notesBody(commit.message)).headline;
+      if (headline) break;
+    }
   }
   const url = `https://github.com/${repository}`;
   const source = previous

@@ -422,10 +422,9 @@ the changelog's starting point. Keep no `CHANGELOG.md`, versioned note directory
 or generated history commits. PRs and Git retain editorial provenance.
 
 The publisher titles each Release `Piik vX.Y.Z`. The body may open with one short bilingual
-editorial headline. Its lifetime is independent of semver: keep, replace or omit
-it based on what is worth telling readers, not whether the version is a patch
-or minor update. An already-published feature, a verified community milestone,
-thanks or an occasional light aside can lead. Keep Piik's friendly tone without
+editorial headline. A feature update supplies the next headline. Maintenance
+updates reuse the latest feature title and explanation in both languages,
+regardless of version number. Keep Piik's friendly tone without
 forced jokes; never turn an old feature into a claim that it is new in this
 update, advertise an unfinished prototype or trivialize a serious failure.
 
@@ -465,9 +464,10 @@ notes unless the owner requests them there.
 
 The approved final description must read as one release when several unpublished
 commits are included. Preview the rendered aggregate with at most one bilingual
-headline. The last included product PR owns that choice, including omission;
-aggregation removes earlier headlines but retains all actual change details in
-order. Do not let repeated introductions or raw commit titles become its narrative. The existing pipeline
+headline. The last product PR with a new headline supplies the opening.
+When none supplies one, the release script searches earlier stable releases'
+product commits for the most recent authored opening. It keeps only this
+release's change details in order. Do not let repeated introductions or raw commit titles become its narrative. The existing pipeline
 preserves authored Markdown and appends identity/checksums; it does not infer an
 editorial summary from a version number. Keep provenance and the full changelog
 link after the user-facing explanation.
