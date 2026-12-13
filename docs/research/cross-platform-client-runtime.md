@@ -133,9 +133,12 @@ Every child restart starts a new allocation, including after an address was
 allocated but edge registration failed. All retryable acquisition failures use
 the randomized exponential backoff from Cloudflare's own
 [Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2):
-5–10, 10–20, 20–40, then 30–60 seconds between failures. Piik continues until
-success or cancellation; the upstream test's attempt limit is not a product rule.
-This is a retry policy, not a provider cooldown guarantee. It is separate from
+5–10, 10–20, 20–40, then 30–60 seconds between ordinary failures.
+For repeated allocation HTTP 429s, Piik extends that same curve to 40–80
+seconds on the fourth failure and 60–120 seconds thereafter. This gives
+the allocator a full quiet minute while staggering retries across clients.
+Piik continues until success or cancellation. The provider's cooldown is
+unknown. The delay concerns new allocations and is separate from
 reconnecting a living child to an edge without allocating another tunnel. The
 [packaged helper](https://github.com/cloudflare/cloudflared/blob/2026.12.0/cmd/cloudflared/tunnel/quick_tunnel.go#L132-L153)
 does not surface response headers, including an optional

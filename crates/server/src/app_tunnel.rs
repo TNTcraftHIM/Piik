@@ -26,6 +26,9 @@ const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
 // https://github.com/cloudflare/cloudflared/commit/11136385a2
 const CREATION_RETRY_FIRST: Duration = Duration::from_secs(10);
 const CREATION_RETRY_MAX: Duration = Duration::from_secs(60);
+// After repeated allocation throttling, give the provider a full quiet
+// minute plus jitter. This is a client policy, not a server Retry-After.
+const RATE_LIMIT_RETRY_MAX: Duration = CREATION_RETRY_MAX.saturating_mul(2);
 const MAX_LOG_LINE: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -217,6 +220,17 @@ pub struct Link {
     carrier: Carrier,
 }
 
+fn retry_delay(window: &mut Duration, progress: Progress) -> Duration {
+    let limit = match progress {
+        Progress::AllocationHttpStatus { status: 429, .. } => RATE_LIMIT_RETRY_MAX,
+        _ => CREATION_RETRY_MAX,
+    };
+    let current = (*window).min(limit);
+    *window = current.saturating_mul(2).min(limit);
+    let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
+    current.mul_f64(0.5 + random * 0.5)
+}
+
 impl Link {
     pub fn acquiring(executable: PathBuf, local_origin: String) -> Self {
         let mut link = Self {
@@ -277,9 +291,7 @@ impl Link {
                     };
                     record_attempt_result(*attempt, "failed", Some(ended));
                     if ended.reason != "tunnel-unavailable" {
-                        let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
-                        let backoff = self.retry.mul_f64(0.5 + random * 0.5);
-                        self.retry = self.retry.saturating_mul(2).min(CREATION_RETRY_MAX);
+                        let backoff = retry_delay(&mut self.retry, ended.progress);
                         let retry_at = Instant::now() + backoff;
                         public_address_fact(log::Level::Info, json!({
                             "event": "public_address_retry", "attempt": *attempt, "delayMs": backoff.as_millis(),
@@ -825,6 +837,17 @@ mod tests {
         assert_eq!(Progress::allocation("failed to request quick Tunnel: Post <private>"), Some(Progress::AddressRequestFailed));
         assert_eq!(Progress::allocation("failed to unmarshal quick Tunnel: <private>"), Some(Progress::AddressResponseInvalid));
         assert_eq!(Progress::allocation("unrecognized private output"), None);
+    }
+
+    #[test]
+    fn sustained_allocation_throttling_backs_off_beyond_ordinary_retries() {
+        let mut window = CREATION_RETRY_FIRST;
+        let limited = Progress::AllocationHttpStatus { status: 429, error_code: None };
+        for _ in 0..12 { retry_delay(&mut window, limited); }
+        let delay = retry_delay(&mut window, limited);
+        assert!((Duration::from_secs(60)..=Duration::from_secs(120)).contains(&delay));
+        let delay = retry_delay(&mut window, Progress::AwaitingEdgeRegistration);
+        assert!(delay <= CREATION_RETRY_MAX);
     }
 
     #[tokio::test]
