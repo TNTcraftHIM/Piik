@@ -3,7 +3,7 @@ import { loadFonts } from './fonts.js';
 import { CONTROL_CSS, ICON } from './playback-controls.js';
 
 export const FILMS = {
-  A: () => import('../films/A/film.js'),
+  'F-main': () => import('../films/F-main/film.js'),
 };
 
 const UI_CSS = `
@@ -196,6 +196,7 @@ export class PiikPromo extends HTMLElement {
     this.$('.pk-track').max = String(this.duration);
     this.$('.pk-track').value = String(this.currentTime);
     this.$('.pk-track').setAttribute('aria-label', label('Film position', '播放进度'));
+    this.$('.pk-lang').hidden = !this.meta || this.meta.langs?.length === 1;  // no switch for a film in one language
     this.$('.pk-lang').textContent = zh ? 'EN' : '中';
     this.$('.pk-lang').setAttribute('aria-label', zh ? 'Switch to English' : '切换到简体中文');
     this.$('.pk-snd').innerHTML = this.muted ? ICON.speakerOff : ICON.speaker;
@@ -213,7 +214,7 @@ export class PiikPromo extends HTMLElement {
     if (!this.isConnected) return Promise.resolve(null);
     if (this._loading && !replace) return this._loading;
     const resume = this.playing || !!this._selection?.resume;
-    const id = this.getAttribute('film') || 'A';
+    const id = this.getAttribute('film') || 'F-main';
     const position = this.meta?.id === id ? (this._poster ? null : this.currentTime)
       : this._selection?.id === id ? this._selection.position : null;
     this.pause();
@@ -228,7 +229,7 @@ export class PiikPromo extends HTMLElement {
     this.$('#wrap').replaceChildren();
     this.audio.removeAttribute('src');
     this.audio.load();
-    const lang = this.lang2();
+    const asked = this.lang2();
     this.status('', '');
     const current = () => this.isConnected && this._loadController === controller && !signal.aborted;
     this._loading = (async () => {
@@ -237,6 +238,8 @@ export class PiikPromo extends HTMLElement {
         if (!Object.hasOwn(FILMS, id)) throw new Error('Unknown film');
         const mod = await FILMS[id]();
         if (!current()) return null;
+        // a film plays its words in the page's language when it has them, otherwise in its first language
+        const lang = mod.meta.langs && !mod.meta.langs.includes(asked) ? mod.meta.langs[0] : asked;
         const css = await Promise.all(mod.meta.css.map(async url => {
           const response = await fetch(url, { signal });
           if (!response.ok) throw new Error('Film stylesheet unavailable');

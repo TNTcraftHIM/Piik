@@ -96,8 +96,8 @@ npm run preview:website
 ```
 
 Open `http://127.0.0.1:18890`. Rebuild after editing source. The homepage loads
-film A when opened and unloads it when closed; its authored artwork depicts the
-product, so it changes when product changes affect the scenes.
+the main film (**快看！ / Look!**) when opened and unloads it when closed.
+Update the artwork when product changes affect the scenes.
 Preview the built output, not `site/index.html`: the source is a template whose
 shared theme controls and welcome text are filled in by the website build.
 Publish the static `build/site/` output. Vite preview supports HTTP byte ranges
@@ -106,11 +106,11 @@ domain and GitHub's `/Piik/` project path work. For a nested deployment, set
 `PIIK_DOCS_BASE=/Piik/docs/` when building; ordinary custom-domain builds use `/docs/`.
 
 The [public-film source](../../site/film/README.md) owns the selected artwork and
-its runtime. The ordinary build includes only A's required runtime, fonts, audio
+its runtime. The ordinary build includes only the selected film's runtime, fonts, audio
 and notices.
 
 The homepage and film use content-hashed script/style
-bundles; A's relative runtime tree also has one content-hashed directory.
+bundles. The film's relative runtime tree also has one content-hashed directory.
 Their HTML references come from the same build, including imported
 dependencies; fixed filenames must not mix a new page with cached old controls
 or styles. Publish the complete output together.
