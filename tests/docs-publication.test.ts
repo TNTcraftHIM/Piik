@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { documentBody, documentLink, pages } from "../site/docs/pages.mjs";
 import {
+  RELEASES_API,
+  SITE_ORIGIN,
   pageHtmlUrl,
   pageMarkdownUrl,
   renderLlmsBundle,
@@ -8,9 +10,12 @@ import {
   renderMarkdownDocument,
   renderRobots,
   renderSitemap,
+  writeAgentSiteFiles,
 } from "../site/docs/agent-docs.mjs";
 import { githubSlug } from "../scripts/markdown-slug.mjs";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { THEME_STORAGE_KEY } from "../src/client/ui/theme";
 
@@ -106,12 +111,14 @@ describe("reader documentation publication", () => {
     }
   });
 
-  it("generates llms.txt, language bundles, clean Markdown mirrors, sitemap.xml and robots.txt from pages.mjs", () => {
+  it("generates llms.txt, language bundles, clean Markdown mirrors, sitemap.xml and robots.txt from pages.mjs", async () => {
     const readSource = (page: (typeof pages)[number]) =>
       readFileSync(new URL("../" + page.source, import.meta.url), "utf8");
     const index = renderLlmsIndex(pages);
     expect(index).toContain("https://piik.tv/llms-full.txt");
     expect(index).toContain("https://piik.tv/llms-zh.txt");
+    expect(index).toContain(RELEASES_API);
+    expect(index).not.toContain("api.atomgit.com");
     for (const page of pages) {
       expect(index).toContain(pageMarkdownUrl(page));
       expect(index).toContain(pageHtmlUrl(page));
@@ -122,6 +129,8 @@ describe("reader documentation publication", () => {
     expect(enBundle).toContain("Source: https://piik.tv/docs/troubleshooting.html");
     expect(zhBundle).toContain("来源：https://piik.tv/docs/zh/troubleshooting.html");
     for (const bundle of [enBundle, zhBundle]) {
+      expect(bundle).toContain(RELEASES_API);
+      expect(bundle).not.toContain("api.atomgit.com");
       expect(bundle).not.toMatch(/\]\(\.\.?\//);
       expect(bundle).not.toContain('<section class="help-actions">');
       expect(bundle).not.toContain("<HelpSearch />");
@@ -147,5 +156,26 @@ describe("reader documentation publication", () => {
 
     const robots = renderRobots();
     expect(robots).toContain("Sitemap: https://piik.tv/sitemap.xml");
+
+    const out = mkdtempSync(join(tmpdir(), "piik-agent-docs-"));
+    try {
+      await writeAgentSiteFiles(out);
+      const imageUrls = new Set<string>();
+      for (const rel of ["llms-full.txt", "llms-zh.txt", ...pages.map((page) => join("docs", page.path))]) {
+        const text = readFileSync(join(out, rel), "utf8");
+        for (const [, target] of text.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)) {
+          imageUrls.add(target);
+        }
+      }
+      expect(imageUrls.has(`${SITE_ORIGIN}/docs/assets/guide/network-paths.en.svg`)).toBe(true);
+      expect(imageUrls.has(`${SITE_ORIGIN}/docs/assets/guide/network-paths.zh-CN.svg`)).toBe(true);
+      for (const imageUrl of imageUrls) {
+        const parsed = new URL(imageUrl);
+        if (parsed.origin !== SITE_ORIGIN) continue;
+        expect(existsSync(join(out, parsed.pathname.slice(1))), imageUrl).toBe(true);
+      }
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });
