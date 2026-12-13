@@ -30,7 +30,7 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
     room.access === "private" ? t("room.settings.private") : "",
     voice ? t("channel.joinVoice.voiceJoined") : "",
     activity,
-    participantCount ? t("room.item.presentCount", { count: String(participantCount) }) : "",
+    participantCount !== undefined ? t("room.item.presentCount", { count: String(participantCount) }) : "",
   ].filter(Boolean));
   return <div className="c3-room-item" data-compact={compact || undefined} data-selected={selected || undefined} data-unread={unread || undefined} data-settings-open={settingsOpen || undefined} data-offline={!room.available || undefined}>
     {orderHandle ? <span className="c3-room-lead lr-embedded-actions">{orderHandle}</span> : participantDisclosure && <span className="c3-room-lead lr-embedded-actions">
@@ -42,7 +42,7 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
       <button type="button" className="lr-btn is-quiet c3-room-link" aria-label={overview ? joinItems(lang, [room.name, t("channel.previewPage.openRoom")]) : room.name}
         aria-describedby={[unread && unreadId, !room.available && offlineId, activityLabel && activityId].filter(Boolean).join(" ") || undefined}
         aria-current={selected ? "page" : undefined} onClick={onSelect}>
-        <ChannelIdentityMark icon={room.icon} picture={selected ? room.picture : undefined} size={overview ? 44 : 21} />
+        <ChannelIdentityMark icon={room.icon} picture={selected ? room.picture : undefined} size={overview ? 32 : 21} />
         {compact ? peopleFaces : <strong>{room.name}</strong>}
         {!compact && <span className="c3-room-activity" aria-hidden="true">
           {room.access === "private" && <Glyph name="lock" size={14} />}
@@ -51,8 +51,9 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
           {sharing ? <Glyph name="cast" size={14} /> : viewing ? <ViewingGlyph state={viewing} size={14} />
             : sourceCount > 0 ? <span>{sourceCount}<Glyph name="cast" size={14} /></span> : null}
           {peopleFaces}
+          {overview && participantCount !== undefined && <span className="c3-room-count"><Glyph name="users" size={16} />{participantCount}</span>}
+          {overview && <span className="c3-overview-enter">{t("channel.previewPage.openRoom")} <Glyph name="arrowRight" size={16} /></span>}
         </span>}
-        {overview && <span className="c3-overview-enter">{t("channel.previewPage.openRoom")} <Glyph name="arrowRight" size={16} /></span>}
       </button>
     </Tooltip>
     {unread && <span id={unreadId} className="visually-hidden">{t("room.item.unread")}</span>}

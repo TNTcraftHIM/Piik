@@ -25,8 +25,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   release pages and in the website history. Reconcile the repository
   descriptions with the public introduction.
 - [ ] **Recovery reports.** Check a restart after a normal call and after
-  a process exit on physical Android and Windows devices. Verify the selected
-  session history and address detail in the downloaded report.
+  a process exit on physical Android and Windows devices. Verify automatic
+  history inclusion and address redaction in the downloaded report.
 - [ ] **Room interface.** Check the first join, an open side panel, the App
   prompt and the member card with long names, roles and active media.
   Compare narrow layouts and desktop text scaling. Review transparent tab
@@ -677,8 +677,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   launcher after choosing the wrong channel, including while a connection
   stalls. Keep the channel's room overview distinct from the App's home.
   Test expired temporary links separately from saved channels. Distinguish
-  closing the window, staying in the
-  tray, returning to the launcher and quitting the App.
+  closing the window, staying in the tray, returning to the launcher and
+  quitting the App.
   Test with an active voice call and a room hosted by the App. Include an
   already open channel-details window and Windows text scaling.
 - [ ] **Navigation and panels.** Review the behavior of invitations, connection
