@@ -8,13 +8,23 @@ import "./channel/bootstrap";
 async function loadPage(): Promise<ComponentType | StartupRequirement> {
   const notFound = document.querySelector('meta[name="piik-page"][content="not-found"]');
   const launcher = location.pathname === "/app" || location.pathname === "/app/";
-  if (!notFound && (typeof HTMLElement.prototype.showPopover !== "function"
-    || typeof HTMLElement.prototype.hidePopover !== "function")) {
-    return launcher && location.protocol === "http:" && location.hostname === "127.0.0.1" && hasAndroidPickerHandoff()
-      ? "updateAndroidWebView" : "updateBrowser";
-  }
   if (window.piikNativeWindow) await import("./ui/native-window");
   if (notFound) return PageNotFound;
+
+  if (!launcher && typeof WebAssembly === "undefined") return "allowWebAssembly";
+  if (!launcher && !globalThis.isSecureContext) return "secureAddress";
+  if (typeof HTMLElement.prototype.showPopover !== "function" ||
+      typeof HTMLElement.prototype.hidePopover !== "function") {
+    // The compatibility layer supplies popovers only. The shared UI also
+    // needs native dialogs, URL parsing and cancellable operations.
+    if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function"
+        || typeof URL.canParse !== "function" || typeof AbortSignal.prototype.throwIfAborted !== "function") {
+      if (hasAndroidPickerHandoff()) return "updateAndroidWebView";
+      if (window.piikNativeWindow) return "updateWindowsWebView";
+      return "updateBrowser";
+    }
+    await import("./ui/popover-polyfill");
+  }
 
   if (import.meta.env.DEV) {
     switch (location.pathname) {
@@ -28,10 +38,7 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
     }
     return (await import("./pages/AppLauncherPage")).AppLauncherPage;
   }
-  if (typeof WebAssembly === "undefined") return "allowWebAssembly";
-  if (typeof globalThis.crypto?.randomUUID !== "function") {
-    return globalThis.isSecureContext ? "updateBrowser" : "secureAddress";
-  }
+  if (typeof globalThis.crypto?.randomUUID !== "function") return "updateBrowser";
   return (await import("./pages/ChannelPage")).ChannelPage;
 }
 

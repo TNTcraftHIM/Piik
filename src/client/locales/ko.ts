@@ -1193,7 +1193,8 @@ export const ko = {
   "startup.retry": "페이지를 새로고침하여 다시 시도하세요.",
   "startup.updateAndroidWebView": "Android 시스템 WebView를 업데이트한 후 Piik을 다시 열거나 브라우저에서 계속하세요.",
   "startup.openInBrowser": "브라우저에서 열기",
-  "startup.updateBrowser": "브라우저를 업데이트하거나 다른 브라우저에서 채널을 여세요.",
+  "startup.updateBrowser": "브라우저를 업데이트한 후 다시 여세요. iPhone이나 iPad에서는 운영 체제를 업데이트하세요.",
+  "startup.updateWindowsWebView": "Microsoft Edge WebView2 런타임을 업데이트한 후 Piik을 다시 시작하거나 브라우저에서 초대를 여세요.",
   "startup.allowWebAssembly": "브라우저에서 WebAssembly를 활성화하거나 WebAssembly를 허용하는 브라우저에서 채널을 여세요.",
   "startup.secureAddress": "방에 참여하려면 보안 주소가 필요해요. 신뢰할 수 있는 HTTPS 링크로 채널을 여세요. 이 기기에서 채널을 실행 중이라면 localhost도 사용할 수 있어요.",
 

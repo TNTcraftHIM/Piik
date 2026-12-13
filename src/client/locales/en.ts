@@ -1207,7 +1207,8 @@ export const en: Record<CopyKey, string> = {
   "startup.retry": "Refresh the page to try again.",
   "startup.updateAndroidWebView": "Update Android System WebView and reopen Piik, or continue in your browser.",
   "startup.openInBrowser": "Open in browser",
-  "startup.updateBrowser": "Update your browser or open the channel in another browser.",
+  "startup.updateBrowser": "Update your browser and try again. On iPhone or iPad, update iOS or iPadOS.",
+  "startup.updateWindowsWebView": "Update Microsoft Edge WebView2 Runtime and restart Piik, or open the invitation in a browser.",
   "startup.allowWebAssembly": "Enable WebAssembly in your browser or open the channel in a browser that allows it.",
   "startup.secureAddress": "Joining requires a secure address. Open a trusted HTTPS link, or use localhost if the channel runs on this device.",
 

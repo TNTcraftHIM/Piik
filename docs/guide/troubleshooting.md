@@ -278,6 +278,13 @@ with the codec comparison. If both codecs fail, also check
 
 ### If Piik App won’t start
 
+On Windows, if a terminal says WebView2 is unavailable, press **O** and then Enter to open the launcher in your browser.
+Update or repair the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then reopen Piik.
+If both window and screen capture fail, open the channel in a browser and choose **Browser** as the share source.
+
+If an iPhone or iPad asks you to update the browser, update the operating system and reopen the invitation in Safari.
+iPadOS 14 lacks WebAssembly features required for Piik 3 rooms. If you can’t update, use another device.
+
 1. Read the reason on the launch page and in the terminal. If the App is still
    running, copy its displayed address into your browser.
 2. If Local mode lists several addresses, choose the adapter and IP that friends

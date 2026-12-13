@@ -2,7 +2,7 @@ import { useCopy } from "../../ui/copy";
 import { PageStatus } from "./PageStatus";
 import { Btn, Cap } from "./primitives";
 
-export type StartupRequirement = "updateBrowser" | "updateAndroidWebView" | "allowWebAssembly" | "secureAddress";
+export type StartupRequirement = "updateBrowser" | "updateAndroidWebView" | "updateWindowsWebView" | "allowWebAssembly" | "secureAddress";
 
 export function StartupFailure({ requirement }: { requirement?: StartupRequirement }) {
   return <FailurePanel missing={false} requirement={requirement} />;

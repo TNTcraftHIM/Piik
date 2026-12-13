@@ -24,6 +24,13 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   picture and message history independently on iOS browsers after reconnecting.
   On the 2.9 maintenance line, trace an Android viewer whose App connects to
   the page while the upstream remains in preparation without media.
+- [ ] **Windows startup and capture.** Retest on a machine reporting
+  `E_NOINTERFACE` at startup and failing to create capture items for both
+  displays and windows. Compare the WebView2 version and the capture
+  operation's HRESULT with the corresponding Windows event, if available.
+- [ ] **Two irregular mappings.** Compare both endpoints' preparation results,
+  received datagrams and selected media path on separate networks. Distinguish
+  working local preview connections from a successful remote picture.
 - [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
   descriptions with the public introduction. Ending 2.x maintenance is not decided.
