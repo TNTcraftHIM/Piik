@@ -794,14 +794,14 @@ export class ChannelSession {
     socket.onclose = () => {
       socket.onmessage = null; // Retire this socket's picture decoder.
       if (this.socket !== socket || this.closed) return;
+      // Count only the connection lifetime, excluding recovery and cleanup.
+      if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = 500;
       this.retireAppDefaultAdoption(false);
       this.socket = null;
       this.rejectRequests("disconnected");
       const state = this.view.state;
       this.patch({ connection: "reconnecting", state: state ? withoutRoomPictures(state) : null });
       this.beginRecovery();
-      // Allow one server heartbeat interval before clearing a streak of short connections.
-      if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = 500;
       const delay = this.retryFloorMs * (1 + Math.random());
       this.retryFloorMs = Math.min(this.retryFloorMs * 2, 4_000);
       this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, delay);
