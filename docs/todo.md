@@ -294,8 +294,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   error. The source probe's five-second timeout does not cover the whole launcher
   operation; correlate the saved Open timing, Browser timing and the same
   device's ordinary-browser result. The error alone does not establish expiry.
-  Field-test self-signed HTTPS invitation entry on the reporting virtual LAN
-  after explicit certificate confirmation, including the Native connection.
+  Field-test direct entry after host and App restarts for self-signed HTTPS IP
+  invitations on the reporting devices, including the Native connection.
+  Field-test external addresses behind reverse proxies without NAT loopback
+  or with custom health check routing.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. For error 1033 after sharing starts, correlate
   the connector's last registration and exit with capture and room state.

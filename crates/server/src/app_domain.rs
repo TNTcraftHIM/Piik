@@ -16,7 +16,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-type Probe = Arc<dyn Fn(String) -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>;
+type Probe = Arc<dyn Fn(String, Option<Uuid>) -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>;
 
 const DEFAULT_SITE_PORT: u16 = 8787;
 
@@ -140,7 +140,7 @@ impl AddressControl {
                 let Some(origin) = origin else {
                     return Err(no_public_address());
                 };
-                let reachable = (self.probe)(origin.clone()).await;
+                let reachable = (self.probe)(origin.clone(), None).await;
                 ask(self.requests, AddressRequest::Checked { origin: origin.clone(), reachable }).await?;
                 return Ok(Json(json!({"origin":origin, "reachable":reachable})));
             }
@@ -385,7 +385,6 @@ pub(super) async fn channel_address(app: &App, site: &str, channel: Uuid) -> Opt
     (local.domain.identity().0 == channel).then(|| local.address.clone()).flatten()
 }
 
-/// The production probe: this site's health marker, asked for at its public address.
 fn address_failure(ended: tunnel::Ended) -> Value {
     let mut failure = json!({"reason":ended.reason, "status":ended.status});
     if let Some(provider) = ended.provider() { failure["provider"] = provider; }
@@ -393,7 +392,19 @@ fn address_failure(ended: tunnel::Ended) -> Value {
 }
 
 fn public_probe() -> Probe {
-    Arc::new(|origin| Box::pin(async move { super::verify_site(&origin).await.is_ok() }))
+    Arc::new(|origin, expected| Box::pin(async move {
+        let Some(expected) = expected else { return super::verify_site(&origin).await.is_ok() };
+        // Only this listener answers the check with 204. Any other Piik, including
+        // older versions, answers with its normal marker. Some proxies lack loopback.
+        let other_channel = async {
+            let mut target = super::health_target(&origin).ok()?;
+            target.set_query(Some(&format!("piik-check={expected}")));
+            let response = super::probe_site(target, None, None).await.ok()?;
+            if response.status() == StatusCode::NO_CONTENT { return None; }
+            super::verify_marker(response).await.ok()
+        };
+        !matches!(tokio::time::timeout(std::time::Duration::from_secs(2), other_channel).await, Ok(Some(())))
+    }))
 }
 
 /// The carrier's state changed. The site is told where it is reached now, which is the one place
@@ -595,6 +606,11 @@ async fn retire_site(
             .as_ref()
             .is_some_and(|local| Arc::ptr_eq(&local.permission, &owned.permission))
         {
+            if matches!(mode, Mode::Local) {
+                if let Some(origin) = owned.domain.invitation_origin() {
+                    app.trust.forget(&origin);
+                }
+            }
             registry.local = None;
         }
         owned.permission.revoked.send_replace(true);
@@ -729,7 +745,7 @@ async fn run(
         &app.config.data_root.join("domain"),
         None,
         origin.clone(),
-        invitation.clone(),
+        https.as_ref().map(|lan| lan.origin().to_owned()),
         ice_servers,
     );
     let domain = match domain {
@@ -744,7 +760,7 @@ async fn run(
             ));
         }
     };
-    if invitation.is_none() {
+    if https.is_none() {
         // A site that opens without an address says so. Its own address is not one for other people.
         domain
             .set_invitation(if matches!(request.mode, Mode::Link) { Invitation::Preparing } else { Invitation::None })
@@ -757,25 +773,13 @@ async fn run(
     );
     if let Some(certificate) = &ready.local_certificate {
         eprintln!("Local invitation entry: {}", certificate.origin);
-        eprintln!("Certificate SHA-256: {}", certificate.sha256_fingerprint);
     }
     let permission = Arc::new(Permission::new(namespace));
     let (commands, mut restores) = mpsc::channel::<crate::domain::RestoreDomain>(1);
     let (stop_domain, mut domain_stopped) = watch::channel(false);
     let (service_exited, mut service_done) = oneshot::channel::<()>();
+    let lan_trust = https.as_ref().map(|lan| (lan.origin().to_owned(), lan.certificate.clone()));
     {
-        let mut registry = app.registry.lock().await;
-        // The site started, so this is how it is published until its person starts it otherwise.
-        let configured = registry.sites.publication().and_then(|previous| {
-            registry.sites.set_started(
-                NonZeroU16::new(address.port()).expect("bound TCP port"),
-                &Publication::started(previous, &request),
-                request.language.as_deref(),
-            )
-        });
-        if let Err(error) = configured {
-            return Err(Failure::new("configuration", error));
-        }
         let service_domain = domain.clone().with_restores(commands);
         let service = tokio::spawn(async move {
             let result = service_domain
@@ -793,6 +797,38 @@ async fn run(
             service,
             link: None,
         });
+    }
+    if let Some(public) = &request.public_origin {
+        tokio::select! {
+            _ = stopped.changed() => return Ok(()),
+            _ = &mut service_done => return Err(Failure::new("local-server", "The local service stopped")),
+            accepted = (control.probe)(public.clone(), Some(domain.address_check)) => {
+                if !accepted {
+                    return Err(Failure::new("different-channel", "The public address points to another Piik channel"));
+                }
+            }
+        }
+    }
+    {
+        let mut registry = app.registry.lock().await;
+        // The site started, so this is how it is published until its person starts it otherwise.
+        let configured = registry.sites.publication().and_then(|previous| {
+            registry.sites.set_started(
+                NonZeroU16::new(address.port()).expect("bound TCP port"),
+                &Publication::started(previous, &request),
+                request.language.as_deref(),
+            )
+        });
+        if let Err(error) = configured {
+            return Err(Failure::new("configuration", error));
+        }
+        if let Some((origin, certificate)) = lan_trust {
+            app.trust.remember(&origin, certificate);
+        }
+        if let Some(public) = &request.public_origin {
+            domain.set_invitation(Invitation::Available(public.clone()))
+                .map_err(|error| Failure::new("configuration", error))?;
+        }
         registry.local = Some(super::LocalSite {
             origin: origin.clone(),
             domain: domain.clone(),
@@ -960,6 +996,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn external_address_checks_the_running_site_before_publication() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "<html><head></head><body>Test</body></html>").unwrap();
+        let app = fixture_app(data.path(), Default::default());
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        for different in [true, false] {
+            let probe: Probe = Arc::new(move |_, expected| Box::pin(async move {
+                let local = format!("http://{address}");
+                let check = public_probe();
+                assert!(check(local.clone(), None).await);
+                check(local, if different { Some(Uuid::new_v4()) } else { expected }).await
+            }));
+            let progress = begin_with_probe(&app, Request {
+                mode: Mode::External, port: NonZeroU16::new(address.port()), lan_address: None,
+                language: None, public_origin: Some("https://proxy.test".into()),
+            }, probe).await.unwrap();
+            let result = started(progress).await;
+            let registry = app.registry.lock().await;
+            let saved = registry.sites.publication().unwrap();
+            if different {
+                let (_, Json(error)) = result.unwrap_err();
+                assert_eq!(error["reason"], "different-channel");
+                assert!(saved.is_none() && registry.local.is_none());
+            } else {
+                assert!(result.is_ok());
+                let domain = &registry.local.as_ref().unwrap().domain;
+                assert_eq!(domain.invitation_origin().as_deref(), Some("https://proxy.test"));
+                assert_eq!(saved.unwrap().public_origin, domain.invitation_origin());
+            }
+        }
+        app.launch.lock().await.take().unwrap().close().await;
+    }
+
+    #[tokio::test]
     async fn a_site_outlives_its_public_address() {
         use super::super::tunnel::stand_in;
         use std::{
@@ -979,7 +1052,7 @@ mod tests {
         let app = fixture_app(data.path(), stand_in::path(programs.path()));
         let checks = Arc::new(AtomicUsize::new(0));
         let asked = checks.clone();
-        let probe: Probe = Arc::new(move |_| {
+        let probe: Probe = Arc::new(move |_, _| {
             let reached = asked.fetch_add(1, Ordering::SeqCst) > 0;
             Box::pin(async move { reached })
         });

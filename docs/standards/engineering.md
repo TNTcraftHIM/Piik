@@ -86,6 +86,7 @@ authorization and media lifecycles.
 | Domain admission and signaling | Core `wire.rs` and `wire_images.rs`, Browser `src/client/channel/protocol.ts`; I/O dispatch in `crates/server/src/domain.rs` |
 | Room commands, confirmations and history | Core `host.rs`, `conversation.rs`, `history.rs` and storage adapters; Browser/Native deliver replies after the owned transaction commits |
 | Browser/App discovery and approval | `src/client/channel/app-link.ts`, shared discovery/picker schemas, Server `app.rs` and `app_sites.rs` |
+| Opening self-signed Piik sites | Server `app_tls.rs` and embedded WebViews follow [ADR-0021](../adr/0021-local-self-signed-https.md) |
 | Encoded capture/media | Native `capture`, `media` and `peer.rs`; platform producers retain their source clock and resource ownership |
 | Attended input | Core `input.rs`, Browser `channel/input.ts` and Native `input`; consent follows the current publication/page lease |
 | File and shared-media bytes | Core `attachment.rs`/`byte_delivery.rs`, Browser `byte-delivery.ts` with attachment/watch consumers, and Native `byte_delivery.rs` |

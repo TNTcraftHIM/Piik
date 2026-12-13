@@ -28,7 +28,7 @@ For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/trouble
 ## Modes
 
 Select **Start** to start with the default or saved setup, or select **Change
-settings** to choose **Public address** (**Automatic** or **Existing address**)
+settings** to choose **Public address** (**Automatic** or **Your own address**)
 or **Local network**, then select **Open Piik**. App remembers a successful
 setup. To return to a running channel, select **Continue**.
 
@@ -42,16 +42,13 @@ Use this mode when friends can reach your device on the same LAN or
 [virtual LAN](../../docs/guide/network.md#optional-a-virtual-lan).
 If several addresses appear, choose one on the network your friends use.
 
-Friends open the full HTTPS invitation on that address. On their first visit,
-compare the [local certificate fingerprint](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning)
-with **Local connection details** below **Continue** in the launcher (or
-**Certificate SHA-256** in a desktop terminal). Send friends the selected channel
-address or room link instead of a `localhost` address.
+Send friends the selected channel
+address or room link instead of a `localhost` address. If their browser shows a [certificate warning](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning), they can open the invitation in Piik App on Android or Windows.
 
 ### Public Address
 
 With **Automatic**, the packaged Cloudflare helper provides a temporary HTTPS
-address (choose **Existing address** if you already forward an HTTPS domain
+address (choose **Your own address** if you already forward an HTTPS domain
 from your own reverse proxy). Send the channel address or room link from the
 opened Piik page. Keep App running: stopping it ends access through that
 address. A later run may get a different temporary address, while the saved

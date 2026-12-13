@@ -53,7 +53,7 @@ export function ControlsPreview() {
   const [launchSites, setLaunchSites] = useState(["https://demo.piik.tv"]);
   const [startupSite, setStartupSite] = useState("");
   const [launchLan, setLaunchLan] = useState("192.0.2.10");
-  const [launchReady, setLaunchReady] = useState(() => new URLSearchParams(location.search).has("local-certificate"));
+  const [launchReady, setLaunchReady] = useState(() => new URLSearchParams(location.search).has("local-address"));
   const [policy, setPolicy] = useState<"open" | "private">("open");
   const [roomPassword, setRoomPassword] = useState(false);
   const [includeCredential, setIncludeCredential] = useState(true);
@@ -314,7 +314,7 @@ export function ControlsPreview() {
         <form className="lr-client-launch-panel" onSubmit={event => { event.preventDefault(); if (launchMode === "local") setLaunchReady(true); }}>
           <SiteStartControls mode={launchMode} onModeChange={setLaunchMode}
           target={launchReady ? "http://127.0.0.1:8787/" : undefined}
-          localCertificate={launchReady ? { origin: "https://192.0.2.10:8787", sha256Fingerprint: "A7C4308D16B2F99045E82C7B3F015E62D89F22C47A192601CE883AB5D0F749B6" } : undefined}
+          localOrigin={launchReady ? "https://192.0.2.10:8787" : undefined}
           onOpen={event => { event.preventDefault(); notify(); }}
           lan={{ selected: launchLan, onChange: setLaunchLan, addresses: [
             { address: "192.0.2.10", name: "Wi-Fi" },

@@ -35,31 +35,17 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
   return undefined;
 }
 
-export class SiteCertificateRequired extends Error {
-  constructor(readonly origin: string, readonly fingerprint: string) {
-    super("site_certificate_untrusted");
-  }
-}
-
-export function siteResponseError(result: { detail?: string; fingerprint?: string; origin?: string }): Error {
-  const { detail, origin, fingerprint } = result;
-  if (detail === "site_certificate_untrusted" && origin && fingerprint && /^[0-9A-F]{64}$/.test(fingerprint)) {
-    return new SiteCertificateRequired(origin, fingerprint);
-  }
-  return new Error(detail);
-}
-
-export async function openLauncherSite(url: string, certificate?: string, signal?: AbortSignal): Promise<void> {
+export async function openLauncherSite(url: string, signal?: AbortSignal): Promise<void> {
   const complete = debugOperation("launcher", "open");
   let status: number | undefined;
   try {
-    const response = await launcherPost("open", { url, certificate }, signal);
+    const response = await launcherPost("open", { url }, signal);
     signal?.throwIfAborted();
     status = response.status;
     debugEvent("launcher", "open-headers-received", { status });
     const result = await response.json();
     signal?.throwIfAborted();
-    if (!response.ok || typeof result.opened !== "boolean") throw siteResponseError(result);
+    if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
     if (!result.opened) location.assign(url);
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });
   } catch (error) {

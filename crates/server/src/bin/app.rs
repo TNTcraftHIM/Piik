@@ -124,7 +124,7 @@ async fn run(
     #[cfg(not(target_os = "macos"))]
     let ready = None;
     #[cfg(target_os = "macos")]
-    return piik_server::app::serve_with_quit_check(listener, config, stop, ready, quit_check).await;
+    return piik_server::app::serve_with_shell(listener, config, stop, ready, quit_check, Default::default()).await;
     #[cfg(not(target_os = "macos"))]
     serve(listener, config, stop, ready).await
 }

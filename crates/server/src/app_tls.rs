@@ -1,4 +1,4 @@
-//! An explicit exception for an HTTPS listener lasts only for this App run.
+//! The launcher, native channel and embedded page use the same verified HTTPS leaf.
 use rustls::{
     client::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -15,7 +15,7 @@ use std::{
 use url::Url;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Trust(Arc<Mutex<BTreeMap<String, Vec<CertificateDer<'static>>>>>);
+pub struct Trust(Arc<Mutex<BTreeMap<String, CertificateDer<'static>>>>);
 
 pub(crate) fn tls_host(url: &Url) -> Option<&str> {
     match url.scheme() {
@@ -33,39 +33,39 @@ pub(crate) fn fingerprint(cert: &CertificateDer<'_>) -> String {
 }
 
 impl Trust {
-    pub(crate) fn remember(&self, host: &str, cert: CertificateDer<'static>) {
-        let mut sites = self.0.lock().unwrap();
-        let leaves = sites.entry(host.into()).or_default();
-        if !leaves.contains(&cert) {
-            leaves.push(cert);
+    pub(crate) fn remember(&self, origin: &str, cert: CertificateDer<'static>) {
+        self.0.lock().unwrap().insert(origin.to_owned(), cert);
+    }
+
+    pub(crate) fn forget(&self, origin: &str) {
+        self.0.lock().unwrap().remove(origin);
+    }
+
+    pub fn matches(&self, url: &str, leaf: &[u8]) -> bool {
+        let Ok(mut url) = Url::parse(url) else { return false; };
+        if url.scheme() == "wss" && url.set_scheme("https").is_err() {
+            return false;
         }
+        url.scheme() == "https" && self.contains(&url.origin().ascii_serialization(), leaf)
     }
 
-    #[cfg(all(target_os = "windows", feature = "capture"))]
-    pub(crate) fn knows_host(&self, host: &str) -> bool {
-        self.0.lock().unwrap().contains_key(host)
-    }
-
-    pub(crate) fn contains(&self, host: &str, cert: &CertificateDer<'_>) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .get(host)
-            .is_some_and(|certs| certs.contains(cert))
+    pub(crate) fn contains(&self, origin: &str, leaf: &[u8]) -> bool {
+        self.0.lock().unwrap().get(origin).is_some_and(|saved| saved.as_ref() == leaf)
     }
 
     pub(crate) fn config(
         &self,
-        host: &str,
+        target: &Url,
         attempt: Option<Attempt>,
     ) -> anyhow::Result<ClientConfig> {
+        let host = tls_host(target).ok_or_else(|| anyhow::anyhow!("Missing TLS host"))?;
         let (provider, platform) = platform_verifier()?;
         Ok(ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(Verifier {
                 trust: self.clone(),
-                host: host.into(),
+                origin: target.origin().ascii_serialization(),
                 name: ServerName::try_from(host.to_owned())?,
                 attempt,
                 platform,
@@ -94,15 +94,18 @@ fn platform_verifier() -> anyhow::Result<(Arc<CryptoProvider>, Arc<dyn ServerCer
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Attempt {
-    pub(crate) confirmation: Option<String>,
-    pub(crate) observed: Arc<Mutex<Option<CertificateDer<'static>>>>,
+pub(crate) struct Attempt(Arc<Mutex<Option<CertificateDer<'static>>>>);
+
+impl Attempt {
+    pub(crate) fn take(&self) -> Option<CertificateDer<'static>> {
+        self.0.lock().unwrap().take()
+    }
 }
 
 #[derive(Debug)]
 struct Verifier {
     trust: Trust,
-    host: String,
+    origin: String,
     name: ServerName<'static>,
     attempt: Option<Attempt>,
     platform: Arc<dyn ServerCertVerifier>,
@@ -139,14 +142,12 @@ impl ServerCertVerifier for Verifier {
                 .build()
                 .map_err(|error| Error::General(error.to_string()))?;
         let checked = verifier.verify_server_cert(cert, &[], name, ocsp, now)?;
-        if self.trust.contains(&self.host, cert) {
+        if let Some(attempt) = &self.attempt {
+            *attempt.0.lock().unwrap() = Some(cert.clone().into_owned());
             return Ok(checked);
         }
-        if let Some(attempt) = &self.attempt {
-            *attempt.observed.lock().unwrap() = Some(cert.clone().into_owned());
-            if attempt.confirmation.as_deref() == Some(fingerprint(cert).as_str()) {
-                return Ok(checked);
-            }
+        if self.trust.contains(&self.origin, cert.as_ref()) {
+            return Ok(checked);
         }
         strict
     }
@@ -183,8 +184,8 @@ mod tests {
     #[test]
     fn cached_platform_verifier_builds_repeatable_tls_configs() {
         let trust = Trust::default();
-        assert!(trust.config("example.com", None).is_ok());
-        assert!(trust.config("127.0.0.1", Some(Attempt::default())).is_ok());
+        assert!(trust.config(&Url::parse("https://example.com").unwrap(), None).is_ok());
+        assert!(trust.config(&Url::parse("https://127.0.0.1").unwrap(), Some(Attempt::default())).is_ok());
         let (_, first) = platform_verifier().unwrap();
         let (_, second) = platform_verifier().unwrap();
         assert!(Arc::ptr_eq(&first, &second));

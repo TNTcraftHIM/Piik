@@ -386,7 +386,7 @@ fn worker_finishes_after_headless_close() -> Result<()> {
         ice_servers: vec![],
     };
     let mut events = EventLoopBuilder::with_user_event().with_any_thread(true).build();
-    let mut core = Core::start(config, Some(0), events.create_proxy(), false)?;
+    let mut core = Core::start(config, Some(0), events.create_proxy(), false, Default::default())?;
     let mut ready = false;
     let mut finished = false;
     events.run_return(|event, _, flow| {
@@ -475,6 +475,7 @@ impl Core {
         port: Option<u16>,
         events: EventLoopProxy<ServiceEvent>,
         has_window: bool,
+        site_trust: app::SiteTrust,
     ) -> Result<Self> {
         let (stop, stopped) = oneshot::channel();
         let quit = app::QuitCheck::default();
@@ -489,7 +490,7 @@ impl Core {
                     let (ready, entry) = oneshot::channel();
                     let service = app::serve_owned(listener, config, async {
                         tokio::select! { _ = stopped => {}, _ = signal => {} }
-                    }, Some(ready), has_window.then_some(worker_quit));
+                    }, Some(ready), has_window.then_some(worker_quit), site_trust);
                     let service = async {
                         tokio::pin!(service);
                         tokio::select! {
@@ -1057,16 +1058,14 @@ fn install_site_trust(view: &WebView, trust: crate::app_tls::Trust) -> Result<()
                 let Some(args) = args else { return Ok(()); };
                 let mut uri = windows_core::PWSTR::null();
                 args.RequestUri(&mut uri)?;
-                let Ok(url) = url::Url::parse(&webview2_com::take_pwstr(uri)) else { return Ok(()); };
-                let Some(host) = crate::app_tls::tls_host(&url) else { return Ok(()); };
-                if !trust.knows_host(host) { return Ok(()); }
+                let url = webview2_com::take_pwstr(uri);
                 let mut status = Default::default();
                 args.ErrorStatus(&mut status)?;
                 if status == COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID {
                     let mut pem = windows_core::PWSTR::null();
                     args.ServerCertificate()?.ToPemEncoding(&mut pem)?;
                     let pem = webview2_com::take_pwstr(pem);
-                    if CertificateDer::from_pem_slice(pem.as_bytes()).is_ok_and(|cert| trust.contains(host, &cert)) {
+                    if CertificateDer::from_pem_slice(pem.as_bytes()).is_ok_and(|cert| trust.matches(&url, cert.as_ref())) {
                         return args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW);
                     }
                 }
@@ -1412,13 +1411,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     });
     let navigation = events.create_proxy();
     config.window_navigation = window.as_ref().map(|_| {
-        let mut owner = app::WindowNavigation::new(move |url, local, reply| {
+        app::WindowNavigation::new(move |url, local, reply| {
             navigation.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
                 Some((url, local, reply)),
             )))).is_ok()
-        });
-        owner.trust = site_trust;
-        owner
+        })
     });
     let page_events = events.create_proxy();
     config.page_player = window.as_ref().map(|_| {
@@ -1430,7 +1427,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 .is_ok()
         }) as crate::app::page::Dispatcher
     });
-    let mut core = Core::start(config, port, events.create_proxy(), window.is_some())?;
+    let mut core = Core::start(config, port, events.create_proxy(), window.is_some(), site_trust)?;
     let mut result = Ok(());
     let mut language = Language::En;
     let mut theme = Theme::Light;

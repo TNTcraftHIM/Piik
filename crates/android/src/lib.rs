@@ -3,7 +3,7 @@ use anyhow::{anyhow, Context, Result};
 use jni::{
     errors::ThrowRuntimeExAndDefault,
     jni_mangle, jni_sig, jni_str,
-    objects::{JClass, JObject, JString},
+    objects::{JByteArray, JClass, JObject, JString},
     refs::Global,
     sys::{jboolean, jint, jlong},
     Env, EnvUnowned,
@@ -25,6 +25,7 @@ static CONTEXT: OnceLock<Global<JObject<'static>>> = OnceLock::new();
 
 struct Runtime {
     entry: String,
+    trust: app::SiteTrust,
     stop: oneshot::Sender<()>,
     thread: JoinHandle<Result<()>>,
 }
@@ -154,6 +155,8 @@ pub fn nativeStart<'local>(
                     "App frontend is missing"
                 );
                 let callback = env.new_global_ref(owner)?;
+                let trust = app::SiteTrust::default();
+                let shell_trust = trust.clone();
                 let (ready, started) = oneshot::channel();
                 let (stop, stopped) = oneshot::channel();
                 let thread =
@@ -167,13 +170,15 @@ pub fn nativeStart<'local>(
                                     .build()?
                                     .block_on(async {
                                         let listener = app::listen(None).await?;
-                                        app::serve(
+                                        app::serve_with_shell(
                                             listener,
                                             config,
                                             async {
                                                 let _ = stopped.await;
                                             },
                                             Some(ready),
+                                            None,
+                                            shell_trust,
                                         )
                                         .await
                                     })
@@ -211,11 +216,30 @@ pub fn nativeStart<'local>(
                 };
                 Ok(Box::into_raw(Box::new(Runtime {
                     entry,
+                    trust,
                     stop,
                     thread,
                 })) as jlong)
             })();
             java_result(env, result)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[jni_mangle("tv.piik.android.NativeRuntime")]
+pub fn nativeMatchesSiteCertificate<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    url: JString<'local>,
+    leaf: JByteArray<'local>,
+) -> jboolean {
+    unowned
+        .with_env(|env| -> jni::errors::Result<jboolean> {
+            // NativeRuntime serializes this call with close and rejects retired handles.
+            let runtime = unsafe { &*(handle as *const Runtime) };
+            let url = url.mutf8_chars(env)?.to_string();
+            Ok(runtime.trust.matches(&url, &env.convert_byte_array(&leaf)?))
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
