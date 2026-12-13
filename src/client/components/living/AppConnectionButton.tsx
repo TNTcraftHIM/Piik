@@ -343,7 +343,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       }} disabled={!available}>
       <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : "window"}
         size={16} className={busy ? "lr-spin" : undefined} />
-      <span className="lr-cap">{ready || inApp ? "App" : action}</span>
+      <span className="lr-cap">{ready || (inApp && !approval) ? "App" : action}</span>
     </button>
   </Tooltip>
     {ready && managementURL && !inApp && <Tooltip text={t("client.sites.title")} place="below">
