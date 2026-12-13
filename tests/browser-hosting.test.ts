@@ -33,6 +33,52 @@ test("hosts released by an ended session finish closing before the next session 
   expect(request).toHaveBeenLastCalledWith({ type: "host_register", installation: reopened.installation, room, resumeBinding: undefined });
 });
 
+test.each(["request_timeout", "disconnected", "forbidden", "released"])("an unlisted reservation survives %s until its first listing", async code => {
+  const room = { id: "new", creatorId: "self" };
+  const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room,
+    bind: vi.fn(async () => {}), dispatch: vi.fn(async () => ({})), close: vi.fn(async () => {}) };
+  const state = { channel: { id: "site", hostingMode: "lightweight", rooms: [] } } as unknown as NonNullable<ChannelView["state"]>;
+  const request = vi.fn<HostingSession["request"]>().mockRejectedValueOnce(new Error(code === "released" ? "disconnected" : code)).mockResolvedValue(undefined);
+  const write = vi.fn();
+  let socket = {} as WebSocket;
+  const owner = new BrowserHosting({
+    view: () => ({ state, self: { id: "self" }, sessionId: "session" }) as ChannelView,
+    socket: () => socket, request, write, report: vi.fn(), restoreChanged: vi.fn(), failures: vi.fn(),
+  });
+  vi.stubGlobal("indexedDB", {});
+  const openExisting = vi.fn();
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => [room.id, "deleted"], openExisting,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  try {
+    await expect(owner.register(room.id, host as never, () => {})).rejects.toThrow(code === "released" ? "disconnected" : code);
+    if (code === "released" || code === "forbidden") {
+      if (code === "released") owner.release();
+      await owner.restore("replacement", () => true);
+      expect(host.close).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledOnce();
+      expect(openExisting).not.toHaveBeenCalled();
+      return;
+    }
+    if (code === "disconnected") socket = {} as WebSocket;
+    owner.update(state);
+    if (code === "disconnected") await owner.restore("session", () => true);
+    expect(request).toHaveBeenCalledTimes(code === "disconnected" ? 2 : 1);
+    owner.bound(room.id, "binding");
+    owner.input(room.id, { hostSessionId: "session", bindingId: "binding" });
+    await Promise.resolve();
+    expect(host.bind).toHaveBeenCalledWith("binding");
+    expect(write).toHaveBeenCalledWith({ type: "host_output", roomId: room.id, output: {} });
+
+    owner.update({ ...state, channel: { ...state.channel, rooms: [room] } } as unknown as typeof state);
+    owner.update(state);
+    expect(host.close).toHaveBeenCalledOnce();
+    await owner.restore("session", () => true);
+    expect(openExisting).not.toHaveBeenCalled();
+    expect(owner.host(room.id)).toBeUndefined();
+  } finally { owner.release(); }
+});
+
 test.each(["request_timeout", "unknown_outcome", "disconnected"])("restoring sibling rooms after %s", async code => {
   const writers = ["first", "second"].map(roomId => ({ roomId, installation: crypto.randomUUID(),
     summary: () => ({ id: roomId, creatorId: "self" }), bind: vi.fn(async () => {}), close: vi.fn(async () => {}) }));

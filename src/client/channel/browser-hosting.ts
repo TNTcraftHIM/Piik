@@ -125,7 +125,9 @@ export class BrowserHosting {
   /** Follows an authority snapshot: a room the directory no longer lists is no longer hosted or reported here. */
   update(state: ChannelSnapshot): void {
     const listed = (id: string) => state.channel.rooms.some(room => room.id === id);
-    for (const [id, hosted] of this.rooms) if (!listed(id) && !hosted.awaitingListing) {
+    for (const [id, hosted] of this.rooms) {
+      if (listed(id)) { hosted.awaitingListing = false; continue; }
+      if (hosted.awaitingListing) continue;
       this.rooms.delete(id);
       this.retire(hosted.host);
     }
@@ -190,7 +192,9 @@ export class BrowserHosting {
     for (const id of retained) {
       if (!current()) return;
       if (id === skipRoom) continue;
-      if (!this.session.view().state?.channel.rooms.some(room => room.id === id && room.creatorId === self.id)) continue;
+      const listed = this.session.view().state?.channel.rooms.find(room => room.id === id);
+      // Only a writer retained across this session's reconnect can own an unlisted reservation.
+      if (listed ? listed.creatorId !== self.id : !this.rooms.get(id)?.awaitingListing) continue;
       try { await this.restoreRoom(id, storage, self.id, current); }
       catch (error) {
         // A late host_bound can still reach this writer while its siblings recover.
@@ -244,7 +248,7 @@ export class BrowserHosting {
       await this.session.request({ type: "host_register", installation: hosted.host.installation, room, resumeBinding: hosted.bindingId });
     } catch (error) {
       debugError("storage", "room-register-failed", error, { backend: "indexeddb", roomId: room.id });
-      if (!(error instanceof Error) || !["room_not_in_domain", "room_already_hosted", "room_creation_restricted", "room_installation_mismatch"].includes(error.message)) throw error;
+      if (!(error instanceof Error) || !["forbidden", "room_not_in_domain", "room_already_hosted", "room_creation_restricted", "room_installation_mismatch"].includes(error.message)) throw error;
       if (this.rooms.get(room.id) === hosted && this.session.socket() === socket) {
         this.rooms.delete(room.id);
         if (error.message === "room_installation_mismatch") this.fail(room.id, "installation_mismatch");
@@ -264,13 +268,20 @@ export class BrowserHosting {
     this.rooms.set(roomId, hosted);
     if (replaced) this.retire(replaced.host);
     this.fail(roomId);
-    try {
-      const summary = await host.summary();
-      current();
-      if (this.rooms.get(roomId) !== hosted) throw new Error("disconnected");
-      const refused = await this.requestRegistration(summary, hosted);
-      if (refused) throw refused;
-    } finally { hosted.awaitingListing = false; }
+    const socket = this.session.socket();
+    let summary: RoomSummary;
+    try { summary = await host.summary(); }
+    catch (error) {
+      if (this.rooms.get(roomId) === hosted && this.session.socket() === socket) {
+        this.rooms.delete(roomId);
+        this.retire(host);
+      }
+      throw error;
+    }
+    current();
+    if (this.rooms.get(roomId) !== hosted) throw new Error("disconnected");
+    const refused = await this.requestRegistration(summary, hosted);
+    if (refused) throw refused;
   }
 
   /** Keeps this room's host serving until `commit` replaces its durable writer, then retires it unless it already left. */
