@@ -1126,15 +1126,10 @@ impl Channel {
             .get(id)
             .map(|room| room.summary().creator_id)
             .or_else(|| self.pending_room_deletions.get(id).copied());
-        let owner = member.user_id == self.identity.owner_id;
-        if creator.is_none() && !(owner && self.restorable_rooms.contains_key(id)) {
+        if creator.is_none() && !(self.manages_site(member.user_id) && self.restorable_rooms.contains_key(id)) {
             return Err("room_not_in_domain");
         }
-        if creator == Some(member.user_id) || owner {
-            Ok(())
-        } else {
-            Err("forbidden")
-        }
+        self.removal(member, creator).map(|_| ()).ok_or("forbidden")
     }
 
     pub(crate) fn room_online(&self, id: &str) -> bool {
@@ -2232,24 +2227,26 @@ impl Channel {
         })
     }
 
-    /// The site's own name on a row, by the removal command's check.
-    fn removal(&self, session: Uuid, id: &str) -> Option<Permission> {
-        self.can_remove_room(session, id).is_ok().then_some(Permission::Remove)
+    /// A removed room that can be restored has no current creator grant.
+    fn removal(&self, member: crate::identity::Member, creator: Option<Uuid>) -> Option<Permission> {
+        (self.manages_site(member.user_id) || creator == Some(member.user_id)).then_some(Permission::Remove)
     }
 
     /// Every binding the removal command would accept from this viewer and no row
     /// shows them: its identifier, and the name and icon where the site holds a summary.
-    fn removable_rooms(&self, session: Uuid, rows: &[Room]) -> Vec<RemovableRoom> {
-        let summarized = self.remote.iter().filter(|(_, room)| !room.is_reserved())
+    fn removable_rooms(&self, member: crate::identity::Member, rows: &[Room]) -> Vec<RemovableRoom> {
+        // Use the creator already in hand. Looking up the session, user and room
+        // again for every directory entry multiplies the cost of every broadcast.
+        let summarized = self.remote.iter()
+            .filter(|(_, room)| !room.is_reserved() && self.removal(member, Some(room.summary().creator_id)).is_some())
             .map(|(id, room)| (id, Some(room.listed_summary())));
-        let identified = self
-            .restorable_rooms
-            .keys()
-            .chain(self.pending_room_deletions.keys())
-            .map(|id| (id, None));
+        let restorable = self.removal(member, None).into_iter().flat_map(|_| self.restorable_rooms.keys());
+        let pending = self.pending_room_deletions.iter().filter_map(|(id, creator)|
+            self.removal(member, Some(*creator)).map(|_| id));
+        let listed: BTreeSet<_> = rows.iter().map(|row| &row.id).collect();
         summarized
-            .chain(identified)
-            .filter(|(id, _)| !rows.iter().any(|row| &row.id == *id) && self.can_remove_room(session, id).is_ok())
+            .chain(restorable.chain(pending).map(|id| (id, None)))
+            .filter(|(id, _)| !listed.contains(id))
             .map(|(id, summary)| RemovableRoom {
                 id: id.clone(),
                 name: summary.map(|summary| summary.name.clone()),
@@ -2263,7 +2260,7 @@ impl Channel {
         let rooms = self.snapshot_member(session_id).into_iter().flat_map(|member| {
             self.directory_rooms(member).filter_map(move |room| {
                 let mut row = room.conversation_snapshot(member, session_id, Self::host_online(&self.identity, room))?;
-                row.can.extend(self.removal(session_id, &row.id));
+                row.can.extend(self.removal(member, Some(room.summary().creator_id)));
                 Some(row)
             })
         }).collect();
@@ -2328,7 +2325,7 @@ impl Channel {
                 if let Some(mut snapshot) =
                     room.snapshot(member, session_id, Self::host_online(&self.identity, room))
                 {
-                    snapshot.room.can.extend(self.removal(session_id, &snapshot.room.id));
+                    snapshot.room.can.extend(self.removal(member, Some(room.summary().creator_id)));
                     if let Some((binding, projection)) =
                         room.projected_binding().filter(|_| snapshot.room.reads())
                     {
@@ -2411,7 +2408,7 @@ impl Channel {
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,
                 can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
-                removable_rooms: member.map_or_else(Vec::new, |_| self.removable_rooms(session_id, &rooms)),
+                removable_rooms: member.map_or_else(Vec::new, |m| self.removable_rooms(m, &rooms)),
                 managed_room_ids: if member.is_some_and(|member| self.manages_site(member.user_id)) {
                     self.remote
                         .keys()
