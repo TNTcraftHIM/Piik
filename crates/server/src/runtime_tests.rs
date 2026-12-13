@@ -4424,6 +4424,24 @@ fn matching_broadcasts_share_bytes_but_charge_each_writer_until_flush() {
     assert_eq!((remaining(first.id), remaining(second.id)), (charged, charged));
     drop(a);
     assert_eq!((remaining(first.id), remaining(second.id)), (PENDING_BYTES, charged));
+
+    // Equal length alone must never make two recipients see the same session.
+    let visible = |id| Event::ConversationState {
+        state: piik_core::wire::ConversationSnapshot {
+            channel: piik_core::wire::ConversationChannelInfo { hosting_mode: HostingMode::Lightweight, rooms: vec![] },
+            sessions: vec![piik_core::wire::ConversationSession { id, version: PRODUCT_VERSION }],
+        },
+    };
+    hub.apply(Effects {
+        events: vec![(first.id, visible(first.session)), (second.id, visible(second.session))],
+        ..Effects::default()
+    });
+    let a = first.events.try_recv().unwrap();
+    let b = second.events.try_recv().unwrap();
+    assert_eq!(a.frames[0].0.len(), b.frames[0].0.len());
+    for (batch, session) in [(a, first.session), (b, second.session)] {
+        assert_eq!(batch.frames[0].0.as_str(), serde_json::to_string(&visible(session)).unwrap());
+    }
 }
 
 #[test]
