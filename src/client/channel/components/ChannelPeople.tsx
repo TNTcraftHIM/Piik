@@ -93,11 +93,13 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   }, [active, rendered]);
   const users = rendered ? state?.users : undefined;
   const listedUsers = useMemo(() => users?.filter(user => !user.unlisted), [users]);
-  const directory = useProfileDirectory(channel.queryProfiles, query, active ? listedUsers : undefined);
+  // Scoped presence already includes every listed member, including offline grants.
+  const lookup = listedUsers && listedUsers.length === state?.channel.userCount ? null : query;
+  const directory = useProfileDirectory(channel.queryProfiles, lookup, active && lookup ? listedUsers : undefined);
+  const loadAvatars = active && connected && (!lookup || directory.next !== undefined || directory.failed);
   useEffect(() => {
-    if (!active || !connected) return;
-    if (directory.next === undefined) void directory.load();
-  }, [active, query, connected]);
+    if (active && connected && lookup && directory.next === undefined) void directory.load();
+  }, [active, lookup, connected]);
   return <aside ref={panel} id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
     <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
       <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
@@ -106,13 +108,13 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
       if (active) scrollTop.current = event.currentTarget.scrollTop;
     }}>
       {notice}
-      {listedUsers && <PeopleRows channel={channel} roomId={roomId} active={active} listed={listedUsers} directory={directory} />}
+      {listedUsers && <PeopleRows channel={channel} roomId={roomId} loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
     </div>
   </aside>;
 });
 
-function PeopleRows({ channel, roomId, active, listed, directory }: {
-  channel: ChannelController; roomId: string; active: boolean;
+function PeopleRows({ channel, roomId, loadAvatars, listed, directory }: {
+  channel: ChannelController; roomId: string; loadAvatars: boolean;
   listed: readonly ChannelUserSummary[]; directory: ReturnType<typeof useProfileDirectory>;
 }) {
   const { t } = useCopy();
@@ -129,8 +131,7 @@ function PeopleRows({ channel, roomId, active, listed, directory }: {
   ];
   const summaries = useMemo(() => new Map(state?.users.map(user => [user.id, user])), [state?.users]);
   const ids = useMemo(() => [...new Set([...listed.map(user => user.id), ...directory.ids])], [listed, directory.ids]);
-  useProfileAvatars(active && connected && (directory.next !== undefined || failed) ? ids : undefined,
-    channel.profiles, channel.loadProfiles);
+  useProfileAvatars(loadAvatars ? ids : undefined, channel.profiles, channel.loadProfiles);
   // A new identity can sort before the last cursor while the panel is closed.
   const missingAfterLastPage = directory.next === null && ids.length < (state?.channel.userCount ?? 0);
   for (const id of ids) {
