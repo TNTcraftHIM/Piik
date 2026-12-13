@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { documentBody, documentLink, pages } from "../site/docs/pages.mjs";
+import {
+  pageHtmlUrl,
+  pageMarkdownUrl,
+  renderLlmsBundle,
+  renderLlmsIndex,
+  renderMarkdownDocument,
+  renderRobots,
+  renderSitemap,
+} from "../site/docs/agent-docs.mjs";
 import { githubSlug } from "../scripts/markdown-slug.mjs";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -95,5 +104,48 @@ describe("reader documentation publication", () => {
     for (const href of ["?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {
       expect(documentLink(href, guide)).toBe(href);
     }
+  });
+
+  it("generates llms.txt, language bundles, clean Markdown mirrors, sitemap.xml and robots.txt from pages.mjs", () => {
+    const readSource = (page: (typeof pages)[number]) =>
+      readFileSync(new URL("../" + page.source, import.meta.url), "utf8");
+    const index = renderLlmsIndex(pages);
+    expect(index).toContain("https://piik.tv/llms-full.txt");
+    expect(index).toContain("https://piik.tv/llms-zh.txt");
+    for (const page of pages) {
+      expect(index).toContain(pageMarkdownUrl(page));
+      expect(index).toContain(pageHtmlUrl(page));
+    }
+
+    const enBundle = renderLlmsBundle(pages, readSource, { chinese: false });
+    const zhBundle = renderLlmsBundle(pages, readSource, { chinese: true });
+    expect(enBundle).toContain("Source: https://piik.tv/docs/troubleshooting.html");
+    expect(zhBundle).toContain("来源：https://piik.tv/docs/zh/troubleshooting.html");
+    for (const bundle of [enBundle, zhBundle]) {
+      expect(bundle).not.toMatch(/\]\(\.\.?\//);
+      expect(bundle).not.toContain('<section class="help-actions">');
+      expect(bundle).not.toContain("<HelpSearch />");
+      expect(bundle).not.toContain("layout: page");
+    }
+
+    const samplePage = pages.find((page) => page.path === "zh/getting-started.md")!;
+    const rewritten = renderMarkdownDocument(
+      "# 入门\n\n[English](./getting-started.md) · 简体中文\n\n查看[排查](./troubleshooting.zh-CN.md#app-提示-unsupported_storage_version)、[`package.json`](../../package.json) 与 `[代码](./keep-me.md)`。\n\n```md\n[示例](./keep-fence.md)\n```\n",
+      samplePage,
+    );
+    expect(rewritten).not.toContain("[English](./getting-started.md)");
+    expect(rewritten).toContain("(https://piik.tv/docs/zh/troubleshooting.html#unsupported-storage-version)");
+    expect(rewritten).toContain("[`package.json`](https://github.com/TNTcraftHIM/Piik/blob/main/package.json)");
+    expect(rewritten).toContain("`[代码](./keep-me.md)`");
+    expect(rewritten).toContain("[示例](./keep-fence.md)");
+
+    const sitemap = renderSitemap(pages);
+    expect(sitemap).toContain("<loc>https://piik.tv/</loc>");
+    expect(sitemap).toContain("<loc>https://piik.tv/docs/</loc>");
+    expect(sitemap).toContain("<loc>https://piik.tv/docs/zh/</loc>");
+    expect(sitemap).toContain("<loc>https://piik.tv/docs/zh/troubleshooting.html</loc>");
+
+    const robots = renderRobots();
+    expect(robots).toContain("Sitemap: https://piik.tv/sitemap.xml");
   });
 });

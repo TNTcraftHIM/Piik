@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { tsImport } from "tsx/esm/api";
 import { buildDocumentation } from "../site/docs/build.mjs";
+import { writeAgentSiteFiles } from "../site/docs/agent-docs.mjs";
 import { buildFilmControls } from "./build-film-controls.mjs";
 
 const source = new URL("../site/", import.meta.url);
@@ -136,4 +137,5 @@ for (const [page, base] of [
   await writeFile(location, html);
 }
 await buildDocumentation();
+await writeAgentSiteFiles(output);
 console.log("Website built in build/site (selected film F-main).");
