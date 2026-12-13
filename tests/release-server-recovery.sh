@@ -125,6 +125,58 @@ old_release="$release_root/old"
 release="$release_root/$release_id"
 stage=''
 mkdir -p "$old_release"
+(
+  mkdir -p "$old_release/web/assets"
+  printf '<script src="/assets/index-old.js"></script>' > "$old_release/web/index.html"
+  touch "$old_release/web/assets/index-old.js"
+  curl() { return 28; }
+  source <(sed -n '/^old_asset=/,/^test -f .*old_asset/p' "$release_script")
+  test "$old_asset" = assets/index-old.js
+)
+
+for mode in clean timeout alive tracked failed stop_error warning journal_error; do
+  if [ "$mode" = alive ] && [ ! -d "/proc/$$" ]; then continue; fi
+  set +e
+  (
+    set -e
+    old_pid=999999999
+    state=failed
+    cutover_since=before
+    case "$mode" in
+      clean) state=inactive ;;
+      alive) old_pid=$$ ;;
+    esac
+    systemctl() {
+      case "$1" in
+        stop) test "$mode" != stop_error ;;
+        reset-failed) state=inactive ;;
+        show)
+          case "$4" in
+            ActiveState) echo "$state" ;;
+            Result) if [ "$mode" = failed ]; then echo signal; else echo timeout; fi ;;
+            MainPID) if [ "$mode" = tracked ]; then echo 42; else echo 0; fi ;;
+          esac ;;
+      esac
+    }
+    journalctl() {
+      if [ "$mode" = warning ]; then echo 'new unit warning'; fi
+      test "$mode" != journal_error
+    }
+    source <(sed -n '/^systemctl stop piik3.service$/,/^test .*stop_state.*inactive$/p' "$release_script")
+    source <(sed -n '/^warnings=/,/^test -z .*warnings/p' "$release_script")
+  ) 2>"$test_root/stop-log"
+  code=$?
+  set -e
+  case "$mode" in
+    clean)
+      test "$code" -eq 0
+      test ! -s "$test_root/stop-log" ;;
+    timeout)
+      test "$code" -eq 0
+      grep -q 'prior_stop=timeout' "$test_root/stop-log" ;;
+    *) test "$code" -ne 0 ;;
+  esac
+done
 
 systemctl_start_fails=0
 rm_release_fails=0
