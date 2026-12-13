@@ -124,7 +124,8 @@ export function Tooltip({
   // long-press from a mouse right-click without reading vendor event fields.
   const touchGesture = useRef(false);
   const hasContent = content !== undefined && content !== null && content !== false;
-  const enabled = !disabled && (kind !== undefined || text !== undefined || hasContent || overflowing);
+  const hasHint = kind !== undefined || text !== undefined || hasContent;
+  const enabled = !disabled && (hasHint || overflowing);
   const caption = [overflowing ? overflow?.text : undefined, text].filter(Boolean).join("\n") || undefined;
   const interactionOpen = enabled && (hoverOpen || focusOpen || pressOpen);
   const trigger = isValidElement<{
@@ -148,8 +149,11 @@ export function Tooltip({
   const disabledTriggerLabel = disabledTrigger ? triggerLabel : undefined;
   const focusableWrap = enabled && (disabledTrigger || (overflowing && !kind && trigger?.type !== "button" && trigger?.type !== "select"));
 
+  // A button with its own hint needs the clipped name only while the panel is mounted.
+  // Overflow-only hints and focusable wrappers still need the measurement up front.
+  const measureOverflow = panelMounted || trigger?.type !== "button" || disabledTrigger || !hasHint;
   useLayoutEffect(() => {
-    const element = overflow ? wrapRef.current?.querySelector<HTMLElement>(overflow.selector) : null;
+    const element = overflow && measureOverflow ? wrapRef.current?.querySelector<HTMLElement>(overflow.selector) : null;
     const view = element?.ownerDocument.defaultView;
     if (!element || !overflow || !view) {
       setOverflowing(false);
@@ -185,7 +189,7 @@ export function Tooltip({
     // Font loading can change text overflow without changing the clipped box.
     void element.ownerDocument.fonts?.ready.then(measure);
     return () => { disposed = true; observer.disconnect(); view.cancelAnimationFrame(frame); };
-  }, [overflow?.selector, overflow?.text, trigger?.type, trigger?.key, ownerDocument]);
+  }, [overflow?.selector, overflow?.text, trigger?.type, trigger?.key, ownerDocument, measureOverflow]);
 
   useLayoutEffect(() => {
     // A hover/hold from the old window cannot pin guidance in the new one.
