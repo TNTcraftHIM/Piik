@@ -1,11 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { launcherReturn } from "../../native/activation";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
-import { Btn } from "../../components/living/primitives";
+import { BrandMark } from "../../components/living/BrandMark";
+import { ChoiceMenuItems } from "../../components/living/ChoiceMenu";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
+import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
@@ -13,12 +15,24 @@ import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog, Ch
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
+import { interfaceOptions } from "./ChannelInterfaceControl";
 import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
 
-/** Whoever the site lets manage it maintains its identity and hosted metadata. */
-export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false, onOverview, confirmLeave }: {
-  compact?: boolean; channel: ChannelController; onClosedOutcome?: ClosedFormOutcome; onOverview?(): void; confirmLeave?: boolean;
+/**
+ * The channel's place menu at the top left: the way to its rooms, this page's layout, its maintenance
+ * and the way back to the launcher. Whoever the site lets manage it maintains its identity and hosted metadata here.
+ */
+export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = false, brief = false, onOverview, confirmLeave, layout, onLayoutChange }: {
+  /** The page returns focus here when what it was on disappears. */
+  ref?: RefObject<HTMLButtonElement | null>;
+  channel: ChannelController; onClosedOutcome?: ClosedFormOutcome;
+  /** Touch-sized trigger. */
+  compact?: boolean;
+  /** Where the trigger is too narrow for the name, it keeps the mascot and chevron and the open menu names the channel. */
+  brief?: boolean;
+  onOverview(): void; confirmLeave?: boolean;
+  layout: RoomLayout; onLayoutChange(value: RoomLayout): void;
 }) {
   const { t } = useCopy();
   const current = channel.state?.channel ?? null;
@@ -58,25 +72,29 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false,
   const returnHome = launcherReturn();
   const [confirming, setConfirming] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const ownTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = ref ?? ownTrigger;
   const menu = useRef<HTMLDivElement>(null);
   const attach = useAnchoredPopover(trigger, menu, { align: "start", returnFocus: () => trigger.current });
   const dismiss = () => {
     menu.current?.hidePopover();
     trigger.current?.focus({ preventScroll: true });
   };
-  const identityContent = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></>;
+  const channelName = current?.name ?? "Piik";
+  const channelIdentity = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{channelName}</strong></>;
   return <>
-    <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}>
-      {onOverview ? <button ref={trigger} className={`lr-btn is-quiet c3-site-name-action ${compact ? "is-compact" : "is-dense"}`}
-        type="button" aria-haspopup="menu" aria-expanded={expanded} aria-controls={`${id}-menu`} popoverTarget={`${id}-menu`}
+    <Tooltip disabled={expanded} {...brief ? { text: channelName, place: "below", align: "start" } as const : { overflow: { text: channelName, selector: "strong" } }}>
+      <button ref={trigger} className={`lr-btn is-quiet c3-site-name-action ${compact ? "is-compact" : "is-dense"}${expanded ? " is-on" : ""}`}
+        type="button" aria-label={channelName} aria-haspopup="menu" aria-expanded={expanded} aria-controls={`${id}-menu`} popoverTarget={`${id}-menu`}
         onKeyDown={event => {
           if (event.key === "ArrowDown") { event.preventDefault(); menu.current?.showPopover(); }
-        }}>{identityContent}<Glyph name="chevron" size={16} /></button>
-        : compact && manages ? <button type="button" className="lr-btn is-compact is-quiet c3-site-name-action" aria-label={`${current?.name ?? "Piik"} · ${title}`}
-        aria-haspopup="dialog" aria-expanded={open} onClick={openSettings}>{identityContent}</button> : <span className="c3-site-name-readonly">{identityContent}</span>}
+        }}>
+        <BrandMark size={30} motion="once" />
+        {!brief && <span className="c3-site-name">{channelIdentity}</span>}
+        <Glyph name="chevron" size={16} />
+      </button>
     </Tooltip>
-    {onOverview && <div ref={attach} id={`${id}-menu`} role="menu" aria-label={current?.name} popover="auto"
+    <div ref={attach} id={`${id}-menu`} role="menu" aria-label={channelName} popover="auto"
       className="lr-menu c3-channel-menu" onToggle={event => {
         if (event.target !== event.currentTarget) return;
         const shown = event.newState === "open";
@@ -88,19 +106,33 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false,
         if (event.key === "Tab") dismiss();
         else navigateMenu(event);
       }}>
+      {/* The menu's accessible name already says this; the line restores what a brief trigger leaves out. */}
+      {brief && <><div className="c3-channel-menu-heading" aria-hidden="true">{channelIdentity}</div>
+        <div role="separator" className="lr-menu-separator" /></>}
       <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
-        onClick={() => { dismiss(); onOverview(); }}><Glyph name="couch" size={18} />{t("channel.previewPage.roomsOverview")}</button>
-      {manages && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
-        onClick={() => { dismiss(); openSettings(); }}><Glyph name="sliders" size={18} />{title}</button>}
-      {returnHome && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
-        onClick={() => { dismiss(); if (confirmLeave) setConfirming(true); else returnHome(); }}>
-        <Glyph name="arrowLeft" size={18} />{t("client.bookmarks.returnLauncher")}</button>}
-    </div>}
+        aria-label={t("channel.previewPage.roomsOverview")} aria-describedby={`${id}-overview`}
+        onClick={() => { dismiss(); onOverview(); }}><Glyph name="couch" size={18} />
+        <span><span className="lr-choice-menu-label">{t("channel.previewPage.roomsOverview")}</span>
+          <small className="lr-menu-description" id={`${id}-overview`}>{t("channel.previewPage.roomsOnThisSite")}</small></span></button>
+      <div role="separator" className="lr-menu-separator" />
+      <div role="group" aria-labelledby={`${id}-layout`} className="c3-channel-menu-group">
+        <span id={`${id}-layout`} className="c3-channel-menu-group-label">{t("channel.interfaceControl.interface")}</span>
+        <ChoiceMenuItems id={`${id}-layout`} value={layout} options={interfaceOptions(t)}
+          onChoose={value => { dismiss(); onLayoutChange(value); }} />
+      </div>
+      {manages && <><div role="separator" className="lr-menu-separator" />
+        <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
+          onClick={() => { dismiss(); openSettings(); }}><Glyph name="sliders" size={18} /><span className="lr-choice-menu-label">{title}</span></button></>}
+      {returnHome && <><div role="separator" className="lr-menu-separator" />
+        <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
+          aria-label={t("client.bookmarks.returnLauncher")} aria-describedby={`${id}-launcher`}
+          onClick={() => { dismiss(); if (confirmLeave) setConfirming(true); else returnHome(); }}><Glyph name="arrowLeft" size={18} />
+          <span><span className="lr-choice-menu-label">{t("client.bookmarks.returnLauncher")}</span>
+            <small className="lr-menu-description" id={`${id}-launcher`}>{t("client.bookmarks.returnLauncherHint")}</small></span></button></>}
+    </div>
     {confirming && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
       label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
       onClose={() => setConfirming(false)} onConfirm={returnHome} />}
-    {!onOverview && manages && !compact && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
-      onClick={openSettings} />}
     {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
       <div className="c3-settings-body">
         {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}

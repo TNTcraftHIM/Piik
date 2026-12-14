@@ -6,7 +6,7 @@ import { GuideLink } from "../components/GuideLink";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
-import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
+import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
 import { PawnSvg } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
@@ -38,7 +38,7 @@ import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
-import { ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
+import { ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
@@ -785,13 +785,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     title={{ text: listUnread ? `${t("channel.previewPage.roomList")} (${t("room.item.unread")})` : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
   const toggleRoomOrdering = () => {
-    if (!orderingRooms && !roomListExpanded) { focusRoomListOnOpen.current = true; toggleRoomList(); }
     setOrderingRooms(!orderingRooms);
     setDraggedRoom(null);
     setOrderAnnouncement("");
   };
-  const interfaceMenu = <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger}
-    order={self ? { editing: orderingRooms, disabled: !orderingRooms && !canOrderRooms, toggle: toggleRoomOrdering } : undefined} />;
   const roomHeading = <div className="c3-room-heading" inert={roomListScrim || undefined}>
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name">
@@ -804,8 +801,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
       {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
       {standingTools}
-      {state && overview && !roomListExpanded && (!offerLayout || rooms.length > 0) &&
-        interfaceMenu}
       {state && !overview && <>
         {!chatInBar && chatToggle}
         {!phone && <Btn id="c3-people-trigger" icon="users" cap="channel.people.users" capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
@@ -948,10 +943,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       data-companion={visibleCompanion}>
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
-          <SidebarHome ref={siteHome} compact={phone} label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")} />
-          <div className="c3-site-name"><ChannelSiteSettings compact={phone} channel={channel} onClosedOutcome={reportClosedOutcome}
-            onOverview={() => selectRoom("")} confirmLeave={hasVoiceIntent || activeScreens.length > 0 || activeWatches.length > 0
-              || rooms.some(room => room.delivery?.hostSessionId === sessionId)} /></div>
+          <ChannelSiteSettings ref={siteHome} compact={phone} brief={roomListCompact} channel={channel} onClosedOutcome={reportClosedOutcome}
+            layout={layout} onLayoutChange={onLayoutChange} onOverview={() => selectRoom("")}
+            confirmLeave={hasVoiceIntent || activeScreens.length > 0 || activeWatches.length > 0
+              || rooms.some(room => room.delivery?.hostSessionId === sessionId)} />
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {!connected && phone && roomListOpen && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
@@ -998,7 +993,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           {!phone && !minimal && roomListToggle}
           <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
           {!roomListCompact && <div className="c3-room-list-actions">
-              {interfaceMenu}
+              {self && <Btn icon="grip" size={phone ? "compact" : "dense"} quiet textTooltip title="room.order.edit"
+                pressed={orderingRooms} disabled={!orderingRooms && !canOrderRooms} hintText={canOrderRooms ? undefined : "room.order.needTwo"}
+                onClick={toggleRoomOrdering} />}
               {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
               title={{ text: t("channel.previewPage.createRoom") }}
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}

@@ -492,10 +492,12 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
   const channel = { connection: "connected", pending: new Set(), updateDomain, setRoomCreationPolicy,
     state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary" } } } as unknown as ChannelController;
   const buttons = () => Array.from(container.getElementsByTagName("button"));
-  const tab = (label: string) => buttons().find(node => node.getAttribute("aria-label") === label);
+  const tab = (label: string) => buttons().find(node => node.getAttribute("role") === "tab" && node.getAttribute("aria-label") === label);
   try {
-    await act(() => root.render(createElement(ChannelSiteSettings, { channel })));
-    await act(() => dispatch("click", buttons()[0]));
+    await act(() => root.render(createElement(ChannelSiteSettings, { channel, layout: "full", onLayoutChange: vi.fn(), onOverview: vi.fn() })));
+    const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
+    Object.assign(menu, { hidePopover() {} });
+    await act(() => dispatch("click", buttons().find(node => node.textContent === say("channel.siteSettings.siteSettings"))!));
     const imageInput = Array.from(container.getElementsByTagName("input")).find(node => node.getAttribute("accept") === "image/*")!;
     await act(() => dispatch("change", Object.assign(imageInput, { type: "file", files: [new File(["image"], "site.png", { type: "image/png" })] })));
     await act(() => finishImage({ src: "blob:site", naturalWidth: 128, naturalHeight: 128 } as HTMLImageElement));
