@@ -1,6 +1,7 @@
 import { emittedFrames } from "./fixtures/delivery-frames";
 import "./fixtures/wasm-runtime";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
+import { readLastRoom } from "../src/client/lib/room-preferences";
 import { stubTransferStorage } from "./fixtures/transfer-storage";
 import { act, createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -1568,6 +1569,37 @@ test("channel retries back off through short welcomes and manual reconnect stays
   } finally { random.mockRestore(); session.close(); }
 });
 
+test("room invite codes require support and accept the room id only from the matching reply", async () => {
+  const { session, socket } = await setup(3, false, "");
+  try {
+    const code = "0".repeat(12);
+    await expect(session.enterRoomCode(code)).rejects.toThrow("unsupported");
+    expect(socket.sent.some(c => c.type === "enter_room_code")).toBe(false);
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.roomInviteCodes = true;
+    state.channel.rooms[0].capabilities.inviteCode = true;
+    socket.receive({ type: "state", state });
+    expect(session.getSnapshot().state!.channel.rooms[0].capabilities.inviteCode).toBe(true);
+    const entering = session.enterRoomCode(code);
+    const request = socket.sent.at(-1)!;
+    expect(request).toEqual({ type: "enter_room_code", code, requestId: expect.any(String) });
+    socket.receive({ type: "reply", requestId: "other", roomId: "wrong", result: { type: "done" } });
+    socket.receive({ type: "reply", requestId: request.requestId, roomId: "hidden-room", result: { type: "done" } });
+    await expect(entering).resolves.toBe("hidden-room");
+    for (const error of ["room_access_required", "rate_limited", "invalid_response"]) {
+      const attempt = session.enterRoomCode(code);
+      socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId,
+        result: error === "invalid_response" ? { type: "done" } : { type: "error", code: error } });
+      await expect(attempt).rejects.toThrow(error);
+    }
+    delete state.channel.roomInviteCodes;
+    socket.receive({ type: "state", state });
+    const sent = socket.sent.length;
+    await expect(session.enterRoomCode(code)).rejects.toThrow("unsupported");
+    expect(socket.sent.slice(sent).some(c => c.type === "enter_room_code")).toBe(false);
+  } finally { session.close(); }
+});
+
 test("reconnecting an open tab does not restore a cleared credential", async () => {
   const { session } = await setup(3, false, "");
   try {
@@ -1818,6 +1850,39 @@ test("late room admission preserves a newer invitation fragment", async () => {
     await entering;
     expect(location.hash).toBe("#room=second&invite=second-key");
     expect(history.replaceState).not.toHaveBeenCalled();
+  } finally { session.close(); }
+});
+
+test("last room follows admitted foreground visits, including an existing voice reader", async () => {
+  const { session, socket, peer } = await setup(1000, false);
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage }));
+  const last = () => readLastRoom("domain", "self");
+  try {
+    expect(last()).toBeUndefined();
+    const reply = () => socket.receive({ type: "reply", requestId: socket.sent.findLast(c => c.type === "browse" && c.active)!.requestId, result: { type: "done" } });
+    reply();
+    peer.page(await peer.next(), [], false, null);
+    expect(last()).toBe("first");
+    expect(readLastRoom("other", "self")).toBeUndefined();
+    expect(readLastRoom("domain", "other")).toBeUndefined();
+    const listening = session.joinVoice("first", true);
+    const state = structuredClone(session.getSnapshot().state!);
+    state.voice.push({ roomId: "first", sessionId: "endpoint", muted: true, deafened: false });
+    socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
+    await listening;
+    session.browse("second");
+    expect(last()).toBe("first");
+    reply();
+    peer.page(await peer.next(), [], false, null);
+    expect(last()).toBe("second");
+    session.browse("first");
+    await vi.waitFor(() => expect(last()).toBe("first"));
+    session.browse("");
+    state.voice = [];
+    state.channel.rooms = state.channel.rooms.filter(room => room.id !== "first");
+    socket.receive({ type: "state", state });
+    expect(last()).toBeUndefined();
   } finally { session.close(); }
 });
 

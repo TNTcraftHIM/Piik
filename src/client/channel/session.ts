@@ -275,7 +275,7 @@ export class ChannelSession {
   private requests = new Map<string, {
     kind: ChannelCommand["type"]; roomId?: string; bindingId?: string;
     writerResult?: ConversationReply["record"]["type"]; seekAfter?: number;
-    resolve(): void; reject(error: Error): void; result?: (event: ChannelReply) => void;
+    resolve(): void; reject(error: Error): void; result?: (event: ChannelReply, replyRoomId?: string) => void;
   }>();
   private readonly hosting = new BrowserHosting({
     view: () => this.view,
@@ -291,6 +291,16 @@ export class ChannelSession {
   private localNativeEndpoints = new Set<string>();
   private watching = new Map<string, ScreenWatch>();
   private historyOwner: string | undefined;
+  private lastRoom?: string;
+
+  private forgetRoom(id: string) {
+    if (!this.historyOwner) return;
+    if (this.lastRoom === id) this.lastRoom = undefined;
+    const lastRoomByIdentity = readRoomPreferences("lastRoomByIdentity");
+    if (lastRoomByIdentity[this.historyOwner] !== id) return;
+    delete lastRoomByIdentity[this.historyOwner];
+    saveRoomPreferences({ lastRoomByIdentity });
+  }
   private readers = new Map<string, RoomReader>();
   private readings = new Map<string, RoomReading>();
   private browseRetries = new Map<string, BrowseRetry>();
@@ -900,6 +910,7 @@ export class ChannelSession {
         this.patch({ ...this.historyView(removed), readByRoom: {}, voicePlaybackByUser: new Map(), sourceReactions: new Map() });
       }
       this.historyOwner = identityKey;
+      this.lastRoom = readRoomPreferences("lastRoomByIdentity")[identityKey];
       if (bootstrap || event.selfProfile.name !== "" || event.selfProfile.avatar !== null) {
         this.retireAppDefaultAdoption();
       }
@@ -959,13 +970,13 @@ export class ChannelSession {
         }
         return;
       }
-      if (roomId !== undefined && request.roomId !== roomId) return;
+      if (request.kind !== "enter_room_code" && roomId !== undefined && request.roomId !== roomId) return;
       // Only the writer confirms success; a terminal Domain failure can still end the wait.
       if (request.writerResult && result.type !== "error" && result.type !== "unknown_outcome") return;
       this.retireRequest(requestId);
       if (result.type === "error") request.reject(new ChannelCommandRejected(result.code));
       else if (result.type === "unknown_outcome") request.reject(new Error("unknown_outcome"));
-      else { request.result?.(result); request.resolve(); }
+      else { request.result?.(result, roomId); request.resolve(); }
     } else if (event.type === "state") this.applyState(event.state);
     else if (event.type === "signal") {
       if (event.payload !== null) this.media.signal(event.pairId, event.payload);
@@ -1066,6 +1077,9 @@ export class ChannelSession {
     const sameChannel = !previous || previous.channel.id === state.channel.id;
     if (!sameChannel) this.clearReadings();
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
+    const last = this.lastRoom;
+    if (sameChannel && last && !canRead(last) && (restoring || can(previousRooms?.find(room => room.id === last), "read")))
+      this.forgetRoom(last);
     const admitted = this.admittedInvite;
     if (admitted && !canRead(admitted.roomId) && (restoring || can(previousRooms?.find(room => room.id === admitted.roomId), "read"))) {
       this.retireAdmission(admitted);
@@ -1397,7 +1411,7 @@ export class ChannelSession {
     return this.view.state?.channel.rooms.find(room => room.id === roomId && can(room, "read") && room.available)?.delivery?.bindingId;
   }
 
-  private async request(command: ChannelCommand, result?: (event: ChannelReply) => void, roomId = this.commandRoom(command), options: {
+  private async request(command: ChannelCommand, result?: (event: ChannelReply, replyRoomId?: string) => void, roomId = this.commandRoom(command), options: {
     signal?: AbortSignal; bindingId?: string; begin?: () => void;
   } = {}): Promise<void> {
     const { signal, bindingId } = options;
@@ -1426,11 +1440,11 @@ export class ChannelSession {
       const timeout = conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : roomRequestTimeout;
       timer = setTimeout(() => { this.retireRequest(requestId); reject(new Error("request_timeout")); }, timeout);
       this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, writerResult: conversation?.result,
-        result: event => {
+        result: (event, replyRoomId) => {
           try {
             if (!conversation && !acceptsChannelReply(command, event)) throw new Error("invalid_response");
             if (event.type === "profiles") this.mergeProfiles(event.profiles);
-            result?.(event);
+            result?.(event, replyRoomId);
           }
           catch (error) {
             this.retireRequest(requestId);
@@ -1944,7 +1958,14 @@ export class ChannelSession {
         if (this.readings.get(id) !== current || this.socket !== current.socket || !this.wantedReadings().has(id)) return;
         this.retireReadings();
         if (this.view.self && this.conversationBinding(id) === current.reader.bindingId) current.reader.admit(this.view.self.id);
-        if (this.roomId !== id || current.history || this.pendingActions.has(`history:${id}`)) return;
+        if (this.roomId !== id) return;
+        if (this.historyOwner && this.lastRoom !== id && this.conversationBinding(id) === current.reader.bindingId) {
+          this.lastRoom = id;
+          const lastRoomByIdentity = readRoomPreferences("lastRoomByIdentity");
+          if (lastRoomByIdentity[this.historyOwner] !== id)
+            saveRoomPreferences({ lastRoomByIdentity: { ...lastRoomByIdentity, [this.historyOwner]: id } });
+        }
+        if (current.history || this.pendingActions.has(`history:${id}`)) return;
         const history = this.readers.get(id)?.history, rows = history?.messages;
         const latest = history?.paging?.atLatest !== false;
         const refresh: HistoryRefresh | undefined = rows?.length ? { from: rows[0].seq,
@@ -3051,6 +3072,13 @@ export class ChannelSession {
     return { dataRemoved };
   }, false);
 
+  enterRoomCode = (code: string): Promise<string> => this.action("enter-room-code", async () => {
+    if (!this.view.state?.channel.roomInviteCodes) throw new Error("unsupported");
+    let roomId: string | undefined;
+    await this.request({ type: "enter_room_code", code }, (_, id) => { roomId = id; });
+    if (!roomId) throw new Error("invalid_response");
+    return roomId;
+  }, false);
   enterRoom = (roomId: string, password: string): Promise<void> => this.action(`enter:${roomId}`, () => this.request({ type: "enter_room", roomId, password }), false);
   private roomInvitationURL(roomId: string, key: string): string {
     const site = this.siteURL();
@@ -3100,6 +3128,7 @@ export class ChannelSession {
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => {
     const admitted = this.admittedInvite;
     return this.request({ type: "revoke_room_access", roomId, userId }, () => {
+      if (userId === this.view.self?.id) this.forgetRoom(roomId);
       if (userId === this.view.self?.id && admitted?.roomId === roomId && this.admittedInvite === admitted)
         this.retireAdmission(admitted);
     });

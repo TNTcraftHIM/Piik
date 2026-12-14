@@ -52,6 +52,14 @@ stored data. The optional fragment field `l=m` suggests the Minimal view for
 this room when the recipient has no saved choice. Ignoring the hint preserves
 admission. Keep this entry point readable across compatible upgrades.
 
+For code entry the client sends `enter_room_code` only when the Domain
+advertises `channel.roomInviteCodes`. Offering a code for a private room
+also requires the writer's `room.capabilities.inviteCode` and an existing
+invitation. Missing flags mean unsupported. Older peers can still use
+invitation links. The writer omits `inviteCodeDigest` from its projection
+when no code exists. The Domain routes a code only to a unique online
+match and the writer checks it again before granting access.
+
 ## 3.0 Contract Changes
 
 The first public 3.0 release sets the compatibility baseline. Changes to

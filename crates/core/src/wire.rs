@@ -191,6 +191,9 @@ pub enum Command {
         password: Option<String>,
         invite_key: Option<String>,
     },
+    EnterRoomCode {
+        code: String,
+    },
     RelayCapacity {
         room_id: String,
         capacity: Option<u32>,
@@ -1315,6 +1318,8 @@ pub struct RoomDelivery {
 #[serde(rename_all = "camelCase")]
 pub struct RoomCapabilities {
     pub attachments: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invite_code: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -1597,6 +1602,8 @@ pub struct UserSummary {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelInfo {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub room_invite_codes: bool,
     pub hosting_mode: HostingMode,
     pub room_creation_policy: RoomCreationPolicy,
     pub ask_unnamed_member_name: bool,

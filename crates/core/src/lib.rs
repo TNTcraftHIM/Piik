@@ -690,7 +690,17 @@ impl Authority {
             }
             _ => {}
         }
-        if let Some(room) = self.channel.command_room(session_id, &request.command) {
+        let room = match &request.command {
+            Command::EnterRoomCode { code } => match self.channel.invite_code_room(session_id, code, now) {
+                Ok(room) => Some(room),
+                Err(code) => {
+                    Self::error(connection, request.request_id, code, &mut effects);
+                    return effects;
+                }
+            },
+            command => self.channel.command_room(session_id, command),
+        };
+        if let Some(room) = room {
             match self.channel.forward_room(&room, context, request.command) {
                 Ok((session, event)) => self.deliver(session, event, &mut effects),
                 Err(code) => effects.room_error(connection, request.request_id, &room, code),

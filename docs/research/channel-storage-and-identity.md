@@ -128,6 +128,23 @@ binding exists. The channel owner can remove that binding. Reading messages or f
 Copy and QR export use the same complete invitation URL, including its grant.
 The page generates the QR code locally.
 
+The 12-character code for a private room derives from its room ID and
+current invitation key. It has no separate expiry. Resetting the invitation
+invalidates both the old code and link. Switching to public disables the
+code and switching back restores it if the key is unchanged. Treat the code
+as an invitation. The writer sends its SHA-256 digest to the Domain for
+lookup. A guest submits the code on the same channel without first listing
+hidden rooms. The Domain allows one lookup per user every two seconds,
+including unsuccessful attempts, and tracks up to 128 concurrent cooldowns
+in memory. Further attempts during either limit return `rate_limited`.
+
+Browser room preferences keep one recent room ID per channel and member
+on this origin. A successful foreground browse updates it, including a
+return to an existing reader. Background subscriptions do not. Leaving or
+losing access clears the matching entry. The overview offers a manual
+return only while the room is available and readable. The preference
+contains no invitation key or code and grants no access.
+
 Scope local copies by domain, room and authenticated user, never nickname or
 room title. Source URLs locate the runtime; they are not the room's identity.
 Cached content remains a local copy when the room is offline. It cannot reopen

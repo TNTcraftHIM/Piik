@@ -946,6 +946,83 @@ fn core() -> RoomNetwork {
 }
 
 #[test]
+fn invite_code_tracks_the_private_invitation_and_rechecks_queued_entries() {
+    use piik_core::wire::Request;
+    let mut net = core();
+    let [creator, visitor] = [(); 2].map(|_| Uuid::new_v4());
+    let (_, _, initial) = admit(&mut net, creator, json!({"type":"join","name":"Host"}));
+    assert!(initial.channel.room_invite_codes);
+    admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
+    let id = room(&mut net, creator, "private", true);
+    assert!(net.policy(&id).invite_code().is_none());
+    command(&mut net, creator, json!({"type":"update_room","roomId":id,"name":"Private",
+        "icon":"couch","access":"private","hidden":true,"password":"example"}));
+    invite(&mut net, creator, &id);
+    let old = net.policy(&id).invite_code().unwrap();
+    assert_eq!(old.len(), 12);
+    let entry = |code: &str| json!({"type":"enter_room_code","code":code,"requestId":"entry"});
+    let issue = |net: &mut RoomNetwork, connection, value: Value| {
+        net.authority.handle(connection, Request::parse(&value.to_string()).unwrap(), 100)
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::HostInput { input, .. } => Some(input),
+                _ => None,
+            }).unwrap()
+    };
+    let reset = issue(&mut net, creator, json!({"type":"room_invite","roomId":id,"requestId":"reset"}));
+    let queued = issue(&mut net, visitor, entry(&old));
+    let reset = net.host_turn(&id, reset);
+    let rejected_entry = net.host_turn(&id, queued);
+    assert!(matches!(rejected_entry.reply.as_ref().map(|r| &r.result),
+        Some(piik_core::host::RoomResult::Error { code }) if code == "room_access_required"));
+    for output in [reset, rejected_entry] {
+        command(&mut net, creator, json!({"type":"host_output","roomId":id,"output":output}));
+    }
+    let current = net.policy(&id).invite_code().unwrap();
+    assert!(piik_core::host::RoomSummary::from_policy(&net.policy(&id)).has_password);
+    for (time, code, expected) in [(2_100, &old, "room_access_required"), (2_101, &current, "rate_limited")] {
+        let denied = net.command_at(visitor, entry(code), time);
+        assert!(denied.events.iter().any(|(_, e)| matches!(e, Event::Reply {
+            room_id: None, result: ReplyResult::Error { code }, ..
+        } if code == expected)));
+    }
+    let granted = net.command_at(visitor, entry(&current), 4_100);
+    assert!(granted.events.iter().any(|(target, e)| *target == visitor && matches!(e, Event::Reply {
+        room_id: Some(room), result: ReplyResult::Done, request_id
+    } if room == &id && request_id == "entry")));
+    assert!(net.state(visitor).channel.rooms.iter().any(|room| room.id == id && room.reads()));
+    net.command_at(creator, json!({"type":"update_room","roomId":id,"name":"Public",
+        "icon":"couch","access":"public","hidden":false}), 4_101);
+    assert!(net.policy(&id).invite_code().is_none());
+}
+
+#[test]
+fn invite_code_missing_from_an_older_writer_leaves_link_entry_available() {
+    use piik_core::wire::Request;
+    let mut net = core();
+    let [creator, visitor] = [(); 2].map(|_| Uuid::new_v4());
+    admit(&mut net, creator, json!({"type":"join","name":"Host"}));
+    admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
+    let id = room(&mut net, creator, "private", true);
+    let key = invite(&mut net, creator, &id);
+    let get = json!({"type":"get_room_invite","roomId":id,"requestId":"get"});
+    let input = net.authority.handle(creator, Request::parse(&get.to_string()).unwrap(), 100)
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+    let mut output = serde_json::to_value(net.host_turn(&id, input)).unwrap();
+    let projection = output["projection"].as_object_mut().unwrap();
+    assert!(projection.remove("inviteCodeDigest").is_some());
+    projection.get_mut("capabilities").unwrap().as_object_mut().unwrap().remove("inviteCode");
+    projection.insert("futureField".into(), json!(true));
+    command(&mut net, creator, json!({"type":"host_output","roomId":id,"output":output}));
+    let code = net.policy(&id).invite_code().unwrap();
+    rejected(command(&mut net, visitor, json!({"type":"enter_room_code","code":code,"requestId":"entry"})));
+    command(&mut net, visitor, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    assert!(net.state(visitor).channel.rooms.iter().any(|room| room.id == id && room.reads()));
+}
+
+#[test]
 fn room_invitation_reads_are_manager_only_and_never_rotate_the_current_link() {
     use piik_core::wire::RoomInvitation;
     let mut network = core();

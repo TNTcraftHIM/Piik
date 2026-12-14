@@ -529,6 +529,7 @@ impl RoomRuntime {
     fn project(&self, views: BTreeMap<Uuid, RoomRecipient>, limits: &RelayLimits) -> crate::host::RoomProjection {
         let (relay_session_ids, _) = self.relay_sessions(limits);
         let mut projection = crate::host::RoomProjection {
+            invite_code_digest: self.policy.invite_code().as_deref().map(crate::access::digest),
             delivery_frontiers: self.delivery_frontiers.clone(),
             relay_session_ids,
             allow_service_relay: self.policy.allow_service_relay,
@@ -564,6 +565,7 @@ impl RoomRuntime {
             },
             capabilities: crate::wire::RoomCapabilities {
                 attachments: true,
+                invite_code: self.policy.access == crate::wire::RoomAccess::Private,
             },
             participant_session_ids: self
                 .media_sessions()

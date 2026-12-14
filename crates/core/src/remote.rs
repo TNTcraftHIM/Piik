@@ -1220,6 +1220,7 @@ impl RemoteRoom {
                 file_availability: None,
                 capabilities: RoomCapabilities {
                     attachments: false,
+                    invite_code: false,
                 },
                 members: None,
             },

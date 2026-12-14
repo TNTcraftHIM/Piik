@@ -54,7 +54,7 @@ export const roomSchema = z.object({
   lastMessageSeq: z.number().int().nonnegative(),
   serviceRelay: z.object({ enabled: z.boolean(), available: z.boolean(), required: z.array(shortWireKey) }).optional(),
   capabilities: z.object({
-    attachments: z.boolean(),
+    attachments: z.boolean(), inviteCode: z.boolean().optional(),
   }),
   fileAvailability: z.object({ observationId: z.uuid(), available: z.array(z.boolean()) }).optional(),
   delivery: z.object({ hostSessionId: id, bindingId: id }).optional(),
@@ -180,7 +180,7 @@ export const snapshotSchema = z.object({
   }).optional(),
   channel: z.object({
     id, name: z.string(), icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(), directoryVersion: z.number().int().nonnegative().optional(),
-    roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
+    roomInviteCodes: z.boolean().optional(), roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
     can: permissionsSchema,
     // The operator's inventory. The Core leaves it out for everyone else, and the page hands it back.
     managedRoomIds: z.array(id).default([]),
@@ -486,6 +486,7 @@ export type ChannelCommand =
       | { kind: "watch"; activityId: string; source: WatchByteSource } }
   | { type: "forwarding_available"; roomId: string; kind?: "voice" | "file" | "screen" }
   | ({ type: "update_room"; roomId: string } & Partial<RoomSettings>)
+  | { type: "enter_room_code"; code: string }
   | { type: "enter_room"; roomId: string; password?: string; inviteKey?: string }
   | { type: "room_invite"; roomId: string }
   | { type: "get_room_invite"; roomId: string }

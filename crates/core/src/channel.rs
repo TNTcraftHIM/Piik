@@ -32,6 +32,7 @@ pub struct Channel {
     restorable_rooms: BTreeMap<String, Uuid>,
     pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
     pub(crate) remote: BTreeMap<String, RemoteRoom>,
+    invite_code_retry_at: BTreeMap<Uuid, u64>,
     transports: TransportBook,
     repairs: Repairs,
     shared_forwarding: shared_forwarding::Groups,
@@ -302,6 +303,7 @@ impl Channel {
             restorable_rooms: BTreeMap::new(),
             pending_room_deletions: BTreeMap::new(),
             remote: BTreeMap::new(),
+            invite_code_retry_at: BTreeMap::new(),
             transports: TransportBook::default(),
             repairs: BTreeMap::new(),
             shared_forwarding: Default::default(),
@@ -878,6 +880,30 @@ impl Channel {
 
     pub fn peer(&self, endpoint: Uuid, pair_id: Uuid) -> Option<Uuid> {
         self.transports.peer(endpoint, pair_id)
+    }
+
+    pub(crate) fn invite_code_room(&mut self, session: Uuid, code: &str, now: u64) -> Result<String, &'static str> {
+        // Bound lookups even when the code matches no room and no writer sees the attempt.
+        let user = self.identity.sessions[&session].user_id;
+        self.invite_code_retry_at.retain(|_, deadline| *deadline > now);
+        if self.invite_code_retry_at.len() >= 128 || self.invite_code_retry_at.contains_key(&user) {
+            return Err("rate_limited");
+        }
+        self.invite_code_retry_at.insert(user, now.saturating_add(2_000));
+        if code.len() != 12 || !code.is_ascii() {
+            return Err("room_access_required");
+        }
+        let digest = crate::access::digest(code);
+        let mut matches = self.remote.iter().filter(|(_, room)| {
+            room.projection().is_some_and(|p| p.summary.access == RoomAccess::Private
+                && p.capabilities.invite_code && p.invite_code_digest == Some(digest))
+                && Self::host_online(&self.identity, room)
+        });
+        let (id, _) = matches.next().ok_or("room_access_required")?;
+        if matches.next().is_some() {
+            return Err("room_access_required");
+        }
+        Ok(id.clone())
     }
 
     pub(crate) fn command_room(&self, session: Uuid, command: &Command) -> Option<String> {
@@ -2500,6 +2526,7 @@ impl Channel {
             watch_subscriptions: watch_subscriptions.into_iter().collect(),
             files,
             channel: ChannelInfo {
+                room_invite_codes: true,
                 hosting_mode: self.hosting_mode,
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,

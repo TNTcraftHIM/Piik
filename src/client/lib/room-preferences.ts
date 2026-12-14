@@ -41,6 +41,7 @@ const roomPreferencesSchema = z.object({
   previewAutoPause: z.boolean().default(true),
   nicknamePromptDismissedByIdentity: z.record(z.string(), z.literal(true)).default({}),
   forwardingLimitByIdentity: z.record(z.string(), z.number().int().min(-1).max(U32_MAX)).default({}),
+  lastRoomByIdentity: z.record(z.string(), z.string().min(1)).default({}),
   overlayEnabled: z.boolean().default(false),
   overlayAppearance: z.object({
     scale: z.number().min(CHAT_OVERLAY_LIMITS.scale[0]).max(CHAT_OVERLAY_LIMITS.scale[1]),
@@ -72,6 +73,12 @@ const roomPreferencesSchema = z.object({
   couchJumpBest: z.number().int().min(0).default(0),
 });
 export type RoomPreferences = z.infer<typeof roomPreferencesSchema>;
+
+export function readLastRoom(channelId?: string, memberId?: string): string | undefined {
+  if (!channelId || !memberId) return undefined;
+  return storedRoomPreferences().lastRoomByIdentity[JSON.stringify([channelId, memberId])];
+}
+
 let cached: { stored: string; preferences: RoomPreferences } | undefined;
 
 // Personal choices belong to this Browser origin, never to a room grant or

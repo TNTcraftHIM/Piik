@@ -1365,6 +1365,7 @@ mod tests {
             pairs: f.plans.clone(),
             invitation_origin: None, invitation_status: None,
             channel: ChannelInfo {
+                room_invite_codes: true,
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
                 user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
@@ -1565,6 +1566,7 @@ mod tests {
             pairs: vec![pair.plan.clone()],
             invitation_origin: None, invitation_status: None,
             channel: ChannelInfo {
+                room_invite_codes: true,
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
                 user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
