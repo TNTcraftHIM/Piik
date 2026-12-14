@@ -79,9 +79,9 @@ describe("Anchored popover input ownership", () => {
 
   it("centers a selection surface in the available viewport below the native caption", () => {
     const current = surface({ native: true, anchorTop: 5, centered: true });
-    expect(current.style).toMatchObject({ left: "45px", top: "171px", maxHeight: "560px" });
+    expect(current.style).toMatchObject({ left: "45px", top: "66px", bottom: "8px", marginBlock: "auto", maxHeight: "560px" });
     current.resize(400);
-    expect(current.style).toMatchObject({ left: "45px", top: "66px", maxHeight: "326px" });
+    expect(current.style).toMatchObject({ left: "45px", top: "66px", bottom: "452px", marginBlock: "auto", maxHeight: "326px" });
   });
 
   it("tracks viewport movement only while open and cancels pending placement on close", () => {

@@ -99,7 +99,7 @@
 .c3-quality-description { margin: 0; padding: var(--floating-inset) var(--floating-inset) 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 /* Choosing a source is a task of its own: the room behind is set back as behind a dialog. */
 .lr-anchored-card.c3-share-picker {
-  width: min(760px, calc(100vw - 16px));
+  width: min(1200px, calc(100vw - 48px));
   max-height: calc(100dvh - 16px);
   padding: 0;
   overflow: hidden;
@@ -117,9 +117,9 @@
   border-radius: inherit;
 }
 .c3-share-picker .lr-source-picker-panel { width: 100%; }
-/* The sources page keeps one size whatever it lists; the options page is as tall as what it holds. */
+/* The sources keep one size whatever they list, with the margin the surface has at its sides; an options page of its own is as tall as what it holds. */
 .c3-share-picker:not(.lr-phone-sheet) > .lr-source-picker:has(.lr-source-picker-view:not([hidden])) {
-  height: min(720px, calc(100dvh - var(--surface-inset-top, 0px) - 16px));
+  height: min(800px, calc(100dvh - var(--surface-inset-top, 0px) - 48px));
 }
 
 .c3-share-title { margin: 14px 16px 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: 12px; }

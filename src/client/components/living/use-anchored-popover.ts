@@ -58,17 +58,22 @@ export function useAnchoredPopover(
       }
       if (phoneSheet) {
         menu.classList.toggle("lr-phone-sheet", sheet);
-        if (sheet) { placePhoneSheet(menu, maxHeight, phoneSheet === "full"); return; }
+        if (sheet) {
+          menu.style.bottom = menu.style.marginBlock = "";
+          placePhoneSheet(menu, maxHeight, phoneSheet === "full");
+          return;
+        }
         menu.style.width = "";
         menu.style.height = "";
       }
       menu.style.maxWidth = `${right - left}px`;
       if (side === "viewport") {
-        // The surface hangs where its tallest page is centred, so a shorter page keeps the same top edge.
-        const height = Math.min(maxHeight, bottom - top);
-        menu.style.maxHeight = `${height}px`;
+        // Auto margins centre the surface between these edges at whatever height its page has, also while that height animates.
+        menu.style.maxHeight = `${Math.min(maxHeight, bottom - top)}px`;
         menu.style.left = `${(left + right - menu.offsetWidth) / 2}px`;
-        menu.style.top = `${(top + bottom - height) / 2}px`;
+        menu.style.top = `${top}px`;
+        menu.style.bottom = `${view.innerHeight - bottom}px`;
+        menu.style.marginBlock = "auto";
         return;
       }
       const above = Math.max(0, rect.top - top - 8), below = Math.max(0, bottom - rect.bottom - 8);

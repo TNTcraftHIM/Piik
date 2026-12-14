@@ -1231,7 +1231,6 @@ export const ko = {
   "host.sourcePicker.choose": "먼저 소스를 선택하세요",
   "host.sourcePicker.chosen": "선택됨: {title}",
   "host.sourcePicker.switch": "전환",
-  "host.sourcePicker.options": "이 소스의 옵션",
   "host.sourcePicker.moreOptions": "추가 옵션",
   "host.sourcePicker.browser": "화면 공유하기",
   "host.sourcePicker.browserHint": "화면, 앱 창, 브라우저 탭 중에서 공유할 대상을 선택하세요. 오디오 공유 옵션이 있으면 켤 수 있어요.",
