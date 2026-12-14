@@ -202,6 +202,7 @@ export const zh = {
   "room.backup.title": "房间备份",
   "invite.room.title": "邀请进入 {name}",
   "invite.room.heading": "邀请朋友",
+  "invite.room.short": "邀请",
   "invite.room.confirmReset": "确认重置邀请",
   "invite.room.generate": "生成免密邀请",
   "invite.room.publicNote": "能使用此频道的人都可打开此链接进入房间。",

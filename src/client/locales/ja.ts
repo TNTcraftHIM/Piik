@@ -196,6 +196,7 @@ export const ja = {
   "room.backup.title": "ルームのバックアップ",
   "invite.room.title": "{name}に招待",
   "invite.room.heading": "友だちを招待",
+  "invite.room.short": "招待",
   "invite.room.confirmReset": "招待のリセットを確認",
   "invite.room.generate": "パスワード不要の招待を作成",
   "invite.room.publicNote": "このチャンネルを利用できる人は誰でも、このリンクを開いて入室できます。",

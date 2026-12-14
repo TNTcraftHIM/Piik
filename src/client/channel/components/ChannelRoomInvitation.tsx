@@ -18,7 +18,10 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-room-invitation.css";
 import { can } from "../protocol";
 
-/** The title's invitation entry owns one open read, independently of room settings. */
+/**
+ * The title's invitation entry owns one open read, independently of room settings.
+ * It is the room's own action: worded and tinted, one step below the room's single filled Start sharing.
+ */
 export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onManageAccess, openRequested, onOpened }: {
   channel: ChannelController; room: ChannelRoom; onManageAccess?(): void;
   incomingURL?: string; layout?: RoomLayout;
@@ -40,7 +43,8 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
   }, [openRequested]);
   const close = () => panel.current?.hidePopover();
   return <span className="c3-room-invitation-entry" ref={trigger}>
-    <Btn icon="link" title={{ text: label }} cap="invite.room.heading" textTooltip quiet size="compact" expanded={open} controls={id} popoverTarget={id} />
+    <Btn icon="link" title={{ text: label }} cap="invite.room.heading" capShort="invite.room.short" textTooltip className="is-tonal" size="dense"
+      expanded={open} controls={id} popoverTarget={id} />
     <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card lr-anchored-dialog c3-room-invitation" onToggle={event => {
         if (event.target !== event.currentTarget) return;

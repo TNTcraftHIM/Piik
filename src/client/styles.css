@@ -729,6 +729,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 [popover="auto"].lr-phone-sheet::backdrop { background: var(--modal-backdrop-surface); }
 @media (prefers-reduced-motion: reduce) { .lr-anchored-card:is(:popover-open, .\:popover-open) { animation: none; } }
 .lr-cap { font-size: var(--control-label-size); line-height: var(--control-label-line); font-weight: var(--type-weight-strong); color: inherit; white-space: nowrap; }
+.lr-cap.lr-cap-short { display: none; }
 
 .lr-chip {
   display: inline-flex;

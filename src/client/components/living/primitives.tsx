@@ -47,6 +47,7 @@ export function Btn({
   autoFocus,
   icon,
   cap,
+  capShort,
   capOverflowTooltip,
   tone,
   size,
@@ -80,6 +81,8 @@ export function Btn({
   autoFocus?: boolean;
   icon: GlyphName;
   cap?: ControlCopy;
+  /** A shorter caption for a narrow place; the consumer's stylesheet decides when it replaces `cap`. */
+  capShort?: ControlCopy;
   /** Show guidance if the visible caption is clipped or condensed by CSS. */
   capOverflowTooltip?: boolean;
   tone?: "primary" | "danger" | "on";
@@ -168,6 +171,7 @@ export function Btn({
       />
       {iconOverlay}
       {cap ? <Cap k={cap} /> : null}
+      {cap && capShort ? <span className="lr-cap lr-cap-short">{typeof capShort === "string" ? t(capShort) : capShort.text}</span> : null}
     </button>
   );
   return showHint && hint ? (

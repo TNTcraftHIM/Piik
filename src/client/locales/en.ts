@@ -204,6 +204,7 @@ export const en: Record<CopyKey, string> = {
   "room.backup.title": "Room backup",
   "invite.room.title": "Invite to {name}",
   "invite.room.heading": "Invite friends",
+  "invite.room.short": "Invite",
   "invite.room.confirmReset": "Confirm invitation reset",
   "invite.room.generate": "Generate password-free invitation",
   "invite.room.publicNote": "Anyone who can use this channel can open this link to enter.",

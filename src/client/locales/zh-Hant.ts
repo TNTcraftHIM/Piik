@@ -196,6 +196,7 @@ export const zhHant = {
   "room.backup.title": "房間備份",
   "invite.room.title": "邀請進入 {name}",
   "invite.room.heading": "邀請朋友",
+  "invite.room.short": "邀請",
   "invite.room.confirmReset": "確認重設邀請",
   "invite.room.generate": "產生免密碼邀請",
   "invite.room.publicNote": "能使用此頻道的人都可開啟此連結進入房間。",

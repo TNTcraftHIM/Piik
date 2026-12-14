@@ -196,6 +196,7 @@ export const ko = {
   "room.backup.title": "방 백업",
   "invite.room.title": "{name}에 초대",
   "invite.room.heading": "친구 초대",
+  "invite.room.short": "초대",
   "invite.room.confirmReset": "초대 링크 초기화 확인",
   "invite.room.generate": "비밀번호 없는 초대 링크 생성",
   "invite.room.publicNote": "이 채널을 이용할 수 있는 사람은 누구나 이 링크를 열어 입장할 수 있어요.",

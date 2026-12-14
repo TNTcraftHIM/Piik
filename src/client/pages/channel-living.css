@@ -322,9 +322,7 @@
 [data-layout="living"] .c3-room-toolbar,
 [data-layout="living"] .c3-room-tools { max-width: 100%; gap: 0; }
 [data-layout="living"] .c3-room-tools { flex-wrap: wrap; justify-content: flex-end; }
-.c3-room-invitation-entry > :not([popover]) .lr-cap { display: none; }
 @container room-heading (min-width: 36rem) {
-  .c3-room-invitation-entry > :not([popover]) .lr-cap,
   .c3-room-tools :is(#c3-chat-trigger, #c3-people-trigger, #c3-connections-in-header-trigger) .lr-cap { display: inline; }
 }
 .c3-living-stage-view:empty { display: none; }
