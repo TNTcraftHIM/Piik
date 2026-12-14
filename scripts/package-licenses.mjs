@@ -145,7 +145,9 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunn
   copyFileSync(join(repositoryRoot, "LICENSE"), join(packageRoot, "LICENSE"));
   if (tunnelVersion) {
     writeFileSync(join(packageRoot, "runtime", "tunnel", "THIRD-PARTY-NOTICES.txt"),
-      pinnedNotice(`cloudflared@${tunnelVersion}`));
+      pinnedNotice(`cloudflared@${tunnelVersion}`) +
+      section("Piik cloudflared changes (MIT)",
+        "Exhausted QUIC dial fallback. Source: mobile/cloudflared/edge-fallback.patch."));
   }
   const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget], ["capture"]);
   let text = "Piik App third-party software notices\n" +

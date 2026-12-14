@@ -26,8 +26,9 @@ list the normal checks.
 
 The [distribution workflow](../../docs/deployment.md#build-host) owns platform
 prerequisites, App assembly and candidate checks. Packaging uses the built Rust
-App, sibling `web/` tree, `REVISION`, licenses and the optional pinned
-`runtime/tunnel/cloudflared` helper. On macOS these live inside
+App, sibling `web/` tree, `REVISION`, licenses and the
+[`runtime/tunnel/cloudflared` helper built from source](../../mobile/cloudflared/README.md).
+On macOS these live inside
 `Piik App.app/Contents/MacOS`; move the whole bundle when installing it.
 
 App packages contain no optional input SDKs or drivers; the

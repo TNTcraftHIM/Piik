@@ -614,12 +614,11 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.revision }}
           persist-credentials: false
-      - name: Set up Go
-        if: matrix.target == 'android-universal'
+      - name: Set up Go for cloudflared
         uses: actions/setup-go@v6
         with:
           go-version-file: .go-version
-          cache: false
+          cache-dependency-path: licenses/upstream.json
       - name: Install dependencies
         run: npm ci
       - name: Install Linux packaging and native capture dependencies

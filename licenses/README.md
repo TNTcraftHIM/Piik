@@ -30,8 +30,8 @@ missing complete license files. Retained texts normalize line endings and
 incidental whitespace only. Cloudflared's text includes its root and dependency
 LICENSE, COPYING and NOTICE files, including platform variants; regenerate its
 inventory with `go mod vendor` at the pinned upstream revision. The
-[Android Cloudflared owner](../mobile/cloudflared/README.md) describes its
-independent Go module/toolchain and local overlays.
+[Cloudflared build notes](../mobile/cloudflared/README.md) describe the shared
+desktop and Android source build, its Go toolchain and platform overlays.
 
 Published 2.x attribution remains with its immutable sources
 ([Native helpers](https://github.com/TNTcraftHIM/Piik/tree/72ca6f2bc97df88e216a392721250309aa53bc39/native),

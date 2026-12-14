@@ -169,7 +169,7 @@ the [introduction design](./public-introduction.md) and the [website runbook](..
 | Shared UI, copy and previews | [components](../../src/client/components), [locales](../../src/client/locales), [UI primitives](../../src/client/ui), [catalogue](../../src/client/pages/TooltipPreviewPage.tsx) |
 | Web build, compression and delivery | [shared builder](../../scripts/build-web.mjs), [Rust static service](../../crates/server/src/web.rs), [frontend entry](../../src/client/main.tsx) |
 | Configuration, updates and packaging | [Server/App guide](../../crates/server/README.md), [Rust release checks](../../crates/server/src/release.rs), [deployment](../deployment.md) |
-| Independent Android tunnel helper | [Cloudflared owner](../../mobile/cloudflared/README.md), [builder](../../scripts/build-android.mjs) |
+| Desktop and Android tunnel helper | [Cloudflared owner](../../mobile/cloudflared/README.md), [shared builder](../../scripts/cloudflared.mjs) |
 | Public website, film and guides | [site](../../site), [website builder](../../scripts/build-website.mjs), [documentation ownership](./documentation.md) |
 
 ## Failure Boundaries

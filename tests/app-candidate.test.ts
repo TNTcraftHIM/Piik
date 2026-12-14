@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +17,7 @@ vi.mock("node:child_process", async (original) => ({
   },
   spawnSync: (_command: string, args: string[]) => {
     if (!args[0]?.endsWith("assemble-app.mjs")) throw new Error(`Unexpected command: ${args.join(" ")}`);
+    expect(args).toContain("--with-tunnel");
     mkdirSync(args[1]!);
     source.forwardedWeb = args.includes("--web") ? args[args.indexOf("--web") + 1] : undefined;
     source.assembled = true;
@@ -30,11 +30,8 @@ vi.mock("node:child_process", async (original) => ({
 }));
 vi.mock("../scripts/app-package-targets.mjs", async (original) => ({
   ...await original<typeof import("../scripts/app-package-targets.mjs")>(),
-  CLOUDFLARED_VERSION: "fixture",
   appPackageTarget: () => ({
     id: "fixture", nodePlatform: process.platform, nodeArch: process.arch,
-    tunnelName: "fixture-tunnel", tunnelAsset: "fixture-tunnel",
-    tunnelSha256: createHash("sha256").update("fixture tunnel").digest("hex"),
   }),
 }));
 vi.mock("../scripts/release-version.mjs", () => ({ buildVersion: () => "development" }));
@@ -68,10 +65,9 @@ vi.mock("../scripts/archive-tool.mjs", () => ({
     if (!["static-failure", "runtime-failure", "verified"].includes(source.scenario))
       throw new Error("incomplete archive must not be extracted");
   },
-  tarExecutable: () => "fixture-tar",
 }));
 
-it.each(["archive-failure", "existing", "output-created", "dirty", "local-asset", "local-asset-digest"] as const)(
+it.each(["archive-failure", "existing", "output-created", "dirty", "local-asset"] as const)(
   "cleans only this App candidate's incomplete output (%s)", async (scenario) => {
     const root = mkdtempSync(join(tmpdir(), "piik-app-candidate-"));
     const output = join(root, "output");
@@ -80,39 +76,28 @@ it.each(["archive-failure", "existing", "output-created", "dirty", "local-asset"
     source.output = output;
     source.scenario = scenario;
     source.assembled = false;
-    const fetch = vi.fn(async () => new Response("fixture tunnel"));
-    vi.stubGlobal("fetch", fetch);
     try {
       if (scenario === "existing") {
         mkdirSync(output);
         writeFileSync(join(output, "user.txt"), "keep");
       }
       process.argv = [process.execPath, "package-app-candidate.mjs", "fixture", output];
-      const localAsset = join(root, "downloaded-tunnel");
-      if (scenario.startsWith("local-asset")) {
-        writeFileSync(localAsset, scenario === "local-asset-digest" ? "wrong release" : "fixture tunnel");
-        process.argv.push("--tunnel-asset", localAsset);
-      }
+      if (scenario === "local-asset") process.argv.push("--tunnel-asset", "old.exe");
       vi.resetModules();
       const candidate = import("../scripts/package-app-candidate.mjs");
       const expected = { "archive-failure": "archive interrupted", existing: "must not already exist",
         "output-created": "EEXIST", dirty: "clean Git checkout",
-        "local-asset": "archive interrupted", "local-asset-digest": "does not match the pinned release" }[scenario];
+        "local-asset": "Unknown option" }[scenario];
       await expect(candidate).rejects.toThrow(expected);
       if (scenario === "existing" || scenario === "output-created") {
         expect(readFileSync(join(output, "user.txt"), "utf8")).toBe("keep");
       } else {
         expect(existsSync(output)).toBe(false);
       }
-      expect(source.assembled).toBe(["archive-failure", "output-created", "local-asset"].includes(scenario));
-      expect(fetch).toHaveBeenCalledTimes(["archive-failure", "output-created"].includes(scenario) ? 1 : 0);
-      if (scenario.startsWith("local-asset")) {
-        expect(readFileSync(localAsset, "utf8")).toBe(scenario === "local-asset-digest" ? "wrong release" : "fixture tunnel");
-      }
+      expect(source.assembled).toBe(["archive-failure", "output-created"].includes(scenario));
       expect(existsSync(source.workspace)).toBe(false);
     } finally {
       process.argv = previousArguments;
-      vi.unstubAllGlobals();
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -124,7 +109,6 @@ it.each(["static-failure", "runtime-failure", "verified"])(
     const output = join(root, "output"), previousArguments = process.argv;
     source.workspace = join(root, "workspace"); source.output = output;
     source.scenario = scenario; source.assembled = false; source.checks = [];
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("fixture tunnel")));
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     try {
       process.argv = [process.execPath, "package-app-candidate.mjs", "fixture", output];
@@ -145,7 +129,7 @@ it.each(["static-failure", "runtime-failure", "verified"])(
       expect(source.forwardedWeb).toBe(web);
       expect(existsSync(source.workspace)).toBe(false);
     } finally {
-      process.argv = previousArguments; stdout.mockRestore(); vi.unstubAllGlobals();
+      process.argv = previousArguments; stdout.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
   },

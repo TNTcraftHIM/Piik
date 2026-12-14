@@ -68,28 +68,27 @@ function assertOutputDirectory(repositoryRoot, outputRoot, target) {
 
 const outputArgument = process.argv[2];
 const options = process.argv.slice(3);
-if (!outputArgument || outputArgument.startsWith("--") || options.length % 2 !== 0) {
+if (!outputArgument || outputArgument.startsWith("--")) {
   fail(
-    "Usage: node scripts/assemble-app.mjs <new-output-directory> --target <target> [--tunnel <executable>] [--web <built-web-directory>]",
+    "Usage: node scripts/assemble-app.mjs <new-output-directory> --target <target> [--with-tunnel] [--web <built-web-directory>]",
   );
 }
 
 let targetArgument = null;
-let tunnelArgument = null;
+let withTunnel = false;
 let webArgument;
-for (let index = 0; index < options.length; index += 2) {
+for (let index = 0; index < options.length; index++) {
   const name = options[index];
-  const value = options[index + 1];
-  if (
-    !value ||
-    (name !== "--target" && name !== "--tunnel" && name !== "--web")
-  ) {
+  if (name === "--with-tunnel" && !withTunnel) {
+    withTunnel = true;
+    continue;
+  }
+  const value = options[++index];
+  if (!value || value.startsWith("--") || (name !== "--target" && name !== "--web")) {
     fail("App package option is invalid");
   }
   if (name === "--target" && targetArgument === null) {
     targetArgument = value;
-  } else if (name === "--tunnel" && tunnelArgument === null) {
-    tunnelArgument = value;
   } else if (name === "--web" && webArgument === undefined) {
     webArgument = value;
   } else {
@@ -104,9 +103,7 @@ if (process.platform !== target.nodePlatform || process.arch !== target.nodeArch
 
 const repositoryRoot = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const outputRoot = resolve(process.cwd(), outputArgument);
-const tunnelPath = tunnelArgument ? realpathSync(resolve(tunnelArgument)) : null;
 assertOutputDirectory(repositoryRoot, outputRoot, target);
-if (tunnelPath) assertTargetExecutable(tunnelPath, target, "Public tunnel runtime");
 
 const revision = assertCleanRevision(repositoryRoot);
 const version = buildVersion(repositoryRoot, revision);
@@ -123,12 +120,13 @@ try {
   copyChannelWeb(web, join(runtimeRoot, "web"), webArgument === undefined ? undefined : identity);
 
   let packagedTunnel = null;
-  if (tunnelPath) {
+  if (withTunnel) {
+    const { buildDesktopTunnel } = await import("./cloudflared.mjs");
     const tunnelRoot = join(runtimeRoot, "runtime", "tunnel");
     mkdirSync(tunnelRoot, { recursive: true });
-    const tunnelName = target.tunnelName;
-    packagedTunnel = join(tunnelRoot, tunnelName);
-    copyFileSync(tunnelPath, packagedTunnel);
+    packagedTunnel = join(tunnelRoot, target.tunnelName);
+    await buildDesktopTunnel(target, packagedTunnel);
+    assertTargetExecutable(packagedTunnel, target, "Public tunnel runtime");
     chmodSync(packagedTunnel, 0o755);
   }
 

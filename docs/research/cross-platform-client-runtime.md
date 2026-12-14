@@ -108,16 +108,10 @@ own the dependency behavior.
 
 Forcing `--protocol http2` on Desktop would regress networks where TCP/7844 is
 blocked while UDP/7844 works, because upstream `HTTP2.fallback()` has no reverse
-fallback to QUIC. Desktop therefore stays on `--protocol auto` with the pinned,
-checksum-verified official release binaries for now. Extending Android's
-[`edge-fallback.patch`](../../mobile/cloudflared/edge-fallback.patch) to Desktop
-remains a follow-up evaluation item comparing: (1) building all five Desktop
-targets from the already-pinned `CLOUDFLARED_SOURCE_SHA256` source archive with
-`CGO_ENABLED=0` and `fallback_test.go`, (2) binary signing/notarization and
-checksum provenance compared with Cloudflare's signed official artifacts, (3)
-adding Go toolchain setup to Desktop release runners, and (4) waiting for or
-tracking an upstream `cloudflare/cloudflared` fix for `quic.HandshakeTimeoutError`
-in `isQuicBroken()`.
+fallback to QUIC. Desktop and Android keep `--protocol auto`. Their
+[shared source build](../../mobile/cloudflared/README.md) makes the supervisor
+fall back to HTTP/2 after edge retries run out, including when the QUIC
+handshake times out. This cannot resolve HTTP 429 during address allocation.
 
 App diagnostics record each acquisition's start, success, failure and cancellation,
 its attempt number, observed allocation or edge-registration stage, bounded
@@ -135,10 +129,8 @@ The recorder extracts these fixed facts without copying provider text or URLs.
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
 entry is available to copy as soon as cloudflared assigns a valid origin and
-registers a connection. A person can explicitly check the public origin for
-Piik's health marker. The launcher labels that result as the last check from
-this device; it does not automatically probe each new address. A result for a
-replaced address cannot change the current invitation.
+registers a connection. Registration alone cannot establish reachability
+from a friend's network.
 
 Before an address is published, the App retries a failed provider attempt with
 exponential backoff, until success or cancellation. Invitations and address
@@ -165,8 +157,7 @@ uses [indefinite retries with bounded exponential backoff](https://github.com/cl
 for recoverable edge disconnects. Its process exit withdraws the public address
 while the local App site and room authority continue. This HTTP failure precedes
 WebRTC candidate exchange and is distinct from media-route exhaustion on an
-already reachable site. The Host's reachability check reports a separate result
-from the tunnel process lifetime.
+already reachable site.
 
 ### Alternative Invitation Providers
 

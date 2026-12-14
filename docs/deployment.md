@@ -203,20 +203,22 @@ builds remain usable locally but do not receive a reusable receipt. Reusing Web
 bytes does not satisfy the separate Native or package runtime checks.
 
 App assembly runs on its target platform and builds the Rust runtime with
-capture enabled:
+capture enabled. Install the Go version in [`.go-version`](../.go-version)
+for `--with-tunnel` and for desktop release packages. Both use the
+[shared cloudflared builder](../mobile/cloudflared/README.md).
 
 ```sh
 node scripts/assemble-app.mjs \
   /outside/repository/piik-app \
   --target windows-amd64 \
-  --tunnel /path/to/cloudflared
+  --with-tunnel
 ```
 
 Assembly refuses a dirty or different revision and emits one directory with the
 App executable, its sibling `web/`, the public-link helper, notices, and matching
 `REVISION`. Its required target
-is one of `windows-amd64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` or `darwin-amd64`; every supplied
-binary input must match it. Assembly does not create an installer, release tag or
+is one of `windows-amd64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` or `darwin-amd64`.
+Assembly does not create an installer, release tag or
 compatibility bundle.
 
 macOS App assembly requires its native SDK. Linux App assembly requires the
