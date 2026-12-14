@@ -495,7 +495,7 @@ export const en: Record<CopyKey, string> = {
   "channel.interfaceControl.interface": "Interface",
   "channel.interfaceControl.chooseYourView": "Choose your view",
   "channel.interfaceControl.default": "Default",
-  "channel.interfaceControl.changeLater": "Change this later under {interface} in the menu at the top left.",
+  "channel.interfaceControl.changeLater": "Change it any time from the {mark} menu at the top left.",
   "channel.inviteQrCode.generationFailed": "Could not create a QR code. Copy the invitation link instead.",
   "channel.inviteQrCode.saveImage": "Save image",
   "channel.inviteQrCode.saveFailed": "Could not save the image. Please try again.",

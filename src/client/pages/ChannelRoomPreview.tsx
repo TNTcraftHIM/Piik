@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { RoomLayout } from "../lib/room-preferences";
+import { DEFAULT_ROOM_LAYOUT, type RoomLayout } from "../lib/room-preferences";
 import { ChannelRoomPage } from "./ChannelPage";
 import { appSessionId, queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
 import { Btn, Chip } from "../components/living/primitives";
@@ -90,10 +90,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const invitedRoom = query.get("invite-preview") === "studio" ? "studio" : null;
   const [layout, setLayout] = useState<RoomLayout>(() => {
     const requested = query.get("layout");
-    return requested === "minimal" ? "minimal" : "full";
+    return requested === "minimal" || requested === "full" ? requested : DEFAULT_ROOM_LAYOUT;
   });
   const [offerLayout, setOfferLayout] = useState(firstUse);
-  const changeLayout = (value: RoomLayout) => { setLayout(value); setOfferLayout(false); };
   const [longNames, setLongNames] = useState(() => query.has("long-names"));
   const [roomCount, setRoomCount] = useState(() => firstUse || query.has("no-rooms") ? 0 : 2);
   const [emptyChat, setEmptyChat] = useState(() => query.has("empty-chat"));
@@ -790,7 +789,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           <p>{zh ? "画面为本地合成样本，没有实际网络连接。" : "Pictures are local synthetic samples, without network connections."}</p>
           <fieldset><legend>{zh ? "界面入口" : "Interface entry"}</legend><div className="c3-room-preview-tools">
             <Btn icon="sidebar" quiet size="compact" cap={{ text: zh ? "首次使用提示" : "First-use suggestion" }}
-              title={{ text: zh ? "首次使用提示" : "First-use suggestion" }} onClick={() => { optionsPanel.current?.hidePopover(); setRoomCount(0); setCreatedRooms([]); setCount(0); setStartedScreens([]); setSelected(""); setLayout("full"); setOfferLayout(true); }} />
+              title={{ text: zh ? "首次使用提示" : "First-use suggestion" }} onClick={() => { optionsPanel.current?.hidePopover(); setRoomCount(0); setCreatedRooms([]); setCount(0); setStartedScreens([]); setSelected(""); setLayout(DEFAULT_ROOM_LAYOUT); setOfferLayout(true); }} />
             {rooms.some(room => room.id === "studio") && <Btn icon="link" quiet size="compact" cap={{ text: zh ? "模拟邀请到创作小屋" : "Preview studio invitation" }}
               title={{ text: zh ? "模拟邀请到创作小屋" : "Preview studio invitation" }} onClick={() => { optionsPanel.current?.hidePopover(); setSelected("studio"); }} />}
           </div></fieldset>
@@ -844,7 +843,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     </div>
   </>;
   return <div className="c3-room-preview">
-    <ChannelRoomPage channel={channel} layout={layout} offerLayout={offerLayout} onLayoutChange={changeLayout} selected={selected} onSelect={setSelected}
+    <ChannelRoomPage channel={channel} layout={layout} offerLayout={offerLayout} onLayoutChange={setLayout} selected={selected} onSelect={setSelected}
       appControl={<AppConnectionButton discovery={appHandshakeFailed ? previewAppHandshake : appApproval ? previewAppApproval : previewAppDiscovery}
         connected={channel.appConnected} onConnected={appHandshakeFailed ? rejectPreviewAppConnection : undefined} wakeURL={null} />} previewOptions={previewOptions} />
     <span className="visually-hidden" role="status">{sample.notice}</span>

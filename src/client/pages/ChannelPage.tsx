@@ -38,7 +38,7 @@ import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
-import { ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
+import { ChannelLayoutChoice } from "../channel/components/ChannelLayoutChoice";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
@@ -60,7 +60,7 @@ import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
 import { AppConnectionButton, canSuggestApp } from "../components/living/AppConnectionButton";
 import { channelAppDiscovery, externalInputError } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
-import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
+import { DEFAULT_ROOM_LAYOUT, readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
 import { sourceActionKey, type ChannelController, type SourceTarget } from "../channel/types";
 import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
@@ -93,6 +93,8 @@ export function ChannelPage() {
   // Capture incoming hashes before the session's admission listener can consume them.
   const { targetURL, suggestedLayout, retireInvitation } = useClientNavigationTarget(selected);
   const [layout, setLayout] = useState(() => readRoomPreferences("roomLayout"));
+  // The visit that offered the choice keeps it, so the applied layout shows as current.
+  const [offerLayout] = useState(layout === undefined);
   const changeLayout = useCallback((value: RoomLayout) => {
     setLayout(value); saveRoomPreferences({ roomLayout: value });
   }, []);
@@ -106,7 +108,7 @@ export function ChannelPage() {
   useEffect(() => {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
-  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? suggestedLayout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
+  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? suggestedLayout ?? DEFAULT_ROOM_LAYOUT} offerLayout={offerLayout} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
@@ -365,11 +367,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const liveMedia = hasPeerTransport();
   const [mediaNoticeDismissed, dismissMediaNotice] = useState(false);
   const offerApp = connected && !channel.appConnected && !channel.appControlConnected && canSuggestApp();
-  const chooseInitialLayout = (value: RoomLayout) => {
-    onLayoutChange(value);
-    requestAnimationFrame(() => (document.getElementById("c3-first-action")
-      ?? document.getElementById("c3-first-room-heading"))?.focus());
-  };
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
   const simpleShareKey = simpleShareRoomKey(state?.channel.id, self?.id);
   const rememberedShareRoom = minimal && self
@@ -1122,7 +1119,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                 <RoomLinkForm connected={connected} />
               </div>}
             {quickShare && <RoomLinkForm connected={connected} />}
-            {offerLayout && connected && <ChannelInterfaceSuggestion value={layout} onChange={chooseInitialLayout} />}
+            {/* Offered until a choice is saved; the pressed option keeps focus as the layout changes. */}
+            {offerLayout && connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
           </section>}
         <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
           {emptyStage && <div className="c3-living-tv">

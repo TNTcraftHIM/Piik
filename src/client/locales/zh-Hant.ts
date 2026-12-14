@@ -481,7 +481,7 @@ export const zhHant = {
   "channel.interfaceControl.interface": "介面",
   "channel.interfaceControl.chooseYourView": "選擇適合你的介面",
   "channel.interfaceControl.default": "預設",
-  "channel.interfaceControl.changeLater": "以後可在左上角選單的「{interface}」中切換。",
+  "channel.interfaceControl.changeLater": "以後可在左上角{mark}的選單裡隨時更換。",
   "channel.inviteQrCode.generationFailed": "無法產生 QR Code，請複製邀請連結。",
   "channel.inviteQrCode.saveImage": "儲存圖片",
   "channel.inviteQrCode.saveFailed": "圖片未能儲存，請重試。",

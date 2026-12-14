@@ -1,0 +1,138 @@
+/* The first-use layout choice: two miniatures of the real room layouts, drawn
+   from the room's own surfaces and cast. A pointed or focused option grows
+   toward its half while the other recedes; selection keeps the shared tile state. */
+.c3-layout-choice { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.c3-layout-choice h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-layout-choice > p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: pretty; }
+.c3-layout-choice > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
+
+.c3-layout-options {
+  --gap: 12px;
+  /* Measured from the row, so a growing option keeps the row's height. */
+  --mini-height: calc((100cqi - var(--gap)) * .3);
+  display: flex;
+  gap: var(--gap);
+  container-type: inline-size;
+}
+.c3-layout-option.lr-tile {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-items: stretch;
+  align-content: start;
+  gap: 8px;
+  padding: 8px 8px 10px;
+  text-align: start;
+  transition: var(--control-motion), flex-grow var(--motion-surface) var(--spring),
+    background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
+    border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
+}
+.c3-layout-option-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-layout-option-label small { color: var(--muted); font-size: var(--type-badge-size); line-height: var(--type-badge-line); font-weight: var(--type-weight-regular); }
+.c3-layout-option-description {
+  /* Two lines stay reserved, so a narrowed option does not change the row's height. */
+  min-height: calc(2 * var(--type-caption-line));
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  font-weight: var(--type-weight-regular);
+  text-wrap: pretty;
+}
+.c3-layout-option.is-selected :is(small, .c3-layout-option-description) { color: inherit; }
+
+/* Pointing or focusing grows an option toward its half; the other recedes. */
+@media (hover: hover) and (pointer: fine) {
+  .c3-layout-options:has(> :hover) > :not(:hover) > .c3-layout-mini { opacity: .62; }
+}
+.c3-layout-options:has(> :focus-visible) > :not(:focus-visible) > .c3-layout-mini { opacity: .62; }
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  html:not([data-reduced-motion]) .c3-shell:not([data-sidebars="phone"]) .c3-layout-option:hover { flex-grow: 1.55; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion]) .c3-shell:not([data-sidebars="phone"]) .c3-layout-option:focus-visible { flex-grow: 1.55; }
+}
+
+/* The miniature. One em is a hundredth of its height, so every part keeps its proportion. */
+.c3-layout-mini {
+  --mini-text: color-mix(in srgb, var(--muted) 40%, transparent);
+  --mini-edge: color-mix(in srgb, var(--control-edge) 65%, transparent);
+  display: grid;
+  height: var(--mini-height);
+  overflow: hidden;
+  font-size: calc(var(--mini-height) / 100);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-room);
+  transition: opacity var(--motion-feedback) ease;
+}
+.c3-layout-mini > * { min-width: 0; min-height: 0; }
+:where(.c3-layout-mini span, .c3-layout-mini i) { display: block; }
+.c3-layout-mini-top { grid-area: top; display: flex; align-items: center; gap: 4em; padding-inline: 4em; border-bottom: 1px solid var(--line); }
+.c3-layout-mini-top > .lr-brand-mark { width: 7em; height: 7em; color: var(--ink); }
+.c3-layout-mini .c3-layout-mini-toggle { display: none; width: 5em; height: 5em; border: .8em solid var(--mini-edge); border-radius: 1.4em; }
+.c3-layout-mini-title { width: 22em; height: 3em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 70%, transparent); }
+
+.c3-layout-mini-rail { grid-area: rail; display: flex; flex-direction: column; gap: 2em; padding: 4em 3em; background: var(--surface-frame); border-inline-end: 1px solid var(--line); }
+.c3-layout-mini-room { display: flex; align-items: center; flex-wrap: wrap; gap: 1.4em; padding: 2em 2.4em; border-radius: 2.6em; }
+.c3-layout-mini-room > span { flex: 1 0 100%; height: 2.6em; border-radius: 9em; background: var(--mini-text); }
+.c3-layout-mini-room.is-current { background: var(--control-selected); }
+.c3-layout-mini-room.is-current > span { background: color-mix(in srgb, var(--control-selected-ink) 70%, transparent); }
+.c3-layout-mini-room > i { width: 3.6em; height: 3.6em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-self { display: flex; align-items: center; gap: 2em; }
+.c3-layout-mini-self::before { content: ""; flex: none; width: 4.5em; height: 4.5em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-self > span { width: 10em; height: 2.6em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.c3-layout-mini-rail > .c3-layout-mini-self { margin-block-start: auto; padding-inline: 2.4em; }
+
+.c3-layout-mini-tv { grid-area: tv; place-self: center; aspect-ratio: 16 / 10; padding: 1.6em 1.6em 3em; border-radius: 3.4em; background: var(--frame); }
+.c3-layout-mini-tv > svg { display: block; width: 100%; height: 100%; border-radius: 1.6em; background: var(--stage); }
+.c3-layout-mini-couch { grid-area: couch; justify-self: center; display: block; height: auto; }
+
+.c3-layout-mini-chat { grid-area: chat; display: flex; flex-direction: column; gap: 5em; padding: 5em 4em 4em; overflow: hidden; background: var(--surface-room-aside); border-inline-start: 1px solid var(--line); }
+.c3-layout-mini-message { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 2em 3em; }
+.c3-layout-mini-message::before { content: ""; grid-row: span 2; align-self: start; width: 5.5em; height: 5.5em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-message > span { height: 2.4em; border-radius: 9em; background: var(--mini-text); }
+.c3-layout-mini-message > span:first-child { width: 55%; background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.c3-layout-mini-composer { margin-block-start: auto; height: 9em; border: 1px solid var(--mini-edge); border-radius: 3em; background: var(--surface-room); }
+
+.c3-layout-mini-bar { grid-area: bar; display: flex; align-items: center; justify-content: center; gap: 2em; padding-inline: 4em; border-top: 1px solid var(--line); }
+.c3-layout-mini-bar > i { width: 11em; height: 5.5em; border: .8em solid var(--mini-edge); border-radius: 9em; }
+.c3-layout-mini-bar > i:last-child { background: color-mix(in srgb, var(--ink) 12%, transparent); border-color: transparent; }
+.c3-layout-mini-bar > .c3-layout-mini-self { margin-inline-end: auto; }
+
+/* Desktop: Full keeps rooms and chat beside the television; Minimal gives the television the room. */
+.c3-layout-mini[data-layout="full"] {
+  grid-template-columns: 26em minmax(0, 1fr) 36em;
+  grid-template-rows: 10em minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "rail tv chat" "rail couch chat";
+}
+/* Widths keep each television inside its row: 16 by 10 within the height the other parts leave. */
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-tv { width: min(86%, 100em); }
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-couch { width: 44em; margin-block-end: 3em; }
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-bar { display: none; }
+.c3-layout-mini[data-layout="minimal"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 10em minmax(0, 1fr) auto 10em;
+  grid-template-areas: "top" "tv" "couch" "bar";
+}
+.c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-tv { width: min(84%, 98em); }
+.c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-couch { width: 32em; margin-block-end: 1em; }
+
+/* Phone: the same parts in the phone's own order, portrait. */
+.c3-shell[data-sidebars="phone"] .c3-layout-options { --mini-height: calc((100cqi - var(--gap)) * .7); }
+[data-sidebars="phone"] .c3-layout-mini-top > .lr-brand-mark { display: none; }
+[data-sidebars="phone"] .c3-layout-mini .c3-layout-mini-toggle { display: block; }
+[data-sidebars="phone"] .c3-layout-mini-title { width: 18em; }
+[data-sidebars="phone"] .c3-layout-mini-rail { display: none; }
+[data-sidebars="phone"] .c3-layout-mini > .c3-layout-mini-bar { display: flex; justify-content: flex-start; padding-inline: 3em; }
+[data-sidebars="phone"] .c3-layout-mini-bar > .c3-layout-mini-self { display: none; }
+[data-sidebars="phone"] .c3-layout-mini-bar > i:last-child { margin-inline-start: auto; }
+[data-sidebars="phone"] .c3-layout-mini > .c3-layout-mini-tv { width: 100%; aspect-ratio: 16 / 9; border-radius: 0 0 2.4em 2.4em; padding-block-start: 0; }
+[data-sidebars="phone"] .c3-layout-mini[data-layout="full"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 9em auto minmax(0, 1fr) auto 10em;
+  grid-template-areas: "top" "tv" "chat" "couch" "bar";
+}
+[data-sidebars="phone"] .c3-layout-mini[data-layout="full"] > .c3-layout-mini-chat { border: 0; gap: 4em; padding: 5em 4em 3em; }
+[data-sidebars="phone"] .c3-layout-mini[data-layout="full"] > .c3-layout-mini-chat > :is(.c3-layout-mini-message:nth-child(3), .c3-layout-mini-composer) { display: none; }
+[data-sidebars="phone"] .c3-layout-mini[data-layout="minimal"] { grid-template-rows: 9em minmax(0, 1fr) auto 10em; }
+[data-sidebars="phone"] .c3-layout-mini > .c3-layout-mini-couch { width: 38em; margin-block: 1em; }
