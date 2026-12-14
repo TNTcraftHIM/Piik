@@ -255,7 +255,7 @@ describe("Offline-list directory cleanup", () => {
         await Promise.resolve();
       });
       expect(container.textContent).not.toContain("OfflineFriend");
-      expect(container.textContent).toContain("Users2");
+      expect(heading.textContent).toBe("People2");
       expect(Reflect.get(list, "scrollTop")).toBe(160);
       expect(headingFocus).not.toHaveBeenCalled();
       Object.assign(document, { activeElement: body });
@@ -393,7 +393,7 @@ describe("Offline-list directory cleanup", () => {
       // Reconnect uses the current directory without refreshing stale cached IDs.
       expect(loadProfiles).not.toHaveBeenCalled();
       expect(container.textContent).not.toContain("RecoveringFriend");
-      expect(container.textContent).toContain("Users2");
+      expect(container.getElementsByTagName("h2")[0].textContent).toBe("People2");
     } finally {
       await act(() => root.unmount());
     }
