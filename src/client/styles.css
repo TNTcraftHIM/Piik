@@ -405,6 +405,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   min-width: 0;
   gap: 4px;
 }
+.lr-source-picker-head strong[tabindex="-1"]:focus { outline: none; }
 .lr-source-option-icon,
 .lr-source-option-preview {
   display: grid;

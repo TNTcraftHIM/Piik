@@ -19,10 +19,8 @@ export function bindSvgReplayOnPointerEnter(
   graphic: SVGSVGElement,
   beforeReplay?: () => boolean | void,
 ): () => void {
-  const owner =
-    graphic.closest<HTMLElement>(
-      "button, a, [role='button'], [role='img']",
-    ) ?? graphic;
+  const control = graphic.closest<HTMLElement>("button, a[href], [role='button']");
+  const owner = control ?? graphic.closest("[role='img']") ?? graphic;
   const replay = () => {
     if (beforeReplay?.() !== false) replaySvgAnimations(graphic);
   };
@@ -35,12 +33,13 @@ export function bindSvgReplayOnPointerEnter(
     replay();
   };
   owner.addEventListener("pointerover", handlePointerOver);
+  // Listening for focus on a decorative SVG can put it in the browser's Tab order.
   const handleFocus = () => {
-    if (owner.matches(":focus-visible")) replay();
+    if (control?.matches(":focus-visible")) replay();
   };
-  owner.addEventListener("focusin", handleFocus);
+  control?.addEventListener("focus", handleFocus);
   return () => {
     owner.removeEventListener("pointerover", handlePointerOver);
-    owner.removeEventListener("focusin", handleFocus);
+    control?.removeEventListener("focus", handleFocus);
   };
 }

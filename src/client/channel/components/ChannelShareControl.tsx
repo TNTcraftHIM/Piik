@@ -496,7 +496,11 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       </div>
     </div>
     <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
-      onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
+      onBeforeToggle={event => {
+        // The browser can combine a close and reopen into a single open toggle.
+        if (event.target === event.currentTarget && event.newState === "closed") setOpen(false);
+      }}
+      onToggle={event => { if (event.target === event.currentTarget && event.newState === "open") setOpen(true); }}>
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} title={sourceTitle} switching={switchSource} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
         settings={switchSource ? undefined : sharingSettings(true, `${id}-next`, true)}
         settingsSummary={<QualitySummary value={quality} />}

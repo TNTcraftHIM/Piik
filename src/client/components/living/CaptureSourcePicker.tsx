@@ -168,16 +168,9 @@ export function CaptureSourcePicker({
   const [settingsPage, setSettingsPage] = useState(false);
   const [panelRef, { roomy }] = useElementWidthLayout(unmeasured, pickerLayout);
   const settingsRow = useRef<HTMLButtonElement>(null), headRef = useRef<HTMLElement>(null), rootRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLElement>(null);
   const listScroll = useRef<number>(undefined);
   const closeSettings = useCallback(() => setSettingsPage(false), []);
-  useLayer(settingsPage && !roomy, closeSettings);
-  useLayoutEffect(() => {
-    if (settingsPage) headRef.current?.querySelector("button")?.focus();
-    else if (listScroll.current !== undefined) {
-      bodyRef.current?.scrollTo({ top: listScroll.current });
-      settingsRow.current?.focus({ preventScroll: true });
-    }
-  }, [settingsPage]);
   const browserCapture = activeTab === "browser";
   const cameraSources = useCameraSources(activeTab === "camera", activeCameraVideo, loadCameras);
   const supportsCaptureBorder = nativeTab && nativeSources.kind === "ready" && nativeSources.captureBorderControl === true;
@@ -256,6 +249,27 @@ export function CaptureSourcePicker({
   const split = roomy && optionsOffered;
   const onSecondPage = !split && settingsPage && optionsOffered;
   const optionsShown = split || onSecondPage;
+  // Only a separate page takes a Back step. A wider panel shows both columns at once.
+  if (settingsPage && !onSecondPage) setSettingsPage(false);
+  useLayer(onSecondPage, closeSettings, true);
+  useLayoutEffect(() => {
+    if (onSecondPage) {
+      headRef.current?.querySelector("button")?.focus();
+      return;
+    }
+    const root = rootRef.current!;
+    const returning = listScroll.current !== undefined;
+    if (returning) {
+      bodyRef.current?.scrollTo({ top: listScroll.current });
+      listScroll.current = undefined;
+    }
+    // A focused setting may still be visible in the second column after resizing.
+    if (root.matches(":focus-within")) return;
+    const target = (returning ? settingsRow.current : null)
+      ?? root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?? titleRef.current;
+    target?.focus({ preventScroll: true });
+  }, [onSecondPage, split]);
   usePageTransition(rootRef, Number(onSecondPage));
 
   return (
@@ -283,13 +297,13 @@ export function CaptureSourcePicker({
           <div className={onSecondPage ? "lr-anchored-dialog-heading has-back" : "lr-anchored-dialog-heading"}>
             {onSecondPage && <Btn icon="arrowLeft" size="compact" quiet title="common.back" onClick={closeSettings}
               textTooltip hintPlace="below" hintAlign="start" />}
-            <strong id={`${pickerId}-title`}>{onSecondPage ? t("host.sourcePicker.moreOptions") : title ?? t(switching ? "host.switchSource" : "host.start")}</strong>
+            <strong id={`${pickerId}-title`} ref={titleRef} tabIndex={-1}>{onSecondPage ? t("host.sourcePicker.moreOptions") : title ?? t(switching ? "host.switchSource" : "host.start")}</strong>
             {!onSecondPage && (activeTab === "camera" || nativeTab || retryNativeTab) ? <Btn
               icon="refresh" size="compact" quiet className="lr-source-picker-refresh" title={{ text: refreshLabel }}
               disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
               textTooltip hintPlace="below" hintAlign="end" /> : null}
             <Btn icon="x" size="compact" quiet className="lr-source-picker-close" title="common.close"
-              onClick={onCancel} autoFocus textTooltip hintPlace="below" hintAlign="end" />
+              onClick={onCancel} textTooltip hintPlace="below" hintAlign="end" />
           </div>
         </header>
 

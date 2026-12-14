@@ -985,7 +985,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                 pressed={orderingRooms} disabled={!orderingRooms && !canOrderRooms} hintText={canOrderRooms ? undefined : "room.order.needTwo"}
                 onClick={toggleRoomOrdering} />}
               {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
-              title={{ text: t("channel.previewPage.createRoom") }}
+              title={{ text: t("channel.previewPage.createRoom") }} hasPopup="dialog"
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
         </SidebarHeading>
