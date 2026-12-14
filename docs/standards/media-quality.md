@@ -207,8 +207,11 @@ Relays use the publication's capture origin. Browser senders start with
 current source has five encoded frames; Chromium's startup drop otherwise keeps
 an early low resolution
 ([evidence](../research/realtime-quality-adaptation.md#startup-quality-restriction)).
-Startup protection changes only the sender preference, and a pooled carrier
-keeps its own transport hint.
+A pause stops startup sampling and preserves progress for the same source.
+A viewer joining during a pause and a source replaced during a pause both
+start with the same protection when sending resumes. Startup protection
+changes only the sender preference, and a pooled carrier keeps its own
+transport hint.
 
 Native H264 retains Constrained Baseline, which
 [RFC 7742](https://www.rfc-editor.org/rfc/rfc7742.html#section-6.2) requires of

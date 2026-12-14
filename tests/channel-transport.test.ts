@@ -1506,11 +1506,11 @@ function livePoolTransportHarness(codecs: RTCRtpCodec[] = [vp8]) {
     resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000,
     degradationPreference: "balanced",
   };
-  const createPeer = (video: MediaStreamTrack, audio: MediaStreamTrack) => {
+  const createPeer = (video: MediaStreamTrack, audio: MediaStreamTrack, { paused = false, pooled = true } = {}) => {
     const outgoingFailed = vi.fn(), failed = vi.fn();
     let transport!: ChannelTransport;
     transport = new ChannelTransport({
-      polite: true, iceServers: [], videoPool: pool,
+      polite: true, iceServers: [], videoPool: pooled ? pool : undefined,
       send(signal) {
         if (signal.description?.type === "offer") {
           queueMicrotask(() => transport.signal({
@@ -1523,7 +1523,7 @@ function livePoolTransportHarness(codecs: RTCRtpCodec[] = [vp8]) {
       failed, outgoingFailed,
     });
     transport.setOutgoing(new Map([
-      ["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile }],
+      ["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused }],
     ]));
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
     const videoSender = transport.pc.getSenders()[0] as unknown as WireSender;
@@ -1680,6 +1680,60 @@ test("1->2->1 flow keeps warm-singleton producer clocking queued pictures across
     pool.dispose();
   }
 });
+
+test.each(["initially paused", "four frames", "finished", "replacement"] as const)(
+  "ordinary video resumes only the current source's unfinished startup (%s)", async scenario => {
+    const { pool, profile, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+    const first = makeVideoTrack("first"), audio = makeAudioTrack();
+    // Isolate startup sampling from the pool's independent budget polling.
+    const { transport, videoSender, outgoingFailed } = createPeer(first, audio, {
+      paused: scenario === "initially paused", pooled: false,
+    });
+    const update = async (video: MediaStreamTrack, paused: boolean) => {
+      transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused }]]));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    const preference = () => videoSender.getParameters().degradationPreference;
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      let late: ((report: RTCStatsReport) => void) | undefined;
+      if (scenario !== "initially paused") {
+        videoSender.framesEncoded = scenario === "four frames" ? 4 : 100;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(preference()).toBe(scenario === "four frames" ? "maintain-resolution" : "balanced");
+        if (scenario === "four frames") {
+          videoSender.getStats.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }));
+          await vi.advanceTimersByTimeAsync(500);
+          expect(late).toBeDefined();
+        }
+        await update(first, true);
+      }
+      const current = scenario === "replacement" ? makeVideoTrack("second") : first;
+      if (current !== first) await update(current, true);
+      videoSender.getStats.mockClear();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(videoSender.getStats).not.toHaveBeenCalled();
+      await update(current, false);
+      // A report still in flight when paused cannot finish the resumed observation.
+      late?.(new Map([["video", { type: "outbound-rtp", kind: "video", framesEncoded: 5 }]]) as unknown as RTCStatsReport);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(preference()).toBe(scenario === "finished" ? "balanced" : "maintain-resolution");
+      if (scenario !== "finished") {
+        const baseline = scenario === "replacement" ? 100 : 0;
+        videoSender.framesEncoded = baseline + 4;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(preference()).toBe("maintain-resolution");
+        videoSender.framesEncoded++;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(preference()).toBe("balanced");
+      }
+      expect(outgoingFailed).not.toHaveBeenCalled();
+    } finally {
+      transport.close();
+      pool.dispose();
+    }
+  },
+);
 
 test("raw-starting pooled senders preserve five-frame startup protection on initial send, ordinary-to-ordinary and carrier-to-ordinary replacement, and keep startup across audio-only updates", async () => {
   const { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();

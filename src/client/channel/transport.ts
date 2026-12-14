@@ -111,7 +111,8 @@ interface SenderBinding {
   lifetime: AbortController;
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
-  startup?: { controller: AbortController; observing: boolean };
+  /** A pause retires the observer but preserves this source's frame baseline. */
+  startup?: { baseline?: Map<string, number>; observer?: AbortController };
   /** Capture ceiling last known on this sender's own cloned video track. */
   capture?: { track: MediaStreamTrack; profile: VideoSenderProfile };
   /** A sender that began as a better picture names a stream of its own, beside its flow's. */
@@ -125,6 +126,11 @@ interface SenderBinding {
   tried?: { source: MediaStreamTrack; profile: VideoSenderProfile; families: BetterVideoCodec[] };
   /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
   limitation?: OutboundLimitation;
+}
+
+function finishStartup(binding: SenderBinding): void {
+  binding.startup?.observer?.abort();
+  binding.startup = undefined;
 }
 
 interface OutgoingBinding {
@@ -604,7 +610,7 @@ export class ChannelTransport {
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "video") {
           sender.limitation = undefined;
-          sender.startup?.controller.abort();
+          finishStartup(sender);
           this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
         }
       }
@@ -615,10 +621,7 @@ export class ChannelTransport {
           // A limited window covers only time the copy was sent.
           sender.limitation = undefined;
           if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
-          if (paused && sender.startup && !sender.startup.controller.signal.aborted) {
-            sender.startup.controller.abort();
-            if (owner.profile) this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
-          }
+          this.observeStartup(id, owner, sender);
           sender.encoded?.setPaused(paused);
           sender.pooled?.setPaused(paused);
           this.enqueue(() => this.applyPaused(id, owner, sender));
@@ -681,16 +684,11 @@ export class ChannelTransport {
         if (!output.senders.some(sender => sender.source === track)) {
           try {
             output.stream.addTrack(track);
-            const video = kind === "screen" && track.kind === "video";
             const sender = this.addSender(id, output, track, codec);
             output.senders.push(sender);
             if (track.kind === "audio") {
               const owner = output;
               this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
-            }
-            if (video && profile) {
-              const owner = output;
-              this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
             }
             if (output.paused) {
               const owner = output;
@@ -799,7 +797,7 @@ export class ChannelTransport {
     const previous = binding.sender.track;
     const isolated = !!binding.encoded || previous !== binding.source;
     const profile = source.kind === "video" && owner.profile ? this.held(binding, owner.profile) : undefined;
-    const armStartup = !!profile && !owner.paused && needsStartupVideoProfile(profile);
+    const armStartup = !!profile && needsStartupVideoProfile(profile);
     const baseline = armStartup && previous ? await this.encodedVideoFrames(binding) : undefined;
     if (!this.ownsSender(id, owner, binding)) return;
     const next = isolated ? this.cloneVideo(id, owner, source) : source;
@@ -809,7 +807,7 @@ export class ChannelTransport {
       if (!this.ownsSender(id, owner, binding)) return;
       const pooled = binding.pooled;
       binding.pooled = undefined;
-      binding.startup?.controller.abort();
+      finishStartup(binding);
       binding.source = source;
       binding.capture = isolated && source.kind === "video" && owner.profile ? { track: next, profile: owner.profile } : undefined;
       binding.limitation = undefined;
@@ -818,9 +816,8 @@ export class ChannelTransport {
       if (isolated && next.readyState === "ended") throw new Error("Replacement video track ended");
       const attached = this.attachPool(id, owner, binding);
       if (armStartup && attached?.carrierScale() === undefined) {
-        const startup = { controller: new AbortController(), observing: true };
-        binding.startup = startup;
-        this.observeStartup(id, owner, binding, startup.controller, baseline);
+        binding.startup = { baseline };
+        this.observeStartup(id, owner, binding);
       }
       if (source.kind === "video" && owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
       if (!this.ownsSender(id, owner, binding)) return;
@@ -884,10 +881,10 @@ export class ChannelTransport {
         binding.encoded.setPaused(owner.paused);
         this.attachPool(id, owner, binding);
       }
-      if (video && profile && !owner.paused && binding.pooled?.carrierScale() === undefined && needsStartupVideoProfile(profile)) {
-        const cold = binding;
-        cold.startup = { controller: new AbortController(), observing: false };
-        this.enqueue(() => this.applyVideoProfile(id, owner, cold, profile));
+      if (video && profile) {
+        const added = binding;
+        if (added.pooled?.carrierScale() === undefined && needsStartupVideoProfile(profile)) added.startup = {};
+        this.enqueue(() => this.applyVideoProfile(id, owner, added, profile));
       }
       return binding;
     } catch (error) {
@@ -1160,14 +1157,14 @@ export class ChannelTransport {
           if (switchingToCarrier) encoded.beginCarrierSwitch();
           if (next !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(next));
           const nextScale = member?.carrierScale();
-          const nextStartup = nextScale === undefined && !!binding.startup && !binding.startup.controller.signal.aborted;
+          const nextStartup = nextScale === undefined && !!binding.startup;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
             () => configureVideoSender(sender, this.held(binding, owner.profile!), nextScale, nextStartup));
           parametersApplied = true;
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
           if (!owns()) return false;
           if (next.readyState === "ended") throw new Error("Replacement video track ended");
-          if (next === encoded.track) binding.startup?.controller.abort();
+          if (next === encoded.track) finishStartup(binding);
           binding.capture = next !== encoded.track && next !== binding.source ? { track: next, profile: owner.profile! } : undefined;
           this.commitSenderTrack(sender);
           if (previous !== next && previous !== encoded.track) stopSenderVideoTrack(previous);
@@ -1180,7 +1177,7 @@ export class ChannelTransport {
               binding.capture = undefined;
               if (sender.track !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(previous));
               if (owns() && parametersApplied) {
-                const startup = previousScale === undefined && !!binding.startup && !binding.startup.controller.signal.aborted;
+                const startup = previousScale === undefined && !!binding.startup;
                 const restored = await waitForConnectionOperation(binding.lifetime.signal,
                   () => configureVideoSender(sender, this.held(binding, owner.profile!), previousScale, startup));
                 if (restored.mismatches.length) throw new Error("capture_quality_unsupported");
@@ -1249,7 +1246,7 @@ export class ChannelTransport {
       await this.applySenderCaptureProfile(owner, binding, profile);
       if (!current()) return;
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
-        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
+        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup));
       if (current() && applied.mismatches.length) {
         debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: id, parameters: applied.mismatches });
       }
@@ -1258,9 +1255,17 @@ export class ChannelTransport {
     }
   }
 
-  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding, startup: AbortController,
-    baseline?: Map<string, number>): void {
-    // Only the first confirmed send starts this observation, even across renegotiation.
+  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding): void {
+    const pending = binding.startup;
+    if (!pending) return;
+    if (owner.paused) {
+      pending.observer?.abort();
+      pending.observer = undefined;
+      return;
+    }
+    if (pending.observer || !this.stableSenders?.has(binding.sender)) return;
+    const { baseline } = pending;
+    const startup = pending.observer = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     startup.signal.addEventListener("abort", () => {
       clearTimeout(timer);
@@ -1268,10 +1273,10 @@ export class ChannelTransport {
       track?.removeEventListener("ended", ended);
     }, { once: true });
     const track = binding.sender.track;
-    const ended = () => startup.abort();
+    const ended = () => finishStartup(binding);
     binding.source.addEventListener("ended", ended, { once: true });
     track?.addEventListener("ended", ended, { once: true });
-    if (binding.source.readyState === "ended" || track?.readyState === "ended") { startup.abort(); return; }
+    if (binding.source.readyState === "ended" || track?.readyState === "ended") return ended();
     const sample = async () => {
       if (startup.signal.aborted) return;
       const frames = await this.encodedVideoFrames(binding, startup.signal);
@@ -1294,7 +1299,7 @@ export class ChannelTransport {
       }
       void this.senderOperation(async () => {
         if (startup.signal.aborted || !this.ownsSender(id, owner, binding)) return;
-        startup.abort();
+        finishStartup(binding);
         if (owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
       });
     };
@@ -1329,7 +1334,7 @@ export class ChannelTransport {
         if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
         for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
           binding.limitation = undefined;
-          binding.startup?.controller.abort();
+          finishStartup(binding);
           await this.applySenderCaptureProfile(owner, binding, profile);
           if (!this.ownsSender(id, owner, binding)) continue;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
@@ -1393,7 +1398,7 @@ export class ChannelTransport {
       clearTimeout(this.trial.deadline);
       this.trial = undefined;
     }
-    binding.startup?.controller.abort();
+    finishStartup(binding);
     binding.lifetime.abort();
     encoded?.setPaused(true);
     binding.pooled = undefined;
@@ -1492,10 +1497,7 @@ export class ChannelTransport {
       if (sender.source.kind === "audio") this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
       if (sender.source.kind === "video" && owner.profile) {
         this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
-        if (sender.startup && !sender.startup.controller.signal.aborted && !sender.startup.observing) {
-          sender.startup.observing = true;
-          this.observeStartup(id, owner, sender, sender.startup.controller);
-        }
+        this.observeStartup(id, owner, sender);
       }
       this.enqueue(() => this.applyPaused(id, owner, sender));
     }
