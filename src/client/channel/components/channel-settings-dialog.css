@@ -1,34 +1,36 @@
-.c3-settings-dialog { width: min(760px, calc(100vw - 24px)); max-height: min(90dvh, calc(var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px))) - 24px)); inset-block: var(--surface-inset-top, 0px) 0; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--paper); color: var(--ink); box-shadow: var(--panel-shadow); }
+.c3-settings-dialog { width: min(760px, calc(100vw - 24px)); max-height: min(90dvh, calc(var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px))) - 24px)); inset-block: var(--surface-inset-top, 0px) 0; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--paper); color: var(--ink); box-shadow: var(--panel-shadow); }
 /* A task dialog keeps its top edge while its content grows or its tab changes; a confirmation and an image stay centred. */
 .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) { --dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter)); }
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
+/* Above a phone, a settings page the person works through and returns to is a sheet docked to the window's end edge at
+   the full available height: the room stays in view beside it, the rounded side faces the room, and it slides in from that edge.
+   Its width fits a label beside its selector; the narrowest such window still shows a strip of room. */
+@media (width > 600px) {
+  .c3-settings-dialog[data-sheet] {
+    --dialog-gutter: 0px; width: 480px; height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
+    margin-inline: auto 0; border-inline-end: 0; border-start-end-radius: 0; border-end-end-radius: 0;
+    animation: c3-sheet-enter var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
+  }
+  /* Its content takes the height, so the action row rests at the bottom edge. */
+  .c3-settings-dialog[data-sheet] > .c3-settings-content { flex: 1 1 auto; }
+}
+@keyframes c3-sheet-enter { from { translate: 100%; } }
 .c3-settings-dialog[open] { display: flex; flex-direction: column; }
 /* The close control shares the title's line; a caption takes the line above. */
 .c3-settings-dialog-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; flex: none; padding: 22px 24px 18px; }
 .c3-settings-dialog-heading > div { display: contents; }
+/* A page leads its title with the way back, its arrow on the content's edge. */
+.c3-settings-dialog-heading:has(.c3-settings-back) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.c3-settings-back { display: flex; margin-inline: -13px -8px; }
 .c3-settings-dialog-heading h2 { margin: 0; font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; text-wrap: balance; }
 .c3-settings-dialog-heading h2[tabindex="-1"]:focus { outline: none; }
 .c3-settings-dialog-heading p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
 .c3-settings-dialog-heading > .lr-comic-tip-wrap { margin-block: -6px; }
 .c3-settings-content, .c3-settings-body { display: flex; flex-direction: column; min-height: 0; }
-.c3-settings-navigation { flex: none; padding: 0 24px 16px; container-type: inline-size; }
-.c3-settings-nav { width: 100%; grid-auto-columns: minmax(0, 1fr); box-sizing: border-box; }
-.lr-toggle.c3-settings-nav button { min-width: 0; text-align: center; }
-.c3-settings-nav button > .lr-cap { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.lr-toggle.c3-settings-nav.is-wrapping { grid-template-columns: repeat(var(--lr-segments), minmax(0, 1fr)); }
-@container (inline-size < 380px) {
-  .lr-toggle.c3-settings-nav button { flex-direction: column; gap: 3px; padding: 5px 2px; }
-  .c3-settings-nav button > .lr-cap { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-}
-@container (inline-size < 560px) {
-  .lr-toggle.c3-settings-nav.is-wrapping { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lr-toggle.c3-settings-nav.is-wrapping button { flex-direction: row; padding: 5px 2px; }
-}
 .c3-settings-panels { --c3-settings-panels-end: 24px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px var(--c3-settings-panels-end); scrollbar-width: thin; }
-/* The body scrolls as a whole, so tabs never take the space needed to reach its fields. */
 /* If the heading and actions leave too little room, let the dialog scroll too. */
-.c3-settings-dialog[data-modal-material="surface"][open] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.c3-settings-dialog[data-modal-material="surface"] > .c3-settings-content {
+.c3-settings-dialog:not([data-modal-material="image"])[open] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.c3-settings-dialog:not([data-modal-material="image"]) > .c3-settings-content {
   /* Reserve space for a control and its surrounding context. */
   min-block-size: calc(2 * var(--control-compact-size));
   overflow-y: auto;
@@ -36,13 +38,35 @@
 }
 /* A confirmation's question keeps its own height; the dialog scrolls if the window is shorter. */
 .c3-settings-dialog[role="alertdialog"] > .c3-settings-content { flex: none; min-block-size: 0; }
-.c3-settings-dialog[data-modal-material="surface"] .c3-settings-panels { flex: none; overflow: visible; }
+.c3-settings-dialog:not([data-modal-material="image"]) .c3-settings-panels { flex: none; overflow: visible; }
 /* A step's actions sit in the footer, outside the scrolling area: they stay in reach and cover no content. */
 .c3-settings-dialog:has(> .c3-settings-footer:not(:empty)) .c3-settings-panels { --c3-settings-panels-end: 12px; }
 .c3-settings-footer { flex: none; padding: 8px 24px 16px; border-block-start: 1px solid var(--line); }
 .c3-settings-footer .lr-btn:not(.is-dense) { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .c3-settings-footer:empty { display: none; }
-.c3-settings-panels > [role="tabpanel"] { display: grid; gap: 16px; }
+/* A draft editor's parts are titled sections of one page, so Save and Cancel stay the one way to finish. */
+.c3-settings-section { display: grid; gap: 16px; }
+.c3-settings-section + .c3-settings-section { margin-block-start: 24px; padding-block-start: 20px; border-block-start: 1px solid var(--line); }
+.c3-settings-section > h3[tabindex="-1"]:focus { outline: none; }
+/* A section's title already opens its first group; a rule between them would read as another section. */
+.c3-settings-section > :is(h3, h4) + :is(.c3-backup-controls, .c3-room-removal) { padding-block-start: 0; border-block-start: 0; }
+.c3-settings-panels h4 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+/* A narrow surface lists its parts: each row names a part, says its current state where that is known, and leads
+   into the part's page. */
+.c3-settings-page-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.c3-settings-page-list > li + li { border-block-start: 1px solid var(--line); }
+.c3-settings-page-row.lr-disclosure-summary {
+  appearance: none; display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; column-gap: 14px;
+  width: calc(100% + 16px); min-height: 60px; margin: 2px -8px; padding-block: 8px; border: 0; border-radius: 12px;
+  background: transparent; font-family: inherit;
+}
+.c3-settings-page-row > span { display: grid; min-width: 0; }
+.c3-settings-page-row small {
+  overflow: hidden; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line);
+  font-weight: var(--type-weight-regular); text-overflow: ellipsis; white-space: nowrap;
+}
+.c3-settings-page-row > :is(svg, .c3-settings-page-glyph) { color: var(--muted); }
+.c3-settings-page-row > svg:last-child { transform: rotate(-90deg); }
 .c3-settings-panels > [hidden] { display: none; }
 .c3-settings-panels h3 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 .c3-settings-dialog p { font-size: var(--type-label-size); line-height: var(--type-label-line); }
@@ -86,7 +110,7 @@
 .c3-settings-status { color: var(--muted); }
 .c3-settings-dialog > :is(.c3-settings-status, .c3-settings-error) { flex: none; margin: 0; padding: 12px 24px 20px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 @media (max-width: 600px) {
-  /* On a phone a task dialog is the whole screen: a margin of blurred room shows nothing and costs the task its space. A confirmation and an image keep their shape. */
+  /* On a phone a task dialog is the whole screen: a margin of dimmed room shows nothing and costs the task its space. A confirmation and an image keep their shape. */
   .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) {
     --dialog-gutter: 0px; width: 100%; max-width: none; height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
     padding-block-end: env(safe-area-inset-bottom); border: 0; border-radius: 0;
@@ -94,7 +118,7 @@
   /* Its content takes the height, so the action row rests at the bottom edge. */
   .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) > .c3-settings-content { flex: 1 1 auto; }
   .c3-settings-dialog-heading { padding: 18px 16px 14px; }
-  :is(.c3-settings-navigation, .c3-settings-footer) { padding-inline: 16px; }
+  .c3-settings-footer { padding-inline: 16px; }
   .c3-settings-panels { --c3-settings-panels-end: 18px; padding-inline: 16px; }
   .c3-settings-dialog > :is(.c3-settings-status, .c3-settings-error) { padding-inline: 16px; }
 }

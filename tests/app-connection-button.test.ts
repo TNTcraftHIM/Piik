@@ -105,8 +105,11 @@ describe("App connection entry", () => {
       await act(async () => { handshake.resolve(); });
       await page.render({ ...props, available: true, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
-      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.sites.title"));
-      expect(new URL(bookmark!.getAttribute("href")!).searchParams.get("bookmarks")).toBe("1");
+      const access = Array.from(page.container.getElementsByTagName("a")).find(el => el.textContent === t("en", "client.connect.reviewAccess"));
+      const destination = new URL(access!.getAttribute("href")!);
+      expect(new URLSearchParams(destination.hash.slice(1)).get("site")).toBe(site);
+      destination.hash = "";
+      expect(destination.href).toBe(url);
       await page.render({ ...props, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
     } finally { await page.close(); }

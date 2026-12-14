@@ -3,8 +3,8 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { Btn } from "../../components/living/primitives";
 import { joinItems, useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { can, type ChannelRoom } from "../protocol";
-import { participantViewingLabel, type ParticipantViewing } from "../presentation";
+import type { ChannelRoom } from "../protocol";
+import { participantViewingLabel, roomSettingsAvailable, type ParticipantViewing } from "../presentation";
 import { ChannelIdentityMark } from "./ChannelIdentity";
 import { ViewingGlyph } from "./ChannelUser";
 import "./channel-room-item.css";
@@ -41,7 +41,7 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
     <Tooltip className="c3-room-label" {...(compact ? { text: room.name } : { overflow: { text: room.name, selector: "strong" } })}>
       <button type="button" className="lr-btn is-quiet c3-room-link" aria-label={overview ? joinItems(lang, [room.name, t("channel.previewPage.openRoom")]) : room.name}
         aria-describedby={[unread && unreadId, !room.available && offlineId, activityLabel && activityId].filter(Boolean).join(" ") || undefined}
-        aria-current={selected ? "page" : undefined} onClick={onSelect}>
+        aria-current={selected ? "page" : undefined} inert={orderHandle ? true : undefined} onClick={orderHandle ? undefined : onSelect}>
         <ChannelIdentityMark icon={room.icon} picture={selected ? room.picture : undefined} size={overview ? 32 : 21} />
         {compact ? peopleFaces : <strong>{room.name}</strong>}
         {!compact && <span className="c3-room-activity" aria-hidden="true">
@@ -59,7 +59,7 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
     {unread && <span id={unreadId} className="visually-hidden">{t("room.item.unread")}</span>}
     {!room.available && <span id={offlineId} className="visually-hidden">{offlineLabel}</span>}
     {activityLabel && <span id={activityId} className="visually-hidden">{activityLabel}</span>}
-    {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && (can(room, "read") || can(room, "manage") || can(room, "remove")) && <span className="c3-room-manage lr-embedded-actions">
+    {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && roomSettingsAvailable(room) && <span className="c3-room-manage lr-embedded-actions">
       <Btn icon="sliders" size="dense" quiet title={{ text: settingsLabel }} textTooltip
         expanded={settingsOpen} hasPopup="dialog" onClick={onManage} />
     </span>}

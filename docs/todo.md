@@ -708,11 +708,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   quitting the App.
   Test with an active voice call and a room hosted by the App. Include an
   already open channel-details window and Windows text scaling.
-- [ ] **Room codes for a shared site.** Compare pasting a link with typing
-  a short, temporary code on another device. Keep codes scoped to the site
-  and room owner. Check expiry, resets, attempt limits, host handoff and
-  reconnects. Joining must keep private rooms unlisted and respect the
-  room's admission policy. Keep existing invitations working.
+- [ ] **Room codes across devices.** Compare pasting a link and typing a
+  code on a second device. Verify invitation resets, attempt limits,
+  writer handoff and reconnects with a hidden room. Include an older
+  client using the invitation link.
 - [ ] **Navigation and panels.** Review the behavior of invitations, connection
   details, member lists and the App menu together. Check how users find the
   online list after closing it. Compare a right-edge member control paired

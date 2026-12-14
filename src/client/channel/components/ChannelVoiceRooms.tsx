@@ -32,7 +32,7 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
   browsingRoomId: string; onBrowse: (roomId: string) => void;
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>;
   shortcuts: Shortcuts; shortcutRoomId?: string; density?: VoiceRoomDensity; directRoomId?: string;
-  /** This endpoint's shared voice settings follow the heading in rows and the audio controls in the bar and rail. */
+  /** This endpoint's voice options follow the heading in rows, where they serve every joined room, and end the direct room's microphone and listening pair in the bar and rail. */
   toolsHome?: (element: HTMLElement | null) => void;
 }) {
   const { t } = useCopy();
@@ -134,7 +134,8 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
       {!direct && play}
     </div>}
     <div className="c3-voice-room-actions" data-tooltip-controls>
-      {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
+      {/* The pair and its options are one split shape: it presses as one, and the options are its chevron. */}
+      {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-btn-split lr-embedded-actions">
         {activity && <VoiceRoomAudioControls run={run} channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       </div>}

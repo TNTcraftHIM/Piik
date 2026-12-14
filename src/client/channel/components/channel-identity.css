@@ -9,7 +9,7 @@
 .c3-identity-appearance[open] > .c3-identity-picker { margin-top: 10px; }
 .c3-identity-picker legend { padding: 0; margin-bottom: 10px; font-size: 13px; }
 .c3-identity-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.c3-identity-options .lr-chip { width: 100%; min-width: 0; padding: 8px 3px; border-radius: 12px; flex-direction: column; gap: 4px; justify-content: center; }
+.c3-identity-options .lr-chip { width: 100%; min-width: 0; padding: 8px 3px; flex-direction: column; gap: 4px; justify-content: center; }
 .c3-identity-options .lr-chip > span { font-size: 11px; line-height: 1.25; white-space: nowrap; }
 .c3-identity-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .c3-identity-upload-actions { display: contents; }

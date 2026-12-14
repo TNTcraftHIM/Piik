@@ -53,15 +53,18 @@ export function roomAddress(hash: string) {
   return { params, layout, room: expand(params.get("r")), invite: expand(params.get("i")) };
 }
 
-/** Use this channel's normal invitation flow, even when a link was pasted here. */
+/** A pasted link carries only its channel address and the room's invitation. */
 export function parseRoomLink(value: string, current: Pick<Location, "origin" | "pathname">) {
   let url: URL;
   try { url = new URL(value.trim()); } catch { return "invalid"; }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "invalid";
   const { room, invite, layout, params } = roomAddress(url.hash);
   if (!room || (!invite && (params.has("invite") || params.has("i")))) return "invalid";
-  if (url.origin !== current.origin || url.pathname !== current.pathname) return "other";
-  return { hash: roomHash(room, invite ?? undefined, layout) };
+  const hash = roomHash(room, invite ?? undefined, layout);
+  if (url.origin === current.origin && url.pathname === current.pathname) return { hash };
+  url.search = "";
+  url.hash = hash;
+  return { hash, destination: url };
 }
 
 export function selectedRoom(): string {

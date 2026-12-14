@@ -56,14 +56,22 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
     ordering.onMove(direction);
   };
   return <div className="c3-room-list-item" data-ordering={!!ordering || undefined} data-drop={over && ordering?.active || undefined}
+    draggable={ordering ? true : undefined}
+    onDragStart={ordering && (event => {
+      event.dataTransfer.setData("application/x-piik-room-order", String(ordering.index));
+      event.dataTransfer.effectAllowed = "move";
+      event.currentTarget.dataset.dragging = "true";
+      handle.current?.focus({ preventScroll: true });
+      moveFocus.current = handle.current;
+      ordering.onDrag();
+    })}
+    onDragEnd={event => { delete event.currentTarget.dataset.dragging; ordering?.onEnd(); }}
     onDragOver={event => { if (ordering?.active) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setOver(true); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
     onDrop={event => { if (ordering?.active) { event.preventDefault(); ordering.onDrop(); setOver(false); } }}>
       <ChannelRoomItem room={room} overview={overview} selected={selected} settingsOpen={settingsOpen}
-        orderHandle={ordering && <Tooltip text={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}><button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" draggable aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
+        orderHandle={ordering && <Tooltip text={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}><button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
           aria-label={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}
-          onDragStart={event => { event.dataTransfer.setData("text/plain", room.id); event.dataTransfer.effectAllowed = "move"; ordering.onDrag(); }}
-          onDragEnd={() => { setOver(false); ordering.onEnd(); }}
           onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); step(event.key === "ArrowUp" ? -1 : 1, event.currentTarget); } }}><Glyph name="grip" size={16} /></button></Tooltip>}
         orderSteps={ordering && <><Tooltip text={t("room.order.up", { name: room.name })}><button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === 0} aria-label={t("room.order.up", { name: room.name })}
           onClick={event => step(-1, event.currentTarget)}><Glyph name="arrowUp" size={16} /></button></Tooltip>

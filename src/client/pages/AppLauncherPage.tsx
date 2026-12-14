@@ -156,7 +156,8 @@ export function AppLauncherPage() {
     let restoredSettings = false;
     const params = new URLSearchParams(window.location.search);
     const openOwned = params.has("enter");
-    let enterOnReady = openOwned || params.get("start") === "1";
+    const managingSite = !bookmarksOnly && new URLSearchParams(window.location.hash.slice(1)).has("site");
+    let enterOnReady = !managingSite && (openOwned || params.get("start") === "1");
     // Another launcher can acquire or replace a temporary address while this page stays open.
     const watchEvery = 5_000;
     let watched: string | undefined;
@@ -408,7 +409,7 @@ export function AppLauncherPage() {
     if (!await changeSite(site, setting, false, enabled)) throw new Error("Could not save App settings");
   }
   const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
-    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
+    onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
   const siteManagement = {
     temporaryAddress,
     sites, startupSite, ownedStartup: startupMode, ownedSites, localSite, busy: siteBusy,
@@ -501,9 +502,8 @@ export function AppLauncherPage() {
                 busy={siteBusy} disabled={!validSite || siteBusy} onClick={() => void approveSite(requestedSite)} />}
             </div>
           </section>
-        ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
-          localSite={localSite} ownedSites={ownedSites} bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} opening={navigation.opening} onRetryBookmarks={navigation.retry}
-          onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
+        ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header} directory={navigation.directory}
+          addDisabled={navigation.addDisabled} onAddBookmark={navigation.add}
           profile={profile}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           quitSettings={serverState?.quitPreference !== undefined}

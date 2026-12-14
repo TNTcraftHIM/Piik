@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { launcherReturn, openMyChannels } from "../../native/activation";
+import { launcherReturn } from "../../native/activation";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
@@ -11,7 +11,7 @@ import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
+import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
@@ -43,7 +43,6 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const icon = draft.icon ?? current?.icon ?? "couch";
   const [open, setOpen] = useState(false), [imageBusy, setImageBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [task, setTask] = useState<"site" | "rooms" | "backup">("site");
   const { error, run } = useSettingsAction(open);
   const busy = channel.pending.has("domain"), backupBusy = channel.pending.has("domain-backup");
   const unavailable = !manages || channel.connection !== "connected";
@@ -63,14 +62,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const close = () => { setOpen(false); setRestoring(false); };
   useLayoutEffect(() => { if (!manages && !restoring) setOpen(false); }, [manages, restoring]);
   const formResult = useSubmittedForm(open, close, onClosedOutcome);
-  const tasks = [
-    { value: "site", label: t("channel.siteSettings.site"), icon: "globe" },
-    { value: "rooms", label: t("channel.siteSettings.rooms"), icon: "couch" },
-    { value: "backup", label: t("channel.siteSettings.backup"), icon: "save" },
-  ] as const;
-  const openSettings = () => { resetDraft(); setTask("site"); setOpen(true); };
+  const openSettings = () => { resetDraft(); setOpen(true); };
   const returnHome = launcherReturn();
-  const manageChannels = openMyChannels();
   const [confirming, setConfirming] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const ownTrigger = useRef<HTMLButtonElement>(null);
@@ -124,10 +117,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
       {manages && <><div role="separator" className="lr-menu-separator" />
         <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
           onClick={() => { dismiss(); openSettings(); }}><Glyph name="sliders" size={18} /><span className="lr-choice-menu-label">{title}</span></button></>}
-      {(manageChannels || returnHome) && <div role="separator" className="lr-menu-separator" />}
-      {manageChannels && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
-        onClick={() => { dismiss(); manageChannels(); }}><Glyph name="star" size={18} />
-        <span className="lr-choice-menu-label">{t("client.sites.title")}</span></button>}
+      {returnHome && <div role="separator" className="lr-menu-separator" />}
       {returnHome &&
         <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
           aria-label={t("client.bookmarks.returnLauncher")} aria-describedby={`${id}-launcher`}
@@ -138,9 +128,9 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
     {confirming && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
       label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
       onClose={() => setConfirming(false)} onConfirm={returnHome} />}
-    {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
+    {/* The parts are titled sections of one page, so Save and Cancel stay the only way to finish. */}
+    {open && (manages || restoring) && <ChannelSettingsDialog sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
       <div className="c3-settings-body">
-        {manages && <ChannelSettingsTabs<typeof task> id={id} label={title} tasks={tasks} selected={task} onSelect={value => { setTask(value); if (value !== "backup") setRestoring(false); }} />}
         <form id={id} className="c3-settings-panels" onKeyDownCapture={protectFormComposition} onSubmit={event => {
           event.preventDefault();
           if (!canSave) return;
@@ -149,7 +139,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
             if (policyChanged) await channel.setRoomCreationPolicy(policy);
           }, () => "common.saved"), close);
         }}>
-          {manages && <section id={`${id}-site`} role="tabpanel" aria-labelledby={`${id}-site-tab`} hidden={task !== "site"}>
+          {manages && <section className="c3-settings-section" aria-labelledby={`${id}-site`}>
+            <h3 id={`${id}-site`}>{t("channel.siteSettings.site")}</h3>
             <ChannelIdentityFields name={name} icon={icon} label={t("channel.siteSettings.siteName")} disabled={disabled}
               onName={value => setDraft(draft => ({ ...draft, name: value }))} onIcon={value => setDraft(draft => ({ ...draft, icon: value }))} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
             <div><label className="c3-check">
@@ -160,7 +151,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
               {t("channel.siteSettings.askUnnamedMemberName")}
             </label></div>
           </section>}
-          {manages && <section id={`${id}-rooms`} role="tabpanel" aria-labelledby={`${id}-rooms-tab`} hidden={task !== "rooms"}>
+          {manages && <section className="c3-settings-section">
             <fieldset className="c3-settings-choices" aria-describedby={`${id}-policy-note`} disabled={disabled}>
               <legend>{t("channel.siteSettings.guestCreation")}</legend>
               <div className="lr-toggle is-stacked">
@@ -176,15 +167,15 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
               </div>
             </fieldset>
           </section>}
-          <section id={`${id}-backup`} role={manages ? "tabpanel" : undefined} aria-labelledby={manages ? `${id}-backup-tab` : undefined} hidden={task !== "backup"}>
-            <h3>{t("channel.siteSettings.siteBackup")}</h3>
+          <section className="c3-settings-section" aria-labelledby={`${id}-backup`}>
+            <h3 id={`${id}-backup`}>{t("channel.siteSettings.siteBackup")}</h3>
             <BackupControls kind="domain" busy={backupBusy} disabled={unavailable || busy}
               onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await formResult.submit(current?.name ?? file.name, () => channel.restoreDomainBackup(file), () => "channel.backupControls.siteRestored"); }}
               onRestoreCommitted={resetDraft} />
           </section>
         </form>
       </div>
-      {manages && (task !== "backup" || changed) && <ChannelSettingsActions>
+      {manages && <ChannelSettingsActions>
         <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={formResult.close} />
         <ChannelAction icon="check" primary type="submit" form={id} label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
       </ChannelSettingsActions>}

@@ -483,7 +483,7 @@ test("room creation decodes, crops and submits a room picture without aborting",
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test("site settings saves both tabs from the backup tab and closes", async () => {
+test("site settings shows its sections on one page and saves both drafts together", async () => {
   const { root, container, dispatch } = mountReactDOM();
   const updateDomain = vi.fn(), setRoomCreationPolicy = vi.fn();
   let finishImage!: (image: HTMLImageElement) => void;
@@ -492,7 +492,6 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
   const channel = { connection: "connected", pending: new Set(), updateDomain, setRoomCreationPolicy,
     state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary" } } } as unknown as ChannelController;
   const buttons = () => Array.from(container.getElementsByTagName("button"));
-  const tab = (label: string) => buttons().find(node => node.getAttribute("role") === "tab" && node.getAttribute("aria-label") === label);
   try {
     await act(() => root.render(createElement(ChannelSiteSettings, { channel, layout: "full", onLayoutChange: vi.fn(), onOverview: vi.fn() })));
     const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
@@ -506,11 +505,12 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
     expect(updateDomain).not.toHaveBeenCalled();
     const name = Array.from(container.getElementsByTagName("input")).find(node => node.hasAttribute("required"))!;
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Terrace" })));
-    await act(() => dispatch("click", tab(say("channel.siteSettings.rooms"))));
+    // The channel, its rooms and its backup are titled sections of one page: nothing switches between them.
+    expect(buttons().some(node => node.getAttribute("role") === "tab")).toBe(false);
+    for (const section of Array.from(container.getElementsByTagName("section"))) expect(section.hasAttribute("hidden")).toBe(false);
     Object.assign(document, { querySelectorAll: () => [] });
     const policy = Array.from(container.getElementsByTagName("input")).find(node => node.parentNode?.textContent === say("channel.siteSettings.creation.invite_only"))!;
     await act(() => dispatch("click", Object.assign(policy, { type: "radio", checked: true })));
-    await act(() => dispatch("click", tab(say("channel.siteSettings.backup"))));
     const save = buttons().find(node => node.textContent === say("channel.siteSettings.save"));
     expect(save).toBeDefined();
     expect(save?.getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
@@ -520,11 +520,11 @@ test("site settings saves both tabs from the backup tab and closes", async () =>
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
     expect(updateDomain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "Terrace", icon: "data:image/png;base64,aWNvbg==" }));
     expect(setRoomCreationPolicy).toHaveBeenCalledExactlyOnceWith("invite_only");
-    expect(tab(say("channel.siteSettings.rooms"))).toBeUndefined();
+    expect(buttons().find(node => node.textContent === say("channel.siteSettings.save"))).toBeUndefined();
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test("room settings saves edits from the records tab through form submission and closes", async () => {
+test("room settings keeps Save in reach of every section and saves through form submission", async () => {
   const { root, container, dispatch } = mountReactDOM();
   const updateRoom = vi.fn().mockResolvedValue(undefined);
   const onClose = vi.fn();
@@ -538,20 +538,18 @@ test("room settings saves edits from the records tab through form submission and
     roomBackupAvailable: vi.fn().mockResolvedValue(false),
   } as unknown as ChannelController;
   const buttons = () => Array.from(container.getElementsByTagName("button"));
-  const tab = (label: string) => buttons().find(node => node.getAttribute("aria-label") === label);
   try {
     await act(() => root.render(createElement(ChannelRoomSettingsDialog, {
       channel, room, onClose, async onDelete() {},
     })));
-    // Unchanged draft hides footer Save on the Records tab.
-    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))!));
-    expect(buttons().find(node => node.textContent === say("room.action.save"))).toBeUndefined();
+    // The room, its network and its records are titled sections of one page, not tabs.
+    const titles = Array.from(container.getElementsByTagName("h3")).map(node => node.textContent);
+    expect(titles).toEqual([say("room.settings.roomTab"), say("room.settings.connectionTab"), say("room.settings.recordsTab")]);
+    expect(buttons().some(node => node.getAttribute("role") === "tab")).toBe(false);
 
-    // Edit room name on the Room tab, then switch to Records tab: Save stays wired to the room form.
-    await act(() => dispatch("click", tab(say("room.settings.roomTab"))!));
+    // The footer's Save belongs to the room form wherever the person has scrolled.
     const name = Array.from(container.getElementsByTagName("input")).find(node => node.hasAttribute("required"))!;
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: "Patio" })));
-    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))!));
     const save = buttons().find(node => node.textContent === say("room.action.save"));
     expect(save).toBeDefined();
     expect(save?.getAttribute("type")).toBe("submit");
@@ -563,7 +561,7 @@ test("room settings saves edits from the records tab through form submission and
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test.each(["", "   "])("room settings returns from the records tab to validate a cleared or blank room name (%j)", async invalidName => {
+test.each(["", "   "])("room settings brings a cleared or blank room name back to validation (%j)", async invalidName => {
   const { root, container, dispatch } = mountReactDOM();
   const updateRoom = vi.fn().mockResolvedValue(undefined);
   const onClose = vi.fn();
@@ -582,7 +580,6 @@ test.each(["", "   "])("room settings returns from the records tab to validate a
     roomBackupAvailable: vi.fn().mockResolvedValue(false),
   } as unknown as ChannelController;
   const buttons = () => Array.from(container.getElementsByTagName("button"));
-  const tab = (label: string) => buttons().find(node => node.getAttribute("aria-label") === label)!;
   try {
     await act(() => root.render(createElement(ChannelRoomSettingsDialog, {
       channel, room, onClose, async onDelete() {},
@@ -593,12 +590,6 @@ test.each(["", "   "])("room settings returns from the records tab to validate a
     Object.assign(name, { focus, reportValidity });
 
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: invalidName })));
-    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))));
-    expect(tab(say("room.settings.recordsTab")).getAttribute("aria-selected")).toBe("true");
-    expect(tab(say("room.settings.roomTab")).getAttribute("aria-selected")).toBe("false");
-    const roomPanel = Array.from(container.getElementsByTagName("section")).find(node => node.getAttribute("id")?.endsWith("-room"))!;
-    expect(roomPanel.hasAttribute("hidden")).toBe(true);
-
     const save = buttons().find(node => node.textContent === say("room.action.save"));
     expect(save).toBeDefined();
     expect(save?.hasAttribute("disabled")).toBe(false);
@@ -608,17 +599,16 @@ test.each(["", "   "])("room settings returns from the records tab to validate a
     await act(() => dispatch("submit", form));
     expect(updateRoom).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(tab(say("room.settings.roomTab")).getAttribute("aria-selected")).toBe("true");
-    expect(roomPanel.hasAttribute("hidden")).toBe(false);
+    // The field is emptied before it reports, so a blank name shows as missing rather than passing `required`.
     expect(name).toHaveProperty("value", "");
+    expect(focus).not.toHaveBeenCalled();
     expect(frames).toHaveLength(1);
     frames[0](0);
     expect(focus).toHaveBeenCalledOnce();
     expect(reportValidity).toHaveBeenCalledOnce();
 
-    // Entering a valid trimmed name recovers and saves from the Records tab.
+    // Entering a valid trimmed name recovers and saves.
     await act(() => dispatch("change", Object.assign(name, { type: "text", value: "  Patio  " })));
-    await act(() => dispatch("click", tab(say("room.settings.recordsTab"))));
     await act(() => dispatch("submit", form));
     expect(updateRoom).toHaveBeenCalledExactlyOnceWith("garden", expect.objectContaining({ name: "Patio" }));
     expect(onClose).toHaveBeenCalledOnce();

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyn
 import { z } from "zod";
 import { BrandMark } from "../components/living/BrandMark";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
-import type { SiteBookmark } from "../lib/site-address";
 import { Btn } from "../components/living/primitives";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
@@ -21,8 +20,7 @@ function watchEntry(changed: () => void) {
 const readAddressEntry = () => new URLSearchParams(location.hash.slice(1)).get("address");
 
 type BookmarkView = {
-  bookmarks?: SiteBookmark[]; loadError: boolean; opening: boolean; retry(): void;
-  open(site: SiteBookmark): void; manage(origin?: string): void; add(): void; invitationForm: ReactNode;
+  directory(compact: boolean): ReactNode; addDisabled: boolean; add(): void; invitationForm: ReactNode;
 };
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
@@ -34,7 +32,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const addressOrigin = useSyncExternalStore(watchEntry, readAddressEntry, () => null);
   const [entry] = useState(() => {
     const hash = new URLSearchParams(location.hash.slice(1));
-    const startup = render && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
+    const startup = render && !hash.has("site") && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
       ? access.startupSite : undefined;
     const external = !render ? hash.get("open") : null;
     return { site: hash.get("site"), activeSite: hash.get("site") ?? hash.get("address"), open: external, startup };
@@ -52,7 +50,10 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const promptId = useId();
   const originId = useId();
   const externalTitleId = useId();
-  const [management, setManagement] = useState<{ origin?: string; adding?: boolean }>();
+  const [management, setManagement] = useState<{ origin?: string; adding?: boolean } | undefined>(() => {
+    const origin = entry.site;
+    return render && origin && siteEntryURL(origin)?.origin === origin ? { origin } : undefined;
+  });
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const busy = bookmarkBusy || access.busy;
   const activeSite = !render && entry.activeSite ? siteEntryURL(entry.activeSite)?.origin : undefined;
@@ -85,6 +86,11 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       url.searchParams.delete("start");
       history.replaceState(history.state, "", url);
       void open(entry.startup);
+    } else if (render && entry.site !== null) {
+      url.hash = "";
+      url.searchParams.delete("start");
+      url.searchParams.delete("enter");
+      history.replaceState(history.state, "", url);
     } else if (entry.site || entry.open) {
       history.replaceState(history.state, "", location.pathname + location.search);
     }
@@ -182,14 +188,16 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       }
     }
   }
-  const editor = <>
-    {loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
-    {bookmarks ? <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks} initialOrigin={management?.origin} adding={management?.adding}
+  const manage = (origin: string) => setManagement({ origin });
+  const editor = (compact?: boolean) => <>
+    {!compact && loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
+    {bookmarks ? <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks} initialOrigin={compact === undefined ? management?.origin : undefined} adding={compact === undefined && management?.adding}
+      sidebar={compact === undefined ? undefined : { compact, manage }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
       addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
         returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
       currentOrigin={activeSite}
       onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />
-      : !loadError && <p role="status">{t("common.loading")}</p>}
+      : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
   </>;
   const invitationForm = <>
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>
@@ -207,8 +215,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     {inlineOpen && openError && <p id={promptId} role="alert">{t(openError)}</p>}
   </>;
   return <>
-    {render ? render({ bookmarks, loadError, opening, retry: refreshBookmarks,
-      open: site => choose(site.origin, true), add: () => setManagement({ adding: true }), manage: origin => setManagement({ origin }), invitationForm })
+    {render ? render({ addDisabled: busy || opening || !bookmarks, add: () => setManagement({ adding: true }), directory: editor, invitationForm })
       : externalURL ? <section className="lr-client-approval" aria-labelledby={externalTitleId}>
         <header className="lr-client-approval-heading">
           <BrandMark size={48} motion="once" />
@@ -239,11 +246,11 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
             <Btn icon="arrowLeft" size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
               disabled={busy || opening} onClick={() => { setOpenError(undefined); setPending("launcher"); }} />
           </div>}
-          {editor}{!addressOrigin && <div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>}
+          {editor()}{!addressOrigin && <div className="c3-settings-panels lr-site-bookmark-entry">{invitationForm}</div>}
         </div>
         {!addressOrigin && appSettings}
       </section>}
-    {render && management && <ChannelSettingsDialog title={t("client.sites.title")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor}</ChannelSettingsDialog>}
+    {render && management && <ChannelSettingsDialog title={t(management.adding ? "client.bookmarks.add" : "client.sites.manage")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor()}</ChannelSettingsDialog>}
     {pending && <ChannelSettingsDialog compact alert describedBy={!opening ? `${originId} ${promptId}` : originId}
       title={t(returning ? "client.bookmarks.returnLauncher" : "client.bookmarks.switchTitle")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{returning ? activeSite : pending.origin}</strong>

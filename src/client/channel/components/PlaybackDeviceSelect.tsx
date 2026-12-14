@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Btn } from "../../components/living/primitives";
 import { AudioDevicePicker } from "../../components/living/AudioDeviceSelect";
 import { playbackOutput } from "../../media/playback-output";
@@ -11,6 +11,22 @@ async function loadOutputs() {
   return devices.filter(device => device.kind === "audiooutput" && device.deviceId && device.deviceId !== "default")
     .map(device => ({ id: device.deviceId, label: device.label }));
 }
+/** The chosen playback device for a summary: the default by name, another by its label once the browser lists it. */
+export function usePlaybackDeviceName(): string | undefined {
+  const { t } = useCopy();
+  const selected = useSyncExternalStore(playbackOutput.subscribe, () => playbackOutput.selected);
+  const [label, setLabel] = useState<{ id: string; label: string }>();
+  useEffect(() => {
+    if (!selected || !navigator.mediaDevices?.enumerateDevices) return;
+    let current = true;
+    void loadOutputs().then(devices => {
+      if (current) setLabel({ id: selected, label: devices.find(device => device.id === selected)?.label ?? "" });
+    }, () => {});
+    return () => { current = false; };
+  }, [selected]);
+  return !selected ? t("host.device.default") : label?.id === selected && label.label || undefined;
+}
+
 export function PlaybackDeviceSelect({ showRecoveryGuide = true }: { showRecoveryGuide?: boolean }) {
   const { t } = useCopy();
   const media = navigator.mediaDevices as OutputDevices | undefined;

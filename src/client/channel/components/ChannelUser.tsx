@@ -1,4 +1,7 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { RoomQuickReactions } from "../../components/living/RoomQuickReactions";
+import type { RoomInteractionSession } from "../../lib/room-interactions";
+import { memberName } from "../member-name";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { PawnSvg, type PawnVoice } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
@@ -113,10 +116,53 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar }: {
+type CardPerson = PersonActivity & { userId: string; name: string; avatar?: string; owner?: boolean };
+
+export function RoomMemberCard({ id, trigger, person, selfUserId, session, onPreviewAvatar, onClose }: {
+  id: string; trigger: HTMLButtonElement; person: CardPerson; selfUserId: string | null;
+  session: RoomInteractionSession; onPreviewAvatar(): void; onClose(): void;
+}) {
+  const state = useSyncExternalStore(session.subscribe, session.getReactionSnapshot, session.getReactionSnapshot);
+  return <RoomQuickReactions id={id} trigger={trigger}
+    identity={<div className="lr-person-menu-target">
+      <ChannelUser id={person.userId} name={memberName(person.userId, person.name, true)} avatar={person.avatar}
+        self={person.userId === selfUserId} owner={!!person.owner} online roomActivity={person} onPreviewAvatar={onPreviewAvatar} />
+    </div>}
+    person={{ peerId: person.userId, displayName: memberName(person.userId, person.name) }} selfPeerId={selfUserId}
+    reactionIds={state.reactionIds} canSend={state.canSend}
+    onSend={(reaction, targetUserId) => session.send({ kind: "reaction", reaction, ...(targetUserId ? { targetPeerId: targetUserId } : {}) })}
+    onClose={onClose} />;
+}
+
+function MemberAvatar({ person, session, selfUserId, children, onPreviewAvatar }: {
+  person: CardPerson; session: RoomInteractionSession; selfUserId: string | null; children: ReactNode; onPreviewAvatar(): void;
+}) {
+  const { t } = useCopy();
+  const id = useId();
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const dismissing = useRef(false);
+  const label = t(person.userId === selfUserId ? "interaction.express" : "interaction.withPerson", { name: memberName(person.userId, person.name) });
+  return <>
+    <Tooltip text={label} disabled={!!trigger}>
+      <button type="button" className="c3-avatar-preview is-member" aria-label={label} aria-haspopup="dialog"
+        aria-expanded={!!trigger} aria-controls={trigger ? id : undefined}
+        onPointerDown={() => { dismissing.current = !!trigger; }}
+        onClick={event => {
+          const closing = trigger !== null || (event.detail > 0 && dismissing.current);
+          setTrigger(closing ? null : event.currentTarget);
+          dismissing.current = false;
+        }}>{children}</button>
+    </Tooltip>
+    {trigger && <RoomMemberCard id={id} trigger={trigger} person={person} selfUserId={selfUserId}
+      session={session} onClose={() => setTrigger(null)} onPreviewAvatar={onPreviewAvatar} />}
+  </>;
+}
+
+export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar, member }: {
   id: string; name: string; self: boolean; owner: boolean; online: boolean;
   roomActivity?: PersonActivity; description?: string;
   avatar?: string; voicePlayback?: VoicePlaybackControls; actions?: ReactNode; onPreviewAvatar?: () => void;
+  member?: { session: RoomInteractionSession; name: string; selfUserId: string | null };
 }) {
   const { t } = useCopy();
   const [preview, setPreview] = useState(false);
@@ -128,7 +174,9 @@ export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, o
   return <div className={`c3-user${online ? "" : " is-offline"}`} data-user-id={id}>
     <div className="c3-person">
       <div className="c3-person-identity">
-        {avatar ? <Tooltip text={previewLabel}><button type="button" className="c3-avatar-preview" aria-haspopup="dialog"
+        {member ? <MemberAvatar key={member.session.key} session={member.session} selfUserId={member.selfUserId}
+          person={{ ...roomActivity, userId: id, name: member.name, avatar, owner }} onPreviewAvatar={() => setPreview(true)}>{pawn}</MemberAvatar>
+          : avatar ? <Tooltip text={previewLabel}><button type="button" className="c3-avatar-preview" aria-haspopup="dialog"
           aria-label={previewLabel} onClick={() => onPreviewAvatar ? onPreviewAvatar() : setPreview(true)}>{pawn}</button></Tooltip> : pawn}
         <div className="c3-person-copy">
           <strong><Tooltip overflow={{ text: name, selector: ".c3-person-name" }}><span className="c3-person-name">{name}</span></Tooltip>{self && <span className="c3-you">{t("channel.user.you")}</span>}</strong>

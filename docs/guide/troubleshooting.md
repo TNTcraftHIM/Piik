@@ -300,8 +300,7 @@ sharing, select **Confirm in App** if the system capture prompt does not open.
 
 In Piik App on Windows or Android, open the channel menu at the top left
 and choose **Return to launcher**. On a phone, open the room list first.
-While connecting, choose **Return to launcher** on the page. On Windows,
-**My channels** is also available from the Piik tray icon's menu.
+While connecting, choose **Return to launcher** on the page.
 Leaving ends voice, sharing and viewing on the current page. Rooms hosted by App stay online.
 
 If startup opens an expired temporary channel address, return to the App launcher,
@@ -342,8 +341,8 @@ If you sent the link:
 
 - Check that Piik App is running and your computer is awake.
 - In the room, open the invitation beside the room title and select **Copy room link**.
-- In the invitation, select **Manage the public address in Piik App**, expand **Diagnostic details**, then select **Check from this device**. If this computer cannot open the address either, select **Get another address**, then confirm **Get another address**.
-- If you are still waiting for the first address, select **View request progress in Piik App**. If it shows HTTP 429, give the App time to retry.
+- Open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel. Under **Channels**, open the controls for that channel, select **Get another address** and confirm.
+- If you are still waiting for the first address and see HTTP 429, give the App time to retry.
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
 

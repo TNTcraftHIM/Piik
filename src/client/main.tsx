@@ -25,6 +25,7 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
     await import("./ui/popover-polyfill");
   }
   if (window.piikNativeWindow) await import("./ui/native-window");
+  if (hasAndroidPickerHandoff()) document.documentElement.dataset.piikAndroidWindow = "";
 
   if (import.meta.env.DEV) {
     switch (location.pathname) {

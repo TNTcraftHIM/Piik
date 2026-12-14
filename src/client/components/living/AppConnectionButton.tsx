@@ -137,11 +137,10 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
     setState("idle");
   }
 
-  function bookmarksURL(value: string): string {
+  function siteAccessURL(value: string): string {
     const destination = new URL(value);
     destination.searchParams.delete("site");
-    destination.searchParams.set("bookmarks", "1");
-    destination.hash = new URLSearchParams({ site: window.location.origin, "piik-app": "1" }).toString();
+    destination.hash = new URLSearchParams({ site: window.location.origin }).toString();
     return clientLaunchURL(destination.href, { lang, theme });
   }
 
@@ -372,9 +371,9 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       </p>}
       {update && <AppReleaseNotice update={update} />}
       <div className="lr-app-connect-actions">
-        {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
-          target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
-          <Glyph name="star" size={18} /><span>{t("client.sites.title")}</span>
+        {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={siteAccessURL(managementURL)}
+          target="_blank" rel="noopener noreferrer">
+          <Glyph name="lock" size={18} /><span>{t("client.connect.reviewAccess")}</span>
         </a>}
         {state === "approving" && <Btn icon="x" title="common.cancel" cap="common.cancel" onClick={() => pending.current?.cancel?.()} />}
         {!ready && !checking && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>

@@ -73,7 +73,7 @@ Use the controls for the room you joined to do one of the following:
 - **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
 - **Adjust one person's volume:** Open **People**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
-- **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice** (or **Voice settings** in the voice controls), then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
+- **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice**, then choose a **Playback device** at the top of the page. You can also open **Voice settings** from the voice controls and scroll up to the playback device. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
 Switching rooms, stopping a share or closing the room's small window keeps voice connected. You can join voice in several rooms; each has its own microphone, listening and **Leave voice** controls. On a narrow screen, the headphones button with a count opens the other joined rooms.
 
@@ -138,7 +138,7 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
-Choose where to look for people:
+Select a member’s avatar to open their profile card. The voice panel lists everyone in the call and highlights whoever is speaking.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
@@ -146,16 +146,16 @@ Choose where to look for people:
 
 ## Choose your interface
 
-Open the channel menu at the top left. Under **Interface**, choose a layout.
+You can switch layouts at any time. Open the channel menu at the top left and choose a layout under **Interface**.
 
 - **Full:** Keep rooms, chat and sharing visible together. This is the default.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
-Changing the interface keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit. You can compare the layouts in **Rooms**.
+Changing the interface keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.
 
 ## Leave a private room
 
-If you have access to a private room and aren't its owner, select **Room settings → Leave room**. This option is hidden when the room's host is offline or the channel runs an older version that doesn't support it.
+If you have access to a private room and aren't its owner, select **More options → Room settings → Leave room**. This option is hidden when the room's host is offline or the channel runs an older version that doesn't support it.
 
 You lose access on every page using the same identity. If the room is hidden, it disappears from your room list. To return, use a valid invitation or the room password.
 
@@ -163,7 +163,7 @@ The room, its history and everyone else's access stay intact. The channel owner 
 
 ## Manage a room
 
-Room owners can change the room's information, access and records. Open the room list and select the settings button beside your room, or open **Access settings** from its invitation.
+Room owners can change room information, access and records. In the room, open **More options → Room settings**. Scroll down for **Network** and **Records**. You can also hover over the room in the list or focus its row with the keyboard to reveal the settings button, or open **Access settings** from its invitation.
 
 Do one of the following:
 

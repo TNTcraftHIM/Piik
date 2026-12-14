@@ -1,18 +1,16 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { WrappingSegmentedControl } from "../../components/living/WrappingSegmentedControl";
-import { Cap } from "../../components/living/primitives";
+import { Btn } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { UnsupportedVideoFormat } from "../../native/wire";
-import { Glyph, type GlyphName } from "../../ui/icons";
+import type { GlyphName } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
-import { navigateTabs } from "../../ui/tab-navigation";
 import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
-import { reloadFromRoomLayer, useLayerHistory } from "../../ui/layer-history";
+import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-settings-dialog.css";
 
@@ -33,13 +31,26 @@ export function ChannelSettingsActions({ lead, children }: { lead?: ReactNode; c
 }
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onClose, children }: {
+export function ChannelSettingsDialog({ title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onBack, onClose, children }: {
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
+  /**
+   * A settings page the person works through and returns to docks to the window's end edge, beside the room rather
+   * than over its middle. The room is dimmed exactly when a click on it does not close the sheet.
+   */
+  sheet?: boolean;
+  /**
+   * The way from a page back to the list of pages that led to it. Its control leads the title and takes focus when a
+   * page is entered; Escape and the platform's Back take the same way before they close the dialog.
+   */
+  onBack?(): void;
   connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
+  const back = useRef<HTMLSpanElement>(null);
+  // A page the dialog opens on keeps the dialog's first focus; entering one later moves focus to its way back.
+  const paged = useRef(!!onBack);
   const [actions, setActions] = useState<HTMLElement | null>(null);
   const backdropPointer = useRef<number | null>(null);
   const titleId = useId();
@@ -74,7 +85,15 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
     };
   }, [ownerDocument]);
   useLayerHistory(dialog, !!ownerDocument);
-  return ownerDocument && createPortal(<dialog ref={dialog} className={`c3-settings-dialog ${className}`} data-compact={compact || undefined} data-modal-material={material}
+  // Registered after the dialog's own layer, so it is the newer one that Escape and Back close first.
+  useLayer(!!onBack, () => onBack?.(), true);
+  useLayoutEffect(() => {
+    if (onBack && !paged.current) back.current?.querySelector("button")?.focus();
+    paged.current = !!onBack;
+  }, [!!onBack]);
+  // The material is what covers the room, for this page and the Native caption alike; a sheet that a click on the room closes covers nothing.
+  return ownerDocument && createPortal(<dialog ref={dialog} className={`c3-settings-dialog ${className}`} data-compact={compact || undefined}
+    data-sheet={sheet || undefined} data-modal-material={sheet && dismissOnBackdrop ? undefined : material}
     closedby={closeDisabled ? "none" : dismissOnBackdrop && !integrated ? "any" : "closerequest"}
     onCancel={event => { if (closeDisabled) event.preventDefault(); }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={titleId} aria-describedby={describedBy}
@@ -86,8 +105,10 @@ export function ChannelSettingsDialog({ title, caption, compact = false, materia
     }} onPointerCancel={() => { backdropPointer.current = null; }}>
     <header className="c3-settings-dialog-heading">
       {/* Start at the heading so automatic focus does not open an action's tooltip. */}
-      <div>{caption && <p>{caption}</p>}<h2 id={titleId} tabIndex={-1}
-        ref={element => { element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
+      <div>{caption && <p>{caption}</p>}
+        {onBack && <span ref={back} className="c3-settings-back"><Btn icon="arrowLeft" size="compact" quiet title="common.back"
+          textTooltip hintPlace="below" hintAlign="start" onClick={onBack} /></span>}
+        <h2 id={titleId} tabIndex={-1} ref={element => { element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
       {!alert && <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
         onClick={() => dialog.current?.close()} />}
     </header>
@@ -121,22 +142,6 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
         }} />
     </ChannelSettingsActions>
   </ChannelSettingsDialog>;
-}
-
-export function ChannelSettingsTabs<T extends string>({ id, label, tasks, selected, onSelect }: {
-  id: string; label: string; tasks: readonly { value: T; label: string; icon: GlyphName }[];
-  selected: T; onSelect(value: T): void;
-}) {
-  const wrap = tasks.length > 3;
-  const Tabs = wrap ? WrappingSegmentedControl : "nav";
-  return <div className="c3-settings-navigation"><Tabs className={wrap ? "c3-settings-nav" : "lr-toggle c3-settings-nav"} role="tablist"
-    style={{ "--lr-segments": tasks.length } as CSSProperties} aria-label={label} onKeyDown={navigateTabs}>
-    {tasks.map(task => <button key={task.value} type="button" role="tab" className={selected === task.value ? "is-selected" : undefined}
-      id={`${id}-${task.value}-tab`} aria-label={task.label} aria-selected={selected === task.value}
-      aria-controls={`${id}-${task.value}`} tabIndex={selected === task.value ? 0 : -1} onClick={() => onSelect(task.value)}>
-      <Glyph name={task.icon} size={18} /><Cap k={{ text: task.label }} />
-    </button>)}
-  </Tabs></div>;
 }
 
 /** The action owner supplies its failure; error copy stays shared with the page. */

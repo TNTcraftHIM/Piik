@@ -40,6 +40,8 @@ use tao::{
 use tokio::sync::oneshot;
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD,
+        ICoreWebView2NavigationStartingEventArgs3,
         COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     },
@@ -159,7 +161,6 @@ enum ContentMessage {
     SystemMenu,
     Present,
     Launcher,
-    Bookmarks,
     Sharing { active: bool },
 }
 
@@ -251,7 +252,7 @@ enum ServiceEvent {
     AskQuit(QuitIntent),
     QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
-    LauncherAction { source: String, generation: u64, bookmarks: bool },
+    ReturnLauncher { source: String, generation: u64 },
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
@@ -290,7 +291,7 @@ enum ServiceEvent {
     CaptionScale(WindowId),
     Tray(tray::Event),
     ShareWatchPage(WindowId),
-    OpenBookmarks { window: WindowId, address: bool },
+    OpenBookmarksAddress(WindowId),
     PopupTitle(WindowId, String),
     Content(ContentMessage),
 }
@@ -888,6 +889,24 @@ fn browser_handoff_opens_only_the_plain_local_launcher() {
     }
 }
 
+// Block cross-document history before routing a URL, including the initial
+// about:blank. Same-document room history and editing stay with the page.
+fn workspace_history(kind: Option<COREWEBVIEW2_NAVIGATION_KIND>) -> bool {
+    kind == Some(COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD)
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_keeps_reload_and_explicit_navigation() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT, COREWEBVIEW2_NAVIGATION_KIND_RELOAD,
+    };
+    assert!(workspace_history(Some(COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD)));
+    assert!(!workspace_history(Some(COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT)));
+    assert!(!workspace_history(Some(COREWEBVIEW2_NAVIGATION_KIND_RELOAD)));
+    assert!(!workspace_history(None));
+}
+
 fn workspace_navigation(
     view: &WebView,
     origins: Rc<RefCell<WorkspaceOrigins>>,
@@ -897,6 +916,15 @@ fn workspace_navigation(
         view.webview().add_NavigationStarting(
             &webview2_com::NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 let Some(args) = args else { return Ok(()) };
+                use windows_core::Interface;
+                let kind = args.cast::<ICoreWebView2NavigationStartingEventArgs3>().and_then(|event| {
+                    let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
+                    event.NavigationKind(&mut kind)?;
+                    Ok(kind)
+                });
+                if workspace_history(kind.ok()) {
+                    return args.SetCancel(true);
+                }
                 let mut uri = windows_core::PWSTR::null();
                 args.Uri(&mut uri)?;
                 let mut redirected = Default::default();
@@ -1260,9 +1288,8 @@ impl MainWindow {
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
                     let event = match message {
                         ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
-                        ContentMessage::Launcher | ContentMessage::Bookmarks => ServiceEvent::LauncherAction {
+                        ContentMessage::Launcher => ServiceEvent::ReturnLauncher {
                             source: request.uri().to_string(), generation: ipc_document.get(),
-                            bookmarks: matches!(message, ContentMessage::Bookmarks),
                         },
                         other => ServiceEvent::Content(other),
                     };
@@ -1273,7 +1300,7 @@ impl MainWindow {
                 match popup_origins.borrow().main_new_window(&url) {
                     MainNewWindow::Deny => return NewWindowResponse::Deny,
                     MainNewWindow::OpenBookmarksAddress => {
-                        let _ = popup_events.send_event(ServiceEvent::OpenBookmarks { window: id, address: true });
+                        let _ = popup_events.send_event(ServiceEvent::OpenBookmarksAddress(id));
                         return NewWindowResponse::Deny;
                     }
                     MainNewWindow::CreatePopup => {}
@@ -1738,9 +1765,6 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         (tray::Event::Open, Some(_)) => main.present(),
                         (tray::Event::Menu, Some(shell)) => match shell.menu(language) {
                             Ok(Some(tray::Choice::Open)) => main.present(),
-                            Ok(Some(tray::Choice::Bookmarks)) => {
-                                let _ = permission_events.send_event(ServiceEvent::OpenBookmarks { window: main.window.id(), address: false });
-                            }
                             Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::Exit)); }
                             Ok(None) => {}
                             Err(error) => log::warn!(target: "piik.app", "Open Piik tray menu: {error:#}"),
@@ -1891,7 +1915,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::OpenBookmarks { window: id, address }) => {
+            Event::UserEvent(ServiceEvent::OpenBookmarksAddress(id)) => {
                 if let (Some(main), Some(launcher)) = (window.as_ref().filter(|main| main.window.id() == id), launcher_url.as_ref()) {
                     let result = (|| -> Result<()> {
                         let mut launcher = launcher.clone();
@@ -1901,7 +1925,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         if let Some(site) = main.content.url().ok().and_then(|url| url::Url::parse(&url).ok())
                             .filter(|url| matches!(url.scheme(), "http" | "https") && url.origin() != launcher.origin())
                         {
-                            fragment.append_pair(if address { "address" } else { "site" }, &site.origin().ascii_serialization());
+                            fragment.append_pair("address", &site.origin().ascii_serialization());
                         }
                         launcher.set_fragment(Some(&fragment.finish()));
                         if let Some(open) = popups.borrow().iter().find(|popup| Some(popup.window.id()) == bookmarks_window) {
@@ -1922,19 +1946,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         Ok(())
                     })();
                     if let Err(error) = result {
-                        log::warn!(target: "piik.app", "Open My channels: {error:#}");
+                        log::warn!(target: "piik.app", "Open channel permissions: {error:#}");
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::LauncherAction { source, generation, bookmarks }) => {
+            Event::UserEvent(ServiceEvent::ReturnLauncher { source, generation }) => {
                 let Some(main) = &window else { return };
                 if generation != main.document.get() || !main.navigation.available() { return; }
                 let Ok(current) = main.content.url() else { return };
                 let target = main.origins.borrow().launcher_from_site(&source, &current);
                 let Some(target) = target else { return };
-                if bookmarks {
-                    let _ = permission_events.send_event(ServiceEvent::OpenBookmarks { window: main.window.id(), address: false });
-                } else if let Err(error) = main.open_workspace(&target, false) {
+                if let Err(error) = main.open_workspace(&target, false) {
                     log::warn!(target: "piik.app", "Return to launcher: {error:#}");
                 }
             }

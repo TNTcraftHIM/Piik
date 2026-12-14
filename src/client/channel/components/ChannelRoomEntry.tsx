@@ -3,35 +3,69 @@ import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { channelErrorCopy } from "../../ui/error-presentation";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
+import { clientNavigationURL, clientRuntimePort } from "../../lib/app-launch";
+import { normalizeRoomInviteCode } from "../room-invite-code";
 import { parseRoomLink } from "../navigation";
 import type { ChannelRoom } from "../protocol";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelConfirmDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
 import "./channel-room-controls.css";
 
-export function RoomLinkForm({ connected }: { connected: boolean }) {
+export function RoomLinkForm({ channel, onJoinCode }: {
+  channel: Pick<ChannelController, "connection" | "appPort">; onJoinCode?(value: string): Promise<void>;
+}) {
   const { t } = useCopy();
+  const connected = channel.connection === "connected";
   const [link, setLink] = useState("");
-  const [error, setError] = useState<"invalid" | "other">();
+  const [invalid, setInvalid] = useState(false);
+  const [destination, setDestination] = useState<URL>();
+  const [joining, setJoining] = useState(false);
+  const { error, run, clearError } = useSettingsAction();
   return <form className="c3-room-link-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
-    if (!connected) return;
-    const destination = parseRoomLink(link, location);
-    if (typeof destination === "string") { setError(destination); return; }
-    // Replace the panel's history entry so Back goes to the overview.
-    if (history.state?.piikRoomLayer) location.replace("#" + destination.hash);
-    else location.hash = destination.hash;
+    if (!connected || joining) return;
+    const value = link.trim();
+    const code = onJoinCode && normalizeRoomInviteCode(value);
+    if (code && onJoinCode) {
+      setJoining(true);
+      void run(() => onJoinCode(code), () => setLink("")).finally(() => setJoining(false));
+      return;
+    }
+    const parsed = parseRoomLink(value, location);
+    if (parsed === "invalid") { setInvalid(true); return; }
+    setLink("");
+    if (!parsed.destination) {
+      location.hash = parsed.hash;
+      return;
+    }
+    // The integrated App's launcher owns both the confirmation and the window switch.
+    const port = channel.appPort ?? clientRuntimePort();
+    if (window.piikNativeWindow === "integrated" && port) {
+      window.open(clientNavigationURL(`http://127.0.0.1:${port}/app`, parsed.destination.href), "_blank", "noopener,noreferrer");
+    } else setDestination(parsed.destination);
   }}>
     <label htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
-    <input autoFocus className="c3-input" dir="ltr" id="c3-room-link-input" value={link}
-      placeholder={t("room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
-      aria-invalid={!!error} aria-describedby={error ? "c3-room-link-error" : undefined}
-      onChange={event => { setError(undefined); setLink(event.target.value); }} />
-    <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" disabled={!connected || !link.trim()} />
-    {error && <p id="c3-room-link-error" role="alert">{t(error === "other" ? "room.entry.otherChannel" : "room.entry.invalidLink")}</p>}
+    <input className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
+      placeholder={t(onJoinCode ? "room.entry.codeOrLink" : "room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
+      aria-invalid={invalid} aria-describedby={invalid ? "c3-room-link-error" : undefined}
+      onChange={event => { setInvalid(false); clearError(); setLink(event.target.value); }} />
+    <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" busy={joining} disabled={!connected || !link.trim()} />
+    {invalid && <p id="c3-room-link-error" role="alert">{t(onJoinCode ? "room.entry.invalidCodeOrLink" : "room.entry.invalidLink")}</p>}
+    {error && <ChannelSettingsError error={error} />}
+    {destination && <ChannelConfirmDialog icon="door" title={t("room.entry.otherChannel")}
+      question={`${destination.origin}${destination.pathname} — ${t("client.bookmarks.switchHint")}`}
+      label={t("client.bookmarks.switchConfirm")} onClose={() => setDestination(undefined)}
+      onConfirm={() => {
+        // Replace the dialog entry without letting its cleanup navigate Back during the handoff.
+        if (history.state?.piikRoomLayer) {
+          const { piikRoomLayer: _layer, ...page } = history.state;
+          history.replaceState(page, "");
+          location.replace(destination.href);
+        } else location.assign(destination.href);
+      }} />}
   </form>;
 }
 

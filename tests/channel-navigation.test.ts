@@ -34,7 +34,7 @@ afterEach(() => {
   vi.unstubAllGlobals(); vi.clearAllMocks();
 });
 
-test("pasting an invitation opens only the room on this channel, without adopting other link state", () => {
+test("a pasted invitation on this channel adopts only the room, invite and layout", () => {
   const here = new URL("https://friends.example/");
   const hash = roomHash("10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002");
   expect(parseRoomLink(`  ${here}?lang=en#${hash}&other=value  `, here)).toEqual({ hash });
@@ -42,8 +42,21 @@ test("pasting an invitation opens only the room on this channel, without adoptin
   expect(parseRoomLink(`${here}#${hash}&l=other`, here)).toEqual({ hash });
   expect(parseRoomLink(`${here}#room=study`, here)).toEqual({ hash: "room=study" });
   expect(parseRoomLink(`${here}#room=study&invite=original`, here)).toEqual({ hash: "room=study&invite=original" });
-  for (const link of [`https://other.example/#${hash}`, `${here}another/#${hash}`]) expect(parseRoomLink(link, here)).toBe("other");
   for (const link of [String(here), `${here}#${hash.slice(0, -1)}`, "study", "#invite=alone"]) expect(parseRoomLink(link, here)).toBe("invalid");
+});
+
+test("a different channel requires a destination and keeps only the invitation fragment", () => {
+  const here = new URL("https://friends.example/");
+  for (const address of ["https://other.example:8443/", "https://friends.example/another/"]) {
+    for (const hash of ["room=study", "room=study&invite=original&l=m", "r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ&l=m"]) {
+      const target = parseRoomLink(address + "?piik-app-port=1&debug=1#" + hash + "&owner=discard&launch=discard&piik-app=1", here);
+      expect(target !== "invalid" && target.destination?.href).toBe(address + "#" + hash);
+    }
+  }
+  for (const link of ["javascript:alert(1)#room=study", "file:///tmp/#room=study", "https://user:pass@other.example/#room=study",
+    "https://other.example/#invite=alone", "https://other.example/#r=bad", "https://other.example/#room=study&invite="]) {
+    expect(parseRoomLink(link, here)).toBe("invalid");
+  }
 });
 
 test("a diagnostic reload clears the overlay marker and keeps the selected room and other page state", () => {

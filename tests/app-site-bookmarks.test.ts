@@ -184,14 +184,18 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
   const change = async () => {};
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
-      windowNavigation: true, entryURL: target => target, sites: [bookmark.origin], startupSite: "", ownedSites: [], busy: false,
+      windowNavigation: true, entryURL: target => target, sites: [bookmark.origin, "https://approved.example"], localSite: "http://127.0.0.1:8787", startupSite: "", ownedSites: [], busy: false,
       onApprove: change, onRevoke: change, onStartup: change,
       render: view => createElement("div", null,
-        createElement("button", { type: "button", onClick: () => view.open(bookmark) }, "Open bookmark"),
+        view.directory(false),
         view.invitationForm,
       ),
     })));
-    const openBookmark = Array.from(container.getElementsByTagName("button")).find(b => b.textContent === "Open bookmark")!;
+    const rows = Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("class") === "lr-site-row-open");
+    expect(rows).toHaveLength(3);
+    expect(rows[1].getAttribute("aria-label")).toContain("https://approved.example");
+    expect(rows[2].getAttribute("aria-label")).toContain("Local channel");
+    const openBookmark = rows[0];
     await act(() => dispatch("click", openBookmark));
     // One click starts opening immediately with inline progress and no confirmation dialog.
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);

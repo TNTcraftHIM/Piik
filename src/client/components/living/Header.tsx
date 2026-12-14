@@ -130,12 +130,14 @@ function WebVersion({ onClick }: { onClick(): void }) {
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, people }: {
+export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, people, roomSettings }: {
   helpIdentity?: ReactNode;
   diagnosticControl?: DiagnosticTarget | null;
   appControl?: ReactNode;
   previewControls?: ReactNode;
   people?: { open: boolean; disabled: boolean; toggle(): void };
+  /** The open room's settings, which its row shows only under a pointer or keyboard focus. */
+  roomSettings?: { label: string; open(): void };
 } = {}) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -170,6 +172,8 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
+        {roomSettings && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"
+          onClick={() => { dismiss(); roomSettings.open(); }}><Glyph name="couch" size={16} /><span>{roomSettings.label}</span></button>}
         {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
           aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
           onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}

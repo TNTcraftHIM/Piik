@@ -54,6 +54,11 @@ export function roomHasUnread(room: Pick<ChannelRoom, "can" | "lastMessageSeq">,
   return can(room, "read") && readThrough !== undefined && room.lastMessageSeq > readThrough;
 }
 
+/** Room settings serve a reader's own records and Leave as well as a manager's form, so reading is enough to open them. */
+export function roomSettingsAvailable(room: Pick<ChannelRoom, "can"> | null | undefined): boolean {
+  return can(room, "read") || can(room, "manage") || can(room, "remove");
+}
+
 /** A visit's unread divider starts at another person's message, never our own send. */
 export function firstUnreadMessageId(messages: readonly Pick<ChannelMessage, "id" | "seq" | "userId">[], after: number | undefined, selfUserId?: string | null, hasEarlier = false): string | undefined {
   if (after !== undefined && hasEarlier && (messages[0]?.seq ?? 0) > after + 1) return undefined;

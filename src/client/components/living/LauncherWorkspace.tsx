@@ -8,10 +8,8 @@ import { participantColor } from "./participant-color";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
-import { SiteRow } from "./SiteRow";
 import { ChannelProfileEditor } from "../../channel/components/ChannelProfileEditor";
 import type { ProfileUpdate } from "../../channel/protocol";
-import type { SiteBookmark } from "../../lib/site-address";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { PHONE_WIDTH, useElementWidthLayout } from "../../lib/use-element-width";
@@ -50,18 +48,12 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ header, bookmarks, localSite, ownedSites, bookmarksError, opening = false, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
+export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmark,
   profile, ready, starting = false, quitSettings = false, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnosticControl" | "appControl">;
-  bookmarks?: readonly SiteBookmark[];
-  localSite?: string;
-  ownedSites?: readonly string[];
-  bookmarksError?: boolean;
-  opening?: boolean;
-  onRetryBookmarks(): void;
-  onOpenBookmark(site: SiteBookmark): void;
+  directory(compact: boolean): ReactNode;
+  addDisabled?: boolean;
   onAddBookmark(): void;
-  onManageBookmarks(origin?: string): void;
   profile?: LauncherProfile;
   ready: boolean;
   starting?: boolean;
@@ -111,15 +103,11 @@ export function LauncherWorkspace({ header, bookmarks, localSite, ownedSites, bo
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         {!narrow && toggle}
         <h2 ref={drawerHeading} tabIndex={-1} className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
-        {sidebarOpen && <Btn icon="sliders" quiet size={narrow ? "compact" : "dense"} title="client.sites.manage" cap="client.sites.manage"
-          onClick={() => onManageBookmarks()} />}
+        {sidebarOpen && <Btn icon="plus" quiet size={narrow ? "compact" : "dense"} title="client.bookmarks.add" disabled={addDisabled}
+          onClick={onAddBookmark} />}
       </SidebarHeading>
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
-        {sidebarOpen && (bookmarksError ? <div className="lr-launcher-empty"><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" quiet size="compact" cap="common.retry" title="common.retry" onClick={onRetryBookmarks} /></div>
-          : bookmarks?.length === 0 ? <div className="lr-launcher-empty"><p>{t("client.sites.empty")}</p><Btn icon="plus" quiet size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" onClick={onAddBookmark} /></div>
-          : !bookmarks ? <p className="lr-launcher-empty" role="status">{t("common.loading")}</p> : null)}
-        {bookmarks?.map(site => <SiteRow key={site.id} local={site.origin === localSite || ownedSites?.includes(site.origin)} name={site.name} origin={site.origin}
-          disabled={opening} compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
+        {directory(!sidebarOpen)}
       </nav>
       <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={() => setSettingsOpen(true)} />
     </WorkspaceSidebar>

@@ -353,11 +353,8 @@ describe("App-default visible profile", () => {
     try {
       await act(() => root.render(createElement(LauncherWorkspace, {
         header: { appVersion: "3.0", appControl: null, diagnosticControl: null },
-        bookmarks: [],
-        onRetryBookmarks: () => {},
-        onOpenBookmark: () => {},
+        directory: () => null,
         onAddBookmark: () => {},
-        onManageBookmarks: () => {},
         ready: false,
         invitationForm: createElement("div"),
         localSiteAction: createElement("button", { type: "button" }, "Start"),

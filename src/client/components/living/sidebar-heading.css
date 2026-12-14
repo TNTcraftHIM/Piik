@@ -11,7 +11,7 @@
   transition: --workspace-sidebar-edge var(--workspace-pane-motion);
   display: grid;
   border: 1px solid var(--line);
-  border-radius: var(--c3-shell-radius);
+  border-radius: var(--c3-surface-radius);
   box-shadow: var(--panel-shadow);
   overflow: clip;
 }

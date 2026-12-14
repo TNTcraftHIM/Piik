@@ -10,7 +10,7 @@ Open a friend's room in your browser, or share from a room of your own with Piik
 2. If Piik asks for a room password, enter the password your friend gave you.
 3. When someone shares a picture, select **Watch** beside it. If the browser pauses playback, select **Play on this device**.
 
-If your friend sent a channel address, select a room from **Rooms**.
+If your friend sent a channel address, open the room list to choose a room. You can always return to the channel home page to join by invitation, create a room if allowed, or reopen the last room you visited if you still have access.
 
 You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
@@ -38,11 +38,11 @@ Open the invitation beside the room title. If Piik is preparing a public address
 
 - **Send a room link.** Select **Copy room link**, then send it to your friends.
 - **Invite someone next to you.** Ask them to scan the QR code in the invitation.
-- **Use a link in the channel.** In **Rooms**, select **Join by link**, paste the full invitation and select **Enter room**. If the link belongs to another channel, open it directly.
-- **Forward the invitation you received.** In an invite-only room, select **Copy received invitation** while the page you used to join is open. If the owner resets invitations, ask for a new link.
+- **Join from the channel home page.** Enter the invite code or paste the full invitation link and select **Enter room**. Codes work only in the same channel. If a link leads to another channel, Piik asks before switching.
+- **Forward an invitation.** Keep the page you joined from open. For a valid password-free invitation, choose **Copy invite code** to share the 12 characters in groups, or **Copy received invitation** to send the link. Older versions only support links.
 - **Invite someone to a private room you own.** If needed, select **Generate password-free invitation**, then select **Copy password-free invitation**.
 - **Ask people to enter the room password.** In a room with a password, select **Password-required link**. Send the password separately.
-- **Make old password-free invitations stop working.** Expand **Reset room invitation**, then select **Confirm invitation reset**. People already admitted keep access.
+- **Make old password-free invitations stop working.** Expand **Reset room invitation**, then select **Confirm invitation reset**. This invalidates both the link and the code. People already admitted keep access.
 
 ## Other setups
 
@@ -59,12 +59,12 @@ Browser capture requires HTTPS or localhost. For App sources, connect the channe
 ### Use App with an existing channel
 
 1. Open Piik App on this device.
-2. On the channel page, select **Connect App** at the top right. If the browser requests local-network access, allow it to find the App.
+2. On the channel page, select **Connect** at the top right. If the browser requests local-network access, allow it to find the App.
 3. If **Open App page** appears, select it.
 4. Check the web address on the approval page. Select **Allow access** if you trust that address to use your App.
 5. Return to the room. **Start sharing** now includes the App sources available on this device.
 
-Access applies to the exact web address. The channel at an approved address can host rooms in App and control its webpage player, including media you sign in to view. To review access, open **My channels** in the launcher and select the channel’s details. Connecting App leaves existing rooms with their current host.
+Access applies to the exact web address. The channel at an approved address can host rooms in App and control its webpage player, including media you sign in to view. To review or revoke access, find the channel under **Channels** in the launcher sidebar and open the controls on its row. Connecting App leaves existing rooms with their current host.
 
 ### Choose an App mode
 

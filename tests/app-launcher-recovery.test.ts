@@ -38,6 +38,22 @@ function mount(fetcher: typeof fetch, search = "") {
   };
 }
 
+it.each(["https://weekend.example", "https://weekend.example/room"])("resolves only a site origin in launcher management links (%s)", async site => {
+  const origin = "https://weekend.example";
+  const fetcher = vi.fn(async (url: RequestInfo | URL) => url === "/api/app-launcher/bookmarks"
+    ? Response.json({ bookmarks: [{ id: "1", origin, name: "Weekend" }] })
+    : Response.json({ ...saved, sites: [origin], startupSite: "https://other.example" }));
+  const page = mount(fetcher, "?start=1#site=" + encodeURIComponent(site));
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container, dispatchEvent() {} });
+  try {
+    await page.render();
+    expect(Boolean(page.button("client.sites.revoke"))).toBe(site === origin);
+    if (site === origin) expect(page.button("client.bookmarks.remove")).toBeDefined();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/app-launcher", "/api/app-launcher/bookmarks"]);
+  } finally { await page.close(); }
+});
+
 it("shows a loading state until the App reports the running site", async () => {
   let complete!: (response: Response) => void;
   const fetcher = vi.fn(async (url: RequestInfo | URL) => url === "/api/app-launcher/bookmarks" ? Response.json({ bookmarks: [] })

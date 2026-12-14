@@ -108,12 +108,13 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
       if (active) scrollTop.current = event.currentTarget.scrollTop;
     }}>
       {notice}
-      {listedUsers && <PeopleRows channel={channel} roomId={roomId} loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
+      {listedUsers && <PeopleRows channel={channel} roomId={roomId} active={active && !inert} loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
     </div>
   </aside>;
 });
 
-function PeopleRows({ channel, roomId, loadAvatars, listed, directory }: {
+function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }: {
+  active: boolean;
   channel: ChannelController; roomId: string; loadAvatars: boolean;
   listed: readonly ChannelUserSummary[]; directory: ReturnType<typeof useProfileDirectory>;
 }) {
@@ -140,7 +141,8 @@ function PeopleRows({ channel, roomId, loadAvatars, listed, directory }: {
   }
   const listeningUsers = new Set(listeningVoicePublications(state, channel.sessionId, channel.streams).map(publication => publication.userId));
   const activities = new Map(state ? roomActivityPeople(state, roomId, channel.profiles, channel).map(user => [user.id, user]) : []);
-  const roomOwner = state?.channel.rooms.find(room => room.id === roomId)?.creatorId;
+  const room = state?.channel.rooms.find(room => room.id === roomId);
+  const session = active && can(room, "read") && channel.interactionsByRoom?.get(roomId);
   const canHideOffline = can(state?.channel, "manage_site");
   const duplicates = duplicateMemberNames(groups.flatMap(group => group.users));
   const row = (user: User) => {
@@ -154,7 +156,8 @@ function PeopleRows({ channel, roomId, loadAvatars, listed, directory }: {
         onHide={() => channel.hideOfflineMember(user.id)} />
       : undefined;
     return <ChannelUser key={user.id} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
-      self={user.id === self?.id} owner={user.id === roomOwner} online={isOnline}
+      self={user.id === self?.id} owner={user.id === room?.creatorId} online={isOnline}
+      member={session && inRoom.has(user.id) ? { session, name: user.name, selfUserId: self?.id ?? null } : undefined}
       roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined}
       actions={hideAction} />;
   };

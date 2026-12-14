@@ -190,13 +190,11 @@ the current conversation or activities. Room, site maintenance and creation
 tasks share the native settings-dialog shell, with their own forms and
 permissions.
 
-Workspace corners have three roles: the shell owns the large outer radius,
-attached navigation and companion regions meet it with straight shared edges,
-and inset cards use the smaller surface radius with a further inset radius for
-compact notices and fields. Shared `styles.css` root tokens own these roles,
-including previews and detached panels; adjacent regions are not rounded
-independently and a panel is not a pill. Media clipping subtracts the tile's
-border from its surface radius; an attached pane keeps the shell edge.
+The shell, floating surfaces, dialogs, panels and toolbars share the surface
+radius. Controls and cards inside use the inset radius. For a nested preview
+or selection, subtract the enclosing padding and border so the corners are
+concentric. Attached panes share straight edges. The root tokens in
+`styles.css` apply to previews and detached panels too.
 
 The native window owns the outer application frame. Internal pages fill that
 frame and share header alignment; standalone Browser pages retain their page
@@ -332,8 +330,9 @@ outside the workspace. Its action opens the compact external window directly
 when supported, with the existing in-page panel as the named alternative. Its
 selected trigger returns an interactive panel's content to the page on a second
 activation, as does closing the window.
-Chat and Voice share one window and one footer. Voice shows the active speakers
-in the selected voice room and its optional chat overlay. Leaving the last voice
+Chat and Voice share one window and one footer. Voice shows everyone in the selected
+voice room, including the local participant. The speaking indicator follows
+voice activity without reordering the list. The chat overlay is optional. Leaving the last voice
 room returns the window to Chat. Closing the window preserves voice participation.
 Supported Native windows keep pinning and opacity controls together.
 Pinning either view hides the window chrome and controls, passes clicks through
@@ -346,10 +345,12 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-The overview header offers **Join by link** for invitations to this channel.
-Inside a room, the same location offers **Invite friends**. The launcher
-accepts links to other channels. The overview offers both layout previews,
-including after a visit by invitation. Invitations open the room directly.
+Rooms keeps both layout previews available. It offers a return to the last
+accessible room, room creation when allowed, and one place to enter a code
+for this channel or paste an invitation link. A link to another channel
+names its destination before the switch. The room list remains available in
+the sidebar. Inside a room the header offers **Invite friends**. The launcher
+sidebar owns saved addresses and App permissions.
 The recipient's saved choice takes precedence. Otherwise an invitation can
 suggest Minimal for this visit. Only an explicit choice saves a layout.
 The mascot, channel name and chevron open one menu at the top left. It
@@ -366,8 +367,7 @@ Room access settings remain reachable from the invitation panel.
 Changing the view never creates a room or starts, stops or reassigns an activity.
 Activities already in progress retain a visible status and an explicit exit.
 
-The empty Minimal television offers Start sharing before room creation and
-to the room owner afterwards. Guests see a waiting message and can start
+Minimal offers Start sharing on the overview and on the room owner’s empty stage. Guests see a waiting message and can start
 their own share from the room controls.
 Before creation, that action creates a room named for the person's displayed
 name and screen sharing; afterward, it uses the selected room. Both reach the
@@ -486,8 +486,12 @@ sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
 Personal settings open beside the user's profile at the lower left of both
 workspaces. Appearance preferences live there in both workspaces. Closing
-behavior is edited by the App launcher. The room's Storage tab exposes hosted
-media cleanup only for targets this session can manage. More puts troubleshooting,
+behavior is edited by the App launcher. In a room, Personal settings opens a list
+of pages. Shortcuts open the relevant page directly. Back returns to the list.
+Storage offers hosted media cleanup only for targets this session can manage.
+Room and channel settings each group related controls under headings on one page.
+Hover or focus reveals the room row’s settings button. More options also opens
+settings for the current room and lists troubleshooting,
 diagnostic export and (on a phone) People in the action list. Website, GitHub
 and version information form a quieter footer reached by Tab.
 The same diagnostic dialog handles report options and export in both workspaces.

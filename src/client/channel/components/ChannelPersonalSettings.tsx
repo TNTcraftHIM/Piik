@@ -1,43 +1,54 @@
 import { elementVisible } from "../../ui/element-visible";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppearanceSettings } from "../../components/living/AppearanceSettings";
 import { clientLaunchURL } from "../../lib/app-launch";
 import { ChannelHostMediaCleanup } from "./ChannelHostMediaCleanup";
 import { SegmentedChoice } from "../../components/living/primitives";
 import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
-import { currentThemePreference } from "../../ui/theme";
-import { useCopy } from "../../ui/copy";
-import { Glyph } from "../../ui/icons";
+import { currentThemePreference, subscribeTheme } from "../../ui/theme";
+import { joinItems, useCopy } from "../../ui/copy";
+import { Glyph, type GlyphName } from "../../ui/icons";
+import { locales } from "../../locales";
+import { usePageTransition } from "../../components/living/use-page-transition";
 import { GuideLink } from "../../components/GuideLink";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
+import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
-import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
+import { PlaybackDeviceSelect, usePlaybackDeviceName } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
 import { ChannelForwardingSettingsForm } from "./ChannelForwardingSettings";
 import "./channel-personal-settings.css";
 
 export type PersonalSettingsSection = "interface" | "audio" | "playback" | "storage";
-export type PersonalSettingsEntry = { section: PersonalSettingsSection; microphone?: boolean; trigger: HTMLButtonElement };
+/** Without a section the settings open on their list; a section opens its page, and Back still leads to the list. */
+export type PersonalSettingsEntry = { section?: PersonalSettingsSection; microphone?: boolean; trigger: HTMLButtonElement };
 
-/** One presentation of the existing setting owners; opening it starts no activity. */
+/**
+ * One presentation of the existing setting owners; opening it starts no activity. Its first page lists the parts by
+ * name and current state, and each row slides to its part's page, which keeps its state once visited.
+ */
 export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, entry, onClose }: {
   channel: ChannelController; layout: RoomLayout; onLayout(value: RoomLayout): void;
   shortcuts: ReturnType<typeof useVoiceShortcuts>; entry: PersonalSettingsEntry; onClose(): void;
 }) {
   const { lang, t } = useCopy();
   const id = useId();
-  const [section, setSection] = useState<PersonalSettingsSection>(entry.section);
-  const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>([entry.section]));
+  const [section, setSection] = useState<PersonalSettingsSection | null>(entry.section ?? null);
+  const [visited, setVisited] = useState(() => new Set<PersonalSettingsSection>(entry.section ? [entry.section] : []));
   const microphone = useRef<HTMLDivElement>(null);
+  const pages = useRef<HTMLDivElement>(null);
+  const left = useRef<PersonalSettingsSection | null>(null);
   const owner = useSurfaceDocument();
+  const theme = useSyncExternalStore(subscribeTheme, currentThemePreference) ?? "system";
+  const playbackDevice = usePlaybackDeviceName();
+  usePageTransition(pages, section ? 1 : 0);
   useLayoutEffect(() => {
-    setSection(entry.section);
-    setVisited(previous => previous.has(entry.section) ? previous : new Set(previous).add(entry.section));
+    setSection(entry.section ?? null);
+    if (entry.section) setVisited(previous => previous.has(entry.section!) ? previous : new Set(previous).add(entry.section!));
     if (!entry.microphone) return;
     const frame = owner?.defaultView?.requestAnimationFrame(() => {
       const heading = microphone.current?.querySelector("h3");
@@ -47,6 +58,12 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     });
     return () => { if (frame !== undefined) owner?.defaultView?.cancelAnimationFrame(frame); };
   }, [entry, owner]);
+  // Back returns to the row it left from.
+  useLayoutEffect(() => {
+    if (section || !left.current) return;
+    pages.current?.querySelector<HTMLButtonElement>(`[data-section="${left.current}"]`)?.focus();
+    left.current = null;
+  }, [section]);
   const close = () => {
     onClose();
     owner?.defaultView?.requestAnimationFrame(() => {
@@ -58,23 +75,39 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
       target?.focus({ preventScroll: true });
     });
   };
-  const select = (next: PersonalSettingsSection) => {
+  const select = (next: PersonalSettingsSection | null) => {
     shortcuts.setRecording(null);
-    setVisited(previous => previous.has(next) ? previous : new Set(previous).add(next));
+    if (next) setVisited(previous => previous.has(next) ? previous : new Set(previous).add(next));
+    else left.current = section;
     setSection(next);
   };
   const appSettingsURL = channel.appConnected && channel.appPort !== undefined && owner?.defaultView?.piikNativeWindow !== "system"
     ? clientLaunchURL(`http://127.0.0.1:${channel.appPort}/app?bookmarks=1&settings=1`, { lang, theme: currentThemePreference() }) : undefined;
-  const tasks = [
-    { value: "interface", label: t("personal.interface"), icon: "layout" },
-    { value: "audio", label: t("personal.audio"), icon: "headphones" },
+  const themeLabel = { light: t("theme.light.short"), dark: t("theme.dark.short"), system: t("theme.system.short") }[theme];
+  const parts: { value: PersonalSettingsSection; label: string; icon: GlyphName; summary?: string }[] = [
+    { value: "interface", label: t("personal.interface"), icon: "layout", summary: joinItems(lang, [locales[lang].name, themeLabel]) },
+    { value: "audio", label: t("personal.audio"), icon: "headphones", summary: playbackDevice && t("personal.audioSummary", { device: playbackDevice }) },
     { value: "playback", label: t("personal.playback"), icon: "branch" },
     { value: "storage", label: t("personal.storage"), icon: "folder" },
-  ] as const;
-  return <ChannelSettingsDialog title={t("personal.settings")} className="c3-personal-settings" dismissOnBackdrop onClose={close}>
-      <ChannelSettingsTabs<PersonalSettingsSection> id={id} label={t("personal.settings")} tasks={tasks} selected={section} onSelect={select} />
-      <div className="c3-settings-panels c3-personal-settings-panels">
-        <div role="tabpanel" id={`${id}-interface`} aria-labelledby={`${id}-interface-tab`} hidden={section !== "interface"}>
+  ];
+  const page = (value: PersonalSettingsSection) => ({ "data-page": true, hidden: section !== value });
+  return <ChannelSettingsDialog title={section ? parts.find(part => part.value === section)!.label : t("personal.settings")}
+    caption={section ? t("personal.settings") : undefined} onBack={section ? () => select(null) : undefined}
+    className="c3-personal-settings" sheet dismissOnBackdrop onClose={close}>
+      <div ref={pages} className="c3-settings-panels c3-personal-settings-panels">
+        <ul className="c3-settings-page-list" data-page hidden={section !== null}>
+          {parts.map(part => <li key={part.value}>
+            <button type="button" className="lr-disclosure-summary c3-settings-page-row" data-section={part.value}
+              aria-labelledby={`${id}-${part.value}`} aria-describedby={part.summary ? `${id}-${part.value}-summary` : undefined}
+              onClick={() => select(part.value)}>
+              <span className="c3-settings-page-glyph"><Glyph name={part.icon} size={20} /></span>
+              <span><strong id={`${id}-${part.value}`}>{part.label}</strong>
+                {part.summary && <small id={`${id}-${part.value}-summary`}>{part.summary}</small>}</span>
+              <Glyph name="chevron" size={16} />
+            </button>
+          </li>)}
+        </ul>
+        <div {...page("interface")}>
           {visited.has("interface") && <div className="c3-personal-setting-list">
             <AppearanceSettings />
             {appSettingsURL && <section className="c3-setting-row">
@@ -89,7 +122,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             </section>
           </div>}
         </div>
-        <div role="tabpanel" id={`${id}-audio`} aria-labelledby={`${id}-audio-tab`} hidden={section !== "audio"}>
+        <div {...page("audio")}>
           {visited.has("audio") && <div className="c3-audio-settings">
             <section className="lr-audio-settings">
               <h3>{t("stats.group.playback")}</h3>
@@ -105,7 +138,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             <ChannelFeedbackSounds channel={channel} active={section === "audio"} />
           </div>}
         </div>
-        <div role="tabpanel" id={`${id}-playback`} aria-labelledby={`${id}-playback-tab`} hidden={section !== "playback"}>
+        <div {...page("playback")}>
           {visited.has("playback") && <>
             <section>
               <PlaybackSettings buffering={{ target: channel.screenBufferTargetMs, status: channel.screenBufferStatus, onChange: channel.setScreenBufferTarget }} reconnect={null} />
@@ -115,7 +148,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             </section>}
           </>}
         </div>
-        <div role="tabpanel" id={`${id}-storage`} aria-labelledby={`${id}-storage-tab`} hidden={section !== "storage"}>
+        <div {...page("storage")}>
           {section === "storage" && <ChannelHostMediaCleanup channel={channel} />}
         </div>
       </div>

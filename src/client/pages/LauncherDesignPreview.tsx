@@ -67,11 +67,17 @@ export function LauncherDesignPreview() {
   function openSite(_site: PreviewDestination) {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
+  const directory = (compact?: boolean) => <SiteManagement bookmarks={sites} sites={approved} initialOrigin={compact === undefined ? managedOrigin : undefined} adding={compact === undefined && dialog === "add"}
+        sidebar={compact === undefined ? undefined : { compact, manage: origin => { setManagedOrigin(origin); setDialog("bookmarks"); } }}
+        onDone={compact === undefined ? () => setDialog(undefined) : undefined} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
+        onApprove={async origin => setApproved(items => [...items, origin])}
+        onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
+        onStartup={async (origin, enabled) => setStartupSite(enabled ? origin : "")}
+        onSave={async draft => { if (sites.some(site => site.id !== draft.id && site.origin === draft.origin)) throw new Error("bookmark_exists"); setSites(items => draft.id ? items.map(item => item.id === draft.id ? { ...draft, id: draft.id! } : item) : [...items, { ...draft, id: crypto.randomUUID() }]); }} onRemove={async id => setSites(items => items.filter(item => item.id !== id))} onOpen={origin => { setDialog(undefined); openSite({ id: origin, name: origin, origin }); }} />;
   return <div className="lr-app lr-launcher-page">
     <main><LauncherWorkspace header={{ appVersion: "3.0", appControl: app, diagnosticControl: null }}
-      bookmarks={sites} onRetryBookmarks={() => {}} onOpenBookmark={openSite}
+      directory={directory}
       onAddBookmark={() => { setManagedOrigin(undefined); setDialog("add"); }}
-      onManageBookmarks={origin => { setManagedOrigin(origin); setDialog("bookmarks"); }}
       profile={{
         name: defaultProfile.name,
         avatar: defaultProfile.avatar,
@@ -97,15 +103,11 @@ export function LauncherDesignPreview() {
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
         <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
       </span> : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
-    >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onCheck={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
+    >{sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onReplace={async () => {}} onCancel={async () => {}} />}
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
-    {(dialog === "bookmarks" || dialog === "add") && <ChannelSettingsDialog title={t("client.sites.title")} onClose={() => setDialog(undefined)}>
-      <SiteManagement bookmarks={sites} sites={approved} initialOrigin={managedOrigin} adding={dialog === "add"} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} busy={false}
-        onApprove={async origin => setApproved(items => [...items, origin])}
-        onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
-        onStartup={async (origin, enabled) => setStartupSite(enabled ? origin : "")}
-        onSave={async draft => { if (sites.some(site => site.id !== draft.id && site.origin === draft.origin)) throw new Error("bookmark_exists"); setSites(items => draft.id ? items.map(item => item.id === draft.id ? { ...draft, id: draft.id! } : item) : [...items, { ...draft, id: crypto.randomUUID() }]); }} onRemove={async id => setSites(items => items.filter(item => item.id !== id))} onOpen={origin => { setDialog(undefined); openSite({ id: origin, name: origin, origin }); }} />
+    {(dialog === "bookmarks" || dialog === "add") && <ChannelSettingsDialog title={t(dialog === "add" ? "client.bookmarks.add" : "client.sites.manage")} onClose={() => setDialog(undefined)}>
+      {directory()}
     </ChannelSettingsDialog>}
     {dialog === "host" && <ChannelSettingsDialog compact title={t("client.launch.room")} onClose={() => setDialog(undefined)}>
       <form className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {

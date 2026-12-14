@@ -1,16 +1,16 @@
 import { memberName, duplicateMemberNames } from "../member-name";
 import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
-import { Btn } from "../../components/living/primitives";
+import { Btn, SwitchItem } from "../../components/living/primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import type { VoiceRendering } from "../use-voice-playback";
 import { profileAvatar, roomVoicePeople } from "../presentation";
-import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { createPortal } from "react-dom";
-import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../../components/living/RoomChatOverlay";
+import { RoomChatOverlay, RoomChatOverlaySettings } from "../../components/living/RoomChatOverlay";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { SurfaceDocument } from "../../ui/panel-window";
 import { observePopover } from "../../ui/layer-history";
@@ -55,13 +55,13 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const interaction = channel.interactionsByRoom.get(roomId) ?? null;
   const roomName = state.channel.rooms.find(room => room.id === roomId)?.name ?? roomId;
   const appearances = overlay?.target ? roomVoicePeople(state, roomId, levels) : null;
-  const speaking = appearances ? state.users.filter(user => (appearances.get(user.id)?.level ?? 0) > SPEAKING_LEVEL) : [];
-  const duplicates = duplicateMemberNames(speaking);
+  const participants = appearances ? state.users.filter(user => appearances.has(user.id)) : [];
+  const duplicates = duplicateMemberNames(participants);
   const overlayView = overlay?.target && activity && createPortal(<SurfaceDocument.Provider value={overlay.target.ownerDocument}>
       <div className="c3-speaking-overlay">
         <div className="c3-speaking-overlay-people" aria-label={roomName}>
-          {overlay.mode === "editing" && !speaking.length && <p>{t("channel.roomTool.silent")}</p>}
-          {speaking.map(user => <div key={user.id}>
+          {!participants.length && <p>{t("channel.roomTool.silent")}</p>}
+          {participants.map(user => <div key={user.id} data-speaking={(appearances?.get(user.id)?.level ?? 0) > SPEAKING_LEVEL || undefined}>
             <PawnSvg centered color={participantColor(user.id)} identity={user.id}
               avatar={profileAvatar(user, channel.profiles.get(user.id)) ?? undefined} voice={appearances?.get(user.id)} />
             <span>{memberName(user.id, user.name, duplicates.has(user.name))}</span>
@@ -80,8 +80,9 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
     {!pending.includes(props.browsingRoomId) && props.joinRoom && <section className="c3-voice-entry" aria-label={t("channel.previewPage.voiceInThisRoom")}>
       {props.joinRoom}
     </section>}
-    {joined.length > 0 && renderTools(<Btn id={settingsId} icon="sliders" title="voice.settings" textTooltip quiet={density === "rows"}
-        size={density === "rows" ? "dense" : "compact"} className={density === "rows" ? undefined : "is-tonal c3-voice-options"}
+    {/* The voice options are a chevron: after the heading of the rows, and ending the microphone and listening pair of the bar and rail as a split button's does. The sliders glyph stays with personal settings. */}
+    {joined.length > 0 && renderTools(<Btn id={settingsId} icon="chevron" title="voice.settings" textTooltip quiet={density === "rows"}
+        size={density === "rows" ? "dense" : "compact"} className={density === "rows" ? undefined : "is-tonal is-split-more c3-voice-options"}
         hasPopup="dialog" onClick={event => { if (event) props.onSettings(event.currentTarget); }} />)}
     {hasRooms && <div ref={controls} className="c3-voice-dock-rooms">
       <ChannelVoiceRooms key={density} channel={channel} state={state} joined={joined} pending={pending} browsingRoomId={props.browsingRoomId}
@@ -113,20 +114,24 @@ function MutedTalkNotice({ anchor, shown }: { anchor: RefObject<HTMLElement | nu
 }
 
 function VoiceOverlayChatSettings({ session }: { session: RoomInteractionSession }) {
+  const enabled = useSyncExternalStore(session.subscribe, () => session.getSnapshot().overlayEnabled);
   const { t } = useCopy();
   const id = useId();
   const [open, setOpen] = useState(false);
   return <>
     <Btn id={id + "-trigger"} icon="danmaku" size="dense" quiet textTooltip title="playback.overlay"
       hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
-    <div ref={observePopover} id={id} className="lr-anchored-card c3-speaking-overlay-settings" popover="auto"
+    <div ref={observePopover} id={id} className="lr-anchored-card lr-anchored-dialog c3-speaking-overlay-settings" popover="auto"
       role="dialog" aria-labelledby={id + "-title"}
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
-      <div className="c3-speaking-overlay-settings-header">
-        <strong id={id + "-title"}>{t("playback.overlay")}</strong>
-        <RoomChatToggle session={session} size="compact" quiet />
+      <header className="lr-anchored-dialog-heading">
+        <h3 id={id + "-title"}>{t("playback.overlay")}</h3>
+        <Btn icon="x" quiet size="compact" title="common.close" textTooltip popoverTarget={id} />
+      </header>
+      <div className="lr-anchored-dialog-body">
+        <SwitchItem checked={enabled} onChange={value => session.setOverlayEnabled(value)} label={t("interaction.overlay.show")} />
+        <RoomChatOverlaySettings session={session} />
       </div>
-      <RoomChatOverlaySettings session={session} />
     </div>
   </>;
 }
