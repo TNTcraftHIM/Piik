@@ -58,7 +58,8 @@
 .c3-first-room .c3-room-link-form { width: 100%; padding-top: 16px; border-top: 1px solid var(--line); }
 .c3-room-link-form .c3-input { flex: 1 1 9em; min-width: 0; text-overflow: ellipsis; }
 .c3-room-link-form [role="alert"] { flex-basis: 100%; color: var(--danger-ink); margin: 0; font-size: var(--type-label-size); }
-.c3-site-overview > .c3-room-link-form { margin-bottom: 20px; }
+.c3-site-overview > .c3-room-link-form { margin: 0 auto 20px; width: min(100%, var(--c3-first-use-width)); }
+.c3-overview-rooms + .c3-layout-choice { margin-block-start: 24px; }
 .c3-site-overview > .c3-living-tv + .c3-room-link-form { width: min(var(--c3-first-use-width), 100% - 32px); margin: 12px auto 20px; }
 .c3-site-overview:has(.c3-overview-rooms) { flex: 1; scrollbar-gutter: stable both-edges; }
 .c3-overview-rooms {
@@ -66,7 +67,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
   > .c3-room-list-item { min-width: 0; }
-  > .c3-room-list-item:only-child { width: min(100%, 360px); justify-self: center; }
+  > .c3-room-list-item:only-child { width: min(100%, var(--c3-first-use-width)); justify-self: center; }
   .c3-room-list-item > .c3-room-item {
     grid-template-columns: 32px minmax(0, 1fr) var(--room-line);
     grid-template-rows: max(32px, var(--room-line)) 1fr;

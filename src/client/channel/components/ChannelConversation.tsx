@@ -579,7 +579,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
       }}>
       <div className="c3-message-content" ref={content}>
         {!roomId ? <ChannelRoomStart entry={entry ?? { kind: "entry" }} />
-          : available && history && !loadingHistory && !history.hasMore && messages.length === 0 &&
+          : available && history && !loadingHistory && !history.hasMore && !shownSending && messages.length === 0 &&
           <p className="c3-chat-empty">{canSend ? <ChatGreeting key={conversationScope} /> : t("channel.roomStart.noMessagesYet")}</p>}
         {history?.hasMore && <div className="c3-history-more"><ChannelAction icon="arrowUp" quiet label={t("conversation.earlier")}
           busy={loadingHistory} disabled={!available} onClick={() => {
