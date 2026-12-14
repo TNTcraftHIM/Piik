@@ -1333,14 +1333,18 @@ impl Channel {
         if !Self::host_online(&self.identity, remote) {
             return Err("room_host_offline");
         }
-        let mut endpoints = self.identity.endpoints();
+        let private_scope = scoped && remote.hidden_private();
+        let actor = action.request_context().map(|context| context.session_id);
+        let mut endpoints = self.identity.endpoints_for(|session| {
+            !private_scope || actor == Some(session.id)
+                || remote.writer_tracks(session.id, session.user_id, self.service_transit)
+        });
         for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
-            endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
+            if let Some(endpoint) = endpoints.get_mut(&id) {
+                endpoint.linked_forwarding_limit = Some(limit);
+            }
         }
-        if scoped && remote.hidden_private() {
-            let actor = action.request_context().map(|context| context.session_id);
-            endpoints.retain(|&id, endpoint| actor == Some(id)
-                || remote.writer_tracks(id, endpoint.member.user_id, self.service_transit));
+        if private_scope {
             let sessions: BTreeSet<_> = endpoints.keys().copied().collect();
             for (&id, endpoint) in &mut endpoints {
                 endpoint.helper_session_id = endpoint.helper_session_id.filter(|id| sessions.contains(id));
