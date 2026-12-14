@@ -104,8 +104,10 @@ scoped token.
 AtomGit's Pull-mirror repository rejects new-tag creation with an
 `image repository` error. During the first six hours after GitHub publication,
 automatic runs report `waiting_tag` only when that HTTP 400 occurs on release
-creation and Git confirms the exact tag is absent. The next scheduled run
-retries preparation. Manual runs, inconclusive checks and other failures
+creation and Git confirms the exact tag is absent. A warning on a successful
+run means the packages are still pending. After syncing the tag, run the
+recovery command below to publish immediately or let the next scheduled run
+retry preparation. Manual runs, inconclusive checks and other failures
 still surface the error. Provider-generated source archives are not the
 canonical source linked in the mirrored release body.
 

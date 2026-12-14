@@ -126,7 +126,7 @@ namespaces require it, the repository's Node/Rust toolchains, the normal
 The CI workflow runs one control on a temporary Ubuntu 24.04 runner:
 
 ```sh
-gh workflow run repository-hygiene.yml --ref feat/channel-prototype -f channel_network_lab=browser-relay
+gh workflow run repository-hygiene.yml --ref main -f channel_network_lab=browser-relay
 ```
 
 `channel_network_lab` defaults to `none`; choosing a case runs only the LAB job
@@ -144,7 +144,7 @@ repository secret; the [runner](../../crates/server/browser-public-peer.mjs)
 owns its input contract.
 
 ```sh
-gh workflow run repository-hygiene.yml --ref feat/channel-prototype -f channel_network_lab=public-peer
+gh workflow run repository-hygiene.yml --ref main -f channel_network_lab=public-peer
 ```
 
 It sends a unique message, waits for its confirmed sequence and checks that a

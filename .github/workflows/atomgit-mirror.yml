@@ -31,7 +31,8 @@ jobs:
        (github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Ten sequential uploads can each take several minutes before verification.
+    timeout-minutes: 120
     steps:
       # Execute trusted main tooling; upstream artifacts are data, never code.
       - uses: actions/checkout@v6
@@ -54,6 +55,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+      - name: Await source tag synchronization
+        if: steps.readiness.outputs.status == 'waiting_tag'
+        run: echo "::warning::AtomGit has not synced the release tag. Packages are still pending. Sync the tag and rerun this workflow to publish immediately."
       - run: npm ci --ignore-scripts
         if: steps.readiness.outputs.status == 'ready'
       - name: Resolve the published source
