@@ -775,15 +775,15 @@ export class ChannelTransport {
     if (this.pendingOffer?.senders.has(sender)) this.pendingOffer.senders.set(sender, sender.track);
   }
 
-  private async encodedVideoFrames(binding: SenderBinding): Promise<number> {
-    let frames = 0;
+  private async encodedVideoFrames(binding: SenderBinding, signal = binding.lifetime.signal): Promise<Map<string, number>> {
+    const frames = new Map<string, number>();
     try {
-      const report = await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.getStats());
-      report.forEach(row => {
+      const report = await waitForConnectionOperation(signal, () => binding.sender.getStats());
+      report.forEach((row, id) => {
         if (row.type === "outbound-rtp" && row.kind === "video" && Number.isFinite(row.framesEncoded))
-          frames = Math.max(frames, row.framesEncoded);
+          frames.set(id, row.framesEncoded);
       });
-    } catch { /* Unavailable baseline falls back to zero. */ }
+    } catch { /* Statistics can be unavailable during negotiation. */ }
     return frames;
   }
 
@@ -792,7 +792,7 @@ export class ChannelTransport {
     const isolated = !!binding.encoded || previous !== binding.source;
     const profile = source.kind === "video" && owner.profile ? this.held(binding, owner.profile) : undefined;
     const armStartup = !!profile && !owner.paused && needsStartupVideoProfile(profile);
-    const baseline = armStartup && previous ? await this.encodedVideoFrames(binding) : 0;
+    const baseline = armStartup && previous ? await this.encodedVideoFrames(binding) : undefined;
     if (!this.ownsSender(id, owner, binding)) return;
     const next = isolated ? this.cloneVideo(id, owner, source) : source;
     let retained = false;
@@ -1231,7 +1231,8 @@ export class ChannelTransport {
     }
   }
 
-  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding, startup: AbortController, baseline = 0): void {
+  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding, startup: AbortController,
+    baseline?: Map<string, number>): void {
     // Only the first confirmed send starts this observation, even across renegotiation.
     let timer: ReturnType<typeof setTimeout>;
     startup.signal.addEventListener("abort", () => {
@@ -1246,17 +1247,21 @@ export class ChannelTransport {
     if (binding.source.readyState === "ended" || track?.readyState === "ended") { startup.abort(); return; }
     const sample = async () => {
       if (startup.signal.aborted) return;
-      let frames: number | undefined;
-      try {
-        const report = await waitForConnectionOperation(startup.signal, () => binding.sender.getStats());
-        report.forEach(row => {
-          if (row.type === "outbound-rtp" && row.kind === "video" && Number.isFinite(row.framesEncoded))
-            frames = Math.max(frames ?? 0, row.framesEncoded);
-        });
-      } catch { if (startup.signal.aborted) return; }
-      const encoded = frames === undefined ? undefined : frames < baseline ? frames : frames - baseline;
-      // Missing outbound stats do not prove the source has cleared startup.
-      if (encoded === undefined || encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
+      const frames = await this.encodedVideoFrames(binding, startup.signal);
+      if (startup.signal.aborted) return;
+      let encoded = 0;
+      for (const [stream, count] of frames) {
+        // A new sender starts at zero. replaceTrack can retain each RTP stream's
+        // counter, so an unknown one needs a first sample before counting progress.
+        const before = baseline ? baseline.get(stream) : 0;
+        if (before === undefined) {
+          baseline?.set(stream, count);
+          continue;
+        }
+        if (count < before) baseline?.set(stream, 0);
+        encoded = Math.max(encoded, count < before ? count : count - before);
+      }
+      if (encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
         timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
         return;
       }
