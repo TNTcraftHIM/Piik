@@ -97,12 +97,16 @@
 .c3-quality-picker .lr-sharing-panel { margin: 0; padding: var(--floating-inset); border: 0; background: transparent; box-shadow: none; animation: none; }
 .c3-quality-picker > header .c3-settings-error { margin: 8px 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); overflow-wrap: anywhere; }
 .c3-quality-description { margin: 0; padding: 12px 16px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+/* Choosing a source is a task of its own: the room behind is set back as behind a dialog, and its two pages share one box. */
 .lr-anchored-card.c3-share-picker {
-  width: min(720px, calc(100vw - 16px));
-  max-height: min(560px, calc(100dvh - 16px));
+  width: min(760px, calc(100vw - 16px));
+  height: 720px;
+  max-height: calc(100dvh - 16px);
   padding: 0;
   overflow: hidden;
 }
+.c3-share-picker.lr-phone-sheet { border-radius: 0; }
+.c3-share-picker::backdrop { background: var(--modal-backdrop-surface); backdrop-filter: var(--modal-backdrop-filter); }
 .c3-share-picker:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: minmax(0, 1fr); }
 .c3-share-picker > .lr-source-picker {
   position: relative;
@@ -113,7 +117,7 @@
   background: transparent;
   border-radius: inherit;
 }
-.c3-share-picker .lr-source-picker-panel { height: auto; }
+.c3-share-picker .lr-source-picker-panel { width: 100%; }
 
 .c3-share-title { margin: 14px 16px 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .c3-share-title form { display: grid; gap: 8px; padding-top: 10px; }

@@ -14,7 +14,8 @@ export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   { side = "below", align = "end", maxHeight = Infinity, preferredHeight, minVisibleHeight = Infinity, enabled = true,
     phoneSheet = false, closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
-    phoneSheet?: boolean;
+    /** On a phone the panel becomes a bottom sheet as tall as its content; `"full"` is a task that takes the whole surface. */
+    phoneSheet?: boolean | "full";
     side?: "above" | "below" | "viewport"; align?: "start" | "end" | "center";
     maxHeight?: number; preferredHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
     returnFocus?: () => HTMLElement | null | undefined;
@@ -57,7 +58,7 @@ export function useAnchoredPopover(
       }
       if (phoneSheet) {
         menu.classList.toggle("lr-phone-sheet", sheet);
-        if (sheet) { placePhoneSheet(menu, maxHeight); return; }
+        if (sheet) { placePhoneSheet(menu, maxHeight, phoneSheet === "full"); return; }
         menu.style.width = "";
         menu.style.height = "";
       }

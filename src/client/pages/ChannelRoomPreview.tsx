@@ -121,12 +121,16 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const systemPickerSample = query.has("system-picker");
   // An App answers after the picker has opened.
   const sourceDelayMs = query.has("slow-sources") ? Number(query.get("slow-sources")) || 600 : 0;
+  // A desk with many open windows: the list outgrows the picker.
+  const manyWindows = Number(query.get("windows")) || 0;
   const sampleSources = sample.channel.nativeSources;
   const lateSources = useMemo<typeof sampleSources>(() => async signal => {
     await new Promise(resolve => setTimeout(resolve, sourceDelayMs));
     const sources = await sampleSources(signal);
-    return systemPickerSample ? { ...sources, sources: [{ kind: "picker", sourceId: "0", title: "Screen or window" }], processAudio: false, captureBorderControl: false } : sources;
-  }, [sampleSources, sourceDelayMs, systemPickerSample]);
+    if (systemPickerSample) return { ...sources, sources: [{ kind: "picker", sourceId: "0", title: "Screen or window" }], processAudio: false, captureBorderControl: false };
+    return { ...sources, sources: [...sources.sources, ...Array.from({ length: manyWindows }, (_, index) => ({
+      kind: "window" as const, sourceId: String(1000 + index), pid: 1000 + index, creationTime: String(1000 + index), title: `Window ${index + 1}` }))] };
+  }, [sampleSources, sourceDelayMs, systemPickerSample, manyWindows]);
   const [screenExecutions, setScreenExecutions] = useState<Record<string, typeof sample.channel.encodingExecution>>({});
   const [screenCodecs, setScreenCodecs] = useState<Record<string, typeof sample.channel.videoCodecMode>>({});
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
@@ -499,7 +503,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     nativeSources: nativeEncodingSample ? async signal => {
       const sources = await sample.channel.nativeSources(signal);
       return { ...sources, codecs: [...nativeEncodingFormats], softwareEncodingCodecs: nativeEncodingLimited ? ["av1"] : sources.softwareEncodingCodecs };
-    } : systemPickerSample || sourceDelayMs ? lateSources : sampleSources,
+    } : systemPickerSample || sourceDelayMs || manyWindows ? lateSources : sampleSources,
     captureSystemPicker: systemPickerSample,
     ...(addressSample && addressSample !== "none" ? {
       canManageSiteAddress: true, appPort: 8787,

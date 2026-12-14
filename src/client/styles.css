@@ -343,9 +343,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   text-align: left;
 }
 .lr-source-picker-panel {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   container: source-picker / inline-size;
-  grid-template-rows: auto auto minmax(0, 1fr);
   width: min(720px, 100%);
   min-width: 0;
   min-height: 0;
@@ -354,7 +354,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   margin-inline: auto;
   gap: 12px;
 }
-.lr-source-picker-panel:has(> .lr-source-picker-foot) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.lr-source-picker-panel > * { flex: none; }
 .lr-source-picker-foot {
   display: flex;
   min-width: 0;
@@ -374,16 +374,21 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
-/* What follows the sources is set off from them: this source's options, then the next share's picture and sound. */
+/* Only the sources scroll. This source's options and the next share's picture and sound stay beside the commit. */
 .lr-source-picker-options > small {
   flex: 1 0 100%;
   color: var(--muted);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
-:is(.lr-source-picker-options, .lr-source-picker-settings) { padding-block-start: 10px; border-block-start: 1px solid var(--line); }
-.lr-source-picker-settings { flex: none; }
-.lr-source-picker-settings .lr-sharing-panel { margin: 0; padding: 12px 0 0; border: 0; background: transparent; box-shadow: none; animation: none; }
+.lr-source-picker-options { max-height: 40%; padding-block-start: 10px; border-block-start: 1px solid var(--line); overflow-y: auto; overscroll-behavior-y: contain; }
+/* The row to the settings page reads as a list row: its name, the current value, and the way in. */
+.lr-source-picker-settings {
+  appearance: none; width: 100%; min-height: 44px; margin-block: -4px; border: 0; border-block-start: 1px solid var(--line); border-radius: 0;
+  background: transparent; font-family: inherit;
+}
+.lr-source-picker-settings > svg:last-child { flex: none; transform: rotate(-90deg); }
+.lr-source-picker-page .lr-sharing-panel { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; animation: none; }
 .lr-source-picker-head {
   display: grid;
   min-width: 0;
@@ -432,8 +437,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   .lr-source-picker-tabs.lr-toggle:has(> :nth-child(4):last-child) { --selection-item-min-width: 34%; }
 }
 .lr-source-picker-tabs button:is(:hover, :focus-visible):not(:disabled):not([aria-selected="true"]) { background: var(--control-hover); }
+.lr-source-picker-body[hidden] { display: none; }
 .lr-source-picker-body {
   display: flex;
+  flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
   gap: 10px;
@@ -446,7 +453,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-body > [role="status"] { text-align: center; }
 .lr-source-picker-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   grid-auto-rows: max-content;
   min-width: 0;
   min-height: 0;
@@ -684,6 +691,13 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong);
 }
 .lr-anchored-dialog-heading > :not(:first-child) { flex: none; }
+/* A second page leads its title with the way back. */
+.lr-anchored-dialog-heading.has-back { gap: 4px; }
+.lr-anchored-dialog-heading.has-back > :first-child { flex: none; margin-inline-start: -8px; }
+.lr-anchored-dialog-heading.has-back > :nth-child(2) {
+  flex: 1; min-width: 0; overflow-wrap: anywhere;
+  font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong);
+}
 .lr-anchored-dialog-body { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .lr-app-connect-help p { margin: 12px 0; font-size: 13px; line-height: 1.6; text-align: center; }
 .lr-app-connect-help .lr-app-connect-version { color: var(--muted); font-size: 12px; }

@@ -1,10 +1,11 @@
 import { surfaceViewport } from "../../ui/window-appearance";
 
-export function placePhoneSheet(panel: HTMLElement, maxHeight = Infinity) {
+/** A short action's sheet is as tall as its content, up to `maxHeight`; a task's sheet fills the surface. */
+export function placePhoneSheet(panel: HTMLElement, maxHeight = Infinity, fill = false) {
   const bounds = surfaceViewport(panel.ownerDocument);
   panel.style.maxWidth = panel.style.width = `${bounds.width}px`;
-  panel.style.maxHeight = `${Math.min(maxHeight, bounds.height)}px`;
-  panel.style.height = "auto";
+  panel.style.maxHeight = `${fill ? bounds.height : Math.min(maxHeight, bounds.height)}px`;
+  panel.style.height = fill ? `${bounds.height}px` : "auto";
   panel.style.left = `${bounds.left}px`;
   panel.style.top = `${bounds.bottom - panel.offsetHeight}px`;
 }
