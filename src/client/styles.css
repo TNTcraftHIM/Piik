@@ -379,8 +379,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* Only the sources scroll. Beside the commit stay the sound switch and one row to everything else. */
 .lr-source-picker-view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: inherit; }
 .lr-source-picker-view[hidden], .lr-source-picker-page[hidden] { display: none; }
-.lr-source-picker-option.is-sound { min-height: 44px; margin-block-end: -8px; padding: 8px 8px 0; border-block-start: 1px solid var(--line); }
-.lr-source-picker-options > small { flex: 1 0 100%; margin-block-end: 6px; }
+.lr-source-picker-view > .lr-source-picker-option.is-sound { min-height: 44px; margin-block-end: -8px; padding: 8px 8px 0; border-block-start: 1px solid var(--line); }
+.lr-source-picker-options > small { grid-column: 1 / -1; margin-block-end: 6px; }
 /* The row to the second page reads as a list row: its name, the current value, and the way in. */
 .lr-source-picker-settings {
   appearance: none; width: 100%; min-height: 44px; margin-block: -4px; border: 0; border-block-start: 1px solid var(--line); border-radius: 0;
@@ -391,6 +391,16 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-page .lr-sharing-settings { width: 100%; }
 /* The source's own options, picture and sound are three groups of one page, each under the same kind of title. */
 .lr-source-picker-page { gap: 28px; }
+/* With room for both, the options stand beside the sources and the picker has one page. */
+.lr-source-picker-panel[data-split] {
+  display: grid;
+  grid-template: "head head" auto "view side" minmax(0, 1fr) "foot foot" auto / minmax(0, 1fr) 360px;
+  column-gap: 24px;
+}
+.lr-source-picker-panel[data-split] > .lr-source-picker-head { grid-area: head; }
+.lr-source-picker-panel[data-split] > .lr-source-picker-view { grid-area: view; }
+.lr-source-picker-panel[data-split] > .lr-source-picker-page { grid-area: side; margin: 0; padding: 4px 4px 4px 24px; border-inline-start: 1px solid var(--line); }
+.lr-source-picker-panel[data-split] > .lr-source-picker-foot { grid-area: foot; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
 .lr-source-picker-head {
   display: grid;
   min-width: 0;
@@ -554,11 +564,12 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   gap: 8px;
   text-align: center;
 }
+/* The same columns as the picture and sound sections under it: two where the page is wide, one in a narrow page or pane. */
 .lr-source-picker-options {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  gap: 6px 16px;
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 6px 40px;
 }
 /* An option is one row: its name leads and its switch ends the row. */
 .lr-source-picker-option {
@@ -575,7 +586,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-devices {
   display: grid;
-  flex: 1 0 100%;
+  grid-column: 1 / -1;
   min-width: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 6px 16px;
@@ -587,7 +598,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-devices .lr-capture-device label { min-height: 18px; }
 .lr-source-devices .is-help-only .lr-btn { --button-size: var(--control-compact-size); }
-.lr-source-picker-options > .lr-source-picker-option { flex: 1 0 100%; }
 .lr-source-picker-option > .lr-switch-item { flex: 1; flex-direction: row-reverse; justify-content: space-between; min-width: 0; }
 .lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc(var(--control-dense-size) + 6px); }
 :is(.lr-source-picker-option, .lr-source-audio-settings) .lr-switch-item .lr-cap { white-space: normal; overflow-wrap: anywhere; }
@@ -610,10 +620,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   .lr-source-picker-list { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
   .lr-source-picker-list:has(> .is-action) { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
   .lr-source-picker-list .lr-source-option-preview { height: auto; aspect-ratio: 16 / 9; }
-  /* Its options page reads in two columns: the source's own options first, then picture and sound as peers. */
-  .lr-source-picker-options { column-gap: 40px; }
-  .lr-source-picker-options > .lr-source-picker-option { flex: 0 0 calc(50% - 20px); }
-  .lr-source-devices { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; }
 }
 
 /* ---------- pawns ---------- */
