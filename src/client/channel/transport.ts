@@ -48,6 +48,18 @@ function initialBundleKind(): "audio" | "video" {
     ? "video" : "audio";
 }
 
+// An App offer can reserve RID and repaired RID on audio without using them.
+// Chromium then assigns the same ID to repaired RID and video layers when adding
+// a bundled screen. Decline only unused audio mappings before it builds its answer.
+function withoutUnusedAudioRids(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  if (description.type !== "offer" || !description.sdp?.includes("rtp-stream-id")) return description;
+  const sdp = description.sdp.split(/(?=^m=)/m).map(section => {
+    if (!section.startsWith("m=audio ") || /^a=(?:rid|simulcast):/m.test(section)) return section;
+    return section.replace(/^a=extmap:\d+(?:\/\w+)?[ \t]+urn:ietf:params:rtp-hdrext:sdes:(?:repaired-)?rtp-stream-id[ \t]*\r?(?:\n|$)/gm, "");
+  }).join("");
+  return sdp === description.sdp ? description : { type: description.type, sdp };
+}
+
 export type ReplayCandidates = (sdp: string, completed: boolean) => void;
 
 export interface OutgoingMedia {
@@ -1515,7 +1527,7 @@ export class ChannelTransport {
     if (this.closed) return;
     const description = !payload.resync ? payload.description : undefined;
     const candidate = !payload.resync && !description && !payload.picture ? payload.candidate : undefined;
-    const applyDescription = description ? receiveRemoteDescription(this.pc, description) : undefined;
+    const applyDescription = description ? receiveRemoteDescription(this.pc, withoutUnusedAudioRids(description)) : undefined;
     if (candidate) debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
     let operation = "signal";
     this.enqueue(async () => {

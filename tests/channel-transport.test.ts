@@ -68,6 +68,25 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
   return { add, send, failed, outgoingFailed, warning, transport };
 }
 
+test("an App audio offer leaves unused stream IDs free for a later bundled screen", async () => {
+  const { transport, send } = setup();
+  const apply = vi.spyOn(transport.pc, "setRemoteDescription");
+  const audio = "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=inactive\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n";
+  const ids = "a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\r\n" +
+    "a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id\r\n";
+  const layered = "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n" + ids + "a=rid:q send\r\n";
+  const offer = { type: "offer", sdp: audio + ids + layered } as const;
+  try {
+    transport.signal({ exchangeId: "bootstrap", description: offer });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(apply).toHaveBeenCalledWith({ type: "offer", sdp: audio + layered });
+    expect(offer.sdp).toBe(audio + ids + layered);
+    const named = { type: "offer", sdp: audio + ids + "a=rid:s recv\r\n" } as const;
+    transport.signal({ exchangeId: "named", description: named });
+    await vi.waitFor(() => expect(apply).toHaveBeenLastCalledWith(named));
+  } finally { transport.close(); }
+});
+
 test("ICE diagnostics retain signaling and browser outcomes when terminal stats fail", async () => {
   const { transport, send } = setup(false, {
     polite: false, identity: { sessionId: "session", pairId: "ice-progress-test", peerId: "peer" },
