@@ -92,7 +92,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     const requested = query.get("layout");
     return requested === "minimal" || requested === "full" ? requested : DEFAULT_ROOM_LAYOUT;
   });
-  const [offerLayout, setOfferLayout] = useState(firstUse);
+  const [offerLayout, setOfferLayout] = useState(firstUse || query.has("offer-layout"));
   const [longNames, setLongNames] = useState(() => query.has("long-names"));
   const [roomCount, setRoomCount] = useState(() => firstUse || query.has("no-rooms") ? 0 : 2);
   const [emptyChat, setEmptyChat] = useState(() => query.has("empty-chat"));
