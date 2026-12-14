@@ -48,7 +48,9 @@ in UUID order, encoded as unpadded Base64url. The browser and App preserve
 the whole pair. Existing `room` and `invite` links remain readable and carry
 opaque values; when either long key is present, do not mix in short keys.
 The URL representation does not change room IDs, invitation authority or
-stored data. Keep this entry point readable across compatible upgrades.
+stored data. The optional fragment field `l=m` suggests the Minimal view for
+this room when the recipient has no saved choice. Ignoring the hint preserves
+admission. Keep this entry point readable across compatible upgrades.
 
 ## 3.0 Contract Changes
 

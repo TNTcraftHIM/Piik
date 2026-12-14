@@ -38,6 +38,8 @@ test("pasting an invitation opens only the room on this channel, without adoptin
   const here = new URL("https://friends.example/");
   const hash = roomHash("10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002");
   expect(parseRoomLink(`  ${here}?lang=en#${hash}&other=value  `, here)).toEqual({ hash });
+  expect(parseRoomLink(`${here}#${hash}&l=m&owner=other`, here)).toEqual({ hash: `${hash}&l=m` });
+  expect(parseRoomLink(`${here}#${hash}&l=other`, here)).toEqual({ hash });
   expect(parseRoomLink(`${here}#room=study`, here)).toEqual({ hash: "room=study" });
   expect(parseRoomLink(`${here}#room=study&invite=original`, here)).toEqual({ hash: "room=study&invite=original" });
   for (const link of [`https://other.example/#${hash}`, `${here}another/#${hash}`]) expect(parseRoomLink(link, here)).toBe("other");
@@ -144,7 +146,7 @@ test("hash invitation admission cannot replay an older room after navigation", a
 
 test("a compact link restores the full room ID and keeps its invitation only in that room", () => {
   const room = "00112233-4455-4677-8899-aabbccddeeff";
-  const hash = "#r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ";
+  const hash = "#r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ&l=m";
   const location = new URL("https://channel.test/" + hash);
   vi.stubGlobal("location", location);
   vi.stubGlobal("history", { state: null, replaceState: (_state: unknown, _title: string, url: URL) => { location.href = url.href; } });

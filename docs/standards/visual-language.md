@@ -347,12 +347,11 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 ### 3.0 Room Layout Choice
 
 An empty site offers room creation and a field for a room link from that
-channel. With no saved interface choice, a disclosure below these actions
-opens the optional layout previews.
-Each option previews the room navigation or picture focus. Confirming saves the
-selected view. Skipping keeps Full. The suggestion stays dismissed after reload.
-Existing rooms and room invitations continue directly. The expanded room-list
-heading offers a compact view menu; the room overview uses the same selection control.
+channel. Until a person chooses a layout, the overview offers both previews,
+including after a visit by invitation. Invitations open the room directly.
+The recipient's saved choice takes precedence. Otherwise an invitation can
+suggest Minimal for this visit. Only an explicit choice saves a layout.
+The expanded room list and the overview offer the same compact view menu.
 Each site owns its layout choice and saves it on its own origin. The launcher
 handles site entry and hosting.
 Changing or dismissing the suggestion returns focus to the next primary action.

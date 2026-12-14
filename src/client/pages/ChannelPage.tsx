@@ -91,7 +91,7 @@ function workspaceLayout(width: number) {
 export function ChannelPage() {
   const [selected, setSelected] = useState(selectedRoom);
   // Capture incoming hashes before the session's admission listener can consume them.
-  const { targetURL, retireInvitation } = useClientNavigationTarget(selected);
+  const { targetURL, suggestedLayout, retireInvitation } = useClientNavigationTarget(selected);
   const [layout, setLayout] = useState(() => readRoomPreferences("roomLayout"));
   const changeLayout = useCallback((value: RoomLayout) => {
     setLayout(value); saveRoomPreferences({ roomLayout: value });
@@ -106,7 +106,7 @@ export function ChannelPage() {
   useEffect(() => {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
-  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
+  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? suggestedLayout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
@@ -798,7 +798,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
-      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
@@ -1123,10 +1123,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
                 <ChannelSettingsError error={quickStart.error} />
                 <RoomLinkForm connected={connected} />
-                {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
-                  onChange={chooseInitialLayout} />}
               </div>}
             {quickShare && <RoomLinkForm connected={connected} />}
+            {offerLayout && connected && <ChannelInterfaceSuggestion value={layout} onChange={chooseInitialLayout} />}
           </section>}
         <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
           {emptyStage && <div className="c3-living-tv">

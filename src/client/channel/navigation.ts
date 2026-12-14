@@ -1,3 +1,5 @@
+import type { RoomLayout } from "../lib/room-preferences";
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function compact(value: string): string {
@@ -16,6 +18,7 @@ function expand(value: string | null): string | null {
 function writeRoom(params: URLSearchParams, room: string, invite?: string) {
   params.delete("invite");
   params.delete("i");
+  params.delete("l");
   if (!room) {
     params.delete("room");
     params.delete("r");
@@ -27,21 +30,27 @@ function writeRoom(params: URLSearchParams, room: string, invite?: string) {
   if (invite !== undefined) params.set(short ? "i" : "invite", short ? compact(invite) : invite);
 }
 
-export function roomHash(room: string, invite?: string): string {
+/** Only the room link carries this hint. Full is already the default. */
+export function withRoomLayout(link: string, layout?: RoomLayout): string {
+  return link && layout === "minimal" ? link + "&l=m" : link;
+}
+
+export function roomHash(room: string, invite?: string, layout?: RoomLayout): string {
   const params = new URLSearchParams();
   writeRoom(params, room, invite);
-  return params.toString();
+  return withRoomLayout(params.toString(), layout);
 }
 
 export function roomAddress(hash: string) {
   const params = new URLSearchParams(hash.slice(1));
+  const layout: RoomLayout | undefined = params.get("l") === "m" ? "minimal" : undefined;
   // Legacy IDs are opaque. Never assemble an invitation across the two formats.
   if (params.has("room") || params.has("invite")) {
     params.delete("r");
     params.delete("i");
-    return { params, room: params.get("room"), invite: params.get("invite") };
+    return { params, layout, room: params.get("room"), invite: params.get("invite") };
   }
-  return { params, room: expand(params.get("r")), invite: expand(params.get("i")) };
+  return { params, layout, room: expand(params.get("r")), invite: expand(params.get("i")) };
 }
 
 /** Use this channel's normal invitation flow, even when a link was pasted here. */
@@ -49,10 +58,10 @@ export function parseRoomLink(value: string, current: Pick<Location, "origin" | 
   let url: URL;
   try { url = new URL(value.trim()); } catch { return "invalid"; }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "invalid";
-  const { room, invite, params } = roomAddress(url.hash);
+  const { room, invite, layout, params } = roomAddress(url.hash);
   if (!room || (!invite && (params.has("invite") || params.has("i")))) return "invalid";
   if (url.origin !== current.origin || url.pathname !== current.pathname) return "other";
-  return { hash: roomHash(room, invite ?? undefined) };
+  return { hash: roomHash(room, invite ?? undefined, layout) };
 }
 
 export function selectedRoom(): string {

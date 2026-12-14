@@ -412,11 +412,11 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       const readInvite = vi.fn();
       const renderGuest = (incomingURL: string, refusedInvitation?: string) => act(async () => {
         dom.root.render(createElement(ChannelRoomInvitation, {
-          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL,
+          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL, layout: "minimal",
         }));
       });
       await renderGuest(link + "&owner=unrelated");
-      expect(input().value).toBe(link);
+      expect(input().value).toBe(link + "&l=m");
       expect(dialog.textContent).toContain(t("en", "invite.room.forward"));
       await renderGuest(link.replace("friday", "another"));
       expect(input()).toBeUndefined();

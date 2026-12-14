@@ -604,6 +604,7 @@ impl WorkspaceOrigins {
                     fragment.append_pair(&key, &value);
                 }
                 "invite" | "i" => { fragment.append_pair(&key, &value); }
+                "l" if value == "m" => { fragment.append_pair(&key, &value); }
                 "piik-app" | "piik-lang" | "piik-theme" | "piik-layout" => {}
                 _ => return None,
             }
@@ -712,7 +713,7 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
         origins.room_navigation(current, target).unwrap().as_str(),
         "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"
     );
-    let compact = "r=MDEyMzQ1Njc4OWFiY2RlZg&i=ZmVkY2JhOTg3NjU0MzIxMA";
+    let compact = "r=MDEyMzQ1Njc4OWFiY2RlZg&i=ZmVkY2JhOTg3NjU0MzIxMA&l=m";
     let incoming = target.replace("room=two&invite=key", compact);
     assert_eq!(origins.room_navigation(current, &incoming).unwrap().fragment(), Some(compact));
     for target in [
