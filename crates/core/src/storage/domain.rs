@@ -1,6 +1,7 @@
 use super::{StorageDataError, StoreResult};
-use crate::{backup::DomainMetadata, channel::DurableState, Authority};
+use crate::{backup::DomainMetadata, channel::DurableState, Authority, Checkpoint};
 use rusqlite::{Connection, OptionalExtension};
+use std::cell::Cell;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -11,6 +12,9 @@ const USER: &str = "INSERT INTO domain_user(body) VALUES(?1)
 
 pub struct DomainStorage {
     connection: Connection,
+    // A room host can commit a new policy before the directory write fails.
+    // Keep retrying the header until a write commits, even across reads.
+    header_pending: Cell<bool>,
 }
 
 impl DomainStorage {
@@ -44,7 +48,7 @@ impl DomainStorage {
                 return Err(StorageDataError("unsupported_storage_version".into()).into());
             }
         }
-        Ok(Self { connection })
+        Ok(Self { connection, header_pending: Cell::new(true) })
     }
 
     pub fn load(&self) -> StoreResult<Option<DomainMetadata>> {
@@ -79,12 +83,32 @@ impl DomainStorage {
         Ok(Some(metadata))
     }
 
-    pub fn save_user(&mut self, authority: &Authority, user_id: Uuid) -> StoreResult<()> {
+    /// Apply checkpoints in order for a single authority. A failed site edit
+    /// rolls back in memory, but a host's committed room policy cannot.
+    pub fn save_checkpoint(&mut self, authority: &Authority, checkpoint: &Checkpoint) -> StoreResult<()> {
+        match checkpoint {
+            Checkpoint::User(id, _) if !self.header_pending.get() => Self::write_user(&self.connection, authority, *id),
+            Checkpoint::User(id, _) => self.save_user(authority, *id),
+            Checkpoint::Header(_) => self.save_header(authority),
+            Checkpoint::HostedSummary => {
+                self.header_pending.set(true);
+                self.save_header(authority)
+            }
+        }
+    }
+
+    fn write_user(db: &Connection, authority: &Authority, user_id: Uuid) -> StoreResult<()> {
         let user = &authority.channel.identity.users[&user_id];
+        db.execute(USER, [serde_json::to_string(&user.stored())?])?;
+        Ok(())
+    }
+
+    pub fn save_user(&mut self, authority: &Authority, user_id: Uuid) -> StoreResult<()> {
         let tx = self.connection.transaction()?;
         tx.execute(HEADER, [Self::header(authority)?])?;
-        tx.execute(USER, [serde_json::to_string(&user.stored())?])?;
+        Self::write_user(&tx, authority, user_id)?;
         tx.commit()?;
+        self.header_pending.set(false);
         Ok(())
     }
 
@@ -104,6 +128,7 @@ impl DomainStorage {
     pub fn save_header(&self, authority: &Authority) -> StoreResult<()> {
         self.connection
             .execute(HEADER, [Self::header(authority)?])?;
+        self.header_pending.set(false);
         Ok(())
     }
 
@@ -118,6 +143,7 @@ impl DomainStorage {
             }
         }
         tx.commit()?;
+        self.header_pending.set(false);
         Ok(())
     }
 }
@@ -170,8 +196,8 @@ mod tests {
             req["major"] = json!(crate::PRODUCT_VERSION.major);
             req["minor"] = json!(crate::PRODUCT_VERSION.minor);
             let mut fx = authority.handle(conn, Request::parse_first(&req.to_string()).ok().unwrap(), now);
-            if let Some(crate::Checkpoint::User(uid, _)) = fx.checkpoint.take() {
-                store.save_user(authority, uid).unwrap();
+            if let Some(checkpoint @ Checkpoint::User(..)) = fx.checkpoint.take() {
+                store.save_checkpoint(authority, &checkpoint).unwrap();
             }
             fx.events.into_iter().find_map(|(to, ev)| match ev {
                 Event::Welcome { self_profile, credential, .. } if to == conn => Some((self_profile.id, credential)),

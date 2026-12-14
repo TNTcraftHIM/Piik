@@ -54,6 +54,7 @@ use channel::{Channel, HostSync};
 use host::{RequestContext, RoomReply};
 use identity::{Admission, PeerCapabilities};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 use wire::{Command, Event, ProfileId, ReplyResult, Request, SnapshotForm};
 
@@ -462,8 +463,8 @@ impl Authority {
                     effects.events.push((target, event));
                     if let channel::ConversationDelivery::AdvancedHistory(room_id) = delivery {
                         // Full snapshots carry the history head for every reader, even outside the room.
-                        self.publish_input_states(&mut effects);
-                        self.broadcast_readers(&room_id, &mut effects);
+                        self.publish_input_states(None, &mut effects);
+                        self.broadcast_readers(&room_id, &BTreeSet::new(), &mut effects);
                     }
                 }
                 Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -714,7 +715,7 @@ impl Authority {
                     self.broadcast(None, &mut effects);
                 }
                 if outcome.leave {
-                    effects.events.push((connection, self.state_event(session_id, snapshot_form)));
+                    effects.events.push((connection, self.channel.state_event(session_id, snapshot_form, self.channel.remote.values())));
                 }
                 effects.done(connection, request.request_id);
                 if outcome.leave {
@@ -949,10 +950,11 @@ impl Authority {
             self.deliver(session, event, effects);
         }
         if accepted.projection_applied {
-            self.publish_input_states(effects);
+            self.publish_input_states(None, effects);
             match accepted.state_change {
                 channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
-                channel::HostStateChange::Readers => self.broadcast_readers(room_id, effects),
+                channel::HostStateChange::Readers { reading_changed } =>
+                    self.broadcast_readers(room_id, &reading_changed, effects),
                 channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
                     matches!(session.snapshot_form, SnapshotForm::Full)
                         && channel.remote[room_id].projection().is_some_and(|room|
@@ -982,23 +984,22 @@ impl Authority {
         ));
     }
 
-    fn publish_input_states(&mut self, effects: &mut Effects) {
-        for (source, event) in self.channel.input_states() {
+    fn publish_input_states(&mut self, refresh: Option<Uuid>, effects: &mut Effects) {
+        for (source, event) in self.channel.input_states(refresh) {
             self.deliver(source, event, effects);
         }
     }
 
-    fn broadcast(&mut self, except: Option<Uuid>, effects: &mut Effects) {
-        self.publish_input_states(effects);
-        self.broadcast_state(|_, session| Some(session.id) != except, effects);
+    fn broadcast(&mut self, welcomed: Option<Uuid>, effects: &mut Effects) {
+        // Welcome includes the public state, but not the source's input registrations.
+        self.publish_input_states(welcomed, effects);
+        self.broadcast_state(|_, session| Some(session.id) != welcomed, effects);
     }
 
-    fn broadcast_readers(&mut self, room_id: &str, effects: &mut Effects) {
-        self.broadcast_state(|channel, session| {
-            matches!(session.snapshot_form, SnapshotForm::Full)
-                && channel.remote[room_id].projection()
-                    .and_then(|room| room.views.get(&session.id))
-                    .is_some_and(RoomRecipient::reads)
+    fn broadcast_readers(&mut self, room_id: &str, reading_changed: &BTreeSet<Uuid>, effects: &mut Effects) {
+        self.broadcast_state(|channel, session| match session.snapshot_form {
+            SnapshotForm::Full => channel.remote[room_id].projection().is_some_and(|room| room.has_reader(session.id)),
+            SnapshotForm::Conversation => reading_changed.contains(&session.id),
         }, effects);
     }
 
@@ -1006,23 +1007,21 @@ impl Authority {
         for (writer, event) in self.channel.take_screen_refusals() {
             self.deliver(writer, event, effects);
         }
-        for session in self
+        let mut recipients = self
             .channel
             .identity
             .sessions
             .values()
             .filter(|session| session.connection.is_some() && include(&self.channel, session))
-        {
-            self.deliver(session.id, self.state_event(session.id, session.snapshot_form), effects);
+            .peekable();
+        let Some(first) = recipients.next() else { return };
+        if recipients.peek().is_none() {
+            self.deliver(first.id, self.channel.state_event(first.id, first.snapshot_form, self.channel.remote.values()), effects);
+            return;
         }
-    }
-
-    fn state_event(&self, session: Uuid, form: SnapshotForm) -> Event {
-        match form {
-            SnapshotForm::Full => Event::State { state: self.channel.snapshot(session) },
-            SnapshotForm::Conversation => Event::ConversationState {
-                state: self.channel.conversation_snapshot(session),
-            },
+        let directory = self.channel.broadcast_directory();
+        for session in std::iter::once(first).chain(recipients) {
+            self.deliver(session.id, self.channel.broadcast_event(session, &directory), effects);
         }
     }
 }

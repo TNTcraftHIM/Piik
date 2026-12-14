@@ -2344,6 +2344,60 @@ fn presence_follows_current_read_access_across_devices_and_directory_queries() {
 }
 
 #[test]
+fn browsing_updates_room_readers_and_only_the_text_session_that_switched() {
+    use piik_core::{wire::RoomCreationPolicy, StandbyScope};
+    use std::collections::BTreeSet;
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    let [writer, reader, outsider, text, other_text] = [(); 5].map(|_| Uuid::new_v4());
+    admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+    let (_, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    admit(&mut net, outsider, json!({"type":"join","name":"Visitor"}));
+    for client in [text, other_text] {
+        command(&mut net, client, json!({"type":"join","name":"Text","credential":credential,
+            "snapshotForm":"conversation","canUsePeerTransport":false}));
+    }
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    for (client, active, count) in [(reader, true, 1), (text, true, 2), (text, false, 1), (reader, false, 0)] {
+        let update = command(&mut net, client, json!({"type":"browse","roomId":id,"active":active,"requestId":"read"}));
+        let mut recipients = BTreeSet::new();
+        let mut replied = false;
+        for (to, event) in update.events {
+            match event {
+                Event::State { state } => {
+                    assert!(!replied);
+                    let row = state.channel.rooms.iter().find(|r| r.id == id).expect("only readers");
+                    assert_eq!(row.participant_session_ids.len(), count);
+                    assert_eq!(state.pairs.len(), usize::from(count > 0));
+                    recipients.insert(to);
+                }
+                Event::ConversationState { state } => {
+                    assert_eq!(to, text);
+                    assert!(!replied);
+                    assert_eq!(state.channel.rooms.iter().find(|r| r.id == id).unwrap().reading, active);
+                    recipients.insert(to);
+                }
+                Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "read" => {
+                    assert_eq!(to, client);
+                    assert!(!replied);
+                    replied = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(replied);
+        let mut expected = BTreeSet::from([writer, reader]);
+        if client == text { expected.insert(text); }
+        assert_eq!(recipients, expected);
+    }
+}
+
+#[test]
 fn voice_updates_reach_every_reader_without_rebuilding_unrelated_snapshots() {
     use piik_core::{wire::RoomCreationPolicy, StandbyScope};
     use std::collections::BTreeSet;

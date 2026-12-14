@@ -72,7 +72,7 @@ impl Client {
         Self { events, close, images: Default::default(), last_state: None, budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
     }
 
-    fn enqueue(&mut self, events: Vec<Event>, create_request: Option<Uuid>) {
+    fn enqueue(&mut self, events: Vec<Event>, create_request: Option<Uuid>, mut shared: Option<&mut BTreeMap<usize, Utf8Bytes>>) {
         if *self.close.borrow() { return; }
         let reply_queued_at = events.iter().any(|event| matches!(event, Event::Reply { .. })).then(Instant::now);
         let mut frames = Vec::with_capacity(events.len());
@@ -83,11 +83,20 @@ impl Client {
                     room_creation_reply = Some((frames.len(), id));
                 }
             }
-            let text = Utf8Bytes::from(self.images.encode(&event).expect("typed channel event"));
+            let mut text = Utf8Bytes::from(self.images.encode(&event).expect("typed channel event"));
             // Unrelated presence changes can leave this recipient's entire view unchanged.
             // Never replace an earlier state across a different frame or a command reply.
             if matches!(event, Event::State { .. } | Event::ConversationState { .. }) {
                 if self.last_state.as_ref() == Some(&text) { continue; }
+                // Each connection advances its own image baseline. Share only identical
+                // final bytes, with an independent permit for every recipient.
+                if let Some(states) = shared.as_deref_mut() {
+                    if let Some(previous) = states.get(&text.len()).filter(|prior| *prior == &text) {
+                        text = previous.clone();
+                    } else {
+                        states.insert(text.len(), text.clone());
+                    }
+                }
                 self.last_state = Some(text.clone());
             } else {
                 self.last_state = None;
@@ -95,6 +104,10 @@ impl Client {
             let permit = u32::try_from(text.len()).ok()
                 .and_then(|size| self.budget.clone().try_acquire_many_owned(size).ok());
             let Some(permit) = permit else {
+                log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                    "event": "channel_queue_full", "availableBytes": self.budget.available_permits(),
+                    "frameBytes": text.len(),
+                }));
                 self.budget.close();
                 self.close.send_replace(true);
                 return;
@@ -178,11 +191,7 @@ impl Hub {
         use piik_core::Checkpoint;
         let mut effects = self.authority.handle(connection, request, now());
         if let Some(checkpoint) = effects.checkpoint.take() {
-            let saved = match &checkpoint {
-                Checkpoint::User(user_id, _) => self.storage.save_user(&self.authority, *user_id),
-                Checkpoint::Header(_) | Checkpoint::HostedSummary => self.storage.save_header(&self.authority),
-            };
-            if let Err(error) = saved {
+            if let Err(error) = self.storage.save_checkpoint(&self.authority, &checkpoint) {
                 storage::report_storage_error("save-checkpoint", "domain-store", error.as_ref());
                 match checkpoint {
                     Checkpoint::User(_, rollback) | Checkpoint::Header(rollback) => {
@@ -242,10 +251,12 @@ impl Hub {
             }
             batches.entry(target).or_default().push(event);
         }
+        // One candidate per encoded length for this dispatch only. Size is a lookup hint.
+        let mut shared = (batches.len() > 1).then(BTreeMap::new);
         for (target, events) in batches {
             if let Some(client) = self.clients.get_mut(&target) {
                 let request = creation.filter(|(sender, _)| target == *sender).map(|(_, id)| id);
-                client.enqueue(events, request);
+                client.enqueue(events, request, shared.as_mut());
             }
         }
         for connection in effects.close {
@@ -381,10 +392,21 @@ async fn send_frame(
     socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin),
     frame: Message,
 ) -> bool {
-    matches!(
-        tokio::time::timeout(Duration::from_secs(5), socket.send(frame)).await,
-        Ok(Ok(()))
-    )
+    let kind = match &frame {
+        Message::Text(_) => "text",
+        Message::Ping(_) => "ping",
+        Message::Close(_) => "close",
+        _ => "other",
+    };
+    match tokio::time::timeout(Duration::from_secs(5), socket.send(frame)).await {
+        Ok(result) => result.is_ok(),
+        Err(_) => {
+            log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                "event": "channel_write_timeout", "frame": kind,
+            }));
+            false
+        }
+    }
 }
 
 async fn create_room(state: &Domain, connection: Uuid, mut request: Request) {
@@ -583,11 +605,14 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         // Only this task writes to the socket. A slow peer must still be able to send HostOutput.
         let writing = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                if budget.is_closed() { break; }
+                // A full queue aborts the socket. Only a graceful close drains
+                // accepted frames and attempts a final WebSocket close frame.
+                if budget.is_closed() { return; }
                 tokio::select! {
                     _ = closing.changed() => {
-                        if budget.is_closed() { break; }
+                        if budget.is_closed() { return; }
                         let drained = tokio::time::timeout(Duration::from_secs(5), async {
                             while let Ok(batch) = queue.try_recv() {
                                 if !send_batch(&mut writer, batch).await { return false; }
@@ -642,8 +667,12 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let mut hub = state.hub.lock().unwrap();
     if hub.generation == generation {
         hub.clients.remove(&connection);
-        let effects = hub.authority.disconnect(connection, now());
-        hub.apply(effects);
+        // close_clients seals every outbound queue under this same lock.
+        // Only queued frames can drain while the domain retires.
+        if !*state.closing.borrow() {
+            let effects = hub.authority.disconnect(connection, now());
+            hub.apply(effects);
+        }
     }
 }
 
@@ -974,9 +1003,31 @@ impl Domain {
         }
         let expiry = async {
             let mut timer = tokio::time::interval(Duration::from_secs(1));
+            // Expiry uses the current time. Replaying missed checks after a stall
+            // competes with the same connections that are trying to recover.
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                timer.tick().await;
-                self.hub.lock().unwrap().expire();
+                let scheduled = timer.tick().await;
+                let wake = scheduled.elapsed();
+                let mut hub = self.hub.lock().unwrap();
+                let delay = scheduled.elapsed();
+                // Payload permits include in-flight frames. Sample only after a missed
+                // interval, and release the channel lock before writing diagnostics.
+                let pressure = (delay >= timer.period()).then(|| {
+                    let bytes = hub.clients.values()
+                        .map(|client| PENDING_BYTES.saturating_sub(client.budget.available_permits()) as u64)
+                        .sum::<u64>();
+                    (hub.clients.len(), bytes)
+                });
+                hub.expire();
+                drop(hub);
+                if let Some((clients, pending)) = pressure {
+                    log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                        "event": "slow_channel_tick", "wakeDelayMs": wake.as_millis(),
+                        "lockWaitMs": (delay - wake).as_millis(), "pendingBytes": pending,
+                        "connections": clients,
+                    }));
+                }
             }
         };
         tokio::pin!(expiry, stop);

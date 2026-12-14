@@ -252,7 +252,9 @@ fi
 printf 'release_inode_intersection=0 new_regular_files=%s\n' \
   "$(find "$stage" -type f -printf '%D:%i\n' | sort -u | wc -l)"
 
-old_asset="$(curl -fsS --max-time 5 "$local_origin/" | grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' | sed -n 1p)"
+# The verified running release may no longer answer HTTP during overload.
+old_asset="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$old_release/web/index.html" | sed -n 1p)"
+test -f "$old_release/web/$old_asset"
 
 release_owned=1
 mv -- "$stage" "$release"
@@ -268,7 +270,19 @@ cutover_since="$(date '+%Y-%m-%d %H:%M:%S')"
 cutover_start="$(date +%s%3N)"
 cutover_phase=switching
 systemctl stop piik3.service
-test "$(systemctl show piik3.service -p ActiveState --value)" = 'inactive'
+stop_state="$(systemctl show piik3.service -p ActiveState --value)"
+if [ "$stop_state" = failed ]; then
+  test "$(systemctl show piik3.service -p Result --value)" = timeout
+  test "$(systemctl show piik3.service -p MainPID --value)" = 0
+  test ! -d "/proc/$old_pid"
+  printf 'prior_stop=timeout prior_pid_gone=true\n' >&2
+  systemctl reset-failed piik3.service
+  # Keep the old stop warning in the journal. Check every new unit warning,
+  # including those emitted by the service manager before the process starts.
+  cutover_since="$(date '+%Y-%m-%d %H:%M:%S.%6N')"
+  stop_state="$(systemctl show piik3.service -p ActiveState --value)"
+fi
+test "$stop_state" = inactive
 ln -s "$release" "${current}.${release_id}-$$"
 mv -Tf "${current}.${release_id}-$$" "$current"
 test "$(readlink -f -- "$current")" = "$release"
@@ -296,7 +310,8 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$public_origin/$ma
 if [ "$old_asset" != "$main_asset" ]; then
   test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$old_asset_origin/$old_asset")" = '404'
 fi
-test -z "$(journalctl -u piik3.service --since "$cutover_since" -p warning --no-pager --output=cat)"
+warnings="$(journalctl -u piik3.service --since "$cutover_since" -p warning --no-pager --output=cat)"
+test -z "$warnings"
 
 asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
 expected_asset_sha="$(awk -F'\t' -v path="web/$main_asset" '$3 == path { print $1 }' "$manifest")"

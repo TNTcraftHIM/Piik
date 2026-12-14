@@ -398,6 +398,7 @@ async fn linked_app_restore_completes_reserved_room_copy_against_real_authority(
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        signaling_retry: Duration::from_secs(1),
         starting_service: false,
         config: Config {
             url,

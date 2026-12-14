@@ -77,8 +77,19 @@ interface RoomReading {
   reader: RoomReader;
   socket: WebSocket | null;
   ready: Promise<void>;
+  awaitingReply?: boolean;
   history?: Promise<void>;
 }
+
+interface BrowseRetry {
+  bindingId: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+const roomRequestTimeout = 10_000;
+const canRetryRoomRequest = (error: unknown) => error instanceof Error && [
+  "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
+].includes(error.message);
 
 type RoomBackupMetadata = Extract<BackupMetadata, { kind: "room" }>;
 type RoomHistorySource =
@@ -238,6 +249,7 @@ export class ChannelSession {
   private listeners = new Set<() => void>();
   private profileLoads = new Map<string, Promise<void>>();
   private missingProfiles = new Set<string>();
+  private roomProfileRead?: { refresh: boolean };
   private readonly readMarkers = new RoomReadMarkers();
   private socket: WebSocket | null = null;
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
@@ -245,6 +257,7 @@ export class ChannelSession {
   private limitedWatch?: { timer?: ReturnType<typeof setTimeout> };
   private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; controller: AbortController };
   private roomSnapshot: ChannelSnapshot | undefined;
+  private retryFloorMs = 500;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private closed = true;
   private provisionalCreator = false;
@@ -279,6 +292,7 @@ export class ChannelSession {
   private historyOwner: string | undefined;
   private readers = new Map<string, RoomReader>();
   private readings = new Map<string, RoomReading>();
+  private browseRetries = new Map<string, BrowseRetry>();
   private get reading(): RoomReading | undefined { return this.readings.get(this.roomId); }
   private readingRooms = new Set<string>();
   private outgoingMessages = new Map<string, {
@@ -415,6 +429,27 @@ export class ChannelSession {
     return page;
   }
   queryProfiles = (query: { after?: string; query?: string }, signal?: AbortSignal): Promise<ProfilePage> => this.readProfiles(query, signal);
+
+  /** Fold arrivals during a profile read into the next page, using the latest room membership. */
+  private refreshRoomProfiles(): void {
+    const { state, sessionId } = this.view;
+    if (!state || !sessionId) return;
+    if (this.roomProfileRead) {
+      this.roomProfileRead.refresh = true;
+      return;
+    }
+    const history = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
+    // applyState has already evicted cached profiles with an older version.
+    const ids = [...roomProfileIds(state, sessionId), ...history].filter(id => !this.view.profiles.has(id));
+    if (!ids.length) return;
+    const read = this.roomProfileRead = { refresh: false };
+    void this.loadProfiles(ids).catch(() => {}).finally(() => {
+      if (this.roomProfileRead !== read) return;
+      this.roomProfileRead = undefined;
+      if (read.refresh) this.refreshRoomProfiles();
+    });
+  }
+
   loadProfiles = async (requested: readonly string[]): Promise<ChannelUser[]> => {
     const ids = [...new Set(requested)];
     for (let offset = 0; offset < ids.length; offset += PROFILE_PAGE_SIZE) {
@@ -691,6 +726,7 @@ export class ChannelSession {
     const decoder = new ChannelEventDecoder();
     const credential = this.credential;
     const savedName = stored(nameKey) ?? "";
+    let welcomedAt: number | undefined;
     let sentBootstrap: OwnerBootstrap | undefined;
     this.socket = socket;
     this.patch({ connection: this.view.sessionId ? "reconnecting" : "connecting" });
@@ -781,6 +817,7 @@ export class ChannelSession {
           acceptWelcome = undefined;
           sentBootstrap = undefined;
           this.receive(event, skipRoom, bootstrap);
+          welcomedAt = performance.now();
         } else this.receive(event);
       } catch (error) {
         debugError("channel", "message-receive-failed", error, { type: event.type });
@@ -791,15 +828,17 @@ export class ChannelSession {
     socket.onclose = () => {
       socket.onmessage = null; // Retire this socket's picture decoder.
       if (this.socket !== socket || this.closed) return;
+      // Count only the connection lifetime, excluding recovery and cleanup.
+      if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = 500;
       this.retireAppDefaultAdoption(false);
       this.socket = null;
       this.rejectRequests("disconnected");
       const state = this.view.state;
       this.patch({ connection: "reconnecting", state: state ? withoutRoomPictures(state) : null });
       this.beginRecovery();
-      // Spread the retries of everyone a restarting site dropped at the same instant
-      // (RFC 6455 section 7.2.3). No later than the second it has always been.
-      this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, 500 + Math.random() * 500);
+      const delay = this.retryFloorMs * (1 + Math.random());
+      this.retryFloorMs = Math.min(this.retryFloorMs * 2, 4_000);
+      this.retry = setTimeout(() => { this.retry = null; this.connect(acceptWelcome); }, delay);
     };
     socket.onerror = () => { /* The close event owns retry. */ };
   }
@@ -833,6 +872,7 @@ export class ChannelSession {
           }
         }
       }
+      this.roomProfileRead = undefined;
       this.profileLoads.clear(); this.missingProfiles.clear();
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
       this.forwardingBudget ??= this.conversation.forwardingBudget();
@@ -1092,8 +1132,7 @@ export class ChannelSession {
         if (this.socket === socket && !this.watching.has(next.id)) this.declineSuccessor(next.roomId, { kind: "screen", id: next.id });
       });
     }
-    const historyProfiles = [...this.readers.values()].flatMap(reader => historyProfileIds(reader.history.messages ?? []));
-    void this.loadProfiles([...roomProfileIds(visible, sessionId), ...historyProfiles]).catch(() => {});
+    this.refreshRoomProfiles();
     if (refreshHelper) this.syncAppHelper();
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
@@ -1366,7 +1405,7 @@ export class ChannelSession {
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<void>((resolve, reject) => {
       // Room allocation can wait behind directory updates before the writer can register.
-      const timeout = conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : 10_000;
+      const timeout = conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : roomRequestTimeout;
       timer = setTimeout(() => { this.retireRequest(requestId); reject(new Error("request_timeout")); }, timeout);
       this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, writerResult: conversation?.result,
         result: event => {
@@ -1799,6 +1838,7 @@ export class ChannelSession {
 
   browse = (roomId: string): void => {
     this.roomId = roomId;
+    this.cancelBrowseRetry(roomId);
     const wanted = this.wantedReadings();
     for (const [id, { reader }] of this.readings) if (!wanted.has(id)) reader.close();
     this.browseRooms();
@@ -1833,9 +1873,33 @@ export class ChannelSession {
     return rooms;
   }
 
-  private browseRooms(): void {
+  private cancelBrowseRetry(id: string): void {
+    const retry = this.browseRetries.get(id);
+    if (!retry) return;
+    clearTimeout(retry.timer);
+    this.browseRetries.delete(id);
+  }
+
+  private deferBrowse(id: string, bindingId: string, error: unknown, floor: number): void {
+    if (!this.wantedReadings().has(id) || this.conversationBinding(id) !== bindingId) return;
+    // A lost reply does not withdraw the user's reading intent. Keep it
+    // until they leave, and do not retry on unrelated channel updates.
+    const retry: BrowseRetry = { bindingId };
+    this.browseRetries.set(id, retry);
+    if (!canRetryRoomRequest(error)) return;
+    retry.timer = setTimeout(() => {
+      if (this.browseRetries.get(id) !== retry) return;
+      this.browseRetries.delete(id);
+      this.browseRooms(id, Math.min(floor * 2, 4 * roomRequestTimeout));
+    }, floor * (1 + Math.random()));
+  }
+
+  private browseRooms(retryId?: string, retryDelay = roomRequestTimeout): void {
     if (this.view.connection !== "connected") return;
     const wanted = this.wantedReadings();
+    for (const [id, retry] of this.browseRetries) {
+      if (!wanted.has(id) || this.conversationBinding(id) !== retry.bindingId) this.cancelBrowseRetry(id);
+    }
     for (const [id, reading] of this.readings) {
       const room = this.view.state?.channel.rooms.find(room => room.id === id);
       if (!room || !can(room, "read") || !room.available || room.delivery?.bindingId !== reading.reader.bindingId || reading.socket !== this.socket && !wanted.has(id)) {
@@ -1843,6 +1907,7 @@ export class ChannelSession {
       }
     }
     for (const id of wanted) {
+      if (this.browseRetries.has(id)) continue;
       const room = this.view.state?.channel.rooms.find(room => room.id === id && can(room, "read") && room.available);
       if (!room?.delivery) continue;
       let reading = this.readings.get(id);
@@ -1853,7 +1918,11 @@ export class ChannelSession {
         this.readings.set(id, reading);
       }
       const current = reading;
+      // One completion for an in-flight request, even during a burst of State events.
+      if (current.awaitingReply) continue;
+      current.awaitingReply = true;
       void current.ready.then(() => {
+        current.awaitingReply = false;
         if (this.readings.get(id) !== current || this.socket !== current.socket || !this.wantedReadings().has(id)) return;
         this.retireReadings();
         if (this.view.self && this.conversationBinding(id) === current.reader.bindingId) current.reader.admit(this.view.self.id);
@@ -1885,6 +1954,7 @@ export class ChannelSession {
       }, error => {
         if (this.readings.get(id) === current && this.socket === current.socket && this.view.connection === "connected") {
           current.reader.close(); this.readings.delete(id);
+          this.deferBrowse(id, current.reader.bindingId, error, id === retryId ? retryDelay : roomRequestTimeout);
           this.retireReadings();
           this.patch({ error: error instanceof Error ? error.message : "operation_failed" });
         }
@@ -1905,7 +1975,7 @@ export class ChannelSession {
       this.patch(this.historyView([id]));
     }
     for (const id of this.readingRooms) {
-      if (keep.has(id) && this.readings.has(id)) continue;
+      if (keep.has(id) && (this.readings.has(id) || this.browseRetries.get(id)?.timer !== undefined)) continue;
       if ([...this.requests.values()].some(request => request.roomId === id && request.kind === "browse")) continue;
       this.stopBrowsing(id);
     }
@@ -1919,6 +1989,7 @@ export class ChannelSession {
   }
 
   private clearReadings(): void {
+    for (const id of this.browseRetries.keys()) this.cancelBrowseRetry(id);
     for (const { reader } of this.readings.values()) reader.close();
     this.readings.clear();
   }
@@ -1979,9 +2050,7 @@ export class ChannelSession {
       catch (error) {
         if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
           retire(currentInvitation());
-        else if (currentInvitation() && error instanceof Error && [
-          "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
-        ].includes(error.message)) {
+        else if (currentInvitation() && canRetryRoomRequest(error)) {
           const retry = () => {
             if (this.view.retryInvitation?.retry !== retry || this.pendingActions.has(entry)
               || this.view.connection !== "connected" || !currentInvitation()) return;
@@ -2078,6 +2147,10 @@ export class ChannelSession {
     return read();
   }
   private navigateHistory(roomId: string, before?: number): Promise<void> {
+    if (this.browseRetries.has(roomId)) {
+      this.cancelBrowseRetry(roomId);
+      this.browseRooms();
+    }
     return this.afterHistoryFollow(roomId, () => this.requestHistory(roomId, before));
   }
   loadMessage = (roomId: string, seq: number): Promise<void> =>
@@ -4619,6 +4692,7 @@ export class ChannelSession {
   };
 
   private rejectRequests(message: string): void {
+    this.roomProfileRead = undefined;
     for (const [requestId, request] of this.requests) { this.retireRequest(requestId); request.reject(new Error(message)); }
   }
 
@@ -4753,6 +4827,7 @@ export class ChannelSession {
   }
 
   private beginRecovery(): void {
+    for (const id of this.browseRetries.keys()) this.cancelBrowseRetry(id);
     this.cancelScreenCopyRead();
     clearTimeout(this.limitedWatch?.timer);
     this.limitedWatch = undefined;

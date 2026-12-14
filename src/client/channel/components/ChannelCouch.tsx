@@ -60,11 +60,10 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
   const guestSeats = Math.max(1, seats - Number(Boolean(self)));
   const guestWidth = Math.min(others.length, guestSeats) * seatWidth;
   const overflow = others.length * seatWidth > guestWidth;
-  const visiblePeople = people.filter(person => {
-    if (person.userId === selfUserId) return true;
-    const seat = others.indexOf(person);
-    return seat * seatWidth >= offset - 1 && (seat + 1) * seatWidth <= offset + guestWidth + 1;
-  }).map(person => ({ peerId: person.userId }));
+  const visiblePeople = others.filter((_, seat) =>
+    seat * seatWidth >= offset - 1 && (seat + 1) * seatWidth <= offset + guestWidth + 1
+  ).map(person => ({ peerId: person.userId }));
+  if (self) visiblePeople.push({ peerId: self.userId });
   useEffect(() => { setTarget(null); setAvatarPreview(null); }, [session?.key]);
   useEffect(() => { if (!previewPerson?.avatar) setAvatarPreview(null); }, [previewPerson?.avatar]);
   useEffect(() => () => {

@@ -8,23 +8,23 @@ import "./channel/bootstrap";
 async function loadPage(): Promise<ComponentType | StartupRequirement> {
   const notFound = document.querySelector('meta[name="piik-page"][content="not-found"]');
   const launcher = location.pathname === "/app" || location.pathname === "/app/";
-  if (window.piikNativeWindow) await import("./ui/native-window");
   if (notFound) return PageNotFound;
 
   if (!launcher && typeof WebAssembly === "undefined") return "allowWebAssembly";
   if (!launcher && !globalThis.isSecureContext) return "secureAddress";
   if (typeof HTMLElement.prototype.showPopover !== "function" ||
       typeof HTMLElement.prototype.hidePopover !== "function") {
-    // The compatibility layer supplies popovers only. The shared UI also
-    // needs native dialogs and cancellable operations.
+    // The native caption queries dialog:modal on its first render, before
+    // the launcher can display the option to continue in a browser.
     if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function"
-        || typeof AbortSignal.prototype.throwIfAborted !== "function") {
+        || !CSS.supports("selector(dialog:modal)") || typeof AbortSignal.prototype.throwIfAborted !== "function") {
       if (hasAndroidPickerHandoff()) return "updateAndroidWebView";
       if (window.piikNativeWindow) return "updateWindowsWebView";
       return "updateBrowser";
     }
     await import("./ui/popover-polyfill");
   }
+  if (window.piikNativeWindow) await import("./ui/native-window");
 
   if (import.meta.env.DEV) {
     switch (location.pathname) {

@@ -51,12 +51,12 @@ export function useKeyedSettingsAction(owner: string, rows?: readonly { id: stri
   const liveRows = useRef(rows);
   useLayoutEffect(() => {
     liveRows.current = rows;
-    if (!rows) return;
+    if (!rows || !errors.size) return;
     setErrors(previous => {
       const retained = Array.from(previous).filter(([key]) => rows.some(row => row.id === key));
       return retained.length === previous.size ? previous : new Map(retained);
     });
-  }, [rows]);
+  }, [rows, errors]);
   const clearError = useCallback((key: string) => setErrors(previous => {
     if (!previous.has(key)) return previous;
     const next = new Map(previous);

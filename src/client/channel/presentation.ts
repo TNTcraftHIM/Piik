@@ -1,7 +1,7 @@
 import { memberName } from "./member-name";
 import { say, type Copy, type CopyKey } from "../ui/copy";
 import type { GlyphName } from "../ui/icons";
-import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
+import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ChannelUserSummary, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
 
@@ -60,13 +60,22 @@ export function firstUnreadMessageId(messages: readonly Pick<ChannelMessage, "id
   return after === undefined ? undefined : messages.find(message => message.seq > after && message.userId !== selfUserId)?.id;
 }
 
-export function messageAuthorName(message: Pick<ChannelMessage, "userId" | "archivedAuthorName">, users: readonly Pick<ChannelUser, "id" | "name">[]): string {
-  return memberName(message.userId, message.archivedAuthorName ?? users.find(user => user.id === message.userId)?.name);
+export function messageUsers<T extends Pick<ChannelUser, "id" | "name">>(summaries: readonly T[], profiles?: ReadonlyMap<string, T>) {
+  const users = new Map(profiles);
+  for (const summary of summaries) users.set(summary.id, summary);
+  return users;
+}
+
+export function messageAuthorName(message: Pick<ChannelMessage, "userId" | "archivedAuthorName">, users: ReadonlyMap<string, Pick<ChannelUser, "name">>): string {
+  return memberName(message.userId, message.archivedAuthorName ?? users.get(message.userId)?.name);
+}
+
+export function userProfile(state: ChannelSnapshot | null, profiles: ReadonlyMap<string, ChannelUser>, id: string): ChannelUser | undefined {
+  return displayProfile(state?.users.find(user => user.id === id), profiles.get(id));
 }
 
 /** Snapshot names are current; avatars display only at their matching profile version. */
-export function userProfile(state: ChannelSnapshot | null, profiles: ReadonlyMap<string, ChannelUser>, id: string): ChannelUser | undefined {
-  const summary = state?.users.find(user => user.id === id), profile = profiles.get(id);
+export function displayProfile(summary: ChannelUserSummary | undefined, profile: ChannelUser | undefined): ChannelUser | undefined {
   return summary ? { ...summary, avatar: profileAvatar(summary, profile) } : profile;
 }
 

@@ -757,6 +757,31 @@ test("profile reads batch and deduplicate missing IDs without deleting retained 
   } finally { session.close(); }
 });
 
+test("a burst of room arrivals shares one profile read and follows the latest visible participants", async () => {
+  const { session, socket } = await setup(1000, false);
+  socket.autoProfiles = false;
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const room = state.channel.rooms[0];
+    const requests = () => socket.sent.filter(command => command.type === "profiles");
+    for (const id of ["one", "gone", "two", "three"]) {
+      state.users.push({ id, name: id, version: profileVersion });
+      state.channel.userCount++;
+      state.sessions.push({ ...state.sessions[0], id, userId: id });
+      room.participantSessionIds.push(id);
+      socket.receive({ type: "state", state });
+      await Promise.resolve();
+    }
+    room.participantSessionIds = room.participantSessionIds.filter(id => id !== "gone");
+    socket.receive({ type: "state", state });
+    expect(requests().map(command => command.ids)).toEqual([["one"]]);
+    socket.receive({ type: "reply", requestId: requests()[0].requestId, result: {
+      type: "profiles", profiles: [socket.profiles.get("one")], total: 1, nextCursor: null,
+    } });
+    await vi.waitFor(() => expect(requests().map(command => command.ids)).toEqual([["one"], ["two", "three"]]));
+  } finally { session.close(); }
+});
+
 test("large offline profile demands keep only one bounded batch in flight", async () => {
   const { session, socket } = await setup(1000, false); socket.autoProfiles = false;
   let current = 0, maximum = 0;
@@ -798,7 +823,14 @@ test("profile versions refresh names and clear avatars while a new Welcome reset
     next.channel.rooms[1].participantSessionIds = [];
     next.voice = [{ roomId: "second", sessionId: "friend-endpoint", muted: false, deafened: false }];
     socket.receive({ type: "state", state: next });
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...next.users[1], avatar: null }], total: 1, nextCursor: null } });
+    expect(session.getSnapshot().profiles.has("friend")).toBe(false);
+    const refresh = await vi.waitFor(() => {
+      const reads = socket.sent.filter(command => command.type === "profiles");
+      expect(reads).toHaveLength(2);
+      return reads[1];
+    });
+    expect(refresh.ids).toEqual(["friend"]);
+    socket.receive({ type: "reply", requestId: refresh.requestId, result: { type: "profiles", profiles: [{ ...next.users[1], avatar: null }], total: 1, nextCursor: null } });
     expect(session.getSnapshot().profiles.get("friend")).toEqual({ ...next.users[1], avatar: null });
     const resumed = structuredClone(next); resumed.users = [resumed.users[0]];
     resumed.sessions.pop(); resumed.voice = [];
@@ -1493,6 +1525,40 @@ test.each(["reconnect", "rejected credential", "first entry"])("a member's %s ke
     expect(member.account().credential).toBe(`${userId}-credential`);
     expect(localStorage.getItem("piik.channel.credential")).toBe("owner-credential");
   } finally { member.close(); owner?.close(); }
+});
+
+test("channel retries back off through short welcomes and manual reconnect stays immediate", async () => {
+  const { session } = await setup(3, false, "");
+  vi.useFakeTimers();
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    const retry = async (delay: number) => {
+      const socket = ChannelSocket.current;
+      socket.close();
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(ChannelSocket.current).toBe(socket);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ChannelSocket.current).not.toBe(socket);
+      await ChannelSocket.current.onopen?.();
+    };
+    await retry(750);
+    await retry(1500);
+    for (const delay of [3000, 6000, 6000]) {
+      ChannelSocket.current.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
+      await vi.advanceTimersByTimeAsync(4999);
+      await retry(delay);
+    }
+    const failed = ChannelSocket.current;
+    failed.close();
+    session.reconnect();
+    const manual = ChannelSocket.current;
+    expect(manual).not.toBe(failed);
+    await manual.onopen?.();
+    manual.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(ChannelSocket.current).toBe(manual);
+    await retry(750);
+  } finally { random.mockRestore(); session.close(); }
 });
 
 test("reconnecting an open tab does not restore a cleared credential", async () => {
@@ -14246,6 +14312,85 @@ test.each(["before", "after"])("rapid browsing retires unprojected intents only 
     await Promise.resolve();
     expect(peer.sent).toHaveLength(order === "after" ? 2 : 1);
     expect(socket.sent.some(command => command.type === "browse" && command.roomId === "third" && command.active === false)).toBe(false);
+  } finally { session.close(); }
+});
+
+test("an uncertain browse keeps the selected room, ignores unrelated updates and stops retrying on leave", async () => {
+  const { session, socket } = await setup();
+  vi.useFakeTimers();
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    session.browse("second");
+    const commands = () => socket.sent.filter(c => c.type === "browse" && c.roomId === "second").map(c => c.active);
+    const state = structuredClone(session.getSnapshot().state!);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(session.getSnapshot().error).toBe("request_timeout");
+    for (let i = 0; i < 12; i++) {
+      state.channel.name = "New name " + i;
+      socket.receive({ type: "state", state });
+    }
+    expect(commands()).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(commands()).toEqual([true, true]);
+    const retry = socket.sent.findLast(c => c.type === "browse" && c.roomId === "second")!;
+    socket.receive({ type: "reply", requestId: retry.requestId, result: { type: "unknown_outcome" } });
+    await vi.advanceTimersByTimeAsync(0);
+    session.browse("");
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(commands()).toEqual([true, true, false]);
+  } finally { random.mockRestore(); session.close(); vi.useRealTimers(); }
+});
+
+test("manual history retry takes over a timed out browse without a second read or a delayed retry", async () => {
+  const { session, socket, peer } = await setup();
+  vi.useFakeTimers();
+  try {
+    session.browse("second");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(session.getSnapshot().error).toBe("request_timeout");
+    const start = socket.sent.length;
+    const loading = session.loadLatestHistory("second");
+    const next = socket.sent.at(-1)!;
+    expect(next).toMatchObject({ type: "browse", roomId: "second", active: true });
+    socket.receive({ type: "reply", requestId: next.requestId, result: { type: "done" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peer.sent).toHaveLength(1);
+    peer.page(peer.sent[0], [], false, null);
+    await loading;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.sent.slice(start).filter(c => c.type === "browse")).toEqual([next]);
+    expect(peer.sent).toHaveLength(1);
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each(["manual", "rebound", "online"])("a failed browse waits for a meaningful retry (%s)", async recovery => {
+  const { session, socket, peer } = await setup();
+  try {
+    session.browse("second");
+    const state = structuredClone(session.getSnapshot().state!);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId,
+      result: { type: "error", code: "room_forbidden" } });
+    await vi.waitFor(() => expect(session.getSnapshot().error).toBe("room_forbidden"));
+    const start = socket.sent.length;
+    socket.receive({ type: "state", state });
+    expect(socket.sent.slice(start).filter(c => c.type === "browse")).toEqual([]);
+    if (recovery === "manual") session.browse("second");
+    else {
+      if (recovery === "rebound") state.channel.rooms[1].delivery!.bindingId = "next";
+      else {
+        state.channel.rooms[1].available = false;
+        socket.receive({ type: "state", state });
+        state.channel.rooms[1].available = true;
+      }
+      socket.receive({ type: "state", state });
+    }
+    const calls = socket.sent.slice(start).filter(c => c.type === "browse" && c.active);
+    expect(calls).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: calls[0].requestId, result: { type: "done" } });
+    const history = await peer.next();
+    expect(history.roomId).toBe("second");
+    peer.page(history, [], false, null, state.channel.rooms[1].delivery!.bindingId);
   } finally { session.close(); }
 });
 

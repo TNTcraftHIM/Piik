@@ -208,13 +208,19 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
     {
         let mut hub = domain.hub.lock().unwrap();
         let mut owner = Endpoint::join(&mut hub, "owner");
+        // The directory has been saved. Joining and editing a profile should
+        // only touch member rows, even if directory writes are unavailable.
+        let failure = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+        failure.execute_batch("CREATE TRIGGER reject_header BEFORE INSERT ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+        owner.request(&mut hub, json!({"type":"update_domain","name":"Rejected","requestId":"rename"}));
+        assert!(owner.drain().iter().any(|event| event["requestId"] == "rename"
+            && event["result"]["code"] == "storage_failed"));
         let mut observer = Endpoint::join(&mut hub, "invite");
         user = owner.user;
         owner.drain();
         observer.drain();
         let initial_profile = read_profile(&mut hub, &mut owner, user);
         let saved = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
-        let failure = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
         failure.execute_batch("CREATE TRIGGER reject_profile BEFORE UPDATE ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
         owner.request(&mut hub, json!({"type":"set_profile", "name":"New profile", "avatar":avatar, "requestId":"profile"}));
         let failed = owner.drain();
@@ -258,6 +264,7 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
         assert_eq!(committed_profile["name"], "New profile");
         assert_eq!(committed_profile["avatar"], avatar);
         assert_eq!(committed_profile["version"], summary["version"]);
+        failure.execute_batch("DROP TRIGGER reject_header").unwrap();
     }
     drop(domain);
     let reopened =
@@ -628,6 +635,9 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     assert_eq!(reply["roomId"], "hosted");
     assert_eq!(reply["result"]["type"], "invite");
     let invitation = reply["result"]["key"].clone();
+    // Reading the persisted directory must not acknowledge the failed update.
+    let stale = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
+    assert_eq!(stale["state"]["hostedRooms"]["hosted"]["summary"]["access"], "public");
     let mut failed = Endpoint::connect(&mut hub);
     failed.request(
         &mut hub,
@@ -4254,7 +4264,14 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
         }).to_string().into())).await.unwrap();
     }
     socket.flush().await.unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(5), async {
+    let health = async {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = client.get(format!("http://{address}/healthz")).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), HEALTH_MARKER);
+    };
+    let registrations = async {
         let mut acknowledgements = Vec::new();
         loop {
             match socket.next().await {
@@ -4275,6 +4292,9 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
             }
         }
         acknowledgements
+    };
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(health, registrations).1
     }).await;
     let _ = socket.close(None).await;
     stop.send(()).unwrap();
@@ -4379,6 +4399,52 @@ fn unchanged_room_scoped_presence_does_not_queue_channel_churn() {
 }
 
 #[test]
+fn matching_broadcasts_share_bytes_but_charge_each_writer_until_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let domain = Domain::open(dir.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    domain.set_standby_scope(piik_core::StandbyScope::Activity);
+    let mut hub = domain.hub.lock().unwrap();
+    let mut author = Endpoint::join(&mut hub, "owner");
+    let mut first = Endpoint::join(&mut hub, "invite");
+    let mut second = Endpoint::join(&mut hub, "invite");
+    author.drain();
+    first.drain();
+    second.drain();
+    author.request(&mut hub, json!({"type":"set_profile","name":"Updated","requestId":"change"}));
+    let a = first.events.try_recv().unwrap();
+    let b = second.events.try_recv().unwrap();
+    let owner = author.events.try_recv().unwrap();
+    assert_eq!(a.frames.len(), 1);
+    assert_eq!(b.frames.len(), 1);
+    assert_ne!(a.frames[0].0, owner.frames[0].0);
+    assert_eq!(a.frames[0].0, b.frames[0].0);
+    assert!(std::ptr::eq(a.frames[0].0.as_str(), b.frames[0].0.as_str()));
+    let remaining = |id| hub.clients[&id].budget.available_permits();
+    let charged = PENDING_BYTES - a.frames[0].0.len();
+    assert_eq!((remaining(first.id), remaining(second.id)), (charged, charged));
+    drop(a);
+    assert_eq!((remaining(first.id), remaining(second.id)), (PENDING_BYTES, charged));
+
+    // Equal length alone must never make two recipients see the same session.
+    let visible = |id| Event::ConversationState {
+        state: piik_core::wire::ConversationSnapshot {
+            channel: piik_core::wire::ConversationChannelInfo { hosting_mode: HostingMode::Lightweight, rooms: vec![] },
+            sessions: vec![piik_core::wire::ConversationSession { id, version: PRODUCT_VERSION }],
+        },
+    };
+    hub.apply(Effects {
+        events: vec![(first.id, visible(first.session)), (second.id, visible(second.session))],
+        ..Effects::default()
+    });
+    let a = first.events.try_recv().unwrap();
+    let b = second.events.try_recv().unwrap();
+    assert_eq!(a.frames[0].0.len(), b.frames[0].0.len());
+    for (batch, session) in [(a, first.session), (b, second.session)] {
+        assert_eq!(batch.frames[0].0.as_str(), serde_json::to_string(&visible(session)).unwrap());
+    }
+}
+
+#[test]
 fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let event = || Event::Error { code: "test".into(), room_id: None };
     let size = serde_json::to_vec(&event()).unwrap().len();
@@ -4391,12 +4457,12 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let (mut slow, mut slow_queue) = client();
     let (mut healthy, mut healthy_queue) = client();
     for peer in [&mut slow, &mut healthy] {
-        peer.enqueue(vec![event(), event()], None);
+        peer.enqueue(vec![event(), event()], None, None);
     }
     let in_flight = slow_queue.try_recv().unwrap();
     drop(healthy_queue.try_recv().unwrap());
-    slow.enqueue(vec![event()], None);
-    healthy.enqueue(vec![event()], None);
+    slow.enqueue(vec![event()], None, None);
+    healthy.enqueue(vec![event()], None, None);
     assert!(*slow.close.borrow() && !*healthy.close.borrow());
     assert_eq!(healthy_queue.try_recv().unwrap().frames.len(), 1);
     assert_eq!(slow.budget.available_permits(), 0);

@@ -749,6 +749,7 @@ export const ja = {
   "channel.error.forbidden": "現在のアカウントまたは端末では、この操作は許可されていません。",
   "channel.error.backupContentLimit": "バックアップ内の元のファイルが、ファイル数または合計サイズの上限を超えています。書き出し時に「{option}」をオフにすると、元のファイルを含めずにすべての履歴を保持できます。",
   "channel.error.deviceAccessDenied": "デバイスへのアクセスが許可されませんでした。ブラウザーまたはシステムの設定を確認してください。",
+  "channel.error.requestTimeout": "応答を待っている間にタイムアウトしました。",
   "channel.error.roomCommunicationFailed": "ルームとの通信を完了できませんでした。再試行してください。",
   "channel.error.incompleteHistory": "チャット履歴の読み込みが中断されました。もう一度読み込んでください。",
   "channel.error.roomCreationRestricted": "このルームは、このチャンネルのルーム作成ルールに合っていません。",

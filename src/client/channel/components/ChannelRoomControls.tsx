@@ -22,12 +22,16 @@ import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import "./channel-room-controls.css";
 import { BackupControls, RoomRestoreResult } from "./BackupControls";
 import { roomRestoreRecovery, type RoomRestoreRecovery, type NativeRoomOpenReason } from "../hosting-api";
-import { messageAuthorName, requiredForwarding, userProfile } from "../presentation";
+import { messageAuthorName, messageUsers, requiredForwarding, userProfile } from "../presentation";
 import { fileSize, type AttachmentLimits } from "../attachments";
 import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
 import { readBrowserRoomPersistence } from "../browser-room-persistence";
 
-export function RoomChatExport({ messages, users }: { messages: readonly ChannelMessage[]; users: readonly Pick<ChannelUser, "id" | "name">[] }) {
+type ChatAuthor = Pick<ChannelUser, "id" | "name">;
+
+export function RoomChatExport({ messages, users, profiles }: {
+  messages: readonly ChannelMessage[]; users: readonly ChatAuthor[]; profiles?: ReadonlyMap<string, ChatAuthor>;
+}) {
   const { t } = useCopy();
   const hasText = messages.some(message => message.text);
   return <section className="c3-room-transcript" aria-label={t("room.chat.title")}>
@@ -35,9 +39,10 @@ export function RoomChatExport({ messages, users }: { messages: readonly Channel
     {messages.length === 0 && <p role="status">{t("room.chat.nothingLoaded")}</p>}
     <ChannelAction icon="save" quiet label={t("room.chat.export")}
       disabled={!hasText} onClick={() => {
+        const authors = messageUsers(users, profiles);
         const text = formatChatTranscript(messages.filter(message => message.text).map(message => ({
           occurredAt: message.time,
-          sender: { displayName: messageAuthorName(message, users) },
+          sender: { displayName: messageAuthorName(message, authors) },
           payload: { kind: "chat" as const, text: message.text },
         })));
         downloadBlob(new Blob([text], { type: "text/plain;charset=utf-8" }),
@@ -568,7 +573,7 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteErr
             busy={backupBusy} onExport={room.available ? signal => channel.exportRoomBackup(room.id, includeFiles, signal) : undefined}
             onRestore={file => formResult.submit(room.name, () => channel.restoreRoomBackup(file, room.id),
               result => result.cached ? "channel.backupControls.roomRestored" : "channel.backupControls.roomRestoredWithoutFiles")} onRestoreCommitted={() => setDraft({})} />}
-          {can(room, "read") && <RoomChatExport messages={channel.messagesByRoom[room.id] ?? []} users={[...(channel.state?.users ?? []), ...channel.profiles.values()]} />}
+          {can(room, "read") && <RoomChatExport messages={channel.messagesByRoom[room.id] ?? []} users={channel.state?.users ?? []} profiles={channel.profiles} />}
           {can(room, "read") && <section className="c3-room-removal">
             <p>{t("room.settings.localCacheScope")}</p>
             {selected === "data" && <ChannelInlineConfirm label={t("room.settings.clearLocalCache")}

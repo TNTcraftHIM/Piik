@@ -109,6 +109,19 @@ async fn read_budgeted(
 const SIGNALING_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const SIGNALING_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
+// Count only the admitted socket's lifetime, excluding the queue drain after EOF.
+fn stable_signaling(welcome: Option<Instant>, end: Instant) -> bool {
+    welcome.is_some_and(|start| end.saturating_duration_since(start) >= Duration::from_secs(5))
+}
+
+// Spread reconnects after a channel outage (RFC 6455 section 7.2.3).
+fn signaling_retry_delay(window: &mut Duration) -> Duration {
+    let current = *window;
+    *window = (current * 2).min(Duration::from_secs(8));
+    let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
+    current.mul_f64(0.5 + random * 0.5)
+}
+
 #[cfg(test)]
 mod composition_tests;
 #[cfg(test)]
@@ -353,6 +366,7 @@ struct Session {
     room_discovery: Option<tokio::task::JoinHandle<Result<WelcomeFiles>>>,
     config: Config,
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
+    signaling_retry: Duration,
     starting_service: bool,
     files: Vec<RoomFile>,
     live: Option<Live>,
@@ -1028,6 +1042,7 @@ pub async fn run_host(
         last_decrease_seq: 0,
         min_valid_seq: 0,
         config,
+        signaling_retry: Duration::from_secs(1),
         // Only the Server accepts work before its own first connection is ready.
         starting_service: service_admission.is_some(),
         service_admission,
@@ -1347,7 +1362,8 @@ impl Session {
             }
             // A failed attempt releases queued work. Reconnects report unavailable normally.
             self.starting_service = false;
-            if self.wait_unadmitted(time::sleep(Duration::from_secs(1)), stop).await?.is_none() {
+            let delay = signaling_retry_delay(&mut self.signaling_retry);
+            if self.wait_unadmitted(time::sleep(delay), stop).await?.is_none() {
                 return Ok(());
             }
         }
@@ -1468,19 +1484,23 @@ impl Session {
             live.room.rooms.connected();
         }
         let mut pending = None;
-        let mut admitted = false;
+        let mut welcomed_at = None;
         let mut images = piik_core::wire_images::StateImageDecoder::default();
         loop {
             let step = {
                 let work = async {
                     if let Some((event, _budget)) = pending.take() {
-                        if matches!(&event, Event::Welcome { .. })
+                        let welcome = matches!(&event, Event::Welcome { .. });
+                        if welcome
                             && declared_limit.is_some_and(|sent| sent != (self.forwarding_limit, self.forwarding_seq))
                         {
                             write(socket, &Command::SetAppForwardingLimit { limit: self.forwarding_limit, seq: self.forwarding_seq }, None).await?;
                         }
                         self.admit(Some(Arc::new(_budget)));
                         self.route_event(event, socket).await?;
+                        if welcome {
+                            welcomed_at = Some(Instant::now());
+                        }
                         self.admit(None);
                         return Ok(true);
                     }
@@ -1489,7 +1509,7 @@ impl Session {
                         Some(live) => (
                             Some(&mut live.commands),
                             Some(&mut live.room.rooms.finished),
-                            admitted.then_some(&mut live.screen_copy),
+                            welcomed_at.is_some().then_some(&mut live.screen_copy),
                         ),
                         None => (None, None, None),
                     };
@@ -1502,7 +1522,7 @@ impl Session {
                         (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)}, if !self.starting_service => {
                             self.admit(Some(Arc::new(permit)));
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
-                            if !admitted { request.unavailable(self).await?; }
+                            if welcomed_at.is_none() { request.unavailable(self).await?; }
                             else { match request {
                                 HostCommand::QuitImpact(result) => { let _ = result.send(self.quit_impact(true)); }
                                 HostCommand::LocalEndpoint(result) => {
@@ -1605,7 +1625,7 @@ impl Session {
                             }
                         },
                         command = next_peer_event(peer_events) => {
-                            if !admitted { self.offline_peer(command).await?; return Ok(true); }
+                            if welcomed_at.is_none() { self.offline_peer(command).await?; return Ok(true); }
                             let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
                             if let Some(live) = &mut self.live {
                                 process_peer(command, &mut live.commands, &live.pairs, &live.room, &live.peers, &self.pending_captures, socket).await?;
@@ -1618,7 +1638,6 @@ impl Session {
                                     match &event {
                                         Event::Welcome { .. } => {
                                             self.starting_service = false;
-                                            admitted = true;
                                         }
                                         Event::IncompatibleVersion { version } => {
                                             let (code, update) = if version.major > PRODUCT_VERSION.major {
@@ -1630,7 +1649,7 @@ impl Session {
                                                 PRODUCT_VERSION.major, PRODUCT_VERSION.minor, version.major, version.minor)
                                                 .context(code));
                                         }
-                                        Event::Error { code, .. } if !admitted => {
+                                        Event::Error { code, .. } if welcomed_at.is_none() => {
                                             bail!("admission failed: {code}");
                                         }
                                         _ => {}
@@ -1650,6 +1669,11 @@ impl Session {
                     result = work => Step::Work(result),
                 }
             };
+            if !matches!(&step, Step::Work(Ok(true)))
+                && stable_signaling(welcomed_at, (*carrier_end.borrow()).unwrap_or_else(Instant::now))
+            {
+                self.signaling_retry = Duration::from_secs(1);
+            }
             match step {
                 Step::Stop => return Ok(true),
                 Step::Expired => return Ok(false),

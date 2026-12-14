@@ -184,10 +184,12 @@ describe("Offline-list directory cleanup", () => {
       const loadProfiles = vi.spyOn(member, "loadProfiles");
       member.profiles = new Map(allProfiles.filter(user => user.id !== onlineId && user.id !== unlistedCreatorId).map(user => [user.id, user]));
       member.queryProfiles = async () => ({ profiles: [allProfiles[0], allProfiles[2]], total: 3, nextCursor: offlineId });
+      const directoryRequests = vi.spyOn(member, "queryProfiles");
       const show = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
         channel: member, roomId: "room-1", active, onBack: () => {},
       })));
       await show(false);
+      expect(container.textContent).not.toContain("OnlineFriend");
       expect(loadProfiles).not.toHaveBeenCalled();
       await show(true);
       expect(loadProfiles).toHaveBeenCalledWith([onlineId]);
@@ -195,6 +197,22 @@ describe("Offline-list directory cleanup", () => {
       expect(container.textContent).toContain("OfflineFriend");
       expect(container.textContent).not.toContain("HiddenCreator");
       expect(Array.from(container.getElementsByTagName("button")).filter(b => b.getAttribute("aria-label")?.includes("Hide"))).toHaveLength(0);
+      await show(false);
+      expect(container.textContent).not.toContain("OfflineFriend");
+      await show(true);
+      expect(container.textContent).toContain("OfflineFriend");
+      expect(directoryRequests).toHaveBeenCalledTimes(1);
+
+      // A complete list of visible summaries needs no directory page, even as it changes.
+      const complete = makeChannel(false, 1);
+      const requests = vi.spyOn(complete, "queryProfiles");
+      complete.state!.channel.userCount = 2;
+      await act(() => root.render(createElement(ChannelPeople, {
+        channel: complete, roomId: "room-1", active: true, onBack: () => {},
+      })));
+      expect(requests).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain("OfflineFriend");
+      expect(container.textContent).toContain("OnlineFriend");
 
       // Manager sees hide button ONLY on OfflineFriend (never Owner or OnlineFriend).
       await act(async () => {
@@ -217,6 +235,8 @@ describe("Offline-list directory cleanup", () => {
       Object.assign(control, { closest: () => panel });
       Object.assign(panel, { isConnected: true, querySelectorAll: () => [trigger], querySelector: () => heading });
       const headingFocus = vi.spyOn(heading, "focus");
+      const list = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class") === "c3-people-body")!;
+      Object.assign(list, { scrollTop: 160 });
       let acknowledgeHide!: () => void;
       const reply = new Promise<void>(resolve => { acknowledgeHide = resolve; });
       hideOfflineMember.mockImplementationOnce(() => { hidden = true; return reply; });
@@ -236,6 +256,7 @@ describe("Offline-list directory cleanup", () => {
       });
       expect(container.textContent).not.toContain("OfflineFriend");
       expect(container.textContent).toContain("Users2");
+      expect(Reflect.get(list, "scrollTop")).toBe(160);
       expect(headingFocus).not.toHaveBeenCalled();
       Object.assign(document, { activeElement: body });
       await act(async () => { acknowledgeHide(); });
@@ -369,7 +390,7 @@ describe("Offline-list directory cleanup", () => {
         }));
         await Promise.resolve();
       });
-      // Reconnect must query the fresh listed directory instead of refreshing stale cached IDs.
+      // Reconnect uses the current directory without refreshing stale cached IDs.
       expect(loadProfiles).not.toHaveBeenCalled();
       expect(container.textContent).not.toContain("RecoveringFriend");
       expect(container.textContent).toContain("Users2");

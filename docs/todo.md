@@ -13,8 +13,17 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   voice during sharing. Include simultaneous private-room joins and changes
   to access during a share. Separate server queue age, the lightweight host's
   response and actual playback. Measure repeated member data within one
-  busy room before changing its delivery. Keep baseline clients, permission
+  busy room before changing its delivery. Measure queued bytes across
+  connections, runtime scheduling delay and the cost of saving a new profile
+  as the number of offline rooms grows. Keep baseline clients, permission
   changes, replies and empty-list clears working.
+- [ ] **Restart under load.** Measure shutdown, admission and health checks
+  on one CPU with hundreds of returning sessions and a populated directory.
+  Compare cold starts with a live writer reconnecting during a call. Include
+  repeated disconnects under steady load while checking both HTTP health
+  and room replies from outside the server process. Check
+  that each viewer retains exactly their room access and that repeated
+  connection failures spread out without delaying a manual retry.
 - [ ] **Concurrent media setup.** Check WebKit on a device with WebRTC.
   Verify two-way delivery on a connected Firefox and Native pair when
   Firefox adds voice after a Native video offer. Record the initial offerer.
@@ -28,6 +37,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   `E_NOINTERFACE` at startup and failing to create capture items for both
   displays and windows. Compare the WebView2 version and the capture
   operation's HRESULT with the corresponding Windows event, if available.
+  On runtimes that can create a window but cannot load the launcher,
+  verify a route to the system browser from the update prompt.
 - [ ] **Two irregular mappings.** Compare both endpoints' preparation results,
   received datagrams and selected media path on separate networks. Distinguish
   working local preview connections from a successful remote picture.

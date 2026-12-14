@@ -258,7 +258,7 @@ Chrome 的首选显卡设置用于浏览器采集，Piik App 会单独选择原�
 
 ### 如果 Piik App 无法启动
 
-Windows 上如果出现终端窗口并提示 WebView2 不可用，按 **O** 再按回车，用浏览器打开启动页。更新或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/) 后，重新打开 Piik。若窗口和整个屏幕都采集失败，可在浏览器打开频道，在分享来源中选择**浏览器**。
+Windows 启动页提示更新 WebView2 时，选择**在浏览器中打开**，保持 Piik 运行。如果终端提示 WebView2 不可用，按 **O** 再按回车，用浏览器打开启动页。更新或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/) 后，重新打开 Piik。若窗口和整个屏幕都采集失败，可在浏览器打开频道，在分享来源中选择**浏览器**。
 
 如果 iPhone 或 iPad 提示更新浏览器，请更新系统后用 Safari 重新打开邀请。iPadOS 14 缺少 Piik 3 房间所需的 WebAssembly 功能，无法更新系统时请换一台设备。
 

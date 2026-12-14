@@ -14,7 +14,7 @@ import type { ChannelMessage, ChannelUser, ChannelUserSummary } from "../protoco
 import { MAX_ATTACHMENT_NAME_CODE_POINTS, MAX_MESSAGE_CODE_POINTS, MESSAGE_MENTION_LIMIT } from "../../../shared/core-limits";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelConfirmDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
-import { firstUnreadMessageId, messageAuthorName, messageDateFormats, profileAvatar, sameCalendarDay } from "../presentation";
+import { displayProfile, firstUnreadMessageId, messageAuthorName, messageDateFormats, messageUsers, profileAvatar, sameCalendarDay } from "../presentation";
 import { ChannelAttachment } from "./ChannelAttachment";
 import { ChannelMessageContent } from "./ChannelMessageContent";
 import { type AttachmentLimits, type DraftFile, type ChannelAttachments, draftAttachmentIssue, fileSize } from "../attachments";
@@ -215,6 +215,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
   const queryText = query && !hidden ? query.query : null;
   const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, conversationScope, directoryVersion]);
   const mentionPage = useProfileDirectory(queryProfiles, queryText !== null && available ? search : null);
+  const displayUsers = useMemo(() => messageUsers(users, profiles), [users, profiles]);
   useEffect(() => {
     setMentionIndex(0);
     void mentionPage.load();
@@ -224,11 +225,10 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
     const localCandidates = matchingMentionUsers(users, queryText);
     const matchingIds = new Set([...localCandidates.map(user => user.id), ...mentionPage.ids]);
     return matchingMentionUsers([...matchingIds].flatMap(id => {
-      const summary = users.find(user => user.id === id), profile = profiles.get(id);
-      return summary ? [{ ...summary, avatar: summary.version === profile?.version ? profile.avatar : null }]
-        : profile ? [profile] : [];
+      const user = displayProfile(displayUsers.get(id), profiles.get(id));
+      return user ? [user] : [];
     }), queryText);
-  }, [users, profiles, queryText, mentionPage.ids, lang]);
+  }, [users, displayUsers, profiles, queryText, mentionPage.ids, lang]);
   useProfileAvatars(queryText !== null && available && (mentionPage.next !== undefined || mentionPage.failed)
     ? candidates.map(user => user.id) : undefined, profiles, loadProfiles);
   const activeMention = Math.min(mentionIndex, candidates.length - 1);
@@ -589,7 +589,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
         {roomId && loadingHistory && !messages.length && <div className="c3-conversation-loading" role="status">
           <Glyph name="loader" className="lr-spin" size={18} /><span>{t("conversation.loading")}</span>
         </div>}
-        <MessageHistory roomId={roomId} messages={messages} users={users} profiles={profiles} selfUserId={selfUserId}
+        <MessageHistory roomId={roomId} messages={messages} displayUsers={displayUsers} profiles={profiles} selfUserId={selfUserId}
           today={today} timeZone={timeZone} unreadMessage={unreadMessage} attachments={attachments} available={available}
           interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={canMention}
           canModerate={canModerate} pending={pending} onReply={edit ? undefined : replyToMessage} onMention={selectMention}
@@ -752,10 +752,10 @@ function AttachmentLimitFeedback({ reason, names }: { reason: string; names: str
   </div>;
 }
 
-const MessageHistory = memo(function MessageHistory({ roomId, messages, users, profiles, selfUserId,
+const MessageHistory = memo(function MessageHistory({ roomId, messages, displayUsers, profiles, selfUserId,
   today, timeZone, unreadMessage, attachments, available, interaction, effectsEnabled, canMention,
   canModerate, pending, onReply, onMention, onMessage, onEdit, onDelete }: {
-  roomId: string; messages: ChannelMessage[]; users: ChannelUserSummary[]; profiles: ReadonlyMap<string, ChannelUser>;
+  roomId: string; messages: ChannelMessage[]; displayUsers: ReadonlyMap<string, ChannelUserSummary>; profiles: ReadonlyMap<string, ChannelUser>;
   selfUserId?: string | null; today: Date; timeZone: string; unreadMessage?: string;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
   effectsEnabled: boolean; canMention: boolean; canModerate?: boolean; pending?: ReadonlySet<string>;
@@ -767,8 +767,6 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
 }) {
   const { lang } = useCopy();
   const formats = useMemo(() => messageDateFormats(lang, timeZone), [lang, timeZone]);
-  const displayUsers = useMemo(() =>
-    [...new Map([...profiles.values(), ...users].map(user => [user.id, user])).values()], [profiles, users]);
   let authorMessageId = "";
   let previousDate: Date | undefined;
   return messages.map((message, index) => {
@@ -781,14 +779,14 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
     const grouped = !!previous && !newDay && !newMessages && !message.reply && previous.userId === message.userId && elapsed >= 0 && elapsed < 120_000;
     if (!grouped) authorMessageId = message.id;
     const live = message.archivedAuthorName === undefined;
-    const author = live ? profiles.get(message.userId) : undefined, summary = live ? users.find(user => user.id === message.userId) : undefined;
+    const author = live ? displayUsers.get(message.userId) : undefined;
     const name = messageAuthorName(message, displayUsers);
-    const mentionName = canMention && live ? (summary ?? author)?.name : undefined;
+    const mentionName = canMention ? author?.name : undefined;
     const reply = message.reply;
     const replyName = reply && "userId" in reply ? messageAuthorName(reply, displayUsers) : undefined;
     // Only rendered mention marks need the live user directory.
     return <MessageRow key={message.id} roomId={roomId} message={message} grouped={grouped} name={name} authorMessageId={authorMessageId}
-      avatar={(summary ? profileAvatar(summary, author) : author?.avatar) ?? undefined}
+      avatar={author ? profileAvatar(author, profiles.get(author.id)) ?? undefined : undefined}
       mentionUsers={live && message.mentions?.length ? displayUsers : undefined} replyName={replyName} selfUserId={selfUserId} unread={newMessages} onMessage={onMessage}
       onReply={onReply}
       onEdit={message.userId === selfUserId ? onEdit : undefined}
@@ -800,14 +798,14 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, users, p
   });
 });
 
-const noMentionUsers: readonly ChannelUserSummary[] = [];
+const noMentionUsers = new Map<string, ChannelUserSummary>();
 
 const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onEdit, onDelete, deleting }: {
   roomId: string; message: ChannelMessage; grouped: boolean; name: string; avatar?: string;
   newDay: boolean; formats: ReturnType<typeof messageDateFormats>; today: Date;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
   authorMessageId: string; effectsEnabled: boolean;
-  mentionUsers?: readonly ChannelUserSummary[]; replyName?: string; unread: boolean; onReply?(reply: NonNullable<Draft["reply"]>): void; onMessage?(seq: number): void;
+  mentionUsers?: ReadonlyMap<string, ChannelUserSummary>; replyName?: string; unread: boolean; onReply?(reply: NonNullable<Draft["reply"]>): void; onMessage?(seq: number): void;
   selfUserId?: string | null;
   mentionName?: string;
   onMention(user: Pick<ChannelUser, "id" | "name">): void;

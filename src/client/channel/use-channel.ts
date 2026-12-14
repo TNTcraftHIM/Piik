@@ -9,10 +9,26 @@ declare global {
 /** Directory pages include avatars. Visible rows from live summaries may be outside those pages. */
 export function useProfileAvatars(ids: readonly string[] | undefined, profiles: ChannelController["profiles"] | undefined,
   loadProfiles: ChannelController["loadProfiles"] | undefined) {
+  const pending = useRef<{ next?: () => void } | null>(null);
   useEffect(() => {
     if (!ids || !profiles || !loadProfiles) return;
-    const missing = ids.filter(id => !profiles.has(id));
-    if (missing.length) void loadProfiles(missing).catch(() => {});
+    // Keep only the latest visible set while a batch is in flight.
+    const readVisible = () => {
+      const missing = ids.filter(id => !profiles.has(id));
+      if (!missing.length) return;
+      const read: { next?: () => void } = {};
+      pending.current = read;
+      void loadProfiles(missing).catch(() => {}).finally(() => {
+        pending.current = null;
+        read.next?.();
+      });
+    };
+    if (pending.current) {
+      pending.current.next = readVisible;
+    } else {
+      readVisible();
+    }
+    return () => { if (pending.current) pending.current.next = undefined; };
   }, [ids, profiles, loadProfiles]);
 }
 
@@ -28,9 +44,11 @@ export function useProfileDirectory(queryProfiles: ChannelController["queryProfi
     request.current = null;
   }, [query]);
   function merge(users: readonly { id: string }[], next?: string | null) {
-    setDirectory(previous => next === undefined && users.every(user => previous.ids.includes(user.id)) ? previous : {
-      ...previous, ids: [...new Set([...previous.ids, ...users.map(user => user.id)])],
-      ...(next !== undefined && { next, status: undefined }),
+    setDirectory(previous => {
+      const ids = new Set(previous.ids);
+      for (const user of users) ids.add(user.id);
+      if (next === undefined && ids.size === previous.ids.length) return previous;
+      return { ...previous, ids: [...ids], ...(next !== undefined && { next, status: undefined }) };
     });
   }
   useEffect(() => { if (known?.length) merge(known); }, [query, known]);

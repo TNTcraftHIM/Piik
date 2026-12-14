@@ -3,12 +3,12 @@ import { BackButton, Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { useProfileAvatars, useProfileDirectory } from "../use-channel";
-import { can, type ChannelUser as User } from "../protocol";
-import { listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople, userProfile } from "../presentation";
+import { can, type ChannelUser as User, type ChannelUserSummary } from "../protocol";
+import { displayProfile, listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople } from "../presentation";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   name: string; busy: boolean; disabled: boolean; onHide(): Promise<void>;
@@ -66,14 +66,61 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   if (connectionState.connected !== connected) {
     setConnectionState({ connected, epoch: connected ? connectionState.epoch + 1 : connectionState.epoch });
   }
-  const listedUsers = useMemo(() => state?.users.filter(user => !user.unlisted), [state?.users]);
   const query = useMemo(() => ({}), [state?.channel.id, self?.id, channel.sessionId, state?.channel.directoryVersion, connectionState.epoch]);
-  const directory = useProfileDirectory(channel.queryProfiles, query, active ? listedUsers : undefined);
-  const { loading, failed } = directory;
+  const panel = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const scrollTop = useRef(0);
+  const [rendered, setRendered] = useState(active);
+  if (active && !rendered) setRendered(true);
+  useLayoutEffect(() => {
+    scrollTop.current = 0;
+    if (body.current) body.current.scrollTop = 0;
+  }, [state?.channel.id, self?.id, channel.sessionId]);
+  useLayoutEffect(() => {
+    if (active) {
+      if (body.current) body.current.scrollTop = scrollTop.current;
+      return;
+    }
+    if (!rendered) return;
+    // Keep rows through the exit transition, then release them without losing the cursor.
+    const animations = panel.current?.getAnimations?.() ?? [];
+    if (!animations.length) { setRendered(false); return; }
+    let closing = true;
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (closing) setRendered(false);
+    });
+    return () => { closing = false; };
+  }, [active, rendered]);
+  const users = rendered ? state?.users : undefined;
+  const listedUsers = useMemo(() => users?.filter(user => !user.unlisted), [users]);
+  // Scoped presence already includes every listed member, including offline grants.
+  const lookup = listedUsers && listedUsers.length === state?.channel.userCount ? null : query;
+  const directory = useProfileDirectory(channel.queryProfiles, lookup, active && lookup ? listedUsers : undefined);
+  const loadAvatars = active && connected && (!lookup || directory.next !== undefined || directory.failed);
   useEffect(() => {
-    if (!active || !connected) return;
-    if (directory.next === undefined) void directory.load();
-  }, [active, query, connected]);
+    if (active && connected && lookup && directory.next === undefined) void directory.load();
+  }, [active, lookup, connected]);
+  return <aside ref={panel} id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
+    <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
+      <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
+    </header>
+    <div ref={body} className="c3-people-body" onScroll={event => {
+      if (active) scrollTop.current = event.currentTarget.scrollTop;
+    }}>
+      {notice}
+      {listedUsers && <PeopleRows channel={channel} roomId={roomId} loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
+    </div>
+  </aside>;
+});
+
+function PeopleRows({ channel, roomId, loadAvatars, listed, directory }: {
+  channel: ChannelController; roomId: string; loadAvatars: boolean;
+  listed: readonly ChannelUserSummary[]; directory: ReturnType<typeof useProfileDirectory>;
+}) {
+  const { t } = useCopy();
+  const { state, self } = channel;
+  const connected = channel.connection === "connected";
+  const { loading, failed } = directory;
   const online = onlineUserIds(state);
   const sessionUsers = new Set(state?.sessions.map(session => session.userId) ?? []);
   const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>();
@@ -82,14 +129,14 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
     { label: t("channel.people.online"), users: [] },
     { label: t("channel.people.offline"), users: [] },
   ];
-  const ids = new Set([...(listedUsers?.map(user => user.id) ?? []), ...directory.ids]);
-  useProfileAvatars(active && connected && (directory.next !== undefined || failed) ? [...ids] : undefined,
-    channel.profiles, channel.loadProfiles);
+  const summaries = useMemo(() => new Map(state?.users.map(user => [user.id, user])), [state?.users]);
+  const ids = useMemo(() => [...new Set([...listed.map(user => user.id), ...directory.ids])], [listed, directory.ids]);
+  useProfileAvatars(loadAvatars ? ids : undefined, channel.profiles, channel.loadProfiles);
   // A new identity can sort before the last cursor while the panel is closed.
-  const missingAfterLastPage = directory.next === null && ids.size < (state?.channel.userCount ?? 0);
+  const missingAfterLastPage = directory.next === null && ids.length < (state?.channel.userCount ?? 0);
   for (const id of ids) {
-    const user = state && userProfile(state, channel.profiles, id);
-    if (user) groups[inRoom.has(id) ? 0 : online.has(id) ? 1 : 2].users.push(user);
+    const user = displayProfile(summaries.get(id), channel.profiles.get(id));
+    if (user && !user.unlisted) groups[inRoom.has(id) ? 0 : online.has(id) ? 1 : 2].users.push(user);
   }
   const listeningUsers = new Set(listeningVoicePublications(state, channel.sessionId, channel.streams).map(publication => publication.userId));
   const activities = new Map(state ? roomActivityPeople(state, roomId, channel.profiles, channel).map(user => [user.id, user]) : []);
@@ -111,23 +158,17 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
       roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined}
       actions={hideAction} />;
   };
-  return <aside id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
-    <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
-      <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
-    </header>
-    <div className="c3-people-body">
-      {notice}
-      {groups.filter(group => group.users.length).map(group => <section className="c3-people-group" key={group.label} aria-label={group.label}>
-        <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
-        <div className="c3-users">{group.users.map(row)}</div>
-      </section>)}
-      {loading && <p role="status">{t("channel.people.loadingPeople")}</p>}
-      {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
-      {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
-        disabled={channel.connection !== "connected"}
-        title={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
-        cap={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
-        onClick={directory.load} />}
-    </div>
-  </aside>;
-});
+  return <>
+    {groups.filter(group => group.users.length).map(group => <section className="c3-people-group" key={group.label} aria-label={group.label}>
+      <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
+      <div className="c3-users">{group.users.map(row)}</div>
+    </section>)}
+    {loading && <p role="status">{t("channel.people.loadingPeople")}</p>}
+    {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
+    {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
+      disabled={!connected}
+      title={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
+      cap={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
+      onClick={directory.load} />}
+  </>;
+}

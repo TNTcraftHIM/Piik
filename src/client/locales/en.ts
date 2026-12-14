@@ -762,6 +762,7 @@ export const en: Record<CopyKey, string> = {
   "channel.error.sessionExpired": "The previous connection timed out.",
   "channel.error.forbidden": "Your current identity or device doesn’t have permission to do this.",
   "channel.error.deviceAccessDenied": "Device access was not granted. Check your browser or system settings.",
+  "channel.error.requestTimeout": "Timed out waiting for a response.",
   "channel.error.roomCommunicationFailed": "Room communication did not complete. Please try again.",
   "channel.error.incompleteHistory": "Chat history was interrupted. Please load it again.",
   "channel.error.messageUnavailable": "The original message is no longer available.",

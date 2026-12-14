@@ -813,6 +813,50 @@ fn room_participants_follow_personal_activity_and_clear_when_the_host_is_offline
 }
 
 #[test]
+fn sharing_source_receives_registration_changes_and_recovers_missed_clears() {
+    let mut network = RoomNetwork::new();
+    network.authority.set_standby_scope(piik_core::StandbyScope::Room);
+    let [writer, source, viewer, outsider] = [(); 4].map(|_| Uuid::new_v4());
+    join(&mut network, writer, None);
+    let (session, credential) = join(&mut network, source, None);
+    join(&mut network, viewer, None);
+    let room = network.create(writer, RoomAccess::Public, false);
+    for c in [source, viewer] { browse(&mut network, c, &room, true); }
+    let screen = publish(&mut network, source, &room, "screen");
+    subscribe_screen(&mut network, viewer, screen);
+    let edge = pair(&network, viewer, session).id;
+    connect(&mut network, [source, viewer], edge);
+    let flow = pair(&network, viewer, session).incoming.iter()
+        .find(|flow| flow.publication_id == screen && flow.selected).unwrap().id;
+    let registered = network.command(viewer, json!({"type":"input_register","publicationId":screen,
+        "flowId":flow,"secret":vec![7u8;32]}));
+    assert!(registered.events.iter().any(|(to, e)| *to == source &&
+        matches!(e, Event::InputState { registrations } if registrations.len() == 1)));
+    let noise = network.command(outsider, json!({"type":"join","name":"Other"}));
+    assert!(!noise.events.iter().any(|(_, e)| matches!(e, Event::InputState { .. })));
+
+    let resume = |authority: &mut piik_core::Authority, expected: usize| {
+        let socket = Uuid::new_v4();
+        let request = json!({"type":"join","name":"Source","credential":credential,"sessionId":session,
+            "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,"canUsePeerTransport":true});
+        // Check the resumed connection before the writer can replan its media routes.
+        let result = authority.handle(socket, piik_core::wire::Request::parse(&request.to_string()).unwrap(), 100);
+        let mut received = result.events.iter().filter(|(to, _)| *to == socket);
+        assert!(matches!(received.next(), Some((_, Event::Welcome { session_id, .. })) if *session_id == session));
+        let sizes: Vec<_> = received.filter_map(|(_, event)| match event {
+            Event::InputState { registrations } => Some(registrations.len()),
+            _ => None,
+        }).collect();
+        assert_eq!(sizes, [expected]);
+    };
+    resume(&mut network.authority.clone(), 1);
+    let lost = network.authority.disconnect(source, 100);
+    network.deliver(lost);
+    command(&mut network, viewer, json!({"type":"subscribe","publicationId":screen,"enabled":false}));
+    resume(&mut network.authority, 0);
+}
+
+#[test]
 fn input_registration_is_private_and_follows_only_the_committed_picture() {
     use piik_core::input::{self, InputFrame};
     use std::collections::BTreeMap;
@@ -1037,7 +1081,8 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
                 json!({"type":"flow_state","pairId":trial.0,"flowId":trial.1,"state":"failed"}),
             );
             assert!(bindings[&sessions[3]].current(sessions[3], network.state(connections[3])));
-            assert!(effects.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations } if registrations.len() == 1 && registrations[0].flow_id == leaf)));
+            assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::InputState { .. })));
+            assert!(control_visible(&network, connections[0]), "a failed trial retains the current registration");
         }
         let stopped = network.command(
             connections[3],

@@ -134,7 +134,8 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["message_unavailable"], "channel.error.messageUnavailable"],
   [/credential|unauthorized|join_required/i, "channel.error.identityUnverified"],
   [/permission|denied|notallowed/i, { message: "channel.error.deviceAccessDenied", topic: "permissions" }],
-  [/room_(path_unavailable|delivery_unavailable|control_busy)|peer_data_unavailable|data_channel_(unavailable|busy)|request_timeout/, "channel.error.roomCommunicationFailed", true],
+  [/request_timeout/, "channel.error.requestTimeout", true],
+  [/room_(path_unavailable|delivery_unavailable|control_busy)|peer_data_unavailable|data_channel_(unavailable|busy)/, "channel.error.roomCommunicationFailed", true],
   [/(capture|camera|microphone|source_audio)_unavailable|notfound|notreadable/i, "channel.error.deviceUnavailable"],
   [/disconnect|closed|offline/i, "channel.error.disconnected", true],
 ];

@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn signaling_retries_spread_and_stay_capped() {
+    let mut window = Duration::from_secs(1);
+    for upper in [1, 2, 4, 8, 8, 8] {
+        let limit = Duration::from_secs(upper);
+        assert!((limit / 2..=limit).contains(&signaling_retry_delay(&mut window)));
+    }
+}
+
+#[test]
+fn signaling_stability_excludes_handshake_and_drain() {
+    let welcome = Instant::now();
+    assert!(!stable_signaling(None, welcome));
+    assert!(!stable_signaling(Some(welcome), welcome + Duration::from_millis(4999)));
+    assert!(stable_signaling(Some(welcome), welcome + Duration::from_secs(5)));
+    assert!(!stable_signaling(Some(welcome + Duration::from_secs(6)), welcome));
+}
+
 #[tokio::test]
 async fn reader_preserves_rejection_and_malformed_frame_before_close() {
     use tokio_tungstenite::tungstenite::protocol::Role;
@@ -213,6 +231,7 @@ fn connection_session(url: String) -> Session {
         last_decrease_seq: 0,
         min_valid_seq: 0,
         service_admission: None,
+        signaling_retry: Duration::from_secs(1),
         starting_service: false,
         config: Config {
             url,
