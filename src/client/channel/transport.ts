@@ -28,7 +28,7 @@ import {
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
-import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
+import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, lowerLayerBitrate, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BROWSER_CARRIER_SIZE, BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
 import { nativeVideoBudget, supportsPoolCodec, videoOutbound } from "../media/browser-encoding-stats";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
@@ -82,11 +82,6 @@ export interface OutgoingMedia {
   better?: "offer" | "hold";
 }
 
-function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamTrack, layered: boolean) {
-  const count = layered ? 2 : 1;
-  return screenShareEncodings(profile, source.getSettings(), count, count);
-}
-
 /**
  * The settings of a candidate still on trial: the flow's, under the low layer ceiling of a screen sent at what its
  * floor is granted. The floor and the candidate share the pair's estimate while the trial lasts. The SDK grants a
@@ -96,13 +91,13 @@ function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamT
  */
 function trialProfile(profile: VideoSenderProfile, granted: number): VideoSenderProfile {
   const floor = { ...profile, maxBitrate: Math.min(profile.maxBitrate, granted) };
-  return { ...profile, maxBitrate: screenShareEncodings(floor, undefined, 2, 2)[0]!.maxBitrate! };
+  return { ...profile, maxBitrate: lowerLayerBitrate(floor) };
 }
 
-export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean): number | undefined {
+export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean, forwarded = false): number | undefined {
   const picture = stream.getVideoTracks().find(track => track.readyState === "live");
   if (!picture) return;
-  const video = screenSenderEncodings(profile, picture, layered)
+  const video = screenShareEncodings(profile, picture.getSettings(), layered, forwarded)
     .reduce((sum, layer) => sum + (layer.active ? layer.maxBitrate! : 0), 0);
   const sound = stream.getAudioTracks().filter(track => track.readyState === "live").length * screenAudioBitrate(audioBitrate);
   return video > 0 ? video + sound : undefined;
@@ -138,6 +133,7 @@ interface SenderBinding {
   tried?: { source: MediaStreamTrack; profile: VideoSenderProfile; families: BetterVideoCodec[] };
   /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
   limitation?: OutboundLimitation;
+  attemptedLowerRate?: number;
 }
 
 function finishStartup(binding: SenderBinding): void {
@@ -255,6 +251,36 @@ export class ChannelTransport {
       .map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
   }
 
+  /** Local App copies also need capture size updates, without a route report. */
+  refreshScreenSize(flowId: string): boolean {
+    const owner = this.sending.get(flowId);
+    const binding = owner?.senders.find(item => item.source.kind === "video");
+    if (!owner?.profile || owner.paused || owner.fixedVideoCodec || !binding || !this.options.canReceiveVideoLayers) return false;
+    if (!owner.editing && this.pc.connectionState === "connected") {
+      this.refreshLowerRate(flowId, owner, binding, owner.profile);
+    }
+    return true;
+  }
+
+  private refreshLowerRate(id: string, owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): boolean {
+    const { source } = binding;
+    if (!this.options.canReceiveVideoLayers) return false;
+    const rate = lowerLayerBitrate(profile, source.getSettings());
+    // A browser may refuse or clamp a ceiling. Retry only when the input changes.
+    if (binding.attemptedLowerRate === rate) return false;
+    const { encodings } = binding.sender.getParameters();
+    if (encodings.length !== 2) return false;
+    binding.attemptedLowerRate = rate;
+    if (encodings[0]!.maxBitrate === rate) return false;
+    binding.limitation = undefined;
+    this.enqueue(async () => {
+      if (owner.profile === profile && binding.source === source && !owner.editing && !owner.paused) {
+        await this.applyVideoProfile(id, owner, binding, profile);
+      } else if (binding.attemptedLowerRate === rate) binding.attemptedLowerRate = undefined;
+    });
+    return true;
+  }
+
   /** The window this screen's sender vouches for since its last reading, for the route owner, or null where it can vouch for none. */
   async screenLimited(flowId: string): Promise<LimitedWindow | null> {
     const owner = this.sending.get(flowId);
@@ -274,8 +300,9 @@ export class ChannelTransport {
     if (!this.ownsSender(flowId, owner, binding) || owner.paused || this.pc.connectionState !== "connected"
       || binding.source !== source || binding.sender.track !== track || owner.profile !== profile || binding.limitation !== previous) return null;
     if (!report) { binding.limitation = undefined; return null; }
-    const ceiling = binding.sender.getParameters().encodings
-      .reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
+    if (profile && !owner.fixedVideoCodec && !owner.editing && this.refreshLowerRate(flowId, owner, binding, profile)) return null;
+    const { encodings } = binding.sender.getParameters();
+    const ceiling = encodings.reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
     const { window, sample } = bandwidthLimited(report, binding.limitation,
       target => Number.isNaN(target) ? null : target < ceiling);
     binding.limitation = sample;
@@ -821,6 +848,7 @@ export class ChannelTransport {
       binding.pooled = undefined;
       finishStartup(binding);
       binding.source = source;
+      binding.attemptedLowerRate = undefined;
       binding.capture = isolated && source.kind === "video" && owner.profile ? { track: next, profile: owner.profile } : undefined;
       binding.limitation = undefined;
       retained = true;
@@ -856,7 +884,7 @@ export class ChannelTransport {
     const profile = owner.profile;
     const layered = !!this.options.canReceiveVideoLayers;
     const pooled = video && allowPool && !layered && profile && this.options.videoPool && supportsBrowserEncoding();
-    const encodings = video && profile ? screenSenderEncodings(profile, source, layered)
+    const encodings = video && profile ? screenShareEncodings(profile, source.getSettings(), layered, owner.fixedVideoCodec)
       : layered ? [{ rid: "q", scaleResolutionDownBy: 2 }, { rid: "h", scaleResolutionDownBy: 1 }] : [{}];
     if (!layered) delete encodings[0].rid;
     const switchable = video && codec && !owner.fixedVideoCodec
@@ -994,7 +1022,7 @@ export class ChannelTransport {
    * offers to send (RFC 8829, 5.2.1), and a receiver that has not asked for it declines it in its answer.
    */
   private betterSender(profile: VideoSenderProfile, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[]): SenderBinding {
-    const encodings = screenSenderEncodings(profile, floor.source, false);
+    const encodings = screenShareEncodings(profile, floor.source.getSettings(), false);
     delete encodings[0].rid;
     Object.assign(encodings[0], { codec: codecs[0] });
     const stream = new MediaStream();
@@ -1257,8 +1285,12 @@ export class ChannelTransport {
       });
       await this.applySenderCaptureProfile(owner, binding, profile);
       if (!current()) return;
+      if (this.options.canReceiveVideoLayers && !owner.fixedVideoCodec) {
+        binding.attemptedLowerRate = lowerLayerBitrate(profile, binding.source.getSettings());
+      }
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
-        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup));
+        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup,
+          owner.fixedVideoCodec ? null : binding.source));
       if (current() && applied.mismatches.length) {
         debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: id, parameters: applied.mismatches });
       }
@@ -1346,11 +1378,12 @@ export class ChannelTransport {
         if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
         for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
           binding.limitation = undefined;
+          binding.attemptedLowerRate = undefined;
           finishStartup(binding);
           await this.applySenderCaptureProfile(owner, binding, profile);
           if (!this.ownsSender(id, owner, binding)) continue;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
-            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));
+            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale(), false, binding.source));
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
         }
         if (this.sending.get(id) === owner) owner.profile = profile;

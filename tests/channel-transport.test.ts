@@ -1,7 +1,7 @@
 import * as browserDiagnostics from "../src/client/lib/debug";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelSignal, PictureSignal } from "../src/client/channel/protocol";
-import { ChannelTransport } from "../src/client/channel/transport";
+import { ChannelTransport, configuredScreenCopyCost } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import { BrowserEncodingPool, type BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-producer";
@@ -23,6 +23,7 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
     constructor(private tracks: MediaStreamTrack[] = []) {}
     getTracks() { return [...this.tracks]; }
     getVideoTracks() { return this.tracks.filter(track => track.kind === "video"); }
+    getAudioTracks() { return this.tracks.filter(track => track.kind === "audio"); }
     addTrack(track: MediaStreamTrack) { this.tracks.push(track); }
     removeTrack(track: MediaStreamTrack) { this.tracks = this.tracks.filter(current => current !== track); }
   });
@@ -1019,6 +1020,42 @@ test.each([
       await settled();
     }
     expect(pictureRemoved.mock.calls).toEqual([[offered, moved ? stream : undefined]]);
+  } finally { transport.close(); }
+});
+
+test("a small capture leaves room for the high layer, including after resize and live edits", async () => {
+  const { add, transport } = setup(true, { canReceiveVideoLayers: true });
+  let size = { width: 640, height: 360 };
+  const source = track("video");
+  source.getSettings = () => size;
+  source.clone = () => Object.assign(track("video"), { getSettings: source.getSettings });
+  const stream = new MediaStream([source]);
+  const profile = { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000 };
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream, profile }]]));
+    const sender = add.mock.results[0].value.sender;
+    const rates = () => sender.getParameters().encodings.map((e: RTCRtpEncodingParameters) => e.maxBitrate);
+    expect(add.mock.calls[0][1].sendEncodings?.map(e => e.maxBitrate)).toEqual([150_000, 5_000_000]);
+    expect(configuredScreenCopyCost(stream, profile, undefined, true)).toBe(5_150_000);
+    expect(configuredScreenCopyCost(stream, profile, undefined, true, true)).toBe(6_250_000);
+    Object.assign(sender, { getStats: async () => new Map() });
+    await transport.configureVideo("screen", profile);
+    expect(rates()).toEqual([150_000, 5_000_000]);
+    const write = vi.spyOn(sender, "setParameters").mockRejectedValueOnce(new Error("refused"));
+    size = { width: 1280, height: 720 };
+    await transport.screenLimited("screen");
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    await transport.screenLimited("screen");
+    size = { width: 1920, height: 1080 };
+    expect(transport.refreshScreenSize("screen")).toBe(true);
+    await vi.waitFor(() => expect(rates()).toEqual([1_250_000, 5_000_000]));
+    expect(write).toHaveBeenCalledTimes(2);
+    size = { width: 360, height: 640 };
+    await transport.screenLimited("screen");
+    await vi.waitFor(() => expect(rates()).toEqual([150_000, 5_000_000]));
+    await transport.configureVideo("screen", { ...profile, maxBitrate: 90_000 });
+    expect(rates()).toEqual([90_000, 90_000]);
+    expect(add).toHaveBeenCalledOnce();
   } finally { transport.close(); }
 });
 

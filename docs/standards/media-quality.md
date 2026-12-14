@@ -316,9 +316,11 @@ return outputs to their negotiated compatible floor under the live-edit
 contract above; an output that refuses the edit retains its working encoding.
 Formats outside the encoding pool use the ordinary sender. The pool and RTP
 sender share the candidate's effective ceiling while it is on trial.
-That ceiling uses the current low-layer policy applied to the observed grant,
-or the configured ceiling when no positive grant is available; it does not
-prove spare capacity. Low-grant acceptance remains unfinished.
+The independent `trialProfile` budget takes a quarter of the positive grant
+capped at the configured bitrate, using the configured bitrate if no positive
+grant exists. The same 150 kbps floor applies within that budget's input cap,
+without capture-area scaling. A trial does not prove spare capacity.
+Low-grant acceptance remains unfinished.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Codec restrictions must not strip recovery or disable
@@ -521,11 +523,22 @@ do not provide complete simultaneous isolation: framework source-wants aggregati
 may still partially reduce frames available to sibling clones. Sibling outputs may differ;
 Piik does not impose a room-wide minimum. A Browser screen sender toward a peer
 that accepts video layers uses the share-generation codec and selected
-ceilings. Its outputs follow pinned LiveKit screen-share construction: original
-and half size at the same frame rate, with a quarter-bitrate lower ceiling and
-its 150 kbps floor. There is no backup codec or third product preset. Browser
-WebRTC budgets the aggregate connection. Viewport size does not choose a layer,
-because a Viewer may relay its received media.
+ceilings. The high layer keeps the selected bitrate ceiling. Following
+[LiveKit](https://github.com/livekit/client-sdk-js/blob/15ca5f8180ab8939c3a5a4dfee1d5e44f62f71cf/src/room/participant/publishUtils.ts),
+the lower layer halves both dimensions at the same frame rate and defaults to
+a quarter of that ceiling. Only the original local capture adjusts this value.
+Fit it within the selected resolution without upscaling and multiply the
+quarter by the fraction of the selected pixel area it occupies. Apply LiveKit's
+150 kbps floor, capped at the selected bitrate. Unknown dimensions and relays
+use the default so an already reduced received picture cannot shrink the
+budget again.
+
+libwebrtc [derives layer targets from bitrate limits](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/config/encoder_stream_factory.cc)
+and [allocates the lower target first](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/utility/simulcast_rate_allocator.cc).
+An oversized lower target can leave a small window's high layer idle.
+Browser WebRTC budgets the aggregate connection. There is no backup codec or
+third product preset. Viewport size does not choose a layer because a Viewer
+may relay its received media.
 
 Tracks received from a PeerConnection do not own capture constraints, so Native
 capture keeps source resolution and frame-rate ownership while the sharing page

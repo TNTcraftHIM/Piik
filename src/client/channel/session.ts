@@ -1266,11 +1266,13 @@ export class ChannelSession {
     if (!rule || this.limitedWatch || this.view.connection !== "connected") return;
     const watch: { timer?: ReturnType<typeof setTimeout> } = this.limitedWatch = {};
     const read = async () => {
-      const copies = await this.media.screenCopyLimits(new Set(this.roomSnapshot?.linkedOutputs?.localMedia));
+      const local = new Set(this.roomSnapshot?.linkedOutputs?.localMedia);
+      const resizing = this.media.refreshLocalScreenSizes(local);
+      const copies = await this.media.screenCopyLimits(local);
       if (this.limitedWatch !== watch) return;
       if (this.view.connection === "connected") {
         for (const command of JSON.parse(rule.observe(JSON.stringify(copies))) as ChannelCommand[]) this.send(command);
-        if (copies.length) {
+        if (copies.length || resizing) {
           watch.timer = setTimeout(read, RTC_STATS_SAMPLE_MS);
           return;
         }

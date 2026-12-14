@@ -956,6 +956,16 @@ export class ChannelMedia {
     return rates;
   }
 
+  refreshLocalScreenSizes(localOutputs: ReadonlySet<string>): boolean {
+    let active = false;
+    if (localOutputs.size) for (const peer of this.peerRuntimes()) {
+      for (const flow of peer.plan.outgoing) {
+        if (localOutputs.has(flow.id) && peer.transport.refreshScreenSize(flow.id)) active = true;
+      }
+    }
+    return active;
+  }
+
   /** The window each selected screen copy this page sends to another runtime vouches for, for the shared run rule. */
   screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, window: LimitedWindow | null]>> {
     const screens = new Set(this.publications.filter(publication => publication.kind === "screen" && !publication.paused).map(publication => publication.id));
@@ -996,7 +1006,7 @@ export class ChannelMedia {
     if (!profile || local?.paused) return;
     const input = this.screenCopyInputPeer(flow)?.inputs.get(flow.inputFlowId!);
     const stream = local?.stream ?? (input?.ready && !input.failed ? input.stream : undefined);
-    return stream ? configuredScreenCopyCost(stream, profile, local?.profile?.maxAudioBitrate, pair.canReceiveVideoLayers) : undefined;
+    return stream ? configuredScreenCopyCost(stream, profile, local?.profile?.maxAudioBitrate, pair.canReceiveVideoLayers, !local) : undefined;
   }
 
   async connectionMetrics(roomId: string, publicationId?: string): Promise<ChannelMediaMetrics> {

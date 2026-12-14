@@ -12118,7 +12118,7 @@ test.each([false, true])("source replacement rescales the retained video sender 
     parameters.encodings.forEach((encoding, index) => { encoding.active = index % 2 === 1; });
     parameters.codecs = [{ payloadType: 96, mimeType: "video/VP8", clockRate: 90_000 }];
     await sender.setParameters(parameters);
-    const retained = parameters.encodings.map(({ scaleResolutionDownBy: _, ...encoding }) => encoding);
+    const retained = parameters.encodings.map(({ scaleResolutionDownBy: _, maxBitrate: _rate, ...encoding }) => encoding);
     for (const [width, height, expected] of [[3840, 2160, layered ? [4, 2] : [2]], [1280, 720, layered ? [2, 1] : [1]]] as const) {
       const video = track(width, height);
       publish(video);
@@ -12127,7 +12127,10 @@ test.each([false, true])("source replacement rescales the retained video sender 
       expect(sender.track).toBe(lastClone(video));
       expect(sender.stream).toBe(binding);
       expect(binding.getTracks()).toEqual([video]);
-      expect(sender.getParameters().encodings.map(({ scaleResolutionDownBy: _, ...encoding }) => encoding)).toEqual(retained);
+      const next = sender.getParameters().encodings;
+      expect(next.map(({ scaleResolutionDownBy: _, maxBitrate: _rate, ...encoding }) => encoding)).toEqual(retained);
+      expect(next.map(encoding => encoding.maxBitrate)).toEqual(layered
+        ? [width === 3840 ? 1_250_000 : 555_555, 5_000_000] : [5_000_000]);
       expect(sender.getParameters().codecs).toEqual(parameters.codecs);
     }
     // A rejected parameter adjustment warns without retiring a successful replacement.
