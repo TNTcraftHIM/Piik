@@ -86,6 +86,13 @@
 .c3-settings-status { color: var(--muted); }
 .c3-settings-dialog > :is(.c3-settings-status, .c3-settings-error) { flex: none; margin: 0; padding: 12px 24px 20px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 @media (max-width: 600px) {
+  /* On a phone a task dialog is the whole screen: a margin of blurred room shows nothing and costs the task its space. A confirmation and an image keep their shape. */
+  .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) {
+    --dialog-gutter: 0px; width: 100%; max-width: none; height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
+    padding-block-end: env(safe-area-inset-bottom); border: 0; border-radius: 0;
+  }
+  /* Its content takes the height, so the action row rests at the bottom edge. */
+  .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) > .c3-settings-content { flex: 1 1 auto; }
   .c3-settings-dialog-heading { padding: 18px 16px 14px; }
   :is(.c3-settings-navigation, .c3-settings-footer) { padding-inline: 16px; }
   .c3-settings-panels { --c3-settings-panels-end: 18px; padding-inline: 16px; }
