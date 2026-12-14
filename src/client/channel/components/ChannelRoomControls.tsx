@@ -125,8 +125,8 @@ export function roomAccessNoteKey(access: RoomDraft["access"] | "invite_only"): 
   return access === "public" ? "room.settings.publicNote" : "room.settings.privateNote";
 }
 
-function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disabled, imageBusy, onImageBusyChange, nameRef }: {
-  room?: ChannelRoom; value: RoomDraft; onChange(value: Partial<RoomDraft>): void; inviteOnly: boolean;
+function RoomIdentityAndAccess({ room, onOpenRoom, value, onChange: change, inviteOnly, disabled, imageBusy, onImageBusyChange, nameRef }: {
+  room?: ChannelRoom; onOpenRoom?(): void; value: RoomDraft; onChange(value: Partial<RoomDraft>): void; inviteOnly: boolean;
   disabled: boolean; imageBusy: boolean; onImageBusyChange(value: boolean): void;
   nameRef?: Ref<HTMLInputElement>;
 }) {
@@ -135,7 +135,8 @@ function RoomIdentityAndAccess({ room, value, onChange: change, inviteOnly, disa
   const id = useId();
   return <>
     <ChannelIdentityFields name={name} icon={icon} label={t("room.settings.name")} nameRef={nameRef} selectInitialName={!room}
-      roomPicture={{ value: value.picture === undefined ? room?.picture ?? null : value.picture, onChange: picture => change({ picture }) }}
+      roomPicture={{ value: value.picture !== undefined ? value.picture : !room || room.reading ? room?.picture ?? null : undefined,
+        onOpenRoom: room && can(room, "read") ? onOpenRoom : undefined, onChange: picture => change({ picture }) }}
       disabled={disabled} onName={name => change({ name })} onIcon={icon => change({ icon })} imageBusy={imageBusy} onImageBusyChange={onImageBusyChange} />
     {inviteOnly ? <p>{t(roomAccessNoteKey("invite_only"))}</p> : <>
       <div className="c3-setting-row">
@@ -327,7 +328,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
 }
 
 interface RoomSettingsProps {
-  channel: ChannelController; room: ChannelRoom; initialTask?: RoomSettingsTask; onClose(): void; onClosedOutcome?: ClosedFormOutcome;
+  channel: ChannelController; room: ChannelRoom; initialTask?: RoomSettingsTask; onOpenRoom?(): void; onClose(): void; onClosedOutcome?: ClosedFormOutcome;
   onDelete(deleteData: boolean): Promise<void>; onLeave?(): Promise<void>; removalError?: string | null; removing?: boolean;
 }
 /** One dialog instance manages the requested room independently of room navigation. */
@@ -409,7 +410,7 @@ function NativeRoomOpenNotice({ channel, roomId, operator, serverHosted = false 
   </div>;
 }
 
-function RoomSettings({ channel, room, initialTask, onClose, onDelete, onLeave, removalError, removing: removalPending, onClosedOutcome }: RoomSettingsProps) {
+function RoomSettings({ channel, room, initialTask, onOpenRoom, onClose, onDelete, onLeave, removalError, removing: removalPending, onClosedOutcome }: RoomSettingsProps) {
   const { t, lang } = useCopy();
   const id = useId();
   const { error, run } = useSettingsAction();
@@ -535,7 +536,7 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, onLeave, 
             channel={channel} roomId={room.id} operator="domain" serverHosted={serverHosted} />}
         {(can(room, "manage") || removable) && <section ref={roomPanel} id={`${id}-room`} {...panel("room")} hidden={selected !== "room"}>
           {can(room, "manage") && <RoomForm formRef={roomForm} id={`${id}-room-form`} hidden={selected !== "room"} {...form}>
-            <RoomIdentityAndAccess room={room} value={value} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
+            <RoomIdentityAndAccess room={room} onOpenRoom={onOpenRoom} value={value} onChange={change} inviteOnly={inviteOnly} disabled={disabled}
               nameRef={roomName} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
             {room.available && <p>{t(roomHostingNoteKey(channel, room))}</p>}
           </RoomForm>}

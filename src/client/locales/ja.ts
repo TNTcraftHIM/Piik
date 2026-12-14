@@ -456,6 +456,7 @@ export const ja = {
   "room.settings.appearance": "ルームの外観",
   "room.settings.publicIcon": "公開アイコン",
   "room.settings.picture": "ルーム画像",
+  "room.settings.openForPicture": "ルームに入って画像を確認",
   "channel.identity.iconOrImage": "アイコンまたは画像",
   "channel.identity.openingImage": "画像を開いています…",
   "channel.identity.cropTitle": "画像を切り抜く",

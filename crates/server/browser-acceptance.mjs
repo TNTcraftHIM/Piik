@@ -986,8 +986,16 @@ async function identityControls(serverRoom) {
   await submit();
   await until("Native room projects its saved image", () => view(1), value =>
     value.state.channel.rooms.find(room => room.id === serverRoom)?.picture?.startsWith("data:image/"));
+  await browser(0, "click", ".c3-site-name-action");
+  await browser(0, "find", "role", "menuitem", "click", "--name", "Rooms", "--exact");
+  await until("overview releases the room image", () => view(0), state =>
+    state.state.channel.rooms.some(room => room.id === serverRoom && !room.reading && !room.picture));
   await roomSettings(0, serverRoom);
   await browser(0, "click", ".c3-identity-appearance > summary");
+  assert.equal((await view(0)).state.channel.rooms.find(room => room.id === serverRoom).reading, false,
+    "inspecting room settings from the overview does not join the room");
+  await browser(0, "find", "role", "button", "click", "--name", "Open room to see its picture", "--exact");
+  await preview();
   await browser(0, "find", "role", "button", "click", "--name", "Remove", "--exact");
   await browser(0, "find", "role", "button", "click", "--name", "Star", "--exact");
   await submit();

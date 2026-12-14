@@ -932,6 +932,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
       roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
     {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} initialTask={managedSettings?.task} onClosedOutcome={reportClosedOutcome}
+      onOpenRoom={managedRoom.id === roomId ? undefined : () => openRoomChat(managedRoom.id)}
       removalError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} removing={roomRemovalPending}
       onDelete={deleteData => removeRoom(managedRoom, deleteData)} onLeave={() => removeRoom(managedRoom, "leave")}
       onClose={closeRoomSettings} />}

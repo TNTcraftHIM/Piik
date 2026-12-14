@@ -456,6 +456,7 @@ export const ko = {
   "room.settings.appearance": "방 모양",
   "room.settings.publicIcon": "공개 아이콘",
   "room.settings.picture": "방 이미지",
+  "room.settings.openForPicture": "방에 들어가서 이미지 보기",
   "channel.identity.iconOrImage": "아이콘 또는 이미지",
   "channel.identity.openingImage": "이미지 여는 중…",
   "channel.identity.cropTitle": "이미지 자르기",

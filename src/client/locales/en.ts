@@ -470,6 +470,7 @@ export const en: Record<CopyKey, string> = {
   "room.settings.appearance": "Room appearance",
   "room.settings.publicIcon": "Public icon",
   "room.settings.picture": "Room picture",
+  "room.settings.openForPicture": "Open room to see its picture",
   "channel.identity.iconOrImage": "Icon or image",
   "channel.identity.openingImage": "Opening image…",
   "channel.identity.cropTitle": "Crop image",

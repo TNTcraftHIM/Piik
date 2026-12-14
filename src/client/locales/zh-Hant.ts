@@ -456,6 +456,7 @@ export const zhHant = {
   "room.settings.appearance": "房間外觀",
   "room.settings.publicIcon": "公開圖示",
   "room.settings.picture": "房間圖片",
+  "room.settings.openForPicture": "進入房間查看圖片",
   "channel.identity.iconOrImage": "圖示或圖片",
   "channel.identity.openingImage": "正在開啟圖片…",
   "channel.identity.cropTitle": "裁剪圖片",

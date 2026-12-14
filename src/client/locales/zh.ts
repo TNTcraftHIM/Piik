@@ -468,6 +468,7 @@ export const zh = {
   "room.settings.appearance": "房间外观",
   "room.settings.publicIcon": "公开图标",
   "room.settings.picture": "房间图片",
+  "room.settings.openForPicture": "进入房间查看图片",
   "channel.identity.iconOrImage": "图标或图片",
   "channel.identity.openingImage": "正在打开图片…",
   "channel.identity.cropTitle": "裁剪图片",
