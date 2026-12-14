@@ -1,4 +1,5 @@
 import type { RoomLayout } from "../lib/room-preferences";
+import { siteEntryURL } from "../lib/site-address";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -55,13 +56,18 @@ export function roomAddress(hash: string) {
 
 /** A pasted link carries only its channel address and the room's invitation. */
 export function parseRoomLink(value: string, current: Pick<Location, "origin" | "pathname">) {
-  let url: URL;
-  try { url = new URL(value.trim()); } catch { return "invalid"; }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "invalid";
+  const address = value.trim();
+  if (/^[/\\]/.test(address)) return "invalid";
+  const url = siteEntryURL(address);
+  if (!url) return "invalid";
   const { room, invite, layout, params } = roomAddress(url.hash);
   if (!room || (!invite && (params.has("invite") || params.has("i")))) return "invalid";
   const hash = roomHash(room, invite ?? undefined, layout);
-  if (url.origin === current.origin && url.pathname === current.pathname) return { hash };
+  // Resolve an omitted scheme against this HTTP channel before defaulting to HTTPS elsewhere.
+  if (url.pathname === current.pathname && (url.origin === current.origin ||
+    (current.origin.startsWith("http://") && !address.includes("://") && siteEntryURL("http://" + address)?.origin === current.origin))) {
+    return { hash };
+  }
   url.search = "";
   url.hash = hash;
   return { hash, destination: url };

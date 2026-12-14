@@ -138,6 +138,7 @@ function acceptsChannelReply(command: ChannelCommand, event: ChannelReply): bool
   switch (command.type) {
     case "create_room": return event.type === "room_created";
     case "profiles": return event.type === "profiles";
+    case "issue_room_code": return event.type === "room_code";
     case "room_invite": return event.type === "invite";
     case "get_room_invite": return event.type === "invite_state";
     case "room_topology": return event.type === "topology";
@@ -3072,10 +3073,22 @@ export class ChannelSession {
     return { dataRemoved };
   }, false);
 
-  enterRoomCode = (code: string): Promise<string> => this.action("enter-room-code", async () => {
+  issueRoomCode = (roomId: string, requirePassword: boolean) => this.action(`issue-room-code:${roomId}`, async () => {
+    const channel = this.view.state?.channel;
+    if (!channel?.roomInviteCodes || !channel.rooms.find(room => room.id === roomId)?.capabilities.inviteCode)
+      throw new Error("unsupported");
+    let issued: { code: string; validForMs: number } | undefined;
+    await this.request({ type: "issue_room_code", roomId, requirePassword }, (event, id) => {
+      if (id !== roomId || event.type !== "room_code") throw new Error("invalid_response");
+      issued = { code: event.code, validForMs: event.validForMs };
+    });
+    if (!issued) throw new Error("invalid_response");
+    return issued;
+  }, false);
+  enterRoomCode = (code: string, password?: string): Promise<string> => this.action("enter-room-code", async () => {
     if (!this.view.state?.channel.roomInviteCodes) throw new Error("unsupported");
     let roomId: string | undefined;
-    await this.request({ type: "enter_room_code", code }, (_, id) => { roomId = id; });
+    await this.request({ type: "enter_room_code", code, password }, (_, id) => { roomId = id; });
     if (!roomId) throw new Error("invalid_response");
     return roomId;
   }, false);

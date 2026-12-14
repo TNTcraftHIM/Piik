@@ -45,6 +45,23 @@ test("a pasted invitation on this channel adopts only the room, invite and layou
   for (const link of [String(here), `${here}#${hash.slice(0, -1)}`, "study", "#invite=alone"]) expect(parseRoomLink(link, here)).toBe("invalid");
 });
 
+test("an omitted scheme keeps this channel even on HTTP and defaults to HTTPS for other destinations", () => {
+  const hash = "r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ&l=m";
+  for (const current of ["https://friends.example/", "http://friends.example/", "http://127.0.0.1:8080/piik/", "http://[::1]:443/"]) {
+    const here = new URL(current);
+    expect(parseRoomLink(`  ${here.host}${here.pathname}#${hash}  `, here)).toEqual({ hash });
+  }
+  const here = new URL("http://friends.example/");
+  for (const address of ["friends.example:8080/", "other.example/", "friends.example/another/", "https://friends.example/"]) {
+    const parsed = parseRoomLink(address + "?debug=1#" + hash + "&owner=discard", here);
+    expect(parsed !== "invalid" && parsed.destination?.href).toBe("https://" + address.replace(/^https:\/\//, "") + "#" + hash);
+  }
+  for (const link of ["friends.example", "friends.example/#invite=alone", "/path#room=study", "#room=study",
+    "user:pass@friends.example/#room=study", "ftp://friends.example/#room=study", "000 123"]) {
+    expect(parseRoomLink(link, here)).toBe("invalid");
+  }
+});
+
 test("a different channel requires a destination and keeps only the invitation fragment", () => {
   const here = new URL("https://friends.example/");
   for (const address of ["https://other.example:8443/", "https://friends.example/another/"]) {

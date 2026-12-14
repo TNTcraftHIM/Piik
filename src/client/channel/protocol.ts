@@ -267,6 +267,7 @@ const replyResultSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("watch_ready"), serverTime: z.number().int().nonnegative() }),
   z.object({ type: z.literal("deleted"), dataRemoved: z.boolean() }),
   z.object({ type: z.literal("topology"), topology: channelTopologySchema }),
+  z.object({ type: z.literal("room_code"), code: z.string().regex(/^[0-9]{6}$/), validForMs: z.number().int().min(1).max(300_000) }),
   z.object({ type: z.literal("invite"), key: id }),
   z.object({ type: z.literal("invite_state"), invitation: roomInvitationSchema }),
   z.object({ type: z.literal("unknown_outcome") }),
@@ -486,7 +487,8 @@ export type ChannelCommand =
       | { kind: "watch"; activityId: string; source: WatchByteSource } }
   | { type: "forwarding_available"; roomId: string; kind?: "voice" | "file" | "screen" }
   | ({ type: "update_room"; roomId: string } & Partial<RoomSettings>)
-  | { type: "enter_room_code"; code: string }
+  | { type: "issue_room_code"; roomId: string; requirePassword: boolean }
+  | { type: "enter_room_code"; code: string; password?: string }
   | { type: "enter_room"; roomId: string; password?: string; inviteKey?: string }
   | { type: "room_invite"; roomId: string }
   | { type: "get_room_invite"; roomId: string }

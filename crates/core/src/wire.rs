@@ -193,6 +193,11 @@ pub enum Command {
     },
     EnterRoomCode {
         code: String,
+        password: Option<String>,
+    },
+    IssueRoomCode {
+        room_id: String,
+        require_password: bool,
     },
     RelayCapacity {
         room_id: String,
@@ -1920,6 +1925,7 @@ pub enum ReplyResult {
     Deleted { data_removed: bool },
     Topology { topology: crate::topology::RoomTopology },
     Invite { key: String },
+    RoomCode { code: String, valid_for_ms: u64 },
     InviteState { invitation: RoomInvitation },
     Error { code: String },
     #[serde(other, rename = "unknown_outcome")]

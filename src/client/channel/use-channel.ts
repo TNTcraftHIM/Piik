@@ -264,7 +264,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     roomTopology: session.roomTopology, connectionMetrics: session.connectionMetrics, appConnectionMetrics: session.appConnectionMetrics,
     hostMediaTargets: session.hostMediaTargets, clearHostMedia: session.clearHostMedia,
     exportDomainBackup: session.exportDomainBackup, restoreDomainBackup,
-    createRoom: session.createRoom, updateRoom: session.updateRoom, deleteRoom: session.deleteRoom, enterRoom: session.enterRoom, enterRoomCode: session.enterRoomCode,
+    createRoom: session.createRoom, updateRoom: session.updateRoom, deleteRoom: session.deleteRoom, enterRoom: session.enterRoom, enterRoomCode: session.enterRoomCode, issueRoomCode: session.issueRoomCode,
     setForwardingLimit: session.setForwardingLimit,
     appRelayCapacity: session.appRelayCapacity, setAppRelayOverride: session.setAppRelayOverride,
     nativeRoomOpenFailure: session.nativeRoomOpenFailure,

@@ -242,16 +242,17 @@ impl RoomState {
         self.invite_key.as_deref().map(digest) == Some(digest(key))
     }
 
-    /// The first 60 bits of the domain-separated invitation hash, in Crockford Base32.
-    pub fn invite_code(&self) -> Option<String> {
+    pub(crate) fn invitation_digest(&self) -> Option<[u8; 32]> {
         if self.access != RoomAccess::Private {
             return None;
         }
         let key = self.invite_key.as_ref()?;
-        let hash = digest(&format!("piik-room-invite-code-v1\0{}\0{key}", self.id));
-        let bits = u64::from_be_bytes(hash[..8].try_into().unwrap());
-        const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-        Some((0..12).map(|i| ALPHABET[((bits >> (59 - 5 * i)) & 31) as usize] as char).collect())
+        Some(digest(&format!("piik-room-invitation-v1\0{}\0{key}", self.id)))
+    }
+
+    pub(crate) fn password_code_digest(&self) -> Option<[u8; 32]> {
+        let hash = self.password_hash.as_ref()?;
+        Some(digest(&format!("piik-room-password-v1\0{}\0{hash}", self.id)))
     }
 
     pub fn enter(

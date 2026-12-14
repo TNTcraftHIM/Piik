@@ -9,7 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone)]
+pub(crate) struct RoomCode {
+    pub code: String,
+    pub expires_at: u64,
+}
+
+#[derive(Clone)]
 pub(crate) struct Binding {
+    pub(crate) room_codes: BTreeMap<bool, RoomCode>,
     id: Uuid,
     session: Uuid,
     connection: Uuid,
@@ -303,6 +310,7 @@ impl Binding {
     #[cfg(test)]
     pub(crate) fn for_test(id: Uuid, session: Uuid, connection: Uuid, revision: u64, applied_revision: u64) -> Self {
         Self {
+            room_codes: BTreeMap::new(),
             id,
             session,
             connection,
@@ -799,12 +807,17 @@ impl RemoteRoom {
             .is_some_and(|binding| binding.session == session && Some(binding.id) == resume);
         let replies = self.drain_replies();
         if continuing {
-            self.binding.as_mut().unwrap().connection = connection;
+            let binding = self.binding.as_mut().unwrap();
+            if binding.connection != connection || self.summary != summary {
+                binding.room_codes.clear();
+            }
+            binding.connection = connection;
             if self.summary != summary {
                 self.projection = None;
             }
         } else {
             self.binding = Some(Binding {
+                room_codes: BTreeMap::new(),
                 id: Uuid::new_v4(),
                 session,
                 connection,
@@ -873,6 +886,12 @@ impl RemoteRoom {
         }
         let binding = self.binding.as_mut().unwrap();
         let read_policy_current = binding.read_policy_current();
+        if self.projection.as_ref().and_then(|p| p.invitation_digest) != next.invitation_digest {
+            binding.room_codes.remove(&false);
+        }
+        if self.projection.as_ref().and_then(|p| p.password_code_digest) != next.password_code_digest {
+            binding.room_codes.remove(&true);
+        }
         binding.projection_floor = revision;
         binding.applied_revision = revision;
         binding.connection_updates.retain(|_, update| *update > revision);
@@ -989,7 +1008,7 @@ impl RemoteRoom {
         now: u64,
     ) -> Result<(Uuid, HostInput), &'static str> {
         let actor = match &action {
-            HostAction::Command { context, .. } => Some(context.session_id),
+            HostAction::Command { context, .. } | HostAction::RedeemRoomCode { context, .. } => Some(context.session_id),
             _ => None,
         };
         let sessions = match self.binding.as_ref().zip(self.projection.as_ref()) {

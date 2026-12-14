@@ -128,15 +128,19 @@ binding exists. The channel owner can remove that binding. Reading messages or f
 Copy and QR export use the same complete invitation URL, including its grant.
 The page generates the QR code locally.
 
-The 12-character code for a private room derives from its room ID and
-current invitation key. It has no separate expiry. Resetting the invitation
-invalidates both the old code and link. Switching to public disables the
-code and switching back restores it if the key is unchanged. Treat the code
-as an invitation. The writer sends its SHA-256 digest to the Domain for
-lookup. A guest submits the code on the same channel without first listing
-hidden rooms. The Domain allows one lookup per user every two seconds,
-including unsuccessful attempts, and tracks up to 128 concurrent cooldowns
-in memory. Further attempts during either limit return `rate_limited`.
+Only the owner of an online private room can request a six-digit code.
+The Domain keeps it in memory on the writer binding for five minutes.
+Requesting the same mode again returns the active code with its remaining
+time. Guests enter it on the same channel without listing hidden rooms.
+The password option requires the existing room password. The invitation
+option admits guests without a password, even when the room has one.
+Treat that code like an invitation link. Resetting the invitation retires
+its code, and changing the password retires the password mode's code.
+Code expiry leaves existing links and grants intact.
+
+The Domain counts missed code lookups over the preceding minute. After
+five misses by one user or 60 across the channel, further lookups return
+`rate_limited` until both counts fall below their limits.
 
 Browser room preferences keep one recent room ID per channel and member
 on this origin. A successful foreground browse updates it, including a

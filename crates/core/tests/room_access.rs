@@ -945,6 +945,15 @@ fn core() -> RoomNetwork {
     RoomNetwork::new()
 }
 
+fn issued_code(net: &mut RoomNetwork, creator: Uuid, id: &str, protected: bool, now: u64) -> (String, u64) {
+    net.command_at(creator, json!({"type":"issue_room_code","roomId":id,"requirePassword":protected,
+        "requestId":"issue"}), now).events.into_iter().find_map(|(to, e)| match e {
+        Event::Reply { room_id: Some(room), result: ReplyResult::RoomCode { code, valid_for_ms }, .. }
+            if to == creator && room == id => Some((code, valid_for_ms)),
+        _ => None,
+    }).unwrap()
+}
+
 #[test]
 fn invite_code_tracks_the_private_invitation_and_rechecks_queued_entries() {
     use piik_core::wire::Request;
@@ -954,12 +963,15 @@ fn invite_code_tracks_the_private_invitation_and_rechecks_queued_entries() {
     assert!(initial.channel.room_invite_codes);
     admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
     let id = room(&mut net, creator, "private", true);
-    assert!(net.policy(&id).invite_code().is_none());
+    let request = json!({"type":"issue_room_code","roomId":id,"requirePassword":false,"requestId":"issue"});
+    rejected(command(&mut net, creator, request.clone()));
     command(&mut net, creator, json!({"type":"update_room","roomId":id,"name":"Private",
         "icon":"couch","access":"private","hidden":true,"password":"example"}));
     invite(&mut net, creator, &id);
-    let old = net.policy(&id).invite_code().unwrap();
-    assert_eq!(old.len(), 12);
+    rejected(command(&mut net, visitor, request.clone()));
+    let (old, ttl) = issued_code(&mut net, creator, &id, false, 100);
+    assert!(old.len() == 6 && old.bytes().all(|b| b.is_ascii_digit()));
+    assert_eq!(ttl, 300_000);
     let entry = |code: &str| json!({"type":"enter_room_code","code":code,"requestId":"entry"});
     let issue = |net: &mut RoomNetwork, connection, value: Value| {
         net.authority.handle(connection, Request::parse(&value.to_string()).unwrap(), 100)
@@ -977,14 +989,10 @@ fn invite_code_tracks_the_private_invitation_and_rechecks_queued_entries() {
     for output in [reset, rejected_entry] {
         command(&mut net, creator, json!({"type":"host_output","roomId":id,"output":output}));
     }
-    let current = net.policy(&id).invite_code().unwrap();
+    rejected(command(&mut net, visitor, entry(&old)));
+    let (current, _) = issued_code(&mut net, creator, &id, false, 100);
+    assert!(old != current);
     assert!(piik_core::host::RoomSummary::from_policy(&net.policy(&id)).has_password);
-    for (time, code, expected) in [(2_100, &old, "room_access_required"), (2_101, &current, "rate_limited")] {
-        let denied = net.command_at(visitor, entry(code), time);
-        assert!(denied.events.iter().any(|(_, e)| matches!(e, Event::Reply {
-            room_id: None, result: ReplyResult::Error { code }, ..
-        } if code == expected)));
-    }
     let granted = net.command_at(visitor, entry(&current), 4_100);
     assert!(granted.events.iter().any(|(target, e)| *target == visitor && matches!(e, Event::Reply {
         room_id: Some(room), result: ReplyResult::Done, request_id
@@ -992,7 +1000,71 @@ fn invite_code_tracks_the_private_invitation_and_rechecks_queued_entries() {
     assert!(net.state(visitor).channel.rooms.iter().any(|room| room.id == id && room.reads()));
     net.command_at(creator, json!({"type":"update_room","roomId":id,"name":"Public",
         "icon":"couch","access":"public","hidden":false}), 4_101);
-    assert!(net.policy(&id).invite_code().is_none());
+    rejected(net.command_at(creator, request, 4_102));
+    rejected(net.command_at(visitor, entry(&current), 4_102));
+}
+
+#[test]
+fn invite_code_password_mode_never_falls_back_to_an_invite_and_codes_expire() {
+    let mut net = core();
+    let [owner, visitor, guest, other] = [(); 4].map(|_| Uuid::new_v4());
+    for (socket, name) in [(owner, "Host"), (visitor, "Visitor"), (guest, "Guest"), (other, "Other")] {
+        admit(&mut net, socket, json!({"type":"join","name":name}));
+    }
+    let id = room(&mut net, owner, "private", true);
+    let update = |password: &str| json!({"type":"update_room","roomId":id,"name":"Private",
+        "icon":"couch","access":"private","hidden":true,"password":password});
+    command(&mut net, owner, update("example"));
+    let (protected, _) = issued_code(&mut net, owner, &id, true, 100);
+    invite(&mut net, owner, &id);
+    let (open, _) = issued_code(&mut net, owner, &id, false, 100);
+    assert!(open != protected);
+    let enter = |code: &str, password: Option<&str>| json!({"type":"enter_room_code","code":code,
+        "password":password,"requestId":"entry"});
+    let challenge = command(&mut net, visitor, enter(&protected, None));
+    assert!(challenge.events.iter().any(|(_, e)| matches!(e, Event::Reply { room_id: None,
+        result: ReplyResult::Error { code }, .. } if code == "room_password_required")));
+    command(&mut net, visitor, enter(&protected, Some("example")));
+    assert!(net.state(visitor).channel.rooms.iter().any(|room| room.id == id && room.reads()));
+    rejected(command(&mut net, guest, enter(&protected, Some("wrong"))));
+    rejected(command(&mut net, guest, enter(&protected, Some("example"))));
+    command(&mut net, owner, update("changed"));
+    rejected(net.command_at(guest, enter(&protected, Some("changed")), 3_100));
+    let (same, remaining) = issued_code(&mut net, owner, &id, false, 3_100);
+    assert!(open == same && remaining == 297_000);
+    for socket in [guest, other] {
+        net.command_at(socket, enter(&open, None), 3_100);
+        assert!(net.state(socket).channel.rooms.iter().any(|room| room.id == id && room.reads()));
+    }
+    rejected(net.command_at(other, enter(&open, None), 300_100));
+    for _ in 0..4 {
+        rejected(net.command_at(other, enter(&open, None), 300_100));
+    }
+    let limited = net.command_at(other, enter(&open, None), 300_100);
+    assert!(limited.events.iter().any(|(_, e)| matches!(e, Event::Reply {
+        result: ReplyResult::Error { code }, .. } if code == "rate_limited")));
+}
+
+#[test]
+fn invite_code_does_not_survive_a_writer_replacement() {
+    let mut net = core();
+    let [creator, visitor] = [(); 2].map(|_| Uuid::new_v4());
+    admit(&mut net, creator, json!({"type":"join","name":"Host"}));
+    admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
+    let id = room(&mut net, creator, "private", true);
+    invite(&mut net, creator, &id);
+    let (old, _) = issued_code(&mut net, creator, &id, false, 100);
+    let binding = net.state(creator).channel.rooms.iter().find(|r| r.id == id)
+        .unwrap().delivery.as_ref().unwrap().binding_id;
+    command(&mut net, creator, json!({"type":"host_stop","roomId":id,"bindingId":binding}));
+    let enter = json!({"type":"enter_room_code","code":old,"requestId":"entry"});
+    rejected(command(&mut net, visitor, enter.clone()));
+    let register = json!({"type":"host_register","room":piik_core::host::RoomSummary::from_policy(&net.policy(&id)),
+        "installation":net.installation(&id)});
+    command(&mut net, creator, register);
+    let (new, _) = issued_code(&mut net, creator, &id, false, 100);
+    assert!(new != old);
+    rejected(command(&mut net, visitor, enter));
 }
 
 #[test]
@@ -1012,12 +1084,12 @@ fn invite_code_missing_from_an_older_writer_leaves_link_entry_available() {
         }).unwrap();
     let mut output = serde_json::to_value(net.host_turn(&id, input)).unwrap();
     let projection = output["projection"].as_object_mut().unwrap();
-    assert!(projection.remove("inviteCodeDigest").is_some());
+    assert!(projection.remove("invitationDigest").is_some());
     projection.get_mut("capabilities").unwrap().as_object_mut().unwrap().remove("inviteCode");
     projection.insert("futureField".into(), json!(true));
     command(&mut net, creator, json!({"type":"host_output","roomId":id,"output":output}));
-    let code = net.policy(&id).invite_code().unwrap();
-    rejected(command(&mut net, visitor, json!({"type":"enter_room_code","code":code,"requestId":"entry"})));
+    rejected(command(&mut net, creator, json!({"type":"issue_room_code","roomId":id,
+        "requirePassword":false,"requestId":"issue"})));
     command(&mut net, visitor, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
     assert!(net.state(visitor).channel.rooms.iter().any(|room| room.id == id && room.reads()));
 }

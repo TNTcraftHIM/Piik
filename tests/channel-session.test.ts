@@ -1569,10 +1569,34 @@ test("channel retries back off through short welcomes and manual reconnect stays
   } finally { random.mockRestore(); session.close(); }
 });
 
+test("room invite codes require both capabilities to issue and preserve leading zeros", async () => {
+  const { session, socket } = await setup(3, false, "");
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const room = state.channel.rooms[0];
+    state.channel.roomInviteCodes = true;
+    socket.receive({ type: "state", state });
+    await expect(session.issueRoomCode(room.id, false)).rejects.toThrow("unsupported");
+    expect(socket.sent.some(c => c.type === "issue_room_code")).toBe(false);
+    room.capabilities.inviteCode = true;
+    socket.receive({ type: "state", state });
+    const issuing = session.issueRoomCode(room.id, true);
+    const request = socket.sent.at(-1)!;
+    expect(request).toEqual({ type: "issue_room_code", roomId: room.id, requirePassword: true, requestId: expect.any(String) });
+    const result = { type: "room_code", code: "012345", validForMs: 300_000 };
+    socket.receive({ type: "reply", requestId: request.requestId, roomId: room.id, result });
+    await expect(issuing).resolves.toEqual({ code: "012345", validForMs: 300_000 });
+    const missing = session.issueRoomCode(room.id, false);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result });
+    await expect(missing).rejects.toThrow("invalid_response");
+    expect(session.getSnapshot().error).toBeNull();
+  } finally { session.close(); }
+});
+
 test("room invite codes require support and accept the room id only from the matching reply", async () => {
   const { session, socket } = await setup(3, false, "");
   try {
-    const code = "0".repeat(12);
+    const code = "0".repeat(6);
     await expect(session.enterRoomCode(code)).rejects.toThrow("unsupported");
     expect(socket.sent.some(c => c.type === "enter_room_code")).toBe(false);
     const state = structuredClone(session.getSnapshot().state!);
@@ -1580,9 +1604,13 @@ test("room invite codes require support and accept the room id only from the mat
     state.channel.rooms[0].capabilities.inviteCode = true;
     socket.receive({ type: "state", state });
     expect(session.getSnapshot().state!.channel.rooms[0].capabilities.inviteCode).toBe(true);
-    const entering = session.enterRoomCode(code);
+    const challenge = session.enterRoomCode(code);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "error", code: "room_password_required" } });
+    await expect(challenge).rejects.toThrow("room_password_required");
+    expect(session.getSnapshot().error).toBeNull();
+    const entering = session.enterRoomCode(code, "sample");
     const request = socket.sent.at(-1)!;
-    expect(request).toEqual({ type: "enter_room_code", code, requestId: expect.any(String) });
+    expect(request).toEqual({ type: "enter_room_code", code, password: "sample", requestId: expect.any(String) });
     socket.receive({ type: "reply", requestId: "other", roomId: "wrong", result: { type: "done" } });
     socket.receive({ type: "reply", requestId: request.requestId, roomId: "hidden-room", result: { type: "done" } });
     await expect(entering).resolves.toBe("hidden-room");
