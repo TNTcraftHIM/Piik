@@ -1,21 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="paper" x1="32" y1="0" x2="96" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#ffffff"/><stop offset=".64" stop-color="#f9fbfe"/><stop offset="1" stop-color="#ebf0f8"/></linearGradient>
-    <linearGradient id="glass" x1="64" y1="33" x2="64" y2="102" gradientUnits="userSpaceOnUse"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#eef3fc"/></linearGradient>
-    <linearGradient id="ink" x1="24" y1="16" x2="104" y2="113" gradientUnits="userSpaceOnUse"><stop stop-color="#2e6be3"/><stop offset="1" stop-color="#1c49ab"/></linearGradient>
-    <linearGradient id="gold" x1="99" y1="7" x2="118" y2="25" gradientUnits="userSpaceOnUse"><stop stop-color="#ffe266"/><stop offset=".55" stop-color="#ffc33b"/><stop offset="1" stop-color="#efa020"/></linearGradient>
-    <linearGradient id="rim" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#2a3f6b" stop-opacity=".14"/><stop offset="1" stop-color="#2a3f6b" stop-opacity=".32"/></linearGradient>
+    <linearGradient id="glass" x1="64" y1="27" x2="64" y2="108" gradientUnits="userSpaceOnUse"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#edf3fd"/></linearGradient>
+    <linearGradient id="ink" x1="16" y1="12" x2="112" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#2e6be3"/><stop offset="1" stop-color="#1c49ab"/></linearGradient>
+    <linearGradient id="gold" x1="100" y1="2" x2="124" y2="26" gradientUnits="userSpaceOnUse"><stop stop-color="#ffe266"/><stop offset=".55" stop-color="#ffc33b"/><stop offset="1" stop-color="#efa020"/></linearGradient>
   </defs>
-  <style>@media(max-width:24px){.mascot{stroke-width:10.2}.eye{r:9.2px}.sparkle{display:none}.rim{stroke:#2a3f6b;stroke-opacity:.38;stroke-width:4.5;transform:translate(64px,64px) scale(.965) translate(-64px,-64px)}}</style>
-  <path d="M48 0H80C120 0 128 8 128 48V80C128 120 120 128 80 128H48C8 128 0 120 0 80V48C0 8 8 0 48 0Z" fill="url(#paper)"/>
-  <rect x="17" y="33" width="94" height="69" rx="19" fill="url(#glass)"/>
-  <g class="mascot" stroke="url(#ink)" stroke-width="7.4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M44 16 64 32.5 84 16"/>
-    <path d="M41.5 113 48 102.5M86.5 113 80 102.5"/>
-    <rect x="17" y="33" width="94" height="69" rx="19"/>
-    <path d="M73.5 72C79 64.6 87 64.6 92.5 72"/>
+  <style>@media(max-width:24px){.mascot{stroke-width:11.2}.eye{r:10.4px}.sparkle{display:none}}</style>
+  <rect x="8" y="27" width="112" height="81" rx="23" fill="url(#glass)"/>
+  <g class="mascot" stroke="url(#ink)" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 7 64 26.5 88 7"/>
+    <path d="M35 121 44 108.5M93 121 84 108.5"/>
+    <rect x="8" y="27" width="112" height="81" rx="23"/>
+    <path d="M75.5 73C82 64.2 91.5 64.2 98 73"/>
   </g>
-  <circle class="eye" cx="46.5" cy="69" r="6.8" fill="url(#ink)"/>
-  <path class="sparkle" d="M109 7.6Q111 14 117.4 16Q111 18 109 24.4Q107 18 100.6 16Q107 14 109 7.6Z" fill="url(#gold)"/>
-  <path class="rim" d="M48 0H80C120 0 128 8 128 48V80C128 120 120 128 80 128H48C8 128 0 120 0 80V48C0 8 8 0 48 0Z" stroke="url(#rim)" stroke-width="1.4" transform="translate(64 64) scale(.989) translate(-64 -64)"/>
+  <circle class="eye" cx="43.5" cy="69.5" r="8.4" fill="url(#ink)"/>
+  <path class="sparkle" d="M113 3Q115.2 10.2 122.4 12.4Q115.2 14.6 113 21.8Q110.8 14.6 103.6 12.4Q110.8 10.2 113 3Z" fill="url(#gold)"/>
 </svg>
