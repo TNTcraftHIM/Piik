@@ -1124,6 +1124,58 @@ fn open_site_visitors_enter_public_rooms_without_future_private_grants() {
 }
 
 #[test]
+fn leaving_private_room_revokes_only_the_members_grant_across_sessions() {
+    use piik_core::wire::{Permission, Request};
+
+    let mut site = core();
+    let [owner, reader, other, second] = std::array::from_fn(|_| Uuid::new_v4());
+    admit(&mut site, owner, json!({"type":"join","name":"Creator","ownerKey":"owner"}));
+    let (session, credential, state) = admit(&mut site, reader, json!({"type":"join","name":"Reader"}));
+    let user = state.sessions.iter().find(|s| s.id == session).unwrap().user_id;
+    let (friend, _, state) = admit(&mut site, other, json!({"type":"join","name":"Friend"}));
+    let friend = state.sessions.iter().find(|s| s.id == friend).unwrap().user_id;
+    admit(&mut site, second, json!({"type":"join","credential":credential,"name":"Reader"}));
+    let public = room(&mut site, owner, "public", false);
+    let id = room(&mut site, owner, "private", false);
+    let key = invite(&mut site, owner, &id);
+    let enter = json!({"type":"enter_room","roomId":id,"inviteKey":key});
+    let leave = json!({"type":"revoke_room_access","roomId":id,"userId":user,"requestId":"leave"});
+    let may_leave = |site: &RoomNetwork, connection, room: &str| site.state(connection).channel.rooms
+        .iter().any(|r| r.id == room && r.can.contains(&Permission::Leave));
+    assert!(!may_leave(&site, owner, &id));
+    assert!(!may_leave(&site, reader, &public));
+    assert!(!may_leave(&site, reader, &id));
+    rejected(command(&mut site, reader, leave.clone()));
+    rejected(command(&mut site, reader, json!({"type":"revoke_room_access","roomId":public,"userId":user,"requestId":"public"})));
+    command(&mut site, reader, enter.clone());
+    command(&mut site, other, enter.clone());
+    assert!(may_leave(&site, reader, &id));
+    assert!(may_leave(&site, second, &id));
+    rejected(command(&mut site, reader, json!({"type":"revoke_room_access","roomId":id,"userId":friend,"requestId":"other"})));
+
+    let pending = site.authority.handle(reader, Request::parse(&leave.to_string()).unwrap(), 100);
+    let inspect = json!({"type":"room_topology","roomId":id,"requestId":"inspect"});
+    let blocked = command(&mut site, second, inspect);
+    assert!(blocked.events.iter().any(|(to, event)| *to == second && matches!(event,
+        Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_unavailable")));
+    site.deliver(pending);
+    assert!(!site.policy(&id).grants.contains(&user));
+    assert!(site.policy(&id).grants.contains(&friend));
+    assert!(may_leave(&site, other, &id));
+    for connection in [reader, second] {
+        assert!(!site.state(connection).channel.rooms.iter().any(|r| r.id == id && r.reads()));
+    }
+    let duplicate = site.authority.handle(reader, Request::parse(&leave.to_string()).unwrap(), 101);
+    assert!(!duplicate.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    rejected(duplicate);
+    let inspect = command(&mut site, other, json!({"type":"room_topology","roomId":id,"requestId":"still-reading"}));
+    assert!(inspect.events.iter().any(|(to, event)| *to == other && matches!(event,
+        Event::Reply { result: ReplyResult::Topology { .. }, .. })));
+    command(&mut site, second, enter);
+    assert!(may_leave(&site, reader, &id));
+}
+
+#[test]
 fn topology_waits_for_pending_read_policy_and_resumes_after_the_writer_reply() {
     use piik_core::wire::Request;
 

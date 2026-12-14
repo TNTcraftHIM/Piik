@@ -81,7 +81,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const sample = useChannelGuideSample({ multiRoom: true, multiVoice: query.get("voice-rooms") === "2",
     showSampleAttachment: query.has("image"), unnamedGuest });
   const rosterSample = firstUse ? null : query.get("room-people");
-  const guestPreview = unnamedGuest || query.has("guest");
+  const privateMember = query.has("private-member");
+  const guestPreview = unnamedGuest || query.has("guest") || privateMember;
   const [roomCreationPolicy, setRoomCreationPolicy] = useState<RoomCreationPolicy>(() => {
     const requested = roomCreationPolicySchema.safeParse(query.get("creation-policy"));
     return requested.success ? requested.data : "ordinary";
@@ -403,6 +404,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         enabled: sample.settingsByRoom[room.id]?.allowServiceRelay ?? query.get("required-forwarding") !== "declined",
         available: query.get("required-forwarding") !== "offline",
       } } : siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true, required: [] } } : {}),
+      ...(privateMember && room.id === "friday" ? { creatorId: "sample-bo", access: "private" as const,
+        hidden: true, can: hostOffline ? ["read"] : ["read", "leave"] } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
@@ -761,7 +764,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         id, name: settings.name, picture: settings.picture ?? undefined, participantSessionIds: [sample.channel.sessionId!],
         delivery: { hostSessionId: sample.channel.sessionId!, bindingId: `sample-binding-${id}` } }]);
       return id;
-    }, enterRoom: async () => sample.received(), revokeRoomAccess: async () => sample.received(),
+    }, enterRoom: async () => sample.received(), revokeRoomAccess: async (roomId, userId) => {
+      if (!privateMember || userId !== users[0].id) return sample.received();
+      actionFails("leave");
+      setRemovedRooms(previous => new Set(previous).add(roomId));
+    },
     restoreDomainBackup: async () => { sample.received(); throw new Error("preview_storage_unavailable"); },
     restoreRoomBackup: async () => { sample.received(); throw new Error("preview_storage_unavailable"); },
     browserCapturePreparation: (roomId, target) => capturePendingSample && roomId === "friday" && target.id === sampleCaptureTarget.id ? "preparing" : undefined,

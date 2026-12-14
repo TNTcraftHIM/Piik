@@ -1157,7 +1157,7 @@ fn carrier_supply_family_round_trips_on_track_bindings() {
 }
 
 /// An operation a person may ask for, named by the authority that decides it:
-/// a room's writer for the first three, the site for the rest. A reader
+/// a room's writer for reading, managing, moderating and leaving, the site for the rest. A reader
 /// ignores a name it does not know, so a later rule changes no reader.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String", rename_all = "snake_case")]
@@ -1165,6 +1165,7 @@ pub enum Permission {
     Read,
     Manage,
     Moderate,
+    Leave,
     Remove,
     CreateRoom,
     ManageSite,
@@ -1190,6 +1191,7 @@ impl TryFrom<String> for Permission {
             "read" => Ok(Self::Read),
             "manage" => Ok(Self::Manage),
             "moderate" => Ok(Self::Moderate),
+            "leave" => Ok(Self::Leave),
             "remove" => Ok(Self::Remove),
             "create_room" => Ok(Self::CreateRoom),
             "manage_site" => Ok(Self::ManageSite),

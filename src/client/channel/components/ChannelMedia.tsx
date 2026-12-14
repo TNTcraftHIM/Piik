@@ -527,7 +527,7 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
 }
 
-export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, waitActions, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, onPlaybackSettings, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
+export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, waitActions, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, onPlaybackSettings, onOpenConnections, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {
   /** The selected stream; a remote picture may have only an unselected candidate for a moment. */
   stream?: MediaStream; owned: boolean; localSource: boolean; label: string; inputs?: readonly ChannelScreenInput[];
   presentation?: "full" | "thumbnail" | "background"; sourcePaused?: boolean; stage?: ScreenStageStatus;
@@ -537,6 +537,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   waitActions?: ReactNode;
   input?: InputTransport;
   onPlaybackSettings(trigger: HTMLButtonElement): void;
+  onOpenConnections?(): void;
   onRetryPicture?(): void; retryAvailable?: boolean;
   /** The last watch or retry failure of this picture; a composited picture ends it. */
   failure?: string; clearFailure?(): void;
@@ -631,6 +632,12 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     void element.play().then(() => {
       if (ref.current === element && consumers.current.get(displayed.stream)?.element === element) setBlocked(false);
     }).catch(error => issue(displayed, element, error));
+  };
+  const togglePlayback = () => { if (ref.current?.paused) play(); else ref.current?.pause(); };
+  const previewAction = paused ? "host.resumePreview" : "host.pausePreview";
+  const closePictureSettings = () => {
+    picturePanel.current?.hidePopover();
+    pictureTrigger.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
   };
   const fullscreenToggle = () => {
     const element = ref.current;
@@ -776,9 +783,8 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     {blocked && !sourcePaused && <div className="c3-mini-message"><Btn icon="play" title="playback.play" cap="playback.play"
       onClick={play} /></div>}
     <div id={controlsId} ref={controls} className="c3-mini-controls lr-media-toolbar lr-media-overlay lr-media-controls" data-tooltip-controls="playback" role="group" aria-label={t("playback.controls")}>
-      <Btn icon={previewSuspended ? "eyeOff" : paused ? "play" : "pause"}
-        title={previewSuspended ? "host.previewPausedInBackground" : paused ? "playback.play" : "playback.pause"} quiet disabled={previewSuspended}
-        textTooltip onClick={() => { if (ref.current?.paused) play(); else ref.current?.pause(); }} />
+      {!owned && <Btn icon={paused ? "play" : "pause"} title={paused ? "playback.play" : "playback.pause"} quiet
+        textTooltip onClick={togglePlayback} />}
       {!localSource && <>
         <Btn icon={!hasAudio || silent ? "speakerOff" : "speaker"} quiet
           title={!hasAudio ? "playback.noAudio" : silent ? "playback.unmute" : "playback.mute"}
@@ -818,17 +824,24 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
               output.current?.setLevel(level); output.current?.setMuted(false);
             }} />
         </div>}
-        {pictureOpen && <PlaybackSettings
+        {pictureOpen && <PlaybackSettings onOpenConnections={onOpenConnections && (() => {
+          closePictureSettings();
+          onOpenConnections();
+        })}
           picture={{ pictureFit, pictureRotation,
           setPictureFit: (fit: VideoFit) => { setPictureFit(fit); saveRoomPreferences({ pictureFit: fit }); },
           setPictureRotation,
-        }} preview={owned ? { autoPause: previewAutoPause, onChange: autoPause => {
+        }} preview={owned ? { playback: <Btn icon={paused ? "play" : "pause"} quiet size="compact"
+          title={previewSuspended ? "host.previewPausedInBackground" : previewAction} cap={previewAction}
+          disabled={previewSuspended || !displayed} onClick={togglePlayback} />,
+          autoPause: previewAutoPause, onChange: autoPause => {
           setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
         } } : undefined} remoteTouch={!owned && input ? { mode: remoteTouchMode, onChange: mode => {
           setRemoteTouchMode(mode); saveRoomPreferences({ remoteTouchMode: mode });
         } } : undefined} overlaySettings={interaction && <RoomChatOverlaySettings session={interaction} />} reconnect={!owned && !localSource && onRetryPicture ? <Btn icon="refresh" quiet size="dense"
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {
-            picturePanel.current?.hidePopover(); pictureTrigger.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); onRetryPicture();
+            closePictureSettings();
+            onRetryPicture();
           }} /> : null} />}
         {hasAudio && playbackHelp}
         {pictureOpen && !owned && !localSource && <footer className="lr-playback-settings-more"><Btn icon="branch" quiet size="dense"

@@ -130,8 +130,8 @@ function usePublicationControl(resultHost?: HTMLElement | null) {
   return { run, feedback: resultHost && feedback ? createPortal(feedback, resultHost) : feedback };
 }
 
-function ScreenPauseControl({ source, onPause, resultHost }: {
-  source: ScreenStageSource; onPause: ChannelStageProps["onPause"]; resultHost?: HTMLElement | null;
+function ScreenPauseControl({ source, onPause, resultHost, compact }: {
+  source: ScreenStageSource; onPause: ChannelStageProps["onPause"]; resultHost?: HTMLElement | null; compact: boolean;
 }) {
   const { t } = useCopy();
   const action = usePublicationControl(resultHost);
@@ -140,7 +140,8 @@ function ScreenPauseControl({ source, onPause, resultHost }: {
       ? t("screen.actionAfterReconnect", { action: t(source.paused ? "host.resume" : "host.pause") })
       : t(source.paused ? "host.resume" : "host.pause") }} pressed={source.paused}
     disabled={source.pauseAvailable === false || source.pausePending}
-    textTooltip busy={source.pausePending}
+    cap={compact ? undefined : source.paused ? "host.resume" : "host.pause"}
+    textTooltip={compact || source.pauseAvailable === false} busy={source.pausePending}
     onClick={() => { void action.run(() => onPause(source.id, !source.paused)); }} />
     {action.feedback}
   </>;
@@ -262,8 +263,8 @@ function stagePictureRatio(tile: Element) {
   return video?.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
 }
 
-function SourceOfferAction({ source, disabled, onWatch }: {
-  source: ScreenStageSource | WatchStageSource; disabled: boolean; onWatch(id: string): void;
+function SourceOfferAction({ source, primary, disabled, onWatch }: {
+  source: ScreenStageSource | WatchStageSource; primary: boolean; disabled: boolean; onWatch(id: string): void;
 }) {
   const { t } = useCopy();
   let join = () => onWatch(source.id);
@@ -280,7 +281,7 @@ function SourceOfferAction({ source, disabled, onWatch }: {
       return hint ? <small>{hint}</small> : null;
     }
   }
-  return <ChannelAction icon="eye" label={t("screen.watch")}
+  return <ChannelAction icon="eye" label={t("screen.watch")} primary={primary}
     disabled={disabled || (source.kind === "screen" && !hasPeerTransport())} busy={source.pending} onClick={join} />;
 }
 
@@ -362,7 +363,7 @@ function SourceSocial({ source }: { source: ScreenStageSource | WatchStageSource
 export interface ChannelStageProps {
   layoutHome?: HTMLElement | null;
   /** Measure the settled living-room area before painting a companion change. */
-  companion: "chat" | "people" | "none";
+  companion: "chat" | "people" | "connections" | "none";
   theaterMode: ReturnType<typeof useTheaterMode>;
   onPlaybackSettings(trigger: HTMLButtonElement): void;
   sources: ChannelStageSource[];
@@ -403,6 +404,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
   const { lang, t } = useCopy();
   const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
   const active = retained.filter(source => !source.hidden);
+  const watching = active.some(source => source.kind !== "waiting" && !source.owned && source.subscribed);
   const available = sources.filter((source): source is ScreenStageSource | WatchStageSource => source.kind !== "waiting" && !source.hidden && !retained.includes(source));
   const focused = active.find(source => source.id === focusedId);
   const automaticEmbed = (focused?.kind === "watch" && focused.player?.presentation.kind === "embed" ? focused
@@ -602,7 +604,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
-            <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} />
+            <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} compact={compactCaption} />
           </>;
           return <article key={`${source.kind}:${source.id}`} data-compact-caption={compactCaption || undefined} hidden={source.hidden} inert={source.hidden} className={`c3-monitor-tile${isFocused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
             style={tileStyle}
@@ -612,7 +614,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions} onPlaybackSettings={onPlaybackSettings} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions}
+              onOpenConnections={!source.owned && !source.localSource && !source.hidden && !thumbnail && source.roomId === selectedRoomId ? onOpenConnections : undefined} onPlaybackSettings={onPlaybackSettings} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
@@ -647,7 +650,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                       onInputPolicy={onInputPolicy} onInputDecide={onInputDecide} onInputSimultaneous={onInputSimultaneous} onInputShortcut={onInputShortcut} />}
                     <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
                       title={{ text: t("screen.stopSharing", { title }) }}
-                      textTooltip busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
+                      cap={compactCaption ? undefined : "host.stop"} textTooltip={compactCaption}
+                      busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
                   </div>}
                   {(waiting || !source.owned) && <span className="c3-monitor-close">{(waiting ? source.recovering : source.subscribed)
                     ? <Btn icon="eyeOff" quiet size="dense" title={{ text: t("screen.stopWatching", { title }) }} textTooltip={compactCaption}
@@ -678,7 +682,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           <div className="c3-monitor-offer-actions" data-tooltip-controls>
             {source.kind === "watch" ? <SourceAudience people={source.audience} joined /> : <SourceAudience people={source.audience} />}
             {source.paused && <PausedCaption />}
-            <SourceOfferAction source={source} disabled={!canSubscribe || source.available === false} onWatch={onWatch} />
+            <SourceOfferAction source={source} primary={!watching} disabled={!canSubscribe || source.available === false} onWatch={onWatch} />
           </div>
           {source.kind === "watch" && source.actionFailure && <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} />}
           {source.kind === "screen" && source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}

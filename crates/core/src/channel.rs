@@ -1025,10 +1025,12 @@ impl Channel {
     /// What a room's writer may say of one recipient. A name this build knows
     /// must hold by the facts the site has, and the site's own names are never
     /// a writer's to give. A name it does not know is not passed on.
-    fn writer_may_say(&self, view: &crate::RoomRecipient, user: Uuid, creator: Uuid) -> bool {
+    fn writer_may_say(&self, view: &crate::RoomRecipient, user: Uuid, room: &RoomSummary) -> bool {
+        let creator = room.creator_id;
         view.can.iter().all(|permission| match permission {
             Permission::Read | Permission::Other(_) => true,
             Permission::Manage => view.reads() && user == creator,
+            Permission::Leave => view.reads() && user != creator && room.access == RoomAccess::Private,
             Permission::Moderate => view.reads() && (user == creator || self.manages_site(user)),
             Permission::Remove | Permission::CreateRoom | Permission::ManageSite => false,
         })
@@ -1763,7 +1765,7 @@ impl Channel {
                                 flow.sender == *recipient || flow.receiver == *recipient
                             })
                             || view.transits_bytes()))
-                || !self.writer_may_say(view, endpoints[recipient].member.user_id, projection.summary.creator_id)
+                || !self.writer_may_say(view, endpoints[recipient].member.user_id, &projection.summary)
                 || view.members.is_some() && !view.manages()
                 || view.handoffs.iter().any(|p| !ordinary || match p.target {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),

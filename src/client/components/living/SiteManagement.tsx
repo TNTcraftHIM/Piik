@@ -79,6 +79,9 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   const selectedBookmark = bookmarks.find(site => site.origin === selected);
   const canSaveBookmark = !temporary || selectedBookmark?.origin === draftURL?.origin;
   const automatic = Boolean(selected && selected === localSite);
+  const isLocal = (origin: string) => origin === localSite || ownedSites.includes(origin);
+  const selectedLocal = selected && isLocal(selected);
+  const selectedName = selectedBookmark?.name || (selectedLocal ? t("client.sites.localChannel") : undefined);
   const siteDetails = !addressEntry || automatic && Boolean(temporaryAddress);
   const approved = automatic || Boolean(selected && sites.includes(selected));
   const opensOnStart = (origin: string) => isStartupSite(origin, startupSite, ownedStartup, ownedSites);
@@ -147,7 +150,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
     {detail || addressEntry ? <>
       <div className="lr-site-back"><BackButton onClick={back} disabled={busy} /></div>
       <div className="lr-site-detail-heading" tabIndex={-1}>
-        <Glyph name="globe" size={22} /><div><h3>{selected ? selectedBookmark?.name || selected : t("client.bookmarks.add")}</h3>{selected && selectedBookmark?.name && <span dir="ltr">{selected}</span>}</div>
+        <Glyph name={selectedLocal ? "display" : "globe"} size={22} /><div><h3>{selected ? selectedName || selected : t("client.bookmarks.add")}</h3>{selected && selectedName && <span dir="ltr">{selected}</span>}</div>
       </div>
       {(addressEntry || automatic && temporaryAddress) && <section className="lr-site-section">
         <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
@@ -165,7 +168,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
             disabled={busy} onClick={() => accessAction(onApprove(selected))} />)}</div>
       </section>}
       {siteDetails && approved && selected && <section className="lr-site-section">
-        <SwitchItem checked={opensOnStart(selected)} disabled={busy} label={t("client.connect.openOnStart")}
+        <SwitchItem checked={opensOnStart(selected)} disabled={busy} label={t(selectedLocal ? "client.connect.openLocalOnStart" : "client.connect.openOnStart")}
           onChange={open => accessAction(onStartup(selected, open))} />
       </section>}
       {bookmarkForm && (selected ? <details key={`bookmark:${selected}`} className="lr-site-section lr-client-access-options lr-site-bookmark">
@@ -180,7 +183,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
       {origins.length ? <ul className="lr-site-list">{origins.map((origin, index) => {
         const bookmark = bookmarks.find(site => site.origin === origin);
         return <li key={origin} data-site-index={index} data-current={origin === currentOrigin || undefined}>
-          <SiteRow name={bookmark?.name} origin={origin} disabled={busy} onOpen={() => onOpen(origin)} onManage={() => edit(origin)}
+          <SiteRow local={isLocal(origin)} name={bookmark?.name} origin={origin} disabled={busy} onOpen={() => onOpen(origin)} onManage={() => edit(origin)}
             statuses={<span className="lr-site-statuses">
               {bookmark && <span className="lr-site-status"><Glyph name="star" size={14} /><span>{t("client.sites.saved")}</span></span>}
               {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="lock" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}

@@ -485,7 +485,7 @@ export function AppLauncherPage() {
                     ? void changeSite(requestedSite, "startup-site", false, event.target.checked)
                     : setOpenOnApproval(event.target.checked)} />
                 <Glyph name="play" size={18} />
-                <span>{t("client.connect.openOnStart")}</span>
+                <span>{t(requestedSite === localSite || ownedSites.includes(requestedSite) ? "client.connect.openLocalOnStart" : "client.connect.openOnStart")}</span>
               </label>}
             </div>
             <div className="lr-client-approval-actions">
@@ -502,7 +502,7 @@ export function AppLauncherPage() {
             </div>
           </section>
         ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
-          bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} opening={navigation.opening} onRetryBookmarks={navigation.retry}
+          localSite={localSite} ownedSites={ownedSites} bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} opening={navigation.opening} onRetryBookmarks={navigation.retry}
           onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
           profile={profile}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}

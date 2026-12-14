@@ -879,6 +879,7 @@ export class ChannelSession {
       this.limitedCopies ??= this.conversation.limitedCopies();
       if (resumed) this.forwardingBudget?.reconnected();
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) {
+        this.admittedInvite = undefined;
         this.outgoingMessages.clear();
         this.clearReadings();
         const removed = [...this.readers.keys()];
@@ -1052,6 +1053,10 @@ export class ChannelSession {
     const sameChannel = !previous || previous.channel.id === state.channel.id;
     if (!sameChannel) this.clearReadings();
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
+    const admitted = this.admittedInvite;
+    if (admitted && !canRead(admitted.roomId) && (restoring || can(previousRooms?.find(room => room.id === admitted.roomId), "read"))) {
+      this.retireAdmission(admitted);
+    }
     const freshBindings = new Set(state.channel.rooms.filter(room => room.delivery
       && (previousRooms ? previousRooms.find(previous => previous.id === room.id)?.delivery?.bindingId : this.readers.get(room.id)?.bindingId)
         !== room.delivery.bindingId).map(room => room.id));
@@ -2005,6 +2010,26 @@ export class ChannelSession {
 
   // A definitive answer for the current link survives retirement of the site socket.
   private refusedInvite?: { roomId: string; key: string };
+  private admittedInvite?: { roomId: string; key: string };
+
+  private removeInvitationKey(current: URLSearchParams) {
+    current.delete("invite");
+    current.delete("i");
+    const hash = current.toString();
+    try {
+      history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
+    } catch { /* The site has answered even when the address cannot be changed. */ }
+  }
+
+  private retireAdmission(invite: { roomId: string; key: string }) {
+    this.admittedInvite = undefined;
+    this.onInvitationRefused?.(invite.roomId, invite.key);
+    const current = roomAddress(location.hash);
+    if (current.room !== invite.roomId || current.invite !== invite.key) return;
+    this.removeInvitationKey(current.params);
+    if (roomAddress(location.hash).invite === invite.key) this.refusedInvite = invite;
+    if (this.view.retryInvitation) this.patch({ retryInvitation: undefined });
+  }
 
   acceptInvitation = async (): Promise<string | null> => {
     if (this.view.retryInvitation) this.patch({ retryInvitation: undefined });
@@ -2026,20 +2051,12 @@ export class ChannelSession {
     }
     const current = currentInvitation();
     if (!current) return null;
-    const leaveAddress = (current: URLSearchParams) => {
-      current.delete("invite");
-      current.delete("i");
-      const hash = current.toString();
-      try {
-        history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
-      } catch { /* The site has answered even when the address cannot be changed. */ }
-    };
     const retire = (address: URLSearchParams | null) => {
       if (!currentSession()) return;
       this.onInvitationRefused?.(roomId, key);
       if (!address) return;
       this.refusedInvite = { roomId, key };
-      leaveAddress(address);
+      this.removeInvitationKey(address);
       if (this.view.refusedInvitation !== roomId) this.patch({ refusedInvitation: roomId });
     };
     if (wasRefused()) { retire(current); return roomId; }
@@ -2061,7 +2078,10 @@ export class ChannelSession {
         throw error;
       }
       const current = currentInvitation();
-      if (current && this.credential && stored(credentialKey) === this.credential) leaveAddress(current);
+      if (current) {
+        this.admittedInvite = { roomId, key };
+        if (this.credential && stored(credentialKey) === this.credential) this.removeInvitationKey(current);
+      }
     }, () => !!currentInvitation() && !wasRefused());
     return roomId;
   };
@@ -3050,7 +3070,13 @@ export class ChannelSession {
     if (!key) throw new Error("invalid_response");
     return this.roomInvitationURL(roomId, key);
   }, false);
-  revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => this.request({ type: "revoke_room_access", roomId, userId }), false);
+  revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => {
+    const admitted = this.admittedInvite;
+    return this.request({ type: "revoke_room_access", roomId, userId }, () => {
+      if (userId === this.view.self?.id && admitted?.roomId === roomId && this.admittedInvite === admitted)
+        this.retireAdmission(admitted);
+    });
+  }, false);
   watch = (publicationId: string, roomId?: string, signal?: AbortSignal): Promise<void> =>
     this.openScreenWatch(publicationId, roomId, signal, false);
   private openScreenWatch(publicationId: string, roomId: string | undefined, signal: AbortSignal | undefined, reportError: boolean): Promise<void> {

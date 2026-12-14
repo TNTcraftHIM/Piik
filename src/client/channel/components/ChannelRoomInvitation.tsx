@@ -39,7 +39,7 @@ export function ChannelRoomInvitation({ channel, room, incomingURL, onManageAcce
   }, [openRequested]);
   const close = () => panel.current?.hidePopover();
   return <span className="c3-room-invitation-entry" ref={trigger}>
-    <Btn icon="link" title={{ text: label }} textTooltip quiet size="compact" expanded={open} controls={id} popoverTarget={id} />
+    <Btn icon="link" title={{ text: label }} cap="invite.room.heading" textTooltip quiet size="compact" expanded={open} controls={id} popoverTarget={id} />
     <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card lr-anchored-dialog c3-room-invitation" onToggle={event => {
         if (event.target !== event.currentTarget) return;

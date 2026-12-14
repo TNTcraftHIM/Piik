@@ -50,10 +50,12 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening = false, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
+export function LauncherWorkspace({ header, bookmarks, localSite, ownedSites, bookmarksError, opening = false, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
   profile, ready, starting = false, quitSettings = false, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnosticControl" | "appControl">;
   bookmarks?: readonly SiteBookmark[];
+  localSite?: string;
+  ownedSites?: readonly string[];
   bookmarksError?: boolean;
   opening?: boolean;
   onRetryBookmarks(): void;
@@ -116,7 +118,7 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
         {sidebarOpen && (bookmarksError ? <div className="lr-launcher-empty"><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" quiet size="compact" cap="common.retry" title="common.retry" onClick={onRetryBookmarks} /></div>
           : bookmarks?.length === 0 ? <div className="lr-launcher-empty"><p>{t("client.sites.empty")}</p><Btn icon="plus" quiet size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" onClick={onAddBookmark} /></div>
           : !bookmarks ? <p className="lr-launcher-empty" role="status">{t("common.loading")}</p> : null)}
-        {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
+        {bookmarks?.map(site => <SiteRow key={site.id} local={site.origin === localSite || ownedSites?.includes(site.origin)} name={site.name} origin={site.origin}
           disabled={opening} compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
       </nav>
       <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={() => setSettingsOpen(true)} />

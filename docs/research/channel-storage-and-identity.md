@@ -119,7 +119,9 @@ normal room URL; a private room's host confirms and saves its invitation or
 password grant before entry succeeds. Other private or hidden rooms remain
 outside that grant. Access-mode changes retain an existing private invitation
 until its owner explicitly resets it; resetting retires old links without
-removing existing room grants. Public entry alone creates no grant for a later
+removing existing room grants. When a non-owner leaves a private room, the
+room's writer removes that user's grant across all sessions. Other grants and
+confirmed history remain intact. Public entry alone creates no grant for a later
 switch to private. A returning creator can reopen a saved room while its channel
 binding exists. The channel owner can remove that binding. Reading messages or files requires room admission.
 

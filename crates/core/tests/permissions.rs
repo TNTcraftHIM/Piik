@@ -118,7 +118,7 @@ fn a_writer_says_only_the_rooms_own_names_and_only_where_they_hold() {
     };
     let (friend_session, owner_session) = (session(friend), session(owner));
     // Removal is the site's to give; managing is the maker's; moderating is the maker's and the site owner's.
-    for (target, name) in [(friend_session, Remove), (friend_session, ManageSite), (friend_session, Manage), (friend_session, Moderate), (owner_session, Manage)] {
+    for (target, name) in [(friend_session, Leave), (friend_session, Remove), (friend_session, ManageSite), (friend_session, Manage), (friend_session, Moderate), (owner_session, Manage)] {
         let mut forged = valid.clone();
         forged.projection.views.get_mut(&target).unwrap().can.push(name);
         denied(

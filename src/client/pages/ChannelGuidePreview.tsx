@@ -385,7 +385,7 @@ export function ChannelGuidePreview({ shareVariant }: { shareVariant?: Component
     {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={setLayout}
       shortcuts={shortcuts} entry={personalSettings} onClose={() => setPersonalSettings(undefined)} />}
     {settingsOpen && <ChannelRoomSettingsDialog channel={channel} room={state.channel.rooms[0]} onClose={() => setSettingsOpen(false)}
-      deleteError={roomRemoval.error} onDelete={deleteData => roomRemoval.run(async signal => {
+      removalError={roomRemoval.error} onDelete={deleteData => roomRemoval.run(async signal => {
         const result = await channel.deleteRoom("friday", deleteData, signal);
         if (deleteData && !result.dataRemoved) throw new Error("room_data_removal_unconfirmed");
       }, () => setSettingsOpen(false))} />}

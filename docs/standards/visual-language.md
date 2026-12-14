@@ -314,8 +314,8 @@ players retain their own transport controls.
 The source-information bar keeps publication, audience and leave actions
 available while playback controls hide when idle. Source selection and sharing
 settings remain directly available on the active share. Before sharing, the
-start button's arrow opens the same settings as the source picker. Once
-sharing, the start button becomes secondary and drops its arrow;
+start button's arrow opens the same settings as the source picker. Once the
+person has a share in this room, their start button becomes secondary and drops its arrow;
 the rail and bottom bar group running shares behind one count, even for one share.
 Control groups size
 from their actual contents before the remaining width goes to source names and
@@ -374,7 +374,8 @@ name and screen sharing; afterward, it uses the selected room. Both reach the
 same sharing operation and source picker. Source selection uses the shared
 surface bounds, independent of the sidebar's reveal state.
 The sharing entry keeps its label, cast icon and shared control styling when
-other shares are already active. Their state belongs in the existing share list.
+other people are already sharing. The first Watch action in a room has the
+primary fill. While watching a picture, the other Watch actions are secondary.
 
 ### Content Rows And Embedded Actions
 
@@ -976,6 +977,7 @@ warning triangle.
 | Meaning / 含义 | Symbols | Use and boundary |
 | --- | --- | --- |
 | Participants and room / 人与房间 | `users`, `couch`, `door` | People, shared room, room entry. Use the shared pawn for a person and `HostMark` for Host authority. |
+| Leave a private room / 退出房间 | `signOut` | An outward arrow with the full action label. Leaving ends the person's room access across sessions. The door alone ends a voice call. |
 | Create / 创建 | `plus` | Create the named object. |
 | Delete and remove / 删除与移除 | `trash` | Delete or remove a stored object, local copy or granted access. The label and confirmation name the affected object and scope. |
 | Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface, a pending request or a notice. Stopping one's own viewing uses the crossed eye; ending a share for others uses Stop. |
@@ -1143,13 +1145,13 @@ App, website and documentation use the shared surface palette in
 `src/client/ui/palette.css`: a fresh pale canvas, warm white paper, blue-grey dark
 surfaces and clear text contrast. Source selection follows the same theme.
 Green is reserved for cast identity and semantic state, not the general canvas
-or hover fill. Both themes use a quiet ink-tinted selection fill with their own
-text colour and an accent outline; dark mode retains navy surfaces.
-Primary actions such as starting a share, joining and confirming retain their
+or hover fill. Both themes use a quiet blue selection fill, readable text
+and a blue outline. Dark mode retains navy surfaces.
+Primary actions such as starting a share, entering a room and confirming retain their
 blue fill and white foreground in both themes, so theme selection does not erase
 their identity. The active remote-input outline uses that same fixed blue;
 suspended input uses the muted state. Use the shared foreground/background pairs
-for both themes.
+for both themes. Joining voice stays secondary to a first share.
 Selected choices and open controls, including sliding segments and language shortcuts, use the
 shared `--control-selected` / `--control-selected-ink` pair and accent outline.
 An open menu highlights its actual opener while preserving the selected value.

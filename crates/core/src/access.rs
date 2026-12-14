@@ -185,6 +185,9 @@ impl RoomState {
     pub fn reads(&self, user: Uuid) -> bool {
         self.access == RoomAccess::Public || self.manages(user) || self.grants.contains(&user)
     }
+    pub(crate) fn can_leave(&self, user: Uuid) -> bool {
+        self.access == RoomAccess::Private && !self.manages(user) && self.grants.contains(&user)
+    }
     /// The site names its owner with each input; the room keeps no copy.
     pub fn moderates(&self, user: Uuid, site_owner: Uuid) -> bool {
         self.reads(user) && (self.manages(user) || user == site_owner)
@@ -195,6 +198,7 @@ impl RoomState {
             (Permission::Read, self.reads(user)),
             (Permission::Manage, self.manages(user)),
             (Permission::Moderate, self.moderates(user, site_owner)),
+            (Permission::Leave, self.can_leave(user)),
         ])
     }
 

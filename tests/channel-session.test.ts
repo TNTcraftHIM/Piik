@@ -1814,6 +1814,49 @@ test("late room admission preserves a newer invitation fragment", async () => {
   } finally { session.close(); }
 });
 
+test.each(["reply", "state", "replacement", "reconnect"] as const)("retire only the admitted invitation on access loss (%s first)", async order => {
+  const retired = vi.fn();
+  const { session, socket } = await setup(1000, false, "room=first&invite=old", true, undefined, "throws",
+    class extends ChannelSession { constructor() { super(undefined, retired); } });
+  try {
+    const state = session.getSnapshot().state!;
+    const room = { ...state.channel.rooms[0], access: "private", creatorId: "friend", can: ["read"] };
+    const update = (rooms: unknown[]) => socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, rooms } } });
+    update([room]);
+    const entry = socket.sent.find(command => command.type === "enter_room")!;
+    socket.receive({ type: "reply", requestId: entry.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has("enter:first")).toBe(false));
+    update([{ ...room, available: false, reading: false }]);
+    expect(retired).not.toHaveBeenCalled();
+    update([room]);
+    if (order === "reconnect") {
+      socket.close();
+      session.reconnect();
+      const next = ChannelSocket.current;
+      await next.onopen?.();
+      next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint",
+        state: { ...state, channel: { ...state.channel, rooms: [] } } });
+      expect(next.sent.some(command => command.type === "enter_room")).toBe(false);
+      expect(location.hash).toBe("#room=first");
+    } else if (order === "replacement") {
+      location.hash = "room=first&invite=new";
+      update([]);
+      expect(location.hash).toBe("#room=first&invite=new");
+    } else {
+      const leaving = session.revokeRoomAccess("first", "self");
+      const revoke = socket.sent.find(command => command.type === "revoke_room_access")!;
+      if (order === "state") update([]);
+      socket.receive({ type: "reply", requestId: revoke.requestId, result: { type: "done" } });
+      await leaving;
+      expect(location.hash).toBe("#room=first");
+      if (order === "reply") update([]);
+      await session.acceptInvitation();
+      expect(socket.sent.filter(command => command.type === "enter_room")).toHaveLength(1);
+    }
+    expect(retired).toHaveBeenCalledExactlyOnceWith("first", "old");
+  } finally { session.close(); }
+});
+
 test("room admission succeeds when History rejects invitation cleanup", async () => {
   const { session, socket } = await setup(1000, false, "");
   vi.mocked(history.replaceState).mockImplementation(() => { throw new DOMException("History unavailable", "SecurityError"); });

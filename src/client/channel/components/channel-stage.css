@@ -145,6 +145,7 @@
 }
 
 .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-dense-size); --button-padding: 0; min-width: var(--button-size); height: var(--button-size); gap: 2px; }
+.c3-monitor-source-row .lr-btn:has(> .lr-cap):not(:where([popover] *)) { --button-padding: 8px; gap: 6px; }
 @media (pointer: coarse) {
   .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-compact-size); }
 }

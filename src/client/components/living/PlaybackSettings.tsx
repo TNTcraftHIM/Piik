@@ -22,6 +22,7 @@ export interface PlaybackSettingsProps {
     onChange(target: number | null): void;
   };
   preview?: {
+    playback?: ReactNode;
     autoPause: boolean;
     onChange: (enabled: boolean) => void;
   };
@@ -74,12 +75,13 @@ export function PlaybackSettingsHeading({ onClose }: { onClose(): void }) {
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, preview, remoteTouch, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
+export function PlaybackSettings({ picture, preview, remoteTouch, buffering, overlaySettings, reconnect, onOpenConnections }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
+  onOpenConnections?(): void;
   picture?: PlaybackSettingsProps;
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t } = useCopy();
-  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect].filter(Boolean).length;
+  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect || onOpenConnections].filter(Boolean).length;
   return <div className={`lr-viewer-settings${detailedSections <= 1 ? " is-single" : ""}`}>
     {picture && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
       <div className="lr-viewer-settings-heading">
@@ -91,6 +93,7 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("host.preview")}</span></h3>
       </div>
+      {preview.playback}
       <RowGroup><SwitchItem checked={preview.autoPause} onChange={preview.onChange}
         label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} /></RowGroup>
       <p>{t("host.previewAutoPauseHint")}</p>
@@ -111,11 +114,12 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
       {buffering.status === "failed" && <Pill icon="alert" tone="bad" label={t("playback.bufferFailed")} comic="settings-failed" />}
     </section>}
     {remoteTouch && <RemoteTouchSettings {...remoteTouch} />}
-    {reconnect && <section aria-label={t("playback.connection")}>
+    {(reconnect || onOpenConnections) && <section aria-label={t("playback.connection")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="branch" size={17} /><span>{t("playback.connection")}</span></h3>
         {reconnect}
       </div>
+      {onOpenConnections && <Btn icon="gauge" size="dense" quiet title="host.details" cap="host.details" onClick={onOpenConnections} />}
     </section>}
     {overlaySettings && <section aria-label={t("playback.overlay")}>
       <div className="lr-viewer-settings-heading">

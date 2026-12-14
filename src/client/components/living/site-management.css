@@ -19,6 +19,8 @@
 .lr-site-detail-heading > div { min-width: 0; display: grid; gap: 5px; }
 .lr-site-detail-heading h3 { line-height: 1.5; }
 .lr-site-section { display: grid; gap: 8px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); }
+.lr-site-section > .lr-switch-item { flex-direction: row-reverse; justify-content: space-between; min-width: 0; }
+.lr-site-section > .lr-switch-item > label { white-space: normal; overflow-wrap: anywhere; }
 .lr-site-section h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
 .lr-site-section p, .lr-site-empty { font-size: 12px; line-height: 1.65; }
 .lr-site-form { display: grid; gap: 12px; padding-top: 12px; }

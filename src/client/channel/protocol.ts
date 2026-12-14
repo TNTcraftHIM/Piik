@@ -33,8 +33,8 @@ export const userSummarySchema = z.object({
 export const userSchema = userSummarySchema.extend({ avatar: identityImageSchema.nullable() });
 export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
-/** What an authority lets this viewer ask for: a room's writer for the first three, the site for the rest. */
-export type Permission = "read" | "manage" | "moderate" | "remove" | "create_room" | "manage_site";
+/** The room's writer decides reading, management, moderation and leaving. The site decides the rest. */
+export type Permission = "read" | "manage" | "moderate" | "leave" | "remove" | "create_room" | "manage_site";
 // The set is open: a name this page does not know matches no control.
 const permissionsSchema = z.array(shortWireKey).default([]);
 export function can(subject: { can: readonly string[] } | null | undefined, permission: Permission): boolean {

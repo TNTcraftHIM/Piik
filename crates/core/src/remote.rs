@@ -1005,6 +1005,18 @@ impl RemoteRoom {
             .filter(|(a, b)| sessions.contains(a) && sessions.contains(b))
             .collect();
         let binding = self.binding.as_mut().ok_or("room_host_offline")?;
+        // Only a request that can revoke access may suspend reads while the writer
+        // commits it. Repeating an exit after losing access must not stall other readers.
+        if let HostAction::Revoke { context, target } = &action {
+            let actor = endpoints[&context.session_id].member.user_id;
+            if actor != self.summary.creator_id
+                && (actor != target.user_id || !self.projection.as_ref()
+                    .and_then(|p| p.views.get(&context.session_id))
+                    .is_some_and(|view| view.can.contains(&Permission::Leave)))
+            {
+                return Err("forbidden");
+            }
+        }
         binding.failed_pairs.retain(|(first, second), _| {
             endpoints.contains_key(first) && endpoints.contains_key(second)
         });
@@ -1043,8 +1055,8 @@ impl RemoteRoom {
         };
         binding.revision += 1;
         match &action {
-            HostAction::Revoke { context, .. }
-            | HostAction::Command {
+            HostAction::Revoke { .. } => binding.read_floor = binding.revision,
+            HostAction::Command {
                 context,
                 command: crate::wire::Command::UpdateRoom { access: Some(RoomAccess::Private), .. },
             } if endpoints[&context.session_id].member.user_id == self.summary.creator_id => {

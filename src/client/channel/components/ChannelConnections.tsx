@@ -211,7 +211,8 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
   </>;
 }, (prev, next) => !prev.active && !next.active && prev.roomId === next.roomId);
 
-export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: {
+export function ChannelConnections({ channel, roomId, triggerHome, triggerId, sidebar }: {
+  sidebar?: { active: boolean; close(): void };
   channel: ChannelController; roomId: string; triggerHome?: HTMLElement | null; triggerId?: string;
 }) {
   const { t } = useCopy();
@@ -219,6 +220,15 @@ export function ChannelConnections({ channel, roomId, triggerHome, triggerId }: 
   const [open, setOpen] = useState(false);
   const roomName = channel.state?.channel.rooms.find(room => room.id === roomId)?.name;
   const title = roomName ? t("connection.roomDetails", { room: roomName }) : t("host.details");
+  if (sidebar) return <aside id="c3-connections-panel" className="c3-connections-panel" aria-label={title} inert={!sidebar.active}
+    onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); sidebar.close(); }
+    }}>
+    <header><h2>{t("host.details")}</h2><Btn icon="x" size="compact" quiet title="common.close" onClick={sidebar.close} /></header>
+    <div className="c3-connections-content">
+      {sidebar.active && <ConnectionBody channel={channel} roomId={roomId} active />}
+    </div>
+  </aside>;
   const gauge = <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
     textTooltip expanded={open} controls={id} popoverTarget={id} />;
   return <>

@@ -328,12 +328,11 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
 
 interface RoomSettingsProps {
   channel: ChannelController; room: ChannelRoom; initialTask?: RoomSettingsTask; onClose(): void; onClosedOutcome?: ClosedFormOutcome;
-  onDelete(deleteData: boolean): Promise<void>; deleteError?: string | null; deleting?: boolean;
+  onDelete(deleteData: boolean): Promise<void>; onLeave?(): Promise<void>; removalError?: string | null; removing?: boolean;
 }
 /** One dialog instance manages the requested room independently of room navigation. */
-export function ChannelRoomSettingsDialog({ channel, room, initialTask, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
-  return <RoomSettings key={room.id} channel={channel} room={room} initialTask={initialTask} onClose={onClose}
-    onDelete={onDelete} deleteError={deleteError} deleting={deleting} onClosedOutcome={onClosedOutcome} />;
+export function ChannelRoomSettingsDialog(props: RoomSettingsProps) {
+  return <RoomSettings key={props.room.id} {...props} />;
 }
 type RoomSettingsTask = "room" | "relay" | "data";
 
@@ -410,7 +409,7 @@ function NativeRoomOpenNotice({ channel, roomId, operator, serverHosted = false 
   </div>;
 }
 
-function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteError, deleting, onClosedOutcome }: RoomSettingsProps) {
+function RoomSettings({ channel, room, initialTask, onClose, onDelete, onLeave, removalError, removing: removalPending, onClosedOutcome }: RoomSettingsProps) {
   const { t, lang } = useCopy();
   const id = useId();
   const { error, run } = useSettingsAction();
@@ -454,7 +453,8 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteErr
   const removing = channel.pending.has(`delete:${room.id}`);
   const purging = channel.pending.has(`clear-history:${room.id}`);
   const clearingCache = channel.pending.has(`clear-local-cache:${room.id}`);
-  const working = busy || removing;
+  const leaving = !!channel.self && channel.pending.has(`revoke:${room.id}:${channel.self.id}`);
+  const working = busy || removing || leaving;
   const members = room.members?.filter(userId => userId !== room.creatorId) ?? [];
   const [membersError, setMembersError] = useState(false);
   useEffect(() => {
@@ -511,6 +511,12 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteErr
   // One task is not a choice: its panel stands alone, without a tab strip.
   const panel = (value: RoomSettingsTask) => tasks.length > 1 ? { role: "tabpanel", "aria-labelledby": `${id}-${value}-tab` } : {};
   const formTab = selected === "room" || selected === "relay";
+  const leave = onLeave && room.available && can(room, "leave") && <section className="c3-room-removal">
+    <ChannelInlineConfirm icon="signOut" label={t("room.action.leave")}
+      question={t("room.settings.confirmLeave", { name: room.name })}
+      busy={leaving} disabled={!connected || working || removalPending || purging || clearingCache}
+      onConfirm={() => { void onLeave(); }} />
+  </section>;
   return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} compact error={error} onClose={formResult.close}>
     <div className="c3-settings-body">
       {tasks.length > 1 && <ChannelSettingsTabs<RoomSettingsTask> id={id} label={t("room.settings.title")} tasks={tasks} selected={selected ?? "room"} onSelect={setTask} />}
@@ -539,13 +545,13 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteErr
               channel={channel} room={room} userId={userId} disabled={!available || working} />)}
             {membersError && <p role="status">{t("room.settings.profilesFailed")}</p>}
           </details>}
+          {selected === "room" && leave}
           {removable && <section className="c3-room-removal">
             {selected === "room" && <ChannelInlineConfirm key={deleteQuestion}
               label={t(deleteData ? "room.action.delete" : "room.action.remove")}
               question={t(deleteQuestion, { name: room.name })}
-              busy={removing} disabled={!connected || working || deleting}
+              busy={removing} disabled={!connected || working || removalPending}
               onConfirm={() => { void onDelete(deleteData); }} />}
-            <ChannelSettingsError error={deleteError ?? null} />
           </section>}
         </section>}
         {can(room, "read") && can(room, "manage") && <section ref={networkPanel} id={`${id}-relay`} {...panel("relay")} hidden={selected !== "relay"}>
@@ -595,6 +601,8 @@ function RoomSettings({ channel, room, initialTask, onClose, onDelete, deleteErr
             <ChannelSettingsError error={historyAction.error} />
           </section>}
         </section>}
+        {!removable && leave}
+        <ChannelSettingsError error={removalError ?? null} />
       </div>
     </div>
     {can(room, "manage") && (formTab || changed) && <ChannelSettingsActions>

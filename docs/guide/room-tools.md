@@ -153,6 +153,14 @@ Expand the room list, then open **Interface** and choose one of the following:
 
 Changing the interface keeps your shares, viewing, voice and draft. Both interfaces offer the room window and voice controls. Piik remembers your choice in this browser.
 
+## Leave a private room
+
+If you have access to a private room and aren't its owner, select **Room settings → Leave room**. This option is hidden when the room's host is offline or the channel runs an older version that doesn't support it.
+
+You lose access on every page using the same identity. If the room is hidden, it disappears from your room list. To return, use a valid invitation or the room password.
+
+The room, its history and everyone else's access stay intact. The channel owner can remove the room from the channel, and the room owner can delete it.
+
 ## Manage a room
 
 Room owners can change the room's information, access and records. Open the room list and select the settings button beside your room, or open **Access settings** from its invitation.

@@ -978,7 +978,9 @@ impl RoomRuntime {
     }
 
     pub fn revoke(&mut self, member: Member, target: Member) -> Result<(), &'static str> {
-        self.authorize(member, RoomPermission::Manage)?;
+        if member.user_id != target.user_id || !self.policy.can_leave(member.user_id) {
+            self.authorize(member, RoomPermission::Manage)?;
+        }
         if self.policy.access != RoomAccess::Private || self.policy.manages(target.user_id) {
             return Err("forbidden");
         }

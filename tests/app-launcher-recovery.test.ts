@@ -273,12 +273,26 @@ it("shows the App access consequences before revoking the selected site", async 
   } finally { await page.close(); }
 });
 
+it("identifies local channels without hiding a saved name or the address", () => {
+  const owned = "https://friends.example";
+  const html = renderToStaticMarkup(createElement(SiteManagement, {
+    bookmarks: [{ id: "friends", name: "Weekend", origin: owned }], sites: [], startupSite: "",
+    localSite: saved.siteAddress, ownedSites: [owned], busy: false,
+    async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, async onStartup() {}, onOpen() {},
+  }));
+  expect(html).toContain("<strong>Local channel</strong>");
+  expect(html).toContain("<strong>Weekend</strong>");
+  expect(html).toContain('dir="ltr">' + saved.siteAddress + '</span>');
+  expect(html).toContain('dir="ltr">' + owned + '</span>');
+  expect(html).not.toContain('aria-hidden="true">1</span>');
+});
+
 it.each(["local", "link"] as const)("names the owned startup site and saved %s mode", mode => {
 const html = renderToStaticMarkup(createElement(SiteManagement, {
   bookmarks: [], sites: saved.sites, startupSite: "", ownedStartup: mode, ownedSites: [], busy: false,
   async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, async onStartup() {}, onOpen() {},
 }));
-expect(html).toContain("Open my channel when App starts");
+expect(html).toContain("Open the local channel when App starts");
 expect(html).toMatch(mode === "local" ? /Local network|局域网使用/ : /Public address|公网地址/);
 expect(html).toContain('role="switch" aria-checked="true"');
 });

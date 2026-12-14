@@ -291,7 +291,7 @@
 [data-layout="living"] .c3-room-heading {
   grid-area: 1 / 2;
   display: flex;
-  container-type: inline-size;
+  container: room-heading / inline-size;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -300,11 +300,16 @@
   padding-block: 0;
   padding-inline: 8px 0;
 }
-[data-layout="living"] .c3-room-name { flex: 1 1 auto; max-inline-size: 100%; gap: 8px; }
+[data-layout="living"] .c3-room-name { flex: 1 1 8ch; max-inline-size: 100%; gap: 8px; }
 [data-layout="living"] .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
 [data-layout="living"] .c3-room-toolbar,
 [data-layout="living"] .c3-room-tools { max-width: 100%; gap: 0; }
 [data-layout="living"] .c3-room-tools { flex-wrap: wrap; justify-content: flex-end; }
+.c3-room-invitation-entry > :not([popover]) .lr-cap { display: none; }
+@container room-heading (min-width: 36rem) {
+  .c3-room-invitation-entry > :not([popover]) .lr-cap,
+  .c3-room-tools :is(#c3-chat-trigger, #c3-people-trigger, #c3-connections-in-header-trigger) .lr-cap { display: inline; }
+}
 .c3-living-stage-view:empty { display: none; }
 
 [data-layout="living"] .c3-pane-navigation {
@@ -359,7 +364,7 @@
 [data-layout="living"] .c3-workspace:not(.has-screens) > .c3-monitor { flex: none; }
 [data-layout="living"] .c3-workspace .c3-conversation { flex: 1; }
 .c3-shell[data-layout="living"] > .c3-room-presence { grid-area: couch; position: relative; padding: 10px var(--room-inset) 14px; }
-[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel) {
+[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) {
   grid-area: side;
   border-inline-start: 1px solid var(--line);
   background: var(--surface-room-aside);
@@ -511,7 +516,7 @@
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px 12px; }
-[data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel) { border-inline-start: 0; }
+[data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
 [data-layout="living"][data-sidebars="phone"] > .c3-chat-panel { border-block-start: 1px solid var(--line); }
 /* In a bar the room is named by the heading above; my area in the dock names it, being apart from it. */
@@ -575,16 +580,17 @@
 }
 
 /* Side panels leave grid sizing at once and travel over the settled room. */
-.c3-shell[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel) {
+.c3-shell[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) {
   translate: 0;
   transition: translate var(--workspace-pane-motion), display var(--motion-surface) allow-discrete;
 }
-.c3-shell[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel) { z-index: 2; }
-.c3-shell[data-layout="living"]:not([data-sidebars="phone"]) > :is(.c3-chat-panel, .c3-people-panel) {
+.c3-shell[data-layout="living"] > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) { z-index: 2; }
+.c3-shell[data-layout="living"]:not([data-sidebars="phone"]) > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) {
   width: var(--room-companion);
   justify-self: end;
 }
 .c3-shell[data-layout="living"]:not([data-main-chat], [data-companion="chat"]) > .c3-chat-panel,
+.c3-shell[data-layout="living"]:not([data-companion="connections"]) > .c3-connections-panel,
 .c3-shell[data-layout="living"]:not([data-companion="people"]) > .c3-people-panel {
   position: absolute;
   grid-area: 2 / 1 / -1 / -1;
@@ -617,7 +623,7 @@
 [data-layout="living"][data-main-chat] .c3-chat-panel .c3-composer { margin-block: 0; padding-block: 10px; }
 @starting-style {
   .c3-shell[data-layout="living"]:not([data-main-chat]) > .c3-chat-panel,
-  .c3-shell[data-layout="living"] > .c3-people-panel { translate: 100% 0; }
+  .c3-shell[data-layout="living"] > :is(.c3-people-panel, .c3-connections-panel) { translate: 100% 0; }
   .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-main-chat]) > .c3-chat-panel { translate: 0 100%; }
 }
 
