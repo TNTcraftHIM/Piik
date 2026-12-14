@@ -435,6 +435,15 @@ export function CaptureSourcePicker({
           {(moreSourceOptions || split && soundSwitch) && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-options`}>
             <small id={`${pickerId}-options`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small>
             {split && soundSwitch}
+            {/* What the sound is taken from stays with the sound switch. */}
+            {(outputs !== undefined || showExclusion) && (
+              <div className="lr-source-devices">
+                {outputs !== undefined && <RenderEndpointSelect onRefresh={onRefresh} devices={outputs}
+                  value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
+                {showExclusion && <AudioExclusionSelect sources={canExcludeAudio ? applications : []}
+                  value={excludeAudio} disabled={selectionDisabled} onChange={setExcludeAudio} />}
+              </div>
+            )}
             {supportsCaptureBorder ? (
               <div className="lr-source-picker-option">
                 <span aria-hidden="true"><Glyph name="window" size={19} /></span>
@@ -447,14 +456,6 @@ export function CaptureSourcePicker({
               <Glyph name="mouse" size={19} />
               <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions?.({ showCursor: value }); }} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
             </div>}
-            {(outputs !== undefined || showExclusion) && (
-              <div className="lr-source-devices">
-                {outputs !== undefined && <RenderEndpointSelect onRefresh={onRefresh} devices={outputs}
-                  value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
-                {showExclusion && <AudioExclusionSelect sources={canExcludeAudio ? applications : []}
-                  value={excludeAudio} disabled={selectionDisabled} onChange={setExcludeAudio} />}
-              </div>
-            )}
           </div>}
           {/* The sharing settings mount when they are shown, as they did behind a disclosure. */}
           {optionsShown && settingsOffered && settings}

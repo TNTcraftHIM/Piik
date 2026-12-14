@@ -1311,6 +1311,8 @@ export const ja = {
   "voice.participant": "参加者",
   "voice.noise.enhanced": "マイクの強化ノイズ抑制",
   "voice.noise.enhancedHint": "声をモノラルで処理します。ブラウザーのエコー除去は維持されます。オフにすると元の処理に戻ります。",
+  "voice.noise.needsProcessing": "強化ノイズ抑制を使うには「{name}」をオンにしてください。",
+  "voice.noise.unavailable": "このブラウザーは強化ノイズ抑制に対応していません。",
   "voice.noise.unsupported": "このブラウザーでは強化ノイズ抑制を利用できません。オフにして既定の処理を使い、必要に応じて通話に参加し直してください。",
   "voice.noise.failed": "強化ノイズ抑制が停止しました。オフにしてから、通話に参加し直してください。",
   "voice.microphoneInactive": "マイクはオフ",

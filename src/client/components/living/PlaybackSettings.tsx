@@ -97,22 +97,20 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
         {preview.playback && <SwitchItem label={t("host.showPreview")} checked={preview.playback.enabled}
           disabled={preview.playback.disabled} onChange={preview.playback.toggle} />}
         <SwitchItem checked={preview.autoPause} onChange={preview.onChange}
-          label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} />
+          label={t("host.previewAutoPause")} description={t("host.previewAutoPauseHint")} />
       </RowGroup>
-      <p>{t("host.previewAutoPauseHint")}</p>
     </section>}
     {buffering && <section aria-label={t("playback.buffering")}>
       <div className="lr-viewer-settings-heading"><h3><Glyph name="clock" size={17} /><Cap k="playback.buffering" /></h3></div>
       <RowGroup><SwitchItem checked={buffering.target !== null} onChange={enabled => buffering.onChange(enabled ? INITIAL_PLAYBACK_BUFFER_TARGET_MS : null)}
         disabled={buffering.status === "unsupported" && buffering.target === null}
-         label={t("playback.increaseBuffer")} /></RowGroup>
+         label={t("playback.increaseBuffer")} description={t("playback.bufferHint")} /></RowGroup>
       {buffering.target !== null && <NumberControl value={buffering.target} min={0} max={SCREEN_BUFFER_TARGET_MAX_MS} step={1} unit="ms"
         name="screen-buffer-target" label={t("playback.bufferTarget")} disabled={buffering.status === "unsupported"}
         onChange={buffering.onChange} className="lr-door-group">{input => <div className="lr-quality-heading">
           <FieldCap k="playback.bufferTarget" />
           {input}
         </div>}</NumberControl>}
-      <p>{t("playback.bufferHint")}</p>
       {buffering.status === "unsupported" && <Pill icon="alert" label={t("playback.bufferUnsupported")} comic="warning" />}
       {buffering.status === "failed" && <Pill icon="alert" tone="bad" label={t("playback.bufferFailed")} comic="settings-failed" />}
     </section>}

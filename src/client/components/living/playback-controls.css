@@ -52,7 +52,8 @@
 .lr-playback-settings .lr-playback-picture-options .lr-cap { white-space: normal; overflow-wrap: anywhere; }
 .lr-playback-settings .lr-playback-picture-options .lr-btn:hover { background: var(--control-edge); }
 .lr-viewer-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-dense-size); margin-bottom: 12px; }
-.lr-viewer-settings h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; font-weight: 650; }
+/* A card's group title is quieter than the option names under it, as in the share options. */
+.lr-viewer-settings h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-viewer-settings-heading .lr-btn { width: auto; }
 /* The titled card's header: body-role title and close at the 16 px inset with no rule, 16 px above the first group. */
 .lr-playback-settings-heading { position: sticky; top: calc(-1 * var(--floating-inset)); z-index: 1; margin: calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)) 6px; padding: var(--floating-inset) var(--floating-inset) 4px; background: var(--surface-floating); }
@@ -63,8 +64,8 @@
 .lr-viewer-settings .lr-row-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lr-viewer-settings .lr-row-group > * { min-width: 0; }
 .lr-viewer-settings .lr-row-group:has(.lr-switch-item) { display: flex; align-items: center; }
-.lr-viewer-settings .lr-switch-item .lr-cap { white-space: normal; line-height: 1.4; }
-.lr-viewer-settings p { color: var(--muted); font-size: 11px; line-height: 1.6; margin: 10px 0 0; }
+.lr-viewer-settings .lr-switch-item .lr-cap { white-space: normal; }
+.lr-viewer-settings p { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 10px 0 0; text-wrap: balance; }
 .lr-playback-menu .lr-comic-tip-wrap { display: block; }
 @container media-stage (max-width: 440px) {
   .lr-tv-screen > .lr-tv-overlay.has-comic { gap: 4px; padding: 6px; }

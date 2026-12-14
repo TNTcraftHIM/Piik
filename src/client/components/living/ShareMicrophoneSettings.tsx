@@ -16,9 +16,8 @@ export function ShareMicrophoneSettings({ available, enabled, disabled, busy, ca
   const { t } = useCopy();
   return <div className="lr-door-group lr-audio-settings">
     <SwitchItem checked={enabled} label={t("host.commentary.include")}
-      note={t(!available ? "host.commentary.unavailable" : "host.commentary.description")}
+      description={t(!available ? "host.commentary.unavailable" : "host.commentary.description")}
       disabled={!available || (disabled || busy) && !(enabled && canDisable)} onChange={onEnabled} />
-    <small>{t(!available ? "host.commentary.unavailable" : "host.commentary.description")}</small>
     {enabled && roomMicrophone ? <small role="status">
       {t("host.commentary.duplicate")}
     </small> : null}

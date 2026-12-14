@@ -7,13 +7,13 @@
 .c3-identity-picker { min-width: 0; margin: 0; padding: 0; border: 0; }
 .c3-identity-appearance { min-width: 0; }
 .c3-identity-appearance[open] > .c3-identity-picker { margin-top: 10px; }
-.c3-identity-picker legend { padding: 0; margin-bottom: 10px; font-size: 13px; }
+.c3-identity-picker legend { padding: 0; margin-bottom: 10px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-identity-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .c3-identity-options .lr-chip { width: 100%; min-width: 0; padding: 8px 3px; flex-direction: column; gap: 4px; justify-content: center; }
 .c3-identity-options .lr-chip > span { font-size: 11px; line-height: 1.25; white-space: nowrap; }
 .c3-identity-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .c3-identity-upload-actions { display: contents; }
-.c3-identity-picker > .c3-room-picture-label { margin: 12px 0 0; font-size: 13px; color: inherit; }
+.c3-identity-picker > .c3-room-picture-label { margin: 12px 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); color: inherit; }
 .c3-identity-error { margin: 5px 0 0; color: var(--danger-ink); font-size: 11px; }
 .c3-identity-image-preview { flex: none; width: 88px; height: 88px; object-fit: cover; }
 /* The stage clips its picture, so an automatic row would shrink beneath it: rows keep their content and the panel scrolls.

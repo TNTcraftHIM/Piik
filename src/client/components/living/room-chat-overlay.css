@@ -21,7 +21,7 @@
 .lr-chat-overlay-settings { display: grid; gap: 12px; }
 .lr-chat-color-setting { display: flex; align-items: center; gap: 8px; }
 .lr-chat-setting { min-width: 0; }
-.lr-chat-setting > label { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 28px; font-size: 13px; }
+.lr-chat-setting > label { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 28px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-chat-setting input[type="range"] { width: 100%; min-height: 40px; margin: 0; cursor: pointer; }
 /* The hints keep the caption role in the player's menu and in the speaking overlay's card alike. */
 .lr-chat-overlay-settings p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }

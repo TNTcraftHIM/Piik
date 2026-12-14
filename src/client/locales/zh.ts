@@ -1334,6 +1334,8 @@ export const zh = {
   "voice.bitrateHint": "全房语音上限 {min}–{max} kbps，随网络自适应",
   "voice.noise.enhanced": "增强麦克风降噪",
   "voice.noise.enhancedHint": "将人声合为单声道处理，并保留浏览器回声消除；关闭后恢复原处理。",
+  "voice.noise.needsProcessing": "开启「{name}」后，增强降噪才会生效。",
+  "voice.noise.unavailable": "当前浏览器不支持增强降噪。",
   "voice.noise.unsupported": "当前浏览器无法启用增强降噪。请关闭此选项使用默认处理；若加入失败，再重新加入语音。",
   "voice.noise.failed": "增强降噪已停止。关闭此选项后重新加入语音。",
   "voice.mode.failed": "此浏览器无法使用按键说话和语音激活，请改用开放麦克风。",

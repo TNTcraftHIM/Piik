@@ -603,7 +603,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   grid-template-rows: subgrid;
   padding: 0;
 }
-.lr-source-devices .lr-capture-device label { min-height: 18px; }
 .lr-source-devices .is-help-only .lr-btn { --button-size: var(--control-compact-size); }
 .lr-source-picker-option > .lr-switch-item { flex: 1; flex-direction: row-reverse; justify-content: space-between; min-width: 0; }
 .lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc(var(--control-dense-size) + 6px); }
@@ -1098,8 +1097,12 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-door-group { display: grid; gap: 10px; }
 .lr-door-glyph { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 .lr-switch-item { display: inline-flex; align-items: center; gap: 9px; }
-.lr-switch-item > label { cursor: pointer; user-select: none; }
-.lr-switch-item:has(.lr-switch:is(:disabled, [aria-disabled="true"])) > label { cursor: default; }
+.lr-switch-item label { cursor: pointer; user-select: none; }
+.lr-switch-copy { min-width: 0; }
+.lr-switch-copy > small, .lr-switch-copy > .lr-comic-tip-wrap { display: block; margin-block-start: 4px; }
+.lr-switch-copy > .lr-comic-tip-wrap > small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lr-switch-copy small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+.lr-switch-item:has(.lr-switch:is(:disabled, [aria-disabled="true"])) label { cursor: default; }
 
 /* ---------- join / access ---------- */
 
@@ -1480,14 +1483,15 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-audio-settings .lr-capture-device { padding: 0; }
 .lr-source-audio-settings .lr-capture-device { padding: 0; }
 .lr-audio-exclusion-select label { display: flex; align-items: center; gap: 6px; cursor: default; }
-.lr-audio-settings > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); }
+.lr-audio-settings > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); color: var(--ink); }
 .lr-audio-settings > .lr-comic-tip-wrap { display: flex; width: 100%; }
 .lr-audio-settings input { width: 100%; min-width: 32px; height: 36px; margin: 0; padding: 0; accent-color: var(--action); cursor: pointer; }
 .lr-audio-settings input:disabled { cursor: default; }
 .lr-audio-settings output, .lr-volume-value { min-width: 4ch; font-variant-numeric: tabular-nums; text-align: right; }
 .lr-audio-settings .lr-switch-item .lr-cap { white-space: normal; }
 .lr-capture-device { display: grid; gap: 6px; min-width: 0; padding: 4px 10px 10px; }
-.lr-capture-device label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 0; color: var(--muted); }
+/* A field's name is an option name, like the name of the switch beside it. */
+.lr-capture-device label { display: inline-flex; align-items: center; gap: 6px; padding: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); color: var(--ink); }
 .lr-capture-device-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
 :is(.lr-select, .lr-capture-device select) {
   flex: 1; width: 100%; cursor: pointer;
@@ -1495,7 +1499,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 :is(.lr-select, .lr-capture-device select):is(:hover, :focus-visible):not(:disabled) { background: var(--control-hover); border-color: var(--ink); }
 :is(.lr-select, .lr-capture-device select):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 :is(.lr-select, .lr-capture-device select):disabled { opacity: .55; cursor: default; }
-.lr-capture-device small, .lr-audio-settings > small { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.lr-capture-device small, .lr-audio-settings > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: balance; }
 .lr-source-picker-body > .lr-capture-device { margin-bottom: 10px; }
 @media (max-width: 360px) {
   .lr-top { column-gap: 4px; padding-inline: 10px; }

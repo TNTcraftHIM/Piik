@@ -1336,6 +1336,8 @@ export const en: Record<CopyKey, string> = {
   "voice.bitrateHint": "Room voice cap ({min}–{max} kbps), adapts live",
   "voice.noise.enhanced": "Enhanced microphone noise reduction",
   "voice.noise.enhancedHint": "Processes speech as mono. Keeps browser echo cancellation; turn off to restore your original processing.",
+  "voice.noise.needsProcessing": "Enhanced noise reduction needs “{name}” turned on.",
+  "voice.noise.unavailable": "This browser doesn’t support enhanced noise reduction.",
   "voice.noise.unsupported": "Enhanced noise reduction is unavailable in this browser. Turn it off to use default processing, then rejoin voice if needed.",
   "voice.noise.failed": "Enhanced noise reduction stopped. Turn it off, then join voice again.",
   "voice.mode.failed": "Push to talk and voice activation aren’t working in this browser. Choose open microphone to talk.",

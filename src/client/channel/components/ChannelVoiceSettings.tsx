@@ -23,7 +23,13 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active
   const id = useId();
   const busy = channel.voiceBusy();
   const enabled = channel.state?.publications.some(publication => publication.kind === "voice" && publication.sessionId === channel.sessionId) ?? false;
+  const enhanced = Boolean(channel.voiceInput.strongerSuppression);
   const supportsEnhanced = supportsStrongerSuppression();
+  const enhancedHint = !supportsEnhanced
+    ? t(enhanced ? "voice.noise.unsupported" : "voice.noise.unavailable")
+    : !channel.voiceInput.voiceProcessing
+      ? t("voice.noise.needsProcessing", { name: t("host.microphone.voiceProcessing") })
+      : t("voice.noise.enhancedHint");
   const { error, run } = useSettingsAction(true, channel.configureVoiceInput);
   const configure = (settings: Parameters<ChannelController["configureVoiceInput"]>[0]) => {
     void run(() => channel.configureVoiceInput(settings, false));
@@ -39,13 +45,11 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active
         volume={channel.voiceInput.volume} onVolume={channel.setInputVolume}
         voiceProcessing={channel.voiceInput.voiceProcessing} onVoiceProcessing={voiceProcessing => configure({ voiceProcessing })} />
       <div className="lr-door-group lr-audio-settings">
-        <SwitchItem checked={Boolean(channel.voiceInput.strongerSuppression)}
+        <SwitchItem checked={enhanced}
           onChange={strongerSuppression => configure({ strongerSuppression })}
-          disabled={!available || busy || !channel.voiceInput.strongerSuppression && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
-          label={t("voice.noise.enhanced")} note={t("voice.noise.enhancedHint")} />
-        <small>{t("voice.noise.enhancedHint")}</small>
+          disabled={!available || busy || !enhanced && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
+          label={t("voice.noise.enhanced")} description={enhancedHint} />
       </div>
-      {!supportsEnhanced && <p role="status">{t("voice.noise.unsupported")}</p>}
       <ChannelSettingsError error={error} />
     </section>
     <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />

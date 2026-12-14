@@ -1311,6 +1311,8 @@ export const zhHant = {
   "voice.participant": "參與者",
   "voice.noise.enhanced": "增強麥克風降噪",
   "voice.noise.enhancedHint": "將人聲合併為單聲道處理，並保留瀏覽器的回聲消除；關閉後恢復原本的處理。",
+  "voice.noise.needsProcessing": "開啟「{name}」後，增強降噪才會生效。",
+  "voice.noise.unavailable": "目前的瀏覽器不支援增強降噪。",
   "voice.noise.unsupported": "目前的瀏覽器無法啟用增強降噪。請關閉此選項以使用預設處理，必要時再重新加入語音。",
   "voice.noise.failed": "增強降噪已停止。請關閉此選項，再重新加入語音。",
   "voice.microphoneInactive": "麥克風已關閉",

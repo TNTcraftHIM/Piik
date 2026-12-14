@@ -1316,6 +1316,8 @@ export const ko = {
   "voice.participant": "참여자",
   "voice.noise.enhanced": "강화된 마이크 소음 감소",
   "voice.noise.enhancedHint": "말소리를 모노로 처리해요. 브라우저의 에코 감소는 그대로 유지돼요. 끄면 원래 처리 방식으로 돌아가요.",
+  "voice.noise.needsProcessing": "강화된 소음 감소를 사용하려면 ‘{name}’ 옵션을 켜세요.",
+  "voice.noise.unavailable": "이 브라우저는 강화된 소음 감소를 지원하지 않아요.",
   "voice.noise.unsupported": "이 브라우저에서는 강화된 소음 감소를 사용할 수 없어요. 이 옵션을 끄고 기본 처리를 사용한 뒤 필요하면 음성에 다시 참여하세요.",
   "voice.noise.failed": "강화된 소음 감소가 중지됐어요. 이 옵션을 끈 뒤 음성에 다시 참여하세요.",
   "voice.microphoneInactive": "마이크 꺼짐",

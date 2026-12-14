@@ -373,6 +373,8 @@ export function SwitchItem({
   locked,
   onChange,
   label,
+  description,
+  truncateDescription,
   note,
   hint,
   hintPlace,
@@ -383,6 +385,10 @@ export function SwitchItem({
   locked?: boolean;
   onChange: (checked: boolean) => void;
   label: string;
+  /** Supporting copy shown under the name and announced as the switch's description. */
+  description?: string;
+  /** Show a long value on one line and offer its full text on demand. */
+  truncateDescription?: boolean;
   /** Reason why this switch is disabled or locked, or extra accessible detail. */
   note?: string;
   /** Optional shared comic shown only when disabled or locked with a distinct reason. */
@@ -392,15 +398,20 @@ export function SwitchItem({
   const id = useId();
   const disabledReason = (disabled || locked) && note && note !== label ? note : undefined;
   const wrapped = Boolean(disabledReason);
-  const softDisabled = Boolean(wrapped && disabled);
-  const description = note ? `${label}\n${note}` : label;
+  // A disabled switch that explains itself stays in the Tab order, so the explanation is reached by keyboard.
+  const softDisabled = Boolean(disabled && (wrapped || description));
+  const descriptionId = `${id}-description`;
+  const caption = <label className="lr-cap" htmlFor={id}>{label}</label>;
+  const detail = <small id={descriptionId}>{description}</small>;
+  const accessibleName = note ? `${label}\n${note}` : label;
   const control = (
       <button id={id}
         type="button"
         className="lr-switch"
         role="switch"
         aria-checked={checked}
-        aria-label={description}
+        aria-label={accessibleName}
+        aria-describedby={description ? descriptionId : undefined}
         disabled={disabled && !softDisabled}
         aria-disabled={softDisabled || undefined}
         style={softDisabled ? SOFT_DISABLED_STYLE : undefined}
@@ -420,7 +431,10 @@ export function SwitchItem({
         : <Tooltip place={hintPlace} text={disabledReason}>{control}</Tooltip>
     ) : control}
     {locked ? <Glyph name="lock" size={12} /> : null}
-    <label className="lr-cap" htmlFor={id}>{label}</label>
+    {description ? <span className="lr-switch-copy">
+      {caption}
+      {truncateDescription ? <Tooltip overflow={{ text: description, selector: "small" }}>{detail}</Tooltip> : detail}
+    </span> : caption}
   </span>;
 }
 
