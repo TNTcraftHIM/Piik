@@ -177,6 +177,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   color: var(--ink);
   box-shadow: var(--control-shadow);
 }
+/* A surface focused as a whole keeps its own corners under the focus ring. */
+:is(.lr-menu, .lr-anchored-card, .lr-floating-surface):focus-visible { border-radius: var(--c3-surface-radius); }
 .lr-menu {
   position: fixed;
   inset: auto;
@@ -700,7 +702,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-app-connect-help .lr-app-connect-version { color: var(--muted); font-size: 12px; }
 .lr-app-connect-help.is-compact-status:not(.lr-phone-sheet) { width: fit-content; }
 .lr-app-connect-help.is-compact-status > p { margin: 0; overflow-wrap: anywhere; }
-.lr-app-connect-help.is-compact-status.lr-phone-sheet > p { padding-inline: 32px; }
+/* The status line shares its row with the sheet's close control. */
+.lr-app-connect-help.is-compact-status.lr-phone-sheet > p { min-height: var(--control-compact-size); padding-inline: calc(var(--control-compact-size) + 8px); }
 .lr-app-connect-help > .lr-app-connect-status {
   display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: var(--type-weight-strong);
 }
@@ -724,7 +727,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-app-connect-help.lr-phone-sheet { overflow-y: auto; --sheet-padding-bottom: 12px; }
 .lr-app-connect-help:not(.lr-phone-sheet) .lr-sheet-close { display: none; }
-.lr-phone-sheet .lr-sheet-close { position: absolute; inset: 4px 4px auto auto; }
+/* The close control's tooltip wrapper is what sits at the titled card's corner inset. */
+.lr-phone-sheet .lr-comic-tip-wrap:has(> .lr-sheet-close) { position: absolute; inset: var(--floating-inset) var(--floating-inset) auto auto; z-index: 1; }
 /* A sheet that closes on an outside tap dims what it covers, as a modal bottom sheet does. */
 [popover="auto"].lr-phone-sheet::backdrop { background: var(--modal-backdrop-surface); }
 @media (prefers-reduced-motion: reduce) { .lr-anchored-card:is(:popover-open, .\:popover-open) { animation: none; } }
