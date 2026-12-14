@@ -1812,6 +1812,7 @@ impl Transport {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
             let mut remote_media = HashMap::new();
+            let mut media_mids = Vec::new();
             let mut directions = HashMap::new();
             let mut publisher_directions = Vec::new();
             for line in &parsed.media_lines {
@@ -1820,6 +1821,7 @@ impl Transport {
                 if !line.typ.is_media() {
                     continue;
                 }
+                media_mids.push(mid);
                 if e.events.local() {
                     if direction.is_sending() {
                         remote_media.insert(mid, RemoteMedia {
@@ -1991,6 +1993,11 @@ impl Transport {
                 .collect::<Vec<_>>();
             for mid in replaced {
                 e.end_receive_track(mid);
+            }
+            for mid in media_mids {
+                if e.receive_stopped(mid) {
+                    e.retire_receive_streams(mid, &[]);
+                }
             }
             e.clocks.retain(|stream, _| {
                 remote_media
@@ -3367,6 +3374,10 @@ impl Engine {
                 else {
                     return;
                 };
+                if self.receive_stopped(mid) {
+                    self.rtc.direct_api().remove_stream_rx(ssrc);
+                    return;
+                }
                 let Some(media) = self.rtc.media(mid) else {
                     return;
                 };
@@ -3484,11 +3495,49 @@ impl Engine {
         })
     }
 
+    fn receive_stopped(&self, mid: Mid) -> bool {
+        self.rtc
+            .media(mid)
+            .is_none_or(|media| media.stopped() || media.disabled())
+    }
+
     fn end_receive_track(&mut self, mid: Mid) {
+        let mut known = Vec::new();
         if let Some(track) = self.tracks.remove(&mid) {
+            known.push(track.track.first_ssrc);
+            known.extend(track.track.encodings.lock().unwrap().keys().copied());
             let _ = track.tx.try_send(TrackEvent::End);
         }
+        if self.receive_stopped(mid) {
+            self.retire_receive_streams(mid, &known);
+        }
         self.sender_reports.retain(|_, (report_mid, _, _)| *report_mid != mid);
+    }
+
+    fn retire_receive_streams(&mut self, mid: Mid, known: &[u32]) {
+        // str0m picks TWCC's media_ssrc from its first remote receive stream.
+        // Leaving stopped sections registered lets TWCC reference an SSRC the
+        // remote peer already unregistered.
+        let rids = self
+            .rtc
+            .media(mid)
+            .map(|media| match media.rids_rx() {
+                Rids::Specific(rids) => rids.iter().copied().map(Some).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .unwrap_or_default();
+        let mut direct = self.rtc.direct_api();
+        for &ssrc in known {
+            let ssrc = ssrc.into();
+            if direct.stream_rx(&ssrc).is_some_and(|stream| stream.mid() == mid) {
+                direct.remove_stream_rx(ssrc);
+            }
+        }
+        for rid in std::iter::once(None).chain(rids) {
+            while let Some(ssrc) = direct.stream_rx_by_mid(mid, rid).map(|stream| stream.ssrc()) {
+                direct.remove_stream_rx(ssrc);
+            }
+        }
     }
 
     fn active_ingress(&self, stats: &MediaIngressStats) -> bool {
