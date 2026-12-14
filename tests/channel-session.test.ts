@@ -11816,7 +11816,7 @@ test("a Browser sharer offers a better picture only for manual AV1 or HEVC, and 
   } finally { media.reset(); session.close(); }
 });
 
-test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary cold sender startup follows its binding through %s", async outcome => {
+test.each(["progress", "unavailable", "edit", "replace", "missing baseline", "idle layer"] as const)("ordinary cold sender startup follows its binding through %s", async outcome => {
   const { session, media, state, pc } = await setupRoomMedia(true);
   const video = Object.assign(remoteTrack("video"), { getSettings: () => ({ width: 1920, height: 1080 }), applyConstraints: vi.fn(async () => {}) });
   const profile = { ...QUALITY_PROFILES["1080p30"], degradationPreference: "balanced" as const };
@@ -11832,22 +11832,32 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
     await vi.advanceTimersByTimeAsync(0);
     expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
     let count: number | undefined = 1;
-    const report = vi.fn(async () => new Map(["q", "h"].map(id => [id, { type: "outbound-rtp", kind: "video", framesEncoded: count }])));
+    let idle: number | undefined;
+    const report = vi.fn(async () => new Map(["q", "h"].map(id => [id, {
+      type: "outbound-rtp", kind: "video", framesEncoded: id === "q" ? idle ?? count : count,
+    }])));
     Object.assign(sender, { getStats: report });
     media.signal("pair", { exchangeId: "established", description: { type: "offer", sdp: "offer" } });
     await vi.advanceTimersByTimeAsync(500);
     expect(report).toHaveBeenCalledOnce();
     expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
     if (outcome === "edit") await media.configureLocal("screen", { ...profile, degradationPreference: "maintain-framerate" });
-    if (outcome === "replace") {
+    if (outcome === "replace" || outcome === "missing baseline" || outcome === "idle layer") {
+      if (outcome === "idle layer") idle = 300;
+      if (outcome === "missing baseline") report.mockRejectedValueOnce(new Error("stats unavailable at replacement"));
       media.setLocal("screen", remoteStream("next", [remoteTrack("video")]), profile);
       await vi.advanceTimersByTimeAsync(0);
       expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
-      // The replacement video source owns a fresh five-new-frames baseline from count = 1.
-      count = 5;
+      // A reused RTP stream can already have hundreds of frames from the previous track.
+      if (outcome === "missing baseline") {
+        count = 301;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      }
+      count += 4;
       await vi.advanceTimersByTimeAsync(500);
       expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
-      count = 6;
+      count++;
     }
     if (outcome === "progress") {
       // Direction renegotiation keeps the same sender, track and startup observation.
@@ -11877,7 +11887,9 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
     }
     await vi.advanceTimersByTimeAsync(2000);
     expect(sender.getParameters().degradationPreference).toBe(outcome === "edit" ? "maintain-framerate" : "balanced");
-    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "replace" ? 4 : outcome === "unavailable" ? 5 : 1);
+    expect(report).toHaveBeenCalledTimes({
+      progress: 8, unavailable: 5, edit: 1, replace: 4, "missing baseline": 5, "idle layer": 4,
+    }[outcome]);
   } finally { media.reset(); session.close(); vi.useRealTimers(); }
 });
 
