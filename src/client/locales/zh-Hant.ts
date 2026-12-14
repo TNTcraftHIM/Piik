@@ -1222,7 +1222,7 @@ export const zhHant = {
   "host.sourcePicker.chosen": "已選：{title}",
   "host.sourcePicker.switch": "切換",
   "host.sourcePicker.options": "這個來源的選項",
-  "host.sourcePicker.pictureAndSound": "畫面與聲音",
+  "host.sourcePicker.moreOptions": "更多選項",
   "host.sourcePicker.browser": "分享畫面",
   "host.sourcePicker.browserHint": "選擇螢幕、應用程式視窗或瀏覽器分頁。如果有分享音訊選項，可開啟它。",
   "host.sourcePicker.browserUnavailable": "目前的瀏覽器無法分享螢幕。",

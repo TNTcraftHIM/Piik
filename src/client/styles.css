@@ -374,15 +374,17 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
-/* Only the sources scroll. This source's options and the next share's picture and sound stay beside the commit. */
+/* Only the sources scroll. Beside the commit stay the sound switch and one row to everything else. */
+.lr-source-picker-view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: inherit; }
+.lr-source-picker-view[hidden], .lr-source-picker-page[hidden] { display: none; }
+.lr-source-picker-option.is-sound { min-height: 44px; margin-block-end: -8px; padding: 8px 8px 0; border-block-start: 1px solid var(--line); }
 .lr-source-picker-options > small {
   flex: 1 0 100%;
   color: var(--muted);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
-.lr-source-picker-options { max-height: 40%; padding-block-start: 10px; border-block-start: 1px solid var(--line); overflow-y: auto; overscroll-behavior-y: contain; }
-/* The row to the settings page reads as a list row: its name, the current value, and the way in. */
+/* The row to the second page reads as a list row: its name, the current value, and the way in. */
 .lr-source-picker-settings {
   appearance: none; width: 100%; min-height: 44px; margin-block: -4px; border: 0; border-block-start: 1px solid var(--line); border-radius: 0;
   background: transparent; font-family: inherit;
@@ -437,7 +439,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   .lr-source-picker-tabs.lr-toggle:has(> :nth-child(4):last-child) { --selection-item-min-width: 34%; }
 }
 .lr-source-picker-tabs button:is(:hover, :focus-visible):not(:disabled):not([aria-selected="true"]) { background: var(--control-hover); }
-.lr-source-picker-body[hidden] { display: none; }
 .lr-source-picker-body {
   display: flex;
   flex: 1 1 auto;
@@ -557,16 +558,15 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 6px 16px;
 }
+/* An option is one row: its name leads and its switch ends the row. */
 .lr-source-picker-option {
   display: flex;
   max-width: 100%;
   min-height: 38px;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: flex-end;
   gap: 6px;
   color: var(--ink);
   font-size: var(--type-label-size);
@@ -587,13 +587,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-devices .lr-capture-device label { min-height: 18px; }
 .lr-source-devices .is-help-only .lr-btn { --button-size: var(--control-compact-size); }
-.lr-source-picker-option > .lr-switch-item { flex-direction: row-reverse; }
+.lr-source-picker-options > .lr-source-picker-option { flex: 1 0 100%; }
+.lr-source-picker-option > .lr-switch-item { flex: 1; flex-direction: row-reverse; justify-content: space-between; min-width: 0; }
+.lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc(var(--control-dense-size) + 6px); }
 :is(.lr-source-picker-option, .lr-source-audio-settings) .lr-switch-item .lr-cap { white-space: normal; overflow-wrap: anywhere; }
-@container source-picker (max-width: 520px) {
-  .lr-source-picker-option { flex: 1 0 100%; justify-content: start; }
-  .lr-source-picker-option > .lr-switch-item { flex: 1; justify-content: space-between; min-width: 0; }
-  .lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc(var(--control-dense-size) + 6px); }
-}
 @container source-picker (max-width: 340px) {
   .lr-source-picker-option > :is(svg, [aria-hidden="true"]) { display: none; }
 }

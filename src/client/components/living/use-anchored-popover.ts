@@ -64,9 +64,11 @@ export function useAnchoredPopover(
       }
       menu.style.maxWidth = `${right - left}px`;
       if (side === "viewport") {
-        menu.style.maxHeight = `${Math.min(maxHeight, bottom - top)}px`;
+        // The surface hangs where its tallest page is centred, so a shorter page keeps the same top edge.
+        const height = Math.min(maxHeight, bottom - top);
+        menu.style.maxHeight = `${height}px`;
         menu.style.left = `${(left + right - menu.offsetWidth) / 2}px`;
-        menu.style.top = `${(top + bottom - menu.offsetHeight) / 2}px`;
+        menu.style.top = `${(top + bottom - height) / 2}px`;
         return;
       }
       const above = Math.max(0, rect.top - top - 8), below = Math.max(0, bottom - rect.bottom - 8);

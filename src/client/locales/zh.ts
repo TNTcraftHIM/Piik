@@ -1239,7 +1239,7 @@ export const zh = {
   "host.sourcePicker.chosen": "已选：{title}",
   "host.sourcePicker.switch": "切换",
   "host.sourcePicker.options": "这个来源的选项",
-  "host.sourcePicker.pictureAndSound": "画面与声音",
+  "host.sourcePicker.moreOptions": "更多选项",
   "host.sourcePicker.browser": "分享画面",
   "host.sourcePicker.browserHint": "选择屏幕、应用窗口或浏览器标签页。如果有分享音频选项，可开启它。",
   "host.sourcePicker.browserUnavailable": "当前浏览器无法分享屏幕。",

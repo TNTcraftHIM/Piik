@@ -15,6 +15,7 @@ import { AudioDeviceSelect } from "./AudioDeviceSelect";
 import { CameraSources, cameraTitle, useCameraSources } from "./CameraSources";
 import { CaptureSourceCard } from "./CaptureSourceCard";
 import { WrappingSegmentedControl } from "./WrappingSegmentedControl";
+import { usePageTransition } from "./use-page-transition";
 import { AudioExclusionSelect } from "./AudioExclusionSelect";
 import type { loadCameraPreviews } from "../../media/camera-previews";
 
@@ -156,9 +157,9 @@ export function CaptureSourcePicker({
   const retryNativeTab = nativeSources.kind === "unavailable" &&
     (requestedTab === "window" || requestedTab === "display" || requestedTab === "picker");
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [activeTab]);
-  // The settings are the picker's second page. Leaving it returns to the same place in the list and to its row.
+  // What is not needed for every share is the picker's second page. Leaving it returns to the same place in the list and to its row.
   const [settingsPage, setSettingsPage] = useState(false);
-  const settingsRow = useRef<HTMLButtonElement>(null), headRef = useRef<HTMLElement>(null);
+  const settingsRow = useRef<HTMLButtonElement>(null), headRef = useRef<HTMLElement>(null), rootRef = useRef<HTMLDivElement>(null);
   const listScroll = useRef<number>(undefined);
   const closeSettings = useCallback(() => setSettingsPage(false), []);
   useLayer(settingsPage, closeSettings);
@@ -231,11 +232,14 @@ export function CaptureSourcePicker({
   const stageable = activeTab === "camera" ? cameraSources.sources.length > 0 : sources.some(target => target.kind !== "picker");
   const commitLabel = switching ? "host.sourcePicker.switch" : "host.start";
   const settingsOffered = !!settings && activeTab !== "external";
-  const onSettings = settingsPage && settingsOffered;
-  const sourceOptions = nativeTab && nativeSources.kind === "ready" && (supportsCaptureBorder || supportsCaptureCursor || sources.length > 0);
+  const sourceOptions = nativeTab && nativeSources.kind === "ready";
+  const moreSourceOptions = sourceOptions && (supportsCaptureBorder || supportsCaptureCursor || outputs !== undefined || !!showExclusion);
+  const onSecondPage = settingsPage && (settingsOffered || moreSourceOptions);
+  usePageTransition(rootRef, Number(onSecondPage));
 
   return (
     <div
+      ref={rootRef}
       className="lr-tv-overlay lr-source-picker"
       role="dialog"
       aria-labelledby={`${pickerId}-title`}
@@ -255,11 +259,11 @@ export function CaptureSourcePicker({
       <div className="lr-source-picker-panel">
         <header ref={headRef} className="lr-source-picker-head">
           {roomName && <small id={`${pickerId}-room`}>{roomName}</small>}
-          <div className={onSettings ? "lr-anchored-dialog-heading has-back" : "lr-anchored-dialog-heading"}>
-            {onSettings && <Btn icon="arrowLeft" size="compact" quiet title="common.back" onClick={closeSettings}
+          <div className={onSecondPage ? "lr-anchored-dialog-heading has-back" : "lr-anchored-dialog-heading"}>
+            {onSecondPage && <Btn icon="arrowLeft" size="compact" quiet title="common.back" onClick={closeSettings}
               textTooltip hintPlace="below" hintAlign="start" />}
-            <strong id={`${pickerId}-title`}>{onSettings ? t("host.sourcePicker.pictureAndSound") : title ?? t(switching ? "host.switchSource" : "host.start")}</strong>
-            {!onSettings && (activeTab === "camera" || nativeTab || retryNativeTab) ? <Btn
+            <strong id={`${pickerId}-title`}>{onSecondPage ? t("host.sourcePicker.moreOptions") : title ?? t(switching ? "host.switchSource" : "host.start")}</strong>
+            {!onSecondPage && (activeTab === "camera" || nativeTab || retryNativeTab) ? <Btn
               icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
               disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
               textTooltip hintPlace="below" hintAlign="end" /> : null}
@@ -268,7 +272,8 @@ export function CaptureSourcePicker({
           </div>
         </header>
 
-        {!onSettings && tabs.length > 0 && <WrappingSegmentedControl
+        <div className="lr-source-picker-view" data-page hidden={onSecondPage}>
+        {tabs.length > 0 && <WrappingSegmentedControl
           className="lr-source-picker-tabs"
           role="tablist"
           aria-label={t("host.sourcePicker.title")}
@@ -301,7 +306,6 @@ export function CaptureSourcePicker({
         <div
           ref={bodyRef}
           className="lr-source-picker-body"
-          hidden={onSettings}
           role={activeTab ? "tabpanel" : undefined}
           id={`${pickerId}-panel`}
           aria-labelledby={activeTab ? `${pickerId}-${activeTab}` : undefined}
@@ -385,10 +389,23 @@ export function CaptureSourcePicker({
 
         </div>
 
-        {onSettings && <div className="lr-source-picker-body lr-source-picker-page">{settings}</div>}
-        {/* Only the sources scroll: what applies to the chosen one stays in reach beside the commit. */}
-        {!onSettings && sourceOptions ? (
-          <div className="lr-source-picker-options" data-tooltip-controls role="group" aria-labelledby={`${pickerId}-options`}>
+        {/* Only the sources scroll. Beside the commit stay the one switch people reach for, and the way to the rest. */}
+        {sourceOptions && (computerCarrier ? <p className="lr-source-picker-status" role="status">
+          {t("screen.computerSoundInUse", { title: computerCarrier })}
+        </p> : sources.length > 0 ? <div className="lr-source-picker-option is-sound" data-tooltip-controls>
+          <span aria-hidden="true"><Glyph name="speaker" size={19} /></span>
+          <SwitchItem checked={shareAudio && anyNativeAudio} disabled={!anyNativeAudio}
+            onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
+            label={audioLabel} note={audioHint} />
+          {anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />}
+        </div> : null)}
+        {(settingsOffered || moreSourceOptions) && <button ref={settingsRow} type="button" className="lr-disclosure-summary lr-source-picker-settings"
+          onClick={() => { listScroll.current = bodyRef.current?.scrollTop ?? 0; setSettingsPage(true); }}>
+          {t("host.sourcePicker.moreOptions")}{settingsOffered && settingsSummary}<Glyph name="chevron" size={16} />
+        </button>}
+        </div>
+        {(settingsOffered || moreSourceOptions) && <div className="lr-source-picker-body lr-source-picker-page" data-page hidden={!onSecondPage} data-tooltip-controls>
+          {moreSourceOptions && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-options`}>
             <small id={`${pickerId}-options`}>{t("host.sourcePicker.options")}</small>
             {supportsCaptureBorder ? (
               <div className="lr-source-picker-option">
@@ -402,24 +419,6 @@ export function CaptureSourcePicker({
               <Glyph name="mouse" size={19} />
               <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions?.({ showCursor: value }); }} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
             </div>}
-            {computerCarrier ? <p className="lr-source-picker-status" role="status">
-              {t("screen.computerSoundInUse", { title: computerCarrier })}
-            </p> : sources.length > 0 ? (
-              <div className="lr-source-picker-option">
-                <span aria-hidden="true">
-                  <Glyph name="speaker" size={19} />
-                </span>
-                <SwitchItem
-                  checked={shareAudio && anyNativeAudio}
-                  disabled={!anyNativeAudio}
-                  onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
-                  label={audioLabel}
-                  note={audioHint}
-                  hintPlace="below"
-                />
-                {anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />}
-              </div>
-            ) : null}
             {(outputs !== undefined || showExclusion) && (
               <div className="lr-source-devices">
                 {outputs !== undefined && <RenderEndpointSelect onRefresh={onRefresh} devices={outputs}
@@ -428,12 +427,10 @@ export function CaptureSourcePicker({
                   value={excludeAudio} disabled={selectionDisabled} onChange={setExcludeAudio} />}
               </div>
             )}
-          </div>
-        ) : null}
-        {!onSettings && settingsOffered && <button ref={settingsRow} type="button" className="lr-disclosure-summary lr-source-picker-settings"
-          onClick={() => { listScroll.current = bodyRef.current?.scrollTop ?? 0; setSettingsPage(true); }}>
-          {t("host.sourcePicker.pictureAndSound")}{settingsSummary}<Glyph name="chevron" size={16} />
-        </button>}
+          </div>}
+          {/* The sharing settings mount when their page is shown, as they did behind a disclosure. */}
+          {onSecondPage && settingsOffered && settings}
+        </div>}
 
         {staging && <footer className="lr-source-picker-foot">
           <span role="status">{stagedTitle ? t("host.sourcePicker.chosen", { title: stagedTitle })
