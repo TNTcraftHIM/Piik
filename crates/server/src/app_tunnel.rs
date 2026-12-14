@@ -30,6 +30,7 @@ const CREATION_RETRY_MAX: Duration = Duration::from_secs(60);
 // minute plus jitter. This is a client policy, not a server Retry-After.
 const RATE_LIMIT_RETRY_MAX: Duration = CREATION_RETRY_MAX.saturating_mul(2);
 const MAX_LOG_LINE: usize = 64 * 1024;
+const MAX_EDGE_ISSUE_FACTS: u8 = 16;
 
 #[derive(Debug)]
 pub struct Failure {
@@ -133,6 +134,23 @@ impl Progress {
         } else {
             None
         }
+    }
+}
+
+fn edge_issue(message: &str) -> Option<&'static str> {
+    let message = message.trim_end();
+    if message.starts_with("Unable to establish connection with Cloudflare edge") {
+        Some("edge-connect-failed")
+    } else if message.starts_with("Failed to dial a quic connection")
+        || message.starts_with("Failed to serve quic connection")
+    {
+        Some("quic-dial-failed")
+    } else if message.starts_with("Switching to fallback protocol") {
+        Some("protocol-fallback")
+    } else if message.starts_with("Serve tunnel error") {
+        Some("edge-serve-error")
+    } else {
+        None
     }
 }
 
@@ -514,6 +532,7 @@ async fn supervise(
     let mut origin = None;
     let mut registered = false;
     let mut progress = Progress::NotObserved;
+    let mut edge_issues = 0u8;
     let mut exited = None;
     let drain = tokio::time::sleep(EXIT_OUTPUT_GRACE);
     tokio::pin!(drain);
@@ -585,6 +604,14 @@ async fn supervise(
                 public_address_fact(log::Level::Info, json!({
                     "event": "tunnel_progress", "attempt": attempt, "provider": progress.provider(),
                 }));
+            }
+            if !registered && edge_issues < MAX_EDGE_ISSUE_FACTS {
+                if let Some(kind) = edge_issue(message) {
+                    edge_issues += 1;
+                    public_address_fact(log::Level::Warn, json!({
+                        "event": "tunnel_edge_issue", "attempt": attempt, "kind": kind,
+                    }));
+                }
             }
             // Dependency output is consumed, not forwarded: it may include
             // credentials and private path identifiers as structured fields.
@@ -1080,5 +1107,72 @@ mod tests {
         let mut link = Link::acquiring(directory.path().join("missing"), LOCAL.into());
         assert_eq!(next(&mut link).await, Address::Unavailable(Ended::of("tunnel-unavailable")));
         link.close().await;
+    }
+
+    #[tokio::test]
+    async fn edge_issues_before_registration_are_recorded_without_provider_text_or_addresses() {
+        use std::io::Read;
+        piik_native::diagnostics::install().unwrap();
+        let baseline = piik_native::diagnostics::current_sequence();
+
+        let directory = tempfile::tempdir().unwrap();
+        let program = stand_in::path(directory.path());
+        #[cfg(windows)]
+        let script = "@echo off\r\n\
+            echo %*>\"%~dp0args.txt\"\r\n\
+            echo {\"message\":\"https://edge-issue-sample.trycloudflare.com\"}\r\n\
+            echo {\"message\":\"Failed to dial a quic connection: timeout 198.41.192.7:7844\"}\r\n\
+            echo {\"message\":\"Switching to fallback protocol http2\"}\r\n\
+            echo {\"message\":\"Unable to establish connection with Cloudflare edge: dial tcp 198.41.192.7:7844: i/o timeout\"}\r\n\
+            echo {\"message\":\"Serve tunnel error: private-edge-detail\"}\r\n\
+            echo {\"message\":\"Registered tunnel connection\"}\r\n\
+            :wait\r\n\
+            if exist \"%~dp0end.txt\" exit /b 0\r\n\
+            waitfor /t 1 piik-tunnel-edge-test >nul 2>nul\r\n\
+            goto wait\r\n";
+        #[cfg(not(windows))]
+        let script = "#!/bin/sh\n\
+            dir=$(dirname \"$0\")\n\
+            printf '%s\\n' \"$*\" > \"$dir/args.txt\"\n\
+            printf '{\"message\":\"https://edge-issue-sample.trycloudflare.com\"}\\n'\n\
+            printf '{\"message\":\"Failed to dial a quic connection: timeout 198.41.192.7:7844\"}\\n'\n\
+            printf '{\"message\":\"Switching to fallback protocol http2\"}\\n'\n\
+            printf '{\"message\":\"Unable to establish connection with Cloudflare edge: dial tcp 198.41.192.7:7844: i/o timeout\"}\\n'\n\
+            printf '{\"message\":\"Serve tunnel error: private-edge-detail\"}\\n'\n\
+            printf '{\"message\":\"Registered tunnel connection\"}\\n'\n\
+            while [ ! -e \"$dir/end.txt\" ]; do sleep 0.05; done\n";
+        std::fs::write(&program, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let mut link = Link::acquiring(program, LOCAL.into());
+        assert_eq!(next(&mut link).await, published("edge-issue-sample", None));
+        let args = std::fs::read_to_string(directory.path().join("args.txt")).unwrap();
+        assert!(args.contains("--protocol auto"), "unexpected args: {args}");
+        assert!(args.contains("--max-edge-addr-retries 0"), "unexpected args: {args}");
+        stand_in::end(directory.path());
+        link.close().await;
+
+        let mut output = std::io::Cursor::new(Vec::new());
+        piik_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", Default::default()).unwrap();
+        let mut zip = zip::ZipArchive::new(output).unwrap();
+        let mut events = String::new();
+        zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
+        let facts: Vec<serde_json::Value> = events.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record["sequence"].as_u64().unwrap() > baseline)
+            .filter_map(|record| serde_json::from_str(record["message"].as_str()?).ok())
+            .collect();
+        let edge_kinds: Vec<_> = facts.iter()
+            .filter(|fact| fact["event"] == "tunnel_edge_issue")
+            .filter_map(|fact| fact["kind"].as_str())
+            .collect();
+        assert_eq!(edge_kinds, ["quic-dial-failed", "protocol-fallback", "edge-connect-failed", "edge-serve-error"]);
+        assert!(!events.contains("198.41.192.7"));
+        assert!(!events.contains("private-edge-detail"));
+        assert!(!events.contains("edge-issue-sample"));
     }
 }

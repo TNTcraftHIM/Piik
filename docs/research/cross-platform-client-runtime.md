@@ -92,11 +92,11 @@ The App starts cloudflared Quick Tunnel for a public invitation
 upstream source below was reviewed at cloudflared 2026.8.3.
 
 Quick Tunnel defaults to explicit QUIC, which disables its HTTP/2 fallback.
-Piik requests `--protocol auto` and `--max-edge-addr-retries 0`: try QUIC once,
-then let cloudflared fall back while the local site is available. The App waits for the
-first registration until the provider exits or the user stops waiting. On a
-network with UDP sunk, the previous arguments timed out at 30 seconds without
-trying TCP, and these connected in about 11 seconds. This affects HTTP/WebSocket
+Piik requests `--protocol auto` and `--max-edge-addr-retries 0` on all platforms:
+try QUIC once, then let cloudflared fall back while the local site is available.
+The App waits for the first registration until the provider exits or the user stops
+waiting. On a network with UDP sunk, the previous arguments timed out at 30 seconds
+without trying TCP, and these connected in about 11 seconds. This affects HTTP/WebSocket
 control only; media routes keep their owners. DNS failures, API rejection and
 networks blocking both transports can still fail. The preceding Quick Tunnel
 allocation is a single HTTPS request with a 15-second dependency timeout;
@@ -106,10 +106,25 @@ not identify that cause. Upstream
 and [protocol fallback](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/tunnel.go)
 own the dependency behavior.
 
+Forcing `--protocol http2` on Desktop would regress networks where TCP/7844 is
+blocked while UDP/7844 works, because upstream `HTTP2.fallback()` has no reverse
+fallback to QUIC. Desktop therefore stays on `--protocol auto` with the pinned,
+checksum-verified official release binaries for now. Extending Android's
+[`edge-fallback.patch`](../../mobile/cloudflared/edge-fallback.patch) to Desktop
+remains a follow-up evaluation item comparing: (1) building all five Desktop
+targets from the already-pinned `CLOUDFLARED_SOURCE_SHA256` source archive with
+`CGO_ENABLED=0` and `fallback_test.go`, (2) binary signing/notarization and
+checksum provenance compared with Cloudflare's signed official artifacts, (3)
+adding Go toolchain setup to Desktop release runners, and (4) waiting for or
+tracking an upstream `cloudflare/cloudflared` fix for `quic.HandshakeTimeoutError`
+in `isQuicBroken()`.
+
 App diagnostics record each acquisition's start, success, failure and cancellation,
-its attempt number, observed allocation or edge-registration stage, and a
-provider rejection's HTTP status and first structured numeric error code, when
-present. Missing code does not identify the rejecting limiter. Retry waits use
+its attempt number, observed allocation or edge-registration stage, bounded
+pre-registration edge connection issue classes (`quic-dial-failed`,
+`protocol-fallback`, `edge-connect-failed`, `edge-serve-error`), and a provider
+rejection's HTTP status and first structured numeric error code, when present.
+Missing code does not identify the rejecting limiter. Retry waits use
 the same attempt and recorder;
 first-attempt success is also recorded. The packaged cloudflared can exit
 with code 1 for an unsuccessful allocation request, an invalid response or an

@@ -10,6 +10,7 @@ import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
+import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
 export function LocalConnectionDetails({ origin }: { origin: string }) {
@@ -68,6 +69,13 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [acquiringSince, setAcquiringSince] = useState<number | undefined>(() =>
+    address.state === "acquiring" ? performance.now() : undefined,
+  );
+  useEffect(() => {
+    setAcquiringSince(current => address.state === "acquiring" ? (current ?? performance.now()) : undefined);
+  }, [address.state]);
+  const slowAcquiring = useLongWait(address.state === "acquiring" ? acquiringSince : undefined);
   const run = (action: "check" | "replace" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
     setUnconfirmed(false);
@@ -93,6 +101,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
         {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
       </p>}
+      {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
   }

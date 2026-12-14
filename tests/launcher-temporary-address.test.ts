@@ -4,6 +4,8 @@ import { expect, test, vi } from "vitest";
 import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
 import type { TemporaryAddress } from "../src/client/native/temporary-address";
 import { setCopy, t } from "../src/client/ui/copy";
+import { diagnosisGuideLabel } from "../src/client/ui/diagnosis";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
@@ -86,6 +88,39 @@ test("the countdown reaches the due state before the App confirms the next attem
     await render({ state: "acquiring", attempt: 2 });
     expect(timer()).toBeUndefined();
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.acquiring", { attempt: "2" }));
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+test("the public address guide appears during retry failures and after a long initial wait", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  setCopy({ lang: "en" });
+  const guideLabel = t("en", diagnosisGuideLabel("publicAddress"));
+  expect(show({ state: "acquiring", attempt: 1 })).not.toContain(guideLabel);
+  expect(show({
+    state: "acquiring", attempt: 1, retryAt: performance.now() + 2000,
+    lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } },
+  })).toContain(guideLabel);
+
+  const dom = mountReactDOM();
+  const render = (address: TemporaryAddress) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+    address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
+  })));
+  try {
+    await render({ state: "acquiring", attempt: 1 });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+    await act(async () => { await vi.advanceTimersByTimeAsync(LONG_WAIT_MS - 1); });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(dom.container.textContent).toContain(guideLabel);
+
+    // Leaving acquiring resets the wait clock for a later request.
+    await render({ state: "published", origin, reachable: true });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+    await render({ state: "acquiring", attempt: 1 });
+    expect(dom.container.textContent).not.toContain(guideLabel);
   } finally {
     await act(() => dom.root.unmount());
     vi.useRealTimers();
