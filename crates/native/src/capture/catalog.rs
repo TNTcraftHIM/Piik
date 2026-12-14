@@ -1,0 +1,54 @@
+use super::{AudioDevice, Target, VideoCodec};
+use anyhow::Result;
+
+#[cfg_attr(windows, derive(serde::Serialize, serde::Deserialize))]
+pub struct Catalog {
+    pub sources: Vec<Target>,
+    pub codecs: Vec<VideoCodec>,
+    pub software: Vec<VideoCodec>,
+    pub audio: super::AudioCapabilities,
+    pub activation: Option<String>,
+    pub border: bool,
+    pub cursor: bool,
+    pub endpoints: Option<Vec<AudioDevice>>,
+}
+
+pub async fn catalog() -> Result<Catalog> {
+    #[cfg(windows)]
+    return super::picker::catalog().await;
+    #[cfg(not(windows))]
+    tokio::task::spawn_blocking(|| enumerate(|_| {})).await?
+}
+
+pub(super) fn enumerate(mut progress: impl FnMut(&'static str)) -> Result<Catalog> {
+    progress("codecs");
+    let codecs = super::video_codecs()?;
+    let sources = if codecs.is_empty() {
+        Vec::new()
+    } else {
+        #[cfg(windows)]
+        let targets = super::windows::catalog_targets(&mut progress)?;
+        #[cfg(not(windows))]
+        let targets = super::targets()?;
+        targets.into_iter().map(Target::with_catalog_title).collect()
+    };
+    progress("software_codecs");
+    let software = super::software_video_codecs()?;
+    progress("capture_options");
+    let border = super::capture_border_control();
+    let cursor = super::capture_cursor_control();
+    progress("audio_devices");
+    Ok(Catalog {
+        sources,
+        codecs,
+        software,
+        audio: super::audio_capabilities(),
+        activation: super::activation_url()?,
+        border,
+        cursor,
+        #[cfg(windows)]
+        endpoints: super::render_endpoints().ok(),
+        #[cfg(not(windows))]
+        endpoints: None,
+    })
+}

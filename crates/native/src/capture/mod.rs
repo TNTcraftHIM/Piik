@@ -17,6 +17,12 @@ pub enum ActualEncoderExecution {
 mod source_thread;
 mod preview;
 pub use preview::{preview, MAX_PREVIEW_BYTES};
+#[cfg(all(feature = "capture", windows))]
+mod picker;
+#[cfg(feature = "capture")]
+mod catalog;
+#[cfg(feature = "capture")]
+pub use catalog::{catalog, Catalog};
 #[cfg(all(feature = "capture", target_os = "android"))]
 mod android;
 #[cfg(all(feature = "capture", target_os = "android"))]
@@ -165,7 +171,7 @@ impl Drop for Runtime {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioCapabilities {
     pub process_audio: bool,

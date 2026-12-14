@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 #[cfg(all(feature = "capture", target_os = "macos"))]
 mod macos;
 #[cfg(all(feature = "capture", target_os = "windows"))]
-mod windows;
+pub(super) mod windows;
 
 pub const MAX_PREVIEW_BYTES: usize = 64 * 1024;
 
@@ -31,15 +31,18 @@ pub async fn preview(target: Target, cancelled: oneshot::Receiver<()>) -> Result
     #[cfg(all(feature = "capture", any(target_os = "windows", target_os = "macos")))]
     {
         use base64::Engine;
-        let (mut completed, image) = oneshot::channel();
-        tokio::task::spawn_blocking(move || {
-            #[cfg(target_os = "windows")]
-            let result = windows::capture(target, &mut completed, cancelled);
-            #[cfg(target_os = "macos")]
-            let result = macos::capture(target, &mut completed, cancelled);
-            let _ = completed.send(result);
-        });
-        let Some(bytes) = image.await?? else {
+        #[cfg(target_os = "windows")]
+        let bytes = super::picker::preview(target, cancelled).await?;
+        #[cfg(target_os = "macos")]
+        let bytes = {
+            let (mut completed, image) = oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let result = macos::capture(target, &mut completed, cancelled);
+                let _ = completed.send(result);
+            });
+            image.await??
+        };
+        let Some(bytes) = bytes else {
             return Ok(None);
         };
         Ok(Some(format!(

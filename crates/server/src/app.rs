@@ -3012,45 +3012,33 @@ fn empty_capture_catalog() -> Value {
 async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
     #[cfg(feature = "capture")]
     {
-        let (result, sources) = tokio::task::spawn_blocking(|| {
-            use piik_native::capture::{self, VideoCodec};
-            let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(|codec| match codec {
-                VideoCodec::H264 => "h264",
-                VideoCodec::Vp8 => "vp8",
-                VideoCodec::Av1 => "av1",
-                VideoCodec::Hevc { .. } => "hevc",
-            }).collect::<Vec<_>>();
-            let codecs = names(capture::video_codecs()?);
-            let sources = if codecs.is_empty() {
-                Vec::new()
-            } else {
-                piik_native::capture::targets()?
-                    .into_iter()
-                    .map(Target::with_catalog_title)
-                    .collect()
-            };
-            let audio = piik_native::capture::audio_capabilities();
-            let mut result = json!({"sources": sources, "codecs": codecs, "softwareEncodingCodecs": names(capture::software_video_codecs()?), "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion, "systemAudio": audio.system_audio, "captureBorderControl": piik_native::capture::capture_border_control(), "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
-            #[cfg(target_os = "windows")]
-            {
-                if piik_native::capture::capture_cursor_control() {
-                    result["captureCursorControl"] = json!(true);
-                }
-                result["renderEndpoints"] = json!(piik_native::capture::render_endpoints().ok());
-            }
-            if let Some(activation) = piik_native::capture::activation_url()? {
-                result["activationURL"] = json!(activation);
-            }
-            Ok::<_, anyhow::Error>((result, sources))
-        }).await??;
+        use piik_native::capture::{self, VideoCodec};
+        let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(|codec| match codec {
+            VideoCodec::H264 => "h264", VideoCodec::Vp8 => "vp8",
+            VideoCodec::Av1 => "av1", VideoCodec::Hevc { .. } => "hevc",
+        }).collect::<Vec<_>>();
+        let catalog = capture::catalog().await?;
+        let audio = catalog.audio;
+        let codecs = names(catalog.codecs);
+        let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
+            "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
+            "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
+            "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
+        if let Some(activation) = catalog.activation {
+            result["activationURL"] = json!(activation);
+        }
         #[cfg(target_os = "windows")]
-        let mut result = result;
-        #[cfg(target_os = "windows")]
-        if let Some(windows) = windows {
-            result["sources"] = json!(capture_audio_groups(sources, windows).await);
+        {
+            if catalog.cursor { result["captureCursorControl"] = json!(true); }
+            result["renderEndpoints"] = json!(catalog.endpoints);
+            if let Some(windows) = windows {
+                result["sources"] = json!(capture_audio_groups(catalog.sources, windows).await);
+                return Ok(result);
+            }
         }
         #[cfg(not(target_os = "windows"))]
-        let _ = (windows, sources);
+        let _ = windows;
+        result["sources"] = json!(catalog.sources);
         Ok(result)
     }
     #[cfg(not(feature = "capture"))]
