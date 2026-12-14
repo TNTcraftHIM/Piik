@@ -69,8 +69,7 @@ const voicePlayersRetired = values => values.length > 0 && values.every(value =>
 const dropSignaling = index => evaluate(index,
   "window.__channelProbe.sockets.filter(socket => socket.readyState === WebSocket.OPEN && new URL(socket.url).pathname === '/channel').forEach(socket => socket.close())");
 async function showRoomList(index) {
-  if (await evaluate(index, `document.querySelector('.c3-shell[data-sidebars="overlay"] #c3-rooms-trigger[aria-expanded="false"]') !== null
-    || !document.querySelector('#c3-room-list')?.checkVisibility()`)) {
+  if (await evaluate(index, `!!document.querySelector('#c3-rooms-trigger[aria-expanded="false"]')`)) {
     await browser(index, "click", "#c3-rooms-trigger");
   }
 }
@@ -80,7 +79,9 @@ async function settingsTask(index, task) {
 async function roomSettings(index, roomId, task = "room") {
   await showRoomList(index);
   const room = (await view(index)).state.channel.rooms.find(room => room.id === roomId);
-  await browser(index, "find", "role", "button", "click", "--name", `Settings for ${room.name}`, "--exact");
+  const row = `#c3-room-list .c3-room-item:has(.c3-room-link[aria-label=${JSON.stringify(room.name)}])`;
+  await browser(index, "hover", `${row} .c3-room-link`);
+  await browser(index, "click", `${row} .c3-room-manage button`);
   await browser(index, "wait", "dialog.c3-settings-dialog[open]");
   await settingsTask(index, task);
 }
@@ -949,13 +950,16 @@ async function identityControls(serverRoom) {
   await writeFile(invalid, "This is not a picture.");
   const openSite = async () => {
     await showRoomList(0);
-    await browser(0, "find", "role", "button", "click", "--name", "Site settings", "--exact");
+    await browser(0, "click", ".c3-site-name-action");
+    await browser(0, "find", "role", "menuitem", "click", "--name", "Channel settings", "--exact");
     await settingsTask(0, "site");
     await browser(0, "click", ".c3-identity-appearance > summary");
   };
   const upload = async path => {
-    await browser(0, "upload", '.c3-identity-picker input[type="file"]', path);
+    await browser(0, "upload", '.c3-identity-picker input[type="file"], .c3-identity-crop input[type="file"]', path);
+    if (path === png) await browser(0, "find", "role", "button", "click", "--name", "Apply crop", "--exact");
   };
+  const submit = () => browser(0, "click", "dialog.c3-settings-dialog[open] .c3-settings-footer button[type=submit]");
   const preview = () => until("chosen identity decodes", () => evaluate(0,
     "!!document.querySelector('.c3-identity-upload img')?.naturalWidth"), Boolean);
   await openSite(); await upload(invalid);
@@ -967,39 +971,46 @@ async function identityControls(serverRoom) {
   await openSite();
   assert.equal(await evaluate(0, "!!document.querySelector('.c3-identity-upload img')"), false);
   await upload(png); await preview();
-  await browser(0, "click", ".c3-room-form button[type=submit]");
+  await submit();
   const domainIcon = await until("domain image reaches the other user", () => evaluate(1,
     `${hook}.snapshot().state.channel.icon`), value => value.startsWith("data:image/"));
   await until("site header renders the saved image", () => evaluate(1,
     "[...document.querySelectorAll('.c3-site-name img')].some(image => image.naturalWidth > 0)"), Boolean);
 
+  const native = (await view(0)).state.channel.rooms.find(room => room.id === serverRoom);
+  await browser(0, "click", `#c3-room-list .c3-room-link[aria-label=${JSON.stringify(native.name)}]`);
+  await action(1, `browse(${JSON.stringify(serverRoom)})`);
   await roomSettings(0, serverRoom);
   await browser(0, "click", ".c3-identity-appearance > summary");
   await upload(png); await preview();
-  await browser(0, "click", ".c3-room-form button[type=submit]");
+  await submit();
   await until("Native room projects its saved image", () => view(1), value =>
-    value.state.channel.rooms.find(room => room.id === serverRoom)?.icon.startsWith("data:image/"));
+    value.state.channel.rooms.find(room => room.id === serverRoom)?.picture?.startsWith("data:image/"));
   await roomSettings(0, serverRoom);
   await browser(0, "click", ".c3-identity-appearance > summary");
+  await browser(0, "find", "role", "button", "click", "--name", "Remove", "--exact");
   await browser(0, "find", "role", "button", "click", "--name", "Star", "--exact");
-  await browser(0, "click", ".c3-room-form button[type=submit]");
+  await submit();
   await until("preset replaces Native room image", () => view(1), value => value.state.channel.rooms.find(room => room.id === serverRoom)?.icon === "star");
 
   await browser(0, "find", "role", "button", "click", "--name", "Create room", "--exact");
-  await browser(0, "fill", ".c3-room-form input[type=text], .c3-room-form input:not([type])", "Identity room");
+  await browser(0, "fill", ".c3-room-form .c3-identity-name input", "Identity room");
   await browser(0, "click", ".c3-identity-appearance > summary");
   await upload(png); await preview();
-  await browser(0, "click", ".c3-room-form button[type=submit]");
-  const created = await until("Browser room is created with its image", () => view(1), value =>
-    value.state.channel.rooms.some(room => room.name === "Identity room" && room.icon.startsWith("data:image/")));
+  await submit();
+  const created = await until("Browser room is created with its image", () => view(0), value =>
+    value.state.channel.rooms.some(room => room.name === "Identity room" && room.picture?.startsWith("data:image/")));
   const room = created.state.channel.rooms.find(room => room.name === "Identity room");
   await browser(0, "reload");
   await until("Browser reload restores hosting and both identities", () => view(0), value =>
     value.connection === "connected" && value.state.channel.icon === domainIcon &&
-    value.state.channel.rooms.some(item => item.id === room.id && item.available && item.icon === room.icon));
+    value.state.channel.rooms.some(item => item.id === room.id && item.available));
+  await action(1, `browse(${JSON.stringify(room.id)})`);
+  await until("a reader sees the saved room picture", () => view(1), value =>
+    value.state.channel.rooms.some(item => item.id === room.id && item.picture === room.picture));
   await browser(0, "click", '.c3-room-link[aria-label="Identity room"]');
-  await until("conversation welcome renders its room image", () => evaluate(0,
-    "!!document.querySelector('.c3-room-start-mark img')?.naturalWidth"), Boolean);
+  await until("the selected room shows its saved picture", () => evaluate(0,
+    "!!document.querySelector('.c3-room-link[aria-current=page] img')?.naturalWidth"), Boolean);
   await roomSettings(0, room.id);
   await browser(0, "click", ".c3-identity-appearance > summary");
   await until("identity editor opens", () => evaluate(0, "!!document.querySelector('.c3-room-form')"), Boolean);
@@ -1025,8 +1036,9 @@ async function identityControls(serverRoom) {
   await roomSettings(0, room.id);
   await browser(0, "click", ".c3-identity-appearance > summary");
   await browser(0, "find", "role", "button", "click", "--name", "Remove", "--exact");
-  await browser(0, "click", ".c3-room-form button[type=submit]");
-  await until("removing Browser image restores a preset", () => view(1), value => value.state.channel.rooms.find(item => item.id === room.id)?.icon === "couch");
+  await submit();
+  await until("removing the image reveals the preset", () => view(1), value =>
+    value.state.channel.rooms.some(item => item.id === room.id && item.reading && !item.picture && item.icon === "couch"));
   for (const index of active) await assertNoError(index, "identity image editing");
   await writeFile(join(output, "identity-result.json"), JSON.stringify({ passed: true, domain: true, nativeRoom: true,
     browserRoom: true, reload: true, cancel: true, invalidImage: true, presetReplacement: true, narrowThemesAndLanguages: true }, null, 2));
