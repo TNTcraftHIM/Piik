@@ -31,6 +31,7 @@
   text-align: start;
   color: var(--ink);
 }
+.c3-site-name-action > strong { color: var(--ink); }
 .c3-site-name-action > svg:last-child { color: var(--muted); }
 .c3-channel-menu .lr-choice-menu-item { grid-template-columns: 18px minmax(0, 1fr); }
 .c3-site-name strong { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
