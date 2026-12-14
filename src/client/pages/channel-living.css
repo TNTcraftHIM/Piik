@@ -540,7 +540,17 @@
 [data-layout="living"][data-sidebars="phone"] > .c3-chat-panel { border-block-start: 1px solid var(--line); }
 /* In a bar the room is named by the heading above; my area in the dock names it, being apart from it. */
 [data-layout="living"]:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions .c3-voice-entry > div { display: none; }
-.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-personal { align-items: center; justify-content: center; min-height: 56px; padding: 4px 4px max(4px, env(safe-area-inset-bottom)); border: 0; }
+/* The room can scroll when a picture, composer and a wrapped dock outgrow it. */
+.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-personal {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 4px 4px max(4px, env(safe-area-inset-bottom));
+  border: 0;
+}
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within, :has(.c3-name-popover:is(:popover-open, .\:popover-open))),
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-identity { width: 100%; }
@@ -569,6 +579,14 @@
   &[data-current] > .c3-voice-room-info,
   & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
 }
+/* Seven 44px targets still fit a 320px room when the gaps yield first. */
+@container channel-living (width < 328px) {
+  [data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions { gap: 4px; }
+  [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
+    column-gap: 2px;
+    & > .c3-dock-end { gap: 2px; }
+  }
+}
 /* Under 375 px the worded count pushes the share button to a second row: the number alone, as on the rail. */
 @media (max-width: 374px) {
   [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn .lr-cap { display: none; }
@@ -584,17 +602,20 @@
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
 /* Leave the room tool clear of the couch paging targets and keep the couch feet unclipped above the dock. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 12px; }
+@container channel-living (max-height: 600px) {
+  [data-sidebars="phone"][data-companion="chat"] .c3-room-presence { padding-block: 12px 8px; }
+}
 /* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence > :is(.c3-room-tool-entry, .c3-presence-tools) {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: 4px;
-  inset-inline-end: 4px;
-}
-[data-layout="living"][data-sidebars="phone"] .c3-presence-tools {
-  display: flex;
-  align-items: center;
+/* The two outer corners stay clear of seats even when the couch is full. */
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence {
+  & > .c3-room-tool-entry, & > .c3-presence-tools > div {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 4px;
+    z-index: 1;
+  }
+  & #c3-connections-in-presence { inset-inline: 4px auto; }
 }
 
 

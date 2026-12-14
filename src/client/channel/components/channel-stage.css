@@ -9,6 +9,7 @@
 .c3-monitor-offer-identity { display: flex; flex: 1 1 min-content; align-items: center; gap: 8px; min-width: 0; }
 .c3-monitor-offer-identity > svg { flex: none; width: 26px; height: 33px; }
 .c3-monitor-offer-identity > div { min-width: 0; }
+.c3-monitor-offer-identity > div > .lr-comic-tip-wrap { max-width: 100%; }
 .c3-monitor-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .c3-monitor-offer strong, .c3-monitor-source strong { display: block; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
 .c3-monitor-offer strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
