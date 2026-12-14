@@ -110,7 +110,8 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
               dismissedByPointer.current = null;
               return;
             }
-            setTarget(current => current?.userId === person.userId ? null : { userId: person.userId, trigger: event.currentTarget });
+            const trigger = event.currentTarget;
+            setTarget(current => current?.userId === person.userId ? null : { userId: person.userId, trigger });
           }}>{inner}</button>
           : details ? <button type="button" className={pawnClass} aria-label={name} aria-description={details}>{inner}</button>
             : <span className={pawnClass}>{inner}</span>}
