@@ -86,58 +86,159 @@ test("a diagnostic reload clears the overlay marker and keeps the selected room 
   expect(replaceState).toHaveBeenCalledBefore(reload);
 });
 
-test("Back closes the language menu, Header More and theater in turn above the same pane", async () => {
-  const page = { piikRoomPane: "people", piikChannelRoom: "garden" };
-  const state = { state: { ...page } };
-  const pushState = vi.fn(next => { state.state = next; });
-  vi.stubGlobal("history", Object.assign(state, { pushState, back: vi.fn() }));
+function roomHistory() {
+  const entries: Record<string, unknown>[] = [{ piikChannelRoom: "garden" }];
+  let index = 0;
   const doc = new EventTarget(), view = Object.assign(new EventTarget(), { document: doc });
   vi.stubGlobal("window", view);
   vi.stubGlobal("document", Object.assign(doc, { defaultView: view }));
-  const display = vi.fn();
-  vi.mocked(useState).mockReturnValueOnce(["people", display]);
-  useRoomPane();
-  const theater = vi.fn(() => leaveTheater());
-  useLayer(true, theater, true);
-  const leaveTheater = cleanups.pop()!;
-  function menu() {
-    let open = true;
-    const hidePopover = vi.fn(() => { open = false; });
-    useLayerHistory({ current: { localName: "div", ownerDocument: doc, isConnected: true, matches: () => open, hidePopover } as unknown as HTMLElement }, true);
-    return hidePopover;
-  }
-  const header = menu(), language = menu(), hint = vi.fn();
+  vi.stubGlobal("location", new URL("https://friends.example/"));
+  const pushState = vi.fn((entry: Record<string, unknown>) => {
+    entries.splice(++index, entries.length, entry);
+  });
+  const pending: number[] = [];
+  const go = (delta: number) => { pending.push(delta); };
+  vi.stubGlobal("history", {
+    get state() { return entries[index]; }, pushState,
+    replaceState(entry: Record<string, unknown>, _: string, url?: string) {
+      entries[index] = entry;
+      if (url) location.href = url;
+    },
+    go, back: () => go(-1), forward: () => go(1),
+  });
+  const settle = async () => {
+    await Promise.resolve();
+    while (pending.length) {
+      index += pending.shift()!;
+      expect(entries[index]).toBeDefined();
+      view.dispatchEvent(new Event("popstate"));
+      await Promise.resolve();
+    }
+  };
+  const restore = vi.fn();
+  vi.mocked(useState).mockReturnValueOnce(["room", vi.fn()]);
+  const { navigate } = useRoomPane(restore);
+  return { navigate, restore, pushState, settle, position: () => index,
+    back: async () => { history.back(); await settle(); } };
+}
+
+function openRoomLayer() {
+  const close = vi.fn(() => remove());
+  useLayer(true, close, true);
+  const remove = cleanups.pop()!;
+  return close;
+}
+
+test("Back dismisses language, Header More and theater above the same pane without adding history", async () => {
+  const room = roomHistory();
+  room.navigate("people");
+  const theater = openRoomLayer(), header = openRoomLayer(), language = openRoomLayer(), hint = vi.fn();
   useLayer(true, hint);
-  await Promise.resolve();
-  expect(pushState.mock.calls).toEqual([[{ ...page, piikRoomLayer: true }, ""]]);
-  function back() {
-    state.state = page;
-    view.dispatchEvent(new Event("popstate"));
-    expect(display).toHaveBeenLastCalledWith("people");
-  }
+  await room.settle();
+  room.pushState.mockClear();
+  await room.back();
+  expect(language).toHaveBeenCalledOnce();
+  expect(header).not.toHaveBeenCalled();
+  await room.back();
+  expect(header).toHaveBeenCalledOnce();
+  expect(theater).not.toHaveBeenCalled();
+  await room.back();
+  expect(theater).toHaveBeenCalledOnce();
+  expect(hint).not.toHaveBeenCalled();
+  expect(history.state).toEqual({ piikRoomPane: "people", piikChannelRoom: "garden" });
+  expect(room.pushState).not.toHaveBeenCalled();
+});
+
+test.each(["ordinary", "direct"])("Back from a second page preserves the picker and then the room (%s)", async mode => {
+  const room = roomHistory();
+  const picker = openRoomLayer();
+  if (mode === "ordinary") await room.settle();
+  const page = openRoomLayer();
+  await room.settle();
+  room.pushState.mockClear();
+  await room.back();
+  expect(page).toHaveBeenCalledOnce();
+  expect(picker).not.toHaveBeenCalled();
+  await room.back();
+  expect(picker).toHaveBeenCalledOnce();
+  expect(room.position()).toBe(0);
+  expect(room.pushState).not.toHaveBeenCalled();
+});
+
+test("a refused dismissal restores the dialog's entry without closing its parent", async () => {
+  const room = roomHistory();
+  const parent = openRoomLayer();
+  let open = true;
   const dialog = Object.assign(new EventTarget(), {
-    localName: "dialog", ownerDocument: doc, isConnected: true, matches: () => true, close: vi.fn(),
+    localName: "dialog", ownerDocument: document, isConnected: true, matches: () => open, close: () => { open = false; },
   });
   dialog.addEventListener("cancel", event => event.preventDefault(), { once: true });
   useLayerHistory({ current: dialog as unknown as HTMLElement }, true);
-  const removeDialog = cleanups.pop()!;
-  back();
-  expect(dialog.close).not.toHaveBeenCalled();
-  expect(language).not.toHaveBeenCalled();
-  expect(history.state).toEqual({ ...page, piikRoomLayer: true });
-  removeDialog();
-  back();
-  expect(language).toHaveBeenCalledOnce();
-  expect(header).not.toHaveBeenCalled();
+  await room.settle();
+  room.pushState.mockClear();
+  await room.back();
+  expect(open).toBe(true);
+  expect(room.position()).toBe(2);
+  await room.back();
+  expect(open).toBe(false);
+  expect(parent).not.toHaveBeenCalled();
+  expect(room.pushState).not.toHaveBeenCalled();
+});
+
+test("hiding a picker and its page together leaves the underlying layer for Back", async () => {
+  const room = roomHistory();
+  const theater = openRoomLayer(), picker = openRoomLayer(), page = openRoomLayer();
+  await room.settle();
+  page();
+  picker();
+  await room.settle();
+  expect(room.position()).toBe(1);
   expect(theater).not.toHaveBeenCalled();
-  back();
-  expect(header).toHaveBeenCalledOnce();
-  expect(theater).not.toHaveBeenCalled();
-  back();
+  await room.back();
   expect(theater).toHaveBeenCalledOnce();
-  expect(history.state).toEqual(page);
-  expect(history.back).not.toHaveBeenCalled();
-  expect(hint).not.toHaveBeenCalled();
+  expect(room.position()).toBe(0);
+});
+
+test("Forward through a dismissed layer keeps moving through history without reopening it", async () => {
+  const room = roomHistory();
+  room.navigate("rooms");
+  openRoomLayer();
+  await room.settle();
+  await room.back();
+  room.pushState.mockClear();
+  history.forward();
+  await room.settle();
+  expect(room.position()).toBe(2);
+  expect(history.state).toEqual({ piikChannelRoom: "garden", piikRoomPane: "rooms" });
+  expect(room.pushState).not.toHaveBeenCalled();
+});
+
+test("a room switch finishes a pending dismissal before closing the sidebar", async () => {
+  const room = roomHistory();
+  room.navigate("rooms");
+  const picker = openRoomLayer(), page = openRoomLayer();
+  await room.settle();
+  page();
+  await Promise.resolve();
+  room.navigate("room", "studio");
+  await room.settle();
+  expect(picker).toHaveBeenCalledOnce();
+  expect(room.position()).toBe(0);
+  expect(history.state).toEqual({ piikChannelRoom: "studio" });
+});
+
+test("selecting a room retires both layers and the rooms pane", async () => {
+  const room = roomHistory();
+  room.navigate("rooms");
+  const picker = openRoomLayer(), page = openRoomLayer();
+  await room.settle();
+  page();
+  picker();
+  room.navigate("room", "studio");
+  await room.settle();
+  expect(room.position()).toBe(0);
+  expect(room.restore).toHaveBeenLastCalledWith("studio");
+  expect(history.state).toEqual({ piikChannelRoom: "studio" });
 });
 
 test("a persisted page return restarts the retired session and cleanup removes that listener", () => {

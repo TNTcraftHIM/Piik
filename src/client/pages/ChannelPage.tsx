@@ -212,7 +212,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setExternalSource(current => current === externalSource ? { roomId, target: { kind: "screen", id: input.publicationId } } : current);
   };
   const creatingRoom = useRef<object | null>(null);
-  const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
+  const { pane: mobilePane, navigate: setMobilePane, layerOpen } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string, focus: SourceFocus = null) => {
     creatingRoom.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(focus); setMobilePane("room", id);
@@ -512,6 +512,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     saveRoomPreferences({ roomListFolded: next });
   };
   useEffect(() => {
+    // Resize the workspace underneath a dialog without navigating out of its current page.
+    if (layerOpen) return;
     if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
     else if (!phone && (mobilePane === "people" || mobilePane === "chat")) {
       setCompanionChoice(mobilePane);
@@ -520,7 +522,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setMobilePane(companionChoice);
       setCompanionChoice("none");
     }
-  }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane]);
+  }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane, layerOpen]);
 
   const companionVisible = companionShown && !(phone && roomListOpen);
   const inlineChatOpen = companionVisible && companionPane === "chat";
