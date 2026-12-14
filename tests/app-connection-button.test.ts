@@ -460,7 +460,10 @@ describe("Native sharing capabilities", () => {
       await act(() => dispatch("click", cursor()));
       expect(captureOptions).toEqual({ showCursor: false });
       await open(existing);
+      // A click only stages the source; the picker's commit switches to it.
       await act(() => dispatch("click", buttons().find(button => button.getAttribute("class") === "lr-source-option")));
+      expect(startNativeScreen).not.toHaveBeenCalled();
+      await act(() => dispatch("click", buttons().find(button => button.getAttribute("aria-label") === t("en", "host.sourcePicker.switch"))));
       expect(startNativeScreen).toHaveBeenCalledWith("room", existing, expect.objectContaining({ showCursor: undefined }));
     } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
   });

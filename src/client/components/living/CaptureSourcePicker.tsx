@@ -12,7 +12,7 @@ import { navigateTabs } from "../../ui/tab-navigation";
 import { HintComic } from "./hints";
 import { Btn, HelpButton, Pill, SwitchItem } from "./primitives";
 import { AudioDeviceSelect } from "./AudioDeviceSelect";
-import { CameraSources, useCameraSources } from "./CameraSources";
+import { CameraSources, cameraTitle, useCameraSources } from "./CameraSources";
 import { CaptureSourceCard } from "./CaptureSourceCard";
 import { WrappingSegmentedControl } from "./WrappingSegmentedControl";
 import { AudioExclusionSelect } from "./AudioExclusionSelect";
@@ -28,6 +28,8 @@ const SOURCE_ICONS = {
   picker: "share",
   external: "cast",
 } satisfies Record<SourceTab, GlyphName>;
+/** Camera ids share the staged slot with native target keys, which start with their own kind. */
+const cameraKey = (deviceId: string) => `camera:${deviceId}`;
 
 export type NativeSourceList =
   | { kind: "browser" }
@@ -65,6 +67,8 @@ export function CaptureSourcePicker({
   nativeSources,
   systemPicker = false,
   roomName,
+  title,
+  switching = false,
   settings,
   onBrowser,
   onWatch,
@@ -93,6 +97,10 @@ export function CaptureSourcePicker({
   /** The App offers the system's picker in place of windows and screens. Known before any source is listed. */
   systemPicker?: boolean;
   roomName?: string;
+  /** The action that opened the picker, when it names more than starting or switching. */
+  title?: string;
+  /** The picker replaces a running source, so its commit switches instead of starting. */
+  switching?: boolean;
   settings?: React.ReactNode;
   onBrowser: () => void;
   onWatch?: () => void;
@@ -131,6 +139,8 @@ export function CaptureSourcePicker({
   const [showCursor, setShowCursor] = useState(initialShowCursor);
   const [renderEndpointId, setRenderEndpointId] = useState(initialRenderEndpointId);
   const [excludeAudio, setExcludeAudio] = useState(initialExcludeAudio);
+  // A click only stages a source; nothing is captured or shown to the room before the commit.
+  const [staged, setStaged] = useState<string | null>(initialCamera ? cameraKey(initialCamera) : null);
   const appDetected = nativeAppDetected(nativeSources);
   const tabs = SOURCE_TABS.filter(value => value === "browser" ? browserSupported || !!onWatch
     : value === "external" ? !!onExternalInput
@@ -186,6 +196,24 @@ export function CaptureSourcePicker({
   const audioLabel = t(windowSound
     ? soundCarrier ? "host.sourcePicker.shareApplicationSound" : "host.sourcePicker.windowAudio"
     : soundCarrier ? "host.sourcePicker.shareComputerSound" : "host.sourcePicker.systemAudio");
+  const startNative = (target: NativeCaptureTarget) => onNative({
+    target, audio: shareAudio && supportsAudio(target) && !carriers.get(target),
+    showCaptureBorder: supportsCaptureBorder && showCaptureBorder,
+    showCursor: supportsCaptureCursor && target.kind !== "picker" ? showCursor : undefined,
+    excludeAudio: target.kind === "display" ? excludeAudio : undefined,
+    renderEndpointId: target.kind === "display" ? renderEndpointId : undefined,
+  });
+  const startCamera = (deviceId: string) => { cameraSources.cancel(); onCamera(deviceId); };
+  // The staged key only counts while its source is listed in the open tab.
+  const stagedTarget = sources.find(target => target.kind !== "picker" && nativeCaptureTargetKey(target) === staged);
+  const stagedCamera = activeTab === "camera" ? cameraSources.sources.findIndex(source => cameraKey(source.id) === staged) : -1;
+  const stagedTitle = stagedTarget?.title ?? (stagedCamera < 0 ? undefined
+    : cameraTitle(cameraSources.sources[stagedCamera], stagedCamera, t("host.device.camera")));
+  const commit = stagedTarget ? () => startNative(stagedTarget)
+    : stagedCamera < 0 ? undefined : () => startCamera(cameraSources.sources[stagedCamera].id);
+  const staging = activeTab === "camera" || activeTab === "window" || activeTab === "display";
+  const stageable = activeTab === "camera" ? cameraSources.sources.length > 0 : sources.some(target => target.kind !== "picker");
+  const commitLabel = switching ? "host.sourcePicker.switch" : "host.start";
 
   return (
     <div
@@ -209,7 +237,7 @@ export function CaptureSourcePicker({
         <header className="lr-source-picker-head">
           {roomName && <small id={`${pickerId}-room`}>{roomName}</small>}
           <div className="lr-anchored-dialog-heading">
-            <strong id={`${pickerId}-title`}>{t("host.sourcePicker.title")}</strong>
+            <strong id={`${pickerId}-title`}>{title ?? t(switching ? "host.switchSource" : "host.start")}</strong>
             {settings}
             {activeTab === "camera" || nativeTab || retryNativeTab ? <Btn
               icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
@@ -302,11 +330,10 @@ export function CaptureSourcePicker({
             </div>
           ) : null}
 
-          {activeTab === "camera" ? <CameraSources {...cameraSources} selected={initialCamera}
-            disabled={selectionDisabled} onRefresh={cameraSources.refresh} onSelect={id => {
-              cameraSources.cancel();
-              onCamera(id);
-            }} /> : <>
+          {activeTab === "camera" ? <CameraSources {...cameraSources}
+            selected={stagedCamera < 0 ? undefined : cameraSources.sources[stagedCamera].id}
+            disabled={selectionDisabled} onRefresh={cameraSources.refresh}
+            onSelect={id => setStaged(cameraKey(id))} onCommit={startCamera} /> : <>
           <div className="lr-source-picker-list" data-tooltip-controls>
             {browserCapture ? (
               <button
@@ -334,6 +361,8 @@ export function CaptureSourcePicker({
             {nativeTab && !browserCapture
               ? sources.map((target) => {
                 const carrier = carriers.get(target);
+                // The system's picker asks for its own confirmation, so its card opens it at once.
+                const stages = target.kind !== "picker";
                 return <CaptureSourceOption
                     key={nativeCaptureTargetKey(target)}
                     target={target}
@@ -342,13 +371,10 @@ export function CaptureSourcePicker({
                     disabled={
                       selectionDisabled || exclusionUnavailable
                     }
+                    selected={target === stagedTarget}
                     onPreview={onPreview}
-                    onSelect={() =>
-                      onNative({ target, audio: shareAudio && supportsAudio(target) && !carrier, showCaptureBorder: supportsCaptureBorder && showCaptureBorder,
-                        showCursor: supportsCaptureCursor && target.kind !== "picker" ? showCursor : undefined,
-                        excludeAudio: target.kind === "display" ? excludeAudio : undefined,
-                        renderEndpointId: target.kind === "display" ? renderEndpointId : undefined })
-                    }
+                    onSelect={stages ? () => setStaged(nativeCaptureTargetKey(target)) : () => startNative(target)}
+                    onCommit={stages ? () => startNative(target) : undefined}
                   />;
                 })
               : null}
@@ -381,6 +407,13 @@ export function CaptureSourcePicker({
             <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis && nativeFailure.diagnosis.topic !== "permissions"
               ? nativeFailure.diagnosis : { topic: "capture" }} />}
         </div>
+
+        {staging && <footer className="lr-source-picker-foot">
+          <span role="status">{stagedTitle ? t("host.sourcePicker.chosen", { title: stagedTitle })
+            : stageable ? t("host.sourcePicker.choose") : null}</span>
+          <Btn icon={switching ? "switchSource" : "cast"} size="compact" tone="primary" title={commitLabel} cap={commitLabel}
+            disabled={!commit || selectionDisabled || !!stagedTarget && exclusionUnavailable} onClick={commit} />
+        </footer>}
       </div>
     </div>
   );
@@ -390,17 +423,21 @@ function CaptureSourceOption({
   target,
   description,
   disabled,
+  selected,
   onPreview,
   onSelect,
+  onCommit,
 }: {
   target: NativeCaptureTarget;
   description?: string;
   disabled: boolean;
+  selected: boolean;
   onPreview: (
     target: NativeCaptureTarget,
     signal?: AbortSignal,
   ) => Promise<string | null>;
   onSelect: () => void;
+  onCommit?: () => void;
 }) {
   const { t } = useCopy();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -451,5 +488,5 @@ function CaptureSourceOption({
   return <CaptureSourceCard title={title} description={description} action={action}
     icon={target.kind === "picker" ? "share" : target.kind}
     preview={target.kind === "picker" ? undefined : preview} nativeKey={nativeCaptureTargetKey(target)} buttonRef={buttonRef}
-    disabled={disabled} onPreview={requestPreview} onSelect={onSelect} />;
+    disabled={disabled} selected={selected} onPreview={requestPreview} onSelect={onSelect} onCommit={onCommit} />;
 }

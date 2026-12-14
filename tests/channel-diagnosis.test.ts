@@ -374,7 +374,7 @@ describe("diagnosis using the current operation", () => {
     setCopy({ lang: "en" });
     const cameraHtml = renderToStaticMarkup(createElement(CameraSources, {
       sources: [], busy: false, error: "host.camera.denied", selected: "", disabled: false,
-      onSelect: () => {}, onRefresh: () => {},
+      onSelect: () => {}, onCommit: () => {}, onRefresh: () => {},
     }));
     expect(cameraHtml).toContain(t("en", "common.retry"));
     expect(cameraHtml).toContain('href="/docs/troubleshooting.html#microphone-or-remote-controls-are-unavailable"');

@@ -153,7 +153,7 @@ describe("native capture source selection", () => {
   it("keeps enumerated cameras selectable while optional thumbnails load", () => {
     const props = {
       sources: [{ id: "front", label: "Front camera", preview: null }],
-      busy: true, error: null, selected: "", onSelect: () => {},
+      busy: true, error: null, selected: "", onSelect: () => {}, onCommit: () => {},
     };
     const html = renderToStaticMarkup(createElement(CameraSources, { ...props, disabled: false }));
     expect(html).toContain('data-camera-source="front"');
