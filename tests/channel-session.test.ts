@@ -11816,10 +11816,19 @@ test.each(["progress", "unavailable", "edit", "replace"] as const)("ordinary col
       }
       count = 5;
     }
-    if (outcome === "unavailable") count = undefined;
+    if (outcome === "unavailable") {
+      // There may be no outbound video counters during the first few samples.
+      report.mockRejectedValueOnce(new Error("stats not ready"));
+      for (const frames of [undefined, undefined, 4]) {
+        count = frames;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(sender.getParameters().degradationPreference).toBe("maintain-resolution");
+      }
+      count = 5;
+    }
     await vi.advanceTimersByTimeAsync(2000);
     expect(sender.getParameters().degradationPreference).toBe(outcome === "edit" ? "maintain-framerate" : "balanced");
-    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "replace" ? 4 : outcome === "unavailable" ? 2 : 1);
+    expect(report).toHaveBeenCalledTimes(outcome === "progress" ? 8 : outcome === "replace" ? 4 : outcome === "unavailable" ? 5 : 1);
   } finally { media.reset(); session.close(); vi.useRealTimers(); }
 });
 

@@ -1255,11 +1255,11 @@ export class ChannelTransport {
         });
       } catch { if (startup.signal.aborted) return; }
       const encoded = frames === undefined ? undefined : frames < baseline ? frames : frames - baseline;
-      if (encoded !== undefined && encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
+      // Missing outbound stats do not prove the source has cleared startup.
+      if (encoded === undefined || encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
         timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
         return;
       }
-      // An unavailable counter cannot establish startup progress.
       void this.senderOperation(async () => {
         if (startup.signal.aborted || !this.ownsSender(id, owner, binding)) return;
         startup.abort();
