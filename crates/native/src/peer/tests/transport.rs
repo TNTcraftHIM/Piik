@@ -3382,116 +3382,21 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
 
 #[tokio::test]
 async fn stopped_receive_sections_retire_their_sdk_streams_and_late_packets() -> Result<()> {
-    use crate::peer::tests::support::endpoint;
+    use crate::peer::tests::support::{endpoint, send_rid, video_payloads};
+    use rtc_rtp::codec::h264::H264Packet;
+    use rtc_rtp::packetizer::Depacketizer;
+    use str0m::rtp::{rtcp::Rtcp, RawPacket};
 
-    let runtime = Runtime::ipv4_loopback();
-    let (sender, mut sender_events) = endpoint(&runtime, Uuid::new_v4()).await?;
-    let (receiver, mut receiver_events) = endpoint(&runtime, Uuid::new_v4()).await?;
-    let result = async {
-        let audio = Uuid::new_v4();
-        let video = Uuid::new_v4();
-        let held = Uuid::new_v4();
-        let held_flow = Uuid::new_v4();
-        let _audio = sender.add_output(audio, crate::peer::codec(), MediaKind::Audio, "share".into(), vec![]).await?;
-        let _video = sender.add_output(
-            video, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video, "share".into(),
-            vec!["q".into(), "h".into()],
-        ).await?;
-        let _held = sender.add_output(
-            held, RtpCodec::h264([0x42, 0xe0, 0x1f]), MediaKind::Video, "held-floor".into(),
-            vec![String::new()],
-        ).await?;
-        let bindings = HashMap::from([("held-floor".into(), (held_flow, DeclaredFamily::Floor))]);
-        let offer = sender.offer().await?.context("missing initial offer")?;
-        let offer_sdp = offer.sdp.unwrap();
-        let answer = receiver.accept_flows(offer.kind, offer_sdp.clone(), bindings.clone())
-            .await?.context("missing initial answer")?;
-        sender.accept(answer.kind, answer.sdp.unwrap()).await?;
-
-        // Wait for ICE/DTLS establishment so real UDP RTP packets can cross loopback.
-        for events in [&mut sender_events, &mut receiver_events] {
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while let Some(event) = events.recv().await {
-                    if matches!(event, Event::State(_, PeerState::Connected)) {
-                        return Ok::<_, anyhow::Error>(());
-                    }
-                }
-                anyhow::bail!("transport closed before connecting")
-            }).await??;
-        }
-
-        // Send one real packet on both simulcast layers so str0m discovers their SSRCs dynamically.
-        let codec = RtpCodec::h264([0x42, 0xe0, 0x1f]);
-        let packet = |seq: u16, ts: u32| rtp::Packet {
-            header: rtp::header::Header {
-                version: 2,
-                marker: true,
-                sequence_number: seq,
-                timestamp: ts,
-                ..Default::default()
-            },
-            payload: vec![0x65, 0x88, 0x84].into(),
-        };
-        for rid in ["q", "h"] {
-            assert!(sender.write_au(video, rid.into(), codec.clone(), vec![packet(1, 9000)], Instant::now(), None).await?.is_none());
-        }
-        assert!(sender.write_au(held, String::new(), codec.clone(), vec![packet(1, 9000)], Instant::now(), None).await?.is_none());
-
-        let (audio_mid, video_mid, held_mid, held_track) = receiver.call(|e| {
-            let audio_mid = e.remote_media.keys().copied()
-                .find(|mid| e.rtc.media(*mid).is_some_and(|m| m.kind() == MediaKind::Audio))
-                .context("missing audio mid")?;
-            let video_mid = e.remote_media.iter()
-                .find(|(mid, remote)| {
-                    remote.stream == "share"
-                        && remote.flow_id.is_none()
-                        && e.rtc.media(**mid).is_some_and(|m| m.kind() == MediaKind::Video)
-                })
-                .map(|(mid, _)| *mid)
-                .context("missing video mid")?;
-            let (held_mid, held_track) = e.remote_media.iter()
-                .find(|(_, remote)| remote.stream == "held-floor")
-                .map(|(mid, remote)| (*mid, remote.id.clone()))
-                .context("missing held mid")?;
-            Ok((audio_mid, video_mid, held_mid, held_track))
-        }).await?;
-
-        let (video_q_ssrc, video_h_ssrc, held_ssrc) = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let found = receiver.call(move |e| {
-                    let mut direct = e.rtc.direct_api();
-                    let q = direct.stream_rx_by_mid(video_mid, Some(Rid::from("q"))).map(|s| s.ssrc());
-                    let h = direct.stream_rx_by_mid(video_mid, Some(Rid::from("h"))).map(|s| s.ssrc());
-                    let floor = direct.stream_rx_by_mid(held_mid, None).map(|s| s.ssrc());
-                    Ok(q.zip(h).zip(floor).map(|((q, h), floor)| (q, h, floor)))
-                }).await?;
-                if let Some(ssrcs) = found {
-                    return Ok::<_, anyhow::Error>(ssrcs);
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }).await??;
-        let audio_ssrc = receiver.call(move |e| {
-            e.rtc.direct_api().stream_rx_by_mid(audio_mid, None).map(|s| s.ssrc()).context("missing audio StreamRx")
-        }).await?;
-
-        // Hold the floor section (Inactive, not stopped) so we verify it is preserved.
-        receiver.set_floor_receiving(HashSet::from([(held_mid, held_track)])).await?;
-        let hold_offer = receiver.offer().await?.context("missing hold offer")?;
-        let hold_answer = sender.accept(hold_offer.kind, hold_offer.sdp.unwrap()).await?.context("missing hold answer")?;
-        receiver.accept_flows(hold_answer.kind, hold_answer.sdp.unwrap(), bindings.clone()).await?;
-        assert!(receiver.call(move |e| Ok(e.rtc.direct_api().stream_rx(&held_ssrc).is_some())).await?,
-            "temporarily held floor SSRC must remain registered for resume");
-
-        // Emulate a browser stopping audio + simulcast video (port=0 and excluded from BUNDLE) on receiver
-        // BEFORE sender retires them, so we can also deliver a real late in-flight UDP packet on video_mid.
-        let stop_mids = [audio_mid.to_string(), video_mid.to_string()];
-        let mut sections: Vec<String> = offer_sdp.split("\r\nm=").map(str::to_owned).collect();
+    fn stop_sdp_sections(sdp: &str, stop_mids: &[String]) -> String {
+        let mut sections: Vec<String> = sdp.split("\r\nm=").map(str::to_owned).collect();
         sections[0] = sections[0]
             .lines()
             .map(|line| {
                 if let Some(rest) = line.strip_prefix("a=group:BUNDLE ") {
-                    let kept: Vec<_> = rest.split_whitespace().filter(|mid| !stop_mids.iter().any(|s| s == mid)).collect();
+                    let kept: Vec<_> = rest
+                        .split_whitespace()
+                        .filter(|mid| !stop_mids.iter().any(|s| s == mid))
+                        .collect();
                     format!("a=group:BUNDLE {}", kept.join(" "))
                 } else {
                     line.to_owned()
@@ -3500,7 +3405,10 @@ async fn stopped_receive_sections_retire_their_sdk_streams_and_late_packets() ->
             .collect::<Vec<_>>()
             .join("\r\n");
         for section in &mut sections[1..] {
-            let mid = section.lines().find_map(|line| line.strip_prefix("a=mid:")).unwrap_or("");
+            let mid = section
+                .lines()
+                .find_map(|line| line.strip_prefix("a=mid:"))
+                .unwrap_or("");
             if stop_mids.iter().any(|s| s == mid) {
                 let mut lines: Vec<String> = section.lines().map(str::to_owned).collect();
                 let mut parts = lines[0].splitn(3, ' ');
@@ -3516,32 +3424,459 @@ async fn stopped_receive_sections_retire_their_sdk_streams_and_late_packets() ->
                 *section = lines.join("\r\n");
             }
         }
-        let stopped_sdp = format!("{}\r\n", sections.join("\r\nm="));
-        let _ = receiver.accept_flows("offer".into(), stopped_sdp, bindings).await?;
+        format!("{}\r\n", sections.join("\r\nm="))
+    }
 
-        receiver.call(move |e| {
-            let mut direct = e.rtc.direct_api();
-            assert!(direct.stream_rx(&audio_ssrc).is_none(), "stopped audio SSRC must be removed");
-            assert!(direct.stream_rx(&video_q_ssrc).is_none(), "stopped q SSRC must be removed");
-            assert!(direct.stream_rx(&video_h_ssrc).is_none(), "stopped h SSRC must be removed");
-            assert!(direct.stream_rx(&held_ssrc).is_some(), "held floor SSRC must stay registered");
-            Ok(())
-        }).await?;
+    let sender_runtime = Runtime::ipv4_loopback();
+    let (observe_raw, mut raw_packets) = mpsc::channel(512);
+    let (observe_rtp, mut received_rtp) = mpsc::channel(512);
+    let mut receiver_runtime = Runtime::ipv4_loopback();
+    receiver_runtime.test_raw_packets = Some(observe_raw);
+    receiver_runtime.test_received_rtp = Some(observe_rtp);
+    let (sender, mut sender_events) = endpoint(&sender_runtime, Uuid::new_v4()).await?;
+    let (receiver, mut receiver_events) = endpoint(&receiver_runtime, Uuid::new_v4()).await?;
+    let result = async {
+        let codec = RtpCodec::h264([0x42, 0xe0, 0x1f]);
+        let audio = Uuid::new_v4();
+        let video = Uuid::new_v4();
+        let held = Uuid::new_v4();
+        let held_flow = Uuid::new_v4();
+        let _audio = sender
+            .add_output(audio, crate::peer::codec(), MediaKind::Audio, "share".into(), vec![])
+            .await?;
+        let (_, video_writable, _) = sender
+            .add_output(
+                video,
+                codec.clone(),
+                MediaKind::Video,
+                "share".into(),
+                vec!["q".into(), "h".into()],
+            )
+            .await?;
+        let (_, held_writable, _) = sender
+            .add_output(
+                held,
+                codec.clone(),
+                MediaKind::Video,
+                "held-floor".into(),
+                vec![String::new()],
+            )
+            .await?;
+        let bindings = HashMap::from([("held-floor".into(), (held_flow, DeclaredFamily::Floor))]);
+        let offer = sender.offer().await?.context("missing initial offer")?;
+        let offer_sdp = offer.sdp.unwrap();
+        let answer = receiver
+            .accept_flows(offer.kind, offer_sdp.clone(), bindings.clone())
+            .await?
+            .context("missing initial answer")?;
+        sender.accept(answer.kind, answer.sdp.unwrap()).await?;
 
-        // Deliver a real late in-flight UDP packet on stopped video_mid; receiver must immediately
-        // retire any StreamRx str0m remaps before TWCC can reference it.
-        assert!(sender.write_au(video, "h".into(), codec, vec![packet(2, 12000)], Instant::now(), None).await?.is_none());
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        receiver.call(move |e| {
-            let mut direct = e.rtc.direct_api();
-            assert!(direct.stream_rx(&video_h_ssrc).is_none(), "late UDP packet must not leave stopped SSRC in str0m");
-            Ok(())
-        }).await?;
+        // Wait for ICE/DTLS establishment so real UDP RTP packets can cross loopback.
+        for events in [&mut sender_events, &mut receiver_events] {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(event) = events.recv().await {
+                    if matches!(event, Event::State(_, PeerState::Connected)) {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+                anyhow::bail!("transport closed before connecting")
+            })
+            .await
+            .context("timeout waiting for ICE/DTLS connect")??;
+        }
+
+        let make_frame = |frame: u32, keyframe: bool, seq_base: u16, ts: u32| -> Result<Vec<rtp::Packet>> {
+            let payloads = video_payloads(&codec, frame, keyframe)?;
+            let last = payloads.len().saturating_sub(1);
+            Ok(payloads
+                .into_iter()
+                .enumerate()
+                .map(|(idx, payload)| rtp::Packet {
+                    header: rtp::header::Header {
+                        version: 2,
+                        marker: idx == last,
+                        sequence_number: seq_base.wrapping_add(idx as u16),
+                        timestamp: ts,
+                        ..Default::default()
+                    },
+                    payload,
+                })
+                .collect())
+        };
+
+        // Send one real frame on both simulcast layers and the floor section so str0m
+        // discovers their SSRCs dynamically.
+        for rid in ["q", "h"] {
+            send_rid(&sender, video, rid.into(), &codec, make_frame(1, true, 1, 9000)?, Instant::now(), &video_writable).await?;
+        }
+        send_rid(&sender, held, String::new(), &codec, make_frame(1, true, 1, 9000)?, Instant::now(), &held_writable).await?;
+
+        let (audio_mid, video_mid, held_mid, held_track) = receiver
+            .call(|e| {
+                let audio_mid = e
+                    .remote_media
+                    .keys()
+                    .copied()
+                    .find(|mid| e.rtc.media(*mid).is_some_and(|m| m.kind() == MediaKind::Audio))
+                    .context("missing audio mid")?;
+                let video_mid = e
+                    .remote_media
+                    .iter()
+                    .find(|(mid, remote)| {
+                        remote.stream == "share"
+                            && remote.flow_id.is_none()
+                            && e.rtc.media(**mid).is_some_and(|m| m.kind() == MediaKind::Video)
+                    })
+                    .map(|(mid, _)| *mid)
+                    .context("missing video mid")?;
+                let (held_mid, held_track) = e
+                    .remote_media
+                    .iter()
+                    .find(|(_, remote)| remote.stream == "held-floor")
+                    .map(|(mid, remote)| (*mid, remote.id.clone()))
+                    .context("missing held mid")?;
+                Ok((audio_mid, video_mid, held_mid, held_track))
+            })
+            .await?;
+
+        let old_video_track = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = receiver_events.recv().await {
+                if let Event::Track(_, track) = event {
+                    if track.stream == "share" && track.kind == MediaKind::Video {
+                        return Ok::<_, anyhow::Error>(track);
+                    }
+                }
+            }
+            anyhow::bail!("missing initial video track")
+        })
+        .await
+        .context("timeout waiting for initial video track")??;
+
+        let (video_q_ssrc, video_h_ssrc, held_ssrc) = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let found = receiver
+                    .call(move |e| {
+                        let mut direct = e.rtc.direct_api();
+                        let q = direct.stream_rx_by_mid(video_mid, Some(Rid::from("q"))).map(|s| s.ssrc());
+                        let h = direct.stream_rx_by_mid(video_mid, Some(Rid::from("h"))).map(|s| s.ssrc());
+                        let floor = direct.stream_rx_by_mid(held_mid, None).map(|s| s.ssrc());
+                        Ok(q.zip(h).zip(floor).map(|((q, h), floor)| (q, h, floor)))
+                    })
+                    .await?;
+                if let Some(ssrcs) = found {
+                    return Ok::<_, anyhow::Error>(ssrcs);
+                }
+                let _ = raw_packets.recv().await;
+            }
+        })
+        .await
+        .context("timeout waiting for initial SSRCs")??;
+        let audio_ssrc = receiver
+            .call(move |e| {
+                e.rtc
+                    .direct_api()
+                    .stream_rx_by_mid(audio_mid, None)
+                    .map(|s| s.ssrc())
+                    .context("missing audio StreamRx")
+            })
+            .await?;
+
+        // Hold the floor section (Inactive, not stopped) so we verify it is preserved.
+        receiver.set_floor_receiving(HashSet::from([(held_mid, held_track)])).await?;
+        let hold_offer = receiver.offer().await?.context("missing hold offer")?;
+        let hold_answer = sender
+            .accept(hold_offer.kind, hold_offer.sdp.unwrap())
+            .await?
+            .context("missing hold answer")?;
+        receiver.accept_flows(hold_answer.kind, hold_answer.sdp.unwrap(), bindings.clone()).await?;
+        assert!(
+            receiver.call(move |e| Ok(e.rtc.direct_api().stream_rx(&held_ssrc).is_some())).await?,
+            "temporarily held floor SSRC must remain registered for resume"
+        );
+
+        // Emulate a browser stopping audio + simulcast video (port=0 and excluded from BUNDLE) on receiver
+        // BEFORE sender retires them, so we can deliver a real late in-flight UDP packet on video_mid.
+        let stop_mids = [audio_mid.to_string(), video_mid.to_string()];
+        let stopped_sdp = stop_sdp_sections(&offer_sdp, &stop_mids);
+        let _ = receiver.accept_flows("offer".into(), stopped_sdp, bindings.clone()).await?;
+        let stopped_ssrcs = [audio_ssrc, video_q_ssrc, video_h_ssrc];
+
+        receiver
+            .call(move |e| {
+                let mut direct = e.rtc.direct_api();
+                assert!(direct.stream_rx(&audio_ssrc).is_none(), "stopped audio SSRC must be removed");
+                assert!(direct.stream_rx(&video_q_ssrc).is_none(), "stopped q SSRC must be removed");
+                assert!(direct.stream_rx(&video_h_ssrc).is_none(), "stopped h SSRC must be removed");
+                assert!(direct.stream_rx(&held_ssrc).is_some(), "held floor SSRC must stay registered");
+                Ok(())
+            })
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = old_video_track.poll().await {
+                if matches!(event, TrackEvent::End) {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+            anyhow::bail!("old video track did not end when stopped")
+        })
+        .await
+        .context("timeout waiting for old video track end")??;
+
+        // Drain pre-stop raw/UDP observations, then deliver a real late in-flight UDP packet carrying
+        // mid/rid header extensions on stopped video_mid and wait for receiver's UDP input path to
+        // actually feed that exact (ssrc, timestamp) datagram into str0m before asserting non-revival.
+        while raw_packets.try_recv().is_ok() {}
+        while received_rtp.try_recv().is_ok() {}
+        let late_ts = 12_000;
+        let late_payload = make_frame(2, false, 10, late_ts)?
+            .into_iter()
+            .next()
+            .context("missing late frame packet")?
+            .payload;
+        sender
+            .call(move |e| {
+                let pt = e
+                    .rtc
+                    .media(video_mid)
+                    .context("missing sender video media")?
+                    .send_payload_params()
+                    .find(|p| p.spec().codec == str0m::format::Codec::H264)
+                    .context("missing sender H264 pt")?
+                    .pt();
+                let mut ext = str0m::rtp::ExtensionValues::default();
+                ext.mid = Some(video_mid);
+                ext.rid = Some(Rid::from("h"));
+                let mut direct = e.rtc.direct_api();
+                let stream = direct
+                    .stream_tx_by_mid(video_mid, Some(Rid::from("h")))
+                    .context("missing sender video h stream")?;
+                stream.write_rtp(
+                    RtpWrite::new(pt, 20u64.into(), late_ts, Instant::now(), late_payload.as_ref())
+                        .marker(true)
+                        .ext_vals(ext),
+                );
+                Ok(())
+            })
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some((ssrc, ts)) = received_rtp.recv().await {
+                if ssrc == *video_h_ssrc && ts == late_ts {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+            anyhow::bail!("late UDP packet never reached receiver")
+        })
+        .await
+        .context("timeout waiting for late UDP packet")??;
+        while let Ok(packet) = raw_packets.try_recv() {
+            if let RawPacket::RtcpTx(Rtcp::Twcc(twcc)) = packet {
+                assert!(
+                    !stopped_ssrcs.contains(&twcc.ssrc),
+                    "post-stop TWCC referenced stopped SSRC {:?}",
+                    twcc.ssrc
+                );
+            }
+        }
+        // Command::Call runs after the engine pump finishes processing RtcEvent::RtpPacket for the late packet.
+        receiver
+            .call(move |e| {
+                let mut direct = e.rtc.direct_api();
+                assert!(
+                    direct.stream_rx(&video_h_ssrc).is_none(),
+                    "late UDP packet must not resurrect stopped StreamRx in str0m"
+                );
+                Ok(())
+            })
+            .await?;
+
+        // Open a new live simulcast subscription while audio_mid and video_mid stay stopped.
+        let next_video = Uuid::new_v4();
+        let (_, next_writable, _) = sender
+            .add_output(
+                next_video,
+                codec.clone(),
+                MediaKind::Video,
+                "share-next".into(),
+                vec!["q".into(), "h".into()],
+            )
+            .await?;
+        let next_offer = sender.offer().await?.context("missing next video offer")?;
+        let next_offer_sdp = stop_sdp_sections(next_offer.sdp.as_deref().unwrap(), &stop_mids);
+        let next_answer = receiver
+            .accept_flows(next_offer.kind, next_offer_sdp, bindings)
+            .await?
+            .context("missing next video answer")?;
+        sender.accept(next_answer.kind, next_answer.sdp.unwrap()).await?;
+
+        let next_mid = receiver
+            .call(|e| {
+                e.remote_media
+                    .iter()
+                    .find(|(_, remote)| remote.stream == "share-next")
+                    .map(|(mid, _)| *mid)
+                    .context("missing next video mid")
+            })
+            .await?;
+
+        // Send a keyframe + delta frame on the new subscription and verify continuous H.264 AU reception.
+        for rid in ["q", "h"] {
+            send_rid(
+                &sender,
+                next_video,
+                rid.into(),
+                &codec,
+                make_frame(10, true, 1, 21_000)?,
+                Instant::now(),
+                &next_writable,
+            )
+            .await?;
+            send_rid(
+                &sender,
+                next_video,
+                rid.into(),
+                &codec,
+                make_frame(11, false, 10, 24_000)?,
+                Instant::now(),
+                &next_writable,
+            )
+            .await?;
+        }
+
+        let next_track = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = receiver_events.recv().await {
+                if let Event::Track(_, track) = event {
+                    assert_ne!(
+                        track.stream, "share",
+                        "stopped section must not open a replacement track"
+                    );
+                    if track.stream == "share-next" {
+                        return Ok::<_, anyhow::Error>(track);
+                    }
+                }
+            }
+            anyhow::bail!("missing next subscription track")
+        })
+        .await
+        .context("timeout waiting for next subscription track")??;
+
+        let (next_q_ssrc, next_h_ssrc) = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut depacketizers: HashMap<u32, H264Packet> = HashMap::new();
+            let mut decoded_markers: HashSet<(u32, u32)> = HashSet::new();
+            while let Some(event) = next_track.poll().await {
+                match event {
+                    TrackEvent::Rtp(pkt, ..) => {
+                        let au = depacketizers
+                            .entry(pkt.header.ssrc)
+                            .or_default()
+                            .depacketize(&pkt.payload)?;
+                        if pkt.header.marker && au.len() >= 4 {
+                            let marker = u32::from_be_bytes(au[au.len() - 4..].try_into().unwrap());
+                            decoded_markers.insert((pkt.header.ssrc, marker));
+                        }
+                        if decoded_markers.iter().any(|(_, m)| *m == 10)
+                            && decoded_markers.iter().any(|(_, m)| *m == 11)
+                        {
+                            let ssrcs = receiver
+                                .call(move |e| {
+                                    let mut direct = e.rtc.direct_api();
+                                    let q = direct.stream_rx_by_mid(next_mid, Some(Rid::from("q"))).map(|s| s.ssrc());
+                                    let h = direct.stream_rx_by_mid(next_mid, Some(Rid::from("h"))).map(|s| s.ssrc());
+                                    Ok(q.zip(h))
+                                })
+                                .await?;
+                            if let Some(pair) = ssrcs {
+                                return Ok::<_, anyhow::Error>(pair);
+                            }
+                        }
+                    }
+                    TrackEvent::End => anyhow::bail!("new subscription ended unexpectedly"),
+                    _ => {}
+                }
+            }
+            anyhow::bail!("new subscription stopped before decoding follow-up frames")
+        })
+        .await
+        .context("timeout waiting for next subscription frames")??;
+
+        // Verify actual outgoing TWCC RTCP packets never reference any stopped SSRC and only
+        // reference live registered SSRCs.
+        let live_ssrcs = [next_q_ssrc, next_h_ssrc, held_ssrc];
+        let mut frame = 12u32;
+        let mut twcc_checked = 0usize;
+        let mut tick = tokio::time::interval(Duration::from_millis(25));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut seen_next_rtp = false;
+            loop {
+                tokio::select! {
+                    packet = raw_packets.recv() => {
+                        let Some(packet) = packet else {
+                            anyhow::bail!("raw packet observer closed before TWCC arrived");
+                        };
+                        match packet {
+                            RawPacket::RtpRx(header, _) if header.ssrc == next_q_ssrc || header.ssrc == next_h_ssrc => {
+                                seen_next_rtp = true;
+                            }
+                            RawPacket::RtcpTx(Rtcp::Twcc(twcc)) => {
+                                assert!(
+                                    !stopped_ssrcs.contains(&twcc.ssrc),
+                                    "TWCC referenced stopped SSRC {:?}",
+                                    twcc.ssrc
+                                );
+                                assert!(
+                                    live_ssrcs.contains(&twcc.ssrc),
+                                    "TWCC referenced unexpected SSRC {:?}, expected one of {:?}",
+                                    twcc.ssrc,
+                                    live_ssrcs
+                                );
+                                if seen_next_rtp {
+                                    twcc_checked += 1;
+                                    if twcc_checked >= 2 {
+                                        return Ok::<_, anyhow::Error>(());
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ = tick.tick() => {
+                        let ts = 24_000 + (frame - 11) * 3_000;
+                        send_rid(
+                            &sender,
+                            next_video,
+                            "h".into(),
+                            &codec,
+                            make_frame(frame, false, (frame as u16) * 4, ts)?,
+                            Instant::now(),
+                            &next_writable,
+                        ).await?;
+                        frame += 1;
+                    }
+                }
+            }
+        })
+        .await
+        .context("timeout waiting for post-stop TWCC")??;
+
+        receiver
+            .call(move |e| {
+                let mut direct = e.rtc.direct_api();
+                for ssrc in stopped_ssrcs {
+                    assert!(
+                        direct.stream_rx(&ssrc).is_none(),
+                        "stopped SSRC {:?} must stay absent after new subscription and TWCC",
+                        ssrc
+                    );
+                }
+                Ok(())
+            })
+            .await?;
         Ok(())
-    }.await;
+    }
+    .await;
     sender.close().await?;
     receiver.close().await?;
-    runtime.close().await;
+    sender_runtime.close().await;
+    receiver_runtime.close().await;
     result
 }
 

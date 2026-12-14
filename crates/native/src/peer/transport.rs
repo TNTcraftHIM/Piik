@@ -258,6 +258,10 @@ pub(crate) struct Runtime {
     test_codecs: Option<str0m::format::CodecConfig>,
     #[cfg(test)]
     test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
+    #[cfg(test)]
+    test_raw_packets: Option<mpsc::Sender<str0m::rtp::RawPacket>>,
+    #[cfg(test)]
+    test_received_rtp: Option<mpsc::Sender<(u32, u32)>>,
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
@@ -668,6 +672,10 @@ pub(crate) struct Engine {
     test_ice_states: Option<Arc<Mutex<Vec<str0m::IceConnectionState>>>>,
     #[cfg(test)]
     test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
+    #[cfg(test)]
+    test_raw_packets: Option<mpsc::Sender<str0m::rtp::RawPacket>>,
+    #[cfg(test)]
+    test_received_rtp: Option<mpsc::Sender<(u32, u32)>>,
     udp_send_failures: udp_diagnostics::UdpSendFailures,
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
@@ -1130,6 +1138,10 @@ impl Runtime {
             test_codecs: None,
             #[cfg(test)]
             test_received_pli: None,
+            #[cfg(test)]
+            test_raw_packets: None,
+            #[cfg(test)]
+            test_received_rtp: None,
         }
     }
     #[cfg(test)]
@@ -1354,7 +1366,9 @@ impl Runtime {
             .set_sctp_max_buffered_amount(2 * 1024 * 1024);
         #[cfg(test)]
         {
-            config = config.enable_raw_packets(self.test_received_pli.is_some());
+            config = config.enable_raw_packets(
+                self.test_received_pli.is_some() || self.test_raw_packets.is_some(),
+            );
         }
         // Encoded frames do not carry RTP orientation metadata across peers.
         let mut extensions = str0m::rtp::ExtensionMap::empty();
@@ -1459,6 +1473,10 @@ impl Runtime {
             test_ice_states: None,
             #[cfg(test)]
             test_received_pli: self.test_received_pli.clone(),
+            #[cfg(test)]
+            test_raw_packets: self.test_raw_packets.clone(),
+            #[cfg(test)]
+            test_received_rtp: self.test_received_rtp.clone(),
             shared_hosts,
             udp_send_failures: udp_diagnostics::UdpSendFailures::default(),
             source_error: None,
@@ -2849,6 +2867,18 @@ impl Engine {
         if let Err(error) = self.rtc.handle_input(input) {
             log::warn!("Native str0m input: {error}");
         }
+        #[cfg(test)]
+        if let Some(observer) = &self.test_received_rtp {
+            // RFC 5761 RTP/RTCP demux: RTP v2 has version bits == 2 and PT outside 64..=95.
+            if bytes.len() >= 12
+                && (bytes[0] >> 6) == 2
+                && !(64..=95).contains(&(bytes[1] & 0x7f))
+            {
+                let ts = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+                let ssrc = u32::from_be_bytes(bytes[8..12].try_into().unwrap());
+                let _ = observer.try_send((ssrc, ts));
+            }
+        }
         true
     }
     fn send_failed(&mut self, source: SocketAddr, destination: SocketAddr, error: &std::io::Error) {
@@ -3097,8 +3127,14 @@ impl Engine {
             #[cfg(test)]
             RtcEvent::RawPacket(packet) => {
                 use str0m::rtp::{rtcp::Rtcp, RawPacket};
-                if let (Some(observer), RawPacket::RtcpRx(Rtcp::Pli(pli))) = (&self.test_received_pli, *packet) {
-                    let _ = observer.try_send(pli);
+                let packet = *packet;
+                if let (Some(observer), RawPacket::RtcpRx(Rtcp::Pli(pli))) =
+                    (&self.test_received_pli, &packet)
+                {
+                    let _ = observer.try_send(pli.clone());
+                }
+                if let Some(observer) = &self.test_raw_packets {
+                    let _ = observer.try_send(packet);
                 }
             }
             RtcEvent::IceConnectionStateChange(state) => {
