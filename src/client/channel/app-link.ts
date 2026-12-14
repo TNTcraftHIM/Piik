@@ -498,6 +498,7 @@ export class ChannelApp {
   private captureCodecs: NativeCaptureSources["codecs"] = [];
   private liveEncoding = false;
   private previewTail: Promise<void> = Promise.resolve();
+  private previewBatch = { stopped: false };
   private pendingSources?: { reading: AbortController; result: Promise<NativeCaptureSources>; readers: number };
   private readonly roomHosting: NativeRoomHosting;
   private pages = new Map<string, AppPage>();
@@ -898,6 +899,7 @@ export class ChannelApp {
       const result = await this.request({ type: "targets" }, undefined, signal);
       signal.throwIfAborted();
       const sources = captureSourcesSchema.parse(result);
+      this.previewBatch = { stopped: false };
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
       this.processAudioExclusion = sources.processAudioExclusion;
@@ -916,8 +918,9 @@ export class ChannelApp {
   }
 
   preview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null> {
+    const batch = this.previewBatch;
     const preview = this.previewTail.then(async () => {
-      if (!this.connected || signal?.aborted || target.kind === "picker") return null;
+      if (!this.connected || signal?.aborted || target.kind === "picker" || batch.stopped) return null;
       const id = crypto.randomUUID();
       const pending = this.request({ type: "preview", target }, id);
       const cancel = () => { void this.request({ type: "cancel_preview", requestId: id }).catch(() => {}); };
@@ -925,8 +928,12 @@ export class ChannelApp {
       try {
         const result = previewSchema.parse(await pending);
         return signal?.aborted ? null : result;
-      } catch { return null; }
-      finally { signal?.removeEventListener("abort", cancel); }
+      } catch (error) {
+        // A driver crash can repeat for every visible source. A new catalog
+        // starts a fresh batch. A single closed window only loses its own image.
+        if (error instanceof Error && error.message === "capture_picker_unavailable") batch.stopped = true;
+        return null;
+      } finally { signal?.removeEventListener("abort", cancel); }
     });
     // Wait for the App's stop/join acknowledgement even after local cancellation.
     this.previewTail = preview.then(() => {});

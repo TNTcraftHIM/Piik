@@ -1,9 +1,9 @@
-//! One same-build child owns one encoding worker. No WGC or output map.
+//! Same-build child processes for encoding and the Windows source picker.
 use super::{
     gpu, output, CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings,
     VideoCodec,
 };
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -76,7 +76,7 @@ pub(super) async fn read_json<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>
     Ok(serde_json::from_slice(&header)?)
 }
 
-fn read_command(reader: &mut impl Read) -> Result<Command> {
+pub(super) fn read_command<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> Result<T> {
     let mut size = [0; 4];
     reader.read_exact(&mut size)?;
     let size = u32::from_le_bytes(size) as usize;
@@ -86,9 +86,37 @@ fn read_command(reader: &mut impl Read) -> Result<Command> {
     Ok(serde_json::from_slice(&header)?)
 }
 
+/// Attach the job before writing a request. Closing the last job handle
+/// also retires a worker when the request owner disappears without a reply.
+pub(super) async fn spawn(arg: &str) -> Result<(crate::windows_job::Job, tokio::process::Child, impl AsyncRead + Unpin)> {
+    use std::process::Stdio;
+    let job = crate::windows_job::Job::new()?;
+    let mut child = tokio::process::Command::new(std::env::current_exe()?)
+        .arg(arg)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .creation_flags(0x08000000)
+        .kill_on_drop(true)
+        .spawn()?;
+    let setup = (|| -> Result<_> {
+        job.assign(child.raw_handle().context("missing capture process handle")?)?;
+        Ok(crate::child_output::stdout(&mut child)?)
+    })();
+    match setup {
+        Ok(output) => Ok((job, child, output)),
+        Err(error) => {
+            child.kill().await?;
+            Err(error)
+        }
+    }
+}
+
 pub fn worker_entry() -> Result<bool> {
-    if std::env::args().nth(1).as_deref() != Some(ARG) {
-        return Ok(false);
+    match std::env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+        Some(super::picker::ARG) => return super::picker::run().map(|()| true),
+        Some(ARG) => {}
+        _ => return Ok(false),
     }
     let _runtime = super::Runtime::new()?;
     tokio::runtime::Builder::new_current_thread()

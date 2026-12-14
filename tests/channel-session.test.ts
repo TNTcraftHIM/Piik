@@ -6399,6 +6399,22 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     await expect(nextPreview).resolves.toBe(image);
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
 
+    const beforeCrash = app.sent.length;
+    const crashed = session.nativePreview(target);
+    const queued = session.nativePreview(excluded);
+    await vi.waitFor(() => expect(app.sent[beforeCrash]?.type).toBe("preview"));
+    app.receive({ id: app.sent[beforeCrash]!.id, error: "capture_picker_unavailable" });
+    await expect(Promise.all([crashed, queued])).resolves.toEqual([null, null]);
+    expect(app.sent.slice(beforeCrash).filter(command => command.type === "preview")).toHaveLength(1);
+    const refreshed = session.nativeSources();
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
+    app.receive({ id: app.sent.at(-1)!.id, result: sources });
+    await refreshed;
+    const retryImage = session.nativePreview(target);
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("preview"));
+    app.receive({ id: app.sent.at(-1)!.id, result: image });
+    await expect(retryImage).resolves.toBe(image);
+
     const controllerSessionId = crypto.randomUUID(), intent = crypto.randomUUID().replaceAll("-", "");
     const remote = { mode: "ask", platform: "windows", canSetStopShortcut: false, requests: [{ id: intent, peerId: controllerSessionId, state: "pending" }] };
     app.receive({ type: "input_state", publicationId, state: remote });

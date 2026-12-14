@@ -9,7 +9,6 @@ use crate::EncodedFrame;
 use anyhow::{anyhow, ensure, Context, Result};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
-    process::Stdio,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -403,29 +402,8 @@ async fn child(
     codec: VideoCodec,
     execution: EncodingExecution,
 ) -> Result<()> {
-    let job = crate::windows_job::Job::new()?;
-    let mut child = tokio::process::Command::new(std::env::current_exe()?)
-        .arg(worker::ARG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .creation_flags(0x08000000)
-        .kill_on_drop(true)
-        .spawn()?;
-    let setup = (|| -> Result<_> {
-        let process = child
-            .raw_handle()
-            .context("missing encoding process handle")?;
-        job.assign(process)?;
-        Ok((process as usize, crate::child_output::stdout(&mut child)?))
-    })();
-    let (process, mut output) = match setup {
-        Ok(output) => output,
-        Err(error) => {
-            child.kill().await?;
-            return Err(error);
-        }
-    };
+    let (_job, mut child, mut output) = worker::spawn(worker::ARG).await?;
+    let process = child.raw_handle().context("missing encoding process handle")? as usize;
     let mut input = child.stdin.take().unwrap();
     let writer_shared = shared.clone();
     let mut writer = tokio::spawn(async move {

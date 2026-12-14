@@ -464,7 +464,11 @@ the bounded discovery.
 
 **Start sharing** reuses the product source picker for Browser capture and the
 App's available sources, with small Native window/display thumbnails. Closing
-the picker cancels its pending thumbnails. App capture publishes through that same Native participant;
+the picker cancels its pending thumbnails. On Windows, the App runs source
+discovery and each thumbnail in separate short-lived processes. If a worker
+exits unexpectedly, the picker keeps its selectable sources and stops asking
+for more thumbnails until the next source refresh. A window that closed
+normally only loses its own preview. App capture publishes through that same Native participant;
 the selecting page previews it as an ordinary subscriber. Stopping the share or
 closing its page stops only its captures, not its hosted rooms. Native capture
 uses the shared quality and codec settings, with optional source audio.
@@ -610,7 +614,7 @@ events and the latest stages of up to 256 connection pairs.
 
 The App keeps session checkpoints under the profile's `diagnostics` directory.
 It contains the build, start time and most recent 128 connection stages, capture
-configuration changes, capture catalog failures, encoder process exit codes,
+configuration changes, capture catalog failures, picker stages and worker exit codes,
 page/control retirements and sanitized warning/error causes with their source locations.
 Updates run once a second when these facts change. Each checkpoint fits in
 128 KiB; older entries are trimmed with an explicit count while the retained
