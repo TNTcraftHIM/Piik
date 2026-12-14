@@ -44,6 +44,7 @@ export const sectionAnchors = {
     ["let-a-friend-control-your-shared-screen", "让朋友操作共享的电脑",["let-a-friend-control-your-shared-screen", "让朋友操作共享的电脑"]],
     ["your-name-your-picture-and-who-is-here", "修改名字和头像并查看房间里的人",["change-your-name-and-picture-and-see-whos-here", "修改名字和头像并查看房间里的人"]],
     ["choose-your-interface", "选择界面",["choose-your-interface", "选择界面"]],
+    ["leave-a-private-room", "退出私密房间"],
     ["manage-a-room", "管理房间",["manage-a-room", "管理房间"]],
     ["back-up-or-copy-a-room", "备份或复制房间",["back-up-or-copy-a-room", "备份或复制房间"]]
   ],

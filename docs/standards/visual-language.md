@@ -282,11 +282,11 @@ then the drawer that opened it. Once the room is visible, Back resumes normal
 page navigation. Closing a drawer preserves the chat draft and returns keyboard
 focus to its trigger.
 
-On a phone, a task card or tool window uses the visible width as a bottom sheet
-with its own scrolling. Its close control, a downward swipe and Back dismiss
-the surface through the same owner. Only sheets that close on an outside tap
-dim the content behind them. Menus, reactions and volume remain at their
-triggers unless they form part of the sheet's task.
+On phones, source selection and settings tasks fill the available screen.
+Keep the action row in reach while the content scrolls. Short actions use
+a bottom sheet sized to its content. Confirmations stay centred. A backdrop
+dims the room without blurring it. Menus, reactions and volume stay near
+their triggers unless they belong to the sheet's task.
 
 The media stage uses the available workspace. Grid gives watched pictures
 equal weight; focus gives one picture the main area and keeps the others in a
@@ -351,10 +351,10 @@ channel. Until a person chooses a layout, the overview offers both previews,
 including after a visit by invitation. Invitations open the room directly.
 The recipient's saved choice takes precedence. Otherwise an invitation can
 suggest Minimal for this visit. Only an explicit choice saves a layout.
-The expanded room list and the overview offer the same compact view menu.
-Each site owns its layout choice and saves it on its own origin. The launcher
-handles site entry and hosting.
-Changing or dismissing the suggestion returns focus to the next primary action.
+The mascot, channel name and chevron open one menu at the top left. It
+contains the room overview, layout choices, and any available channel settings
+and return to the launcher. Each site saves the choice on its own origin.
+Keep focus on the selected preview as the layout changes.
 
 Full is the default room layout. It keeps the room list and conversation in reach.
 Minimal puts sharing and playback first, retaining the shared navigation entry
@@ -377,6 +377,10 @@ other people are already sharing. The first Watch action in a room has the
 primary fill. While watching a picture, the other Watch actions are secondary.
 
 ### Content Rows And Embedded Actions
+
+At the end of a conversation, show the outgoing message with a clock while
+it waits for confirmation. Replace it in place on success. On failure, remove
+the pending row and offer the existing retry action.
 
 Content rows and controls have different emphasis. Apply the same distinction
 in conversation, room lists and compact tool panels:
@@ -516,7 +520,7 @@ that every popup should acquire.
 | Work through related settings | Inline disclosure or tabs, as in `SharingSettings`; expand into page flow rather than cover the picture |
 | Complete a task that blocks the page | Existing native modal dialog, such as share-failure help; contain focus and return it on close |
 | Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
-| Choose a source inside the television | TV-local nonmodal dialog; keep its own Tab loop, inner guidance before Escape cancellation, and return focus to the current share action on close. Surrounding room controls remain available to the pointer |
+| Choose what to share | Use a centred task panel. Scroll the source list independently of the sound switch, More options and Start sharing. Back from options restores the selected source, list position and focus. Closing returns focus to the share action. |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
 | Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
 | Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |

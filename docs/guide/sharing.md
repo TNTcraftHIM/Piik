@@ -63,7 +63,7 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 
 ## Change share settings
 
-1. Before your first share, use the arrow beside **Start sharing** to adjust the defaults. You can also open **Share settings** at the top of the source picker. To adjust an active share, use **Share settings** on that picture.
+1. Before your first share, use the arrow beside **Start sharing** to adjust the defaults. In the source picker, use **More options** below the list to adjust picture and sound. To adjust an active share, use **Share settings** on that picture.
 2. Under **Picture**, choose a quality preset.
 
 Piik adjusts picture quality within your chosen settings as the content and network change.

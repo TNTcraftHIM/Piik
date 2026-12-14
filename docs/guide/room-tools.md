@@ -8,7 +8,7 @@ In a Piik room, you can send messages and files, talk with friends and keep the 
 
 In a room's conversation, do one of the following:
 
-- **Send a message:** Enter your message, then select **Send**. Select the attachment button to add an image or file.
+- **Send a message:** Enter your message, then select **Send**. Select the attachment button to add an image or file. A clock beside your message means the room is still confirming it.
 - **Reply to someone:** Move the pointer over a message, or tap it on a touchscreen, then select **Reply to this message**. The message appears above your draft. Turn off **Notify reply recipient** to quote it without notifying its author.
 - **Mention someone:** Enter `@`, then choose a person. You can also select **@** on a message to add its author to your draft.
 - **Add a reaction:** Select a reaction below a message, or open its reaction menu to choose another. Each selection adds one to the count.
@@ -146,12 +146,12 @@ Choose where to look for people:
 
 ## Choose your interface
 
-Expand the room list, then open **Interface** and choose one of the following:
+Open the channel menu at the top left. Under **Interface**, choose a layout.
 
 - **Full:** Keep rooms, chat and sharing visible together. This is the default.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
-Changing the interface keeps your shares, viewing, voice and draft. Both interfaces offer the room window and voice controls. Piik remembers your choice in this browser.
+Changing the interface keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit. You can compare the layouts in **Rooms**.
 
 ## Leave a private room
 
@@ -212,7 +212,7 @@ Open **Personal settings** (the sliders icon beside your name at the bottom-left
 <details>
 <summary>Change channel settings</summary>
 
-If you own the channel, select its name above the room list to open **Channel settings**. You can decide who creates rooms and remove rooms from the channel. Opening a private room still requires access to that room.
+If you own the channel, open **Channel settings** from the channel menu at the top left. You can decide who creates rooms and remove rooms from the channel. Opening a private room still requires access to that room.
 
 Turn on **Ask members without a nickname to choose one** if you want visitors to be prompted for a name. This option starts off.
 
