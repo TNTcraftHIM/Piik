@@ -41,7 +41,7 @@ import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { ChannelLayoutChoice } from "../channel/components/ChannelLayoutChoice";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
-import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
+import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
 import { ChannelRoomListItem } from "../channel/components/ChannelRoomListItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
@@ -792,6 +792,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
+      {state && overview && !unlistedRoom && <ChannelRoomInvitation channel={channel} />}
       {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
@@ -1088,7 +1089,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           {unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
-            {!quickShare && rooms.length > 0 && <RoomLinkForm connected={connected} />}
             {quickShare ? <div className="c3-living-tv"><StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
               {rememberedShareRoom
                 ? <p>{t(rememberedShareRoom.available ? "channel.previewPage.quickReuseHint" : "channel.previewPage.quickOfflineHint", { name: rememberedShareRoom.name })}</p>
@@ -1115,9 +1115,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   disabled={!connected || busy("create-room")} busy={busy("create-room")}
                   onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
                 <ChannelSettingsError error={quickStart.error} />
-                <RoomLinkForm connected={connected} />
               </div>}
-            {quickShare && <RoomLinkForm connected={connected} />}
             {/* Offered until a choice is saved; the pressed option keeps focus as the layout changes. */}
             {offerLayout && connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
           </section>}

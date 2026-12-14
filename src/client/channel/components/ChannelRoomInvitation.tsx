@@ -17,13 +17,11 @@ import { InvitationLink } from "./InvitationLink";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-room-invitation.css";
 import { can } from "../protocol";
+import { RoomLinkForm } from "./ChannelRoomEntry";
 
-/**
- * The title's invitation entry owns one open read, independently of room settings.
- * It is the room's own action: worded and tinted, one step below the room's single filled Start sharing.
- */
+/** The same header entry accepts a link in Rooms and offers one inside a room. */
 export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onManageAccess, openRequested, onOpened }: {
-  channel: ChannelController; room: ChannelRoom; onManageAccess?(): void;
+  channel: ChannelController; room?: ChannelRoom; onManageAccess?(): void;
   incomingURL?: string; layout?: RoomLayout;
   openRequested?: boolean; onOpened?(): void;
 }) {
@@ -31,7 +29,8 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const scrollContent = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const label = t("invite.room.title", { name: room.name });
+  const heading = room ? "invite.room.heading" : "room.entry.joinByLink";
+  const label = room ? t("invite.room.title", { name: room.name }) : t(heading);
   const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, align: "start", maxHeight: 680, scrollContent });
   useLayoutEffect(() => {
     if (!openRequested) return;
@@ -43,7 +42,7 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
   }, [openRequested]);
   const close = () => panel.current?.hidePopover();
   return <span className="c3-room-invitation-entry" ref={trigger}>
-    <Btn icon="link" title={{ text: label }} cap="invite.room.heading" capShort="invite.room.short" textTooltip className="is-tonal" size="dense"
+    <Btn icon="link" title={{ text: label }} cap={heading} capShort={room ? "invite.room.short" : "room.entry.joinShort"} textTooltip className="is-tonal" size="dense"
       expanded={open} controls={id} popoverTarget={id} />
     <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
       className="lr-anchored-card lr-anchored-dialog c3-room-invitation" onToggle={event => {
@@ -51,13 +50,14 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
         setOpen(event.newState === "open");
         if (event.newState === "open" && openRequested) onOpened?.();
       }}>
-      <header className="lr-anchored-dialog-heading"><h3>{t("invite.room.heading")}</h3>
+      <header className="lr-anchored-dialog-heading"><h3>{t(heading)}</h3>
         <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")} onClick={close} />
       </header>
       <div className="lr-anchored-dialog-body">
         <div ref={scrollContent} className="c3-room-invitation-content">
-          {open && <RoomInvitation channel={channel} room={room} layout={layout} incomingURL={incomingURL} onClose={close}
-            onManageAccess={onManageAccess} />}
+          {open && (room
+            ? <RoomInvitation channel={channel} room={room} layout={layout} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />
+            : <RoomLinkForm connected={channel.connection === "connected"} />)}
         </div>
       </div>
     </div>

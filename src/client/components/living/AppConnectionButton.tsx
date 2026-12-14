@@ -347,12 +347,6 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       <span className="lr-cap">{ready || (inApp && !approval) ? "App" : action}</span>
     </button>
   </Tooltip>
-    {ready && managementURL && !inApp && <Tooltip text={t("client.sites.title")} place="below">
-      <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
-        target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
-        <Glyph name="tv" size={18} />
-      </a>
-    </Tooltip>}
     <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
       className={`lr-anchored-card lr-app-connect-help${compactStatus ? " is-compact-status" : ""}`} onToggle={event => {
         if (event.target !== event.currentTarget) return;
@@ -362,7 +356,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         if (event.newState !== "open" || !trigger.current) return;
         if (ready) checkRelease();
         // The phone sheet's close button comes first; opening still focuses the card's first action.
-        event.currentTarget.querySelector<HTMLButtonElement>("button:not(.lr-sheet-close)")?.focus();
+        event.currentTarget.querySelector<HTMLElement>("button:not(.lr-sheet-close), a[href]")?.focus();
       }}>
       <div className="lr-app-connect-head">
         <Btn className="lr-sheet-close" icon="x" quiet size="compact" textTooltip title="common.close" onClick={() => help.current?.hidePopover()} />
@@ -378,6 +372,10 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       </p>}
       {update && <AppReleaseNotice update={update} />}
       <div className="lr-app-connect-actions">
+        {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={bookmarksURL(managementURL)}
+          target="_blank" rel="noopener noreferrer" aria-label={t("client.sites.title")}>
+          <Glyph name="star" size={18} /><span>{t("client.sites.title")}</span>
+        </a>}
         {state === "approving" && <Btn icon="x" title="common.cancel" cap="common.cancel" onClick={() => pending.current?.cancel?.()} />}
         {!ready && !checking && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
           <Glyph name={state === "approval" ? "arrowRight" : "refresh"} size={16} /><span>{t(diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry"))}</span>

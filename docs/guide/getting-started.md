@@ -38,7 +38,7 @@ Open the invitation beside the room title. If Piik is preparing a public address
 
 - **Send a room link.** Select **Copy room link**, then send it to your friends.
 - **Invite someone next to you.** Ask them to scan the QR code in the invitation.
-- **Use a link in the channel.** Paste the full invitation into **Rooms** and select **Enter room**. If the link belongs to another channel, open it directly.
+- **Use a link in the channel.** In **Rooms**, select **Join by link**, paste the full invitation and select **Enter room**. If the link belongs to another channel, open it directly.
 - **Forward the invitation you received.** In an invite-only room, select **Copy received invitation** while the page you used to join is open. If the owner resets invitations, ask for a new link.
 - **Invite someone to a private room you own.** If needed, select **Generate password-free invitation**, then select **Copy password-free invitation**.
 - **Ask people to enter the room password.** In a room with a password, select **Password-required link**. Send the password separately.

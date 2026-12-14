@@ -204,10 +204,10 @@ frame. This does not remove meaningful content cards or create separate page
 implementations. One application identity is visible. Shared modal materials
 stay consistent across the content and any separately trusted window controls,
 whose commands stay with the native host.
-The main Windows caption and linked Browser use the TV outline with a localized
-**My channels** accessible name and tooltip. The Windows button sits alongside
-minimize, maximize/restore and close. It opens channel management and preserves
-the current page until an explicit switch. The interface lists saved channels,
+The main Windows caption contains only window controls. **My channels** opens
+from the channel menu or the Windows tray menu. A linked browser offers it
+in the App status card. Opening channel management preserves the current
+page until an explicit switch. The interface lists saved channels,
 channels with App access and the App's own channel. **Save a channel** opens
 the address form and **Manage** opens an existing channel's details. The
 launcher's channel list opens saved addresses. The ellipsis opens More options
@@ -346,8 +346,9 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-An empty site offers room creation and a field for a room link from that
-channel. Until a person chooses a layout, the overview offers both previews,
+The overview header offers **Join by link** for invitations to this channel.
+Inside a room, the same location offers **Invite friends**. The launcher
+accepts links to other channels. The overview offers both layout previews,
 including after a visit by invitation. Invitations open the room directly.
 The recipient's saved choice takes precedence. Otherwise an invitation can
 suggest Minimal for this visit. Only an explicit choice saves a layout.

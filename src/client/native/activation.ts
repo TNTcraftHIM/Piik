@@ -10,6 +10,13 @@ export function hasAndroidPickerHandoff(): boolean {
   return typeof window !== "undefined" && window.top === window && !!window.piikAndroidPickerHandoff;
 }
 
+/** The Windows host supplies this menu action even before the channel links to App. */
+export function openMyChannels(): (() => void) | undefined {
+  if (typeof window === "undefined" || window.top !== window) return;
+  const ipc = window.ipc;
+  if (window.piikReturnToLauncher && ipc) return () => ipc.postMessage(JSON.stringify({ kind: "bookmarks" }));
+}
+
 /** The host chooses its own launcher. An ordinary browser has no App window to leave. */
 export function launcherReturn(): (() => void) | undefined {
   if (typeof window === "undefined" || window.top !== window) return;

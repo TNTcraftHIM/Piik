@@ -159,6 +159,7 @@ enum ContentMessage {
     SystemMenu,
     Present,
     Launcher,
+    Bookmarks,
     Sharing { active: bool },
 }
 
@@ -250,7 +251,7 @@ enum ServiceEvent {
     AskQuit(QuitIntent),
     QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
-    ReturnLauncher(String, u64),
+    LauncherAction { source: String, generation: u64, bookmarks: bool },
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
@@ -1259,7 +1260,10 @@ impl MainWindow {
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
                     let event = match message {
                         ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
-                        ContentMessage::Launcher => ServiceEvent::ReturnLauncher(request.uri().to_string(), ipc_document.get()),
+                        ContentMessage::Launcher | ContentMessage::Bookmarks => ServiceEvent::LauncherAction {
+                            source: request.uri().to_string(), generation: ipc_document.get(),
+                            bookmarks: matches!(message, ContentMessage::Bookmarks),
+                        },
                         other => ServiceEvent::Content(other),
                     };
                     let _ = content_events.send_event(event);
@@ -1734,6 +1738,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         (tray::Event::Open, Some(_)) => main.present(),
                         (tray::Event::Menu, Some(shell)) => match shell.menu(language) {
                             Ok(Some(tray::Choice::Open)) => main.present(),
+                            Ok(Some(tray::Choice::Bookmarks)) => {
+                                let _ = permission_events.send_event(ServiceEvent::OpenBookmarks { window: main.window.id(), address: false });
+                            }
                             Ok(Some(tray::Choice::Exit)) => { let _ = permission_events.send_event(ServiceEvent::AskQuit(QuitIntent::Exit)); }
                             Ok(None) => {}
                             Err(error) => log::warn!(target: "piik.app", "Open Piik tray menu: {error:#}"),
@@ -1919,13 +1926,15 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::ReturnLauncher(source, generation)) => {
+            Event::UserEvent(ServiceEvent::LauncherAction { source, generation, bookmarks }) => {
                 let Some(main) = &window else { return };
                 if generation != main.document.get() || !main.navigation.available() { return; }
                 let Ok(current) = main.content.url() else { return };
                 let target = main.origins.borrow().launcher_from_site(&source, &current);
                 let Some(target) = target else { return };
-                if let Err(error) = main.open_workspace(&target, false) {
+                if bookmarks {
+                    let _ = permission_events.send_event(ServiceEvent::OpenBookmarks { window: main.window.id(), address: false });
+                } else if let Err(error) = main.open_workspace(&target, false) {
                     log::warn!(target: "piik.app", "Return to launcher: {error:#}");
                 }
             }

@@ -21,12 +21,12 @@ export function RoomLinkForm({ connected }: { connected: boolean }) {
     if (!connected) return;
     const destination = parseRoomLink(link, location);
     if (typeof destination === "string") { setError(destination); return; }
-    setLink("");
-    setError(undefined);
-    location.hash = destination.hash;
+    // Replace the panel's history entry so Back goes to the overview.
+    if (history.state?.piikRoomLayer) location.replace("#" + destination.hash);
+    else location.hash = destination.hash;
   }}>
     <label htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
-    <input className="c3-input" dir="ltr" id="c3-room-link-input" value={link}
+    <input autoFocus className="c3-input" dir="ltr" id="c3-room-link-input" value={link}
       placeholder={t("room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
       aria-invalid={!!error} aria-describedby={error ? "c3-room-link-error" : undefined}
       onChange={event => { setError(undefined); setLink(event.target.value); }} />

@@ -30,6 +30,7 @@ const CALLBACK: u32 = WM_APP + 0x425;
 const HIDE: u32 = 0x1230;
 const OPEN: u32 = 1;
 const EXIT: u32 = 2;
+const BOOKMARKS: u32 = 3;
 const ICON: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -58,22 +59,24 @@ pub(super) fn event(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Even
 struct Labels {
     hide: PCWSTR,
     open: PCWSTR,
+    bookmarks: PCWSTR,
     exit: PCWSTR,
 }
 
 fn labels(language: Language) -> Labels {
-    let (hide, open, exit) = match language {
-        Language::En => (w!("Hide to tray"), w!("Open Piik"), w!("Quit Piik")),
-        Language::Zh => (w!("收起到托盘"), w!("打开 Piik"), w!("退出 Piik")),
-        Language::ZhHant => (w!("收起到系統匣"), w!("開啟 Piik"), w!("結束 Piik")),
-        Language::Ja => (w!("トレイにしまう"), w!("Piik を開く"), w!("Piik を終了")),
-        Language::Ko => (w!("트레이로 숨기기"), w!("Piik 열기"), w!("Piik 종료")),
+    let (hide, open, bookmarks, exit) = match language {
+        Language::En => (w!("Hide to tray"), w!("Open Piik"), w!("My channels"), w!("Quit Piik")),
+        Language::Zh => (w!("收起到托盘"), w!("打开 Piik"), w!("我的频道"), w!("退出 Piik")),
+        Language::ZhHant => (w!("收起到系統匣"), w!("開啟 Piik"), w!("我的頻道"), w!("結束 Piik")),
+        Language::Ja => (w!("トレイにしまう"), w!("Piik を開く"), w!("マイチャンネル"), w!("Piik を終了")),
+        Language::Ko => (w!("트레이로 숨기기"), w!("Piik 열기"), w!("내 채널 목록"), w!("Piik 종료")),
     };
-    Labels { hide, open, exit }
+    Labels { hide, open, bookmarks, exit }
 }
 
 pub(super) enum Choice {
     Open,
+    Bookmarks,
     Exit,
 }
 
@@ -193,6 +196,7 @@ impl Tray {
             };
             let menu = CreatePopupMenu()?;
             let result = AppendMenuW(menu, MF_STRING, OPEN as usize, labels.open)
+                .and_then(|_| AppendMenuW(menu, MF_STRING, BOOKMARKS as usize, labels.bookmarks))
                 .and_then(|_| AppendMenuW(menu, MF_STRING, EXIT as usize, labels.exit));
             let choice = result.map(|_| {
                 let _ = SetForegroundWindow(hwnd);
@@ -207,6 +211,7 @@ impl Tray {
         };
         Ok(match choice {
             OPEN => Some(Choice::Open),
+            BOOKMARKS => Some(Choice::Bookmarks),
             EXIT => Some(Choice::Exit),
             _ => {
                 let _ = unsafe { Shell_NotifyIconW(NIM_SETFOCUS, &self.data) };

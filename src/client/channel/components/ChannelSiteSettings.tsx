@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { launcherReturn } from "../../native/activation";
+import { launcherReturn, openMyChannels } from "../../native/activation";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
@@ -70,6 +70,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   ] as const;
   const openSettings = () => { resetDraft(); setTask("site"); setOpen(true); };
   const returnHome = launcherReturn();
+  const manageChannels = openMyChannels();
   const [confirming, setConfirming] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const ownTrigger = useRef<HTMLButtonElement>(null);
@@ -123,12 +124,16 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
       {manages && <><div role="separator" className="lr-menu-separator" />
         <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
           onClick={() => { dismiss(); openSettings(); }}><Glyph name="sliders" size={18} /><span className="lr-choice-menu-label">{title}</span></button></>}
-      {returnHome && <><div role="separator" className="lr-menu-separator" />
+      {(manageChannels || returnHome) && <div role="separator" className="lr-menu-separator" />}
+      {manageChannels && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
+        onClick={() => { dismiss(); manageChannels(); }}><Glyph name="star" size={18} />
+        <span className="lr-choice-menu-label">{t("client.sites.title")}</span></button>}
+      {returnHome &&
         <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
           aria-label={t("client.bookmarks.returnLauncher")} aria-describedby={`${id}-launcher`}
           onClick={() => { dismiss(); if (confirmLeave) setConfirming(true); else returnHome(); }}><Glyph name="arrowLeft" size={18} />
           <span><span className="lr-choice-menu-label">{t("client.bookmarks.returnLauncher")}</span>
-            <small className="lr-menu-description" id={`${id}-launcher`}>{t("client.bookmarks.returnLauncherHint")}</small></span></button></>}
+            <small className="lr-menu-description" id={`${id}-launcher`}>{t("client.bookmarks.returnLauncherHint")}</small></span></button>}
     </div>
     {confirming && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
       label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}

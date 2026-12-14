@@ -111,7 +111,7 @@ export function LauncherWorkspace({ header, bookmarks, localSite, ownedSites, bo
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         {!narrow && toggle}
         <h2 ref={drawerHeading} tabIndex={-1} className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
-        {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="sliders" quiet size={narrow ? "compact" : "dense"} title="client.sites.manage" cap="client.sites.manage"
+        {sidebarOpen && <Btn icon="sliders" quiet size={narrow ? "compact" : "dense"} title="client.sites.manage" cap="client.sites.manage"
           onClick={() => onManageBookmarks()} />}
       </SidebarHeading>
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
