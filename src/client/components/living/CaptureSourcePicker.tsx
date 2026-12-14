@@ -242,11 +242,6 @@ export function CaptureSourcePicker({
   const settingsOffered = !!settings && activeTab !== "external";
   const sourceOptions = nativeTab && nativeSources.kind === "ready";
   const moreSourceOptions = sourceOptions && (supportsCaptureBorder || supportsCaptureCursor || outputs !== undefined || !!showExclusion);
-  const optionsOffered = settingsOffered || moreSourceOptions;
-  // With room for both, the options stand beside the sources and the sound switch leads the source's own options.
-  const split = roomy && optionsOffered;
-  const onSecondPage = !split && settingsPage && optionsOffered;
-  const optionsShown = split || onSecondPage;
   const soundSwitch = !sourceOptions ? null : computerCarrier ? <p className="lr-source-picker-status" role="status">
     {t("screen.computerSoundInUse", { title: computerCarrier })}
   </p> : sources.length > 0 ? <div className="lr-source-picker-option is-sound" data-tooltip-controls>
@@ -256,6 +251,11 @@ export function CaptureSourcePicker({
       label={audioLabel} note={audioHint} />
     {anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />}
   </div> : null;
+  // Keep the sound switch in place even when turning it off hides the last device option.
+  const optionsOffered = settingsOffered || moreSourceOptions || (roomy && !!soundSwitch);
+  const split = roomy && optionsOffered;
+  const onSecondPage = !split && settingsPage && optionsOffered;
+  const optionsShown = split || onSecondPage;
   usePageTransition(rootRef, Number(onSecondPage));
 
   return (

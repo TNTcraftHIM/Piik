@@ -13,9 +13,8 @@ In a Piik room, you can share a window, screen or camera with friends. Several p
    - **A browser tab or a browser-selected window:** Choose **Browser → Share a screen**, then use the browser's chooser.
    - **A camera:** Choose **Camera**, allow camera access, then select its preview.
    - **OBS output:** Choose **OBS → Connect OBS**, then follow [Share from OBS](#share-from-obs).
-3. Check your local preview.
-
-To include the source's sound, turn on its sound switch before selecting the source. In the browser chooser, use the audio option if one is offered.
+3. If you picked a window, screen or camera from Piik’s list, check the sound options, then select **Start sharing**. In a browser or system chooser, choose whether to include audio if offered and confirm there.
+4. Check your local preview.
 
 Friends select **Watch** on your share to see it. To invite them, see [Invite friends](./getting-started.md#invite-friends).
 
@@ -63,7 +62,7 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 
 ## Change share settings
 
-1. Before your first share, use the arrow beside **Start sharing** to adjust the defaults. In the source picker, use **More options** below the list to adjust picture and sound. To adjust an active share, use **Share settings** on that picture.
+1. Before your first share, use the arrow beside **Start sharing** to adjust the defaults. When the picker is wide enough, the right column starts with source options, with sound first when available. On phones and narrow panels, look below the list for sound and open **More options** on a second page. To adjust an active share, use **Share settings** on that picture.
 2. Under **Picture**, choose a quality preset.
 
 Piik adjusts picture quality within your chosen settings as the content and network change.
