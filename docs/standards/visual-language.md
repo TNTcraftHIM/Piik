@@ -858,15 +858,21 @@ make these two selection tasks visually interchangeable.
 The brand mascot is named **Piika**. It keeps its own identity, separate from ordinary participants.
 Participant characters leave room for that distinctive presence.
 
-The App badge and favicons derive from [one SVG](../../public/favicon.svg):
-a snow-white porcelain squircle tile with a subtle cool contact rim, a cobalt
-television outline over a softly lit white-to-ice screen, and a bright gold
-four-point sparkle. The television, antenna, feet and wink keep the proportions
-of `BrandMark`. This palette stays fixed across system themes. The television
-fills the tile with optical padding so the surrounding tile does not make the
-mascot look undersized.
-At 16–24 px, the outline, open eye and contact rim are strengthened, and the
-decorative sparkle is omitted. The antenna, feet and wink stay at every size.
+The browser favicons derive from [public/favicon.svg](../../public/favicon.svg),
+and the opaque App badge and touch icon derive from
+[cmd/piik-app/piik-icon.svg](../../cmd/piik-app/piik-icon.svg).
+Both share Piika's fixed cobalt television outline over a softly lit
+white-to-ice screen, bright gold four-point sparkle, antenna, feet and wink in
+the proportions of `BrandMark`, unchanged across system themes.
+The browser favicon omits the outer tile so the transparent-background mascot
+fills the tab viewport and keeps its face legible at 16 px while the solid
+white-to-ice screen holds contrast on both light and dark browser tabs.
+The App badge keeps the snow-white porcelain squircle tile with a subtle cool
+contact rim required by desktop packages and `apple-touch-icon.png`, with
+optical padding around the television.
+At 16–24 px, the outline and open eye (and the App badge's contact rim) are
+strengthened, and the decorative sparkle is omitted. The antenna, feet and wink
+stay at every size.
 Each export is rendered at its target viewport and judged at actual 16/24/32/48 px
 on light and dark backgrounds rather than as an enlarged master. This follows
 [Microsoft's small-size silhouette guidance](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-design)

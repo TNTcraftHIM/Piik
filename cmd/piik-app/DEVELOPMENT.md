@@ -45,14 +45,15 @@ hicolor icon. macOS packages include `Piik App.app` with an ICNS resource,
 the App executable and its helpers. For terminal use, the executable is
 `"Piik App.app/Contents/MacOS/piik-app"`.
 
-The editable badge is [public/favicon.svg](../../public/favicon.svg).
-Export it at 16/24/32/48/64/128/256 px as PNG entries in `cmd/piik-app/piik.ico`;
-also export 512 and 1024 px PNGs as `cmd/piik-app/piik-512.png` and
-`cmd/piik-app/piik-1024.png` for the macOS Retina ICNS entries. The
-website exports come from the same SVG and are updated by hand:
-`public/favicon.png` at 96 px, and `public/favicon.ico` with 16/32/48 px
-entries. Render the SVG at each target size so its small-icon styling applies,
-and check the small sizes on light and dark backgrounds.
+The editable opaque App badge is [cmd/piik-app/piik-icon.svg](./piik-icon.svg).
+Export it at 16/24/32/48/64/128/256 px as PNG entries in `cmd/piik-app/piik.ico`,
+at 512 and 1024 px as `cmd/piik-app/piik-512.png` and
+`cmd/piik-app/piik-1024.png` for the macOS Retina ICNS entries, and at 180 px as
+`public/apple-touch-icon.png`. The transparent-background browser favicon source
+is [public/favicon.svg](../../public/favicon.svg); export it at 96 px as
+`public/favicon.png` and at 16/32/48 px as PNG entries in `public/favicon.ico`.
+Render each SVG at its target size so its small-icon styling applies, and check
+the small sizes on light and dark backgrounds.
 
 ## Checks
 
