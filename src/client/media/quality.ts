@@ -418,7 +418,9 @@ export async function configureVideoSender(
   // The carrier keeps its own transport hint. Otherwise the stored preference
   // owns the hint, so a live edit and its rollback both restore it.
   if (carrierScale === undefined && sender.track) {
-    sender.track.contentHint = screenContentHint(profile.degradationPreference, profile.displaySource);
+    const hint = screenContentHint(profile.degradationPreference, profile.displaySource);
+    sender.track.contentHint = hint;
+    senderCaptureTrack(sender.track).contentHint = hint;
   }
   const parameters = sender.getParameters();
   if (parameters.encodings.length === 0) {

@@ -96,6 +96,12 @@ export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSend
   return video > 0 ? video + sound : undefined;
 }
 
+function sameCaptureCeiling(left: VideoSenderProfile, right: VideoSenderProfile): boolean {
+  return left.resolution.width === right.resolution.width
+    && left.resolution.height === right.resolution.height
+    && left.maxFramerate === right.maxFramerate;
+}
+
 interface SenderBinding {
   sender: RTCRtpSender;
   transceiver: RTCRtpTransceiver;
@@ -106,6 +112,8 @@ interface SenderBinding {
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
   startup?: { controller: AbortController; observing: boolean };
+  /** Capture ceiling last known on this sender's own cloned video track. */
+  capture?: { track: MediaStreamTrack; profile: VideoSenderProfile };
   /** A sender that began as a better picture names a stream of its own, beside its flow's. */
   stream?: MediaStream;
   /** The better family this sender supplies beside its flow's floor, whenever the flow's receiver asks for it. */
@@ -803,6 +811,7 @@ export class ChannelTransport {
       binding.pooled = undefined;
       binding.startup?.controller.abort();
       binding.source = source;
+      binding.capture = isolated && source.kind === "video" && owner.profile ? { track: next, profile: owner.profile } : undefined;
       binding.limitation = undefined;
       retained = true;
       pooled?.dispose();
@@ -853,7 +862,8 @@ export class ChannelTransport {
       const actual = (switchable || pooled) ? sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }> : undefined;
       const codecSelection = !!(actual && codec && actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary)));
       binding = { sender, transceiver, source, codecSelection,
-        initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController() };
+        initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController(),
+        ...(video && profile ? { capture: { track, profile } } : {}) };
       if (switchable && codecSelection) transceiver.setCodecPreferences(switchable);
       else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
       const selectedCodec = actual?.[0]?.codec;
@@ -1145,7 +1155,7 @@ export class ChannelTransport {
         let parametersApplied = false;
         try {
           next.enabled = !owner.paused;
-          if (next !== encoded.track) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, owner.profile!));
+          if (next !== encoded.track && !owner.fixedVideoCodec) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, owner.profile!));
           if (!owns()) return false;
           if (switchingToCarrier) encoded.beginCarrierSwitch();
           if (next !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(next));
@@ -1158,6 +1168,7 @@ export class ChannelTransport {
           if (!owns()) return false;
           if (next.readyState === "ended") throw new Error("Replacement video track ended");
           if (next === encoded.track) binding.startup?.controller.abort();
+          binding.capture = next !== encoded.track && next !== binding.source ? { track: next, profile: owner.profile! } : undefined;
           this.commitSenderTrack(sender);
           if (previous !== next && previous !== encoded.track) stopSenderVideoTrack(previous);
           owner.metrics = undefined;
@@ -1166,6 +1177,7 @@ export class ChannelTransport {
           if (switchingToCarrier) encoded.cancelCarrierSwitch();
           if (owns() && (sender.track !== previous || parametersApplied)) {
             try {
+              binding.capture = undefined;
               if (sender.track !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(previous));
               if (owns() && parametersApplied) {
                 const startup = previousScale === undefined && !!binding.startup && !binding.startup.controller.signal.aborted;
@@ -1210,6 +1222,19 @@ export class ChannelTransport {
     } catch (error) { if (this.ownsSender(id, owner, binding)) debugError("webrtc", "sender-pause-failed", error, { ...this.options.identity, flowId: id }); }
   }
 
+  private async applySenderCaptureProfile(owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
+    const track = binding.sender.track;
+    if (owner.fixedVideoCodec || !track || track === binding.source || track === binding.encoded?.track) return;
+    if (binding.capture?.track === track && sameCaptureCeiling(binding.capture.profile, profile)) return;
+    try {
+      await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(track, profile));
+      if (binding.sender.track === track) binding.capture = { track, profile };
+    } catch (error) {
+      binding.capture = undefined;
+      throw error;
+    }
+  }
+
   private async applyVideoProfile(id: string, owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
     const current = () => this.ownsSender(id, owner, binding);
     if (!current()) return;
@@ -1221,6 +1246,8 @@ export class ChannelTransport {
       void binding.pooled?.updateProfile(this.held(binding, profile)).catch(error => {
         if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
       });
+      await this.applySenderCaptureProfile(owner, binding, profile);
+      if (!current()) return;
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
         () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
       if (current() && applied.mismatches.length) {
@@ -1303,6 +1330,8 @@ export class ChannelTransport {
         for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
           binding.limitation = undefined;
           binding.startup?.controller.abort();
+          await this.applySenderCaptureProfile(owner, binding, profile);
+          if (!this.ownsSender(id, owner, binding)) continue;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
             () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");

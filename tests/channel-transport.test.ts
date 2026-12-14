@@ -13,7 +13,7 @@ import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function track(kind: "audio" | "video"): MediaStreamTrack {
-  return { kind, readyState: "live", clone: () => track(kind), stop: vi.fn(), getSettings: () => ({}) } as unknown as MediaStreamTrack;
+  return { kind, readyState: "live", clone: () => track(kind), stop: vi.fn(), getSettings: () => ({}), applyConstraints: vi.fn(async () => undefined) } as unknown as MediaStreamTrack;
 }
 
 /** A connection that negotiates what it is asked: a sender reads back its encodings and every codec the page knows. */
@@ -1981,3 +1981,181 @@ test.each(["replace-refused", "mismatch", "restore-failed"] as const)(
     }
   },
 );
+
+test("live quality edits update isolated cloned display tracks before sender parameters and roll back on failure", async () => {
+  const { add, transport } = setup(true);
+  const cancel = vi.fn();
+  vi.stubGlobal("MediaStreamTrackProcessor", vi.fn(function () {
+    return { readable: new ReadableStream<VideoFrame>({ start() {}, cancel }) };
+  }));
+  class Generator extends EventTarget {
+    readonly kind = "video";
+    enabled = true;
+    contentHint = "motion";
+    readyState = "live";
+    writable = new WritableStream<VideoFrame>({ write(frame) { frame.close(); } });
+    stop = vi.fn(() => { this.readyState = "ended"; });
+    applyConstraints = vi.fn(async () => undefined);
+    getSettings() { return { width: 1920, height: 1080 }; }
+    getCapabilities() { return {}; }
+  }
+  vi.stubGlobal("MediaStreamTrackGenerator", Generator);
+
+  const clones: Array<{
+    settings: MediaTrackSettings;
+    constraints: MediaTrackConstraints;
+    contentHint: string;
+    applyConstraints: ReturnType<typeof vi.fn>;
+  }> = [];
+  const makeDisplayTrack = (initial: MediaTrackSettings, constraints: MediaTrackConstraints) => {
+    const state = {
+      kind: "video" as const,
+      enabled: true,
+      contentHint: "motion",
+      readyState: "live",
+      settings: { ...initial },
+      constraints: { ...constraints },
+      stop: vi.fn(() => { state.readyState = "ended"; }),
+      getSettings() { return state.settings; },
+      getConstraints() { return state.constraints; },
+      getCapabilities() { return { width: { min: 1, max: 1920 }, height: { min: 1, max: 1080 }, frameRate: { min: 1, max: 60 } }; },
+      applyConstraints: vi.fn(async (next: MediaTrackConstraints) => {
+        state.constraints = next;
+        const width = typeof next.width === "object" ? next.width.max : undefined;
+        const height = typeof next.height === "object" ? next.height.max : undefined;
+        if (width && height) state.settings = { ...state.settings, width, height };
+      }),
+      clone() {
+        const copy = makeDisplayTrack(state.settings, state.constraints);
+        clones.push(copy);
+        return copy;
+      },
+    };
+    return state;
+  };
+  const source = makeDisplayTrack(
+    { displaySurface: "monitor", width: 1280, height: 720 },
+    { width: { max: 1280 }, height: { max: 720 }, frameRate: { ideal: 30, max: 30 } },
+  );
+  const low: VideoSenderProfile = {
+    resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 3_000_000,
+    degradationPreference: "balanced", displaySource: true,
+  };
+  const high: VideoSenderProfile = {
+    resolution: { width: 1920, height: 1080 }, maxFramerate: 60, maxBitrate: 8_000_000,
+    degradationPreference: "maintain-resolution", displaySource: true,
+  };
+  try {
+    transport.setOutgoing(new Map([["screen", {
+      kind: "screen", stream: new MediaStream([source as unknown as MediaStreamTrack]), profile: low,
+    }]]));
+    const sender = add.mock.results[0]!.value.sender;
+    const input = clones[0]!;
+    await vi.waitFor(() => expect(input.applyConstraints).toHaveBeenCalledTimes(1));
+    input.applyConstraints.mockClear();
+
+    // Upgrading 720p30 -> 1080p60 lifts the cloned input's capture ceiling and syncs contentHint.
+    await transport.configureVideo("screen", high);
+    expect(input.applyConstraints).toHaveBeenCalledExactlyOnceWith({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: { min: 1, ideal: 60, max: 60 },
+    });
+    expect(sender.track.contentHint).toBe("detail");
+    expect(input.contentHint).toBe("detail");
+    expect(sender.getParameters().encodings[0]).toMatchObject({
+      maxBitrate: 8_000_000, maxFramerate: 60, scaleResolutionDownBy: 1,
+    });
+
+    // Bitrate-only edits do not re-apply capture constraints on the cloned input.
+    await transport.configureVideo("screen", { ...high, maxBitrate: 6_000_000 });
+    expect(input.applyConstraints).toHaveBeenCalledTimes(1);
+
+    // Downgrading 1080p60 -> 720p30 updates input settings before configureVideoSender computes scale.
+    await transport.configureVideo("screen", low);
+    expect(input.applyConstraints).toHaveBeenCalledTimes(2);
+    expect(input.applyConstraints).toHaveBeenLastCalledWith({
+      width: { max: 1280 }, height: { max: 720 }, frameRate: { min: 1, ideal: 30, max: 30 },
+    });
+    expect(sender.getParameters().encodings[0]).toMatchObject({
+      maxFramerate: 30, scaleResolutionDownBy: 1,
+    });
+    expect(sender.track.contentHint).toBe("motion");
+    expect(input.contentHint).toBe("motion");
+
+    // Failed sender parameter write rolls back the cloned input constraints when the caller restores the previous profile.
+    const originalSet = sender.setParameters.bind(sender);
+    sender.setParameters = vi.fn().mockRejectedValueOnce(new Error("sender rejected")).mockImplementation(originalSet);
+    await expect(transport.configureVideo("screen", high)).rejects.toThrow("sender rejected");
+    expect(input.applyConstraints).toHaveBeenLastCalledWith({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: { min: 1, ideal: 60, max: 60 },
+    });
+    await transport.configureVideo("screen", low);
+    expect(input.applyConstraints).toHaveBeenLastCalledWith({
+      width: { max: 1280 }, height: { max: 720 }, frameRate: { min: 1, ideal: 30, max: 30 },
+    });
+  } finally {
+    transport.close();
+  }
+});
+
+test("live quality edits update plain cloned tracks, catch up after late SDP negotiation, and skip unconstrained remote tracks", async () => {
+  const { add, transport } = setup(true);
+  const clones: Array<ReturnType<typeof makeTrack>> = [];
+  const makeTrack = (capabilities: MediaTrackCapabilities) => {
+    const item = {
+      kind: "video" as const,
+      enabled: true,
+      contentHint: "motion",
+      readyState: "live",
+      stop: vi.fn(),
+      getSettings: () => ({ width: 1280, height: 720 }),
+      getCapabilities: () => capabilities,
+      applyConstraints: vi.fn(async () => undefined),
+      clone() {
+        const copy = makeTrack(capabilities);
+        clones.push(copy);
+        return copy;
+      },
+    };
+    return item;
+  };
+  const low: VideoSenderProfile = {
+    resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 3_000_000, degradationPreference: "balanced",
+  };
+  const high: VideoSenderProfile = {
+    resolution: { width: 1920, height: 1080 }, maxFramerate: 60, maxBitrate: 8_000_000, degradationPreference: "balanced",
+  };
+  try {
+    // 1. Plain local clone (no Processor/Generator) whose sender has no encodings during the edit catches up once negotiated.
+    const localSource = makeTrack({ width: { min: 1, max: 1920 }, height: { min: 1, max: 1080 }, frameRate: { min: 1, max: 60 } });
+    const remoteSource = makeTrack({});
+    transport.setOutgoing(new Map([
+      ["local", { kind: "screen", stream: new MediaStream([localSource as unknown as MediaStreamTrack]), profile: low }],
+      ["relay", { kind: "screen", stream: new MediaStream([remoteSource as unknown as MediaStreamTrack]), profile: low }],
+    ]));
+    const localTransceiver = add.mock.results[0]!.value;
+    const localClone = clones[0]!;
+    const remoteClone = clones[1]!;
+
+    // Simulate an unnegotiated sender (0 encodings) during configureVideo, then renegotiation finishing.
+    const realGetParameters = localTransceiver.sender.getParameters.bind(localTransceiver.sender);
+    localTransceiver.sender.getParameters = () => ({ ...realGetParameters(), encodings: [] });
+    await transport.configureVideo("local", high);
+    expect(localClone.applyConstraints).not.toHaveBeenCalled();
+
+    localTransceiver.sender.getParameters = realGetParameters;
+    await transport.configureVideo("relay", high);
+    expect(remoteClone.applyConstraints).not.toHaveBeenCalled();
+
+    // Direct projection update (e.g. late stabilization / setOutgoing) applies the missed capture ceiling to the local clone.
+    transport.setOutgoing(new Map([
+      ["local", { kind: "screen", stream: new MediaStream([localSource as unknown as MediaStreamTrack]), profile: { ...high, maxFramerate: 45 } }],
+      ["relay", { kind: "screen", stream: new MediaStream([remoteSource as unknown as MediaStreamTrack]), profile: high }],
+    ]));
+    await vi.waitFor(() => expect(localClone.applyConstraints).toHaveBeenCalledExactlyOnceWith({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 45, max: 45 },
+    }));
+    expect(remoteClone.applyConstraints).not.toHaveBeenCalled();
+  } finally {
+    transport.close();
+  }
+});

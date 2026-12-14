@@ -10037,7 +10037,13 @@ async function screenFixture(buffering?: ConstructorParameters<typeof ChannelMed
 
 const remoteTrack = (kind: "audio" | "video") => Object.assign(new EventTarget(), {
   id: crypto.randomUUID(), kind, readyState: "live", stop: vi.fn(), getSettings: () => ({}),
-  clone: vi.fn(function (this: MediaStreamTrack) { return Object.assign(remoteTrack(kind), { getSettings: this.getSettings }); }),
+  clone: vi.fn(function (this: MediaStreamTrack) {
+    return Object.assign(remoteTrack(kind), {
+      getSettings: this.getSettings,
+      ...(this.getCapabilities ? { getCapabilities: this.getCapabilities } : {}),
+      ...(typeof this.applyConstraints === "function" ? { applyConstraints: vi.fn(async (_constraints?: MediaTrackConstraints) => {}) } : {}),
+    });
+  }),
 }) as unknown as MediaStreamTrack;
 
 const lastClone = (track: MediaStreamTrack) => vi.mocked(track.clone).mock.results.at(-1)?.value;
@@ -11927,6 +11933,7 @@ test("live picture settings apply to the same capture and senders, and a refused
     const next = QUALITY_PROFILES["1080p60"];
     await media.configureLocal("screen", next);
     expect(video.applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } });
+    expect(sender.track!.applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } });
     expect(sender.getParameters().encodings.map(value => [value.maxBitrate, value.maxFramerate])).toEqual([[2_000_000, 60], [8_000_000, 60]]);
     expect(pc.senders).toEqual([sender, audioSender]);
     expect(sender.replaceTrack).not.toHaveBeenCalled();
@@ -11935,6 +11942,7 @@ test("live picture settings apply to the same capture and senders, and a refused
     vi.spyOn(sender, "setParameters").mockRejectedValueOnce(new DOMException("unsupported profile", "OperationError"));
     await expect(media.configureLocal("screen", QUALITY_PROFILES["720p30"])).rejects.toThrow("unsupported profile");
     expect(video.applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } });
+    expect(sender.track!.applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 60, max: 60 } });
     expect(sender.getParameters().encodings.map(value => [value.maxBitrate, value.maxFramerate])).toEqual([[2_000_000, 60], [8_000_000, 60]]);
     expect(audioSender.getParameters()).toEqual(audioBefore);
 
