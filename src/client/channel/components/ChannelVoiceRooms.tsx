@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
@@ -99,7 +99,7 @@ function ChannelVoiceRoomDisclosure({ count, worded, layoutAnchor, children }: {
   const panelRef = useAnchoredPopover(layoutAnchor ?? trigger, panel, { side: "above", align: "start", minVisibleHeight: 120 });
   const label = t("channel.voiceDock.otherVoiceRoomCount", { count: String(count) });
   return <div className="c3-voice-room-disclosure">
-    <span ref={trigger}>
+    <span ref={trigger} style={worded ? { "--c3-voice-others": `"+${count}"` } as CSSProperties : undefined}>
       <Btn icon="headphones" size="compact" quiet={!worded} className={worded ? "is-tonal" : undefined}
         cap={{ text: worded ? t("channel.voiceDock.otherVoiceRooms", { count: String(count) }) : "+" + count }}
         title={{ text: label }} textTooltip hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />

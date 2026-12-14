@@ -560,6 +560,11 @@
   &[data-current] > .c3-voice-room-info,
   & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
 }
+/* Under 375 px the worded count pushes the share button to a second row: the number alone, as on the rail. */
+@media (max-width: 374px) {
+  [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn .lr-cap { display: none; }
+  [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn::after { content: var(--c3-voice-others); font-variant-numeric: tabular-nums; }
+}
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
 /* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
