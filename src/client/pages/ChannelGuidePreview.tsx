@@ -126,7 +126,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const nextMessage = useRef(showSampleAttachment ? sampleAttachmentSeq + 1 : 3);
   useEffect(() => () => attachments.reset(), [attachments]);
   // `slow-send=<ms>` holds each send unconfirmed that long; `fails=chat` then rejects it as unconfirmed.
-  const sendQuery = new URLSearchParams(location.search), sendDelayMs = Number(sendQuery.get("slow-send")) || 0;
+  const sendQuery = new URLSearchParams(globalThis.location?.search), sendDelayMs = Number(sendQuery.get("slow-send")) || 0;
   const [sendingByRoom, setSendingByRoom] = useState<ChannelController["sendingByRoom"]>({});
   const sampleTime = (seq: number) => new Date(2020, 0, 1, 20, seq).getTime();
   const confirmSample: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {
