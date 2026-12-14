@@ -253,6 +253,8 @@ export const zhHant = {
   "room.unopened.unreadable": "這台裝置無法讀取這間房間儲存的資料，所以無法在這裡開啟。",
   "room.entry.password": "房間密碼",
   "room.entry.enter": "進入房間",
+  "room.entry.haveInvite": "有朋友傳來的邀請嗎？",
+  "room.entry.otherChannel": "這是另一個頻道的邀請。請在瀏覽器或 Piik 啟動頁開啟。",
   "room.entry.pasteLink": "貼上邀請連結",
   "room.entry.invalidLink": "請貼上此頻道的完整房間連結。",
   "room.entry.privateTitle": "這是一間私密房間",

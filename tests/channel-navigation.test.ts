@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { useState } from "react";
-import { rememberRoom, roomHash, roomLinkHash, selectedRoom } from "../src/client/channel/navigation";
+import { parseRoomLink, rememberRoom, roomHash, selectedRoom } from "../src/client/channel/navigation";
 import { useChannel } from "../src/client/channel/use-channel";
 import { useRoomPane } from "../src/client/channel/use-room-pane";
 import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../src/client/ui/layer-history";
@@ -37,11 +37,11 @@ afterEach(() => {
 test("pasting an invitation opens only the room on this channel, without adopting other link state", () => {
   const here = new URL("https://friends.example/");
   const hash = roomHash("10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002");
-  expect(roomLinkHash(`  ${here}?lang=en#${hash}&other=value  `, here)).toBe(hash);
-  expect(roomLinkHash(`${here}#room=study`, here)).toBe("room=study");
-  expect(roomLinkHash(`${here}#room=study&invite=original`, here)).toBe("room=study&invite=original");
-  for (const link of [`https://other.example/#${hash}`, `${here}another/#${hash}`, String(here),
-    `${here}#${hash.slice(0, -1)}`, "study", "#invite=alone"]) expect(roomLinkHash(link, here)).toBeNull();
+  expect(parseRoomLink(`  ${here}?lang=en#${hash}&other=value  `, here)).toEqual({ hash });
+  expect(parseRoomLink(`${here}#room=study`, here)).toEqual({ hash: "room=study" });
+  expect(parseRoomLink(`${here}#room=study&invite=original`, here)).toEqual({ hash: "room=study&invite=original" });
+  for (const link of [`https://other.example/#${hash}`, `${here}another/#${hash}`]) expect(parseRoomLink(link, here)).toBe("other");
+  for (const link of [String(here), `${here}#${hash.slice(0, -1)}`, "study", "#invite=alone"]) expect(parseRoomLink(link, here)).toBe("invalid");
 });
 
 test("a diagnostic reload clears the overlay marker and keeps the selected room and other page state", () => {

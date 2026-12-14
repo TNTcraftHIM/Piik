@@ -253,6 +253,8 @@ export const ko = {
   "room.unopened.unreadable": "이 기기에서 이 방의 저장된 데이터를 읽을 수 없어 여기서 열 수 없어요.",
   "room.entry.password": "방 비밀번호",
   "room.entry.enter": "방 입장",
+  "room.entry.haveInvite": "초대를 받으셨나요?",
+  "room.entry.otherChannel": "다른 채널의 초대예요. 브라우저나 Piik 시작 화면에서 열어 주세요.",
   "room.entry.pasteLink": "초대 링크 붙여넣기",
   "room.entry.invalidLink": "이 채널의 방 링크 전체를 붙여넣으세요.",
   "room.entry.privateTitle": "비공개 방이에요",

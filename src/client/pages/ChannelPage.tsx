@@ -1081,7 +1081,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           {unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
-            {(quickShare || rooms.length > 0) && <RoomLinkForm connected={connected} />}
+            {!quickShare && rooms.length > 0 && <RoomLinkForm connected={connected} />}
             {quickShare ? <div className="c3-living-tv"><StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
               {rememberedShareRoom
                 ? <p>{t(rememberedShareRoom.available ? "channel.previewPage.quickReuseHint" : "channel.previewPage.quickOfflineHint", { name: rememberedShareRoom.name })}</p>
@@ -1112,6 +1112,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                 {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
                   onChange={chooseInitialLayout} />}
               </div>}
+            {quickShare && <RoomLinkForm connected={connected} />}
           </section>}
         <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
           {emptyStage && <div className="c3-living-tv">

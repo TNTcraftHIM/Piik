@@ -258,6 +258,8 @@ export const zh = {
   "room.item.unread": "有未读消息",
   "room.entry.password": "房间密码",
   "room.entry.enter": "进入房间",
+  "room.entry.haveInvite": "有朋友发来的邀请？",
+  "room.entry.otherChannel": "这是另一个频道的邀请。请在浏览器或 Piik 启动页打开。",
   "room.entry.pasteLink": "粘贴邀请链接",
   "room.entry.invalidLink": "请粘贴这个频道的完整房间链接。",
   "room.entry.privateTitle": "这是一间私密房间",

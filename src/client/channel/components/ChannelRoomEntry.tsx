@@ -3,7 +3,7 @@ import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { channelErrorCopy } from "../../ui/error-presentation";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { roomLinkHash } from "../navigation";
+import { parseRoomLink } from "../navigation";
 import type { ChannelRoom } from "../protocol";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
@@ -15,21 +15,23 @@ import "./channel-room-controls.css";
 export function RoomLinkForm({ connected }: { connected: boolean }) {
   const { t } = useCopy();
   const [link, setLink] = useState("");
-  const [invalid, setInvalid] = useState(false);
+  const [error, setError] = useState<"invalid" | "other">();
   return <form className="c3-room-link-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
     if (!connected) return;
-    const hash = roomLinkHash(link, location);
-    if (!hash) { setInvalid(true); return; }
+    const destination = parseRoomLink(link, location);
+    if (typeof destination === "string") { setError(destination); return; }
     setLink("");
-    location.hash = hash;
+    setError(undefined);
+    location.hash = destination.hash;
   }}>
-    <input className="c3-input" dir="ltr" value={link} aria-label={t("room.entry.pasteLink")}
+    <label htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
+    <input className="c3-input" dir="ltr" id="c3-room-link-input" value={link}
       placeholder={t("room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
-      aria-invalid={invalid} aria-describedby={invalid ? "c3-room-link-error" : undefined}
-      onChange={event => { setInvalid(false); setLink(event.target.value); }} />
+      aria-invalid={!!error} aria-describedby={error ? "c3-room-link-error" : undefined}
+      onChange={event => { setError(undefined); setLink(event.target.value); }} />
     <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" disabled={!connected || !link.trim()} />
-    {invalid && <p id="c3-room-link-error" role="alert">{t("room.entry.invalidLink")}</p>}
+    {error && <p id="c3-room-link-error" role="alert">{t(error === "other" ? "room.entry.otherChannel" : "room.entry.invalidLink")}</p>}
   </form>;
 }
 

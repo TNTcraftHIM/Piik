@@ -45,13 +45,14 @@ export function roomAddress(hash: string) {
 }
 
 /** Use this channel's normal invitation flow, even when a link was pasted here. */
-export function roomLinkHash(value: string, current: Pick<Location, "origin" | "pathname">): string | null {
+export function parseRoomLink(value: string, current: Pick<Location, "origin" | "pathname">) {
   let url: URL;
-  try { url = new URL(value.trim()); } catch { return null; }
-  if (url.origin !== current.origin || url.pathname !== current.pathname || url.username || url.password) return null;
+  try { url = new URL(value.trim()); } catch { return "invalid"; }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "invalid";
   const { room, invite, params } = roomAddress(url.hash);
-  if (!room || (!invite && (params.has("invite") || params.has("i")))) return null;
-  return roomHash(room, invite ?? undefined);
+  if (!room || (!invite && (params.has("invite") || params.has("i")))) return "invalid";
+  if (url.origin !== current.origin || url.pathname !== current.pathname) return "other";
+  return { hash: roomHash(room, invite ?? undefined) };
 }
 
 export function selectedRoom(): string {

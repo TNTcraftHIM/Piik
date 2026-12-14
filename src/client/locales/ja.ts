@@ -253,6 +253,8 @@ export const ja = {
   "room.unopened.unreadable": "このデバイスではこのルームの保存データを読み込めないため、ここでは開けません。",
   "room.entry.password": "ルームのパスワード",
   "room.entry.enter": "入室",
+  "room.entry.haveInvite": "招待を受け取りましたか？",
+  "room.entry.otherChannel": "別のチャンネルへの招待です。ブラウザーか Piik の起動画面で開いてください。",
   "room.entry.pasteLink": "招待リンクを貼り付け",
   "room.entry.invalidLink": "このチャンネルのルームリンクを省略せずに貼り付けてください。",
   "room.entry.privateTitle": "このルームは非公開です",

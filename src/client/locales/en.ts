@@ -260,6 +260,8 @@ export const en: Record<CopyKey, string> = {
   "room.item.unread": "Unread messages",
   "room.entry.password": "Room password",
   "room.entry.enter": "Enter room",
+  "room.entry.haveInvite": "Have an invitation?",
+  "room.entry.otherChannel": "This link is for another channel. Open it in a browser or the Piik launcher.",
   "room.entry.pasteLink": "Paste invite link",
   "room.entry.invalidLink": "Paste the full room link for this channel.",
   "room.entry.privateTitle": "This room is private",
