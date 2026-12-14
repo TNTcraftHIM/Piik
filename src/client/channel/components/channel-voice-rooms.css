@@ -141,8 +141,8 @@
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] {
   .c3-voice-audio-controls, .c3-voice-shared-tools { flex-direction: column; }
   .c3-voice-audio-controls > :is(.lr-audio-volume-menu + .lr-audio-volume-menu, .c3-voice-tools-home) { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
-  .c3-voice-mic { border-radius: var(--c3-inset-radius) var(--c3-inset-radius) 0 0; }
-  .c3-voice-audio-controls .c3-voice-listening { border-radius: 0 0 var(--c3-inset-radius) var(--c3-inset-radius); }
+  .c3-voice-mic { border-radius: 999px 999px 0 0; }
+  .c3-voice-audio-controls .c3-voice-listening { border-radius: 0 0 999px 999px; }
   .c3-voice-audio-controls:has(.c3-voice-options) .c3-voice-listening { border-radius: 0; }
   .c3-voice-options { min-inline-size: var(--control-compact-size); }
 }

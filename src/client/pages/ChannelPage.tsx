@@ -43,6 +43,7 @@ import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName } f
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
+import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
 import { ChannelRoomListItem } from "../channel/components/ChannelRoomListItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
 import { useLongWait } from "../ui/long-wait";
@@ -200,7 +201,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const [invitationRoom, setInvitationRoom] = useState<string | null>(null);
   if (invitationRoom !== null && invitationRoom !== selected) setInvitationRoom(null);
   const stageShareButton = useRef<HTMLButtonElement>(null);
-  const focusRoomListOnOpen = useRef(false);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
   const [externalSource, setExternalSource] = useState<{ roomId: string; target: SourceTarget } | null>(null);
   const externalSourceScope = useMemo(() => ({}), [selected, channel.sessionId]);
@@ -367,7 +367,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
   const simpleShareKey = simpleShareRoomKey(state?.channel.id, self?.id);
   const recentId = overview && connected ? readLastRoom(state?.channel.id, self?.id) : undefined;
-  const recent = recentId && rooms.find(value => value.id === recentId && value.available && can(value, "read"));
+  const recent = rooms.find(value => value.id === recentId && value.available && can(value, "read"));
+  const firstRoom = !minimal && !recent && connected && canCreateRoom && self && !rooms.some(value => value.creatorId === self.id);
   const rememberedShareRoom = minimal && self
     ? simpleShareRoom(rooms, self.id, readSimpleShareRoom(simpleShareKey)) : undefined;
   // Returning to one's own room needs no permission to make another.
@@ -489,16 +490,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const roomListCompact = roomListRail && !roomListOpen;
   const roomListHidden = minimalRail && !roomListPeek;
   const focusRoomListHeading = useCallback(() => ownerDocument?.getElementById("c3-room-list-heading")?.focus({ preventScroll: true }), [ownerDocument]);
-  useLayoutEffect(() => {
-    if (!roomListExpanded || !focusRoomListOnOpen.current) return;
-    focusRoomListOnOpen.current = false;
-    const surface = ownerDocument?.getElementById("c3-room-list")?.querySelector(".c3-room-list-surface");
-    let active = true;
-    void Promise.allSettled(surface?.getAnimations().map(animation => animation.finished) ?? []).then(() => {
-      if (active) focusRoomListHeading();
-    });
-    return () => { active = false; };
-  }, [roomListExpanded, focusRoomListHeading, ownerDocument]);
   const roomSidebar = useRef<HTMLElement>(null);
   const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
   useLayer(roomListPeek || (minimalDesktop && minimalRoomListOpen), () => {
@@ -1107,16 +1098,15 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                     onSelect={() => openRoomChat(recent.id)} onManage={() => setManagedSettings({ id: recent.id })} />
                 </div>
               </div>}
-              <div className="c3-first-room">
-                {!quickShare && canCreateRoom && self && <Btn icon="plus" size="compact" tone={recent ? undefined : "primary"}
-                  title="channel.previewPage.createRoom" cap="channel.previewPage.createRoom"
-                  disabled={!connected || busy("create-room")} busy={busy("create-room")}
-                  onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
-                {rooms.length > 0 && !roomListExpanded && <Btn icon="sidebar" quiet size="compact" title="channel.previewPage.rooms" cap="channel.previewPage.rooms"
-                  controls="c3-room-list" expanded={false} onClick={() => { focusRoomListOnOpen.current = true; toggleRoomList(); }} />}
-                <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
-                {!quickShare && <ChannelSettingsError error={quickStart.error} />}
-              </div>
+              {firstRoom && <div className="c3-first-room">
+                <span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
+                <h2>{t("channel.previewPage.startWithARoom")}</h2>
+                <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
+                  disabled={busy("create-room")} busy={busy("create-room")}
+                  onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />
+                <ChannelSettingsError error={quickStart.error} />
+              </div>}
+              <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
               {connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
             </div>
           </section>}
@@ -1209,7 +1199,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}
       </section>
       <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || roomListCoversRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
-      <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={togglePeople}
+      <ChannelPeople channel={channel} roomId={roomId} onOpenRoom={openRoomChat} active={companionVisible && companionPane === "people"} onBack={togglePeople}
         inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
       {connectionsAvailable && <ChannelConnections key={roomId} channel={channel} roomId={roomId}
         sidebar={phone ? undefined : { active: connectionsOpen && !theaterVisible && !roomListCoversRoom, close: () => {

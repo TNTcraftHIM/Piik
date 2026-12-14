@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { channelErrorCopy } from "../../ui/error-presentation";
 import { Glyph } from "../../ui/icons";
@@ -21,23 +21,37 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
   const { t } = useCopy();
   const connected = channel.connection === "connected";
   const [link, setLink] = useState("");
+  const [password, setPassword] = useState<string>();
   const [invalid, setInvalid] = useState(false);
   const [destination, setDestination] = useState<URL>();
   const input = useRef<HTMLInputElement>(null);
   const joining = channel.pending.has("enter-room-code");
   const restoreField = useRoomFormFocus(joining);
-  const { error, run, clearError } = useSettingsAction(connected, channel.sessionId);
+  const acceptsCodes = connected && !!onJoinedRoom;
+  const { error, run, clearError } = useSettingsAction(acceptsCodes, channel.sessionId);
+  useLayoutEffect(() => { setPassword(undefined); }, [acceptsCodes, channel.sessionId]);
+  const rejected = password !== undefined && error === "room_access_required";
   const message = invalid ? t(onJoinedRoom ? "room.entry.invalidCodeOrLink" : "room.entry.invalidLink")
+    : rejected ? t("room.entry.passwordRejected")
     : error === "room_access_required" ? t("room.entry.codeUnavailable")
     : error === "rate_limited" ? t("room.entry.codeRetry") : undefined;
   return <form className="c3-room-link-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
-    if (!connected || joining) return;
+    if (!connected || joining || password === "") return;
     const value = link.trim();
     const code = onJoinedRoom && normalizeRoomInviteCode(value);
     if (code && onJoinedRoom) {
       const restore = restoreField(event.currentTarget);
-      void run(() => channel.enterRoomCode(code), id => { setLink(""); onJoinedRoom(id); }).then(restore);
+      void run(async () => {
+        try { return await channel.enterRoomCode(code, password); }
+        catch (failure) {
+          if (failure instanceof Error && failure.message === "room_password_required") return;
+          throw failure;
+        }
+      }, id => {
+        if (id === undefined) { setPassword(""); return; }
+        setLink(""); setPassword(undefined); onJoinedRoom(id);
+      }).then(restore);
       return;
     }
     const parsed = parseRoomLink(value, location);
@@ -60,9 +74,15 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
     <label htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
     <input ref={input} className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
       placeholder={t(onJoinedRoom ? "room.entry.codeOrLink" : "room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
-      aria-invalid={invalid || error === "room_access_required"} aria-describedby={message ? "c3-room-link-error" : undefined}
-      onChange={event => { setInvalid(false); clearError(); setLink(event.target.value); }} />
-    <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" busy={joining} disabled={!connected || !link.trim()} />
+      aria-invalid={invalid || (!rejected && error === "room_access_required")} aria-describedby={message && !rejected ? "c3-room-link-error" : undefined}
+      onChange={event => { setPassword(undefined); setInvalid(false); clearError(); setLink(event.target.value); }} />
+    {password !== undefined && <input autoFocus className="c3-input" type="password" autoComplete="off"
+      maxLength={MAX_ROOM_PASSWORD_UNITS} aria-label={t("room.entry.password")} placeholder={t("room.entry.password")}
+      aria-invalid={rejected} aria-describedby={message ? "c3-room-link-error" : undefined}
+      disabled={joining} value={password} onChange={event => { clearError(); setPassword(event.target.value); }} />}
+    <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" busy={joining} disabled={!connected || !link.trim() || password === ""} />
+    {password !== undefined && <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={joining}
+      onClick={() => { setPassword(undefined); clearError(); input.current?.focus(); }} />}
     {message ? <p id="c3-room-link-error" role="alert">{message}</p> : error && <ChannelSettingsError error={error} />}
     {destination && <ChannelConfirmDialog icon="door" title={t("room.entry.otherChannel")}
       question={`${destination.origin}${destination.pathname} — ${t("client.bookmarks.switchHint")}`}

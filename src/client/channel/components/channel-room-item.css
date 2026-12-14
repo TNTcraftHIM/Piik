@@ -21,7 +21,7 @@
 
 /* The name selects the room and is the row: it never paints a box of its own inside the row's. */
 .c3-room-link.lr-btn { --control-hover-transform: none; --control-press-transform: none; display: grid; grid-template-columns: var(--room-icon-size, 28px) minmax(0, 1fr); column-gap: var(--room-content-gap, 8px); row-gap: 0; align-items: center; justify-content: stretch;
-  width: 100%; height: auto; min-width: 0; padding: 8px 10px; border: 0; background: transparent; color: var(--muted); text-align: start; box-shadow: none; }
+  width: 100%; height: auto; min-width: 0; padding: 8px 10px; border: 0; border-radius: var(--c3-inset-radius); background: transparent; color: var(--muted); text-align: start; box-shadow: none; }
 .c3-room-item .c3-room-link.lr-btn { --control-hover: transparent; }
 /* The button reaches over the whole row, so the row is one target and one focus ring. */
 .c3-room-item > .c3-room-label, .c3-room-link.lr-btn { position: static; }

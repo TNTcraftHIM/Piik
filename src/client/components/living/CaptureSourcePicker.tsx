@@ -285,7 +285,7 @@ export function CaptureSourcePicker({
               textTooltip hintPlace="below" hintAlign="start" />}
             <strong id={`${pickerId}-title`}>{onSecondPage ? t("host.sourcePicker.moreOptions") : title ?? t(switching ? "host.switchSource" : "host.start")}</strong>
             {!onSecondPage && (activeTab === "camera" || nativeTab || retryNativeTab) ? <Btn
-              icon="refresh" size="dense" className="lr-source-picker-refresh" title={{ text: refreshLabel }}
+              icon="refresh" size="compact" quiet className="lr-source-picker-refresh" title={{ text: refreshLabel }}
               disabled={refreshing} busy={refreshing} onClick={activeTab === "camera" ? cameraSources.refresh : onRefresh}
               textTooltip hintPlace="below" hintAlign="end" /> : null}
             <Btn icon="x" size="compact" quiet className="lr-source-picker-close" title="common.close"

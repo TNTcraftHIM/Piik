@@ -7,7 +7,7 @@ import { BackupControls } from "../src/client/channel/components/BackupControls"
 import * as downloads from "../src/client/lib/download";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../src/client/channel/components/ChannelRoomControls";
 import { LanguageControl } from "../src/client/components/living/LanguageControl";
-import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../src/client/channel/components/ChannelRoomEntry";
+import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../src/client/channel/components/ChannelRoomEntry";
 import { protectRoomComposition } from "../src/client/channel/components/room-form-interaction";
 import { RoomCreationInterrupted } from "../src/client/channel/room-creation";
 import { memberName } from "../src/client/channel/member-name";
@@ -158,6 +158,58 @@ test.each(["listed", "unlisted"])("a %s room offers invitation retry alongside p
     expect(retry).not.toHaveBeenCalled();
     await act(() => { dispatch("click", button!); });
     expect(retry).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("a password challenge belongs only to the submitted room code", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const onJoinedRoom = vi.fn();
+  const enterRoomCode = vi.fn(async (_code: string, password?: string) => {
+    if (!password) throw new Error("room_password_required");
+    if (password !== "correct") throw new Error("room_access_required");
+    return "accepted";
+  });
+  const channel = { connection: "connected" as const, sessionId: "one", pending: new Set<string>(), enterRoomCode };
+  const fields = () => container.getElementsByTagName("input");
+  const change = (index: number, value: string) => act(() =>
+    dispatch("change", Object.assign(fields()[index], { type: index ? "password" : "text", value })));
+  const submit = () => act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+  try {
+    await act(() => root.render(createElement(RoomLinkForm, { channel, onJoinedRoom })));
+    await change(0, "001 234");
+    await submit();
+    expect(fields()).toHaveLength(2);
+    expect(enterRoomCode).toHaveBeenLastCalledWith("001234", undefined);
+    await change(1, "wrong");
+    await submit();
+    expect(container.textContent).toContain(say("room.entry.passwordRejected"));
+    expect(fields()[1].getAttribute("aria-invalid")).toBe("true");
+    await change(0, "002345");
+    expect(fields()).toHaveLength(1);
+    await submit();
+    expect(enterRoomCode).toHaveBeenLastCalledWith("002345", undefined);
+    await change(1, "discard");
+    const cancel = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("common.cancel"));
+    await act(() => dispatch("click", cancel));
+    expect(fields()).toHaveLength(1);
+    await submit();
+    expect(enterRoomCode).toHaveBeenLastCalledWith("002345", undefined);
+    expect(onJoinedRoom).not.toHaveBeenCalled();
+    await change(1, "discard on session change");
+    await act(() => root.render(createElement(RoomLinkForm, { channel: { ...channel, sessionId: "two" }, onJoinedRoom })));
+    expect(fields()).toHaveLength(1);
+    await submit();
+    expect(enterRoomCode).toHaveBeenLastCalledWith("002345", undefined);
+    await change(1, "correct");
+    await submit();
+    expect(enterRoomCode).toHaveBeenLastCalledWith("002345", "correct");
+    expect(onJoinedRoom).toHaveBeenCalledExactlyOnceWith("accepted");
+    const location = new URL("https://friends.example/");
+    vi.stubGlobal("location", location);
+    await act(() => root.render(createElement(RoomLinkForm, { channel })));
+    await change(0, "friends.example/#room=study");
+    await submit();
+    expect(location.hash).toBe("#room=study");
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 

@@ -10,7 +10,7 @@ Open a friend's room in your browser, or share from a room of your own with Piik
 2. If Piik asks for a room password, enter the password your friend gave you.
 3. When someone shares a picture, select **Watch** beside it. If the browser pauses playback, select **Play on this device**.
 
-If your friend sent a channel address, open the room list to choose a room. You can always return to the channel home page to join by invitation, create a room if allowed, or reopen the last room you visited if you still have access.
+If your friend sent a channel address, choose a room from the room list on the left. In **Full**, the home page guides you through creating your first room or shows **Last visited** if that room is available and you still have access. In **Minimal**, use the large TV on the home page to start sharing when available.
 
 You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
@@ -23,7 +23,7 @@ You can type in the message box before anyone shares. To talk, select **Join voi
    - **Android.** Install the APK, then open Piik App.
 2. In Piik App, select **Start**.
 3. Select **Create your first room**. Piik opens its invitation.
-4. When the link appears, select **Copy room link**, send it to your friends, then close the invitation.
+4. When the link appears, select **Copy invitation**, send it to your friends, then close the invitation.
 5. In the room, select **Start sharing**, then choose a window or screen. If the picker offers a sound option, you can include its sound.
 
 Friends can select **Watch** when they see your share in the room.
@@ -36,13 +36,13 @@ Keep Piik App open while friends are in the room. Your rooms and chat history ar
 
 Open the invitation beside the room title. If Piik is preparing a public address, wait for the link to appear.
 
-- **Send a room link.** Select **Copy room link**, then send it to your friends.
+- **Send a room link.** Select **Create invitation** if prompted, then **Copy invitation**.
 - **Invite someone next to you.** Ask them to scan the QR code in the invitation.
-- **Join from the channel home page.** Enter the invite code or paste the full invitation link and select **Enter room**. Codes work only in the same channel. If a link leads to another channel, Piik asks before switching.
-- **Forward an invitation.** Keep the page you joined from open. For a valid password-free invitation, choose **Copy invite code** to share the 12 characters in groups, or **Copy received invitation** to send the link. Older versions only support links.
-- **Invite someone to a private room you own.** If needed, select **Generate password-free invitation**, then select **Copy password-free invitation**.
-- **Ask people to enter the room password.** In a room with a password, select **Password-required link**. Send the password separately.
-- **Make old password-free invitations stop working.** Expand **Reset room invitation**, then select **Confirm invitation reset**. This invalidates both the link and the code. People already admitted keep access.
+- **Join from the channel home page.** Under **Join a room**, enter a six-digit code or paste an invitation link, then select **Enter room**. You can omit `https://`. Piik asks before switching to another channel.
+- **Share a temporary code.** In a private room you own, select **Get invite code**, then **Copy invite code**. Multiple people in the same channel can use the code for five minutes. The original link stays valid when the code expires. Use the link with older versions.
+- **Forward a received link.** On the page you joined from, select **Copy received invitation** while the invitation is valid.
+- **Choose who needs a password.** In a room with a password, **Password-free invitation** is selected by default. Choose **Require password** before sharing the link or generating the code to require new visitors to enter the room password. Send it separately.
+- **Reset a password-free invitation.** Expand **Reset room invitation**, then select **Confirm invitation reset**. Old password-free links stop working. People already admitted keep access.
 
 ## Other setups
 

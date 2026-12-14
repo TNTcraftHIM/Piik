@@ -341,7 +341,7 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
   } as unknown as import("../src/client/channel/protocol").ChannelRoom;
   const baseChannel = {
     connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
-    canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying" },
+    canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying", channel: {} },
     getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
     cancelTemporaryAddress,
   } as unknown as import("../src/client/channel/types").ChannelController;
@@ -371,6 +371,7 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       };
       const input = () => dialog.getElementsByTagName("input")[0];
       expect(createRoomInvite).not.toHaveBeenCalled();
+      expect(input()).toBeUndefined();
       await click("invite.room.generate");
       expect(input().value).toBe(link);
       await click("invite.room.passwordRequired");
@@ -448,7 +449,7 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
     const publishedDialog = findDialog();
     expect(publishedDialog.querySelector('a[href*="bookmarks"]')).toBeNull();
     expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
-    expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyLink"));
+    expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyInvitation"));
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();

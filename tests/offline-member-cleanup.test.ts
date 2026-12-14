@@ -3,7 +3,6 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, createElement } from "react";
 import { ChannelSession } from "../src/client/channel/session";
 import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
-import { RoomInteractionSession } from "../src/client/lib/room-interactions";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 import { setCopy } from "../src/client/ui/copy";
@@ -137,11 +136,11 @@ describe("Offline-list directory cleanup", () => {
     } finally { session.close(); }
   });
 
-  test("room avatars open the person's card without sending a reaction, including self and default avatars", async () => {
+  test("directory cards include self, offer avatar preview and link only readable rooms without interaction controls", async () => {
     const { root, container, dispatch } = mountReactDOM();
     const create = vi.mocked(document.createElement).getMockImplementation()!;
     const showPopover = vi.fn();
-    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { showPopover }));
+    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { showPopover, isConnected: true }));
     const state = makeSnapshot({ channelId: "channel", ownerId: "me", onlineId: "friend", sessionId: "mine",
       userCount: 2, directoryVersion: 1, canManage: false });
     state.channel.rooms[0].participantSessionIds.push(state.sessions[1].id);
@@ -150,14 +149,14 @@ describe("Offline-list directory cleanup", () => {
       roomId: "room-1", paused: false, audience: [] });
     state.subscriptions.push("voice");
     const setVoiceMuted = vi.fn(), setVoiceVolume = vi.fn();
-    const send = vi.fn(() => true);
-    const session = new RoomInteractionSession(send);
+    const onOpenRoom = vi.fn();
+    state.channel.rooms.push({ ...state.channel.rooms[0], id: "blocked", name: "Forbidden", can: [] });
     const channel = { state, self: state.users[0], sessionId: "mine", connection: "connected",
       profiles: new Map([["friend", { ...state.users[1], avatar: "data:image/png;base64,AAAA" }]]),
       streams: new Map([["voice", {}]]), voicePlaybackByUser: new Map(), setVoiceMuted, setVoiceVolume,
-      interactionsByRoom: new Map([["room-1", session]]) } as unknown as ChannelController;
+    } as unknown as ChannelController;
     const render = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
-      channel, roomId: "room-1", active, onBack() {},
+      channel, roomId: "room-1", active, onOpenRoom, onBack() {},
     })));
     const buttons = () => Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("aria-haspopup") === "dialog");
     try {
@@ -170,7 +169,10 @@ describe("Offline-list directory cleanup", () => {
         expect(dialog?.textContent).toContain(name);
         const preview = Array.from(dialog!.getElementsByTagName("button")).some(button => button.getAttribute("aria-haspopup") === "dialog");
         expect(preview).toBe(index === 1);
-        expect(send).not.toHaveBeenCalled();
+        expect(dialog?.textContent).not.toContain("Forbidden");
+        const room = Array.from(dialog!.getElementsByTagName("button")).find(button => button.textContent === "Room 1");
+        await act(() => dispatch("click", room!));
+        expect(onOpenRoom).toHaveBeenCalledWith("room-1");
         expect(setVoiceMuted).not.toHaveBeenCalled();
         expect(setVoiceVolume).not.toHaveBeenCalled();
         await render(false);

@@ -72,7 +72,7 @@ Use the controls for the room you joined to do one of the following:
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
 - **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
-- **Adjust one person's volume:** Open **People**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
+- **Adjust one person's volume.** In the room list on the left, expand the room where you’re listening. Hover over the person's speaker button or press and hold it on a touchscreen. Select it to mute them for yourself.
 - **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice**, then choose a **Playback device** at the top of the page. You can also open **Voice settings** from the voice controls and scroll up to the playback device. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
 Switching rooms, stopping a share or closing the room's small window keeps voice connected. You can join voice in several rooms; each has its own microphone, listening and **Leave voice** controls. On a narrow screen, the headphones button with a count opens the other joined rooms.
@@ -138,7 +138,7 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
-Select a member’s avatar to open their profile card. The voice panel lists everyone in the call and highlights whoever is speaking.
+Open **People** on the right and select an avatar to view a profile card. Channel owners can hide offline members from the list. The voice panel lists everyone in the call and highlights whoever is speaking.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
@@ -187,7 +187,7 @@ Their access and activities in this room end. For invitation options, see [Invit
 
 In the room's invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old invitation links stop working; people already admitted keep their access.
 
-For a password-protected room, choose **Password-free invitation** or **Password-required link**. A new visitor using the latter enters the room password.
+For a room with a password, **Password-free invitation** is the default. Choose **Require password** to ask new visitors for the password when they use the link or temporary code.
 
 Making a room public keeps its private invitation. People who enter while it is public don't automatically gain access if it becomes private again.
 

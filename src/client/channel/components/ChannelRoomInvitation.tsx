@@ -157,9 +157,9 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
         </>)}
     {invite && <InvitationLink url={withRoomLayout(invite, layout)} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
-      copyLabel={received ? t("invite.room.forward") : passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
-    {invite && !passwordLink && room.access === "private" && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode &&
-      <RoomInviteCode roomId={room.id} url={invite} />}
+      copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
+    {invite && room.access === "private" && can(room, "manage") && available && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode &&
+      <RoomInviteCode key={JSON.stringify([owner, passwordLink, retry])} channel={channel} roomId={room.id} requirePassword={passwordLink} />}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
         <p>{admitted && onManageAccess ? t("invite.room.resetNoteAdmitted", { count: String(admitted), settings: t("invite.room.accessSettings") })

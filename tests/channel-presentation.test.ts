@@ -278,13 +278,11 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const owner = rows.find(row => row.startsWith('self"'));
   const member = rows.find(row => row.startsWith('route"'));
   expect(owner).toContain('<small>' + say("channel.user.roomOwner") + '</small>');
-  expect(owner?.match(/<button[^>]*class="c3-participant-status"/g)).toHaveLength(1);
-  const ownerStatus = owner?.match(/class="c3-participant-status" aria-label="([^"]+)"/)?.[1];
-  for (const key of ["voice.microphoneInactive", "voice.listeningPaused", "channel.roomParticipants.sharing", "screen.pictureReceived", "channel.roomParticipants.sendingFiles"] as const) {
-    expect(ownerStatus).toContain(say(key));
-  }
+  expect(owner).toContain("c3-member-trigger");
+  expect(owner).not.toContain("c3-participant-status");
   expect(member).not.toContain(say("channel.user.roomOwner"));
-  expect(member).toContain(say("channel.roomParticipants.receivingFiles"));
+  expect(member).toContain("c3-member-trigger");
+  expect(member).not.toContain(say("channel.roomParticipants.receivingFiles"));
   const navigationDescriptions = () => {
     const html = render();
     const ids = html.match(/<button[^>]*aria-label="Room"[^>]*aria-describedby="([^"]+)"/)?.[1];
@@ -333,7 +331,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   state.subscriptions.push("voice");
   streams.set("voice", {} as MediaStream);
   const listenLabel = say("voice.listenPerson");
-  expect(renderPeople()).toContain(`aria-label="${listenLabel}"`);
+  expect(renderPeople()).not.toContain(`aria-label="${listenLabel}"`);
   streams.clear();
   expect(renderPeople()).not.toContain(`aria-label="${listenLabel}"`);
   state.publications = [];

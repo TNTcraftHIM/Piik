@@ -753,6 +753,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: var(--control-compact-size);
   padding: 9px 14px;
   border: var(--control-border-width) solid var(--control-edge);
   border-radius: var(--c3-inset-radius);
@@ -1416,7 +1417,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-sharing-section .lr-tile strong { font-size: var(--control-label-size); line-height: var(--control-label-line); font-weight: var(--type-weight-strong); }
 .lr-sharing-section .lr-row-group { gap: 8px; }
 .lr-codec-more > .lr-row-group { padding-top: 8px; }
-.lr-sharing-section .lr-chip { min-height: 40px; padding: 7px 12px; }
+.lr-sharing-section .lr-chip { padding: 7px 12px; }
 .lr-sharing-audio-controls { display: grid; gap: 20px; min-width: 0; }
 /* The drawn slider. RangeSlider supplies --range-fill; what aligns to the thumb reads its size here. */
 :root { --range-thumb-size: 20px; }
@@ -1491,7 +1492,6 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   flex: 1; width: 100%; cursor: pointer;
 }
 :is(.lr-select, .lr-capture-device select):is(:hover, :focus-visible):not(:disabled) { background: var(--control-hover); border-color: var(--ink); }
-.lr-capture-device .lr-device-refresh { min-width: var(--control-compact-size); width: var(--control-compact-size); height: var(--control-compact-size); padding: 0; border-width: 1px; }
 :is(.lr-select, .lr-capture-device select):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 :is(.lr-select, .lr-capture-device select):disabled { opacity: .55; cursor: default; }
 .lr-capture-device small, .lr-audio-settings > small { color: var(--muted); font-size: 11px; line-height: 1.5; }

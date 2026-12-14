@@ -233,7 +233,8 @@ The room list shows who is present in each available room the viewer can enter,
 with a person's Browser and App sessions combined into one identity. The arrow
 beside the room name reveals names, including people browsing chat; folding it
 changes only the local presentation. A folded navigation entry retains the
-unread indication of the rooms it contains.
+unread indication of the rooms it contains. Listening controls sit beside each
+person whose voice is audible in that room. They affect only local playback.
 The couch seats people present through chat or media. Selecting a seated person
 opens their reaction palette. The headset shows voice state. The figure wears
 one activity mark: sharing, files, then viewing, with remote control taking
@@ -244,6 +245,9 @@ and accessible description name the failed share and retain all activities.
 The player owns the recovery action.
 The people panel on the right covers the whole site. It uses the same presence
 for its current-room group, then lists other online people and offline people.
+An avatar or name opens an identity card, with destinations limited to rooms
+already visible and readable in this snapshot. Directory entries keep member
+management here and reactions on the couch.
 Background forwarding and cached copies belong to connection and file details.
 The couch anchors the bottom of the central body and reserves the full height
 of its people, owner crowns, self markers and names outside the picture.
@@ -346,7 +350,8 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 ### 3.0 Room Layout Choice
 
 The overview keeps both layout miniatures available. Full shows the last
-room the member entered if it remains accessible. Minimal puts Start sharing
+room the member entered if it remains accessible. A first visit offers room
+creation when the member can create a room and has none of their own. Minimal puts Start sharing
 in the television when sharing is available. Both accept an invitation code
 for this channel or a pasted invitation link. A link to another channel
 names its destination before the switch. The room list remains available in
@@ -436,21 +441,31 @@ verified in the actual platform, not imitated.
 | Pick a device or an item from a variable list | Existing named selector/menu; use source thumbnails when appearance helps identify the item |
 | Expand related content in place | Native `details` with shared `DisclosureSummary`; a leading chevron turns with the open state, and an optional current value sits at the row end |
 | Adjust a numeric value | Range slider for quick adjustment, with a visible value; reuse `NumberControl` when exact entry or a wider accepted range is useful |
-| Return within a room tool | Shared `BackButton`: left arrow and **Back**, with the same quiet dense treatment in settings and expanded reactions |
+| Return within a room tool | Use a quiet Back action with a left arrow. Match the other tools in its row, compact in a panel header and dense inside a list |
 | Apply several settings together | A named preset tile/chip; allow no preset to be selected when the current values are custom |
 
 Selection, expansion and pending operations describe different facts. Use the
 appropriate native/ARIA semantics even when controls share their styling.
-Shared control geometry and motion live in `button.css`; `Btn` selects their
-variants: regular for standalone actions, compact for page/room toolbars, and
-dense for secondary panel/list actions. These are defaults, not identical
-silhouettes: round icon actions keep equal width and height, captions may form
-pills, and embedded tools may use quiet rounded rectangles. Preserve proportions
-when space is tight; a circular control stays square rather than compressed on
-one axis. Header utilities share compact alignment and icon scale with the
-language track. Low-frequency help stays unframed and quiet, without the outline
-or shadow of direct settings. Narrow layouts shorten captions or spacing before
-changing that hierarchy.
+Shared control geometry and motion live in `button.css`, and `Btn` selects
+their variants. Each property of a control answers one question, so two
+controls look different only where their roles differ:
+
+| Property | Answers | Assignment |
+| --- | --- | --- |
+| Shape | What it is | An action is a pill at every emphasis, and an icon action is its circle. Whatever holds a choice or a value uses the inset radius: fields, selectors, tracks, chips, tiles, source cards and navigation rows. Joined actions keep round outer ends and straight joints, side by side or stacked. A part embedded in a holder is concentric with it, and an action whose caption wraps keeps the inset radius. |
+| Size | Where it stands | Compact (44 px) on a bar of its own and at the head and foot of a surface: sharing, commit and Cancel, Send, Close, Refresh and player controls. Dense (36 px) beside the title, heading or row it serves, and a tool beside a field takes the field's height. Parts of 28 px and 24 px sit inside a row or a field for fine pointers. Regular (52 px) is the only action of an empty page or stage. Tools that stand together share one size. |
+| Emphasis | How much it weighs | Filled for the one action a surface asks for. Tonal for a state that stays in view and for an entry that must not compete with that action. Raised on paper for a standalone secondary action that changes something, with the outlined danger treatment for removal. Quiet for tools, navigation and Cancel. An icon-only control is never raised. |
+| Edge | Pressed or filled in | Raised buttons, tracks, chips, tiles and source cards are pressed: they carry the 2 px control edge and the lower shadow. Fields and selectors are filled in or opened: they carry a 1 px edge and no shadow. |
+
+Icons follow the size: 18 px in regular and compact controls, 16 px in dense
+and 28 px ones, and 14 px in 24 px ones. Buttons, fields, tracks and chips of
+one form share the compact 44 px row. Preserve proportions when space is
+tight; a circular control stays square rather than compressed on one axis.
+Header utilities share compact alignment and icon scale with the language
+track. Low-frequency help stays unframed and quiet, without the outline or
+shadow of direct settings. Narrow layouts shorten captions or spacing before
+changing that hierarchy. The [references](#interaction-references) give the
+basis of each assignment.
 Dialog text, number and select fields share the compact 44 px height, body-role
 text, inset corners and control edge. Disclosures use the same target height
 with a label-role title; they keep native keyboard and expansion behavior.
@@ -748,8 +763,8 @@ captions remain readable throughout.
 
 ### Shared Control Feedback
 
-Shared buttons and chips use pill shapes and a quiet lower edge; inputs and
-option tiles share softer corners. Standalone buttons, chips and option tiles
+Raised buttons, chips and option tiles share a quiet lower edge; their shape
+follows [what each is](#control-selection). Standalone buttons, chips and option tiles
 use the shared hover/press transforms and [motion roles](#motion-grammar) in
 `button.css`; press feedback releases the lower shadow. Selected and unselected
 states use the same motion; selection changes only their colour and outline.
@@ -1365,6 +1380,19 @@ keep nonmodal feedback readable without taking keyboard focus.
 [Firefox profile protection](https://support.mozilla.org/en-US/kb/dedicated-profiles-firefox-installation)
 is a product example of explaining a refused startup and retained data; it does
 not determine Piik's [compatibility policy](./versioning.md).
+
+Control shape, size and emphasis references reviewed on 2026-12-14:
+the [similarity principle](https://www.nngroup.com/articles/gestalt-similarity/)
+supports one shape for each kind of control, because items that share a visual
+characteristic are read as related and items of similar size as equally
+important. [Fitts's law](https://www.nngroup.com/articles/fitts-law/) supports
+the larger size for the actions a surface exists for and the smaller one for
+tools beside what they serve. [WCAG target size (enhanced)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html)
+gives 44 px as the comfortable target and [WCAG target size (minimum)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)
+gives 24 px as the floor for parts inside a row. The [Von Restorff effect](https://lawsofux.com/von-restorff-effect/)
+and [Fluent buttons](https://fluent2.microsoft.design/components/web/react/core/button/usage)
+support one filled action on a surface: the item that differs from its
+neighbours is the one noticed, and competing highlights dilute each other.
 
 [Radix colour roles](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale)
 separate surfaces, interaction states, borders and text instead of tinting every

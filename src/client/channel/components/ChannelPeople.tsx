@@ -4,10 +4,13 @@ import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { useProfileAvatars, useProfileDirectory } from "../use-channel";
 import { can, type ChannelUser as User, type ChannelUserSummary } from "../protocol";
-import { displayProfile, listeningVoicePublications, onlineUserIds, roomPresentUserIds, roomActivityPeople } from "../presentation";
+import { displayProfile, onlineUserIds, roomPresentUserIds } from "../presentation";
+import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
+import "./channel-people.css";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
+import { ChannelIdentityMark } from "./ChannelIdentity";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
@@ -56,7 +59,8 @@ function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   </div>;
 }
 
-export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onBack, notice }: {
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onBack, notice, onOpenRoom }: {
+  onOpenRoom?(id: string): void;
   channel: ChannelController; roomId: string; active: boolean; inert?: boolean; onBack(): void; notice?: ReactNode;
 }) {
   const { t } = useCopy();
@@ -108,12 +112,14 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
       if (active) scrollTop.current = event.currentTarget.scrollTop;
     }}>
       {notice}
-      {listedUsers && <PeopleRows channel={channel} roomId={roomId} active={active && !inert} loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
+      {listedUsers && <PeopleRows channel={channel} roomId={roomId} active={active && !inert} onOpenRoom={onOpenRoom}
+        loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
     </div>
   </aside>;
 });
 
-function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }: {
+function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, onOpenRoom }: {
+  onOpenRoom?(id: string): void;
   active: boolean;
   channel: ChannelController; roomId: string; loadAvatars: boolean;
   listed: readonly ChannelUserSummary[]; directory: ReturnType<typeof useProfileDirectory>;
@@ -139,12 +145,16 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }:
     const user = displayProfile(summaries.get(id), channel.profiles.get(id));
     if (user && !user.unlisted) groups[inRoom.has(id) ? 0 : online.has(id) ? 1 : 2].users.push(user);
   }
-  const listeningUsers = new Set(listeningVoicePublications(state, channel.sessionId, channel.streams).map(publication => publication.userId));
-  const activities = new Map(state ? roomActivityPeople(state, roomId, channel.profiles, channel).map(user => [user.id, user]) : []);
   const room = state?.channel.rooms.find(room => room.id === roomId);
-  const session = active && can(room, "read") && channel.interactionsByRoom?.get(roomId);
+  const [target, setTarget] = useState<{ id: string; trigger: HTMLButtonElement } | null>(null);
+  const openMember = useCallback((id: string, trigger: HTMLButtonElement) => setTarget({ id, trigger }), []);
+  const members = groups.flatMap(group => group.users);
+  const selected = active && target ? members.find(user => user.id === target.id) : undefined;
+  useLayoutEffect(() => {
+    if (target && (!selected || !target.trigger.isConnected)) setTarget(null);
+  }, [target, selected]);
   const canHideOffline = can(state?.channel, "manage_site");
-  const duplicates = duplicateMemberNames(groups.flatMap(group => group.users));
+  const duplicates = duplicateMemberNames(members);
   const row = (user: User) => {
     const isOnline = online.has(user.id);
     const displayName = memberName(user.id, user.name, duplicates.has(user.name));
@@ -157,8 +167,7 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }:
       : undefined;
     return <ChannelUser key={user.id} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
       self={user.id === self?.id} owner={user.id === room?.creatorId} online={isOnline}
-      member={session && inRoom.has(user.id) ? { session, name: user.name, selfUserId: self?.id ?? null } : undefined}
-      roomActivity={activities.get(user.id)} voicePlayback={listeningUsers.has(user.id) ? channel : undefined}
+      onOpenMember={openMember}
       actions={hideAction} />;
   };
   return <>
@@ -166,6 +175,9 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }:
       <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
       <div className="c3-users">{group.users.map(row)}</div>
     </section>)}
+    {selected && target && state && <MemberCard key={selected.id} user={selected} trigger={target.trigger}
+      state={state} self={self?.id === selected.id} online={online.has(selected.id)} owner={room?.creatorId === selected.id}
+      onOpenRoom={onOpenRoom} onClose={() => setTarget(null)} />}
     {loading && <p role="status">{t("channel.people.loadingPeople")}</p>}
     {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
     {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
@@ -174,4 +186,30 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }:
       cap={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
       onClick={directory.load} />}
   </>;
+}
+
+function MemberCard({ user, trigger, state, self, online, owner, onClose, onOpenRoom }: {
+  user: User; trigger: HTMLButtonElement; state: NonNullable<ChannelController["state"]>;
+  self: boolean; online: boolean; owner: boolean; onClose(): void; onOpenRoom?(id: string): void;
+}) {
+  const { t } = useCopy();
+  const anchor = useMemo(() => ({ current: trigger }), [trigger]);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelRef = useAnchoredPopover(anchor, panel, { side: "below", align: "end", closeWhenAnchorClipped: true });
+  useLayoutEffect(() => { panel.current!.showPopover({ source: trigger }); }, [trigger]);
+  const name = memberName(user.id, user.name, true);
+  const sessions = new Set(state.sessions.filter(session => session.userId === user.id && session.online).map(session => session.id));
+  const rooms = state.channel.rooms.filter(room => can(room, "read") && room.available
+    && room.participantSessionIds.some(id => sessions.has(id)));
+  return <div ref={panelRef} popover="auto" role="dialog" aria-label={name} className="lr-floating-surface c3-member-card"
+    onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.matches(":popover-open")) onClose(); }}>
+    <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner}
+      description={[t(online ? "channel.people.online" : "channel.people.offline"), owner && t("channel.user.roomOwner")].filter(Boolean).join(" · ")} />
+    {rooms.map(room => {
+      const label = <><ChannelIdentityMark icon={room.icon} size={18} /><span>{room.name}</span></>;
+      return onOpenRoom
+        ? <button key={room.id} type="button" className="lr-btn is-compact is-quiet" onClick={() => { onClose(); onOpenRoom(room.id); }}>{label}</button>
+        : <span key={room.id}>{label}</span>;
+    })}
+  </div>;
 }

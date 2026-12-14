@@ -47,7 +47,7 @@
 .c3-room-home { display: flex; flex-direction: column; gap: 20px; width: min(100%, 640px); min-height: 100%; margin-inline: auto; justify-content: safe center; }
 .c3-room-home > * { flex-shrink: 0; }
 .c3-room-home:has(> .c3-living-tv) { width: min(100%, 880px); }
-.c3-room-home > :is(.c3-first-room, .c3-layout-choice) { width: min(100%, 640px); margin-inline: auto; }
+.c3-room-home > :is(.c3-room-link-form, .c3-layout-choice) { width: min(100%, 640px); margin-inline: auto; }
 .c3-site-overview .c3-room-home > .c3-living-tv {
   flex: none;
   block-size: clamp(168px, min(42dvh, 56cqi + 20px), 510px);
@@ -56,9 +56,10 @@
 .c3-site-overview .c3-room-home .c3-living-tv > .lr-tv { max-width: min(100%, calc(74dvh - 28px)); }
 .c3-recent-room { display: grid; min-width: 0; gap: 10px; }
 .c3-recent-room > h2 { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-first-room { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
-.c3-first-room > .c3-settings-error { flex-basis: 100%; }
-.c3-room-link-form { display: flex; flex: 1 1 312px; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.c3-first-room { display: grid; justify-items: start; gap: 12px; }
+.c3-first-room h2 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
+.c3-first-room + .c3-room-link-form { border-top: 1px solid var(--line); padding-block-start: 16px; }
+.c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .c3-room-link-form label { flex-basis: 100%; font-size: var(--type-label-size); font-weight: var(--type-weight-strong); }
 .c3-room-link-form .c3-input { flex: 1 1 9em; min-width: 0; text-overflow: ellipsis; }
 .c3-room-link-form [role="alert"] { flex-basis: 100%; color: var(--danger-ink); margin: 0; font-size: var(--type-label-size); }
@@ -465,9 +466,9 @@
 }
 /* Stack the idle share shortcut (or pending confirmation and cancel) in the rail. */
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 12px 12px 0 0; }
+[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 999px 999px 0 0; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-more {
-  width: 100%; border-radius: 0 0 12px 12px;
+  width: 100%; border-radius: 0 0 999px 999px;
   border-inline-start-color: transparent; border-block-start-color: color-mix(in srgb, currentColor 44%, transparent);
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; gap: 4px; }

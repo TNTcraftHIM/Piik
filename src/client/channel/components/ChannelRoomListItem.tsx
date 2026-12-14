@@ -9,7 +9,7 @@ import type { ChannelController } from "../types";
 import type { ChannelRoom } from "../protocol";
 import { ChannelRoomItem } from "./ChannelRoomItem";
 import { ChannelUser } from "./ChannelUser";
-import { roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
+import { listeningVoicePublications, roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
 import { can } from "../protocol";
 
 const MAX_FACES = 3;
@@ -31,6 +31,10 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
   const duplicates = peopleOpen && !overview ? duplicateMemberNames(present) : undefined;
   const shownFaces = Math.min(present.length, MAX_FACES);
   const showPeople = !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
+  const listening = showPeople && peopleOpen && voices.length
+    ? new Set(listeningVoicePublications(state, channel.sessionId, channel.streams)
+      .filter(publication => publication.roomId === room.id).map(publication => publication.userId))
+    : undefined;
   const screens = state?.publications.filter(source => source.roomId === room.id && source.kind === "screen") ?? [];
   const watches = state?.watchActivities.filter(source => source.roomId === room.id) ?? [];
   const [over, setOver] = useState(false);
@@ -92,7 +96,8 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
       {!present.length && <span>{t("room.item.presentCount", { count: "0" })}</span>}
       {duplicates && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
-        self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person} />)}
+        self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person}
+        voicePlayback={person.voice && listening?.has(person.userId) ? channel : undefined} />)}
     </div>}
   </div>;
 }
