@@ -72,7 +72,7 @@ Use the controls for the room you joined to do one of the following:
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
 - **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
-- **Adjust one person's volume:** Open **Users**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
+- **Adjust one person's volume:** Open **People**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
 - **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice** (or **Voice settings** in the voice controls), then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
 Switching rooms, stopping a share or closing the room's small window keeps voice connected. You can join voice in several rooms; each has its own microphone, listening and **Leave voice** controls. On a narrow screen, the headphones button with a count opens the other joined rooms.
@@ -142,7 +142,7 @@ Choose where to look for people:
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
-- **Across the channel:** Select **Users**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
+- **Across the channel:** Select **People**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
 
 ## Choose your interface
 

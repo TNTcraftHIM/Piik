@@ -346,8 +346,9 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-An empty site with no saved interface choice offers a small inline suggestion
-below its primary room-creation action. Creation remains immediately usable.
+An empty site offers room creation and a field for a room link from that
+channel. With no saved interface choice, a disclosure below these actions
+opens the optional layout previews.
 Each option previews the room navigation or picture focus. Confirming saves the
 selected view. Skipping keeps Full. The suggestion stays dismissed after reload.
 Existing rooms and room invitations continue directly. The expanded room-list
@@ -365,7 +366,9 @@ Room access settings remain reachable from the invitation panel.
 Changing the view never creates a room or starts, stops or reassigns an activity.
 Activities already in progress retain a visible status and an explicit exit.
 
-The empty Minimal television offers Start sharing before and after room creation.
+The empty Minimal television offers Start sharing before room creation and
+to the room owner afterwards. Guests see a waiting message and can start
+their own share from the room controls.
 Before creation, that action creates a room named for the person's displayed
 name and screen sharing; afterward, it uses the selected room. Both reach the
 same sharing operation and source picker. Source selection uses the shared

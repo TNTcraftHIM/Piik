@@ -3,6 +3,7 @@ import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { channelErrorCopy } from "../../ui/error-presentation";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
+import { roomLinkHash } from "../navigation";
 import type { ChannelRoom } from "../protocol";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
@@ -10,6 +11,27 @@ import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
 import "./channel-room-controls.css";
+
+export function RoomLinkForm({ connected }: { connected: boolean }) {
+  const { t } = useCopy();
+  const [link, setLink] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  return <form className="c3-room-link-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
+    event.preventDefault();
+    if (!connected) return;
+    const hash = roomLinkHash(link, location);
+    if (!hash) { setInvalid(true); return; }
+    setLink("");
+    location.hash = hash;
+  }}>
+    <input className="c3-input" dir="ltr" value={link} aria-label={t("room.entry.pasteLink")}
+      placeholder={t("room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
+      aria-invalid={invalid} aria-describedby={invalid ? "c3-room-link-error" : undefined}
+      onChange={event => { setInvalid(false); setLink(event.target.value); }} />
+    <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" disabled={!connected || !link.trim()} />
+    {invalid && <p id="c3-room-link-error" role="alert">{t("room.entry.invalidLink")}</p>}
+  </form>;
+}
 
 function RoomPasswordForm({ channel, roomId, available, hidden = false }: {
   channel: ChannelController; roomId: string; available: boolean; hidden?: boolean;

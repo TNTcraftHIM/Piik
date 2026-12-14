@@ -2,7 +2,7 @@ import { elementVisible } from "../../ui/element-visible";
 import { ChoiceMenu } from "../../components/living/ChoiceMenu";
 import { Glyph } from "../../ui/icons";
 import { useCallback, useId, useRef, useState } from "react";
-import { Btn, Chip } from "../../components/living/primitives";
+import { Btn, Chip, DisclosureSummary } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { useCopy, type Copy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
@@ -102,8 +102,8 @@ export function ChannelInterfaceSuggestion({ value, onChange }: {
   const { t } = useCopy();
   const headingId = useId();
   const [before, after] = t("channel.interfaceControl.changeLater").split("{interface}");
-  return <section className="c3-interface-suggestion" aria-labelledby={headingId}>
-    <h3 id={headingId}>{t("channel.interfaceControl.chooseYourView")}</h3>
+  return <details className="c3-interface-suggestion">
+    <DisclosureSummary id={headingId}>{t("channel.interfaceControl.chooseYourView")}</DisclosureSummary>
     <div className="c3-interface-options" role="group" aria-labelledby={headingId}>
       {interfaceOptions(t).map(option => <Chip key={option.value} selected={value === option.value}
         title={`${option.label}: ${option.description}`} onClick={() => onChange(option.value)}>
@@ -113,5 +113,5 @@ export function ChannelInterfaceSuggestion({ value, onChange }: {
       </Chip>)}
     </div>
     <p>{before}<span className="c3-interface-reference"><Glyph name={interfaceIcon} size={14} />{t("channel.interfaceControl.interface")}</span>{after}</p>
-  </section>;
+  </details>;
 }

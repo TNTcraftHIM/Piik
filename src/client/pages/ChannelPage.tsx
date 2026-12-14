@@ -41,7 +41,7 @@ import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
-import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
+import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
 import { ChannelRoomListItem } from "../channel/components/ChannelRoomListItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
@@ -106,7 +106,7 @@ export function ChannelPage() {
   useEffect(() => {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
-  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
+  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
@@ -115,6 +115,7 @@ export function ChannelPage() {
 type RoomPageProps = {
   channel: ChannelController; selected: string; onSelect(id: string): void; appControl: ReactNode;
   restoreRoom?: (id: string) => void;
+  incomingURL?: string;
   layout: RoomLayout; offerLayout?: boolean;
   onLayoutChange(value: RoomLayout): void;
   previewOptions?: ReactNode;
@@ -187,7 +188,7 @@ export function ChannelRoomPage(props: RoomPageProps) {
     dismissWaiting={id => setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }))} />;
 }
 
-function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, layout, offerLayout = false, onLayoutChange, previewOptions,
+function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, offerLayout = false, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
     activeFocus: SourceFocus; waiting: WaitingSource[];
     setSourceView(focus: SourceFocus): void; dismissWaiting(id: string): void;
@@ -788,7 +789,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
       <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
         <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
       </Tooltip>
-      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedSettings({ id: room.id })}
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
     </div>
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
@@ -811,8 +812,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     const id = key.slice(startPrefix.length);
     return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label, code: error.code }];
   });
-  // Minimal's empty television carries the room's start action.
-  const stageOffersStart = minimal && !!room && can(room, "read") && room.available && !hasPictures;
+  const emptyStage = minimal && !!room && can(room, "read") && room.available && !hasPictures
+    && !screens.some(source => source.roomId === roomId) && !watches.some(source => source.roomId === roomId);
+  const stageOffersStart = emptyStage && can(room, "manage");
   const shareControl = (target: SourceTarget | undefined, compact: boolean, failed?: { title?: string }) => {
     const displayTitle = target && target.kind !== "add" ? titles.get(shareTitleKey(target.kind, target.id)) : undefined;
     const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target) ? "OBS" : t("screen.preparingShare")));
@@ -1079,6 +1081,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
           {unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
+            {(quickShare || rooms.length > 0) && <RoomLinkForm connected={connected} />}
             {quickShare ? <div className="c3-living-tv"><StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
               {rememberedShareRoom
                 ? <p>{t(rememberedShareRoom.available ? "channel.previewPage.quickReuseHint" : "channel.previewPage.quickOfflineHint", { name: rememberedShareRoom.name })}</p>
@@ -1105,16 +1108,17 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
                   disabled={!connected || busy("create-room")} busy={busy("create-room")}
                   onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
                 <ChannelSettingsError error={quickStart.error} />
+                <RoomLinkForm connected={connected} />
                 {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
                   onChange={chooseInitialLayout} />}
               </div>}
           </section>}
         <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
-          {stageOffersStart && <div className="c3-living-tv">
+          {emptyStage && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
-              <p>{t("channel.previewPage.quickStartHint")}</p>
-              <Btn icon="cast" tone="primary" title="host.start" cap="host.start"
-                disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />
+              <p>{t(stageOffersStart ? "channel.previewPage.quickStartHint" : "channel.previewPage.waitingForShare")}</p>
+              {stageOffersStart && <Btn icon="cast" tone="primary" title="host.start" cap="host.start"
+                disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />}
             </div></StageTv>
           </div>}
           <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}

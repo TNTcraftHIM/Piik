@@ -44,6 +44,16 @@ export function roomAddress(hash: string) {
   return { params, room: expand(params.get("r")), invite: expand(params.get("i")) };
 }
 
+/** Use this channel's normal invitation flow, even when a link was pasted here. */
+export function roomLinkHash(value: string, current: Pick<Location, "origin" | "pathname">): string | null {
+  let url: URL;
+  try { url = new URL(value.trim()); } catch { return null; }
+  if (url.origin !== current.origin || url.pathname !== current.pathname || url.username || url.password) return null;
+  const { room, invite, params } = roomAddress(url.hash);
+  if (!room || (!invite && (params.has("invite") || params.has("i")))) return null;
+  return roomHash(room, invite ?? undefined);
+}
+
 export function selectedRoom(): string {
   const explicit = roomAddress(location.hash).room;
   const saved = history.state?.piikChannelRoom;

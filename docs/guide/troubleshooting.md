@@ -180,7 +180,7 @@ If a virtual mixer is involved, check that it is sending the intended audio to t
 If you can’t hear a friend:
 
 - Check that both of you selected **Join voice** in the same room.
-- Check that **Listen to voice** is on and that you haven’t muted your friend in **Users**.
+- Check that **Listen to voice** is on and that you haven’t muted your friend in **People**.
 - Open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Audio & voice** (or **Voice settings** in the voice controls) and check the **Playback device**.
 
 If friends can’t hear you:

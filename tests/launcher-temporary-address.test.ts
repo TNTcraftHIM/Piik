@@ -373,6 +373,27 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       expect(input()).toBeUndefined();
       expect(dialog.textContent).toContain(t("en", "invite.room.failed"));
       expect(createRoomInvite).toHaveBeenCalledTimes(3);
+      const guest = { ...room, hasPassword: false, can: ["read"] };
+      const readInvite = vi.fn();
+      const renderGuest = (incomingURL: string, refusedInvitation?: string) => act(async () => {
+        dom.root.render(createElement(ChannelRoomInvitation, {
+          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL,
+        }));
+      });
+      await renderGuest(link + "&owner=unrelated");
+      expect(input().value).toBe(link);
+      expect(dialog.textContent).toContain(t("en", "invite.room.forward"));
+      await renderGuest(link.replace("friday", "another"));
+      expect(input()).toBeUndefined();
+      await renderGuest(link.replace(origin, "https://elsewhere.example"));
+      expect(input()).toBeUndefined();
+      guest.can = [];
+      await renderGuest(link);
+      expect(input()).toBeUndefined();
+      guest.can = ["read"];
+      await renderGuest(link, room.id);
+      expect(input()).toBeUndefined();
+      expect(readInvite).not.toHaveBeenCalled();
       return;
     }
     // 1. Retrying acquisition shows attempt, stage reason, countdown, direct cancel and management route.

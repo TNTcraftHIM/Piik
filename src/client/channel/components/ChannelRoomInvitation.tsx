@@ -8,7 +8,7 @@ import { currentThemePreference } from "../../ui/theme";
 import { clientLaunchURL, clientRuntimePort } from "../../lib/app-launch";
 import { isLoopbackPage } from "../../native/discovery";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
-import { roomHash } from "../navigation";
+import { roomAddress, roomHash } from "../navigation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
@@ -18,8 +18,9 @@ import "./channel-room-invitation.css";
 import { can } from "../protocol";
 
 /** The title's invitation entry owns one open read, independently of room settings. */
-export function ChannelRoomInvitation({ channel, room, onManageAccess, openRequested, onOpened }: {
+export function ChannelRoomInvitation({ channel, room, incomingURL, onManageAccess, openRequested, onOpened }: {
   channel: ChannelController; room: ChannelRoom; onManageAccess?(): void;
+  incomingURL?: string;
   openRequested?: boolean; onOpened?(): void;
 }) {
   const { t } = useCopy();
@@ -50,7 +51,7 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
       </header>
       <div className="lr-anchored-dialog-body">
         <div ref={scrollContent} className="c3-room-invitation-content">
-          {open && <RoomInvitation channel={channel} room={room} onClose={close}
+          {open && <RoomInvitation channel={channel} room={room} incomingURL={incomingURL} onClose={close}
             onManageAccess={onManageAccess} />}
         </div>
       </div>
@@ -58,8 +59,9 @@ export function ChannelRoomInvitation({ channel, room, onManageAccess, openReque
   </span>;
 }
 
-function RoomInvitation({ channel, room, onClose, onManageAccess }: {
+function RoomInvitation({ channel, room, incomingURL, onClose, onManageAccess }: {
   channel: ChannelController; room: ChannelRoom; onClose(): void; onManageAccess?(): void;
+  incomingURL?: string;
 }) {
   const { lang, t } = useCopy();
   const [invitation, setInvitation] = useState<RoomInvitationState | { state: "loading" | "failed" }>({ state: "loading" });
@@ -85,8 +87,16 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
   }, [owner, waiting, getRoomInvite, retry]);
   const roomURL = channel.siteURL ? new URL(channel.siteURL) : null;
   if (roomURL) roomURL.hash = roomHash(room.id);
+  // A guest may forward the link they actually received, never fetch the owner's current key.
+  const entered = incomingURL ? new URL(incomingURL) : null;
+  const incoming = entered && entered.origin === roomURL?.origin && entered.pathname === roomURL.pathname && roomAddress(entered.hash);
+  const received = room.access === "private" && !room.hasPassword && !can(room, "manage")
+    && can(room, "read") && available && !busy && !channel.pending.has(`enter:${room.id}`)
+    && channel.refusedInvitation !== room.id && !channel.retryInvitation?.current(room.id)
+    && incoming && incoming.room === room.id && incoming.invite;
+  if (received && roomURL) roomURL.hash = roomHash(room.id, received);
   const passwordLink = room.access === "private" && room.hasPassword && !includeInvite;
-  const invite = room.access === "public" || passwordLink ? roomURL?.href ?? ""
+  const invite = room.access === "public" || passwordLink || received ? roomURL?.href ?? ""
     : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";
   let manageAddress;
   const reconnectApp = !channel.appConnected && isLoopbackPage();
@@ -155,7 +165,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
         onClick={() => setIncludeInvite(false)}>{t("invite.room.passwordRequired")}</button>
     </div>}
     {passwordLink && <p>{t("invite.room.passwordLinkNote")}</p>}
-    {room.access === "private" && !passwordLink && (!can(room, "manage") ? <p>{t("invite.room.askOwner")}</p>
+    {room.access === "private" && !passwordLink && (!can(room, "manage") ? <p>{t(received ? "invite.room.received" : "invite.room.askOwner")}</p>
       : !available ? <p role="status">{t("invite.room.unavailable")}</p>
         : <>
           {invitation.state === "loading" && <p role="status">{t("invite.room.loading")}</p>}
@@ -165,7 +175,7 @@ function RoomInvitation({ channel, room, onClose, onManageAccess }: {
         </>)}
     {invite && <InvitationLink url={invite} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
-      copyLabel={passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
+      copyLabel={received ? t("invite.room.forward") : passwordLink || room.access === "public" ? t("invite.room.copyLink") : t("invite.room.copyInvitation")} />}
     {manageAddress && <div className="c3-room-invitation-address">{manageAddress}</div>}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>

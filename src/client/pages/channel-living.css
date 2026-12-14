@@ -32,6 +32,11 @@
 .c3-first-room { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: min(100%, 440px); margin: auto; padding-block: 24px; }
 .c3-first-room h2 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; }
 .c3-first-room p { color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
+.c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: min(100%, 440px); }
+.c3-room-link-form .c3-input { flex: 1 1 9em; min-width: 0; text-overflow: ellipsis; }
+.c3-room-link-form [role="alert"] { flex-basis: 100%; color: var(--danger-ink); margin: 0; font-size: var(--type-label-size); }
+.c3-site-overview > .c3-room-link-form { margin: 0 auto 20px; }
+[data-minimal] .c3-site-overview > .c3-room-link-form { width: min(440px, 100% - 32px); margin-block: 16px 0; }
 .c3-site-overview:has(.c3-overview-rooms) { flex: 1; scrollbar-gutter: stable both-edges; }
 .c3-overview-rooms {
   display: grid;
