@@ -11,7 +11,7 @@ import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { GuideLink } from "../../components/GuideLink";
-import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, hasSelectedLocalDisplay } from "./channel-connection-data";
+import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, hasSelectedLocalDisplay, screenRouteLabel } from "./channel-connection-data";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../native-connection-metrics";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { RTC_STATS_SAMPLE_MS } from "../../webrtc/stats";
@@ -104,8 +104,10 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
   const file = selection === "files" && files.length > 0;
   const selected = screen?.id ?? (watch ? `watch:${watch.id}` : voice ? "voice" : file ? "files" : "");
   const publicationId = screen?.id;
+  const receiving = screen && !screen.paused && !channel.ownedScreens.has(screen.id) && state?.subscriptions.includes(screen.id)
+    ? channel.receiveStage(screen.id) : undefined;
   const scope = JSON.stringify([state?.channel.id, channel.self?.id, sessionId, roomId, room?.delivery?.bindingId,
-    selected, screen?.sessionId]);
+    selected, screen?.sessionId, receiving?.flowId]);
   useEffect(() => {
     if (!active || !ownerDocument || !available || watch || file) return;
     let stop = () => {};
@@ -168,6 +170,9 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
     return userId ? [userId] : [];
   }));
   const observation = result?.scope === scope ? result : null;
+  const route = active && available && channel.connection === "connected" && state && sessionId && screen
+    && receiving?.step === "ready" && receiving.peerId && observation?.topology && !observation.unavailable.includes("connection.topologyUnavailable")
+    ? screenRouteLabel(state, observation.topology, sessionId, screen, receiving.peerId, t) : undefined;
   return <>
     <label className="c3-connection-scope"><span>{t("connection.scope")}</span>
       <select className="lr-select" aria-label={t("connection.scope")} value={selected} onChange={event => setSelection(event.target.value)}>
@@ -182,6 +187,7 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
         {files.length > 0 && <option value="files">{t("connection.files")}</option>}
       </select>
     </label>
+    {route && <strong>{route}</strong>}
     {!available
       ? <p className="c3-connection-note" role="status"><Glyph name="alert" size={16} />
         <span>{t("connection.unavailable")}</span></p>

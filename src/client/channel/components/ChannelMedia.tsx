@@ -634,7 +634,6 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
     }).catch(error => issue(displayed, element, error));
   };
   const togglePlayback = () => { if (ref.current?.paused) play(); else ref.current?.pause(); };
-  const previewAction = paused ? "host.resumePreview" : "host.pausePreview";
   const closePictureSettings = () => {
     picturePanel.current?.hidePopover();
     pictureTrigger.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
@@ -831,9 +830,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           picture={{ pictureFit, pictureRotation,
           setPictureFit: (fit: VideoFit) => { setPictureFit(fit); saveRoomPreferences({ pictureFit: fit }); },
           setPictureRotation,
-        }} preview={owned ? { playback: <Btn icon={paused ? "play" : "pause"} quiet size="compact"
-          title={previewSuspended ? "host.previewPausedInBackground" : previewAction} cap={previewAction}
-          disabled={previewSuspended || !displayed} onClick={togglePlayback} />,
+        }} preview={owned ? { playback: { enabled: !paused || backgroundPaused, disabled: previewSuspended || !displayed, toggle: togglePlayback },
           autoPause: previewAutoPause, onChange: autoPause => {
           setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
         } } : undefined} remoteTouch={!owned && input ? { mode: remoteTouchMode, onChange: mode => {

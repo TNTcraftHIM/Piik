@@ -158,6 +158,7 @@ enum ContentMessage {
     Maximize,
     SystemMenu,
     Present,
+    Launcher,
     Sharing { active: bool },
 }
 
@@ -249,6 +250,7 @@ enum ServiceEvent {
     AskQuit(QuitIntent),
     QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
+    ReturnLauncher(String, u64),
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
@@ -564,6 +566,20 @@ struct WorkspaceOrigins {
     local_room: Option<url::Origin>,
 }
 impl WorkspaceOrigins {
+    fn launcher_from_site(&self, source: &str, current: &str) -> Option<String> {
+        let launcher = self.launcher.as_ref()?;
+        let site = self.site.as_ref()?;
+        let page = url::Url::parse(current).ok()?;
+        let sender = url::Url::parse(source).ok()?;
+        if self.opening.is_some() || &page.origin() != site || &sender.origin() != site
+            || (site == launcher && !self.local_channel_document(current))
+            || !matches!(page.scheme(), "http" | "https") || !matches!(sender.scheme(), "http" | "https")
+        {
+            return None;
+        }
+        Some(format!("{}/app", launcher.ascii_serialization()))
+    }
+
     // The launcher adds presentation and App affinity for a fresh document. Only
     // a room destination in the current verified workspace can keep that document.
     fn room_navigation(&self, current: &str, target: &str) -> Option<url::Url> {
@@ -711,6 +727,26 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
     }
     origins.opening = origins.site.take().map(|origin| (origin, false));
     assert!(origins.room_navigation(current, target).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters() {
+    let launcher = url::Url::parse("http://127.0.0.1:19883/app").unwrap();
+    let site = url::Url::parse("https://site.example/?start=1#room=two").unwrap();
+    let mut origins = WorkspaceOrigins {
+        launcher: Some(launcher.origin()),
+        site: Some(site.origin()),
+        ..Default::default()
+    };
+    let target = origins.launcher_from_site(site.as_str(), site.as_str());
+    assert_eq!(target.as_deref(), Some(launcher.as_str()));
+    assert!(origins.launcher_from_site(launcher.as_str(), site.as_str()).is_none());
+    assert!(origins.launcher_from_site(site.as_str(), launcher.as_str()).is_none());
+    origins.opening = Some((launcher.origin(), false));
+    assert!(origins.launcher_from_site(site.as_str(), site.as_str()).is_none());
+    assert!(origins.commit_opening(Some(&launcher.origin())));
+    assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str()).is_none());
 }
 
 #[cfg(test)]
@@ -1139,6 +1175,13 @@ struct MainWindow {
     window: Rc<Window>,
 }
 impl MainWindow {
+    fn open_workspace(&self, url: &str, local: bool) -> wry::Result<()> {
+        self.origins.borrow_mut().opening = url::Url::parse(url).ok().map(|page| (page.origin(), local));
+        let result = self.content.load_url(url);
+        if result.is_err() { self.origins.borrow_mut().opening.take(); }
+        result
+    }
+
     fn background(&self, tray: Option<&tray::Tray>) {
         if tray.is_some_and(tray::Tray::can_hide) { self.window.set_visible(false); }
         else { self.window.set_visible(true); self.window.set_minimized(true); }
@@ -1181,6 +1224,7 @@ impl MainWindow {
         let popup_trust = trust.clone();
         let content = WebViewBuilder::new_with_web_context(context).with_url("about:blank")
             .with_initialization_script(CAPABILITY)
+            .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikReturnToLauncher', { value: true });", true)
             .with_initialization_script(reveal::SCRIPT)
             .with_initialization_script_for_main_only(watch_mount::SCRIPT, true)
             .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
@@ -1214,6 +1258,7 @@ impl MainWindow {
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
                     let event = match message {
                         ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
+                        ContentMessage::Launcher => ServiceEvent::ReturnLauncher(request.uri().to_string(), ipc_document.get()),
                         other => ServiceEvent::Content(other),
                     };
                     let _ = content_events.send_event(event);
@@ -1873,6 +1918,16 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
+            Event::UserEvent(ServiceEvent::ReturnLauncher(source, generation)) => {
+                let Some(main) = &window else { return };
+                if generation != main.document.get() || !main.navigation.available() { return; }
+                let Ok(current) = main.content.url() else { return };
+                let target = main.origins.borrow().launcher_from_site(&source, &current);
+                let Some(target) = target else { return };
+                if let Err(error) = main.open_workspace(&target, false) {
+                    log::warn!(target: "piik.app", "Return to launcher: {error:#}");
+                }
+            }
             Event::UserEvent(ServiceEvent::Navigate(command)) => {
                 let Some((url, local, reply)) = command.lock().unwrap().take() else { return };
                 let Some(main) = &window else { return };
@@ -1885,12 +1940,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     if current.as_deref() == Some(room.as_str()) { Ok(()) }
                     else { main.content.load_url(room.as_str()) }
                 } else {
-                    let origin = url::Url::parse(&url).ok().map(|u| u.origin());
-                    main.origins.borrow_mut().opening = origin.map(|origin| (origin, local));
-                    main.content.load_url(&url)
+                    main.open_workspace(&url, local)
                 };
                 let accepted = result.map_err(|error| {
-                    if room.is_none() { main.origins.borrow_mut().opening.take(); }
                     log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
                 });
                 if accepted.is_ok() {

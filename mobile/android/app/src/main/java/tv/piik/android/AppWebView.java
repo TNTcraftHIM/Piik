@@ -67,8 +67,9 @@ final class AppWebView implements AutoCloseable {
       settings.setSupportMultipleWindows(true);
       settings.setUseWideViewPort(true);
       settings.setMediaPlaybackRequiresUserGesture(false);
-      // Capability marker only. The navigation client validates and dispatches the picker.
+      // Capability markers only. The navigation client validates each request.
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
+      view.addJavascriptInterface(new Object(), "piikAndroidLauncher");
       view.setWebViewClient(new Navigation(this));
       view.setWebChromeClient(new Chrome(this));
       downloads = new WebViewDownloads(activity, view);
@@ -256,7 +257,9 @@ final class AppWebView implements AutoCloseable {
       if (request.isForMainFrame() && webAddress(uri)) page.loadingUrl = uri.toString();
       if (webAddress(uri) || uri.toString().equals("about:blank")) return false;
       if (page != active() || !request.isForMainFrame()) return true;
-      if (uri.toString().equals("piik://open-browser")) {
+      if (uri.toString().equals("piik://launcher")) {
+        if (request.hasGesture() && !request.isRedirect()) view.loadUrl(runtime.entryURL());
+      } else if (uri.toString().equals("piik://open-browser")) {
         if (request.hasGesture()) openLauncherInBrowser(view.getUrl());
       } else if ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme())) {
         dispatchPiikIntent(uri, request.hasGesture());

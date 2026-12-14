@@ -9,6 +9,7 @@ import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
 import { currentSiteResponds } from "../site-health";
+import { launcherReturn } from "../../native/activation";
 import { Btn } from "../../components/living/primitives";
 import { WaitingGame } from "./WaitingGame";
 import "./channel-room-controls.css";
@@ -62,6 +63,7 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, fromRoom
 }) {
   const { t } = useCopy();
   const connecting = restoring || channel.connection === "connecting" || channel.connection === "reconnecting";
+  const returnHome = !restoring && launcherReturn();
   // A first join retries before it has a session ID, returning briefly to "connecting".
   const [retried, setRetried] = useState(false);
   if (!retried && channel.connection === "reconnecting") setRetried(true);
@@ -81,7 +83,9 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, fromRoom
     <PageStatus titleId="c3-site-entry-title" title={title} scene={!connecting && nonNetworkError ? "warning" : "signal-failed"} waiting={connecting ? <WaitingGame /> : undefined}
       help={<>
         {showConnectionHelp && <SiteConnectionHelp key={`${checkSite}:${!connecting}`} checkSite={checkSite} defaultOpen={!connecting && checkSite} />}
-        {!connecting && fromRoom && <a href={withBrowserDebug("/")}>{t("room.entry.back")}</a>}
+        {returnHome && <Btn icon="arrowLeft" size="compact" quiet title="client.bookmarks.returnLauncher"
+          cap="client.bookmarks.returnLauncher" onClick={returnHome} />}
+        {!returnHome && !connecting && fromRoom && <a href={withBrowserDebug("/")}>{t("room.entry.back")}</a>}
         {(!connecting || slow || retried) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
       </>}>
       <p className="c3-site-entry-address">{location.host}</p>

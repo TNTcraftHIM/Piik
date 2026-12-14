@@ -22,7 +22,7 @@ export interface PlaybackSettingsProps {
     onChange(target: number | null): void;
   };
   preview?: {
-    playback?: ReactNode;
+    playback?: { enabled: boolean; disabled: boolean; toggle(): void };
     autoPause: boolean;
     onChange: (enabled: boolean) => void;
   };
@@ -93,9 +93,12 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("host.preview")}</span></h3>
       </div>
-      {preview.playback}
-      <RowGroup><SwitchItem checked={preview.autoPause} onChange={preview.onChange}
-        label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} /></RowGroup>
+      <RowGroup>
+        {preview.playback && <SwitchItem label={t("host.showPreview")} checked={preview.playback.enabled}
+          disabled={preview.playback.disabled} onChange={preview.playback.toggle} />}
+        <SwitchItem checked={preview.autoPause} onChange={preview.onChange}
+          label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} />
+      </RowGroup>
       <p>{t("host.previewAutoPauseHint")}</p>
     </section>}
     {buffering && <section aria-label={t("playback.buffering")}>

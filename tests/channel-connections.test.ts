@@ -3,7 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ChannelConnectionReport, ChannelConnections, WatchConnectionStatus } from "../src/client/channel/components/ChannelConnections";
-import { channelConnectionGraph, channelConnectionRows, connectionMemberNames } from "../src/client/channel/components/channel-connection-data";
+import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, screenRouteLabel } from "../src/client/channel/components/channel-connection-data";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
 import type { NativeConnectionMetrics } from "../src/client/channel/app-link";
@@ -26,6 +26,33 @@ vi.mock("../src/client/components/living/FloatingPanel", async () => {
     useEffect(() => onOpenChange(floatingPanelControl.open), [onOpenChange]);
     return children;
   } };
+});
+
+describe("current screen route", () => {
+  it.each([["app", "app", "state.route.p2p"], ["both", "host", "state.route.p2p"],
+    ["sfu-branches", "site-service", "state.route.sfu"]] as const)("traces %s to this page only", (mode, peer, expected) => {
+    const { state, topology, sessionId } = channelConnectionPreview(mode);
+    const screen = state.publications.find(item => item.id === "screen-host")!;
+    expect(screenRouteLabel(state, topology, sessionId, screen, peer, t)).toBe(expected);
+    expect(screenRouteLabel(state, topology, sessionId, screen, "previous-peer", t)).toBeUndefined();
+  });
+
+  it("names a proven relay and drops the verdict on a pending, missing or ambiguous upstream", () => {
+    const { state, topology, sessionId } = channelConnectionPreview("both");
+    const screen = state.publications.find(item => item.id === "screen-host")!;
+    const edges = topology.screen!.edges;
+    const upstream = { sender: "host", receiver: "friend", proof: "forwardable", selected: true, presentation: false };
+    edges.splice(0, edges.length, upstream, { ...upstream, sender: "friend", receiver: "self", proof: "decoded" });
+    const label = () => screenRouteLabel(state, topology, sessionId, screen, "friend", say);
+    expect(label()).toBe(say("screen.stage.through", { name: "Kiki" }));
+    upstream.proof = "pending";
+    expect(label()).toBeUndefined();
+    upstream.proof = "forwardable";
+    edges.push({ ...upstream, sender: "app" });
+    expect(label()).toBeUndefined();
+    edges.shift();
+    expect(label()).toBeUndefined();
+  });
 });
 
 describe("connection sampling lifetime", () => {

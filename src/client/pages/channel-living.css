@@ -23,6 +23,16 @@
 .c3-site-name > .lr-comic-tip-wrap { display: block; min-width: 0; flex: none; }
 .c3-site-name > .lr-comic-tip-wrap:first-child { flex: 1; }
 .c3-site-name .lr-btn { flex: none; }
+.c3-site-name .c3-site-name-action.lr-btn {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  min-width: 0;
+  padding-inline: 4px 8px;
+  text-align: start;
+  color: var(--ink);
+}
+.c3-site-name-action > svg:last-child { color: var(--muted); }
+.c3-channel-menu .lr-choice-menu-item { grid-template-columns: 18px minmax(0, 1fr); }
 .c3-site-name strong { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-site-name-readonly { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .c3-room-navigation { padding-inline: 12px; }

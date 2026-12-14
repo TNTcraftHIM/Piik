@@ -1,11 +1,21 @@
 declare global {
   interface Window {
     piikAndroidPickerHandoff?: object;
+    piikAndroidLauncher?: object;
+    piikReturnToLauncher?: boolean;
   }
 }
 
 export function hasAndroidPickerHandoff(): boolean {
   return typeof window !== "undefined" && window.top === window && !!window.piikAndroidPickerHandoff;
+}
+
+/** The host chooses its own launcher. An ordinary browser has no App window to leave. */
+export function launcherReturn(): (() => void) | undefined {
+  if (typeof window === "undefined" || window.top !== window) return;
+  if (window.piikAndroidLauncher) return () => window.location.assign("piik://launcher");
+  const ipc = window.ipc;
+  if (window.piikReturnToLauncher && ipc) return () => ipc.postMessage(JSON.stringify({ kind: "launcher" }));
 }
 
 // Android intents only foreground Piik. App-owned pending requests still own

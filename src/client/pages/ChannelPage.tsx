@@ -948,7 +948,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
           <SidebarHome ref={siteHome} compact={phone} label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")} />
-          <div className="c3-site-name"><ChannelSiteSettings compact={phone} channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
+          <div className="c3-site-name"><ChannelSiteSettings compact={phone} channel={channel} onClosedOutcome={reportClosedOutcome}
+            onOverview={() => selectRoom("")} confirmLeave={hasVoiceIntent || activeScreens.length > 0 || activeWatches.length > 0
+              || rooms.some(room => room.delivery?.hostSessionId === sessionId)} /></div>
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {!connected && phone && roomListOpen && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"

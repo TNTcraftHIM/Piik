@@ -1,11 +1,15 @@
-import { useId, useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { launcherReturn } from "../../native/activation";
+import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
+import { navigateMenu } from "../../ui/menu-navigation";
+import { Glyph } from "../../ui/icons";
 import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
+import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsTabs } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
@@ -13,7 +17,9 @@ import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
 
 /** Whoever the site lets manage it maintains its identity and hosted metadata. */
-export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false }: { compact?: boolean; channel: ChannelController; onClosedOutcome?: ClosedFormOutcome }) {
+export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false, onOverview, confirmLeave }: {
+  compact?: boolean; channel: ChannelController; onClosedOutcome?: ClosedFormOutcome; onOverview?(): void; confirmLeave?: boolean;
+}) {
   const { t } = useCopy();
   const current = channel.state?.channel ?? null;
   const manages = can(current, "manage_site");
@@ -49,13 +55,51 @@ export function ChannelSiteSettings({ channel, onClosedOutcome, compact = false 
     { value: "backup", label: t("channel.siteSettings.backup"), icon: "save" },
   ] as const;
   const openSettings = () => { resetDraft(); setTask("site"); setOpen(true); };
+  const returnHome = launcherReturn();
+  const [confirming, setConfirming] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const attach = useAnchoredPopover(trigger, menu, { align: "start", returnFocus: () => trigger.current });
+  const dismiss = () => {
+    menu.current?.hidePopover();
+    trigger.current?.focus({ preventScroll: true });
+  };
   const identityContent = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{current?.name ?? "Piik"}</strong></>;
   return <>
     <Tooltip overflow={{ text: current?.name ?? "Piik", selector: "strong" }}>
-      {compact && manages ? <button type="button" className="lr-btn is-compact is-quiet c3-site-name-action" aria-label={`${current?.name ?? "Piik"} · ${title}`}
+      {onOverview ? <button ref={trigger} className={`lr-btn is-quiet c3-site-name-action ${compact ? "is-compact" : "is-dense"}`}
+        type="button" aria-haspopup="menu" aria-expanded={expanded} aria-controls={`${id}-menu`} popoverTarget={`${id}-menu`}
+        onKeyDown={event => {
+          if (event.key === "ArrowDown") { event.preventDefault(); menu.current?.showPopover(); }
+        }}>{identityContent}<Glyph name="chevron" size={16} /></button>
+        : compact && manages ? <button type="button" className="lr-btn is-compact is-quiet c3-site-name-action" aria-label={`${current?.name ?? "Piik"} · ${title}`}
         aria-haspopup="dialog" aria-expanded={open} onClick={openSettings}>{identityContent}</button> : <span className="c3-site-name-readonly">{identityContent}</span>}
     </Tooltip>
-    {manages && !compact && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
+    {onOverview && <div ref={attach} id={`${id}-menu`} role="menu" aria-label={current?.name} popover="auto"
+      className="lr-menu c3-channel-menu" onToggle={event => {
+        if (event.target !== event.currentTarget) return;
+        const shown = event.newState === "open";
+        setExpanded(shown);
+        if (shown) menu.current?.querySelector("button")?.focus({ preventScroll: true });
+      }} onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== trigger.current) menu.current?.hidePopover();
+      }} onKeyDown={event => {
+        if (event.key === "Tab") dismiss();
+        else navigateMenu(event);
+      }}>
+      <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
+        onClick={() => { dismiss(); onOverview(); }}><Glyph name="couch" size={18} />{t("channel.previewPage.roomsOverview")}</button>
+      {manages && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
+        onClick={() => { dismiss(); openSettings(); }}><Glyph name="sliders" size={18} />{title}</button>}
+      {returnHome && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
+        onClick={() => { dismiss(); if (confirmLeave) setConfirming(true); else returnHome(); }}>
+        <Glyph name="arrowLeft" size={18} />{t("client.bookmarks.returnLauncher")}</button>}
+    </div>}
+    {confirming && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
+      label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
+      onClose={() => setConfirming(false)} onConfirm={returnHome} />}
+    {!onOverview && manages && !compact && <Btn icon="sliders" size="dense" quiet title={{ text: title }} textTooltip expanded={open}
       onClick={openSettings} />}
     {open && (manages || restoring) && <ChannelSettingsDialog compact connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
       <div className="c3-settings-body">
