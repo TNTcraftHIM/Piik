@@ -57,7 +57,6 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const busy = bookmarkBusy || access.busy;
   const activeSite = !render && entry.activeSite ? siteEntryURL(entry.activeSite)?.origin : undefined;
   const confirmSwitch = windowNavigation && !!activeSite;
-  const canReturn = nativeBookmarkWindow && confirmSwitch && activeSite !== access.localSite && !access.ownedSites.includes(activeSite);
   const returning = pending === "launcher";
   const externalURL = externalOpen ? siteEntryURL(externalOpen) : null;
   const externalApproved = Boolean(externalURL && (externalURL.origin === access.localSite || access.sites.includes(externalURL.origin)));
@@ -236,7 +235,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
         <header className="c3-settings-dialog-heading"><h2 id="site-bookmarks-title">{t("client.sites.title")}</h2></header>
         <div className="lr-site-bookmark-body">
-          {canReturn && !addressOrigin && <div ref={launcherReturn} className="lr-site-launcher-return">
+          {nativeBookmarkWindow && confirmSwitch && !addressOrigin && <div ref={launcherReturn} className="lr-site-launcher-return">
             <Btn icon="arrowLeft" size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
               disabled={busy || opening} onClick={() => { setOpenError(undefined); setPending("launcher"); }} />
           </div>}

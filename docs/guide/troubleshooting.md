@@ -298,6 +298,10 @@ update your browser, update **Android System WebView** and reopen Piik.
 You can also select **Open in browser** and leave the App running. When
 sharing, select **Confirm in App** if the system capture prompt does not open.
 
+In Piik App on Windows, select the TV icon in the title bar to open **My channels**,
+then select **Return to launcher**. Leaving ends voice, sharing and viewing on the
+current page. Rooms hosted by App stay online.
+
 If startup opens an expired temporary channel address, return to the App launcher,
 start your channel and select startup on its current entry again. **Open my channel
 when App starts (mode)** saves the launch mode. For an external channel, **Open this address when App starts** uses its fixed address. Clear your channel’s startup option before restarting App to choose

@@ -211,7 +211,7 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
-test.each(["other channel", "launcher", "owned channel"])("My channels confirms leaving the current page (%s)", async destination => {
+test.each(["other channel", "launcher", "owned channel", "local channel"])("My channels confirms leaving the current page (%s)", async destination => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const events = new EventTarget();
@@ -238,8 +238,11 @@ test.each(["other channel", "launcher", "owned channel"])("My channels confirms 
     return node;
   });
   vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
-  const returning = destination === "launcher";
-  vi.stubGlobal("location", new URL(`http://127.0.0.1:39721/app?bookmarks=1#piik-app=1&${returning ? "address" : "site"}=https%3A%2F%2Factive.example`));
+  const returning = destination !== "other channel";
+  const localSite = "http://127.0.0.1:8787";
+  const activeSite = destination === "local channel" ? localSite : "https://active.example";
+  const details = destination === "launcher";
+  vi.stubGlobal("location", new URL(`http://127.0.0.1:39721/app?bookmarks=1#piik-app=1&${details ? "address" : "site"}=${encodeURIComponent(activeSite)}`));
   const bookmark = { id: "1", name: "Other", origin: "https://other.example" };
   const fetchLauncher = vi.fn()
     .mockResolvedValueOnce(Response.json({ bookmarks: [bookmark] }))
@@ -250,10 +253,10 @@ test.each(["other channel", "launcher", "owned channel"])("My channels confirms 
     await act(async () => root.render(createElement(AppSiteBookmarks, {
       windowNavigation: true, closeOnOpen: true, nativeBookmarkWindow: destination !== "other channel",
       entryURL: target => target + "#launch", sites: [bookmark.origin], startupSite: bookmark.origin,
-      ownedSites: destination === "owned channel" ? ["https://active.example"] : [], busy: false,
+      localSite, ownedSites: destination === "owned channel" ? [activeSite] : [], busy: false,
       onApprove: change, onRevoke: change, onStartup: change,
     })));
-    if (returning) {
+    if (details) {
       expect(container.textContent).not.toContain("Return to launcher");
       await act(() => {
         location.hash = "piik-app=1&site=https%3A%2F%2Factive.example";
@@ -266,7 +269,7 @@ test.each(["other channel", "launcher", "owned channel"])("My channels confirms 
     const rowButton = returning ? back! : buttons.find(button => button.getAttribute("aria-label")?.includes("Other"))!;
     await act(() => dispatch("click", rowButton));
     expect(container.getElementsByTagName("dialog")).toHaveLength(1);
-    expect(container.textContent).toContain(returning ? "https://active.example" : "Open in Piik App?");
+    expect(container.textContent).toContain(returning ? activeSite : "Open in Piik App?");
     expect(container.textContent).toContain("Leaving the current channel");
     expect(fetchLauncher).toHaveBeenCalledTimes(1);
 
