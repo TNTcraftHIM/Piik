@@ -1348,13 +1348,20 @@ test("a slow App profile defers to guest adoption when the Domain closes before 
     return Response.json({ name: "Ada", avatar: null });
   });
   vi.stubGlobal("fetch", fetcher);
+  let initialized!: () => void;
+  vi.mocked(ChannelConversation.prototype.initialize).mockReturnValueOnce(new Promise<void>(resolve => { initialized = resolve; }));
   const session = new ChannelSession();
   try {
-    session.start();
+    const previous = ChannelSocket.current;
+    const starting = session.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenLastCalledWith("http://127.0.0.1:39721/profile", expect.anything());
+    expect(ChannelSocket.current).toBe(previous);
+    initialized();
+    await starting;
     const first = ChannelSocket.current;
     void first.onopen?.();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(fetcher).toHaveBeenLastCalledWith("http://127.0.0.1:39721/profile", expect.anything());
     expect(first.sent).toHaveLength(0);
     first.close(); // Domain's first-frame deadline.
     expect(fetcher.mock.calls.at(-1)![1].signal.aborted).toBe(true);

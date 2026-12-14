@@ -723,13 +723,17 @@ export class ChannelSession {
     });
     // Load WASM before opening the socket and starting the Domain's first-frame deadline.
     const pending = this.conversation.initialize();
+    // Overlap the first App profile read with WASM and the socket handshake.
+    // A retry skips it so a slow App cannot exhaust another first-frame deadline.
+    const port = firstConnection && !this.credential && !this.view.sessionId && !stored(nameKey) ? clientRuntimePort() : null;
+    const profile = port === null ? undefined : this.readJoinProfile(port);
     this.pendingRuntime = pending || undefined;
-    if (!pending) return this.openSocket(firstConnection, acceptWelcome);
+    if (!pending) return this.openSocket(profile, acceptWelcome);
     if (this.view.connection === "closed") this.patch({ connection: "connecting" });
     return pending.then(() => {
       if (this.pendingRuntime !== pending) return;
       this.pendingRuntime = undefined;
-      try { this.openSocket(firstConnection, acceptWelcome); }
+      try { this.openSocket(profile, acceptWelcome); }
       catch (error) {
         debugError("channel", "join-initialization-failed", error);
         this.closeConnection("disconnected");
@@ -742,7 +746,19 @@ export class ChannelSession {
     });
   }
 
-  private openSocket(firstConnection: boolean, acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
+  private async readJoinProfile(port: number) {
+    const lookup = this.appDefaultAdoption = new AbortController();
+    try {
+      const health = await discoverChannelAppHealth({ port, waitForPermission: false, signal: lookup.signal });
+      if (health && !lookup.signal.aborted) return await readAppDefaultProfile(health, lookup.signal);
+    } catch { /* App default profile is optional on first entry. */ }
+    finally {
+      if (this.appDefaultAdoption === lookup) this.appDefaultAdoption = null;
+    }
+    return null;
+  }
+
+  private openSocket(profile: ReturnType<typeof readAppDefaultProfile> | undefined, acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
     const url = new URL("/channel", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
@@ -756,28 +772,9 @@ export class ChannelSession {
     socket.onopen = async () => {
       if (this.socket !== socket || this.closed) return;
       try {
-        let joinName = savedName, joinAvatar: string | undefined;
-        // A retry must send Join even if the App outlasted the Domain's first-frame
-        // deadline. An untouched guest can still adopt the profile after Welcome.
-        const launchPort = firstConnection && !credential && !this.view.sessionId && !savedName ? clientRuntimePort() : null;
-        this.retireAppDefaultAdoption(false);
-        if (launchPort !== null) {
-          const lookup = this.appDefaultAdoption = new AbortController();
-          try {
-            const health = await discoverChannelAppHealth({ port: launchPort, waitForPermission: false, signal: lookup.signal });
-            if (health && !lookup.signal.aborted && this.socket === socket && !this.closed) {
-              const defaults = await readAppDefaultProfile(health, lookup.signal);
-              if (defaults && !lookup.signal.aborted && this.socket === socket && !this.closed) {
-                joinName = defaults.name;
-                joinAvatar = defaults.avatar ?? undefined;
-              }
-            }
-          } catch { /* App default profile is optional on first entry. */ }
-          finally {
-            if (this.appDefaultAdoption === lookup) this.appDefaultAdoption = null;
-          }
-        }
+        const defaults = profile && !credential && !savedName ? await profile : null;
         if (this.socket !== socket || this.closed) return;
+        const joinName = defaults?.name ?? savedName, joinAvatar = defaults?.avatar ?? undefined;
         sentBootstrap = this.ownerBootstrap;
         this.canAdoptAppDefault = !credential && !sentBootstrap && !this.view.sessionId && !joinName && !joinAvatar;
         this.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
