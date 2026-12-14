@@ -125,20 +125,38 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     { setFiles() {}, startDownload: async () => {}, cancelDownload() {}, written() {} }));
   const nextMessage = useRef(showSampleAttachment ? sampleAttachmentSeq + 1 : 3);
   useEffect(() => () => attachments.reset(), [attachments]);
-  const onSend: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {
+  // `slow-send=<ms>` holds each send unconfirmed that long; `fails=chat` then rejects it as unconfirmed.
+  const sendQuery = new URLSearchParams(location.search), sendDelayMs = Number(sendQuery.get("slow-send")) || 0;
+  const [sendingByRoom, setSendingByRoom] = useState<ChannelController["sendingByRoom"]>({});
+  const sampleTime = (seq: number) => new Date(2020, 0, 1, 20, seq).getTime();
+  const confirmSample: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {
     const preparationSignal = preparation && signal ? anySignal([preparation.signal, signal]) : preparation?.signal ?? signal;
     const prepared = files.length ? await attachments.describe(files, preparationSignal, preparation?.progress) : [];
     preparationSignal?.throwIfAborted();
     preparation?.progress(null);
+    if (sendDelayMs) await new Promise(resolve => setTimeout(resolve, sendDelayMs));
+    if (sendQuery.get("fails") === "chat") throw new Error("request_timeout");
     const seq = nextMessage.current++;
     const target = options.reply && [...(messagesByRoom[roomId] ?? []), ...sampleMessages].find(message => message.seq === options.reply?.seq && message.id === options.reply.messageId);
     if (options.reply && !target) throw new Error("message_unavailable");
     const message: ChannelMessage = { id: `sample-${roomId}-${seq}`, seq, userId: "sample-ada", text, mentions: options.mentions,
       ...(target && options.reply ? { reply: { seq: target.seq, userId: target.userId, text: target.text.slice(0, 160), notify: options.reply.notify } } : {}),
-      time: new Date(2020, 0, 1, 20, seq).getTime(), attachments: prepared.map(file => file.attachment),
+      time: sampleTime(seq), attachments: prepared.map(file => file.attachment),
       inlineImages: Object.fromEntries(prepared.flatMap(file => file.inlineImage ? [[file.id, file.inlineImage]] : [])) };
     attachments.confirmed(roomId, message, prepared);
     setMessagesByRoom(previous => ({ ...previous, [roomId]: [...(previous[roomId] ?? []), message] }));
+  };
+  // Like the session's, this entry retires in the render that shows the sample confirmation or failure.
+  const onSend: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {
+    const sending = { text, ...options, attachments: files.map(({ id, file }) => ({ id, name: file.name, size: file.size })), submittedAt: sampleTime(nextMessage.current) };
+    setSendingByRoom(previous => ({ ...previous, [roomId]: sending }));
+    try { await confirmSample(roomId, text, files, signal, options, preparation); } finally {
+      setSendingByRoom(previous => {
+        if (previous[roomId] !== sending) return previous;
+        const { [roomId]: _retired, ...others } = previous;
+        return others;
+      });
+    }
   };
   const [messageReactions, setMessageReactions] = useState<Record<string, import("../channel/protocol").MessageReactions>>({});
   const [sourceReactions, setSourceReactions] = useState(new Map<string, SourceReactionSnapshot>());
@@ -238,7 +256,8 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     state, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
     loadProfiles: async (ids: readonly string[]) => users.filter(user => ids.includes(user.id)),
     queryProfiles: query => queryPreviewProfiles(query.query?.trim() ? users : listedUsers, query),
-    sessionId: "sample-ada-session", connection: "connected", appConnected: true, pending, attachments, sendMessage: onSend,
+    sessionId: "sample-ada-session", connection: "connected", appConnected: true, attachments, sendMessage: onSend, sendingByRoom,
+    pending: Object.keys(sendingByRoom).length ? new Set([...pending, ...Object.keys(sendingByRoom).map(roomId => `chat:${roomId}`)]) : pending,
     readByRoom: {}, roomOpenFailures: new Map(), markRead: () => {}, loadMessage: async () => {},
     quality, setQuality, encodingExecution, setEncodingExecution, captureOptions,
     setCaptureOptions: change => setCaptureOptions(current => ({ ...current, ...change })), screenEncodingExecution: () => undefined, videoCodecMode: codec, setVideoCodecMode: setCodec, browserScreenActive: false, ownedScreens: new Set<string>(), localScreens: new Set<string>(), streams: new Map<string, MediaStream>(),

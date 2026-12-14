@@ -24,7 +24,7 @@ import { BackButton } from "../../components/living/primitives";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { Tooltip } from "../../components/living/Tooltip";
-import { messageRemoved, type ChatOptions, type ChannelController } from "../types";
+import { messageRemoved, type ChatOptions, type ChannelController, type SendingMessage } from "../types";
 import { useProfileAvatars, useProfileDirectory } from "../use-channel";
 import { ChannelMentionSuggestions, editMentions, matchingMentionUsers, mentionQuery } from "./ChannelMentionSuggestions";
 import "./channel-conversation.css";
@@ -40,12 +40,13 @@ type AttachmentAddError = "conversation.filesUnavailable" | "conversation.filesN
   | { oversized: string[]; longNames: string[]; maxFileBytes: number };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
-export function ChannelConversation({ domainId, directoryVersion, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, loadProfiles, selfUserId, authorized, canSend, sending, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
+export function ChannelConversation({ domainId, directoryVersion, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, loadProfiles, selfUserId, authorized, canSend, sending, sendingMessage, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
   domainId: string | undefined; directoryVersion?: number; roomId: string; bindingId?: string; roomName: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
   profiles: ReadonlyMap<string, ChannelUser>; queryProfiles: ChannelController["queryProfiles"]; loadProfiles: ChannelController["loadProfiles"];
   entry?: ChannelEntry;
   selfUserId?: string | null;
   authorized: boolean | undefined; canSend: boolean; sending: boolean; hidden: boolean; available: boolean;
+  sendingMessage?: SendingMessage;
   floating?: boolean;
   attachments: ChannelAttachments; attachmentsAvailable?: boolean; history?: ChannelController["historyByRoom"][string]; loadingHistory: boolean;
   onHistory: (roomId: string) => Promise<void>;
@@ -161,24 +162,31 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
       .find(element => element.getBoundingClientRect().bottom > top);
     readingAnchor.current = message ? { scope: conversationScope, message: message.dataset.messageId!, offset: message.getBoundingClientRect().top - top } : null;
   }
-  const lastArrival = useRef<{ scope: string; seq: number; ready: boolean } | null>(null);
+  // A send belongs after the latest message, so an older window leaves it to the confirmation's follow-up read.
+  const shownSending = history?.atLatest && selfUserId ? sendingMessage : undefined;
+  const lastArrival = useRef<{ scope: string; seq: number; ready: boolean; sending?: SendingMessage } | null>(null);
   useLayoutEffect(() => {
     const previous = lastArrival.current;
     const ready = !hidden && !loadingHistory && history?.atLatest === true;
     const latest = messages.at(-1)?.seq ?? 0;
-    lastArrival.current = { scope: conversationScope, seq: latest, ready };
+    lastArrival.current = { scope: conversationScope, seq: latest, ready, sending: shownSending };
+    const sent = !!shownSending && shownSending !== previous?.sending;
     // Reading a computed style here forces a style pass right after React's writes, so only an arrival pays for it.
-    if (!ready || !previous?.ready || previous.scope !== conversationScope || latest <= previous.seq
+    if (!ready || !previous?.ready || previous.scope !== conversationScope || (latest <= previous.seq && !sent)
       || !reading.current.following || !log.current) return;
     const duration = motionDuration(log.current, "surface");
     if (!duration) return;
-    for (const row of log.current.querySelectorAll<HTMLElement>("[data-message-seq]")) {
-      if (Number(row.dataset.messageSeq) > previous.seq) {
+    // An own message arrives once, as its sending row; its confirmation takes that row's place.
+    const confirmed = previous.sending && !shownSending
+      ? messages.find(message => message.seq > previous.seq && message.userId === selfUserId)?.seq : undefined;
+    for (const row of log.current.querySelectorAll<HTMLElement>("[data-message-seq], .c3-message.is-sending")) {
+      const seq = row.dataset.messageSeq === undefined ? undefined : Number(row.dataset.messageSeq);
+      if (seq === undefined ? sent : seq > previous.seq && seq !== confirmed) {
         row.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" }],
           { duration, easing: "cubic-bezier(.2, 0, 0, 1)" });
       }
     }
-  }, [messages, conversationScope, hidden, loadingHistory, history?.atLatest]);
+  }, [messages, shownSending, selfUserId, conversationScope, hidden, loadingHistory, history?.atLatest]);
   const [edit, setEdit] = useState<{ message: ChannelMessage; draft: Draft; saving?: boolean; error?: string } | null>(null);
   useLayoutEffect(() => { setEdit(null); }, [conversationScope, bindingId, !!onEditMessage]);
   useEffect(() => {
@@ -589,7 +597,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
         {roomId && loadingHistory && !messages.length && <div className="c3-conversation-loading" role="status">
           <Glyph name="loader" className="lr-spin" size={18} /><span>{t("conversation.loading")}</span>
         </div>}
-        <MessageHistory roomId={roomId} messages={messages} displayUsers={displayUsers} profiles={profiles} selfUserId={selfUserId}
+        <MessageHistory roomId={roomId} messages={messages} sending={shownSending} displayUsers={displayUsers} profiles={profiles} selfUserId={selfUserId}
           today={today} timeZone={timeZone} unreadMessage={unreadMessage} attachments={attachments} available={available}
           interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={canMention}
           canModerate={canModerate} pending={pending} onReply={edit ? undefined : replyToMessage} onMention={selectMention}
@@ -752,10 +760,12 @@ function AttachmentLimitFeedback({ reason, names }: { reason: string; names: str
   </div>;
 }
 
-const MessageHistory = memo(function MessageHistory({ roomId, messages, displayUsers, profiles, selfUserId,
+const sendingRowId = "sending";
+
+const MessageHistory = memo(function MessageHistory({ roomId, messages, sending, displayUsers, profiles, selfUserId,
   today, timeZone, unreadMessage, attachments, available, interaction, effectsEnabled, canMention,
   canModerate, pending, onReply, onMention, onMessage, onEdit, onDelete }: {
-  roomId: string; messages: ChannelMessage[]; displayUsers: ReadonlyMap<string, ChannelUserSummary>; profiles: ReadonlyMap<string, ChannelUser>;
+  roomId: string; messages: ChannelMessage[]; sending?: SendingMessage; displayUsers: ReadonlyMap<string, ChannelUserSummary>; profiles: ReadonlyMap<string, ChannelUser>;
   selfUserId?: string | null; today: Date; timeZone: string; unreadMessage?: string;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
   effectsEnabled: boolean; canMention: boolean; canModerate?: boolean; pending?: ReadonlySet<string>;
@@ -767,10 +777,17 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, displayU
 }) {
   const { lang } = useCopy();
   const formats = useMemo(() => messageDateFormats(lang, timeZone), [lang, timeZone]);
+  // The sending row is laid out as the confirmed message that will take its place: same grouping, same quoted original.
+  const rows = useMemo(() => {
+    if (!sending || !selfUserId) return messages;
+    const reply = sending.reply, quoted = reply && messages.find(message => message.seq === reply.seq && message.id === reply.messageId);
+    return [...messages, { id: sendingRowId, seq: 0, userId: selfUserId, text: sending.text, mentions: sending.mentions, time: sending.submittedAt, attachments: [],
+      ...(reply && quoted && { reply: { seq: quoted.seq, userId: quoted.userId, archivedAuthorName: quoted.archivedAuthorName, text: quoted.text, notify: reply.notify } }) }];
+  }, [messages, sending, selfUserId]);
   let authorMessageId = "";
   let previousDate: Date | undefined;
-  return messages.map((message, index) => {
-    const previous = messages[index - 1];
+  return rows.map((message, index) => {
+    const previous = rows[index - 1];
     const date = new Date(message.time);
     const newDay = !previousDate || !sameCalendarDay(date, previousDate);
     previousDate = date;
@@ -784,24 +801,28 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, displayU
     const mentionName = canMention ? author?.name : undefined;
     const reply = message.reply;
     const replyName = reply && "userId" in reply ? messageAuthorName(reply, displayUsers) : undefined;
+    const sent = message.id === sendingRowId ? sending : undefined;
     // Only rendered mention marks need the live user directory.
-    return <MessageRow key={message.id} roomId={roomId} message={message} grouped={grouped} name={name} authorMessageId={authorMessageId}
+    // A sending row keeps the confirmed row's actions, unavailable, so its confirmation does not reflow the last line.
+    return <MessageRow key={message.id} roomId={roomId} message={message} sending={sent} grouped={grouped} name={name} authorMessageId={authorMessageId}
       avatar={author ? profileAvatar(author, profiles.get(author.id)) ?? undefined : undefined}
       mentionUsers={live && message.mentions?.length ? displayUsers : undefined} replyName={replyName} selfUserId={selfUserId} unread={newMessages} onMessage={onMessage}
       onReply={onReply}
       onEdit={message.userId === selfUserId ? onEdit : undefined}
       onDelete={canModerate || message.userId === selfUserId ? onDelete : undefined}
       deleting={pending?.has(`delete-message:${roomId}:${message.id}`)}
-      mentionName={mentionName} onMention={onMention}
+      mentionName={sent ? undefined : mentionName} onMention={onMention}
       newDay={newDay} formats={formats} today={today}
-      attachments={attachments} available={available} interaction={interaction} effectsEnabled={effectsEnabled} />;
+      attachments={attachments} available={available && !sent} interaction={interaction} effectsEnabled={effectsEnabled} />;
   });
 });
 
 const noMentionUsers = new Map<string, ChannelUserSummary>();
 
-const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onEdit, onDelete, deleting }: {
+const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onEdit, onDelete, deleting }: {
   roomId: string; message: ChannelMessage; grouped: boolean; name: string; avatar?: string;
+  /** This page's own send, drawn before its room writer confirms it; nothing in the row acts on it. */
+  sending?: SendingMessage;
   newDay: boolean; formats: ReturnType<typeof messageDateFormats>; today: Date;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
   authorMessageId: string; effectsEnabled: boolean;
@@ -829,16 +850,19 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
   const date = new Date(message.time);
   const mentionLabel = t("conversation.mention", { name });
   const iso = date.toISOString(), tooltip = formats.tooltip(date);
+  // The writer's time replaces this mark; a continuation row shows it in the avatar column.
+  const sendingStatus = sending && <span className="c3-message-sending">
+    <Glyph name="clock" size={14} /><span className="visually-hidden">{t("conversation.sending")}</span></span>;
   return <>
     {newDay && <div className="c3-message-date"><time dateTime={iso}>{formats.divider(date)}</time></div>}
     {unread && <div className="c3-message-date c3-unread-divider">{t("conversation.newMessages")}</div>}
-    <article ref={row} tabIndex={0}
+    <article ref={row} tabIndex={sending ? undefined : 0}
       onPointerDown={event => { held.current = !(event.currentTarget.ownerDocument.getSelection()?.isCollapsed ?? true); }}
       onPointerCancel={() => { held.current = true; }}
       onContextMenu={() => { held.current = true; }}
       onClick={event => {
         const tap = "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch";
-        if (!(tap || usesTouchInput(event.currentTarget)) || held.current || event.defaultPrevented) return;
+        if (sending || !(tap || usesTouchInput(event.currentTarget)) || held.current || event.defaultPrevented) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
         if ((event.target as Element).closest("button, a, img, video, audio, input, textarea, select, .c3-attachment, .c3-content-actions")) return;
         const selection = event.currentTarget.ownerDocument.getSelection();
@@ -852,10 +876,11 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
           showActions(event.currentTarget);
         }
       }}
-      className={`c3-message c3-reaction-message${grouped ? " is-continuation" : ""}${mentioned ? " is-mentioned" : ""}`} data-message-id={message.id} data-message-seq={message.seq}>
-    {!grouped && <PawnSvg portrait color={participantColor(message.userId)} identity={message.userId} avatar={avatar} />}
+      className={`c3-message c3-reaction-message${grouped ? " is-continuation" : ""}${mentioned ? " is-mentioned" : ""}${sending ? " is-sending" : ""}`}
+      data-message-id={message.id} data-message-seq={sending ? undefined : message.seq}>
+    {grouped ? sendingStatus : <PawnSvg portrait color={participantColor(message.userId)} identity={message.userId} avatar={avatar} />}
     <div className="c3-message-body"><div className={grouped ? "visually-hidden" : "c3-message-meta"}><strong>{name}</strong>
-      <time dateTime={iso} title={grouped ? undefined : tooltip} aria-label={tooltip}>{formats.clock(date, today)}</time>
+      {sending ? !grouped && sendingStatus : <time dateTime={iso} title={grouped ? undefined : tooltip} aria-label={tooltip}>{formats.clock(date, today)}</time>}
     </div><div className="c3-message-content-body">
     {message.reply && ("userId" in message.reply
       ? <button type="button" className="c3-message-reference" disabled={!onMessage} onClick={() => onMessage?.(message.reply!.seq)}>
@@ -863,11 +888,13 @@ const MessageRow = memo(function MessageRow({ roomId, message, grouped, name, av
         <span>{message.reply.text || t("conversation.attachment")}</span></button>
       : <div className="c3-message-reference is-deleted"><Glyph name="reply" size={14} />{t("conversation.replyDeleted")}</div>)}
     {message.text && <ChannelMessageContent message={message} users={mentionUsers} selfUserId={selfUserId} />}
-    {message.attachments.map(file => <ChannelAttachment key={file.id} roomId={roomId} messageSeq={message.seq} file={file} client={attachments}
-      inlineImage={message.inlineImages?.[file.id]} />)}
+    {sending ? sending.attachments.map(file => <div key={file.id} className="c3-attachment"><div className="c3-attachment-file">
+      <Glyph name="fileDown" size={21} /><div><strong>{file.name}</strong><small>{fileSize(file.size)}</small></div></div></div>)
+      : message.attachments.map(file => <ChannelAttachment key={file.id} roomId={roomId} messageSeq={message.seq} file={file} client={attachments}
+        inlineImage={message.inlineImages?.[file.id]} />)}
     {message.editedAt !== undefined && <time className="c3-message-edited" dateTime={new Date(message.editedAt).toISOString()}
       title={formats.tooltip(new Date(message.editedAt))}>{t("conversation.edited")}</time>}
-    <ChannelContentReactions reactions={message.reactions} session={interaction} target={{ messageSeq: message.seq, messageId: message.id }} disabled={!available}
+    <ChannelContentReactions reactions={message.reactions} session={sending ? null : interaction} target={{ messageSeq: message.seq, messageId: message.id }} disabled={!available}
       row={row} effectAnchor={effectAnchor} effectsEnabled={effectsEnabled} actions={(sheet, close) => <>
       <Tooltip disabled={sheet} text={mentionLabel}><button type="button" className="lr-btn is-compact is-quiet c3-mention-author" aria-label={mentionLabel}
         disabled={mentionName === undefined} onClick={() => {

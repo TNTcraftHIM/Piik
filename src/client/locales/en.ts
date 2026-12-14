@@ -316,6 +316,7 @@ export const en: Record<CopyKey, string> = {
   "conversation.message": "Message",
   "conversation.placeholder": "Say something…",
   "conversation.send": "Send",
+  "conversation.sending": "Sending",
   "conversation.jumpToNew": "Jump to new messages",
   "conversation.newMessages": "New messages",
   "conversation.mention": "Mention {name}",

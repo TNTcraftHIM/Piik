@@ -1230,7 +1230,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           conversation={<>{room?.available && !can(room, "read") && <ChannelRoomEntry key={JSON.stringify([sessionId, room.id])} channel={channel} room={room} />}
             <ChannelConversation domainId={state?.channel.id} directoryVersion={state?.channel.directoryVersion} roomId={roomId} bindingId={room?.delivery?.bindingId} roomName={room?.name ?? ""} messages={channel.messagesByRoom[roomId] ?? []}
             users={state?.users ?? []} profiles={channel.profiles} queryProfiles={channel.queryProfiles} loadProfiles={channel.loadProfiles} entry={self ? { kind: "site" } : { kind: "entry" }}
-            authorized={room ? can(room, "read") : undefined} canSend={connected && !!room && can(room, "read") && room.available} sending={busy("chat", roomId)}
+            authorized={room ? can(room, "read") : undefined} canSend={connected && !!room && can(room, "read") && room.available} sending={busy("chat", roomId)} sendingMessage={channel.sendingByRoom[roomId]}
             attachments={channel.attachments} attachmentsAvailable={room?.capabilities.attachments ?? false} available={connected && !!room && can(room, "read") && room.available}
             history={channel.historyByRoom[roomId]} loadingHistory={busy("history", roomId)}
             onHistory={channel.loadHistory} onLatest={channel.loadLatestHistory}

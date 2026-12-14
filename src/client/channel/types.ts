@@ -130,6 +130,8 @@ export interface ChannelView {
   profiles: ReadonlyMap<string, ChannelUser>;
   connection: "connecting" | "connected" | "reconnecting" | "closed";
   messagesByRoom: Record<string, ChannelMessage[]>;
+  /** This page's chat send in each room that its room writer has not answered yet. */
+  sendingByRoom: Readonly<Record<string, SendingMessage>>;
   historyChangesByRoom: Record<string, RoomHistoryChanges>;
   forwardingLimit: number;
   appForwarding: NativeRelayCapacity | null;
@@ -160,6 +162,14 @@ export interface RoomHistoryChanges {
 
 export function messageRemoved(changes: RoomHistoryChanges | undefined, seq: number): boolean {
   return !!changes && (seq <= changes.clearedThrough || changes.deleted.has(seq));
+}
+
+/** A message this page submitted, as its sender's row draws it until the room writer confirms the message. */
+export interface SendingMessage extends ChatOptions {
+  text: string;
+  attachments: readonly { id: string; name: string; size: number }[];
+  /** When this page accepted the send, in epoch milliseconds. */
+  submittedAt: number;
 }
 
 export interface ChatAttachmentPreparation {

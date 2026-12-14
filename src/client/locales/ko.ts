@@ -306,6 +306,7 @@ export const ko = {
   "conversation.message": "메시지",
   "conversation.placeholder": "이야기를 나눠 보세요…",
   "conversation.send": "보내기",
+  "conversation.sending": "보내는 중",
   "conversation.jumpToNew": "새 메시지로 이동",
   "conversation.newMessages": "새 메시지",
   "conversation.mention": "{name} 멘션",

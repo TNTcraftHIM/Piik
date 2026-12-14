@@ -8877,6 +8877,43 @@ test("peer confirmation completes a send after browsing another room", async () 
   } finally { session.close(); }
 });
 
+test("an accepted send is shown as sending until its confirmation takes its place or its failure keeps the retry", async () => {
+  const { session, peer } = await setup();
+  const file = new File(["synthetic note"], "note.txt"), files = [{ id: crypto.randomUUID(), file }];
+  let described!: () => void;
+  vi.spyOn(session.attachments, "describe").mockImplementation(() => new Promise(resolve => {
+    described = () => resolve([{ ...files[0], attachment: { id: files[0].id, name: file.name, size: file.size, mediaType: "application/octet-stream", sha256: "a".repeat(64) } }]);
+  }));
+  const views: ReturnType<typeof session.getSnapshot>[] = [];
+  const unsubscribe = session.subscribe(() => views.push(session.getSnapshot()));
+  try {
+    const sending = session.sendMessage("first", "Hello 1");
+    expect(session.getSnapshot().sendingByRoom.first).toMatchObject({ text: "Hello 1", attachments: [] });
+    views.length = 0;
+    peer.reply(await peer.next(), { type: "confirmed", message: message(1), inserted: true });
+    await sending;
+    expect(views.length).toBeGreaterThan(0);
+    for (const view of views) expect(!!view.sendingByRoom.first).toBe(!view.messagesByRoom.first.length);
+    expect(session.getSnapshot().messagesByRoom.first).toEqual([message(1)]);
+
+    const failing = session.sendMessage("first", "Hello 2", files);
+    void failing.catch(() => {});
+    expect(session.getSnapshot().sendingByRoom.first).toMatchObject({ text: "Hello 2", attachments: [{ name: "note.txt", size: file.size }] });
+    views.length = 0;
+    described();
+    const attempt = await peer.next();
+    peer.reply(attempt, { type: "error", code: "request_timeout" });
+    await expect(failing).rejects.toThrow("request_timeout");
+    for (const view of views) expect(!!view.sendingByRoom.first).toBe(view.pending.has("chat:first"));
+    expect(session.getSnapshot().sendingByRoom.first).toBeUndefined();
+    const retry = session.sendMessage("first", "Hello 2", files);
+    void retry.catch(() => {});
+    expect(session.getSnapshot().sendingByRoom.first).toMatchObject({ text: "Hello 2" });
+    const repeated = await peer.next();
+    expect(repeated).toEqual({ ...attempt, requestId: repeated.requestId });
+  } finally { unsubscribe(); session.close(); }
+});
+
 test("merges live messages and original confirmations once in room order within the latest window", async () => {
   const { session, peer } = await setup(2);
   try {

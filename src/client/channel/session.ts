@@ -37,7 +37,7 @@ import { playerViewing, roomProfileIds, userProfile, type ParticipantViewing } f
 import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
-import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type CaptureOptions, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SourceMicrophoneSettings } from "./types";
+import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type CaptureOptions, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SendingMessage, type SourceMicrophoneSettings } from "./types";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { BrowserHosting, browserRoomStorage } from "./browser-hosting";
 import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../crates/browser/src/hosting-contract";
@@ -239,7 +239,7 @@ export class ChannelSession {
     ownedScreens: new Set(),
     nativeShares: [],
     localScreens: new Set(),
-    state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
+    state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, sendingByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
     screenUnwatchPending: id => this.pendingActions.has(`watch:${id}`) && !this.watching.has(id)
       && this.following.current(id)?.state === "left",
@@ -299,6 +299,8 @@ export class ChannelSession {
   private outgoingMessages = new Map<string, {
     bindingId: string; historyLineage?: string; content: string; files: PreparedFile[]; command: Extract<ChannelCommand, { type: "chat" }>;
   }>();
+  /** Each room's unanswered send, owned by its sendChat call and published whole by every patch. */
+  private sendingMessages: ChannelView["sendingByRoom"] = {};
   private nativeShares = new Map<string, {
     roomId: string;
     roomName: string;
@@ -539,7 +541,7 @@ export class ChannelSession {
       nativePreparation: "nativePreparation" in patch ? patch.nativePreparation : this.scopedNativePreparation(state),
       nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
       recoveringViews: this.following.recoveringViews(),
-      hostingRestoreFailure: this.hosting.restoreFailure, pending, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: !!this.app?.admittedEndpoint, appControlConnected: this.app?.connected ?? false,
+      hostingRestoreFailure: this.hosting.restoreFailure, pending, sendingByRoom: this.sendingMessages, errorRoomId, waitingWatchPages: this.following.waitingIds(), watchPlayers: new Map(this.watchPlayers()), pendingOwnedWatches: this.pendingOwnedWatches(), pagePlayer: this.app?.pagePlayer ?? false, appConnected: !!this.app?.admittedEndpoint, appControlConnected: this.app?.connected ?? false,
       appPort: this.app?.connected ? this.app.port : undefined,
       diagnosticAppPort: this.app?.port,
       canManageSiteAddress: this.app?.connected === true && this.app.canManageSiteAddress,
@@ -2121,38 +2123,52 @@ export class ChannelSession {
     if (!sessionId || this.view.connection !== "connected") throw new Error("disconnected");
     if (!bindingId) throw new Error("room_unavailable");
     const draft = { text, ...structuredClone(options) }, content = JSON.stringify(draft);
-    const previous = this.outgoingMessages.get(roomId);
-    const retry = previous && previous.historyLineage === room?.historyLineage
-      && previous.content === content && previous.files.length === files.length
-      && files.every((entry, index) => entry.id === previous.files[index].id && entry.file === previous.files[index].file) ? previous : undefined;
-    let prepared = retry?.files ?? [];
-    if (!retry && files.length) {
-      const lifetime = this.abortWhenStale(() => {
-        if (this.closed || this.view.sessionId !== sessionId) throw new Error("disconnected");
-        if (this.conversationBinding(roomId) !== bindingId) throw new Error("room_unavailable");
-      });
-      try {
-        const signals = [preparation?.signal, signal, lifetime.signal].filter(value => value !== undefined);
-        const fileSignal = signals.length === 1 ? lifetime.signal : anySignal(signals);
-        prepared = await this.attachments.describe(files, fileSignal, preparation?.progress);
-        fileSignal.throwIfAborted();
-      } finally { lifetime.dispose(); }
-    }
-    if (this.closed || this.view.sessionId !== sessionId) throw new Error("disconnected");
-    preparation?.signal.throwIfAborted();
-    signal?.throwIfAborted();
-    if (this.conversationBinding(roomId) !== bindingId) throw new Error("room_unavailable");
-    // Retry the prepared command even if its selected disk file is no longer readable.
-    const attempt = { bindingId, historyLineage: room?.historyLineage, content, files: prepared, command: retry?.command ?? {
-      type: "chat" as const, roomId, ...draft, nonce: crypto.randomUUID(), attachments: prepared.map(file => file.attachment),
-      inlineImages: Object.fromEntries(prepared.flatMap(file => file.inlineImage ? [[file.id, file.inlineImage]] : [])),
-    } };
-    preparation?.progress(null);
-    this.outgoingMessages.set(roomId, attempt);
-    await this.request(attempt.command, event => {
-      if (event.type === "confirmed") this.attachments.confirmed(roomId, event.message, prepared);
-    }, roomId, { signal, bindingId });
-    if (this.outgoingMessages.get(roomId) === attempt) this.outgoingMessages.delete(roomId);
+    const sending = { ...draft, attachments: files.map(({ id, file }) => ({ id, name: file.name, size: file.size })), submittedAt: Date.now() };
+    this.sendingMessages = { ...this.sendingMessages, [roomId]: sending };
+    this.patch({});
+    try {
+      const previous = this.outgoingMessages.get(roomId);
+      const retry = previous && previous.historyLineage === room?.historyLineage
+        && previous.content === content && previous.files.length === files.length
+        && files.every((entry, index) => entry.id === previous.files[index].id && entry.file === previous.files[index].file) ? previous : undefined;
+      let prepared = retry?.files ?? [];
+      if (!retry && files.length) {
+        const lifetime = this.abortWhenStale(() => {
+          if (this.closed || this.view.sessionId !== sessionId) throw new Error("disconnected");
+          if (this.conversationBinding(roomId) !== bindingId) throw new Error("room_unavailable");
+        });
+        try {
+          const signals = [preparation?.signal, signal, lifetime.signal].filter(value => value !== undefined);
+          const fileSignal = signals.length === 1 ? lifetime.signal : anySignal(signals);
+          prepared = await this.attachments.describe(files, fileSignal, preparation?.progress);
+          fileSignal.throwIfAborted();
+        } finally { lifetime.dispose(); }
+      }
+      if (this.closed || this.view.sessionId !== sessionId) throw new Error("disconnected");
+      preparation?.signal.throwIfAborted();
+      signal?.throwIfAborted();
+      if (this.conversationBinding(roomId) !== bindingId) throw new Error("room_unavailable");
+      // Retry the prepared command even if its selected disk file is no longer readable.
+      const attempt = { bindingId, historyLineage: room?.historyLineage, content, files: prepared, command: retry?.command ?? {
+        type: "chat" as const, roomId, ...draft, nonce: crypto.randomUUID(), attachments: prepared.map(file => file.attachment),
+        inlineImages: Object.fromEntries(prepared.flatMap(file => file.inlineImage ? [[file.id, file.inlineImage]] : [])),
+      } };
+      preparation?.progress(null);
+      this.outgoingMessages.set(roomId, attempt);
+      await this.request(attempt.command, event => {
+        if (event.type !== "confirmed") return;
+        this.retireSending(roomId, sending);
+        this.attachments.confirmed(roomId, event.message, prepared);
+      }, roomId, { signal, bindingId });
+      if (this.outgoingMessages.get(roomId) === attempt) this.outgoingMessages.delete(roomId);
+    } finally { this.retireSending(roomId, sending); }
+  }
+
+  /** Does not patch: the confirmation's insert or the action's closing patch publishes the retirement with its outcome. */
+  private retireSending(roomId: string, sending: SendingMessage): void {
+    if (this.sendingMessages[roomId] !== sending) return;
+    const { [roomId]: _retired, ...rest } = this.sendingMessages;
+    this.sendingMessages = rest;
   }
   editMessage = (roomId: string, messageSeq: number, messageId: string, text: string, mentions: NonNullable<ChatOptions["mentions"]>): Promise<void> =>
     this.action(`edit-message:${roomId}:${messageId}`, () => this.request({ type: "edit_message", roomId, messageSeq, messageId, text, mentions }), false);
