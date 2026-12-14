@@ -68,11 +68,11 @@ export function screenRouteLabel(state: ChannelSnapshot, topology: ChannelTopolo
     if (receiver === topology.transitSession) server = true;
     else if (whole(receiver) !== whole(sessionId) && whole(receiver) !== whole(screen.sourceSessionId)) relay ??= receiver;
   }
-  if (server) return t("state.route.sfu");
-  if (!relay) return t("state.route.p2p");
+  if (server) return t("connection.pictureViaServer");
+  if (!relay) return t("connection.pictureDirect", { name: connectionSessionName(state, screen.sourceSessionId, t) });
   const participant = whole(relay);
   const user = state.sessions.find(session => whole(session.id) === participant);
-  if (user) return t("screen.stage.through", { name: connectionSessionName(state, user.id, t) });
+  if (user) return t("connection.pictureViaMember", { name: connectionSessionName(state, user.id, t) });
 }
 
 export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, sessionId: string,

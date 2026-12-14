@@ -171,7 +171,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
         })}
       </g>
     </svg>}
-    <details><DisclosureSummary>{t("host.details")}</DisclosureSummary><ul>
+    <details><DisclosureSummary>{t("connection.connectionList")}</DisclosureSummary><ul>
       {people.map(members => {
         const [person] = members;
         // Ownership is the person's: read once, beside the name, however many connections follow.

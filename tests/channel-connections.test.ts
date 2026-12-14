@@ -29,8 +29,8 @@ vi.mock("../src/client/components/living/FloatingPanel", async () => {
 });
 
 describe("current screen route", () => {
-  it.each([["app", "app", "state.route.p2p"], ["both", "host", "state.route.p2p"],
-    ["sfu-branches", "site-service", "state.route.sfu"]] as const)("traces %s to this page only", (mode, peer, expected) => {
+  it.each([["app", "app", "connection.pictureDirect"], ["both", "host", "connection.pictureDirect"],
+    ["sfu-branches", "site-service", "connection.pictureViaServer"]] as const)("traces %s to this page only", (mode, peer, expected) => {
     const { state, topology, sessionId } = channelConnectionPreview(mode);
     const screen = state.publications.find(item => item.id === "screen-host")!;
     expect(screenRouteLabel(state, topology, sessionId, screen, peer, t)).toBe(expected);
@@ -44,7 +44,7 @@ describe("current screen route", () => {
     const upstream = { sender: "host", receiver: "friend", proof: "forwardable", selected: true, presentation: false };
     edges.splice(0, edges.length, upstream, { ...upstream, sender: "friend", receiver: "self", proof: "decoded" });
     const label = () => screenRouteLabel(state, topology, sessionId, screen, "friend", say);
-    expect(label()).toBe(say("screen.stage.through", { name: "Kiki" }));
+    expect(label()).toBe(say("connection.pictureViaMember", { name: "Kiki" }));
     upstream.proof = "pending";
     expect(label()).toBeUndefined();
     upstream.proof = "forwardable";
