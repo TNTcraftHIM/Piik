@@ -35,13 +35,15 @@ function stableReleases(entries) {
   return [...releases.values()].sort((a, b) => rcompare(a.version, b.version));
 }
 
-// Some older releases mix English and Chinese bullets without section headings.
-function introduction(body, language) {
-  const line = body?.match(new RegExp(`^### ${language}[ \\t]*\\r?\\n\\s*([^\\r\\n]+)`, 'm'))?.[1].trim()
-    ?? (body?.startsWith('- ') && body.split(/\r?\n/).find(item =>
-      item.startsWith('- ') && /\p{Script=Han}/u.test(item) === (language === '中文')));
-  if (!line || line.startsWith('#')) return;
-  return line.replace(/^- /, '').replaceAll('**', '');
+function introduction(body = '', language) {
+  // Squash merges can wrap one paragraph across several lines.
+  const section = body.match(new RegExp(`^### ${language}[ \\t]*\\r?\\n`, 'm'));
+  const paragraph = section
+    ? body.slice(section.index + section[0].length).trimStart().split(/\r?\n(?=\s*$|[-#])/m, 1)[0]
+    // Older notes use bilingual lists without standard section headings.
+    : body.split(/\r?\n/).find(item => item.startsWith('- ') && /\p{Script=Han}/u.test(item) === (language === '中文'));
+  if (!paragraph || paragraph.startsWith('#')) return;
+  return paragraph.replace(/^- /, '').replaceAll('**', '').replace(/\r?\n/g, language === '中文' ? '' : ' ');
 }
 
 function localized(en, zh) {
@@ -67,6 +69,7 @@ function localized(en, zh) {
 function renderHistory(releases) {
   const content = document.createDocumentFragment();
   let previous;
+  let feature;
   for (const { version, publishedAt, releaseURL, body, headline } of releases) {
     const series = major(version);
     if (previous !== series) {
@@ -77,6 +80,13 @@ function renderHistory(releases) {
       }
       content.append(heading);
       previous = series;
+      feature = undefined;
+    }
+    if (headline && (headline.en.title !== feature?.en.title || headline['zh-CN'].title !== feature?.['zh-CN'].title)) {
+      const heading = document.createElement('h4');
+      heading.append(...localized(headline.en.title, headline['zh-CN'].title));
+      content.append(heading);
+      feature = headline;
     }
     const link = document.createElement('a');
     link.href = releaseURL;
@@ -87,8 +97,8 @@ function renderHistory(releases) {
     date.textContent = publishedAt.slice(0, 10);
     const summary = document.createElement('span');
     summary.append(...localized(
-      headline?.en ?? introduction(body, 'English') ?? 'Release notes',
-      headline?.['zh-CN'] ?? introduction(body, '中文') ?? '查看版本说明',
+      introduction(body, 'English') ?? 'Release notes',
+      introduction(body, '中文') ?? '查看版本说明',
     ));
     const arrow = document.createElement('span');
     arrow.setAttribute('aria-hidden', 'true');
