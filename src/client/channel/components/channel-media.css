@@ -226,8 +226,9 @@
   .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-waiting-game { grid-column: 1 / -1; }
   /* Leave room for the status and playback controls in a 16:9 picture. */
   .c3-mini-player[data-screen-wait] .c3-waiting-game .c3-picture-comic > svg { max-width: 36cqi; }
-  /* The words' column is sized by the words, so a share of it as their limit would wrap them. */
-  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; }
+  /* The words' column is sized by the words, so a share of it as their limit would wrap them.
+     Beside the actions, the words centre in the room kept for their second line, level with the actions. */
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; align-items: center; }
 }
 @container (max-width: 399px) {
   .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions .lr-cap { display: none; }

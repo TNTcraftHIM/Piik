@@ -917,6 +917,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   animation: lr-slide-in var(--motion-surface) var(--spring);
 }
 .lr-notice > .lr-comic-tip-wrap { min-width: 0; flex: 1; border-radius: inherit; }
+.lr-notice-actions { display: flex; flex: none; align-items: center; gap: 10px; }
 .lr-notice-dismiss { display: flex; flex: none; margin-block: 4px; margin-inline: 0 4px; }
 .lr-notice-dismiss .lr-btn { border-radius: 50%; }
 .lr-notice.is-dismissible .lr-pill { padding-inline-end: 6px; }
@@ -939,6 +940,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-notice.is-bar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 10px;
   padding: 8px 12px;
   border-radius: var(--c3-inset-radius);
@@ -947,6 +950,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-notice > .lr-glyph, .lr-pill > .lr-glyph { flex: none; color: var(--pill-tone); }
 .lr-notice-message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* A message keeps about twelve characters a line beside its actions; on a narrower bar the actions wrap below it, to the end. */
+.lr-notice.is-bar > .lr-notice-message:not(:last-child) { flex-basis: 12em; }
+/* Actions on a line of their own narrower than their words wrap the words instead of leaving the bar. */
+.lr-notice.is-bar > .lr-notice-actions { flex-shrink: 1; min-width: 0; }
 .lr-notice.is-bad { --pill-tone: var(--danger); }
 .lr-notice.is-live { --pill-tone: var(--live); }
 .lr-notice.is-off { --pill-tone: var(--ink); background: var(--paper); }
@@ -1289,6 +1296,8 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-page-status h1 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); }
 .lr-page-status > p { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .lr-page-status > :is(a:not(.lr-btn), details) { color: var(--muted); font-size: var(--type-caption-size); }
+/* A disclosure keeps the column's centre, so opening it does not move its summary. */
+.lr-page-status > details > .lr-disclosure-summary { justify-content: center; }
 
 .lr-diagnostic-handoff { padding: 16px; }
 .lr-diagnostic-handoff .lr-page-status {

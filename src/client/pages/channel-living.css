@@ -170,7 +170,7 @@
 .c3-personal .c3-identity > svg { width: 26px; height: 34px; }
 .c3-main-body > .lr-notice { flex: none; margin: 12px 20px; }
 .lr-notice-message > .c3-settings-error { margin: 0; }
-.lr-notice > .c3-diagnosis-help { flex: none; width: auto; margin: 0; }
+.lr-notice-actions > .c3-diagnosis-help { width: auto; margin: 0; }
 .c3-workspace-notices {
   /* Anchor below the full heading row, including the wrapped App caption. */
   position: absolute;

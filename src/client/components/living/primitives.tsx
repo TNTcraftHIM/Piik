@@ -275,11 +275,13 @@ export function RowGroup({ children }: { children: ReactNode }) {
   return <div className="lr-row-group">{children}</div>;
 }
 
-export function Notice({ tone, bar, icon, role = "status", onDismiss, children }: {
+/** A notice's actions and its dismissal form one group, so a wrapping bar moves them below its message together. */
+export function Notice({ tone, bar, icon, role = "status", action, onDismiss, children }: {
   tone: ComicTone;
   bar?: boolean;
   icon?: GlyphName;
   role?: "alert" | "status" | "group";
+  action?: ReactNode;
   onDismiss?: () => void;
   children: ReactNode;
 }) {
@@ -287,8 +289,11 @@ export function Notice({ tone, bar, icon, role = "status", onDismiss, children }
   return <Container className={`lr-notice is-${tone}${bar ? " is-bar" : ""}${onDismiss ? " is-dismissible" : ""}`} role={role}>
     {icon && <Glyph name={icon} size={16} />}
     {children}
-    {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
-      title="notice.dismiss" textTooltip onClick={onDismiss} /></span>}
+    {(action || onDismiss) && <span className="lr-notice-actions">
+      {action}
+      {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
+        title="notice.dismiss" textTooltip onClick={onDismiss} /></span>}
+    </span>}
   </Container>;
 }
 
