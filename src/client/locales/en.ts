@@ -1239,6 +1239,8 @@ export const en: Record<CopyKey, string> = {
   "host.sourcePicker.choose": "Choose a source first",
   "host.sourcePicker.chosen": "Selected: {title}",
   "host.sourcePicker.switch": "Switch",
+  "host.sourcePicker.options": "Options for this source",
+  "host.sourcePicker.pictureAndSound": "Picture and sound",
   "host.sourcePicker.browser": "Share a screen",
   "host.sourcePicker.browserHint": "Choose a screen, application window or browser tab. Turn on audio if offered.",
   "host.sourcePicker.browserUnavailable": "This browser can’t share your screen.",

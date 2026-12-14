@@ -374,6 +374,16 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
+/* What follows the sources is set off from them: this source's options, then the next share's picture and sound. */
+.lr-source-picker-options > small {
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+:is(.lr-source-picker-options, .lr-source-picker-settings) { padding-block-start: 10px; border-block-start: 1px solid var(--line); }
+.lr-source-picker-settings { flex: none; }
+.lr-source-picker-settings .lr-sharing-panel { margin: 0; padding: 12px 0 0; border: 0; background: transparent; box-shadow: none; animation: none; }
 .lr-source-picker-head {
   display: grid;
   min-width: 0;
@@ -1392,6 +1402,8 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-sharing-connection { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--wall-2); }
 .lr-sharing-picture-summary { min-width: 0; margin-inline-start: auto; display: flex; justify-content: end; flex-wrap: wrap; gap: 4px 12px; font: 11px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
 .lr-sharing-picture-summary > span { white-space: nowrap; }
+/* A preset is read by its name, in the row's own type. */
+.lr-sharing-picture-summary.is-named { font: inherit; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 :is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > div { display: grid; gap: 20px; padding-top: 16px; }
 .lr-sharing-connection .lr-row-group:has(.lr-switch-item) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .lr-sharing-connection .lr-switch-item .lr-cap { white-space: normal; }

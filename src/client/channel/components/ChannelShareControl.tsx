@@ -19,7 +19,7 @@ import { useAnchoredPopover } from "../../components/living/use-anchored-popover
 import { joinCompleteSentences, useCopy } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { SharingSettings } from "../../components/living/SharingSettings";
-import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
+import { AudioBitrateControl, QualityPresets, QualitySummary, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
@@ -137,7 +137,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const trigger = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const settingsTrigger = useRef<HTMLSpanElement>(null);
-  const pickerSettingsTrigger = useRef<HTMLSpanElement>(null);
   const settingsPanel = useRef<HTMLDivElement>(null);
   const chooser = useRef<SourceTarget | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -230,12 +229,11 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const returnPickerFocus = useCallback(() => elementVisible(openedFrom.current) ? openedFrom.current : sourceButton(), [sourceButton]);
-  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
+  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 640, returnFocus: returnPickerFocus });
   const dockStart = !!variant && !row && !target;
   const split = dockStart && (variant === "split" || !!captureRequest);
-  // Both triggers open the same settings; the picker stays mounted underneath.
-  const settingsPanelRef = useAnchoredPopover(open ? pickerSettingsTrigger : settingsTrigger, settingsPanel, {
-    phoneSheet: true, side: open ? "viewport" : "below", maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240,
+  const settingsPanelRef = useAnchoredPopover(settingsTrigger, settingsPanel, {
+    phoneSheet: true, side: "below", maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240,
   });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
@@ -387,20 +385,74 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
   const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
-  const settingsControl = (inPicker: boolean) => {
-    if (!hasSettings || (row && !switchSource)) return null;
-    const dropdown = split && !inPicker;
-    const iconOnly = inPicker || compact || dockStart || liveRow;
-    return <span ref={inPicker ? pickerSettingsTrigger : settingsTrigger} className="c3-share-control">
-      <Btn icon={dropdown ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
-        className={dropdown ? `is-split-more ${tonal}`.trim() : undefined} tone={dropdown ? actionTone : undefined}
-        textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet={!dropdown}
-        disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
-        popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen && inPicker === open} />
-    </span>;
-  };
+  // The first share's dropdown and a running share's button open this card; inside the source picker the same settings are a row.
+  const dropdown = split;
+  const iconOnly = compact || dockStart || liveRow;
+  const settingsControl = hasSettings && !(row && !switchSource) && <span ref={settingsTrigger} className="c3-share-control">
+    <Btn icon={dropdown ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
+      className={dropdown ? `is-split-more ${tonal}`.trim() : undefined} tone={dropdown ? actionTone : undefined}
+      textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet={!dropdown}
+      disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
+      popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
+  </span>;
   const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
   const audioBitrate = sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate);
+  // A running share's card and the next share's row in the source picker show the same settings.
+  const sharingSettings = (shown: boolean, settingsId: string) => <SharingSettings id={settingsId} open={shown}
+        busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
+        presets={shown ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
+          onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
+        pictureSummary={shown ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
+        picture={shown ? <>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
+          onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
+          <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
+          onChange={resolution => setQuality({ ...quality, resolution })} />
+          <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
+            onChange={next => setQuality({ ...quality, ...next })} />
+          <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
+            unavailableReason={t(sources.kind === "loading" ? "host.sourcePicker.loading"
+              : selectedNative?.current ? "channel.error.captureCodecUnsupported" : "channel.error.videoCodecUnsupported")}
+            formats={activeCodec?.formats ?? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs(), ...(appConnected && sources.kind === "ready" ? sources.codecs : [])]}
+            disabled={disabled || busy || !!captureRequest || encodingBusy}
+            onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
+          {showExecution && <EncodingExecutionControl value={encodingExecution}
+            lockedReason={sharing ? executionUnavailable ?? (channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked) : undefined}
+            manualUnavailableReason={executionUnavailable} softwareAvailable={softwareAvailable}
+            disabled={disabled || busy || !!captureRequest || encodingBusy}
+            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</> : undefined}
+        audio={shown && sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) ? <>
+          {actionTarget && selectedNative && canAdjustComputerSound && sources.kind === "ready" &&
+            <div className="lr-door-group lr-source-audio-settings">
+              {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
+              <SwitchItem checked={systemAudioActive} label={t("host.sourcePicker.shareComputerSound")}
+                disabled={disabled || busy || qualityPending || microphonePending || sharing.paused}
+                onChange={audio => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio })); }} />
+              {!selectedNative.excludeAudio && sources.renderEndpoints !== undefined && <RenderEndpointSelect onRefresh={refresh} devices={sources.renderEndpoints} value={selectedNative.renderEndpointId}
+                disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
+                onChange={id => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio: true, excludeAudio: undefined, renderEndpointId: id })); }} />}
+              {!selectedNative.renderEndpointId && sources.processAudioExclusion && <LiveAudioExclusion initialSources={sources.sources} load={loadAudioApplications} value={selectedNative.excludeAudio}
+                disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
+                onChange={excludeAudio => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio: true, excludeAudio, renderEndpointId: undefined })); }} />}
+              </>}
+            </div>}
+          {sharing && microphone && microphoneSettings && <ShareMicrophoneSettings available={microphone.available}
+            canDisable={microphone.canDisable}
+            enabled={microphone.enabled} disabled={disabled || busy} busy={microphonePending} browser={microphone.browser}
+            roomMicrophone={roomMicrophone} volume={microphoneSettings.volume} deviceId={microphoneSettings.deviceId}
+            voiceProcessing={microphoneSettings.voiceProcessing} loadDevices={loadMicrophones}
+            onEnabled={enabled => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { enabled })); }}
+            onVolume={volume => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { volume })); }}
+            onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
+            onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
+          <ChannelSettingsError error={microphoneAction.error} />
+        </> : undefined}
+        audioQualitySummary={shown ? <span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span> : undefined}
+        audioQuality={shown ? <AudioBitrateControl value={audioBitrate}
+          disabled={disabled || busy || qualityPending}
+          onChange={bitrate => {
+            if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
+            else setQuality({ ...quality, maxAudioBitrate: bitrate });
+          }} /> : undefined} />;
   const resultHost = panelHasActions ? (settingsOpen ? panelActions.current : null) : inlineActions.current?.closest("footer");
   return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions?.(resultHost ?? null)}</>, actionsHost)}
     <span className="c3-share-feedback" data-share-row={row || undefined} data-publication-actions={hasPublicationActions || undefined}>
@@ -409,7 +461,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <span className={split ? "lr-btn-split" : "c3-share-action-group"}>
       {hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
       {(row || split) && captureRequest && cancelButton}
-      {(!dockStart || split && !captureRequest) && settingsControl(false)}
+      {(!dockStart || split && !captureRequest) && settingsControl}
       {!split && !cancellable && stopButton}
     </span>
     {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
@@ -439,67 +491,15 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
-        : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
-        presets={settingsOpen ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
-          onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
-        pictureSummary={settingsOpen ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
-        picture={settingsOpen ? <>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
-          onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
-          <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
-          onChange={resolution => setQuality({ ...quality, resolution })} />
-          <VideoRateControls value={quality} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
-            onChange={next => setQuality({ ...quality, ...next })} />
-          <VideoCodecControl value={codecMode} lockedReason={activeCodec?.editable ? undefined : encoderLocked}
-            unavailableReason={t(sources.kind === "loading" ? "host.sourcePicker.loading"
-              : selectedNative?.current ? "channel.error.captureCodecUnsupported" : "channel.error.videoCodecUnsupported")}
-            formats={activeCodec?.formats ?? [...floorVideoCodecs("h264"), ...sendableBetterVideoCodecs(), ...(appConnected && sources.kind === "ready" ? sources.codecs : [])]}
-            disabled={disabled || busy || !!captureRequest || encodingBusy}
-            onChange={mode => sharing ? void shareSettings.run(() => channel.setScreenCodec(sharing.id, mode)) : channel.setVideoCodecMode(mode)} />
-          {showExecution && <EncodingExecutionControl value={encodingExecution}
-            lockedReason={sharing ? executionUnavailable ?? (channel.screenEncodingExecutionEditable(sharing.id) ? undefined : encoderLocked) : undefined}
-            manualUnavailableReason={executionUnavailable} softwareAvailable={softwareAvailable}
-            disabled={disabled || busy || !!captureRequest || encodingBusy}
-            onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</> : undefined}
-        audio={settingsOpen && sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) ? <>
-          {actionTarget && selectedNative && canAdjustComputerSound && sources.kind === "ready" &&
-            <div className="lr-door-group lr-source-audio-settings">
-              {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
-              <SwitchItem checked={systemAudioActive} label={t("host.sourcePicker.shareComputerSound")}
-                disabled={disabled || busy || qualityPending || microphonePending || sharing.paused}
-                onChange={audio => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio })); }} />
-              {!selectedNative.excludeAudio && sources.renderEndpoints !== undefined && <RenderEndpointSelect onRefresh={refresh} devices={sources.renderEndpoints} value={selectedNative.renderEndpointId}
-                disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
-                onChange={id => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio: true, excludeAudio: undefined, renderEndpointId: id })); }} />}
-              {!selectedNative.renderEndpointId && sources.processAudioExclusion && <LiveAudioExclusion initialSources={sources.sources} load={loadAudioApplications} value={selectedNative.excludeAudio}
-                disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
-                onChange={excludeAudio => { void shareSettings.run(() => startNativeScreen(roomId, actionTarget, { ...selectedNative, audio: true, excludeAudio, renderEndpointId: undefined })); }} />}
-              </>}
-            </div>}
-          {sharing && microphone && microphoneSettings && <ShareMicrophoneSettings available={microphone.available}
-            canDisable={microphone.canDisable}
-            enabled={microphone.enabled} disabled={disabled || busy} busy={microphonePending} browser={microphone.browser}
-            roomMicrophone={roomMicrophone} volume={microphoneSettings.volume} deviceId={microphoneSettings.deviceId}
-            voiceProcessing={microphoneSettings.voiceProcessing} loadDevices={loadMicrophones}
-            onEnabled={enabled => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { enabled })); }}
-            onVolume={volume => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { volume })); }}
-            onDevice={deviceId => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { deviceId })); }}
-            onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
-          <ChannelSettingsError error={microphoneAction.error} />
-        </> : undefined}
-        audioQualitySummary={settingsOpen ? <span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span> : undefined}
-        audioQuality={settingsOpen ? <AudioBitrateControl value={audioBitrate}
-          disabled={disabled || busy || qualityPending}
-          onChange={bitrate => {
-            if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
-            else setQuality({ ...quality, maxAudioBitrate: bitrate });
-          }} /> : undefined} />}</>}
+        : sharingSettings(settingsOpen, `${id}-quality`)}</>}
       </div>
       </div>
     </div>
     <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} title={sourceTitle} switching={switchSource} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
-        settings={settingsControl(true)}
+        settings={switchSource ? undefined : sharingSettings(true, `${id}-next`)}
+        settingsSummary={<QualitySummary value={quality} />}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
         initialAudio={pickerOptions.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio}
