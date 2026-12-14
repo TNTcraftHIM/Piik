@@ -80,7 +80,7 @@ describe("App-default visible profile", () => {
     });
     const session = new ChannelSession();
     try {
-      session.start();
+      await session.start();
       await FakeSocket.current.onopen?.();
       expect(discover).toHaveBeenCalledWith(expect.objectContaining({ port: 8793, waitForPermission: false }));
       expect(readDefault).toHaveBeenCalledTimes(1);
@@ -103,7 +103,7 @@ describe("App-default visible profile", () => {
       const discover = vi.spyOn(appLink, "discoverChannelAppHealth");
       const session = new ChannelSession();
       try {
-        session.start();
+        await session.start();
         await FakeSocket.current.onopen?.();
         expect(discover).not.toHaveBeenCalled();
         expect(FakeSocket.current.sent[0]).toMatchObject({
@@ -145,7 +145,7 @@ describe("App-default visible profile", () => {
     });
 
     try {
-      session.start();
+      await session.start();
       const siteSocket = FakeSocket.current;
       await siteSocket.onopen?.();
       expect(readDefault).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe("App-default visible profile", () => {
 
       const session = new ChannelSession();
       try {
-        session.start();
+        await session.start();
         const opening = FakeSocket.current.onopen?.();
         await vi.advanceTimersByTimeAsync(600);
         expect(capturedSignal?.aborted).toBe(false);
@@ -207,7 +207,7 @@ describe("App-default visible profile", () => {
         return new Promise(() => {});
       });
       const cancelled = new ChannelSession();
-      cancelled.start();
+      await cancelled.start();
       const pendingOpen = FakeSocket.current.onopen?.();
       await vi.waitFor(() => expect(secondSignal).toBeDefined());
       cancelled.close();
@@ -251,7 +251,7 @@ describe("App-default visible profile", () => {
     };
 
     try {
-      session.start();
+      await session.start();
       const siteSocket = FakeSocket.current;
       await siteSocket.onopen?.();
       siteSocket.receive({
@@ -306,7 +306,7 @@ describe("App-default visible profile", () => {
       invitationOrigin: "https://friends.example",
     };
     try {
-      session.start();
+      await session.start();
       const siteSocket = FakeSocket.current;
       await siteSocket.onopen?.();
       expect(siteSocket.sent[0]).toMatchObject({ type: "join", ownerKey: "owner-bootstrap-key" });

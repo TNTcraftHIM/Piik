@@ -239,7 +239,7 @@ beforeEach(() => {
   vi.stubGlobal("history", browserHistory);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0]),
     { status: 206, headers: { "Content-Type": "video/mp4" } })));
-  vi.spyOn(ChannelConversation.prototype, "initialize").mockResolvedValue(undefined);
+  vi.spyOn(ChannelConversation.prototype, "initialize").mockReturnValue(undefined);
   vi.stubGlobal("MediaStream", RoomMediaStream);
   vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/VP8", clockRate: 90000 }] }) });
   vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1" }] }) });
@@ -1871,7 +1871,7 @@ test("room admission succeeds when History rejects invitation cleanup", async ()
   } finally { session.close(); }
 });
 
-test("Join waits for the conversation runtime to initialize", async () => {
+test("the channel socket waits for the conversation runtime to initialize", async () => {
   vi.mocked(ChannelConversation.prototype.initialize).mockRestore();
   let release!: () => void;
   const initialized = new Promise<void>(resolve => { release = resolve; });
@@ -1880,16 +1880,22 @@ test("Join waits for the conversation runtime to initialize", async () => {
     initializeRuntime,
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   vi.stubGlobal("location", new URL("https://channel.test/"));
-  vi.stubGlobal("WebSocket", ChannelSocket);
+  let sockets = 0;
+  vi.stubGlobal("WebSocket", class extends ChannelSocket {
+    constructor(url: URL) { super(url); sockets++; }
+  });
   const session = new ChannelSession();
   try {
-    session.start();
-    const socket = ChannelSocket.current;
-    const opened = socket.onopen?.();
-    await vi.waitFor(() => expect(initializeRuntime).toHaveBeenCalledOnce());
-    expect(socket.sent).toHaveLength(0);
+    const cancelled = session.start();
+    session.close();
+    const starting = session.start();
+    await vi.waitFor(() => expect(initializeRuntime).toHaveBeenCalledTimes(2));
+    expect(sockets).toBe(0);
     release();
-    await opened;
+    await Promise.all([cancelled, starting]);
+    const socket = ChannelSocket.current;
+    expect(sockets).toBe(1);
+    await socket.onopen?.();
     expect(socket.sent.map(command => command.type)).toEqual(["join"]);
   } finally { release(); session.close(); }
 });
@@ -1908,12 +1914,10 @@ test.each([
   vi.stubGlobal("WebSocket", ChannelSocket);
   const session = new ChannelSession();
   try {
-    session.start();
-    const socket = ChannelSocket.current;
-    await socket.onopen?.();
+    const previous = ChannelSocket.current;
+    await session.start();
     expect(session.getSnapshot()).toMatchObject({ connection: "closed", error: expected });
-    expect(socket.sent.some(command => command.type === "join")).toBe(false);
-    expect(socket.readyState).toBe(3);
+    expect(ChannelSocket.current).toBe(previous);
   } finally { session.close(); }
 });
 
@@ -2505,6 +2509,8 @@ test("a subscription waiting for its runtime stays off replacement sockets for t
   const reconnect = async () => {
     session.reconnect();
     const socket = ChannelSocket.current;
+    // A real socket opens on a later task, after disconnected requests settle.
+    await new Promise(resolve => setImmediate(resolve));
     await socket.onopen?.();
     admit(socket);
     return socket;
@@ -2512,7 +2518,7 @@ test("a subscription waiting for its runtime stays off replacement sockets for t
   const conversationCommands = (socket: ChannelSocket) => socket.sent.filter(frame => frame.type === "conversation")
     .map(frame => (frame.packet as { command: { type: string } }).command.type);
   try {
-    session.start();
+    await session.start();
     const original = ChannelSocket.current;
     await original.onopen?.();
     // Hold the first subscription at runtime readiness while later joins and sends continue.
@@ -21974,7 +21980,7 @@ async function debugChannelSession() {
   vi.spyOn(console, "info").mockImplementation(() => {});
   const { ChannelSession: DebugSession } = await import("../src/client/channel/session");
   const { ChannelConversation: DebugConversation } = await import("../src/client/channel/conversation");
-  vi.spyOn(DebugConversation.prototype, "initialize").mockResolvedValue(undefined);
+  vi.spyOn(DebugConversation.prototype, "initialize").mockReturnValue(undefined);
   const { exportBrowserDebug } = await import("../src/client/lib/debug");
   const core = await import("../crates/browser/pkg/piik_browser.js");
   const { readFile } = await import("node:fs/promises");
