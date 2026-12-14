@@ -96,6 +96,8 @@ function RoomInvitation({ channel, room, incomingURL, onClose, onManageAccess }:
     && incoming && incoming.room === room.id && incoming.invite;
   if (received && roomURL) roomURL.hash = roomHash(room.id, received);
   const passwordLink = room.access === "private" && room.hasPassword && !includeInvite;
+  // A reset leaves the people already let in; with their count the note says where one of them is removed.
+  const admitted = room.members?.filter(userId => userId !== room.creatorId).length ?? 0;
   const invite = room.access === "public" || passwordLink || received ? roomURL?.href ?? ""
     : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";
   let manageAddress;
@@ -179,7 +181,8 @@ function RoomInvitation({ channel, room, incomingURL, onClose, onManageAccess }:
     {manageAddress && <div className="c3-room-invitation-address">{manageAddress}</div>}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
-        <p>{t("invite.room.resetNote")}</p>{generate(true)}
+        <p>{admitted && onManageAccess ? t("invite.room.resetNoteAdmitted", { count: String(admitted), settings: t("invite.room.accessSettings") })
+          : t("invite.room.resetNote")}</p>{generate(true)}
       </details>}
     {can(room, "manage") && onManageAccess && <ChannelAction icon="lock" quiet
       label={t("invite.room.accessSettings")} disabled={!available || busy}
