@@ -398,9 +398,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
   const audioBitrate = sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate);
   // A running share's card and the next share's row in the source picker show the same settings.
-  const sharingSettings = (shown: boolean, settingsId: string, source?: { picture?: ReactNode; sound?: ReactNode }) => <SharingSettings
-        id={settingsId} open={shown || !!source} stacked={!!source} pictureOptions={source?.picture} soundOptions={source?.sound}
-        busy={qualityPending || microphonePending || encodingBusy} connection={shown ? directLimit : undefined}
+  const sharingSettings = (shown: boolean, settingsId: string, stacked?: boolean) => <SharingSettings id={settingsId} open={shown} stacked={stacked}
+        busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
         presets={shown ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
           onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
         pictureSummary={shown ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
@@ -499,7 +498,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} title={sourceTitle} switching={switchSource} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
-        settings={switchSource ? undefined : (shown, source) => sharingSettings(shown, `${id}-next`, source)}
+        settings={switchSource ? undefined : sharingSettings(true, `${id}-next`, true)}
         settingsSummary={<QualitySummary value={quality} />}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}

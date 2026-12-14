@@ -8,21 +8,17 @@ const SECTIONS = ["picture", "sound"] as const;
 const SECTION_ICONS = { picture: "tv", sound: "speaker" } as const;
 
 // Presentation only. Capture, preferences and pending operations stay with the Host.
-export function SharingSettings({ id, open, busy, stacked, presets, picture, pictureSummary, pictureOptions, audio, audioQuality, audioQualitySummary, soundOptions, connection }: {
+export function SharingSettings({ id, open, busy, stacked, presets, picture, pictureSummary, audio, audioQuality, audioQualitySummary, connection }: {
   id: string; open: boolean; busy?: boolean;
-  /** Picture and sound are titled sections of one page: for a surface that already has its own way to this page. */
+  /** Picture and sound are titled sections of one page, side by side where it is wide: for a surface that already has its own way to this page. */
   stacked?: boolean;
-  presets?: ReactNode; picture?: ReactNode; pictureSummary?: ReactNode; audio?: ReactNode; audioQuality?: ReactNode; audioQualitySummary?: ReactNode; connection?: ReactNode;
-  /** The source picker's own options for the chosen source, placed with the settings of the same kind. */
-  pictureOptions?: ReactNode; soundOptions?: ReactNode;
+  presets: ReactNode; picture?: ReactNode; pictureSummary?: ReactNode; audio?: ReactNode; audioQuality?: ReactNode; audioQualitySummary?: ReactNode; connection?: ReactNode;
 }) {
   const { t } = useCopy();
-  const hasPicture = Boolean(presets || picture || pictureOptions), hasSound = Boolean(audio || audioQuality || soundOptions);
+  const hasSound = Boolean(audio || audioQuality);
   const tabbed = hasSound && !stacked;
   const [tab, setTab] = useState<(typeof SECTIONS)[number]>("picture");
-  const heading = (value: (typeof SECTIONS)[number]) => <h3 id={`${id}-${value}-title`} className="lr-sharing-heading">
-    <Glyph name={SECTION_ICONS[value]} size={18} />{t(`host.settings.${value}`)}
-  </h3>;
+  const heading = (value: (typeof SECTIONS)[number]) => <h3 id={`${id}-${value}-title`} className="lr-sharing-heading">{t(`host.settings.${value}`)}</h3>;
   const pictureSection = <>
     {presets}
     {picture ? <details className="lr-sharing-picture-details">
@@ -32,10 +28,8 @@ export function SharingSettings({ id, open, busy, stacked, presets, picture, pic
       </DisclosureSummary>
       <div>{picture}</div>
     </details> : null}
-    {pictureOptions}
   </>;
   const soundSection = <div className="lr-sharing-audio-controls">
-    {soundOptions}
     {audio}
     {audio && audioQuality ? <details className="lr-sharing-audio-details">
       <DisclosureSummary>{t("host.advanced.audio")}
@@ -45,10 +39,10 @@ export function SharingSettings({ id, open, busy, stacked, presets, picture, pic
   </div>;
   return <div id={id} className={`lr-sharing-settings lr-door-reveal${open ? " is-open" : ""}`}>
     <div>{open ? <section className="lr-sharing-panel" aria-label={t("host.advanced")} aria-busy={busy}>
-      {stacked ? <>
-        {hasPicture && <section className="lr-sharing-section" aria-labelledby={`${id}-picture-title`}>{heading("picture")}{pictureSection}</section>}
+      {stacked ? <div className="lr-sharing-sections">
+        <section className="lr-sharing-section" aria-labelledby={`${id}-picture-title`}>{heading("picture")}{pictureSection}</section>
         {hasSound && <section className="lr-sharing-section" aria-labelledby={`${id}-sound-title`}>{heading("sound")}{soundSection}</section>}
-      </> : <>
+      </div> : <>
         {tabbed && <div className="lr-toggle lr-sharing-tabs" role="tablist" aria-label={t("host.advanced")} onKeyDown={navigateTabs}>
           {SECTIONS.map(value => <button key={value} type="button" role="tab"
             id={`${id}-${value}-tab`} className={tab === value ? "is-selected" : undefined}

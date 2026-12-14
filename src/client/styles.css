@@ -379,7 +379,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* Only the sources scroll. Beside the commit stay the sound switch and one row to everything else. */
 .lr-source-picker-view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: inherit; }
 .lr-source-picker-view[hidden], .lr-source-picker-page[hidden] { display: none; }
-.lr-source-picker-view > .lr-source-picker-option.is-sound { min-height: 44px; margin-block-end: -8px; padding: 8px 8px 0; border-block-start: 1px solid var(--line); }
+.lr-source-picker-option.is-sound { min-height: 44px; margin-block-end: -8px; padding: 8px 8px 0; border-block-start: 1px solid var(--line); }
+.lr-source-picker-options > small { flex: 1 0 100%; margin-block-end: 6px; }
 /* The row to the second page reads as a list row: its name, the current value, and the way in. */
 .lr-source-picker-settings {
   appearance: none; width: 100%; min-height: 44px; margin-block: -4px; border: 0; border-block-start: 1px solid var(--line); border-radius: 0;
@@ -387,18 +388,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-picker-settings > svg:last-child { flex: none; transform: rotate(-90deg); }
 .lr-source-picker-page .lr-sharing-panel { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; animation: none; }
-/* With room for both, the options stand beside the sources and the picker has one page. */
-.lr-source-picker-panel[data-split] {
-  display: grid;
-  grid-template: "head head" auto "view side" minmax(0, 1fr) "foot foot" auto / minmax(0, 1fr) 360px;
-  column-gap: 24px;
-}
-.lr-source-picker-panel[data-split] > .lr-source-picker-head { grid-area: head; }
-.lr-source-picker-panel[data-split] > .lr-source-picker-view { grid-area: view; }
-.lr-source-picker-panel[data-split] > .lr-source-picker-page { grid-area: side; margin: 0; padding: 4px 4px 4px 24px; border-inline-start: 1px solid var(--line); }
-.lr-source-picker-panel[data-split] > .lr-source-picker-foot { grid-area: foot; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
-/* One or two sources take half the list each instead of stretching across it. */
-.lr-source-picker-panel[data-split] .lr-source-picker-list:not([data-text-list], :has(> :nth-child(3))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lr-source-picker-page .lr-sharing-settings { width: 100%; }
+/* The source's own options, picture and sound are three groups of one page, each under the same kind of title. */
+.lr-source-picker-page { gap: 28px; }
 .lr-source-picker-head {
   display: grid;
   min-width: 0;
@@ -612,6 +604,16 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-picker-option .lr-switch[aria-checked="true"]::after {
   transform: translateX(20px);
+}
+@container source-picker (min-width: 760px) {
+  /* A wide picker gives each source a larger card, and a card keeps its size when few are listed. */
+  .lr-source-picker-list { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  .lr-source-picker-list:has(> .is-action) { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+  .lr-source-picker-list .lr-source-option-preview { height: auto; aspect-ratio: 16 / 9; }
+  /* Its options page reads in two columns: the source's own options first, then picture and sound as peers. */
+  .lr-source-picker-options { column-gap: 40px; }
+  .lr-source-picker-options > .lr-source-picker-option { flex: 0 0 calc(50% - 20px); }
+  .lr-source-devices { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; }
 }
 
 /* ---------- pawns ---------- */
@@ -1394,11 +1396,10 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 }
 .lr-sharing-section { display: grid; align-content: start; gap: 20px; min-width: 0; }
 .lr-sharing-section[hidden] { display: none; }
-/* Titled sections of one page: the title names the section and the space above it separates it. */
-.lr-sharing-heading { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.lr-sharing-heading > svg { flex: none; }
-.lr-sharing-section:has(> .lr-sharing-heading) { gap: 12px; }
-.lr-sharing-section:has(> .lr-sharing-heading) + .lr-sharing-section { margin-block-start: 28px; }
+/* Picture and sound as peers of one page: side by side where the page is wide, one under the other where it is not. */
+.lr-sharing-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 28px 40px; }
+.lr-sharing-sections > .lr-sharing-section { gap: 12px; }
+.lr-sharing-heading { margin: 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-sharing-tabs { display: grid; width: fit-content; margin: 0 auto 22px; }
 .lr-sharing-tabs > button { min-width: 112px; gap: 8px; }
 .lr-sharing-section:focus-visible { outline: 2px solid var(--action); outline-offset: 5px; border-radius: 12px; }
