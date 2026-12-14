@@ -251,6 +251,7 @@ export class ChannelSession {
   private missingProfiles = new Set<string>();
   private roomProfileRead?: { refresh: boolean };
   private readonly readMarkers = new RoomReadMarkers();
+  private pendingRuntime?: Promise<void>;
   private socket: WebSocket | null = null;
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
   private limitedCopies: ReturnType<ChannelConversation["limitedCopies"]>;
@@ -549,8 +550,8 @@ export class ChannelSession {
     for (const listener of this.listeners) listener();
   }
 
-  start = (): void => {
-    if (this.closed) this.connect();
+  start = (): Promise<void> | void => {
+    if (this.closed) return this.connect();
   };
 
   setFeedbackSound = (patch: Partial<RoomPreferences["feedbackSound"]>): void => {
@@ -644,7 +645,7 @@ export class ChannelSession {
     if (event.sender.peerId === self || recipient === self) this.feedbackAudio.play(`throw-${reaction}`);
   }
 
-  private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
+  private connect(acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): Promise<void> | void {
     const firstConnection = this.closed;
     if (firstConnection) {
       this.closed = false;
@@ -720,6 +721,28 @@ export class ChannelSession {
         pairs: state.pairs.map(({ id, peerId, rooms, incoming, outgoing }) => ({ pairId: id, peerId, rooms, incoming, outgoing })),
       }));
     });
+    // Load WASM before opening the socket and starting the Domain's first-frame deadline.
+    const pending = this.conversation.initialize();
+    this.pendingRuntime = pending || undefined;
+    if (!pending) return this.openSocket(firstConnection, acceptWelcome);
+    if (this.view.connection === "closed") this.patch({ connection: "connecting" });
+    return pending.then(() => {
+      if (this.pendingRuntime !== pending) return;
+      this.pendingRuntime = undefined;
+      try { this.openSocket(firstConnection, acceptWelcome); }
+      catch (error) {
+        debugError("channel", "join-initialization-failed", error);
+        this.closeConnection("disconnected");
+      }
+    }, error => {
+      if (this.pendingRuntime !== pending) return;
+      debugError("channel", "room-runtime-failed", error);
+      const unsupported = typeof WebAssembly === "undefined" || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError;
+      this.closeConnection(unsupported ? "webassembly_unavailable" : "room_runtime_unavailable");
+    });
+  }
+
+  private openSocket(firstConnection: boolean, acceptWelcome?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined): void {
     const url = new URL("/channel", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
@@ -731,15 +754,6 @@ export class ChannelSession {
     this.socket = socket;
     this.patch({ connection: this.view.sessionId ? "reconnecting" : "connecting" });
     socket.onopen = async () => {
-      try {
-        await this.conversation.initialize();
-      } catch (error) {
-        if (this.socket !== socket || this.closed) return;
-        debugError("channel", "room-runtime-failed", error);
-        const unsupported = typeof WebAssembly === "undefined" || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError;
-        this.closeConnection(unsupported ? "webassembly_unavailable" : "room_runtime_unavailable");
-        return;
-      }
       if (this.socket !== socket || this.closed) return;
       try {
         let joinName = savedName, joinAvatar: string | undefined;
@@ -4845,6 +4859,7 @@ export class ChannelSession {
     this.releaseDebug?.(); this.releaseDebug = undefined;
     this.feedbackImports.clear();
     this.closed = true;
+    this.pendingRuntime = undefined;
     this.releasePreferenceListener?.();
     this.releasePreferenceListener = undefined;
     this.feedbackAudio.close();

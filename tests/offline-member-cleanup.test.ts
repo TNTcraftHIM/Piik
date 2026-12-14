@@ -91,7 +91,7 @@ describe("Offline-list directory cleanup", () => {
     const sessionId = crypto.randomUUID();
     const session = new ChannelSession();
     try {
-      session.start();
+      await session.start();
       const socket = FakeSocket.current;
       await socket.onopen?.();
       socket.receive({
