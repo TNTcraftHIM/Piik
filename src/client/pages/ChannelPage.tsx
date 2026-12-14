@@ -1089,28 +1089,35 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             <div className="c3-room-home">
-              <div className="c3-first-room">
-                <div className="c3-home-actions">
-                  {recent && <div className="c3-recent-room"><small>{t("channel.previewPage.lastRoom")}</small>
-                    <Btn icon="couch" title={{ text: recent.name }} cap={{ text: recent.name }} capOverflowTooltip
-                      onClick={() => openRoomChat(recent.id)} /></div>}
-                  {!recent && !canCreateRoom && !rooms.length && <p>{t("channel.previewPage.noRoomsAvailableYet")}</p>}
-                  {canCreateRoom && self && <Btn icon="plus" size="compact" tone={recent || quickShare ? undefined : "primary"}
-                    title="channel.previewPage.createRoom" cap="channel.previewPage.createRoom"
-                    disabled={!connected || busy("create-room")} busy={busy("create-room")}
-                    onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
-                  {quickShare && <Btn icon={rememberedRoomOffline ? "couch" : "cast"} tone="primary" size="compact" title={quickStartLabel} cap={quickStartLabel}
-                    disabled={!connected || busy("create-room")} onClick={() => { void prepareShare(); }} />}
-                  {rooms.length > 0 && !roomListExpanded && <Btn icon="sidebar" quiet size="compact" title="channel.previewPage.rooms" cap="channel.previewPage.rooms"
-                    controls="c3-room-list" expanded={false} onClick={() => { focusRoomListOnOpen.current = true; toggleRoomList(); }} />}
-                  <ChannelSettingsError error={quickStart.error} />
+              {quickShare && <div className="c3-living-tv">
+                <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
+                  {rememberedShareRoom && <p>{rememberedShareRoom.name}</p>}
+                  <div className="c3-quick-start-action">
+                    <Btn icon={rememberedRoomOffline ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
+                      disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
+                    <ChannelSettingsError error={quickStart.error} />
+                  </div>
+                </div></StageTv>
+              </div>}
+              {!quickShare && recent && <div className="c3-recent-room">
+                <h2>{t("channel.previewPage.lastRoom")}</h2>
+                <div className="c3-overview-rooms">
+                  <ChannelRoomListItem key={recent.id} overview channel={channel} room={recent} selected={false}
+                    settingsOpen={managedRoomId === recent.id} unopened={channel.roomOpenFailures.has(recent.id)}
+                    onSelect={() => openRoomChat(recent.id)} onManage={() => setManagedSettings({ id: recent.id })} />
                 </div>
-                <RoomLinkForm key={state?.channel.id} channel={channel} onJoinCode={state?.channel.roomInviteCodes ? async code => {
-                  const id = await channel.enterRoomCode(code);
-                  openRoomChat(id);
-                } : undefined} />
+              </div>}
+              <div className="c3-first-room">
+                {!quickShare && canCreateRoom && self && <Btn icon="plus" size="compact" tone={recent ? undefined : "primary"}
+                  title="channel.previewPage.createRoom" cap="channel.previewPage.createRoom"
+                  disabled={!connected || busy("create-room")} busy={busy("create-room")}
+                  onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
+                {rooms.length > 0 && !roomListExpanded && <Btn icon="sidebar" quiet size="compact" title="channel.previewPage.rooms" cap="channel.previewPage.rooms"
+                  controls="c3-room-list" expanded={false} onClick={() => { focusRoomListOnOpen.current = true; toggleRoomList(); }} />}
+                <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
+                {!quickShare && <ChannelSettingsError error={quickStart.error} />}
               </div>
-              {connected && <ChannelLayoutChoice value={layout} phone={phone} onChange={onLayoutChange} />}
+              {connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
             </div>
           </section>}
         <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>

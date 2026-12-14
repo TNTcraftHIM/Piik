@@ -1,187 +1,138 @@
-/* The layout choice: two cards, each a picture of the room in that layout drawn
-   from the room's own parts at window size and scaled as one, so the shapes, words
-   and people are the ones the room will show. Selection and press keep the shared
-   tile state; pointing or focusing a card brings its picture forward. */
-.c3-layout-choice {
-  --drawing-width: 1000;
-  --drawing-height: 640;
-  --card-gap: 16px;
-  --card-width: calc(50cqi - var(--card-gap) / 2);
+/* The layout choice: two miniatures of the real room layouts, drawn
+   from the room's own surfaces and cast. A pointed or focused option grows
+   toward its half while the other recedes; selection keeps the shared tile state. */
+.c3-layout-choice { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.c3-layout-choice h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-layout-choice > p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: pretty; }
+.c3-layout-choice > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
+
+.c3-layout-options {
+  --gap: 12px;
+  /* Measured from the row, so a growing option keeps the row's height. */
+  --mini-height: calc((100cqi - var(--gap)) * .3);
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
+  gap: var(--gap);
   container-type: inline-size;
 }
-/* A phone's portrait pictures stand side by side and the page scrolls to their words. */
-.c3-layout-choice:has([data-form="phone"]) {
-  --drawing-width: 360;
-  --drawing-height: 720;
-  --card-gap: 12px;
-}
-.c3-layout-choice-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; width: calc(2 * var(--card-width) + var(--card-gap)); }
-.c3-layout-choice-heading > h3 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
-.c3-layout-choice-heading > p { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: pretty; }
-.c3-layout-choice-heading > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
-
-.c3-layout-cards { display: flex; align-items: start; gap: var(--card-gap); }
-.c3-layout-card.lr-tile {
-  flex: none;
-  width: var(--card-width);
+.c3-layout-option.lr-tile {
+  flex: 1 1 0;
+  min-width: 0;
   justify-items: stretch;
   align-content: start;
-  gap: 4px;
-  padding: 10px 10px 16px;
-  border-radius: var(--c3-inset-radius);
+  gap: 8px;
+  padding: 8px 8px 10px;
   text-align: start;
+  transition: var(--control-motion), flex-grow var(--motion-surface) var(--spring),
+    background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
+    border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
-.c3-layout-choice:has([data-form="phone"]) .c3-layout-card.lr-tile { padding: 8px 8px 12px; }
-.c3-layout-choice:has([data-form="phone"]) .c3-layout-card > :not(.c3-layout-picture) { padding-inline: 2px; }
-.c3-layout-card-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding-inline: 6px; }
-.c3-layout-card-name > strong { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
-.c3-layout-card-name > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
-.c3-layout-card-name > .lr-glyph { margin-inline-start: auto; }
-.c3-layout-card-description { padding-inline: 6px; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-regular); text-wrap: pretty; }
-.c3-layout-card.is-selected small { color: inherit; }
-
-/* The picture keeps the drawing's proportion; the drawing is laid out at window size and scaled to fit. */
-.c3-layout-picture {
-  position: relative;
-  display: block;
-  aspect-ratio: var(--drawing-width) / var(--drawing-height);
-  margin-block-end: 10px;
-  overflow: hidden;
-  border-radius: calc(var(--c3-surface-radius) - 6px);
-  box-shadow: 0 0 0 1px var(--line), var(--control-shadow);
-  pointer-events: none;
-  transition: opacity var(--motion-feedback) ease, transform var(--motion-surface) var(--spring), box-shadow var(--motion-surface) ease;
-}
-/* The pointed or focused card's picture comes forward and the other recedes; neither card
-   changes size or place, so the other stays where the pointer left it. */
-@media (hover: hover) {
-  .c3-layout-cards:has(> :hover) > :not(:hover) > .c3-layout-picture { opacity: .6; }
-  .c3-layout-card:hover > .c3-layout-picture { box-shadow: 0 0 0 1px var(--line), var(--panel-shadow); }
-}
-.c3-layout-cards:has(> :focus-visible) > :not(:focus-visible) > .c3-layout-picture { opacity: .6; }
-.c3-layout-card:focus-visible > .c3-layout-picture { box-shadow: 0 0 0 1px var(--line), var(--panel-shadow); }
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduced-motion]) .c3-layout-card:focus-visible > .c3-layout-picture { transform: translateY(-3px); }
-}
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  html:not([data-reduced-motion]) .c3-layout-card:hover > .c3-layout-picture { transform: translateY(-3px); }
-}
-
-.c3-layout-drawing {
-  position: absolute;
-  inset: 0 auto auto 0;
-  display: grid;
-  width: calc(var(--drawing-width) * 1px);
-  height: calc(var(--drawing-height) * 1px);
-  overflow: hidden;
-  transform-origin: 0 0;
-  scale: var(--drawing-scale);
-  background: var(--surface-room);
-  color: var(--ink);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
+.c3-layout-option-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-layout-option-label small { color: var(--muted); font-size: var(--type-badge-size); line-height: var(--type-badge-line); font-weight: var(--type-weight-regular); }
+.c3-layout-option-description {
+  /* Two lines stay reserved, so a narrowed option does not change the row's height. */
+  min-height: calc(2 * var(--type-caption-line));
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
   font-weight: var(--type-weight-regular);
+  text-wrap: pretty;
 }
-.c3-layout-drawing :is(span, strong, small) { min-width: 0; }
-.c3-layout-drawing strong { font-weight: var(--type-weight-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.c3-layout-drawing small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); white-space: nowrap; }
-.c3-layout-drawing .lr-btn { flex: none; box-shadow: none; }
-.c3-layout-drawing-face, .c3-layout-drawing-avatar { display: block; flex: none; }
-.c3-layout-drawing-face > svg { display: block; width: 20px; height: 20px; }
-.c3-layout-drawing-avatar > svg { display: block; width: 36px; height: 36px; }
+.c3-layout-option.is-selected :is(small, .c3-layout-option-description) { color: inherit; }
 
-/* Desktop: Full keeps rooms and chat beside the picture; Minimal gives the picture the room and the controls a bar. */
-.c3-layout-drawing[data-layout="full"][data-form="desktop"] {
-  grid-template-columns: 200px minmax(0, 1fr) 280px;
-  grid-template-rows: 52px minmax(0, 1fr);
-  grid-template-areas: "site head head" "rooms stage chat";
+/* Pointing or focusing grows an option toward its half; the other recedes. */
+@media (hover: hover) and (pointer: fine) {
+  .c3-layout-options:has(> :hover) > :not(:hover) > .c3-layout-mini { opacity: .62; }
 }
-.c3-layout-drawing:is([data-layout="minimal"], [data-form="phone"]) {
+.c3-layout-options:has(> :focus-visible) > :not(:focus-visible) > .c3-layout-mini { opacity: .62; }
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  html:not([data-reduced-motion]) .c3-shell:not([data-sidebars="phone"]) .c3-layout-option:hover { flex-grow: 1.55; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion]) .c3-shell:not([data-sidebars="phone"]) .c3-layout-option:focus-visible { flex-grow: 1.55; }
+}
+
+/* The miniature. One em is a hundredth of its height, so every part keeps its proportion. */
+.c3-layout-mini {
+  --mini-text: color-mix(in srgb, var(--muted) 40%, transparent);
+  --mini-edge: color-mix(in srgb, var(--control-edge) 65%, transparent);
+  display: grid;
+  height: var(--mini-height);
+  overflow: hidden;
+  font-size: calc(var(--mini-height) / 100);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--c3-inset-radius) - 6px);
+  background: var(--surface-room);
+  transition: opacity var(--motion-feedback) ease;
+}
+.c3-layout-mini > * { min-width: 0; min-height: 0; }
+:where(.c3-layout-mini span, .c3-layout-mini i) { display: block; }
+.c3-layout-mini-top { grid-area: top; display: flex; align-items: center; gap: 4em; padding-inline: 4em; border-bottom: 1px solid var(--line); }
+.c3-layout-mini-top > .lr-brand-mark { width: 7em; height: 7em; color: var(--ink); }
+.c3-layout-mini .c3-layout-mini-toggle { display: none; width: 5em; height: 5em; border: .8em solid var(--mini-edge); border-radius: 1.4em; }
+.c3-layout-mini-title { width: 22em; height: 3em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 70%, transparent); }
+
+.c3-layout-mini-rail { grid-area: rail; display: flex; flex-direction: column; gap: 2em; padding: 4em 3em; background: var(--surface-frame); border-inline-end: 1px solid var(--line); }
+.c3-layout-mini-room { display: flex; align-items: center; flex-wrap: wrap; gap: 1.4em; padding: 2em 2.4em; border-radius: 2.6em; }
+.c3-layout-mini-room > span { flex: 1 0 100%; height: 2.6em; border-radius: 9em; background: var(--mini-text); }
+.c3-layout-mini-room.is-current { background: var(--control-selected); }
+.c3-layout-mini-room.is-current > span { background: color-mix(in srgb, var(--control-selected-ink) 70%, transparent); }
+.c3-layout-mini-room > i { width: 3.6em; height: 3.6em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-self { display: flex; align-items: center; gap: 2em; }
+.c3-layout-mini-self::before { content: ""; flex: none; width: 4.5em; height: 4.5em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-self > span { width: 10em; height: 2.6em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.c3-layout-mini-rail > .c3-layout-mini-self { margin-block-start: auto; padding-inline: 2.4em; }
+
+.c3-layout-mini-tv { grid-area: tv; place-self: center; aspect-ratio: 16 / 10; padding: 1.6em 1.6em 3em; border-radius: 3.4em; background: var(--frame); }
+.c3-layout-mini-tv > svg { display: block; width: 100%; height: 100%; border-radius: 1.6em; background: var(--stage); }
+.c3-layout-mini-couch { grid-area: couch; justify-self: center; display: block; height: auto; }
+
+.c3-layout-mini-chat { grid-area: chat; display: flex; flex-direction: column; gap: 5em; padding: 5em 4em 4em; overflow: hidden; background: var(--surface-room-aside); border-inline-start: 1px solid var(--line); }
+.c3-layout-mini-message { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 2em 3em; }
+.c3-layout-mini-message::before { content: ""; grid-row: span 2; align-self: start; width: 5.5em; height: 5.5em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-message > span { height: 2.4em; border-radius: 9em; background: var(--mini-text); }
+.c3-layout-mini-message > span:first-child { width: 55%; background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.c3-layout-mini-composer { margin-block-start: auto; height: 9em; border: 1px solid var(--mini-edge); border-radius: 3em; background: var(--surface-room); }
+
+.c3-layout-mini-bar { grid-area: bar; display: flex; align-items: center; justify-content: center; gap: 2em; padding-inline: 4em; border-top: 1px solid var(--line); }
+.c3-layout-mini-bar > i { width: 11em; height: 5.5em; border: .8em solid var(--mini-edge); border-radius: 9em; }
+.c3-layout-mini-bar > i:last-child { background: color-mix(in srgb, var(--ink) 12%, transparent); border-color: transparent; }
+.c3-layout-mini-bar > .c3-layout-mini-self { margin-inline-end: auto; }
+
+/* Desktop: Full keeps rooms and chat beside the television; Minimal gives the television the room. */
+.c3-layout-mini[data-layout="full"] {
+  grid-template-columns: 26em minmax(0, 1fr) 36em;
+  grid-template-rows: 10em minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "rail tv chat" "rail couch chat";
+}
+/* Widths keep each television inside its row: 16 by 10 within the height the other parts leave. */
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-tv { width: min(86%, 100em); }
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-couch { width: 44em; margin-block-end: 3em; }
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-bar { display: none; }
+.c3-layout-mini[data-layout="minimal"] {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 52px minmax(0, 1fr) 60px;
-  grid-template-areas: "head" "stage" "bar";
+  grid-template-rows: 10em minmax(0, 1fr) auto 10em;
+  grid-template-areas: "top" "tv" "couch" "bar";
 }
-.c3-layout-drawing[data-form="phone"] { grid-template-rows: 52px minmax(0, 1fr) 64px; }
+.c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-tv { width: min(84%, 98em); }
+.c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-couch { width: 32em; margin-block-end: 1em; }
 
-.c3-layout-drawing-site { grid-area: site; display: flex; align-items: center; gap: 6px; padding-inline: 14px 10px; background: var(--surface-frame); }
-.c3-layout-drawing-site > strong { font-size: var(--type-body-size); }
-.c3-layout-drawing-site > .lr-glyph:last-child { color: var(--muted); }
-
-.c3-layout-drawing-head { grid-area: head; display: flex; align-items: center; gap: 6px; padding-inline: 14px 8px; border-block-end: 1px solid var(--line); }
-.c3-layout-drawing-head > strong { font-size: 17px; line-height: 24px; }
-.c3-layout-drawing-mark { display: flex; align-items: center; gap: 2px; margin-inline-end: 14px; }
-.c3-layout-drawing-mark > .lr-glyph { color: var(--muted); }
-.c3-layout-drawing-tools { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; padding-inline-end: 8px; border-inline-end: 1px solid var(--line); }
-.c3-layout-drawing-app { display: flex; align-items: center; gap: 4px; margin-inline: 8px 2px; color: var(--muted); font-weight: var(--type-weight-strong); }
-.c3-layout-drawing-app > .lr-glyph { color: var(--live-ink); }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-app { margin-inline-start: auto; }
-
-.c3-layout-drawing-rooms { grid-area: rooms; display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 12px; background: var(--surface-frame); }
-.c3-layout-drawing-label { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-inline: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-layout-drawing-label > strong { flex: 1; color: var(--ink); }
-.c3-layout-drawing-room { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 4px 8px; padding: 8px 10px; border-radius: 12px; color: var(--muted); }
-.c3-layout-drawing-room > strong { color: var(--ink); }
-.c3-layout-drawing-room > span { grid-column: 2; display: flex; align-items: center; gap: 4px; }
-.c3-layout-drawing-room.is-current { background: var(--control-selected); }
-.c3-layout-drawing-room.is-current > strong { color: var(--control-selected-ink); }
-.c3-layout-drawing-personal { display: grid; gap: 10px; margin-block-start: auto; padding: 12px 4px 0; border-block-start: 1px solid var(--line); }
-.c3-layout-drawing-personal > .c3-layout-drawing-label { min-height: 0; padding: 0; }
-.c3-layout-drawing-voice-row { display: flex; align-items: center; gap: 4px; }
-/* The voice controls join as the room's own do: the shared edge overlaps, and the outer corners stay round. */
-.c3-layout-drawing-voice { display: flex; }
-.c3-layout-drawing-voice > .lr-btn:not(:first-child) { margin-inline-start: calc(-1 * var(--control-border-width)); border-start-start-radius: 0; border-end-start-radius: 0; }
-.c3-layout-drawing-voice > .lr-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }
-.c3-layout-drawing-voice > .lr-btn:not(.is-on) { --button-padding: 0; }
-.c3-layout-drawing-voice-row > strong { flex: 1; }
-.c3-layout-drawing-personal > .lr-btn-split { display: flex; }
-.c3-layout-drawing-personal > .lr-btn-split > .is-split-main { flex: 1; justify-content: start; }
-.c3-layout-drawing-identity { display: flex; align-items: center; gap: 8px; color: var(--muted); }
-.c3-layout-drawing-identity > strong { color: var(--ink); font-size: var(--type-body-size); }
-.c3-layout-drawing-identity > .lr-btn { margin-inline-start: auto; }
-
-.c3-layout-drawing-stage { grid-area: stage; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px 16px 6px; }
-.c3-layout-drawing-sidebar { position: absolute; inset: 8px auto auto 12px; }
-.c3-layout-drawing-tile { display: grid; flex: none; width: 100%; overflow: hidden; border: 2px solid var(--frame); border-radius: var(--c3-surface-radius); background: var(--stage); box-shadow: var(--control-shadow); }
-/* Minimal's picture is as wide as the stage's height allows above the couch. */
-.c3-layout-drawing[data-layout="minimal"][data-form="desktop"] .c3-layout-drawing-tile { width: 620px; }
-.c3-layout-drawing-screen { display: block; width: 100%; aspect-ratio: 16 / 9; }
-.c3-layout-drawing-source { display: flex; align-items: center; gap: 6px; height: 40px; padding-inline: 10px 4px; background: var(--wall); }
-.c3-layout-drawing-source > small { flex: none; }
-.c3-layout-drawing-source-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; color: var(--muted); }
-.c3-layout-drawing-count { margin-inline-end: 4px; color: var(--ink); font-weight: var(--type-weight-strong); }
-
-.c3-layout-drawing-couch { display: grid; flex: none; width: 216px; }
-.c3-layout-drawing-couch > svg { grid-area: 1 / 1; display: block; width: 100%; height: auto; margin-block-start: 30px; }
-.c3-layout-drawing-seats { grid-area: 1 / 1; display: flex; justify-content: center; }
-.c3-layout-drawing-seats > .lr-pawn { width: 56px; min-width: 0; }
-.c3-layout-drawing-seats .lr-pawn > .lr-person { width: 36px; height: 42px; }
-
-.c3-layout-drawing-chat { grid-area: chat; display: flex; flex-direction: column; gap: 16px; padding: 18px 14px 14px; background: var(--surface-room-aside); border-inline-start: 1px solid var(--line); }
-.c3-layout-drawing-messages { display: grid; align-content: start; gap: 18px; }
-/* The sample lines read a size up, as a picture's words must at its scale. */
-.c3-layout-drawing-message { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; font-size: 18px; line-height: 26px; }
-.c3-layout-drawing-author { display: flex; align-items: baseline; gap: 8px; }
-.c3-layout-drawing-author > strong { font-size: 18px; }
-.c3-layout-drawing-composer { display: flex; align-items: center; gap: 12px; height: 50px; margin-block-start: auto; padding-inline: 14px; border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--surface-room); color: var(--muted); }
-.c3-layout-drawing-composer > span { flex: 1; }
-
-.c3-layout-drawing-bar { grid-area: bar; display: flex; align-items: center; gap: 10px; padding-inline: 16px; border-block-start: 1px solid var(--line); }
-.c3-layout-drawing-bar > .c3-layout-drawing-identity { flex: 1 1 0; }
-.c3-layout-drawing-bar > .c3-layout-drawing-identity > .lr-btn { margin-inline-start: 0; }
-/* Minimal's room controls sit in the middle of its bar, as the room's own bar centres them. */
-.c3-layout-drawing[data-form="desktop"] .c3-layout-drawing-bar::after { content: ""; flex: 1 1 0; }
-
-/* Phone: the same parts in the phone's own order, portrait; the bar keeps its icons and drops their words. */
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-head { gap: 2px; padding-inline: 4px; }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-head > strong { margin-inline: 4px 6px; }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-stage { justify-content: center; gap: 10px; padding: 0 0 8px; }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-tile { border-width: 0 0 2px; border-radius: 0 0 var(--c3-surface-radius) var(--c3-surface-radius); }
-.c3-layout-drawing[data-layout="full"][data-form="phone"] .c3-layout-drawing-stage { justify-content: start; }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-chat { flex: 1; align-self: stretch; padding: 4px 14px 0; border: 0; background: none; }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-bar { gap: 6px; padding-inline: 6px; background: var(--surface-frame); }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-bar > .lr-btn.is-danger { margin-inline-end: auto; }
-.c3-layout-drawing[data-form="phone"] .c3-layout-drawing-message:nth-child(3) { display: none; }
+/* Phone: the same parts in the phone's own order, portrait. */
+.c3-shell[data-sidebars="phone"] .c3-layout-options { --mini-height: calc((100cqi - var(--gap)) * .7); }
+[data-sidebars="phone"] .c3-layout-mini-top > .lr-brand-mark { display: none; }
+[data-sidebars="phone"] .c3-layout-mini .c3-layout-mini-toggle { display: block; }
+[data-sidebars="phone"] .c3-layout-mini-title { width: 18em; }
+[data-sidebars="phone"] .c3-layout-mini-rail { display: none; }
+[data-sidebars="phone"] .c3-layout-mini > .c3-layout-mini-bar { display: flex; justify-content: flex-start; padding-inline: 3em; }
+[data-sidebars="phone"] .c3-layout-mini-bar > .c3-layout-mini-self { display: none; }
+[data-sidebars="phone"] .c3-layout-mini-bar > i:last-child { margin-inline-start: auto; }
+[data-sidebars="phone"] .c3-layout-mini > .c3-layout-mini-tv { width: 100%; aspect-ratio: 16 / 9; border-radius: 0 0 2.4em 2.4em; padding-block-start: 0; }
+[data-sidebars="phone"] .c3-layout-mini[data-layout="full"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 9em auto minmax(0, 1fr) auto 10em;
+  grid-template-areas: "top" "tv" "chat" "couch" "bar";
+}
+[data-sidebars="phone"] .c3-layout-mini[data-layout="full"] > .c3-layout-mini-chat { border: 0; gap: 4em; padding: 5em 4em 3em; }
+[data-sidebars="phone"] .c3-layout-mini[data-layout="full"] > .c3-layout-mini-chat > :is(.c3-layout-mini-message:nth-child(3), .c3-layout-mini-composer) { display: none; }
+[data-sidebars="phone"] .c3-layout-mini[data-layout="minimal"] { grid-template-rows: 9em minmax(0, 1fr) auto 10em; }
+[data-sidebars="phone"] .c3-layout-mini > .c3-layout-mini-couch { width: 38em; margin-block: 1em; }

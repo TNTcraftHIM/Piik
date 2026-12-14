@@ -345,9 +345,10 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-Rooms keeps both layout previews available. It offers a return to the last
-accessible room, room creation when allowed, and one place to enter a code
-for this channel or paste an invitation link. A link to another channel
+The overview keeps both layout miniatures available. Full shows the last
+room the member entered if it remains accessible. Minimal puts Start sharing
+in the television when sharing is available. Both accept an invitation code
+for this channel or a pasted invitation link. A link to another channel
 names its destination before the switch. The room list remains available in
 the sidebar. Inside a room the header offers **Invite friends**. The launcher
 sidebar owns saved addresses and App permissions.
@@ -861,15 +862,15 @@ Participant characters leave room for that distinctive presence.
 The browser favicons derive from [public/favicon.svg](../../public/favicon.svg),
 and the opaque App badge and touch icon derive from
 [cmd/piik-app/piik-icon.svg](../../cmd/piik-app/piik-icon.svg).
-Both share Piika's fixed cobalt television outline over a softly lit
-white-to-ice screen, bright gold four-point sparkle, antenna, feet and wink in
-the proportions of `BrandMark`, unchanged across system themes.
-The browser favicon omits the outer tile so the transparent-background mascot
-fills the tab viewport and keeps its face legible at 16 px while the solid
-white-to-ice screen holds contrast on both light and dark browser tabs.
-The App badge keeps the snow-white porcelain squircle tile with a subtle cool
-contact rim required by desktop packages and `apple-touch-icon.png`, with
-optical padding around the television.
+Both share Piika's cobalt television outline, bright gold four-point sparkle,
+antenna, feet and wink in the proportions of `BrandMark`.
+The browser favicon leaves both its outer canvas and screen interior transparent
+so Piika fills the tab viewport and keeps its face legible at 16 px; in dark
+browser schemes (`prefers-color-scheme: dark`), `favicon.svg` lifts its cobalt
+stroke to luminous sky-cobalt so the unboxed linework stays crisp on dark tabs.
+The App badge keeps the fixed snow-white porcelain squircle tile, cool contact
+rim and softly lit white-to-ice screen required by desktop packages and
+`apple-touch-icon.png`, with optical padding around the television.
 At 16–24 px, the outline and open eye (and the App badge's contact rim) are
 strengthened, and the decorative sparkle is omitted. The antenna, feet and wink
 stay at every size.
