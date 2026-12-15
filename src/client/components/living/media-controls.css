@@ -1,5 +1,7 @@
-/* Shared toolbar surface and button treatment; consumers own layout and media. */
+/* Shared toolbar surface and button treatment; consumers own layout and media. Player controls are round, as a
+   remote's buttons are. */
 .lr-media-toolbar {
+  --button-radius: 999px;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
   width: fit-content; max-width: 100%; margin: 0 auto; padding: 6px; color: var(--ink);
   background: var(--surface-glaze) var(--paper); border: 1px solid var(--control-edge);

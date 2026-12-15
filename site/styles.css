@@ -58,7 +58,8 @@ h1 { font-size: clamp(49px, 5.7vw, 76px); line-height: 1.06; margin-block: 22px 
 .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px 24px; }
 .text-link { display: inline-block; padding-block: 12px; color: var(--action-text); font-size: 14px; font-weight: 650; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--action-text) 45%, transparent); text-underline-offset: 4px; transition: color var(--motion-feedback) ease, text-decoration-color var(--motion-feedback) ease; }
 .text-link:is(:hover, :focus-visible) { color: var(--action-text); text-decoration-color: currentColor; text-decoration-thickness: 2px; }
-.button { display: inline-flex; gap: 10px; height: auto; min-height: 52px; padding: 12px 22px; font-size: 14px; font-weight: 700; }
+/* A call to action is the standout action of its section, a capsule. */
+.button { --button-radius: 999px; display: inline-flex; gap: 10px; height: auto; min-height: 52px; padding: 12px 22px; font-size: 14px; font-weight: 700; }
 .button svg { width: 22px; height: 22px; }
 .hero-note { color: var(--muted); font-size: 12px; line-height: 1.7; margin-top: 18px; }
 .film-actions { display:flex; align-items:center; flex-wrap:wrap; gap:0 20px; margin-top:18px; }

@@ -73,7 +73,8 @@
   display: flex;
   align-items: center;
 }
-.c3-voice-room-actions { gap: 8px; }
+/* Call controls are round, as a phone's buttons are. */
+.c3-voice-room-actions { --button-radius: 999px; gap: 8px; }
 .c3-voice-shared-tools {
   gap: 4px;
 }

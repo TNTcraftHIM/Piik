@@ -13,6 +13,8 @@
   --control-label-line: var(--type-label-line);
   --control-label-size: var(--type-label-size);
   --control-border-width: 2px;
+  /* A key's corners: the radius of the fields and row highlights it sits among. */
+  --control-radius: 12px;
   --control-hover-transform: translateY(-1px);
   --control-press-transform: translateY(1px);
   --control-motion: transform var(--motion-control) var(--spring);
@@ -28,7 +30,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   min-width: var(--button-size, var(--control-size)); height: var(--button-size, var(--control-size));
   padding: 0 var(--button-padding, 14px);
   border: var(--control-border-width) solid var(--control-edge);
-  border-radius: 999px;
+  border-radius: var(--button-radius, var(--control-radius));
   background: var(--paper);
   color: var(--ink);
   font-size: var(--control-label-size);
@@ -55,6 +57,11 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn > .lr-glyph { width: var(--button-icon-size, var(--control-icon-size)); height: var(--button-icon-size, var(--control-icon-size)); pointer-events: none; }
 .lr-btn.is-compact { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .lr-btn.is-dense { --button-size: var(--control-dense-size); --button-padding: 8px; --button-icon-size: 16px; }
+/* A control's shape says what it is. Dismiss, return, reload and help are round; so are the call controls, the player's
+   controls and the lead action of a page, whose containers set the radius. A surface opened from them starts
+   again from the key. */
+.lr-btn.is-round { --button-radius: 999px; }
+:is([popover], dialog, .lr-floating-surface, .lr-anchored-card) { --button-radius: initial; }
 /* How far inside its box a control's glyph stands: centred in the square, or after the border and padding
    beside a caption. A quiet control that starts or ends a row lets its box reach this far past the content
    line, so the glyph stands on the line and only the hover fill and the target reach into the margin. */

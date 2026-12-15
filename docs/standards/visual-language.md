@@ -468,7 +468,7 @@ controls look different only where their roles differ:
 
 | Property | Answers | Assignment |
 | --- | --- | --- |
-| Shape | What it is | An action is a pill at every emphasis, and an icon action is its circle. Whatever holds a choice or a value uses the inset radius: fields, selectors, tracks, chips, tiles, source cards and navigation rows. Joined actions keep round outer ends and straight joints, side by side or stacked. A part embedded in a holder is concentric with it, and an action whose caption wraps keeps the inset radius. |
+| Shape | What it is | Toolbar tools, navigation rows, fields and dialog actions share the 12 px inset radius. A control inside a field follows its corners minus the inset. Call and playback controls, the leading actions of an empty page and icon buttons for close, back, refresh and help are round or capsule shaped. Joined controls have straight joints. A panel opened from a round control uses the panel's own shapes. |
 | Size | Where it stands | Compact (44 px) on a bar of its own and at the head and foot of a surface: sharing, commit and Cancel, Send, Close, Refresh and player controls. Dense (36 px) beside the title, heading or row it serves, and a tool beside a field takes the field's height. Parts of 28 px and 24 px sit inside a row or a field for fine pointers. Regular (52 px) is the only action of an empty page or stage. Tools that stand together share one size. |
 | Emphasis | How much it weighs | Filled for the one action a surface asks for. Tonal for a state that stays in view and for an entry that must not compete with that action. Raised on paper for a standalone secondary action that changes something, with the outlined danger treatment for removal. Quiet for tools, navigation and Cancel. An icon-only control is never raised. |
 | Edge | Pressed or filled in | Raised buttons, tracks, chips, tiles and source cards are pressed: they carry the 2 px control edge and the lower shadow. Fields and selectors are filled in or opened: they carry a 1 px edge and no shadow. |
@@ -1395,6 +1395,8 @@ phone widths, including focus and touch.
 scale a four-pixel base. [Apple's design system](https://developer.apple.com/videos/play/wwdc2025/356/)
 explains how nested corners share a centre. [Windows geometry](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/geometry)
 distinguishes the shapes of windows and flyouts from controls inside them.
+[AppKit help buttons](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/helpbutton)
+provide an example of a round, recognisable help control.
 
 Error-presentation references reviewed on 2026-12-11:
 [Microsoft error-message guidance](https://learn.microsoft.com/en-us/windows/win32/debug/error-message-guidelines)

@@ -23,29 +23,31 @@ export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
   const major = update.kind === "major-update";
   const headline = update.headline?.[chineseOrEnglish(lang) === "zh" ? "zh-CN" : "en"];
   const label = `${t(labels[update.kind])} ${update.version}`;
-  const caption = major || update.kind === "update-available" ? t("client.update.download", { version: update.version }) : label;
+  const caption = t("client.update.download", { version: update.version });
+  const title = headline && (major || update.kind === "update-available") ? headline.title : label;
   return <><div className="lr-client-release">
-    {major && <p id={warningId} className="lr-client-release-warning">
-      {t("client.update.majorHint", { major: String(majorVersion(update.version)) })}
-    </p>}
-    {headline && <div className="lr-client-release-headline">
-      <strong>{headline.title}</strong>
-      {headline.description && <p>{headline.description}</p>}
-    </div>}
+    <div className="lr-client-release-headline">
+      <strong>{title}</strong>
+      {major && <p id={warningId} className="lr-client-release-warning">
+        {t("client.update.majorHint", { major: String(majorVersion(update.version)) })}
+      </p>}
+      {headline?.description && <p>{headline.description}</p>}
+    </div>
     <div className="lr-client-release-actions">
       <Btn icon="book" title="client.update.notes" cap="client.update.notes" size="compact" quiet
         onClick={() => setViewedRelease(update)} />
-      <a className="lr-btn lr-client-update" href={update.url} target="_blank" rel="noopener noreferrer"
-        aria-label={label} aria-describedby={major ? warningId : undefined}>
-        <Glyph name={major ? "alert" : "arrowUp"} size={17} />
-        <span>{caption}</span>
-      </a>
+      <div className="lr-client-release-downloads">
+        <a className="lr-btn is-compact lr-client-update" href={update.url} target="_blank" rel="noopener noreferrer"
+          aria-describedby={major ? warningId : undefined}>
+          <Glyph name={major ? "alert" : "arrowDown"} size={18} />
+          <span>{caption}</span>
+        </a>
+        <a className="lr-client-release-mirror" href="https://atomgit.com/TNTcraftHIM/Piik/releases"
+          target="_blank" rel="noopener noreferrer">
+          {t("client.update.downloads")}<span aria-hidden="true"> ↗</span>
+        </a>
+      </div>
     </div>
-    <a className="lr-client-release-mirror" href="https://atomgit.com/TNTcraftHIM/Piik/releases"
-      target="_blank" rel="noopener noreferrer" aria-label={t("client.update.downloads")}>
-      {t("client.update.downloads")}
-      <span aria-hidden="true"> ↗</span>
-    </a>
   </div>
     {viewedRelease && <AppReleaseNotes update={viewedRelease} onClose={() => setViewedRelease(null)} />}
   </>;

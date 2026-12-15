@@ -95,7 +95,9 @@
 .c3-message-date + .c3-message { margin-top: 12px; }
 .c3-composer { display: flex; flex-direction: column; gap: 8px; flex: none; }
 .c3-compose-input { display: flex; align-items: center; gap: 2px; width: 100%; min-width: 0;
-  padding: 3px 6px 3px 2px; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--surface-room); }
+  padding: 3px 6px 3px 2px; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--surface-room);
+  /* Its controls are concentric with it: its radius less its edge and padding. */
+  --button-radius: calc(var(--c3-inset-radius) - 4px); }
 .c3-compose-reply { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .c3-compose-reply > span:first-child { flex: 1; min-width: 0; }
 .c3-compose-reply > .lr-comic-tip-wrap { flex: none; }

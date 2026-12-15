@@ -134,13 +134,15 @@ export function Btn({
   const softDisabled = Boolean(wrapped && disabled);
   // A control whose popover, menu or dialog is open reads as on until that surface closes.
   const activeTone = tone ?? (pressed || expanded && (popoverTarget !== undefined || hasPopup !== undefined) ? "on" : undefined);
+  // Dismiss, return, reload and help are round; other controls take the shape their container gives them.
+  const round = icon === "arrowLeft" || !cap && (icon === "x" || icon === "refresh" || icon === "help");
   const button = (
     <button
       id={id}
       autoFocus={autoFocus}
       type={type}
       form={form}
-      className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
+      className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${round ? " is-round" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
       aria-label={label}
       disabled={disabled && !softDisabled}
       aria-disabled={softDisabled || undefined}
@@ -361,7 +363,7 @@ export function RangeSlider({ min, max, step, value, className, style, ...props 
 export function HelpButton({ label, text }: { label: string; text: string }) {
   const { t } = useCopy();
   return <Tooltip toggleOnClick text={text} place="below">
-    <button type="button" className="lr-btn is-dense is-quiet" aria-label={label + " / " + t("help.title")}>
+    <button type="button" className="lr-btn is-dense is-quiet is-round" aria-label={label + " / " + t("help.title")}>
       <Glyph name="help" size={16} />
     </button>
   </Tooltip>;
