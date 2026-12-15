@@ -19,7 +19,7 @@ export function RoomInviteCode({ channel, roomId, requirePassword }: {
   }, [roomId, requirePassword]);
   return <InvitationValue className="c3-room-code" label={t("invite.room.code")} glyph="door" value={code}
     text={code && `${code.slice(0, 3)} ${code.slice(3)}`} copyLabel={t("invite.room.copyCode")}>
-    <p>{t(requirePassword ? "invite.room.codePasswordNote" : "invite.room.codeNote")}</p>
-    <ChannelSettingsError error={error} />
+    {error ? <ChannelSettingsError error={error} />
+      : <p>{t(requirePassword ? "invite.room.codePasswordNote" : "invite.room.codeNote")}</p>}
   </InvitationValue>;
 }

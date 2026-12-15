@@ -120,7 +120,7 @@ Muting room voice doesn't mute a picture. Stopping a share ends its source sound
 
 ## Keep the room beside a picture or game
 
-To keep chat and voice within reach, select **Pop out room** in the room toolbar. The room moves into a small window that stays on top. Closing that window returns its controls and your draft to the page.
+To keep chat and voice within reach, select **Pop out room** beside the room name. The room moves into a small window that stays on top. Closing that window returns its controls and your draft to the page.
 
 **Note:** Keep the original page open. In a browser that doesn't offer a separate window, **Room panel** opens a movable panel inside the page instead.
 
@@ -185,7 +185,7 @@ Their access and activities in this room end. For invitation options, see [Invit
 <details>
 <summary>Replace a room invitation</summary>
 
-In the invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old invitation links stop working, and in a room without a password the room code changes too. People already admitted keep their access.
+In the invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old password-free invitations stop working. If the room has no password, the room code changes too. People already admitted keep their access.
 
 For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
 

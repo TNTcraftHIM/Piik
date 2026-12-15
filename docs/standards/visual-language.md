@@ -369,12 +369,12 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-The overview shows two landscape miniatures side by side at every width.
-Keep both targets in place. Hover and focus animate the picture inside
-the preview. Selecting a layout can slide the room list along its edge.
-Reserve one space for either description. On desktop, point back to the
-top-left menu for later changes. Place the two choices beside the room
-entry when the workspace is short and wide enough for both columns.
+Keep the room entry above the layout choice in one column. When space
+allows, show the two landscape previews side by side and keep both targets
+in place. Hover and focus animate the picture inside each preview. In short
+windows the options share a row with the heading. Reserve one space for
+either description. On larger desktops, point back to the top-left menu for
+later changes. Selecting a layout can slide the room list along its edge.
 Full shows the last room the member entered if it remains accessible. A first visit offers room
 creation when the member can create a room and has none of their own. Minimal
 puts **Start sharing** in the television when sharing is available.
