@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_ROOM_LAYOUT, type RoomLayout } from "../lib/room-preferences";
 import { ChannelRoomPage } from "./ChannelPage";
 import { appSessionId, queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
@@ -24,7 +24,10 @@ const pictureSamples = [
   ["playing", "播放中", "Playing"], ["requesting", "请求画面", "Requesting"],
   ["no-route", "等待线路", "Waiting for a route"], ["connecting", "连接中", "Connecting"],
   ["connected", "已连通", "Connected"], ["slow", "耗时较长", "Taking longer"], ["failed", "传输重试", "Delivery retry"],
+  ["ended", "分享已结束", "Share ended"],
 ] as const;
+/** A watched-picture sample shows that picture; a share that ended leaves its tile above a friend's share still offered. */
+const offeredPictureSamples = (picture: string) => new Set(picture === "ended" ? ["sample-screen-1"] : []);
 const sampleProgramStart = 1_700_000_000;
 const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000-000000000001","order":0,"name":"Whole film","hostname":"media.example"}, catalog: {
   sourceId: "37d9d97c-6b56-46d1-b337-f6c2aaa5f24f", tracks: [
@@ -188,8 +191,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const actionFails = (name: string) => { if (query.get("fails") === name) throw new Error("request_timeout"); };
   const [streams, setStreams] = useState(new Map<string, MediaStream>());
   const [voicePlayback, setVoicePlayback] = useState(new Map<string, { volume: number; muted: boolean }>());
-  const [unwatched, setUnwatched] = useState(new Set<string>());
+  const [unwatched, setUnwatched] = useState(() => offeredPictureSamples(picture));
   const [stopped, setStopped] = useState(new Set<string>());
+  // picture=ended: the sharer stops after the stage has shown the watched share, as a share that ends does.
+  useLayoutEffect(() => {
+    if (picture === "ended" && !stopped.has(samplePictureId)) setStopped(previous => new Set(previous).add(samplePictureId));
+  }, [picture, stopped]);
   const [mixed, setMixed] = useState(false);
   const [directLimits, setDirectLimits] = useState<Record<string, number | null>>({});
   const [titles, setTitles] = useState<Record<string, string | null>>({});
@@ -806,7 +813,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
               onClick={() => {
                 setPicture(mode); setSelected("friday"); setRoomCount(Math.max(1, roomCount)); setHostOffline(false);
                 setRemovedRooms(previous => { const next = new Set(previous); next.delete("friday"); return next; });
-                setCount(1); setStartedScreens([]); setStopped(new Set()); setUnwatched(new Set());
+                const offered = offeredPictureSamples(mode);
+                setCount(1 + offered.size); setStartedScreens([]); setStopped(new Set()); setUnwatched(offered);
               }}>{zh ? chinese : english}</Chip>)}
             {hasSamplePeer && <label>{zh ? "直接相连的端点" : "Immediate peer"} <select className="lr-select" value={picturePeer} onChange={event => setPicturePeer(event.target.value)}>
               <option value="sharer">{zh ? "分享者" : "Sharer"}</option>
