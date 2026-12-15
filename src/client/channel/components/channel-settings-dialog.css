@@ -104,9 +104,6 @@
    at its own width. */
 .c3-setting-row:not(.c3-setting-wide) { display: flex; flex-wrap: wrap; justify-content: space-between; }
 .c3-setting-row:not(.c3-setting-wide) > :first-child { flex: 999 1 0; min-inline-size: 50%; }
-/* Keep all three App preferences stacked, including when only the theme needs a full line. */
-.lr-app-settings > .c3-setting-row > :first-child { flex-basis: 100%; }
-.lr-app-settings > .c3-setting-row > .lr-select { flex: none; width: fit-content; max-width: 100%; }
 /* On a narrow window every selector stacks under its name, so the rows of a page share one shape. */
 @media (max-width: 520px) { .c3-setting-row:not(.c3-setting-wide) > :first-child { flex-basis: 100%; } }
 .c3-setting-row :is(h3, .c3-setting-name),

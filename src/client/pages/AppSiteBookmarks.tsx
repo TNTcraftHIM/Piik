@@ -253,7 +253,10 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div>
         {!addressOrigin && appSettings}
       </section>}
-    {render && management && directory()}
+    {render && management && (bookmarks ? directory() :
+      <ChannelSettingsDialog sheet dismissOnBackdrop title={t("client.sites.manage")} onClose={() => setManagement(undefined)}>
+        <div className="c3-settings-panels">{editor()}</div>
+      </ChannelSettingsDialog>)}
     {pending && <ChannelSettingsDialog compact alert describedBy={!opening ? `${originId} ${promptId}` : originId}
       title={t(returning ? "client.bookmarks.returnLauncher" : "client.bookmarks.switchTitle")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{returning ? activeSite : pending.origin}</strong>
