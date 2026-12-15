@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
@@ -36,8 +36,15 @@ export function ObsState({ input }: { input: NativeExternalInput }) {
 }
 
 /** The steps in OBS, in order. The values OBS asks for stand in the step that uses them, once Piik has made them. */
-export function ObsSteps({ input }: { input?: NativeExternalInput }) {
+export function ObsSteps({ input, onLive }: { input?: NativeExternalInput; onLive?(): void }) {
   const { t } = useCopy();
+  // Only a transition witnessed by the visible OBS page can dismiss the picker.
+  const live = input?.state === "live" && !externalInputError(input);
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (live && !wasLive.current) onLive?.();
+    wasLive.current = live;
+  }, [live, onLive]);
   return <ol className="c3-obs-steps">
     <li><span>{t("screen.obsStepService")}</span></li>
     <li><span>{t("screen.obsStepFields")}</span>

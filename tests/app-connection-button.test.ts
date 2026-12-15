@@ -505,11 +505,12 @@ describe("Native sharing capabilities", () => {
     const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 3, publishedCount: 2, compact: true, children: null,
     }));
-    expect(html).toContain('aria-label="Sharing controls · 2 shares"');
-    expect(html).not.toContain("3 shares");
+    expect(html).toContain('aria-label="Sharing controls · Shares: 2"');
+    expect(html).not.toContain("Shares: 3");
     const single = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 1, publishedCount: 1, compact: true, children: "Current share",
     }));
+    expect(single).toContain('aria-label="Sharing controls · Shares: 1"');
     expect(single).toContain('popover="auto"');
     expect(single).toContain('class="c3-share-list-trigger"');
   });

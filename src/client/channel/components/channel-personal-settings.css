@@ -4,7 +4,7 @@
 .c3-personal-settings-panels > div[data-page] > section { display: grid; gap: 12px; padding-block: 24px; }
 .c3-personal-settings-panels > div[data-page] > section + section { border-block-start: 1px solid var(--line); }
 .c3-personal-settings-panels > div[data-page] > :first-child { padding-block-start: 8px; }
-.c3-personal-setting-list { display: grid; container-type: inline-size; }
+.c3-personal-setting-list { display: grid; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 /* The desktop sheet can be narrower than the phone layout. */
 @container (max-width: 360px) {
   .c3-personal-setting-list > .c3-setting-row:not(.c3-setting-wide) > :first-child { flex-basis: 100%; }

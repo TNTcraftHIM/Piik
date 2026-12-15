@@ -309,11 +309,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   };
   const cancelExternal = () => { if (actionTarget) void channel.cancelExternalScreen(roomId, actionTarget).catch(() => {}); };
   const externalLive = externalInput?.state === "live";
-  const wasLive = useRef(externalLive);
-  useEffect(() => {
-    if (open && externalLive && !wasLive.current) closePicker();
-    wasLive.current = externalLive;
-  }, [open, externalLive, closePicker]);
   const inlineActions = useRef<HTMLSpanElement>(null), panelActions = useRef<HTMLDivElement>(null);
   const [actionsHost, setActionsHost] = useState<HTMLSpanElement | null>(null);
   const hasPublicationActions = !!publicationActions;
@@ -531,7 +526,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         onCamera={deviceId => start(() => startScreen(roomId, actionTarget, "camera", deviceId), undefined, t("host.device.camera"))}
         external={channel.externalScreenInputAvailable ? {
           steps: <>{externalConnect.error ? <ChannelSettingsError error={externalConnect.error} fallback="channel.error.externalInputFailed" />
-            : externalInput && externalInputFailed && <ObsState input={externalInput} />}<ObsSteps input={externalInput} /></>,
+            : externalInput && externalInputFailed && <ObsState input={externalInput} />}<ObsSteps key={externalInput?.publicationId} input={externalInput} onLive={closePicker} /></>,
           status: externalInput ? <span className="c3-obs-status" data-tone={externalInputFailed ? "failed" : externalLive ? "live" : "busy"}>
             {t(externalInputFailed ? "screen.obsFailed" : obsStateLabel(externalInput))}</span> : t("host.sourcePicker.externalHint"),
           action: externalInput ? !externalLive && <ChannelAction icon="stop" danger quiet label={t("screen.obsCancel")} busy={externalBusy} onClick={cancelExternal} />

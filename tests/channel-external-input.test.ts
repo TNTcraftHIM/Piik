@@ -2,9 +2,10 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelApp } from "../src/client/channel/app-link";
 import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
-import { createElement, type ReactNode } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ObsConnection } from "../src/client/channel/components/ChannelExternalInput";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { ObsConnection, ObsSteps } from "../src/client/channel/components/ChannelExternalInput";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { setCopy, t } from "../src/client/ui/copy";
 
@@ -29,6 +30,28 @@ class Socket {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
+
+test("a late OBS start cannot close a different tab or a reopened picker", async () => {
+  const { root } = mountReactDOM();
+  const onLive = vi.fn();
+  const show = (state: "waiting" | "live" | null, key = "share") => act(async () => {
+    root.render(state ? createElement(ObsSteps, { key, onLive,
+      input: { endpoint: "http://127.0.0.1/obs", token: "test", state } }) : null);
+  });
+  try {
+    await show("waiting");
+    await show(null);
+    await show("live");
+    await show("waiting");
+    await show("live", "other");
+    expect(onLive).not.toHaveBeenCalled();
+    await show("waiting");
+    await show("live");
+    await show("live");
+    expect(onLive).toHaveBeenCalledOnce();
+  } finally { await act(async () => root.unmount()); }
+});
+
 async function setup() {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
