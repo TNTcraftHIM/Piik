@@ -46,14 +46,7 @@ export async function prepareCloudflared(root, { android = false } = {}) {
   run('git', ['apply', '--unidiff-zero', `--directory=${join('build', directory, 'overlay').replaceAll('\\', '/')}`,
     join(adapter, 'edge-fallback.patch'), join(adapter, 'quick-throttle.patch')]);
   const overlay = join(cache, 'overlay.json');
-  const entry = join('cmd', 'cloudflared', 'main.go');
-  const main = readFileSync(join(source, entry), 'utf8');
-  if (!main.includes('func main() {')) throw new Error('Missing cloudflared entry point.');
-  writeFileSync(join(patched, entry), main.replace('func main() {', 'func main() {\n\tpiikLocalhostRun()'));
   writeFileSync(overlay, JSON.stringify({ Replace: {
-    [join(source, entry)]: join(patched, entry),
-    [join(source, 'cmd', 'cloudflared', 'piik_localhost_run.go')]: join(adapter, 'localhost_run.go'),
-    [join(source, 'cmd', 'cloudflared', 'piik_localhost_run_test.go')]: join(adapter, 'localhost_run_test.go'),
     ...(android && { [join(source, 'cmd', 'cloudflared', 'piik_android_dns.go')]: join(adapter, 'android_dns.go') }),
     ...replace,
     [join(source, quick, 'piik_quick_throttle_test.go')]: join(adapter, 'quick_throttle_test.go'),
@@ -63,7 +56,7 @@ export async function prepareCloudflared(root, { android = false } = {}) {
     cwd: root, encoding: 'utf8', windowsHide: true,
   }).trim().split(/\r?\n/);
   run('go', ['test', '-mod=readonly', `-overlay=${overlay}`, '-tags=piik_cloudflared', '-count=1',
-    '-run=^TestPiik(ExhaustedQuicHandshakeFallsBack|QuickTunnelThrottle|LocalhostRun)$', './supervisor', './cmd/cloudflared/tunnel', './cmd/cloudflared'],
+    '-run=^TestPiik(ExhaustedQuicHandshakeFallsBack|QuickTunnelThrottle)$', './supervisor', './cmd/cloudflared/tunnel'],
     { cwd: source, env: { ...process.env, GOOS: hostOS, GOARCH: hostArch, CGO_ENABLED: '0', GOWORK: 'off' } });
   return { source, cache, overlay };
 }

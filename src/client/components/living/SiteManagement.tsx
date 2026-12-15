@@ -3,7 +3,7 @@ import { DisclosureSummary, BackButton, Btn, Pill, SwitchItem } from "./primitiv
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
-import { completeSiteAddress, isTemporarySiteAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
+import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow } from "./SiteRow";
@@ -73,7 +73,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   const [bookmarkError, setBookmarkError] = useState<CopyKey>();
   const busy = ownerBusy || pending !== undefined;
   const draftURL = detail ? siteEntryURL(detail.draft.origin) : null;
-  const temporary = isTemporarySiteAddress(draftURL);
+  const temporary = isQuickTunnelAddress(draftURL);
   // A link to the running site's address can be visited while a bookmark draft is open.
   const selected = addressEntry?.origin ?? detail?.origin;
   const selectedBookmark = bookmarks.find(site => site.origin === selected);

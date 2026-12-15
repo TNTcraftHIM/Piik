@@ -5,7 +5,7 @@ import { SiteStartControls } from "../src/client/components/living/LauncherForm"
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { launcherReturn } from "../src/client/native/activation";
 import { clientLaunchURL } from "../src/client/lib/app-launch";
-import { isTemporarySiteAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
+import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -221,17 +221,11 @@ it("renders the complete App entry for the existing room before any click", () =
 });
 
 it("selects only an HTTP(S) origin for explicit approval, including pasted full URLs", () => {
-  for (const host of ["friendly-site.trycloudflare.com", "friendly-site.app.lhr.life", "a.app.lhr.life", "x".repeat(63) + ".app.lhr.life"]) {
-    const invitation = siteEntryURL("https://" + host + "/r/1234#invite");
-    expect(isTemporarySiteAddress(invitation)).toBe(true);
-    expect(siteEntryError("site_unavailable", invitation)).toBe("client.bookmarks.temporaryUnavailable");
-  }
-  for (const stable of [
-    "piik.example", "trycloudflare.com", "nested.site.trycloudflare.com", "site.trycloudflare.com.example", "site.trycloudflare.com:8443",
-    "app.lhr.life", "nested.site.app.lhr.life", "site.app.lhr.life.example", "site.app.lhr.life:8443",
-    "http://site.app.lhr.life", "-site.app.lhr.life", "site-.app.lhr.life", "x".repeat(64) + ".app.lhr.life",
-  ]) {
-    expect(isTemporarySiteAddress(siteEntryURL(stable))).toBe(false);
+  const invitation = siteEntryURL("https://friendly-site.trycloudflare.com/r/1234#invite");
+  expect(isQuickTunnelAddress(invitation)).toBe(true);
+  expect(siteEntryError("site_unavailable", invitation)).toBe("client.bookmarks.temporaryUnavailable");
+  for (const stable of ["piik.example", "trycloudflare.com", "nested.site.trycloudflare.com", "site.trycloudflare.com.example", "site.trycloudflare.com:8443"]) {
+    expect(isQuickTunnelAddress(siteEntryURL(stable))).toBe(false);
   }
   expect(siteEntryURL(" PIIK.example:443 ")?.origin).toBe("https://piik.example");
   expect(siteEntryURL("https://piik.example/r/1234?lang=en#v=private-invitation")?.origin).toBe("https://piik.example");

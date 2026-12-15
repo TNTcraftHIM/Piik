@@ -87,7 +87,7 @@ separate from foreground activity.
 
 ## Public Invitation Startup
 
-The App starts cloudflared Quick Tunnel by default for a public invitation
+The App starts cloudflared Quick Tunnel for a public invitation
 ([`app_tunnel.rs`](../../crates/server/src/app_tunnel.rs)). The
 upstream source below was reviewed at cloudflared 2026.8.3.
 
@@ -132,8 +132,8 @@ entry is available to copy as soon as cloudflared assigns a valid origin and
 registers a connection. Registration alone cannot establish reachability
 from a friend's network.
 
-Before publication the App retries Quick Tunnel until success, cancellation
-or a manual provider switch. Address management shows the attempt and
+Before publication the App retries Quick Tunnel until success or
+cancellation. Address management shows the attempt and
 remaining wait. A missing or inaccessible helper requires local repair.
 Every child restart starts a new allocation, including after an address was
 allocated but edge registration failed. Ordinary acquisition failures use
@@ -142,16 +142,14 @@ the randomized exponential backoff from Cloudflare's own
 The intervals are 5–10, 10–20, 20–40, then 30–60 seconds.
 For HTTP 429 the packaged helper reports the provider's
 [Retry-After](https://www.rfc-editor.org/rfc/rfc6585#section-4) when present.
-For 429s without an indicated wait, the first three pauses are one second
-each, as in the 2.9 launcher. Further consecutive refusals use 2–4, 4–8
-and progressively longer intervals up to 120–240 seconds. Manual retry
-becomes available at the automatic deadline or after 60 seconds, whichever
-comes first. A provider wait replaces the estimate for both actions. The App
-adds up to one second of jitter to the automatic retry only. Changing failure
-classes restarts the sequence.
-Ordinary failures allow immediate manual retry. A click can advance only
-a pending retry. The same profile retains the remaining rate limit wait
-across stops and restarts.
+The initial sequence covers four attempts, including the first request.
+After each of the first three 429s the App waits one second before starting
+the next attempt, even when the response includes `Retry-After`. Each child
+exits before its successor starts. From the fourth consecutive 429 onward,
+the longer of the provider delay and the App’s bounded exponential backoff
+determines the automatic retry time. The same profile retains the remaining
+extended wait across cancellation, reopening and restart. Success resets the
+sequence. Ordinary failures allow immediate manual retry.
 
 cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)
@@ -171,7 +169,7 @@ Operator-managed tunnels belong with self-hosted Sites.
 
 | Candidate | Relevant capability | Cost to Piik's account-free invitation |
 | --- | --- | --- |
-| [localhost.run](https://localhost.run/docs/forever-free/) | Account-free HTTPS/SSH; the probe below passes Piik HTTP and signaling, including an in-process client. | Free domains rotate and are speed-limited. Anonymous reconnection changed the URL; the cold page load was slow. |
+| [localhost.run](https://localhost.run/docs/forever-free/) | An account-free HTTPS/SSH probe carried Piik HTTP and signaling. | Free domains rotate and share bandwidth. Later cold loads failed, including with OpenSSH. |
 | [Pinggy](https://pinggy.io/) | Account-free temporary tunnels and several global regions. | Free tunnels expire after 60 minutes and show a [browser screening page](https://pinggy.io/docs/http_tunnels/screening/). Paid service changes that boundary. |
 | [ngrok](https://ngrok.com/docs/pricing-limits/free-plan-limits) | Account-bound domains; free endpoints have no session timeout. | Account/token setup, usage quotas and a browser interstitial prevent a transparent free replacement. |
 | [cpolar](https://www.cpolar.com/docs) | HTTP(S), WebSocket and selectable mainland/Hong Kong regions. | Requires account/token setup; free addresses may change within 24 hours. Region choice is not proof of access from every ISP. |
@@ -188,13 +186,7 @@ and another retry cannot repair an unreachable edge. Cloudflare's
 [China Network](https://developers.cloudflare.com/china-network/) is a separate
 Enterprise subscription, not a Quick Tunnel region switch.
 
-After a failed request, a supporting App offers **Use localhost.run** only
-while no address is published. The host chooses whether to stop Quick Tunnel
-retries and make one request to localhost.run. The App never switches
-automatically. The new HTTPS origin serves the same local channel, rooms and
-signaling WebSocket. Existing links still point to the old origin, so the host
-must send a fresh invitation. The free service shares bandwidth and may
-rotate its address. Changing the invitation provider cannot repair blocked
+Changing the invitation provider cannot repair blocked
 STUN or UDP. See [NAT research](./nat-traversal.md) for STUN redundancy.
 
 #### localhost.run Probe
@@ -215,8 +207,13 @@ Ed25519 key was refused, so account-free address retention is not established.
 The [provider FAQ](https://localhost.run/docs/faq/) documents free-name rotation
 after a few hours. One cold Piik load took 18.4 seconds to DOMContentLoaded, its
 592 kB main script 17.1 seconds. Reachable TCP port 22 here does not establish
-mainland ISP coverage. Address turnover and page-load cost favor keeping
-this a manual fallback.
+mainland ISP coverage.
+
+In a later local test, a guest opening the public invitation in a fresh
+browser received HTTP 502 and could not load the channel. The OpenSSH
+comparison also failed to complete a cold load. The App therefore does
+not offer localhost.run in this release. Reconsider it after repeated cold
+loads, room entry and signaling recovery succeed across independent networks.
 
 ## 3.0 App Update Delivery
 

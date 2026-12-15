@@ -1468,7 +1468,7 @@ async fn save_bookmark(
     };
     let previous = saved(&registry)?;
     if previous.as_ref().is_none_or(|entry| entry.origin != origin) {
-        if tunnel::quick_tunnel_origin(&origin).is_some() || tunnel::alternative_origin(&origin) {
+        if tunnel::quick_tunnel_origin(&origin).is_some() {
             return Err(invalid_request("temporary_bookmark"));
         }
         drop(registry);
@@ -4485,7 +4485,6 @@ mod lifecycle_tests {
         );
         for origin in [
             "https://temporary-site.trycloudflare.com",
-            "https://temporary-site.app.lhr.life",
             "https://friend.example/#invite=secret",
             "https://user:secret@friend.example",
             "file:///private",
