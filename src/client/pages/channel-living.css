@@ -140,6 +140,11 @@
 @container channel-living (width < 360px) {
   .c3-room-link-form [type="submit"]:not([aria-busy]) > svg { display: none; }
 }
+/* On a phone's entry the password step keeps one row, so it ends inside Join a room's place: its actions keep
+   their words and leave their marks. */
+@container home-entry (width < 400px) {
+  #c3-room-join .c3-room-link-form:has(input[type="password"]) .lr-btn:not([aria-busy]) > svg { display: none; }
+}
 .c3-room-link-form > :is([role="alert"], .c3-settings-error) {
   flex-basis: 100%;
   margin: 0;
