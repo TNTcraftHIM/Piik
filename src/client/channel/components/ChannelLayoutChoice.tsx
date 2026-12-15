@@ -1,4 +1,5 @@
 import { useId, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { BrandMark } from "../../components/living/BrandMark";
 import { Pawn, SKY, YOU } from "../../components/living/Comic";
 import { CouchShape } from "../../components/living/CouchBench";
@@ -66,7 +67,12 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
         onPointerLeave={() => setPointed(undefined)}
         onFocus={event => { if (event.currentTarget.matches(":focus-visible")) { setPointed(undefined); setFocused(layout); } }}
         onBlur={() => setFocused(undefined)}
-        onClick={() => onChange(layout)}>
+        onClick={event => {
+          // A view transition slides Full's room column in or out while the page settles beneath it.
+          const page = event.currentTarget.ownerDocument;
+          if (layout !== value && "startViewTransition" in page) page.startViewTransition(() => flushSync(() => onChange(layout)));
+          else onChange(layout);
+        }}>
         <LayoutMiniature layout={layout} />
         <span id={`${id}-${layout}`} className="c3-layout-option-label">{t(`channel.interfaceControl.${layout}`)}</span>
       </button>)}
