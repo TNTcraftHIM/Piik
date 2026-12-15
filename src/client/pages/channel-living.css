@@ -52,7 +52,9 @@
 .c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
 /* The home keeps to the overview's middle and starts at its top once it no longer fits. */
 .c3-room-home {
-  --home-join-row: calc(12px + var(--control-compact-size));
+  /* Join a room's place below the entry: the field's row and one line for its message. */
+  --join-place: calc(var(--control-compact-size) + 8px + var(--type-label-line));
+  --home-join-row: calc(12px + var(--join-place));
   display: grid;
   align-content: safe center;
   gap: 16px;
@@ -60,7 +62,7 @@
   width: min(100%, 640px);
   margin-inline: auto;
 }
-.c3-room-entry { display: grid; grid-template-rows: minmax(0, 1fr); gap: 12px; container: home-entry / inline-size; }
+.c3-room-entry { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); gap: 12px; container: home-entry / inline-size; }
 .c3-room-entry > * { min-width: 0; }
 /* Minimal's television takes the height the layout choice leaves: at least enough to keep its controls
    clear, at most its 16:9 picture across the home. */
@@ -72,7 +74,7 @@
    row and the layout choice. The choice keeps its width, so its miniatures keep their height, and both
    columns start on one top line. The 640 px choice, its divider and the join row's field and button set
    the least width. */
-@container channel-home (height < 624px) and (width >= 940px) {
+@container channel-home (height < 652px) and (width >= 940px) {
   .c3-room-home:has(> .c3-layout-choice) {
     &, &:has(> .c3-room-entry > .c3-living-tv) {
       grid-template-columns: minmax(0, 540px) 1px 640px;
@@ -100,28 +102,59 @@
 .c3-first-room h2 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 /* The lead actions of an empty page or stage are capsules. */
 .c3-first-room-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* Join a room opens into the space its entry keeps below it, so opening it neither moves nor lengthens
-   the page. The field and its button share a row; the room list's shortcut ends that row when the entry
-   is wide enough and takes a row of its own otherwise. */
-#c3-room-join { display: flex; align-items: center; gap: 8px; }
+/* The entry keeps Join a room's place whether the form is open or closed (Space Priority). The open form
+   lies over that place, so opening it and any message leave the page where it is; a message or row that
+   needs more runs on downward over the space under the entry, on the room's surface. The field and its
+   button share a row; the room list's shortcut ends that row when the entry is wide enough and takes a
+   row of its own otherwise. */
+.c3-room-entry::after { content: ""; block-size: var(--join-place); }
+#c3-room-join {
+  position: absolute;
+  grid-area: 2 / 1;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  background: var(--surface-room);
+}
 #c3-room-join > .c3-room-link-form { flex: 1 1 0; width: auto; }
-.c3-room-entry:not(:has(> #c3-room-join))::after { content: ""; block-size: var(--control-compact-size); }
+#c3-room-join > .c3-room-link-form:not(:has([role="alert"]))::after { content: ""; flex-basis: 100%; block-size: var(--type-label-line); }
+/* The password step belongs to the code just entered, so the room list's shortcut, the first step's
+   alternative, steps aside until the step ends and leaves its place to the step's fields and actions. */
+#c3-room-join:has(> .c3-room-link-form input[type="password"]) > .lr-btn { display: none; }
 @container home-entry (width < 480px) {
   #c3-room-join { flex-direction: column; align-items: start; }
   #c3-room-join > .c3-room-link-form { flex: none; align-self: stretch; }
-  .c3-room-entry[data-room-list-shortcut]:not(:has(> #c3-room-join))::after { block-size: calc(2 * var(--control-compact-size) + 8px); }
+  .c3-room-entry[data-room-list-shortcut]::after { block-size: calc(var(--join-place) + 8px + var(--control-compact-size)); }
 }
 /* Below that width the home stands in one column as wide as its entry, so Minimal's television counts the
-   shortcut's own line too. */
+   shortcut's own row too. */
 @container channel-home (width < 480px) {
-  .c3-room-home:has(> .c3-room-entry[data-room-list-shortcut]) { --home-join-row: calc(20px + 2 * var(--control-compact-size)); }
+  .c3-room-home:has(> .c3-room-entry[data-room-list-shortcut]) { --home-join-row: calc(20px + var(--join-place) + var(--control-compact-size)); }
 }
 .c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
-.c3-room-link-form .c3-input { flex: 1 1 9em; min-width: 0; text-overflow: ellipsis; }
+/* A field takes what its actions leave, so the button keeps its label on the field's row; below 8em, a
+   usable field, the actions move to a row of their own. */
+.c3-room-link-form .c3-input { flex: 1 1 8em; min-width: 0; text-overflow: ellipsis; }
 @container channel-living (width < 360px) {
   .c3-room-link-form [type="submit"]:not([aria-busy]) > svg { display: none; }
 }
-.c3-room-link-form [role="alert"] { flex-basis: 100%; color: var(--danger-ink); margin: 0; font-size: var(--type-label-size); }
+.c3-room-link-form > :is([role="alert"], .c3-settings-error) {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+/* A message with a guide keeps the link on its line when both fit. */
+.c3-room-link-form > div.c3-settings-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  & > p { margin: 0; }
+}
 .c3-overview-rooms {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
