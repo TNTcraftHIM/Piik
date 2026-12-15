@@ -195,7 +195,10 @@
   pointer-events: none;
 }
 .c3-mini-message .lr-btn { pointer-events: auto; }
+/* A status breaks between its phrases, never inside a word, and the dot between two phrases ends a line (W3C clreq 6.1.1: an interpunct does not start one). */
 .c3-screen-stage-caption { overflow-wrap: anywhere; }
+.c3-screen-stage-caption:not(:lang(ja)) { word-break: keep-all; }
+.c3-screen-stage-caption:lang(ja) { word-break: auto-phrase; }
 .c3-screen-stage-caption > small { vertical-align: top; }
 .c3-monitor-wait .c3-screen-stage-caption { display: block; text-align: center; }
 /* A wait whose figure is the game's shows that figure over its words, and the words stand on the stage without their chip. */
