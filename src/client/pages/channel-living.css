@@ -52,7 +52,8 @@
 .c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
 /* The home keeps to the overview's middle and starts at its top once it no longer fits. */
 .c3-room-home {
-  --home-join-row: calc(12px + var(--control-compact-size));
+  --home-join-extra: 0px;
+  --home-join-row: calc(12px + var(--control-compact-size) + 8px + var(--type-label-line) + var(--home-join-extra));
   display: grid;
   align-content: safe center;
   gap: 16px;
@@ -74,6 +75,7 @@
    the least width. */
 @container channel-home (height < 624px) and (width >= 940px) {
   .c3-room-home:has(> .c3-layout-choice) {
+    --home-join-extra: calc(8px + var(--control-compact-size));
     &, &:has(> .c3-room-entry > .c3-living-tv) {
       grid-template-columns: minmax(0, 540px) 1px 640px;
       grid-template-rows: none;
@@ -103,18 +105,22 @@
 /* Join a room opens into the space its entry keeps below it, so opening it neither moves nor lengthens
    the page. The field and its button share a row; the room list's shortcut ends that row when the entry
    is wide enough and takes a row of its own otherwise. */
-#c3-room-join { display: flex; align-items: center; gap: 8px; }
-#c3-room-join > .c3-room-link-form { flex: 1 1 0; width: auto; }
-.c3-room-entry:not(:has(> #c3-room-join))::after { content: ""; block-size: var(--control-compact-size); }
-@container home-entry (width < 480px) {
-  #c3-room-join { flex-direction: column; align-items: start; }
-  #c3-room-join > .c3-room-link-form { flex: none; align-self: stretch; }
-  .c3-room-entry[data-room-list-shortcut]:not(:has(> #c3-room-join))::after { block-size: calc(2 * var(--control-compact-size) + 8px); }
+#c3-room-join, .c3-room-entry:not(:has(> #c3-room-join))::after {
+  min-block-size: calc(var(--home-join-row) - 12px);
 }
-/* Below that width the home stands in one column as wide as its entry, so Minimal's television counts the
-   shortcut's own line too. */
+.c3-room-entry:not(:has(> #c3-room-join))::after { content: ""; }
+#c3-room-join { display: flex; align-items: start; gap: 8px; }
+#c3-room-join > .c3-room-link-form { flex: 1 1 0; width: auto; }
+@container home-entry (width < 480px) {
+  #c3-room-join { flex-direction: column; }
+  #c3-room-join > .c3-room-link-form { flex: none; align-self: stretch; }
+}
+/* Leave a line for feedback and, on narrow pages, for the password actions. */
+@container channel-home (width < 560px) {
+  .c3-room-home { --home-join-extra: calc(8px + var(--control-compact-size)); }
+}
 @container channel-home (width < 480px) {
-  .c3-room-home:has(> .c3-room-entry[data-room-list-shortcut]) { --home-join-row: calc(20px + 2 * var(--control-compact-size)); }
+  .c3-room-home:has(> .c3-room-entry[data-room-list-shortcut]) { --home-join-extra: calc(16px + 2 * var(--control-compact-size)); }
 }
 .c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
 .c3-room-link-form .c3-input { flex: 1 1 9em; min-width: 0; text-overflow: ellipsis; }
