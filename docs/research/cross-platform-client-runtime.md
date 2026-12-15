@@ -209,9 +209,16 @@ after a few hours. One cold Piik load took 18.4 seconds to DOMContentLoaded, its
 592 kB main script 17.1 seconds. Reachable TCP port 22 here does not establish
 mainland ISP coverage.
 
-In a later local test, a guest opening the public invitation in a fresh
-browser received HTTP 502 and could not load the channel. The OpenSSH
-comparison also failed to complete a cold load. The App therefore does
+In two later cold loads the main document returned HTTP 200, but some
+scripts and styles returned HTTP 502. The OpenSSH comparison also failed
+to finish loading the page.
+
+A loopback SSH replay isolated a defect in the experimental forwarder.
+When the peer finished writing its HTTP request, the forwarder closed both
+directions before the response arrived. Closing only the TCP write side
+and draining the reply recovered all 24 delayed responses, up from zero.
+All 24 ordinary requests succeeded in both runs. No trace shows whether
+the public service half-closed those requests. The App therefore does
 not offer localhost.run in this release. Reconsider it after repeated cold
 loads, room entry and signaling recovery succeed across independent networks.
 
