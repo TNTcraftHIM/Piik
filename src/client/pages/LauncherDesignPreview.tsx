@@ -71,7 +71,7 @@ export function LauncherDesignPreview() {
   const add = () => { setManagedOrigin(undefined); setDialog("add"); };
   const addressPanel = sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />;
   const directory = (compact?: boolean) => <SiteManagement bookmarks={sites} sites={approved} initialOrigin={compact === undefined ? managedOrigin : undefined} adding={compact === undefined && dialog === "add"}
-        sidebar={compact === undefined ? undefined : { compact, manage: origin => { setManagedOrigin(origin); setDialog("bookmarks"); }, add, managing: dialog === "bookmarks" ? managedOrigin : undefined }}
+        sidebar={compact === undefined ? undefined : { compact, manage: origin => { setManagedOrigin(origin); setDialog("bookmarks"); }, managing: dialog === "bookmarks" ? managedOrigin : undefined }}
         onDone={compact === undefined ? () => setDialog(undefined) : undefined} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} temporaryAddress={addressPanel} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
         onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
