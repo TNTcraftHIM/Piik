@@ -9,7 +9,7 @@ import type { ChannelController } from "../types";
 import type { ChannelRoom } from "../protocol";
 import { ChannelRoomItem } from "./ChannelRoomItem";
 import { ChannelUser } from "./ChannelUser";
-import { listeningVoicePublications, roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
+import { listeningUserIds, roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
 import { can } from "../protocol";
 
 const MAX_FACES = 3;
@@ -32,10 +32,7 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
   const shownFaces = Math.min(present.length, MAX_FACES);
   // While the list is being ordered the handle takes the disclosure's place; the faces stay, so no row changes height.
   const showPeople = !ordering && !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
-  const listening = showPeople && peopleOpen && voices.length
-    ? new Set(listeningVoicePublications(state, channel.sessionId, channel.streams)
-      .filter(publication => publication.roomId === room.id).map(publication => publication.userId))
-    : undefined;
+  const listening = showPeople && peopleOpen && voices.length ? listeningUserIds(state, channel.sessionId, channel.streams, room.id) : undefined;
   const screens = state?.publications.filter(source => source.roomId === room.id && source.kind === "screen") ?? [];
   const watches = state?.watchActivities.filter(source => source.roomId === room.id) ?? [];
   const [over, setOver] = useState(false);

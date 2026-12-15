@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ChannelActivityIndicators, ChannelUser } from "../src/client/channel/components/ChannelUser";
+import { ChannelActivityIndicators, ChannelUser, RoomMemberCard } from "../src/client/channel/components/ChannelUser";
 import { ChannelCouch } from "../src/client/channel/components/ChannelCouch";
 import { Glyph, type GlyphName } from "../src/client/ui/icons";
 import { say, setCopy, type Lang } from "../src/client/ui/copy";
@@ -72,6 +72,22 @@ test("an offline person's row retains simultaneous activities and local playback
   expect(html).toContain('aria-pressed="false"');
   expect(html).toContain('aria-valuetext="60%"');
   expect(renderToStaticMarkup(createElement(ChannelUser, { ...person, self: true }))).not.toContain('type="range"');
+});
+
+test("a seated person whose voice is heard carries mute and its slider on their card", () => {
+  setCopy({ lang: "en" });
+  const session = { subscribe: () => () => {}, getReactionSnapshot: () => ({ reactionIds: [], canSend: false, reactions: [] }) } as never;
+  const voicePlayback = { voicePlaybackByUser: new Map([["friend", { volume: 0.6, muted: true }]]), setVoiceVolume() {}, setVoiceMuted() {} };
+  const card = (userId: string, playback?: typeof voicePlayback) => renderToStaticMarkup(createElement(RoomMemberCard, {
+    id: "card", trigger: {} as HTMLButtonElement, person: { userId, name: "Bo" }, selfUserId: "self", session,
+    voicePlayback: playback, onPreviewAvatar() {}, onClose() {},
+  }));
+  const heard = card("friend", voicePlayback);
+  expect(heard).toContain(`aria-label="${say("voice.personVolume")}"`);
+  expect(heard).toContain('aria-valuetext="60%"');
+  expect(heard).toContain('aria-pressed="false"');
+  expect(card("friend")).not.toContain('type="range"');
+  expect(card("self", voicePlayback)).not.toContain('type="range"');
 });
 
 test.each([

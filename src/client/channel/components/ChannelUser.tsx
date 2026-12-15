@@ -3,6 +3,7 @@ import { RoomQuickReactions } from "../../components/living/RoomQuickReactions";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { memberName } from "../member-name";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
+import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { PawnSvg, type PawnVoice } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Btn } from "../../components/living/primitives";
@@ -15,7 +16,7 @@ import type { ChannelController } from "../types";
 import "./channel-activity-indicators.css";
 
 type PersonActivity = Partial<ParticipantActivity> & { voice?: PawnVoice };
-type VoicePlaybackControls = Pick<ChannelController, "voicePlaybackByUser" | "setVoiceVolume" | "setVoiceMuted">;
+export type VoicePlaybackControls = Pick<ChannelController, "voicePlaybackByUser" | "setVoiceVolume" | "setVoiceMuted">;
 
 const fileBadges = {
   sending: { icon: "fileUp", label: "channel.roomParticipants.sendingFiles" },
@@ -118,15 +119,21 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
 
 type CardPerson = PersonActivity & { userId: string; name: string; avatar?: string; owner?: boolean };
 
-export function RoomMemberCard({ id, trigger, person, selfUserId, session, onPreviewAvatar, onClose }: {
+export function RoomMemberCard({ id, trigger, person, selfUserId, session, voicePlayback, onPreviewAvatar, onClose }: {
   id: string; trigger: HTMLButtonElement; person: CardPerson; selfUserId: string | null;
-  session: RoomInteractionSession; onPreviewAvatar(): void; onClose(): void;
+  session: RoomInteractionSession; voicePlayback?: VoicePlaybackControls; onPreviewAvatar(): void; onClose(): void;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getReactionSnapshot, session.getReactionSnapshot);
+  const { volume, muted } = voicePlayback?.voicePlaybackByUser.get(person.userId) ?? { volume: 1, muted: false };
   return <RoomQuickReactions id={id} trigger={trigger}
     identity={<div className="lr-person-menu-target">
       <ChannelUser id={person.userId} name={memberName(person.userId, person.name, true)} avatar={person.avatar}
         self={person.userId === selfUserId} owner={!!person.owner} online roomActivity={person} onPreviewAvatar={onPreviewAvatar} />
+    </div>}
+    detail={voicePlayback && person.userId !== selfUserId && <div className="lr-person-listening">
+      <Btn icon={muted ? "speakerOff" : "speaker"} size="dense" quiet title="voice.listenPerson" textTooltip
+        pressed={!muted} onClick={() => voicePlayback.setVoiceMuted(person.userId, !muted)} />
+      <AudioVolumeControl volume={volume} onVolume={value => voicePlayback.setVoiceVolume(person.userId, value)} label="voice.personVolume" compact />
     </div>}
     person={{ peerId: person.userId, displayName: memberName(person.userId, person.name) }} selfPeerId={selfUserId}
     reactionIds={state.reactionIds} canSend={state.canSend}

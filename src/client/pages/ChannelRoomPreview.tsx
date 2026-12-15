@@ -186,6 +186,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   };
   const actionFails = (name: string) => { if (query.get("fails") === name) throw new Error("request_timeout"); };
   const [streams, setStreams] = useState(new Map<string, MediaStream>());
+  const [voicePlayback, setVoicePlayback] = useState(new Map<string, { volume: number; muted: boolean }>());
   const [unwatched, setUnwatched] = useState(new Set<string>());
   const [stopped, setStopped] = useState(new Set<string>());
   const [mixed, setMixed] = useState(false);
@@ -236,7 +237,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         : [...previous, screen];
     });
   }
-  // voice-step=routing|connecting puts a friend's voice on its way; voice-peer=friend sends it through another person.
+  // voice-step=routing|connecting puts a friend's voice on its way, voice-step=live lets it be heard; voice-peer=friend sends it through another person.
   const voiceStep = query.get("voice-step"), sampleVoiceId = "sample-voice-bo";
   const sampleVoice = voiceStep && roomIds.has("friday") ? [{ audience: [], id: sampleVoiceId, kind: "voice" as const, roomId: "friday",
     sessionId: "sample-bo-session", userId: "sample-bo", paused: false }] : [];
@@ -262,7 +263,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       stream.addTrack(silentTrack);
       return { stream, timer: setInterval(paint, 250) };
     });
-    setStreams(new Map(captures.map((capture, index) => [`sample-screen-${index}`, capture.stream])));
+    setStreams(new Map([...captures.map((capture, index) => [`sample-screen-${index}`, capture.stream] as const),
+      ...voiceStep === "live" ? [[sampleVoiceId, new MediaStream([silentTrack])] as const] : []]));
     return () => {
       for (const capture of captures) { clearInterval(capture.timer); capture.stream.getTracks().forEach(track => track.stop()); }
       void audio.close();
@@ -681,9 +683,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     interactionsByRoom: sample.channel.interactionsByRoom,
     ownedScreens, localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,
     hostMediaTargets: query.has("host-media") ? previewHostMediaTargets : sample.channel.hostMediaTargets,
-    screenInputs: new Map(sampleInputs ? [[samplePictureId, sampleInputs]] : []), inputChannels: new Map(), remoteControls: new Map(), voicePlaybackByUser: new Map(),
+    screenInputs: new Map(sampleInputs ? [[samplePictureId, sampleInputs]] : []), inputChannels: new Map(), remoteControls: new Map(), voicePlaybackByUser: voicePlayback,
     receiveStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage
-      : id === sampleVoiceId ? { step: voiceStep === "routing" ? "routing" : "connecting",
+      : id === sampleVoiceId && voiceStep !== "live" ? { step: voiceStep === "routing" ? "routing" : "connecting",
         peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
     browse: () => {}, reopenRoom: async () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
@@ -739,7 +741,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ...(query.get("connection") === "reconnecting" ? { connection: "reconnecting" as const } : {}),
     setMuted: async (roomId, muted) => { actionFails("voice"); await sample.channel.setMuted(roomId, muted); },
     setDeafened: async (roomId, deafened) => { actionFails("voice"); await sample.channel.setDeafened(roomId, deafened); },
-    setVoiceMuted: () => sample.received(), setVoiceVolume: () => sample.received(),
+    setVoiceMuted: (id, muted) => setVoicePlayback(previous => new Map(previous).set(id, { volume: previous.get(id)?.volume ?? 1, muted })),
+    setVoiceVolume: (id, volume) => setVoicePlayback(previous => new Map(previous).set(id, { muted: previous.get(id)?.muted ?? false, volume })),
     updateProfile: sample.channel.updateProfile, updateDomain: sample.channel.updateDomain,
     setRoomCreationPolicy: async policy => setRoomCreationPolicy(policy),
     deleteRoom: async (roomId, deleteData) => {

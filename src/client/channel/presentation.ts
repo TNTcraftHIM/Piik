@@ -354,6 +354,11 @@ export function listeningVoicePublications(state: ChannelSnapshot | null, sessio
     state.subscriptions.includes(value.id) && streams.has(value.id)) ?? [];
 }
 
+/** The people whose voice this session hears in a room: each of them gets the listening controls wherever they appear. */
+export function listeningUserIds(state: ChannelSnapshot | null, sessionId: string | null, streams: ReadonlyMap<string, MediaStream>, roomId: string) {
+  return new Set(listeningVoicePublications(state, sessionId, streams).filter(publication => publication.roomId === roomId).map(publication => publication.userId));
+}
+
 function mergeVoice(previous: VoiceAppearance | undefined, voice: ChannelSnapshot["voice"][number], level?: number): VoiceAppearance {
   const appearance = previous ?? { microphone: false, deafened: true };
   appearance.microphone ||= !voice.muted;
