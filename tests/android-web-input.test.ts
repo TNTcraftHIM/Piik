@@ -40,9 +40,10 @@ vi.mock("node:child_process", () => ({
     if (command === "tar") {
       const upstream = join(source.root, "build/android-cloudflared/cloudflared-" + "b".repeat(40));
       output(join(upstream, "supervisor/tunnel.go"));
+      output(join(upstream, "cmd/cloudflared/main.go"), "package main\nfunc main() {}\n");
       output(join(upstream, "cmd/cloudflared/tunnel/quick_tunnel.go"));
     } else if (command === "go") {
-      if (args[0] === "test") expect(args).toEqual(expect.arrayContaining(["./supervisor", "./cmd/cloudflared/tunnel"]));
+      if (args[0] === "test") expect(args).toEqual(expect.arrayContaining(["./supervisor", "./cmd/cloudflared/tunnel", "./cmd/cloudflared"]));
       else output(args[args.indexOf("-o") + 1]!);
     } else if (command === "cargo") {
       source.cargoEnvs.push(options.env);
