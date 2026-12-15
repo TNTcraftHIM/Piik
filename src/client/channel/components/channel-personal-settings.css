@@ -7,6 +7,7 @@
 .c3-personal-setting-list { display: grid; container-type: inline-size; }
 /* The desktop sheet can be narrower than the phone layout. */
 @container (max-width: 360px) {
+  .c3-personal-setting-list > .c3-setting-row:not(.c3-setting-wide) > :first-child { flex-basis: 100%; }
   .c3-personal-setting-list .lr-toggle:has(> label:nth-child(3)) > label > span { flex-direction: column; gap: 2px; padding: 4px 8px; }
 }
 .c3-personal-settings .c3-audio-settings { gap: 24px; }
