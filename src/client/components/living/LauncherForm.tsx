@@ -99,34 +99,33 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     if (stageKey) return t(stageKey);
     return t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
   };
+  // The state and what can be done about it share the first line; what asking found follows, so a new message or a
+  // countdown never moves an action.
+  const request = (status: ReactNode, actions: ReactNode) => <div className="lr-launcher-address-request">
+    {status}{actions && <div className="lr-launcher-address-actions">{actions}</div>}
+  </div>;
   if (address.state === "acquiring") {
+    const retryAction = onRetry && waiting?.manualRetryAt !== undefined && <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry"
+      disabled={!!busy || !retry.enabled} busy={busy === "retry"} onClick={() => run("retry", onRetry)} />;
+    const cancelAction = onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
+      busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />;
     return <div className="lr-launcher-address" data-state="acquiring">
-      <div className="lr-launcher-address-request">
-        <LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
-          vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />
-        {onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
-          busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />}
-      </div>
+      {request(<LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
+        vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />, (retryAction || cancelAction) && <>{retryAction}{cancelAction}</>)}
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
         {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
       </p>}
-      {(address.lastFailure || slowAcquiring) && <div className="lr-launcher-address-help">
-        <GuideLink topic="publicAddress" />
-        {onRetry && waiting?.manualRetryAt !== undefined && <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry"
-          disabled={!!busy || !retry.enabled} busy={busy === "retry"} onClick={() => run("retry", onRetry)} />}
-      </div>}
+      {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
   }
   if (address.state === "unavailable") {
     const stopped = address.reason === "tunnel-stopped";
     return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
-      <p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>
+      {request(<p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>,
+        onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
+          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
       {!stopped && <p>{explain(address)}</p>}
-      {onReplace && <div className="lr-launcher-address-actions">
-        <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
-          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
-      </div>}
       {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;

@@ -14,14 +14,14 @@
 }
 
 .lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
-/* A temporary address: what it is, what asking it found, and what can be done, each on its own line. */
-.lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; }
-.lr-launcher-address-help { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
-.lr-launcher-address-help .lr-btn { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+/* A temporary address: its state and what can be done about it, then what asking it found and help, each on its own
+   line, so a new message or countdown never moves an action. */
+.lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; container-type: inline-size; }
 .lr-launcher-address p { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-address p.lr-launcher-public-address,
 .lr-launcher-address p[role="status"] { color: var(--ink); }
-.lr-launcher-address [role="timer"] { display: inline-block; max-width: 100%; font-variant-numeric: tabular-nums; }
+/* The countdown has a line of its own, so its changing length never rewraps the reason before it. */
+.lr-launcher-address [role="timer"] { display: block; font-variant-numeric: tabular-nums; }
 .lr-launcher-address p[role="status"],
 .lr-launcher-address p[role="alert"] { display: flex; align-items: start; gap: 6px; }
 .lr-launcher-address p[role="status"] > svg,
@@ -29,6 +29,14 @@
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
 .lr-launcher-address p[role="alert"] > svg { color: var(--warn); }
 .lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
+/* The state's actions hold the line's end with Stop last, so Retry appears beside Stop without moving it. Where Retry and
+   Stop, about 13rem in the longest languages, would leave the state less than half the line, they sit under it
+   together, still at the end, whether or not Retry is offered. */
 .lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; }
-.lr-launcher-address-request .lr-loading { align-self: center; text-align: start; }
-.lr-launcher-address-request > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+.lr-launcher-address-request > :first-child { align-self: center; }
+.lr-launcher-address-request .lr-loading { text-align: start; }
+.lr-launcher-address-request .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
+@container (width < 26rem) {
+  .lr-launcher-address-request { grid-template-columns: minmax(0, 1fr); }
+  .lr-launcher-address-request > .lr-launcher-address-actions { justify-content: flex-end; }
+}
