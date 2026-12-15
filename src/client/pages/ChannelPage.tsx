@@ -478,16 +478,17 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   if (!minimalDesktop && minimalRoomListOpen) setMinimalRoomListOpen(false);
   // That fold is the layout's own. Where the list is a column, one the person opens stays one beside the picture and
   // the companion, as Minimal's pinned list does, until they fold it: neither side covers the picture or closes the other.
+  // The opening belongs to the room it was made in; another room keeps its own fold.
   const roomListDocked = !phone && workspace.roomListFits && !minimalDesktop;
-  const [roomListBeside, setRoomListBeside] = useState(false);
-  const roomListBesidePicture = roomListDocked && roomListBeside;
+  const [roomListBeside, setRoomListBeside] = useState<string | null>(null);
+  const roomListBesidePicture = roomListDocked && !!roomId && roomListBeside === roomId;
   const roomListRail = !phone && !roomListBesidePicture && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
   const roomListOpen = minimalDesktop ? minimalRoomListOpen : roomListForced && mobilePane === "rooms";
   const roomListCoversRoom = roomListOpen && !minimalDesktop;
   const roomListScrim = roomListCoversRoom && !phone;
   const roomListExpanded = roomListBesidePicture || (roomListForced || minimalDesktop ? roomListOpen : !roomListFolded);
   // Opening a pane beside a picture keeps a list that is on screen, as opening the list keeps an open pane.
-  const keepRoomListBeside = () => { if (roomListDocked && roomListExpanded && hasPictures) setRoomListBeside(true); };
+  const keepRoomListBeside = () => { if (roomListDocked && roomListExpanded && hasPictures) setRoomListBeside(roomId); };
   const minimalRail = minimal && roomListRail && !roomListOpen;
   const [roomListPeek, setRoomListPeek] = useState(false);
   if (!minimalRail && roomListPeek) setRoomListPeek(false);
@@ -524,8 +525,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       return;
     }
     const open = !roomListExpanded;
-    // Beside a picture the fold is the layout's, not the person's preference: opening there lasts for this visit.
-    setRoomListBeside(open && roomListForced);
+    // Beside a picture the fold is the layout's, not the person's preference: opening there lasts while this room is open.
+    setRoomListBeside(open && roomListForced ? roomId : null);
     if (roomListForced) return;
     setRoomListFolded(!open);
     saveRoomPreferences({ roomListFolded: !open });
@@ -535,7 +536,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     if (layerOpen) return;
     // A drawer the window widened under becomes the column the list is there.
     if (roomListDocked && roomListForced && mobilePane === "rooms") {
-      setRoomListBeside(true);
+      setRoomListBeside(roomId);
       setMobilePane("room");
     } else if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
     else if (!phone && (mobilePane === "people" || mobilePane === "chat")) {
@@ -545,7 +546,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setMobilePane(companionChoice);
       setCompanionChoice("none");
     }
-  }, [roomListForced, roomListDocked, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane, layerOpen]);
+  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane, layerOpen]);
 
   const companionVisible = companionShown && !(phone && roomListOpen);
   const inlineChatOpen = companionVisible && companionPane === "chat";
