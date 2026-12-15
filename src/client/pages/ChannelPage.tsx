@@ -1086,37 +1086,39 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             <div className="c3-room-home">
-              {quickShare && <div className="c3-living-tv">
-                <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
-                  {lastRoom && <p>{lastRoom.name}</p>}
-                  <div className="c3-quick-start-action">
-                    <Btn icon={openOnly ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
-                      disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
-                    {joinRoom}
-                    <ChannelSettingsError error={quickStart.error} />
+              <div className="c3-room-entry" data-stage={!!(quickShare || firstRoom || recent) || undefined}>
+                {quickShare && <div className="c3-living-tv">
+                  <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
+                    {lastRoom && <p>{lastRoom.name}</p>}
+                    <div className="c3-quick-start-action">
+                      <Btn icon={openOnly ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
+                        disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
+                      {joinRoom}
+                      <ChannelSettingsError error={quickStart.error} />
+                    </div>
+                  </div></StageTv>
+                </div>}
+                {!quickShare && recent && <div className="c3-recent-room">
+                  <h2>{t("channel.previewPage.lastRoom")}</h2>
+                  <div className="c3-overview-rooms">
+                    <ChannelRoomListItem key={recent.id} overview channel={channel} room={recent} selected={false}
+                      settingsOpen={managedRoomId === recent.id} unopened={channel.roomOpenFailures.has(recent.id)}
+                      onSelect={() => openRoomChat(recent.id)} onManage={() => setManagedSettings({ id: recent.id })} />
                   </div>
-                </div></StageTv>
-              </div>}
-              {!quickShare && recent && <div className="c3-recent-room">
-                <h2>{t("channel.previewPage.lastRoom")}</h2>
-                <div className="c3-overview-rooms">
-                  <ChannelRoomListItem key={recent.id} overview channel={channel} room={recent} selected={false}
-                    settingsOpen={managedRoomId === recent.id} unopened={channel.roomOpenFailures.has(recent.id)}
-                    onSelect={() => openRoomChat(recent.id)} onManage={() => setManagedSettings({ id: recent.id })} />
-                </div>
-              </div>}
-              {firstRoom && <div className="c3-first-room">
-                <span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
-                <h2>{t("channel.previewPage.startWithARoom")}</h2>
-                <div className="c3-first-room-actions">
-                  <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
-                    disabled={busy("create-room")} busy={busy("create-room")}
-                    onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />
-                  {joinRoom}
-                </div>
-                <ChannelSettingsError error={quickStart.error} />
-              </div>}
-              {!quickShare && !firstRoom && <div>{joinRoom}</div>}
+                </div>}
+                {firstRoom && <div className="c3-first-room">
+                  <span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
+                  <h2>{t("channel.previewPage.startWithARoom")}</h2>
+                  <div className="c3-first-room-actions">
+                    <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
+                      disabled={busy("create-room")} busy={busy("create-room")}
+                      onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />
+                    {joinRoom}
+                  </div>
+                  <ChannelSettingsError error={quickStart.error} />
+                </div>}
+                {!quickShare && !firstRoom && <div>{joinRoom}</div>}
+              </div>
               {joinOpen && <div id="c3-room-join">
                 <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
                 {rooms.length > 0 && !roomListExpanded && <Btn icon="sidebar" size="compact" quiet title="room.entry.chooseFromList"

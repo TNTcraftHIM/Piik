@@ -414,7 +414,7 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       const channel = { ...baseChannel, siteURL: origin, createRoomInvite, issueRoomCode,
         getRoomInvite: async () => ({ state: "available" as const, url: link }) };
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
-      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual(["001 234", link]);
+      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual([link, "001 234"]);
       expect(issueRoomCode).toHaveBeenCalledTimes(2);
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
         channel: { ...channel, sessionId: "other" }, room,
@@ -446,7 +446,10 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       expect(issueRoomCode).not.toHaveBeenCalled();
       await click("invite.room.issueCode");
       expect(issueRoomCode).toHaveBeenCalledWith(room.id, false);
-      expect(input().value).toBe("001 234");
+      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual([link, "001 234"]);
+      const summaries = Array.from(dialog.getElementsByTagName("summary"));
+      expect(summaries[0]!.textContent).toContain(t("en", "channel.invitationLink.qrCode"));
+      expect(summaries[1]!.textContent).toContain(t("en", "invite.room.options"));
       expect(dialog.textContent).toContain(t("en", "invite.room.copyCode"));
       await click("invite.room.passwordRequired");
       expect(input().value).toBe(`${origin}/#room=friday`);

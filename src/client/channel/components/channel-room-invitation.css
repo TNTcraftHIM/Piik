@@ -23,3 +23,7 @@
 .c3-room-invitation-content > a.lr-btn .lr-cap,
 .c3-room-invitation-mode { width: 100%; }
 .c3-room-invitation-content > p, .c3-room-invitation details p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+
+.c3-invitation-options > summary small { margin-inline-start: auto; font: inherit; font-weight: var(--type-weight-regular); color: var(--muted); }
+.c3-invitation-options[open] > summary small { display: none; }
+.c3-invitation-options > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }

@@ -1,10 +1,8 @@
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { Btn } from "../../components/living/primitives";
-import { ChannelInviteQrCode } from "./ChannelInviteQrCode";
 import "./invitation-link.css";
 
-/** The invitation owner supplies the complete link; copy and QR share that value. */
 export function InvitationLink({ url, label, copyLabel, disabled = false }: { url: string; label: string; copyLabel?: string; disabled?: boolean }) {
   const { t } = useCopy();
   const clipboard = useClipboardResult(url);
@@ -18,6 +16,5 @@ export function InvitationLink({ url, label, copyLabel, disabled = false }: { ur
     <p role="status" aria-atomic="true" className={failed ? undefined : "visually-hidden"}>
       {failed ? t("channel.invitationLink.copyFailed") : copied ? t("common.copied") : null}
     </p>
-    <ChannelInviteQrCode url={url} disabled={disabled} label={t("channel.invitationLink.qrCode")} />
   </div>;
 }

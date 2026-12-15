@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import { BrandMark } from "../../components/living/BrandMark";
 import { Pawn, SKY, YOU } from "../../components/living/Comic";
 import { CouchShape } from "../../components/living/CouchBench";
@@ -52,21 +52,30 @@ function LayoutMiniature({ layout }: { layout: RoomLayout }) {
 export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; onChange(value: RoomLayout): void }) {
   const { t } = useCopy();
   const id = useId();
-  const [before, after] = t("channel.interfaceControl.changeLater").split("{mark}");
+  const [pointed, setPointed] = useState<RoomLayout>();
+  const [focused, setFocused] = useState<RoomLayout>();
   return <section className="c3-layout-choice" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}>{t("channel.interfaceControl.chooseYourView")}</h3>
     <div className="c3-layout-options">
       {LAYOUTS.map(layout => <button key={layout} type="button" className={`lr-tile c3-layout-option${value === layout ? " is-selected" : ""}`}
         aria-pressed={value === layout} aria-labelledby={`${id}-${layout}`} aria-describedby={`${id}-${layout}-description`}
+        onPointerEnter={event => { if (event.pointerType === "mouse") setPointed(layout); }}
+        onPointerLeave={() => setPointed(undefined)}
+        onFocus={event => { if (event.currentTarget.matches(":focus-visible")) { setPointed(undefined); setFocused(layout); } }}
+        onBlur={() => setFocused(undefined)}
         onClick={() => onChange(layout)}>
         <LayoutMiniature layout={layout} />
         <span id={`${id}-${layout}`} className="c3-layout-option-label">
           {t(`channel.interfaceControl.${layout}`)}
           {layout === DEFAULT_ROOM_LAYOUT && <small>{t("channel.interfaceControl.default")}</small>}
         </span>
-        <span id={`${id}-${layout}-description`} className="c3-layout-option-description">{t(`channel.interfaceControl.${layout}Description`)}</span>
       </button>)}
     </div>
-    <p>{before}<BrandMark size={16} />{after}</p>
+    <div className="c3-layout-descriptions">
+      {LAYOUTS.map(layout => <span key={layout} id={`${id}-${layout}-description`}
+        data-current={(pointed ?? focused ?? value) === layout || undefined}>
+        {t(`channel.interfaceControl.${layout}Description`)}
+      </span>)}
+    </div>
   </section>;
 }

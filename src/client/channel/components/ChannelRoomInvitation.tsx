@@ -12,6 +12,7 @@ import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { RoomInviteCode } from "./RoomInviteCode";
 import { InvitationLink } from "./InvitationLink";
+import { ChannelInviteQrCode } from "./ChannelInviteQrCode";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-room-invitation.css";
 import { can } from "../protocol";
@@ -65,12 +66,13 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const { t } = useCopy();
   const [invitation, setInvitation] = useState<RoomInvitationState | { state: "loading" | "failed" }>({ state: "loading" });
   const [retry, setRetry] = useState(0);
-  const [includeInvite, setIncludeInvite] = useState(can(room, "manage"));
+  const manage = can(room, "manage");
+  const [includeInvite, setIncludeInvite] = useState(manage);
   const available = channel.connection === "connected" && room.available;
-  const supportsCode = room.access === "private" && can(room, "manage") && available
+  const supportsCode = room.access === "private" && manage && available
     && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode;
   const codeOwner = JSON.stringify([channel.sessionId, channel.self?.id, room.id, room.delivery?.bindingId]);
-  const owner = JSON.stringify([codeOwner, room.access, can(room, "manage"), available, channel.siteURL]);
+  const owner = JSON.stringify([codeOwner, room.access, manage, available, channel.siteURL]);
   const { error, run } = useSettingsAction(true, owner);
   const [writing, setWriting] = useState<string>();
   const busy = writing !== undefined || channel.pending.has(`invite:${room.id}`);
@@ -81,7 +83,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
     if (waiting) return;
     let current = true;
     setInvitation({ state: "loading" });
-    if (room.access === "private" && can(room, "manage") && available && (channel.siteURL || supportsCode)) {
+    if (room.access === "private" && manage && available && (channel.siteURL || supportsCode)) {
       void getRoomInvite(room.id).then(value => { if (current) setInvitation(value); },
         () => { if (current) setInvitation({ state: "failed" }); });
     }
@@ -92,7 +94,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   // A guest may forward the link they actually received, never fetch the owner's current key.
   const entered = incomingURL ? new URL(incomingURL) : null;
   const incoming = entered && entered.origin === roomURL?.origin && entered.pathname === roomURL.pathname && roomAddress(entered.hash);
-  const received = room.access === "private" && !room.hasPassword && !can(room, "manage")
+  const received = room.access === "private" && !room.hasPassword && !manage
     && can(room, "read") && available && !busy && !channel.pending.has(`enter:${room.id}`)
     && channel.refusedInvitation !== room.id && !channel.retryInvitation?.current(room.id)
     && incoming && incoming.room === room.id && incoming.invite;
@@ -101,7 +103,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   // A reset leaves the people already let in; with their count the note says where one of them is removed.
   const admitted = room.members?.filter(userId => userId !== room.creatorId).length ?? 0;
   const invite = room.access === "public" || passwordLink || received ? roomURL?.href ?? ""
-    : can(room, "manage") && available && !busy && invitation.state === "available" ? invitation.url : "";
+    : manage && available && !busy && invitation.state === "available" ? invitation.url : "";
   const reconnectApp = !channel.appConnected && isLoopbackPage();
   const managedAddress = channel.canManageSiteAddress ? channel.temporaryAddress : undefined;
   const applying = managedAddress?.state === "acquiring"
@@ -138,19 +140,14 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   };
   if (!roomURL && !supportsCode) return <>{addressStatus()}<ChannelSettingsError error={error} /></>;
 
+  const link = invite ? withRoomLayout(invite, layout) : undefined;
+  const chooseAccess = room.access === "private" && room.hasPassword && manage;
+  const canReset = room.access === "private" && !passwordLink && manage && available && invitation.state === "available";
   return <>
-    <p>{room.access === "public" ? t("invite.room.publicNote")
-      : room.hasPassword ? t("invite.room.passwordNote")
-        : t("invite.room.privateNote")}
-      {room.hidden && t("invite.room.hiddenNote")}</p>
-    {room.access === "private" && room.hasPassword && can(room, "manage") && <div className="lr-toggle c3-room-invitation-mode" role="group" aria-label={t("invite.room.linkType")}>
-      <button type="button" className={includeInvite ? "is-selected" : undefined} aria-pressed={includeInvite}
-        onClick={() => setIncludeInvite(true)}>{t("invite.room.passwordFree")}</button>
-      <button type="button" className={!includeInvite ? "is-selected" : undefined} aria-pressed={!includeInvite}
-        onClick={() => setIncludeInvite(false)}>{t("invite.room.passwordRequired")}</button>
-    </div>}
-    {passwordLink && <p>{t("invite.room.passwordLinkNote")}</p>}
-    {room.access === "private" && !passwordLink && (!can(room, "manage") ? <p>{t(received ? "invite.room.received" : "invite.room.askOwner")}</p>
+    {link && <InvitationLink url={link} label={passwordLink ? t("invite.room.passwordLink")
+      : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
+      copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
+    {room.access === "private" && !passwordLink && (!manage ? <p>{t(received ? "invite.room.received" : "invite.room.askOwner")}</p>
       : !available ? <p role="status">{t("invite.room.unavailable")}</p>
         : <>
           {invitation.state === "loading" && <p role="status">{t("invite.room.loading")}</p>}
@@ -165,18 +162,31 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
     {supportsCode && !busy && (passwordLink || invitation.state !== "missing") &&
       <RoomInviteCode key={JSON.stringify([codeOwner, passwordLink])} channel={channel} roomId={room.id}
         requirePassword={passwordLink} canIssue={passwordLink || invitation.state === "available"} />}
+    {link && <ChannelInviteQrCode url={link} label={t("channel.invitationLink.qrCode")} />}
     {!roomURL && addressStatus()}
-    {invite && <InvitationLink url={withRoomLayout(invite, layout)} label={passwordLink ? t("invite.room.passwordLink")
-      : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
-      copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
-    {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
-      <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
-        <p>{admitted && onManageAccess ? t("invite.room.resetNoteAdmitted", { count: String(admitted), settings: t("invite.room.accessSettings") })
-          : t("invite.room.resetNote")}</p>{generate(true)}
+    {passwordLink && !manage && <p>{t("invite.room.passwordLinkNote")}</p>}
+    {manage && (chooseAccess || canReset || onManageAccess) &&
+      <details className="c3-settings-details c3-invitation-options">
+        <DisclosureSummary>{t("invite.room.options")}
+          {chooseAccess && <small>{t(passwordLink ? "invite.room.passwordRequired" : "invite.room.passwordFree")}</small>}
+        </DisclosureSummary>
+        {chooseAccess && <div className="lr-toggle c3-room-invitation-mode" role="group" aria-label={t("invite.room.linkType")}>
+          <button type="button" className={includeInvite ? "is-selected" : undefined} aria-pressed={includeInvite}
+            onClick={() => setIncludeInvite(true)}>{t("invite.room.passwordFree")}</button>
+          <button type="button" className={!includeInvite ? "is-selected" : undefined} aria-pressed={!includeInvite}
+            onClick={() => setIncludeInvite(false)}>{t("invite.room.passwordRequired")}</button>
+        </div>}
+        <p>{passwordLink ? t("invite.room.passwordLinkNote") : room.access === "public" ? t("invite.room.publicNote")
+          : room.hasPassword ? t("invite.room.passwordNote") : t("invite.room.privateNote")}
+          {room.hidden && t("invite.room.hiddenNote")}</p>
+        {canReset && <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
+          <p>{admitted && onManageAccess ? t("invite.room.resetNoteAdmitted", { count: String(admitted), settings: t("invite.room.accessSettings") })
+            : t("invite.room.resetNote")}</p>{generate(true)}
+        </details>}
+        {onManageAccess && <ChannelAction icon="lock" quiet
+          label={t("invite.room.accessSettings")} disabled={!available || busy}
+          onClick={() => { onClose(); onManageAccess(); }} />}
       </details>}
-    {can(room, "manage") && onManageAccess && <ChannelAction icon="lock" quiet
-      label={t("invite.room.accessSettings")} disabled={!available || busy}
-      onClick={() => { onClose(); onManageAccess(); }} />}
     <ChannelSettingsError error={error} />
   </>;
 }

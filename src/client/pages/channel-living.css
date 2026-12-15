@@ -50,18 +50,17 @@
 .c3-channel-menu-heading > .c3-identity-mark { flex: none; }
 .c3-room-navigation { padding-inline: 12px; }
 .c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); }
-/* Center the 720p workspace (1080p with the stage) on taller screens.
-   Expanding the invitation, password or error never moves the action above it. */
+/* Both layouts reserve the same space above the chooser. The join form grows below its trigger. */
 .c3-room-home { display: flex; flex-direction: column; gap: 20px; width: min(100%, 640px); margin-inline: auto; --home-height: 720px; padding-block-start: max(0px, (100cqb - var(--home-height)) / 2); }
 .c3-room-home > * { flex-shrink: 0; }
-.c3-room-home:has(> .c3-living-tv) { width: min(100%, 880px); --home-height: 1080px; }
+.c3-room-entry { display: grid; align-content: center; gap: 12px; --entry-height: clamp(216px, min(38dvh, 56cqi + 20px), 320px); }
+.c3-room-entry[data-stage] { min-block-size: var(--entry-height); }
+.c3-room-entry > * { min-width: 0; }
 .c3-room-home > :is(#c3-room-join, .c3-layout-choice) { width: min(100%, 640px); margin-inline: auto; }
-.c3-site-overview .c3-room-home > .c3-living-tv {
-  flex: none;
-  block-size: clamp(168px, min(42dvh, 56cqi + 20px), 510px);
+.c3-site-overview .c3-room-entry > .c3-living-tv {
+  block-size: var(--entry-height);
   padding: 0;
 }
-.c3-site-overview .c3-room-home .c3-living-tv > .lr-tv { max-width: min(100%, calc(74dvh - 28px)); }
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
   .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
