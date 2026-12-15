@@ -43,8 +43,10 @@ export interface SettingsDialogControl { close(): void }
 function dock(view: Window, slot: Element, frame: Element, bounds: ReturnType<typeof surfaceViewport>, rtl: boolean) {
   const box = slot.getBoundingClientRect(), outer = frame.getBoundingClientRect(), style = view.getComputedStyle(frame);
   const left = outer.left + frame.clientLeft, top = outer.top + frame.clientTop;
+  // In a short, scrolled room the sticky header can stand in front of the slot.
+  const header = frame.querySelector(":scope > header");
   const edges = {
-    top: Math.max(box.top, top, bounds.top), bottom: Math.min(box.bottom, top + frame.clientHeight, bounds.bottom),
+    top: Math.max(box.top, top, bounds.top, header?.getBoundingClientRect().bottom ?? top), bottom: Math.min(box.bottom, top + frame.clientHeight, bounds.bottom),
     end: rtl ? Math.max(box.left, left, bounds.left) : Math.min(box.right, left + frame.clientWidth, bounds.right),
   };
   if (edges.bottom <= edges.top) return null;
@@ -128,6 +130,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     if (slot) {
       follow = new view.ResizeObserver(place);
       follow.observe(slot);
+      frame?.addEventListener("scroll", place);
       view.addEventListener("scroll", place);
     }
     return () => {
@@ -135,6 +138,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
       viewport?.removeEventListener("resize", place);
       viewport?.removeEventListener("scroll", place);
       follow?.disconnect();
+      frame?.removeEventListener("scroll", place);
       view.removeEventListener("scroll", place);
       if (element.open) element.close();
     };

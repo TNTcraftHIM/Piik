@@ -293,7 +293,8 @@ and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
 Keep a room's activity line even when empty. When ordering rooms, replace the list
 heading with the scope and Done in place so the rows stay under the pointer.
-Desktop drawers share the sidebar's 320 px width. Narrow layouts put the shared
+Desktop drawers share the sidebar's 320 px width. Settings dock inside the
+workspace, below the header and clear of the voice controls. Narrow layouts put the shared
 navigation toggle in the header and use full-screen drawers without replacing
 desktop preferences or reserving an empty rail.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
@@ -531,8 +532,9 @@ state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
 The settings button beside the lower-left profile opens a sheet at the
-opposite edge on desktop. Both workspaces offer appearance preferences. Closing
-behavior is edited by the App launcher. In a room, Personal settings opens a list
+opposite edge on desktop. Both workspaces offer appearance preferences. App
+settings in the launcher also hold the startup destination and close behavior.
+In a room, Personal settings opens a list
 of pages. Shortcuts open the relevant page directly. Back returns to the list.
 Storage offers hosted media cleanup only for targets this session can manage.
 Room and channel settings each group related controls under headings on one page.
@@ -573,7 +575,7 @@ that every popup should acquire.
 | Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
 | Choose what to share | Use a centred task panel. On wide panels, scroll sources and options independently. Put source controls first, starting with sound when available. On narrow panels, keep sound below the list and open More options on a second page. Back restores the selection, scroll position and focus. Select a listed window, screen or camera before confirming. Keep the confirmation action visible on both pages. Closing returns focus to the share action. |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
-| Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
+| Connect OBS and follow its status | Keep setup in the OBS tab of the source picker. The first picture closes that tab if it is still open. Reopen connection details in the share's settings. Cancel input and Stop sharing remain explicit actions. |
 | Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 Independent windows serve an ongoing task alongside other applications.
