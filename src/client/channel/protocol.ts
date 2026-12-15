@@ -267,7 +267,7 @@ const replyResultSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("watch_ready"), serverTime: z.number().int().nonnegative() }),
   z.object({ type: z.literal("deleted"), dataRemoved: z.boolean() }),
   z.object({ type: z.literal("topology"), topology: channelTopologySchema }),
-  z.object({ type: z.literal("room_code"), code: z.string().regex(/^[0-9]{6}$/), validForMs: z.number().int().min(1).max(300_000) }),
+  z.object({ type: z.literal("room_code"), code: z.string().regex(/^[0-9]{6}$/) }),
   z.object({ type: z.literal("invite"), key: id }),
   z.object({ type: z.literal("invite_state"), invitation: roomInvitationSchema }),
   z.object({ type: z.literal("unknown_outcome") }),

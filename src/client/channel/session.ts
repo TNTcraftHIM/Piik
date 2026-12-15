@@ -3081,13 +3081,13 @@ export class ChannelSession {
     const channel = this.view.state?.channel;
     if (!channel?.roomInviteCodes || !channel.rooms.find(room => room.id === roomId)?.capabilities.inviteCode)
       throw new Error("unsupported");
-    let issued: { code: string; validForMs: number } | undefined;
+    let code: string | undefined;
     await this.request({ type: "issue_room_code", roomId, requirePassword }, (event, id) => {
       if (id !== roomId || event.type !== "room_code") throw new Error("invalid_response");
-      issued = { code: event.code, validForMs: event.validForMs };
+      code = event.code;
     });
-    if (!issued) throw new Error("invalid_response");
-    return issued;
+    if (!code) throw new Error("invalid_response");
+    return code;
   }, false);
   enterRoomCode = (code: string, password?: string): Promise<string> => this.action("enter-room-code", async () => {
     if (!this.view.state?.channel.roomInviteCodes) throw new Error("unsupported");

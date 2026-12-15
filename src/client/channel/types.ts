@@ -290,7 +290,8 @@ export interface ChannelActions {
   inspectRoomCopy(archive: Blob): Promise<{ settings: Partial<RoomCopyInfo>; retainedFileCount: number }>;
   importRoomCopy(archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }>;
   restoreRoomBackup(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }>;
-  issueRoomCode(roomId: string, requirePassword: boolean): Promise<{ code: string; validForMs: number }>;
+  /** The room's one code; asking again returns the same code. */
+  issueRoomCode(roomId: string, requirePassword: boolean): Promise<string>;
   enterRoomCode(code: string, password?: string): Promise<string>;
   enterRoom(roomId: string, password: string): Promise<void>;
   createRoomInvite(roomId: string): Promise<string | null>;

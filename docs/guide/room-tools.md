@@ -187,7 +187,7 @@ Their access and activities in this room end. For invitation options, see [Invit
 
 Open **Invite options**, expand **Reset room invitation**, then select **Confirm invitation reset**. Old password-free links stop working. People already admitted keep their access.
 
-For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link or temporary code.
+For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
 
 Making a room public keeps its private invitation. People who enter while it is public don't automatically gain access if it becomes private again.
 

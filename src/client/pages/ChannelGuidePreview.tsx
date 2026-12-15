@@ -126,7 +126,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
   const nextMessage = useRef(showSampleAttachment ? sampleAttachmentSeq + 1 : 3);
   useEffect(() => () => attachments.reset(), [attachments]);
   // `slow-send=<ms>` holds each send unconfirmed that long; `fails=chat` then rejects it as unconfirmed.
-  const sendQuery = new URLSearchParams(globalThis.location?.search), sendDelayMs = Number(sendQuery.get("slow-send")) || 0;
+  const query = new URLSearchParams(globalThis.location?.search), sendDelayMs = Number(query.get("slow-send")) || 0;
   const [sendingByRoom, setSendingByRoom] = useState<ChannelController["sendingByRoom"]>({});
   const sampleTime = (seq: number) => new Date(2020, 0, 1, 20, seq).getTime();
   const confirmSample: ChannelController["sendMessage"] = async (roomId, text, files = [], signal, options = {}, preparation) => {
@@ -135,7 +135,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     preparationSignal?.throwIfAborted();
     preparation?.progress(null);
     if (sendDelayMs) await new Promise(resolve => setTimeout(resolve, sendDelayMs));
-    if (sendQuery.get("fails") === "chat") throw new Error("request_timeout");
+    if (query.get("fails") === "chat") throw new Error("request_timeout");
     const seq = nextMessage.current++;
     const target = options.reply && [...(messagesByRoom[roomId] ?? []), ...sampleMessages].find(message => message.seq === options.reply?.seq && message.id === options.reply.messageId);
     if (options.reply && !target) throw new Error("message_unavailable");
@@ -196,18 +196,19 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     .map(name => ({ id: `sample-${name.toLowerCase()}`, name, avatar: null, ...(name === "Ada" ? profile : {}), version: "0".repeat(64) }));
   const rooms = [{ id: "friday", name: roomName, icon: "couch" },
     ...(multiRoom ? [{ id: "studio", name: zh ? "创作小屋" : "Creative studio", icon: "star" }] : [])]
-    .map(room => ({ creatorId: "sample-ada", access: "private" as const, hidden: false, hasPassword: false,
+    // `codes=public|private|password` gives the rooms that access, and so that room code.
+    .map(room => ({ creatorId: "sample-ada", access: query.get("codes") === "public" ? "public" as const : "private" as const, hidden: false, hasPassword: query.get("codes") === "password",
       can: ["read", "manage", "moderate", "remove"], available: true, reading: true, lastMessageSeq: room.id === "friday" ? sampleMessages.at(-1)?.seq ?? 0 : messagesByRoom[room.id]?.at(-1)?.seq ?? 0,
       delivery: { hostSessionId: appSessionId, bindingId: `sample-binding-${room.id}` },
       serviceRelay: { enabled: settingsByRoom[room.id]?.allowServiceRelay ?? true, available: false, required: [] },
       fileActivity: [],
       participantSessionIds: room.id === "studio" ? ["sample-coco-session", ...(voiceByRoom.studio ? ["sample-ada-session"] : [])]
-        : ["sample-ada-session", "sample-bo-session", ...(multiRoom ? ["sample-dora-session"] : [])], capabilities: { attachments: true },
+        : ["sample-ada-session", "sample-bo-session", ...(multiRoom ? ["sample-dora-session"] : [])], capabilities: { attachments: true, inviteCode: true },
       ...room, ...settingsByRoom[room.id], picture: settingsByRoom[room.id]?.picture ?? undefined,
       voiceBitrate: settingsByRoom[room.id]?.voiceBitrate ?? DEFAULT_ROOM_VOICE_BITRATE,
       relayCapacity: settingsByRoom[room.id]?.relayCapacity ?? DEFAULT_RELAY_CAPACITY }));
   const listedUsers = users.filter(user => !unlistedUsers.has(user.id));
-  const state = snapshotSchema.parse({ channel: { id: "sample", ...site, ownerId: "sample-ada", roomCreationPolicy: "ordinary", hostingMode: "lightweight", historyWindow: 1000, userCount: listedUsers.length, directoryVersion,
+  const state = snapshotSchema.parse({ channel: { id: "sample", ...site, ownerId: "sample-ada", roomCreationPolicy: "ordinary", hostingMode: "lightweight", historyWindow: 1000, userCount: listedUsers.length, directoryVersion, roomInviteCodes: true,
     rooms, can: ["create_room", "manage_site"] }, users: users.map(({ avatar: _avatar, ...user }) => ({ ...user, ...(unlistedUsers.has(user.id) ? { unlisted: true } : {}) })),
     sessions: [...users.filter(user => user.id !== "sample-iris").map(user => ({ id: `${user.id}-session`, userId: user.id, online: true, ...PRODUCT_VERSION })),
       { id: appSessionId, userId: "sample-ada", online: true, ...PRODUCT_VERSION }],
@@ -276,6 +277,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     },
     interactionsByRoom: new Map(interaction ? [["friday", interaction]] : []), sourceReactions, roomBackupAvailable, nativeRoomOpenFailure: async () => undefined,
     getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample` }),
+    issueRoomCode: async (_roomId: string, requirePassword: boolean) => requirePassword ? "482913" : "318604",
     createRoomInvite: async (roomId: string) => {
       const next = `${invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample`}-new`;
       setInvites(previous => ({ ...previous, [roomId]: next })); received(); return next;
