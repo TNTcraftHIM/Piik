@@ -3093,6 +3093,10 @@ async fn direct_initiator_declines_a_new_grant_before_the_responder_sends() -> R
                 && matches!(payload.udp, Some(UdpSignal::Unavailable {})) => Some(payload),
         _ => None,
     }).context("direct initiator did not refuse the renewed grant")?;
+    let stopped = crate::peer::preparation::tests::exported_stage(pair, "preparation_stopped")?;
+    assert_eq!(stopped["reason"], "direct_selected");
+    assert_eq!(stopped["grant_id"], grant.to_string());
+    assert_eq!(stopped["connection_id"], transport.instance.to_string());
     higher.signal(pair, refusal).await?;
     assert!(higher.preparings[&pair].candidate_source.is_none());
 

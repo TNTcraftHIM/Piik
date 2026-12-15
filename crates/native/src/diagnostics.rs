@@ -142,6 +142,20 @@ pub(crate) enum PreparationOutcome {
 }
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub(crate) enum PreparationStop {
+    DirectSelected,
+    InsufficientStunServers,
+    SourceUnavailable,
+    UnsupportedSignal,
+    SignalQueueFull,
+    PeerUnavailable,
+    GrantChanged,
+    SignalingLost,
+    PairRetired,
+    DriverShutdown,
+}
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum RetirementReason {
     ProjectionRemoved,
     SetupFailed,
@@ -213,6 +227,12 @@ pub(crate) enum RtcPairEvent {
         grant_id: Uuid,
         count: usize,
         random: bool,
+    },
+    /// Why the driver declined or stopped a grant. A task failure may already have occurred.
+    PreparationStopped {
+        connection_id: Uuid,
+        grant_id: Uuid,
+        reason: PreparationStop,
     },
     PreparationFinished {
         connection_id: Uuid,

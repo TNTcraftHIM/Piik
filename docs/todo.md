@@ -42,9 +42,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Two irregular mappings.** Compare both endpoints' preparation results,
   received datagrams and selected media path on separate networks. Distinguish
   working local preview connections from a successful remote picture.
-  Correlate both sides of a preparation grant before attributing an early stop
-  to the network. Record why the sender marks preparation unavailable, including
-  a working ordinary connection, cancellation and preparation failure.
+  Match both reports by pair and grant before attributing an early stop
+  to the network. Check each local connection's stop reason against its task
+  outcome and the path that actually carried voice or video.
 - [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
   descriptions with the public introduction. Ending 2.x maintenance is not decided.
